@@ -9,10 +9,12 @@ import { asTyped } from '@shared/engine/grant';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks'; // MAWS #1047
 import { isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
+import { relayedOfRow } from '@shared/owner/relayed';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question sheet's C5 (F39)
 import { branchName } from '@shared/sessions/branch';
 import { flatPersonsWords, personsWords } from '@shared/engine/persons-message'; // ticket 704
+import { isPluginPromptLine, pluginPrompt } from '@shared/engine/plugin-prompt';
 import { TRANSCRIPT_MARKS_MAX, type TranscriptAttention, type TranscriptSummary } from '@shared/wire/store';
 import { isNoContent, TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { isNoResponseMarker, opensTurn, startsTurn } from './backfill'; // MAWS #1047
@@ -392,10 +394,11 @@ function firstString(records: TranscriptRecord[], field: string): string | null 
 }
 
 // The earliest `last-prompt` whose one-line text holds words of the person's (ticket 704): what stands before an answer
-// envelope's opening sentence, the rest of the line being the envelope cut near 200 characters (`flatPersonsWords`).
+// envelope's opening sentence, the rest of the line being the envelope cut near 200 characters (`flatPersonsWords`). A
+// plugin's prompt is nobody's words.
 function firstLastPrompt(records: TranscriptRecord[]): string | null {
   for (const record of records) {
-    if (record.type !== 'last-prompt' || typeof record.lastPrompt !== 'string' || isNoContent(record.lastPrompt)) continue;
+    if (record.type !== 'last-prompt' || typeof record.lastPrompt !== 'string' || isNoContent(record.lastPrompt) || isPluginPromptLine(record.lastPrompt)) continue;
     const words = flatPersonsWords(record.lastPrompt);
     if (words !== null) return words;
   }
@@ -417,10 +420,11 @@ const nullable = (f: (text: string) => string, text: string | null): string | nu
 
 // The engine's head-scanning first-prompt extractor, reduced: skip tool results and meta records, cap at 200 characters.
 // Ticket 704: a person's row (no origin, or the person's: the row's form of the split's gate) titles with its words,
-// MAWS's answer envelopes read out (`personsWords`); a text of answers alone holds none, and the next text is read.
+// MAWS's answer envelopes read out (`personsWords`); a text of answers alone holds none, and the next text is read. A
+// prompt a plugin submitted as itself is not the person's, and titles nothing.
 function firstUserText(records: TranscriptRecord[]): string | null {
   for (const record of records) {
-    if (record.type !== 'user' || record.isMeta === true) continue;
+    if (record.type !== 'user' || record.isMeta === true || pluginPrompt(record) !== null) continue;
     const content = (record.message as { content?: unknown } | undefined)?.content;
     if (isNoContent(content)) continue; // P5 O9: the engine's word for a message with none titles nothing
     const words = isPersonsRow(record) ? personsWords : (text: string) => text;
@@ -465,6 +469,9 @@ function lastAssistantLine(records: TranscriptRecord[]): string | null {
   const refused = new Map<string, boolean>(); // tool-use id → whether its result is an error
   for (const record of records) {
     if (isMadeUpFinalAnswer(record)) continue;
+    const relayed = relayedOfRow(record);
+    const told = relayed?.direction === 'from_child' ? messageLine(relayed.text, TEXT_CAP) : null;
+    if (told !== null) return told;
     const content = (record.message as { content?: unknown } | undefined)?.content;
     const blocks = (Array.isArray(content) ? content.filter(isBlock) : []) as CallBlock[];
     if (record.type === 'user') {

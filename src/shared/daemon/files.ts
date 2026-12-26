@@ -21,6 +21,7 @@ export const DAEMON_FILES = {
   dir: 'mawsd', lock: 'mawsd.lock', token: 'mawsd.token', log: 'mawsd.log', out: 'mawsd.out', // the identity file is the profile's (identity-file.ts)
   engineHostSocket: 'engine-host.sock', ptyHostSocket: 'pty-host.sock', machineSocket: 'machine.sock', artifactsSocket: 'artifacts.sock', // P5 O5 M2: artifactsSocket
   endpoint: 'endpoint', ptyHost: 'pty-host', bin: 'bin',
+  excluded: 'backup.excluded', // macOS: that the directory was excluded from Time Machine (daemon.ts excludeFromBackups)
 } as const;
 
 // The lock's break file, beside it (takeLock's names).

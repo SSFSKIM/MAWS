@@ -45,9 +45,12 @@ export const machineRouteRefusal = (model: string) =>
 export type SettingsSite = { cwd: string | null; project?: { settings: string | null; local: string | null } } | { uncertain: string };
 
 // The base URL a machine-route launch at `site` reaches, with `flagEnv` its `--settings` env.
-export async function machineBaseUrl(s: Pick<Setup, 'env' | 'systemRoot'>, site: SettingsSite, flagEnv?: unknown): Promise<BaseUrlResolution> {
+// While the login shell has not answered, none found is no answer: its files may export one.
+export async function machineBaseUrl(s: Pick<Setup, 'env' | 'systemRoot' | 'shellAnswered'>, site: SettingsSite, flagEnv?: unknown): Promise<BaseUrlResolution> {
   if ('uncertain' in site) return { kind: 'uncertain', why: site.uncertain };
-  return effectiveBaseUrl({ env: s.env as Record<string, string>, cwd: site.cwd, project: site.project, flagEnv, systemRoot: s.systemRoot }).catch((error: unknown): BaseUrlResolution => ({ kind: 'uncertain', why: messageOf(error) }));
+  const answered = s.shellAnswered?.() !== false;
+  const resolution = await effectiveBaseUrl({ env: s.env as Record<string, string>, cwd: site.cwd, project: site.project, flagEnv, systemRoot: s.systemRoot }).catch((error: unknown): BaseUrlResolution => ({ kind: 'uncertain', why: messageOf(error) }));
+  return !answered && resolution.kind === 'resolved' && resolution.baseUrl === null ? { kind: 'uncertain', why: 'the login shell has not answered yet' } : resolution;
 }
 
 // A new worktree's settings before `git worktree add` makes it: the main checkout's directory with, in place of its

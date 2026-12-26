@@ -8,9 +8,10 @@
 // Start, in order: (1) the directory, private (created 0700 when missing; a symlink, another owner or a wider mode
 // stops the start, the refusal going to stderr, never into the refused directory); (2) the lock (held → exit 3 for a
 // private daemon, 0 for a unit one, so launchd does not loop against a live holder); (3) the token and the machine ref
-// (a malformed identity file stops the start, exit 1); (4) on macOS, the backup exclusion of `<profile>/mawsd/`; (5) the
-// log (opened as soon as the directory passed, so (2) to (4) are logged), and `endpoint/` created or corrected to 0700;
-// (6) the three sockets; (7) the endpoint module's start; (8) the adoption of hosts already running, with no spawn.
+// (a malformed identity file stops the start, exit 1); (4) on macOS, the backup exclusion of `<profile>/mawsd/`, asked for
+// and not waited for; (5) the log (opened as soon as the directory passed, so (2) to (4) are logged), and `endpoint/`
+// created or corrected to 0700; (6) the three sockets; (7) the endpoint module's start; (8) the adoption of hosts already
+// running, with no spawn.
 //
 // Exit order: stop accepting; the endpoint's stop, awaited up to 2.5 s; close the client connections; leave both hosts
 // running (`mawsd` never stops a session); remove the sockets and the lock if they are still ours; exit 0, 75 for a
@@ -97,7 +98,6 @@
 // loaded at the first request or pairing command. M3 (§N, §O): it reaches C3's sheet service in process, through the
 // spine's root (sheet-page/sheets.ts); a live connection holds the daemon and wakes its discovery before a snapshot;
 // and while it listens it registers the page under the sminos home, every ten seconds, from its own timer.
-import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -115,7 +115,7 @@ import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; /
 import { eventNews, idleCollector, type Collect, type HeapSize } from '@shared/host/idle-collect';
 import { makePrivateDirectory, clearSocketPath } from '@shared/host/private-listen';
 import { PrivatePathError } from '@shared/host/private-path';
-import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
+import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
@@ -153,6 +153,7 @@ import { spineProjects } from './projects-seam'; // the project registry
 import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
+import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
@@ -181,6 +182,8 @@ import { createBrowserWork } from './browser-work'; // P5 O17 M3
 import { createBrowserRoute } from './browser-route'; // P5 O17 M5
 import type { BrowserFeedService } from './browser-feed'; // P5 O17 M6: types alone, the feed is a deferred chunk
 import { loadPeerAddon, peerAddonPath, type PeerAddon } from '../main/browser/cua/peer'; // P5 O5 M5: the app's policy, loaded here too
+import { asksOf } from './sheet-page/asks-access';
+import { messagesOf } from './sheet-page/messages-access';
 import { createSheetPage, loadSheetPageChunk, type SheetPage, type SheetPageOptions } from './sheet-page/serve'; // the question sheet's C4
 import { sheetsOf } from './sheet-page/sheets'; // the question sheet's C4 M3: C3's service through the spine
 import { boardOf } from './sheet-page/board-access'; // the Task Board's B2 M2: the board's service through the spine
@@ -227,7 +230,7 @@ export interface DaemonOptions {
   endpoint?: EndpointModule | null | ((extras: EndpointExtras) => EndpointModule);
   // test seams
   detached?: Partial<Omit<DetachedTransportOptions, 'modulePath'>>; // spawn, processes, timing: both hosts' transports
-  runCommand?(command: string, args: string[]): { status: number | null; stdout: string };
+  excludeFromBackup?: (path: string) => Promise<boolean>; // @shared/fs/backup-exclusion's: true once set
   platform?: NodeJS.Platform;
   role?: MachineRole;
   tmp?: string;
@@ -337,8 +340,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   }
   log(`machine ${ref}`);
 
-  // (4) out of backups (RL §5.3): the sticky exclusion follows the directory and needs no root; a failure is not fatal
-  if (platform === 'darwin') excludeFromBackups(dir, options.runCommand ?? runCommand, log);
+  // (4) out of backups (RL §5.3): the sticky exclusion follows the directory and needs no root; a failure is not fatal,
+  // and the app waits only so long for the sockets below, so the start goes on without it
+  if (platform === 'darwin') void excludeFromBackups(dir, options.excludeFromBackup ?? excludeFromBackup, log);
 
   // (5) the endpoint's directory, which mawsd never reads inside
   try {
@@ -403,13 +407,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const projectsSource = spineProjects(() => spine.root());
   // The question sheet's C6.3 (sheet-seam.ts, sheet-watch.ts): the sheet service's holdings for the count, and the watch of
   // the records while the spine is released, which loads it as an event that wakes no engine host. The sminos home is the
-  // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the one capture of the login shell's.
+  // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the login shell's, for its life (`lasting`).
   // C6.4: found once, at the first that asks (the watch's start, or the cards registration's first write), and shared.
+  const shell = shellEnvironment();
   let sheetHomeFound: Promise<string | null> | null = null;
   const sheetHome = (): Promise<string | null> =>
     (sheetHomeFound ??= (async () => {
       try {
-        return sminosHome(env, env.SMINOS_HOME ? null : await captureShellEnvironment());
+        return sminosHome(env, env.SMINOS_HOME ? null : await shell.lasting());
       } catch (error) {
         log(`[sheet] no sminos home for the sheet watch or the cards registration (${error instanceof Error ? error.message : String(error)})`);
         return null;
@@ -441,10 +446,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     { ensure: (reason) => spine.ensure(reason) },
     {
       home: sheetHome,
-      boardOn: () => boardOn(env, () => captureShellEnvironment()),
+      boardOn: () => boardOn(env, () => shell.lasting()),
       wakeOn: () =>
         import('../services/task-board/waker').then(
-          (waker) => waker.wakeOn(env, () => captureShellEnvironment()),
+          (waker) => waker.wakeOn(env, () => shell.lasting()),
           () => false,
         ),
       profile: profileDir,
@@ -508,13 +513,15 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     dir,
     defaultProfile,
     env,
-    shell: () => captureShellEnvironment(), // one capture, kept (the default cache), and only once the page is going to serve
+    shell: () => shell.lasting(), // only once the page is going to serve
     bundleDir: join(dirname(entryOnDisk), '..', 'sheet-page'), // the real path, so a release flipped under it is never half-served
     // M3 (§N; T15, T29): the sheets through the spine, which a request loads; the discovery wake a session.list from a
     // client that is not the app makes; the spine's events and the daemon's holds. Each is read when it is used, after
     // the start, so the parts declared below are there.
     sheets: sheetsOf({ ensure: (reason) => spine.ensure(reason) }),
     board: boardOf({ ensure: (reason) => spine.ensure(reason) }), // the Task Board's B2 M2 (§9), beside the sheets
+    messages: messagesOf({ ensure: (reason) => spine.ensure(reason) }, () => appPresent()), // the Messages page, beside them
+    asks: asksOf({ ensure: (reason) => spine.ensure(reason) }), // the questions asked with the tool before the sheet
     discovery: () => wakeForDiscovery('session.list', false, Date.now()),
     onEvent: (listener) => services.onEvent(listener),
     hold: (reason, standing) => services.hold(reason, standing),
@@ -551,7 +558,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       browserSocketPath: (appSessionId) => (cua === null ? null : daemonCuaSocketPath(cuaDir, appSessionId)),
       appBundles: () => front.appBundles(), // UX wave U6e: MAWS's own folders, as the apps told them (decision 8)
       trash: (path) => trashPath(path, { platform, home: homedir(), env }), // D10: mawsd's own move into the user's trash
-      engineEnv: captureShellEnvironment({ cache: false, timeoutMs: SHELL_START_TIMEOUT_MS }), // one capture per load
+      shell,
       env,
       packaged,
       appPath: join(dirname(options.modules.self), '..', '..'),
@@ -590,6 +597,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
+      if (state === 'cold') shell.askAgain(); // the next load is a later day's: the person's shell may say something else
       if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
@@ -1036,7 +1044,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       const { route, ...legacy } = input;
       let uncertain = false;
       if (route === 'machine') {
-        const env = await (options.routeResolution?.env ?? (() => captureShellEnvironment()))();
+        const env = await (options.routeResolution?.env ?? (() => shell.read()))();
         const cwd = typeof input.cwd === 'string' ? input.cwd : null;
         const resolution = await effectiveBaseUrl({ env, cwd, platform, systemRoot: options.routeResolution?.systemRoot }).catch((): BaseUrlResolution => ({ kind: 'uncertain', why: 'unresolved' }));
         if (resolution.kind === 'resolved') legacy.gateway = legacyRouteOf(resolution.baseUrl, RELAY_URL);
@@ -1940,6 +1948,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   log(`serving; engine host ${engineAdopted ? 'adopted' : 'parked'}, pty host ${ptyAdopted ? 'adopted' : 'parked'}`);
   clocks.served(); // its quiet is told from here: no client yet is its first entry, with the start's garbage behind it
   sheetPage.start(); // the question sheet's C4: in the background, so nothing of it delays the start (T6)
+  // The login shell, slow to answer, names another sminos home, engine config folder or switch than this daemon and its
+  // spine opened: started over, since watches, files and registrations stand on them. The hosts, and so every session and
+  // terminal, keep running, and the answer is remembered, so the next daemon opens the right ones at once.
+  shell.onMoved(() => void stop('the login shell names other folders or switches', EXIT_RESTART));
 
   return {
     paths, ref, hosts, services, projects, status, stop, render: { exportForLibrary: (input) => render.exportForLibrary(input) },
@@ -2019,13 +2031,16 @@ function privateOrCorrected(path: string): void {
   if ((stat.mode & 0o077) !== 0) fs.chmodSync(path, 0o700);
 }
 
-function excludeFromBackups(dir: string, run: NonNullable<DaemonOptions['runCommand']>, log: (line: string) => void): void {
+// The exclusion stays on the directory once set, and reading it back takes a process, so a file inside records it: by the
+// directory's inode, since a copied profile brings the file and not always the exclusion.
+async function excludeFromBackups(dir: string, exclude: NonNullable<DaemonOptions['excludeFromBackup']>, log: (line: string) => void): Promise<void> {
   try {
-    const checked = run('/usr/bin/tmutil', ['isexcluded', dir]);
-    if (checked.status === 0 && /\[Excluded\]/.test(checked.stdout)) return;
-    const added = run('/usr/bin/tmutil', ['addexclusion', dir]);
-    if (added.status === 0) log(`excluded ${dir} from Time Machine`);
-    else log(`could not exclude ${dir} from Time Machine (tmutil exited ${added.status})`);
+    const record = join(dir, DAEMON_FILES.excluded);
+    const directory = String(fs.statSync(dir).ino);
+    if (fs.existsSync(record) && fs.readFileSync(record, 'utf8') === directory) return;
+    if (!(await exclude(dir))) return;
+    fs.writeFileSync(record, directory, { mode: 0o600 });
+    log(`excluded ${dir} from Time Machine`);
   } catch (error) {
     log(`could not exclude ${dir} from Time Machine: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -2042,15 +2057,6 @@ function realpathOr(path: string): string {
 function positiveInteger(value: string | undefined): number | null {
   const parsed = value === undefined ? NaN : Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function runCommand(command: string, args: string[]): { status: number | null; stdout: string } {
-  try {
-    return { status: 0, stdout: execFileSync(command, args, { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] }) };
-  } catch (error) {
-    const failed = error as { status?: number | null; stdout?: string };
-    return { status: failed.status ?? null, stdout: failed.stdout ?? '' };
-  }
 }
 
 // A host's start, as its lock recorded it, when the lock names `pid`; otherwise its process's start as `ps` reads it, the

@@ -27,13 +27,12 @@
 // answer included; past a background request's window it reads "Answer this in the terminal" (`lane-a/race.ts`).
 // UX wave U1a (M2, §E): a question's stepper has Dismiss (the decline Esc sends; on a terminal's asynchronous question,
 // the bridge's dismissal, which no key sends) and a double-click that picks a single choice and goes on.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
-import type { EventId } from '@shared/graph/ids';
 import { engineQuestionsOf, nativeQuestionsOf } from '@shared/engine/surface-rows';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SurfaceRow } from '../engine-surface/SurfaceRow';
@@ -56,6 +55,7 @@ import { ASK_CARD, CARD_WORDS } from './copy'; // E1 M4b; the word cut (M2 task 
 import { QuietSpinner } from '../ui/spinner';
 import { AskBody } from './variants/Ask'; // E1 M4b
 import { CardButton, Controls, Muted, TONE_CLASS } from './controls';
+import { ALLOW_ONCE, DENY, useDelivery, usePointerOnly } from './delivery';
 import { HoverPreview } from './preview/HoverPreview';
 import { proposedChange, proposedFilePath } from './preview/proposed';
 import { useProposedFile } from './preview/use-proposed-file';
@@ -114,15 +114,6 @@ const TONE: Record<AttentionTone, string> = TONE_CLASS;
 const KEY_NAMES = ['accept', 'decline', 'allowOnce', 'allowLasting'] as const;
 const NO_KEYS: Record<(typeof KEY_NAMES)[number], boolean> = { accept: false, decline: false, allowOnce: false, allowLasting: false };
 const CARRIED: Capability = { available: true }; // no port: today's delivery path refuses it in the holder's words
-// U1a §H: the two answers the hover card may give, the once-only allow and the plain deny
-const ALLOW_ONCE = toAnswer({ kind: 'permission', decision: 'allow', scope: 'once' });
-const DENY = toAnswer({ kind: 'permission', decision: 'deny', message: '' });
-
-// `sent`: the answer was delivered, and the card stands as it was, its controls disabled, until the session's list no
-// longer holds its item, which every route's holder says at once (UC-1, U1a's §C); the card never hides on its own word.
-// RW1: `unconfirmed`, main could not tell whether the answer was applied: the card stands disabled, saying so, with no Retry.
-type Phase = 'pending' | 'answering' | 'sent' | 'not_pending' | 'closed' | 'unconfirmed';
-
 // UX wave U1b (Interfaces §G "The delivery"): the store's answer path is the session's controls port (lane B:
 // `session.answer`) and lane A's race, given here because the store imports no IPC client.
 connectAnswers({
@@ -131,50 +122,6 @@ connectAnswers({
   reload: (item) => void useAttention.getState().loadRequest(ipc, item),
   unconfirmedWords: ({ appSessionId }) => (isRemoteLaneB(appSessionId) ? CARD_WORDS.unconfirmedOn(machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) : null),
 });
-
-// RW1 delayed approval: the exact event the card shows for its item's request, which its answer names (null: none shown,
-// or one of another request). Read from what is drawn, never from the request as read again at the send.
-const presentedOf = (item: AttentionItem, request: SessionEvent | null): EventId | null =>
-  request !== null && 'requestId' in request && request.requestId === item.request.requestId ? request.id : null;
-
-// A delivered answer's follow-up (`submit`'s third argument: a dialog's Edit prompt opens the prompt's edit), by item,
-// while its write is out or failed, so a Retry from a card mounted again still runs it.
-const followUps = new Map<AttentionItem['id'], () => void>();
-
-// The one delivery path, held by the request (UX wave U1b M2, decision 17): the attention store's `deliver` sends the
-// answer, keeps its phase under the item's id (a failure with the answer a Retry sends again; answered elsewhere for two
-// seconds) and writes a question's receipt; every mounted card of the item reads that one entry. RW1: an answer goes with
-// the event drawn when it was given (`request`), and a Retry with the one its failure kept, never the one drawn since.
-function useDelivery(item: AttentionItem, request: SessionEvent | null, onAnswered: RequestCardProps['onAnswered']) {
-  const entry = useAttention((s) => s.deliveries.get(item.id));
-
-  const send = useCallback(
-    (answer: RequestAnswer, presented: EventId | null | undefined, delivered?: () => void) => {
-      if (item.request.requestId === null) return;
-      const held = useAttention.getState().deliveries.get(item.id);
-      if (held !== undefined && held.phase !== 'failed') return; // one answer per request: in flight, sent, answered elsewhere, or unconfirmed
-      if (delivered) followUps.set(item.id, delivered);
-      else followUps.delete(item.id);
-      void useAttention.getState().deliver(item, answer, presented).then((outcome: Outcome) => {
-        onAnswered?.(outcome);
-        if (outcome === 'write_failed' || outcome === 'unconfirmed') return; // RW1: an unconfirmed one may yet get its Retry
-        const then = followUps.get(item.id);
-        followUps.delete(item.id);
-        if (outcome === 'delivered') then?.();
-      });
-    },
-    [item, onAnswered],
-  );
-  const presented = presentedOf(item, request);
-  const submit = useCallback(
-    (answer: RequestAnswer, _what: string, delivered?: () => void) => send(answer, presented, delivered), // the card draws no "Answered · <what>" (§C)
-    [send, presented],
-  );
-
-  const phase: Phase = entry === undefined || entry.phase === 'failed' ? 'pending' : entry.phase;
-  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, followUps.get(item.id)), detail: entry.detail } : null;
-  return { phase, failed, submit, entry };
-}
 
 // UX wave U1b M4 (§F): the guard of an open prompt whose chords are the pane's, watching the card and its row of decision
 // buttons while it is live. A new watch starts each time the card becomes answerable, so the grace counts from then too:
@@ -208,17 +155,6 @@ const isTextEntry = (target: EventTarget | null) =>
 // script-synthesised click answers nothing (§5.1: the hover card approves by explicit click). The two buttons say so in
 // their tips (board ticket 815: a tip, not the system tooltip).
 const HOVER_TIP = { deny: 'Click to deny', allowOnce: 'Click to allow once' } as const;
-function usePointerOnly() {
-  const pressed = useRef<EventTarget | null>(null);
-  return {
-    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void (pressed.current = event.currentTarget),
-    byPointer: (event: MouseEvent<HTMLButtonElement>) => {
-      const genuine = event.detail > 0 && pressed.current === event.currentTarget;
-      pressed.current = null;
-      return genuine;
-    },
-  };
-}
 
 function titleOf(request: SessionEvent | null, requester: string): { title: string | null; subtitle: string | null } {
   switch (request?.kind) {

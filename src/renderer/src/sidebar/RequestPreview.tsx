@@ -8,7 +8,7 @@
 // nothing, because keyboard approval belongs to the focused session pane or Overview card alone (§5.1, binding).
 import { useRef, type MouseEvent, type PointerEvent } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
-import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
+import { headingOf, type AttentionTone } from '@shared/attention/headings';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
@@ -29,7 +29,6 @@ import { Tip } from '../ui/tip';
 // ticket 815: a tip, not the system tooltip).
 const POINTER_ONLY = { deny: 'Click to deny', approve: 'Click to approve' } as const;
 
-export const HEADINGS = ATTENTION_HEADINGS; // the one table C7's card reads too
 const TONE: Record<AttentionTone, string> = { warning: 'text-warning', info: 'text-info', danger: 'text-danger', accent: 'text-accent' /* P2-C */ };
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'LS']);

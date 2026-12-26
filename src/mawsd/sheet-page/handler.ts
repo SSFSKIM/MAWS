@@ -33,6 +33,9 @@
 // load this chunk before the bind and the switch is asked after it. Its live message is board-live.ts's: a connection joins once its `paired` was written and leaves
 // where it ends, and nothing of the board touches the sheet's snapshot state or the connection's `heard`.
 //
+// The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): `/messages` is the shell, and its data
+// routes are messages-routes.ts's, handed over after the credential's check as the sheet's are.
+//
 // The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J2):
 // a ticket's document is frames.ts's, answered with its own headers and never through the standing ones; a mint asks
 // the credential as the sheet's routes do, and is served whatever the board's switch says. A browser's tickets go at its
@@ -44,12 +47,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type { SpineState } from '../spine-seam';
+import type { AsksService } from '../../services/lane-a/asks';
+import type { AsksAccess } from './asks-access';
 import type { BoardAccess } from './board-access';
 import { createBoardLive } from './board-live';
 import { createBoardRoutes, isBoardRoute } from './board-routes';
 import { admit } from './checks';
 import { createFrames } from './frames';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
+import { createMedia } from './media';
+import type { MessagesAccess } from './messages-access';
+import { createMessagesRoutes, isMessagesRoute } from './messages-routes';
 import { createPairing, type BrowserList } from './pairing';
 import { readBody, sendBytes } from './respond';
 import { createSheetRoutes, isSheetRoute } from './sheet-routes';
@@ -71,6 +79,8 @@ export interface HandlerDeps {
   bundleDir: string;
   file: string; // <profile>/mawsd/sheet-page.json
   sheets: SheetAccess;
+  messages: MessagesAccess; // the Messages page's service through the spine (messages-access.ts)
+  asks: AsksAccess; // the questions asked with the tool before the sheet, through the spine (asks-access.ts)
   board: BoardAccess; // the Task Board's service through the spine (board-access.ts)
   boardOn(): boolean | null; // the board's switch: false until the page listens, null while it is being asked (§11)
   home(): string | null; // the sminos home the page found, null until it listens or where there is none
@@ -107,6 +117,7 @@ function closeWith(ws: WebSocket, code: number, reason: string): void {
 
 const BROWSER_ID = /^[0-9a-f]{8}$/;
 const NONCE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes in base64url, unpadded
+const ASKS = 'asks'; // `told`'s name for them: no session's id
 const WEBSOCKET_KEY = /^[+/0-9A-Za-z]{22}==$/;
 
 interface Live {
@@ -120,7 +131,8 @@ interface Live {
   ready: boolean; // a snapshot was sent since the spine was last lost: a change goes out as it comes
   held: { t: string; session: string; summary: unknown }[] | null; // the changes heard while a list is out, sent after its snapshot
   generation: number; // moved on when the spine is lost: a snapshot begun before then sends nothing
-  told: Map<string, string> | null; // what the connection was last told of each session (its summary as JSON) and of the door ('')
+  told: Map<string, string> | null; // what the connection was last told of each session (its summary as JSON), of the door ('') and of the asks (ASKS)
+  asks: AsksService | null; // the asks' service, had at the last snapshot; null once the spine is lost
   quiet: boolean; // the snapshot out is the holders' refresh alone: no request of the tab's has joined it
 }
 
@@ -136,8 +148,10 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const pairing = createPairing({ file: deps.file, ...(deps.write && { write: deps.write }), now: deps.now, random: randomBytes, log, timing });
   const live = new Set<Live>();
   let spine = deps.spine;
-  const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
-  const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, asks: deps.asks, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const media = createMedia({ port: deps.port, hold: deps.hold, refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen, as a frame's ticket
+  const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, media, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const messagesRoutes = createMessagesRoutes({ messages: deps.messages, media, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
   const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen: a ticket's load is no use of the pairing
   const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
@@ -147,6 +161,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   pairing.onRevoked((id) => {
     for (const connection of live) if (connection.browser === id && connection.step === 'paired') closeWith(connection.ws, CLOSE.unpaired, 'unpaired');
     frames.forget(id);
+    media.forget(id);
   });
 
   const refuse = (res: ServerResponse, refused: Refusal) => void res.writeHead(refused.status, refusalHeaders(deps.port(), refused)).end(refused.body);
@@ -200,7 +215,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const send = (connection: Live, message: object) => {
     if (connection.ws.readyState === connection.ws.OPEN) connection.ws.send(JSON.stringify(message));
   };
-  const toldOf = (sessions: { session: string }[], door: unknown) => new Map([['', JSON.stringify(door)], ...sessions.map((each) => [each.session, JSON.stringify(each)] as [string, string])]);
+  const toldOf = (sessions: { session: string }[], door: unknown, asks: unknown) => new Map([['', JSON.stringify(door)], ...(asks === null ? [] : [[ASKS, JSON.stringify(asks)] as [string, string]]), ...sessions.map((each) => [each.session, JSON.stringify(each)] as [string, string])]);
   const sameAs = (told: Map<string, string> | null, now: Map<string, string>) => told !== null && told.size === now.size && [...now].every(([key, value]) => told.get(key) === value);
   // A change sent, and what the connection now holds
   const sendChange = (connection: Live, message: { t: string; session: string; summary: unknown }) => {
@@ -215,6 +230,18 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     const message = { t: 'changed', session, summary: summary ?? null };
     if (connection.held) connection.held.push(message);
     else if (connection.ready) sendChange(connection, message);
+  };
+  // The questions asked with the tool before the sheet, whole, where they are not what the connection last heard. While a
+  // snapshot is out nothing is said: it reads them as it is sent. Nor before they are known (just after the spine's load,
+  // when an empty list would close every card of the page's): the snapshot goes without them, and they follow
+  const asksMoved = (connection: Live) => {
+    if (connection.held || !connection.ready || connection.asks === null) return;
+    const asks = connection.asks.list();
+    if (asks === null) return;
+    const now = JSON.stringify(asks);
+    if (connection.told?.get(ASKS) === now) return;
+    connection.told?.set(ASKS, now);
+    send(connection, { t: 'asks', asks });
   };
   // A snapshot, in §N's order: the hold, the service, discovery, the subscription, then the list. One begun before the
   // spine was lost reads a root that is gone (a yield releases it under the connection's
@@ -234,21 +261,26 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     try {
       connection.release ??= deps.hold('the sheet page: a live connection', true);
       const service = await deps.sheets.service();
+      const asked = (connection.asks = await deps.asks.service());
       await deps.discovery();
       if (!current()) return;
       connection.unsubscribe ??= deps.onEvent((owner, message) => {
-        if (owner === 'machine' && message.name === 'sheet.changed') changed(connection, message.payload);
+        if (owner !== 'machine') return;
+        if (message.name === 'sheet.changed') changed(connection, message.payload);
+        else if (message.name === 'attention.changed') asksMoved(connection); // each raised or settled question is one
       });
       const sessions = await service.list();
       const door = service.door();
       if (!current()) return;
       const held = connection.held;
       connection.held = null;
-      const now = toldOf(sessions, door);
+      const asks = asked.list();
+      if (asks === null) void asked.ready.then(() => connection.asks === asked && asksMoved(connection));
+      const now = toldOf(sessions, door, asks);
       if (!(connection.quiet && connection.ready && sameAs(connection.told, now))) {
         connection.ready = true;
         connection.told = now;
-        send(connection, { t: 'ready', v: 1, sessions, door });
+        send(connection, { t: 'ready', v: 1, sessions, door, ...(asks !== null && { asks }) });
       }
       for (const message of held) sendChange(connection, message);
     } catch (error) {
@@ -262,7 +294,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     connection.generation += 1;
     connection.held = null;
     connection.ready = false;
-    connection.told = null;
+    connection.told = connection.asks = null;
     send(connection, { t: 'unavailable', why });
   };
   // The holders' refresh: one timer while a paired connection is open, none otherwise
@@ -290,7 +322,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   };
 
   function open(ws: WebSocket): void {
-    const connection: Live = { ws, step: 'hello', browser: null, heard: Date.now(), listed: 0, release: null, unsubscribe: null, ready: false, held: null, generation: 0, told: null, quiet: false };
+    const connection: Live = { ws, step: 'hello', browser: null, heard: Date.now(), listed: 0, release: null, unsubscribe: null, ready: false, held: null, generation: 0, told: null, asks: null, quiet: false };
     live.add(connection);
     const late = () => closeWith(ws, CLOSE.refused, 'too late');
     let deadline = setTimeout(late, timing.helloMs);
@@ -372,6 +404,8 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
           return refuse(res, refusal(400)); // admit refuses it first: a live connection arrives as an upgrade
         case 'frame':
           return frames.serve(res, route.ticket);
+        case 'media':
+          return void media.serve(req, res, route.ticket).catch(failed);
         case 'frameMint': {
           const browser = pairing.check(credential!);
           if (browser === null) return refuse(res, refusal(401));
@@ -384,6 +418,11 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
         if (browser === null) return refuse(res, refusal(401));
         if (deps.boardOn() !== true) return refuse(res, refusal(404));
         return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed); // the act and a staging ask again before the command
+      }
+      if (isMessagesRoute(route)) {
+        const browser = pairing.check(credential!);
+        if (browser === null) return refuse(res, refusal(401));
+        return void messagesRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed);
       }
       if (!isSheetRoute(route)) return;
       // rule 1: everything that reads or changes a sheet requires a credential this server knows, and nothing of the
@@ -427,6 +466,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       refreshing();
       boardLive.close();
       frames.stop();
+      media.stop();
       for (const connection of live) closeWith(connection.ws, CLOSE.stopping, 'mawsd is stopping');
     },
   };

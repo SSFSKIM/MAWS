@@ -100,6 +100,23 @@ describe('a streamed thinking block’s time', () => {
     expect(thinkingRow()).toMatchObject({ live: false, durationMs: 5_000 });
   });
 
+  // `thinkingDisplay: "updates"`: the thought's time in one block, its summary in the next
+  it('a thought’s summary block goes on with the time of the block before it, streaming and at close', async () => {
+    const store = await transcript();
+    overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
+    vi.advanceTimersByTime(12_000);
+    overlay.receive({ kind: 'messages', messages: [thinking(1, 1)] });
+    expect(drawn.filter((row) => row.kind === 'thinking')).toHaveLength(1);
+    renderRow(thinkingRow(), { storeKey: store.key });
+    act(() => vi.advanceTimersByTime(1_000)); // the label's clock moves at each whole second
+    expect(label()).toBe('Still thinking · 12s');
+    cleanup();
+    overlay.receive({ kind: 'messages', messages: [tool(2, 2)] });
+    expect(drawn.filter((row) => row.kind === 'thinking')).toHaveLength(1);
+    renderRow(thinkingRow(), { storeKey: store.key });
+    expect(label()).toBe('Thought for 13s');
+  });
+
   it('a textless block leaves at close when it ran under a second, or was first seen already closed', () => {
     overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
     vi.advanceTimersByTime(900);

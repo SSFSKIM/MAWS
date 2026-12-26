@@ -11,6 +11,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { record } from '../../../../../../test/support/builders';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../../lane-a/terminal-records';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { connectCodeEvents } from '../../../ipc/events';
 import { panelHost, registerPanelTool, usePanelHost } from '../../../panel/host';
@@ -711,7 +712,7 @@ describe('files tool', () => {
   // E11's sitting (joint-sitting notes, A4 setup): a New chat's Files pane said "Could not list: unknown app session"
   // until the session started. Main now lists an unstarted session's location; the pane lists the roots again when the
   // intent's location changes (a project chosen after the pane opened), and before any is chosen says to open a session.
-  it("an unstarted session's pane follows its intent's location, and says to open a session before it has one", async () => {
+  it("an unstarted session's pane follows its intent's location, and says to choose a project before it has one", async () => {
     useSessions.setState((s) => {
       const records = new Map(s.records);
       records.delete(A);
@@ -728,12 +729,58 @@ describe('files tool', () => {
     act(() => useSetup.getState().applyIntents([intent(null)]));
     render(<TestHost />);
     openTool();
-    await waitFor(() => expect(screen.getByText(FILES_COPY.noSession)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(FILES_COPY.noFolderYet)).toBeTruthy());
     expect(screen.queryByRole('alert')).toBeNull();
     chosen = true;
     act(() => useSetup.getState().applyIntents([intent({ kind: 'directory', path: '/r' })]));
     await waitFor(() => expect(items()).toEqual(['r']));
     act(() => useSetup.setState({ intents: new Map() }));
+  });
+
+  // The right sidebar's five states (2026-12-23): a session no answer could list is not asked about, is told in its own
+  // words, and lists by itself once what caused it is gone.
+  describe('a session whose folders cannot be listed', () => {
+    const standing = () => document.querySelector('[data-files-tree] [data-standing]')?.getAttribute('data-standing') ?? null;
+    const rootsAsked = () => main.callsOf('files.list').filter((input) => input.path === undefined).length;
+    const put = (session: SessionRecord | null) =>
+      act(() =>
+        useSessions.setState((s) => {
+          const records = new Map(s.records);
+          if (session === null) records.delete(A);
+          else records.set(A, session);
+          return { records };
+        }),
+      );
+
+    it('one with no folder says so, never that a folder is outside its folders', async () => {
+      put(record(A, { directory: '', worktree: null, additionalDirectories: [] }));
+      render(<TestHost />);
+      openTool();
+      await waitFor(() => expect(standing()).toBe('nothing'));
+      expect(screen.getByText(FILES_COPY.standing.none)).toBeTruthy();
+      expect(rootsAsked()).toBe(0);
+      put(record(A, { directory: '/r', additionalDirectories: ['/docs'] }));
+      await waitFor(() => expect(item('r')).toBeTruthy());
+      expect(standing()).toBeNull();
+    });
+
+    it('one a terminal runs on another machine asks nothing until its machine gave its record, and says why it did not', async () => {
+      put(null);
+      act(() => (useSessions.setState({ listed: new Map([[A, { lane: 'A', mine: true } as never]]) }), applyRemoteTerminal({ appSessionId: A, standing: 'reading', record: null })));
+      try {
+        render(<TestHost />);
+        openTool();
+        await waitFor(() => expect(standing()).toBe('reading'));
+        act(() => applyRemoteTerminal({ appSessionId: A, standing: 'too-old', record: null }));
+        expect(standing()).toBe('not-offered');
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+        expect(rootsAsked()).toBe(0);
+        act(() => applyRemoteTerminal({ appSessionId: A, standing: 'held', record: record(A, { directory: '/r', additionalDirectories: ['/docs'] }) }));
+        await waitFor(() => expect(item('r')).toBeTruthy());
+      } finally {
+        act(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
+      }
+    });
   });
 
   // F2a review 4: main lists a new worktree's repository until the setup makes the worktree, then the worktree; the
@@ -1973,6 +2020,27 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     fireEvent.click(await screen.findByText('docs'));
     await waitFor(() => expect(document.querySelector('[data-notice="refused"]')).not.toBeNull());
     expect(document.querySelector('[data-notice="refused"] span')!.textContent).toBe('This folder is outside the folders this session works in on studio.');
+  });
+
+  // The right sidebar's five states: a machine that is away is no failure to read, and its files come back with it
+  it('says its machine is away where the folders cannot be asked for, and lists them when it is back, unasked', async () => {
+    let up = false;
+    main = installFakeMain((name, input) => {
+      if (QUIET[name]) return QUIET[name];
+      if (name !== 'files.list') return answer();
+      if (!up) return fail('files.list: machine studio is not reachable', 'host_unavailable');
+      return answer(input.path === undefined ? { root: null, path: '', entries: [dir('/r')], truncated: false } : { root: '/r', path: input.path, entries: [], truncated: false });
+    });
+    rosterSays(T, { state: 'down', since: '2026-01-01T00:00:00.000Z' });
+    act(() => useLayout.getState().goTo(T));
+    render(<TestHost />);
+    act(() => void panelHost.addTool('files', { appSessionId: T }));
+    await waitFor(() => expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('studio is offline'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    up = true;
+    act(() => rosterSays(T, { state: 'up' }));
+    await waitFor(() => expect(item('r')).toBeTruthy());
+    expect(document.querySelector('[data-standing="away"]')).toBeNull();
   });
 
   it('for a terminal session there the row keeps U6e’s sentence', async () => {

@@ -34,6 +34,7 @@ export interface BoardWatchDeps {
   on: Promise<boolean>; // the board's switch, asked once (Q2)
   wakes(): boolean; // false until M4 gives the waker's answer
   emit(state: BoardState): void;
+  onShellAnswer?(listener: () => void): () => void; // the login shell said its environment (ShellSource): what could not be read without it is read again
   clock?: { now(): number; every(ms: number, run: () => void): () => void }; // the tests' clock
 }
 
@@ -158,6 +159,10 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     void check(); // the first stamp, and so the first read, at the start
   });
 
+  const offShell = deps.onShellAnswer?.(() => {
+    if (on && !stopped && snapshot === null) refresh();
+  });
+
   return {
     state: () => state,
     answer: () => switched.then((isOn) => (isOn ? started : undefined)).then(() => state),
@@ -173,6 +178,7 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     feed: take,
     stop() {
       stopped = true;
+      offShell?.();
       for (const cancel of timers.splice(0)) cancel();
       readListeners.clear();
       stampListeners.clear();

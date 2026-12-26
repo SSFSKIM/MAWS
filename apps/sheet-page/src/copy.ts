@@ -79,3 +79,28 @@ export const BOARD = {
   stageBusy: 'Another file is being attached.', // the Task Board's B7 (§37), own: a staging answered `busy`, sent again
   stageTooLarge: 'The file is larger than the board takes.', // the Task Board's B7, own: a staging past the most a file may hold
 } as const;
+
+// Messages (docs/doperpowers/specs/2026-12-24-messages-page-design.md)
+export const MESSAGES = {
+  name: 'Messages',
+  projects: 'Projects',
+  allProjects: 'All projects', // the link back, in the bar below 900 px on a project
+  noProject: 'No project', // the sessions that belong to none
+  unread: 'Unread',
+  all: 'All',
+  count: (n: number) => `${n} unread`,
+  readAll: 'Mark all read',
+  older: 'Show older',
+  waiting: 'Waiting for your answer', // open in the session itself: its sheet does not hold it
+  toSheet: 'Answer it',
+  openIn: (title: string) => `Open ${title} in MAWS`,
+  appClosed: 'MAWS is not open.',
+  noRecord: 'MAWS has no record of this session.',
+  none: 'No messages on this Mac', // nothing in the last 30 days
+  noneNote: 'What a session tells you appears here.',
+  choose: 'Choose a project.',
+  allRead: 'Nothing unread here',
+  noneHere: 'No messages from this project in the last 30 days',
+  unavailable: 'Messages are not available right now.',
+  failed: 'Messages could not be read. Trying again.',
+} as const;

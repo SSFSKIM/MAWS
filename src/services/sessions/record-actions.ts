@@ -168,7 +168,7 @@ async function stillItsOwn(s: Setup, appSessionId: AppSessionId, seen: SessionRe
 // The engine's store as the delete sheet names it: the config home the engine reads (C4's `resolveStorePaths` over the
 // environment the engine receives), `~`-abbreviated under the home directory C4 resolves `~/.claude` from, so a scratch
 // config home reads as itself.
-export function storeLabel(env: NodeJS.ProcessEnv): string {
+function storeLabel(env: NodeJS.ProcessEnv): string {
   const { configHome } = resolveStorePaths(env);
   const home = homedir();
   return configHome === home ? '~' : configHome.startsWith(`${home}/`) ? `~${configHome.slice(home.length)}` : configHome;

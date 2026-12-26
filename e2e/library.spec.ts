@@ -262,10 +262,10 @@ function rewindIndexTo9(path: string): void {
     const template = new DatabaseSync(':memory:');
     try {
       for (const migration of MIGRATIONS.filter((m) => m.version <= 9)) template.exec(migration.sql);
-      // the opener adds every ADDED_COLUMNS entry at any version (P5 O7 M4), so a version-9 index this build opened has them
-      for (const added of ADDED_COLUMNS) template.exec(`ALTER TABLE ${added.table} ADD COLUMN ${added.column} ${added.definition}`);
-      // and every ADDED_TABLES entry, with its indexes (P5 O8 M7b), which a rewind leaves in place as the build before keeps them
+      // the opener makes every ADDED_TABLES entry at any version, with its indexes (P5 O8 M7b), which a rewind leaves in place as the build before keeps them
       for (const added of ADDED_TABLES) template.exec(added.sql);
+      // and then adds every ADDED_COLUMNS entry, some of them to those tables (P5 O7 M4), so a version-9 index this build opened has them
+      for (const added of ADDED_COLUMNS) template.exec(`ALTER TABLE ${added.table} ADD COLUMN ${added.column} ${added.definition}`);
       template.exec('PRAGMA user_version = 9');
       expect(schemaOf(db), 'the rewound index is a version-9 index').toEqual(schemaOf(template));
     } finally {
@@ -982,7 +982,7 @@ test('an agent deletes its own draft while a tab shows it: the row reads Deleted
     // the session's row: Deleted with Undo; Undo brings the draft back
     await showChat(page, parent); // the draft is a tab of this session's space, left in front
     const main = page.locator('[data-region="main"]');
-    await expect(main.getByText(REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(REPLY)).toBeVisible({ timeout: 20_000 });
     const row = main.locator(`section.transcript-artifact[data-artifact="${draft.artifactId}"]`);
     await expect(row.locator('[data-artifact-heading]')).toHaveText('Deleted Draft plan');
     const undo = row.getByRole('button', { name: 'Undo', exact: true });

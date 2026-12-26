@@ -26,7 +26,9 @@ const notKept = failureOf({ code: 'internal', message: 'the answer was not kept:
 
 const studio = (mine: boolean | null) => ({ machine: 'studio', mine });
 
-type Row = [string, FileFailure, { machine: string | null; mine: boolean | null }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
+const held = { machine: 'studio', mine: true, terminal: true } as const; // a session a terminal runs there
+
+type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
 
 // [what, failure, where, subject, cause, lines, retry]
 const ROWS: Row[] = [
@@ -34,6 +36,7 @@ const ROWS: Row[] = [
 
   // another machine, the plain read
   ['outside there, the plain read', plain(OUTSIDE), studio(true), 'file', 'outside', ['This file is outside the folders this session works in on studio.', ASK], false],
+  ['grade, a session a terminal runs there: no Retry, which could not help', refusedBy('grade'), held, 'file', 'not-offered', ['A terminal on studio runs this session, and MAWS there sends no files for it.', 'Open it in MAWS on studio.'], false],
   ['a link that closed mid-call', refusedBy('closed'), studio(true), 'file', 'other', [OTHER_FILE], false],
 
   // another machine, the outside act (U6f): its answer leads with "Not opened: "

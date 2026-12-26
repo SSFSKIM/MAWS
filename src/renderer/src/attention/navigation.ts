@@ -71,6 +71,12 @@ function navigate({ appSessionId, attentionId }: EventPayload<'attention.navigat
   openItem(id, item, requestOf(item));
 }
 
+/** Opens the session at a request of its own that waits (null: at the session). */
+export function openAtRequest(appSessionId: AppSessionId, request: AttentionId | null): void {
+  goToSession(appSessionId);
+  if (request !== null) showWaiting(appSessionId, request);
+}
+
 // P2-C start (2026-10-10; M6): an owner-channel item opens at its anchor in the report (anchor.ts); any other, its session
 // UX wave U1b: and then its request, `request` (null: its oldest waiting; absent: none)
 function openItem(appSessionId: AppSessionId, item: AttentionItem | undefined, request?: AttentionId | null): void {

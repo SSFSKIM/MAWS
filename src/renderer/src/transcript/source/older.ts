@@ -19,6 +19,7 @@ export interface Page {
   events: SessionEvent[];
   complete: boolean;
   earlier?: EventId;
+  olderMessage?: true; // the history before it holds a message to the person
   sought?: HistorySought; // asked with a message to seek
 }
 
@@ -93,12 +94,13 @@ export class HistoryPager implements OlderPages {
   }
 
   // The source's snapshot answered from the host: the store starts over from `events`.
-  // `cronHistory`: what the snapshot's newest window carried of its older history's cron calls (none once whole).
-  started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS): void {
+  // `cronHistory`: what the snapshot's newest window carried of its older history's cron calls (none once whole);
+  // `olderMessage`: whether that history holds a message to the person.
+  started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS, olderMessage = false): void {
     this.generation += 1;
     this.earlier = earlier;
     this.held = earlier === null ? [] : [...events];
-    this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory });
+    this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory, olderMessage: earlier !== null && olderMessage });
   }
 
   // Events the source handed the store after its snapshot.
@@ -172,7 +174,7 @@ export class HistoryPager implements OlderPages {
         if (total !== null) progress?.(Math.min(1, walked / total));
         before = page.earlier;
       }
-      this.take(pages[0]!.earlier ?? null, pages.flatMap((page) => page.events));
+      this.take(pages[0]!, pages.flatMap((page) => page.events));
       return { outcome: 'found' };
     } catch (error) {
       if (!current()) return { outcome: 'stopped' };
@@ -205,16 +207,17 @@ export class HistoryPager implements OlderPages {
     return page;
   }
 
-  // Older events joined the history: they go before all of it, and the store rebuilds the key.
-  private take(earlier: EventId | null, events: SessionEvent[]): void {
-    this.earlier = earlier;
+  // Older events joined the history: they go before all of it, and the store rebuilds the key. `oldest`: the page they
+  // begin with, which says what is older still.
+  private take(oldest: Page, events: SessionEvent[]): void {
+    this.earlier = oldest.earlier ?? null;
     const history = [...this.place(events, this.earlier === null), ...this.held];
     // With no store attached the page is let go: the next snapshot asks the host for the newest window again (the
     // batches of the time between were never held).
     this.rebuilt = this.rebuilds.size > 0 ? history : null;
     if (this.rebuilt === null) this.started([], null);
     for (const listener of [...this.rebuilds]) listener(); // the store stages the rebuild first, then the view hears the page
-    this.state.setState((state) => ({ more: this.earlier !== null, loadingOlder: false, revision: state.revision + 1 }));
+    this.state.setState((state) => ({ more: this.earlier !== null, loadingOlder: false, revision: state.revision + 1, olderMessage: this.earlier !== null && oldest.olderMessage === true }));
   }
 
   private async load(before: EventId, generation: number): Promise<void> {
@@ -222,7 +225,7 @@ export class HistoryPager implements OlderPages {
     try {
       const page = await this.read(before, () => generation === this.generation);
       if (generation !== this.generation) return;
-      this.take(page.earlier ?? null, page.events);
+      this.take(page, page.events);
     } catch (error) {
       if (generation !== this.generation) return;
       const message = error instanceof Error ? error.message : String(error);

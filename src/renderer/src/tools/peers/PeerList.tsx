@@ -18,6 +18,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
+import { useMachineMark } from '../../app/machine-mark';
+import { Standing } from '../../ui/standing';
 import { PEERS_COPY } from './copy';
 import { openPeersOf, useOpenPeers } from './open-peers';
 import { PeerRow } from './PeerRow';
@@ -49,6 +51,7 @@ interface Tree {
 export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTop, inView, onOpen }: Props) {
   const answer = usePeers((s) => s.answers.get(appSessionId));
   const open = useOpenPeers((s) => openPeersOf(s, appSessionId));
+  const mark = useMachineMark(appSessionId);
   const scroller = useRef<HTMLDivElement>(null);
   const [restoreTo] = useState(scrollTop); // a remount returns to where the list was
   useLayoutEffect(() => {
@@ -57,9 +60,9 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
 
   if (answer === undefined) {
     return (
-      <p data-view="list" aria-busy="true" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">
-        {PEERS_COPY.reading}
-      </p>
+      <div data-view="list" aria-busy="true" className="h-full">
+        <Standing state={{ kind: 'reading', what: PEERS_COPY.reading, retry: () => retryPeers(appSessionId, appSessionId) }} />
+      </div>
     );
   }
   if (!answer.ok) return <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} />;
@@ -67,7 +70,9 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
   const started = answer.spawned.filter((peer) => peer.state !== 'ended');
   const ended = answer.spawned.filter((peer) => peer.state === 'ended');
   if (answer.spawner === null && answer.spawned.length === 0) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{PEERS_COPY.empty}</p>;
+    // a machine that is away is out of the listing, which then says nothing of its sessions
+    if (!mark.local && mark.offline) return <Standing state={{ kind: 'away', machine: mark.name, since: mark.since, returns: PEERS_COPY.returns }} />;
+    return <Standing state={{ kind: 'nothing', title: PEERS_COPY.empty, detail: PEERS_COPY.emptyDetail }} />;
   }
   return (
     <div data-view="list" ref={scroller} onScroll={(e) => handle.setScrollTop(e.currentTarget.scrollTop)} className="flex h-full min-h-0 flex-col overflow-auto">

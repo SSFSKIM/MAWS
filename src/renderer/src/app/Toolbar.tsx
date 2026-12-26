@@ -21,8 +21,7 @@ import { selectNeedsYou, useAttention } from '../stores/attention';
 import { WAITING_TONE_CLASS, waitingTone } from '../attention/derive'; // the question sheet's C3 look wave (L5)
 import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
-import { branchLabel } from '../sessions/branch-label';
-import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
+import { placeWords } from '../sessions/gone-folder';
 import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
 import { OverviewIcon } from '../ui/workspace-icons';
 import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
@@ -30,6 +29,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
+import { PageAsTab } from '../pages/ways';
 import { ProjectTitle } from '../projects/ProjectTitle';
 import type { GroupKey } from '../triage/places';
 import { useShellGeometry, useShellView } from './shell-view';
@@ -80,7 +80,7 @@ export function toolbarTitle(
       const record = records.get(tab.appSessionId);
       const row = record ? undefined : listed.get(tab.appSessionId)?.title.trim(); // P5 O9 M9: a session of another machine has its row alone
       const title = row || displayTitle(record); // no record yet (an unstarted session) or no title yet: "New chat"
-      return { title: tab.kind === 'agent' ? `${title} · agent` : title, branch: branchLabel(record ? workingBranch(record) : null) }; // W9 (H2); UX wave U8c-2: the working folder's
+      return { title: tab.kind === 'agent' ? `${title} · agent` : title, branch: record ? placeWords(record) : null }; // W9 (H2); UX wave U8c-2: the working folder's
     }
     case 'file':
       return { title: basename(tab.path), branch: null };
@@ -166,6 +166,7 @@ export function Toolbar() {
         <div data-chrome-slot="1" className="contents" />
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1 px-2">
+        {destination !== null && <PageAsTab destination={destination} />}
         {destination === null && <SurfaceRow maxIcons={surfaceIcons} overflowControls={<>
           {appSessionId && <SessionMenuOverflow appSessionId={appSessionId} />}
         </>} />}

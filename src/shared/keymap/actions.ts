@@ -211,7 +211,16 @@ export const ACTIONS = {
   'transcript.markAllRead':  { title: 'Mark all read',            chord: null,           sink: 'renderer', menu: null, scope: 'app' },
   // P3-G (§D4.4): Mark up over the selected panel tab's surface, as the panel header's button does; unbound by default
   'markup.start':            { title: 'Mark up',                  chord: null,           sink: 'renderer', menu: null, scope: 'app' },
+  // The sidebar's pages as tabs of the session in front (`pages/ways.tsx`), in the palette alone; each registered while there is one
+  'page.taskBoard':          { title: 'Open Inbox as a tab',         chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.projects':           { title: 'Open Projects as a tab',      chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.pulls':              { title: 'Open Pull requests as a tab', chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.library':            { title: 'Open Artifacts as a tab',     chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.customize':          { title: 'Open Customize as a tab',     chord: null,        sink: 'renderer', menu: null, scope: 'app' },
 } as const satisfies Record<string, ActionSpec>;
+
+// Rows for a developer's window alone: a packaged app offers none of them, in its menus, palette or shortcut lists.
+export const DEVELOPER_ACTIONS: ReadonlySet<keyof typeof ACTIONS> = new Set(['diagnostics.open']);
 
 export type ActionId = keyof typeof ACTIONS;
 export const ACTION_IDS = Object.keys(ACTIONS) as [ActionId, ...ActionId[]];

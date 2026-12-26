@@ -5,7 +5,7 @@
 // (test/support/fake-sminos-board.mjs) replays the pin's door; small shell stand-ins exit as a row of the table needs.
 // No test here reaches an installed sminos.
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { boardEnvironment } from './cli';
 import { namelessFile } from './files';
 import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -37,7 +38,7 @@ function service(cli: string, { shell = {}, timing, wakes }: { shell?: Record<st
   const parent = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: '4242', CLAUDECODE: '1' };
   const board = createTaskBoardService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
     env: { ...parent },
     configHome: Promise.resolve(join(home, 'no-config')),
     copies: join(tempDir(), 'copies'),
@@ -176,7 +177,7 @@ describe('the board’s service reads each exit as §8’s table says', { timeou
 
   it('no sminos, one named by a relative path, one older than the sheet, one gone after it was proven', async () => {
     const home = tempDir();
-    const none = createTaskBoardService({ home: Promise.resolve(home), shell: Promise.resolve({}), env: {}, configHome: Promise.resolve(home), copies: join(home, 'copies'), locate: { underTest: true } });
+    const none = createTaskBoardService({ home: Promise.resolve(home), shell: knownShell({}), env: {}, configHome: Promise.resolve(home), copies: join(home, 'copies'), locate: { underTest: true } });
     expect(await none.board()).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await none.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await service('sminos').board.board()).toMatchObject({ ok: false, why: 'not-runnable' });
@@ -225,8 +226,8 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     const record = (reason: unknown) => void unhandled.push(reason);
     process.on('unhandledRejection', record);
     try {
-      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
-      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: Promise.reject(new Error('the capture failed')), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
+      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
+      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: knownShell(() => { throw new Error('the capture failed'); }), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
       await sleep(50); // a rejection nobody handles is reported by now
       expect(unhandled).toEqual([]);
       expect(await noHome.board()).toMatchObject({ ok: false, why: 'failed' });
@@ -328,7 +329,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
   };
   const fileRuns = (heard: string) => heardCalls(heard).filter((call) => call.argv[1] === 'file');
 
-  it('answers a file’s pages in order from one run of `sminos task file`, each with its size and kind; a later read within the idle time runs nothing, one after it runs again', async () => {
+  it('answers a file’s pages in order from where sminos keeps it, each with its size and kind, and runs no command', async () => {
     const heard = join(tempDir(), 'heard.jsonl');
     const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard }, timing: { heldIdleMs: 300 } });
     const bytes = Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024 + 17, 7)]);
@@ -342,21 +343,34 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     expect(Buffer.concat(pages).equals(bytes)).toBe(true);
     expect(pages.map((page) => page.length)).toEqual([ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES, 17 + PNG.length]);
     expect(await board.file(id, bytes.length, 10)).toEqual({ ok: true, kind: 'image/png', bytes: bytes.length, content: '' }); // past its end: none
-    expect(fileRuns(heard).map((call) => call.argv)).toEqual([['task', 'file', id]]);
-    await sleep(500);
+    await sleep(500); // let go, and opened again
     expect(await board.file(id, 0, 8)).toMatchObject({ ok: true, content: PNG.subarray(0, 8).toString('base64') });
-    expect(fileRuns(heard)).toHaveLength(2);
+    expect(fileRuns(heard)).toEqual([]);
     board.stop();
   });
 
-  it('runs one `sminos task file` for reads asked together', async () => {
-    const heard = join(tempDir(), 'heard.jsonl');
-    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
-    const id = hold(home, PNG);
-    const answers = await Promise.all([board.file(id, 0, 4), board.file(id, 4, 4), board.file(id, 0, 64)]);
-    expect(answers.map((answer) => answer.ok && Buffer.from(answer.content, 'base64').length)).toEqual([4, 4, PNG.length]);
-    expect(fileRuns(heard)).toHaveLength(1);
+  it('has a file it does not find there from one run of `sminos task file` for reads asked together, and follows no link that stands in its place', async () => {
+    const runs = join(tempDir(), 'runs');
+    const { home, board } = service(shellStandIn(`echo "$3" >> "${runs}"; printf '\\211PNG\\r\\n\\032\\nfrom the command'`));
+    const id = 'c'.repeat(64);
+    mkdirSync(join(home, 'tasks', 'files'), { recursive: true });
+    writeFileSync(join(home, 'elsewhere.png'), PNG);
+    symlinkSync(join(home, 'elsewhere.png'), join(home, 'tasks', 'files', `${id}.png`));
+    const answers = await Promise.all([board.file(id, 0, 4), board.file(id, 4, 4), board.file(id, 8, 64)]);
+    expect(answers.map((answer) => answer.ok && Buffer.from(answer.content, 'base64').toString('latin1'))).toEqual(['\x89PNG', '\r\n\x1a\n', 'from the command']);
+    expect(readFileSync(runs, 'utf8')).toBe(`${id}\n`);
     board.stop();
+  });
+
+  // A 60 MB video took the command twenty seconds on a loaded Mac, and a bound on the whole run lost it every time
+  it('waits for a command that goes on printing for as long as it takes, and gives up on one that says nothing', async () => {
+    const timing = { fileMs: 1_500 };
+    const slow = service(shellStandIn(`printf '\\211PNG\\r\\n\\032\\n'; for i in 1 2 3 4 5 6; do sleep 0.4; printf x; done`), { timing }).board;
+    expect(await slow.file('a'.repeat(64), 0, 64)).toMatchObject({ ok: true, bytes: 14 });
+    slow.stop();
+    const silent = service(shellStandIn('sleep 30'), { timing }).board;
+    expect(await silent.file('a'.repeat(64), 0, 64)).toEqual({ ok: false, why: 'failed' });
+    silent.stop();
   });
 
   it('answers `gone` for an id the store holds none of, for bytes of no kind and for bytes past their bound; an id that is not 64 hex runs nothing', async () => {
@@ -454,7 +468,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     };
     const board = createTaskBoardService({
       home: Promise.resolve(tempDir()),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
+      shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
       env: {},
       configHome: Promise.resolve(join(tempDir(), 'no-config')),
       copies: join(tempDir(), 'copies'),
@@ -635,7 +649,7 @@ describe('the board’s service and linked copies', { timeout: 30_000 }, () => {
     return Buffer.concat(pages);
   };
 
-  it('answers a text copy’s pages in order from one run of `sminos task file`, its kind read from the whole of its bytes; `file` answers it `gone`, from the same held copy', async () => {
+  it('answers a text copy’s pages in order from where sminos keeps it, its kind read from the whole of its bytes; `file` answers it `gone`', async () => {
     const heard = join(tempDir(), 'heard.jsonl');
     const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
     // a log of more than two pages, with a character split across a page's edge, so the judge reads it piece by piece
@@ -645,7 +659,7 @@ describe('the board’s service and linked copies', { timeout: 30_000 }, () => {
     expect(whole.equals(text)).toBe(true);
     expect(await board.linked(id, 0, 4)).toEqual({ ok: true, kind: 'text/plain', bytes: text.length, content: Buffer.from('aaaa').toString('base64') });
     expect(await board.file(id, 0, 4)).toEqual({ ok: false, why: 'gone' }); // no file's kind
-    expect(fileRuns(heard).map((call) => call.argv)).toEqual([['task', 'file', id]]); // one run, shared by both
+    expect(fileRuns(heard)).toEqual([]);
     board.stop();
   });
 

@@ -39,6 +39,7 @@ import { registerMachineOps } from '../../../../src/services/machine-ops';
 import { registerSheetRemote, type SheetBindings } from '../../../../src/services/sheet/remote';
 import { createSheetService, registerSheet } from '../../../../src/services/sheet/service';
 import { fakeBus } from '../../../../test/support/fake-bus';
+import { knownShell } from '../../../../test/support/known-shell';
 import { fakeServices, type FakeServices } from '../../../../test/endpoint/fake-services';
 import { startLocalHub, LOCAL_ORG, type LocalHub, type Member } from '../../../../test/endpoint/local-hub';
 import { newDevice, revokedDevice } from '../../../../test/endpoint/org-fixtures';
@@ -530,7 +531,7 @@ function sheetMachine(host: FakeEngineHost) {
   const bus = fakeBus();
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

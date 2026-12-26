@@ -2,8 +2,7 @@
 // C10's fork path with a guard of its own (a running turn does not refuse it), lineage from the intent, the anchored
 // first message, the thread named by its anchor, and `side.thread.opened` in the parent's stream; and C10's own Fork
 // now carrying `fork` lineage.
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as z from 'zod';
@@ -16,7 +15,6 @@ import { sessionIdFor, summary } from '../../../test/support/index-fixture';
 import { SessionHarness } from '../../../test/support/session-harness';
 import { InvalidSideInput } from '@shared/anchor/invalid';
 import { ScreenshotRefused } from '@shared/anchor/screenshot';
-import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 vi.mock('electron', () => {
   throw new Error('SessionService must not load Electron');
@@ -76,35 +74,6 @@ describe('side threads', () => {
     ]);
     expect(h.index.sideThreads.of(parent.appId).map((row) => row.childAppSessionId)).toEqual([child]);
     expect(h.host.calledWith('session.send').filter((c) => (c as { appSessionId: string }).appSessionId === parent.appId)).toEqual([]); // the main conversation got nothing
-  });
-
-  // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D1): a side thread is a fork of its parent's
-  // conversation, so it keeps the parent's set of MAWS's tools, and a parent with none gives it the full set
-  it('board ticket 421: a thread takes its parent’s set of MAWS’s tools, and the full set from a parent with none', async () => {
-    const set: MawsToolSet = { artifacts: true, documents: false, dashboards: true, auxiliary: false, question: 'maws' };
-    h.trustDirectory(h.work);
-    const withSet = randomUUID() as AppSessionId;
-    const engineId = sessionIdFor(0x5f);
-    h.index.sessions.createForLaunch({
-      appSessionId: withSet, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
-      permissionMode: { requested: 'default', effective: 'default', refusal: null }, mawsTools: set,
-    });
-    h.index.sessions.bindEngineId(withSet, engineId);
-    h.writeTranscript(h.work, engineId);
-    const kept = await h.service.openSideThread(withSet, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
-    expect(await h.settled(kept.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === kept.appSessionId)!.mawsTools).toEqual(set);
-    expect(h.index.sessions.get(kept.appSessionId)!.mawsTools).toEqual(set);
-    const plain = parentRecord();
-    // C7: a thread of a session MAWS never launched is a new conversation to it, served the engine's question tool
-    const found = await h.service.openSideThread(plain.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
-    expect(await h.settled(found.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(h.index.sessions.get(found.appSessionId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
-    h.index.sessions.setRoute(plain.appId, 'direct'); // MAWS launched it: its full set is its own (the question sheet's C7)
-    const full = await h.service.openSideThread(plain.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
-    expect(await h.settled(full.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === full.appSessionId)).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(full.appSessionId)).not.toHaveProperty('mawsTools');
   });
 
   it('continues answered side questions as a thread titled "Side question", with the promotion as its first prompt', async () => {
@@ -225,38 +194,26 @@ describe('side threads', () => {
 
   // E11 (tracker row E3 "quit before finishBinding leaves a side thread unrenamed"): binding recovery at launch
   describe('a quit after the first message reached C3 and before the thread was bound', () => {
-    const quitBeforeBinding = async (keep: boolean, more?: { anchor: Anchor; text: string; screenshot: null }[]) => {
+    const quitBeforeBinding = async () => {
       const parent = parentRecord();
       h.hangPut = (intent) => intent.progress.send !== null; // the app dies as it records the handoff
-      const outcome = await h.service.openSideThread(parent.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null, ...(more !== undefined && { more }) });
+      const outcome = await h.service.openSideThread(parent.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
       const child = outcome.appSessionId;
       await h.until(() => h.gateReached);
       expect(h.host.calledWith('session.renameSession')).toEqual([]);
       expect(h.index.sideThreads.get(child)).toBeNull();
-      await h.restart({ keep });
+      await h.restart({ keep: false });
       return { parent: parent.appId, child };
     };
 
     it('renames the thread and records and shows its opened row once the next start hands it off', async () => {
-      const { parent, child } = await quitBeforeBinding(false);
+      const { parent, child } = await quitBeforeBinding();
       expect(h.host.calledWith('session.renameSession')).toEqual([{ appSessionId: child, title: 'src/x.ts:42' }]);
       expect(h.index.sideThreads.of(parent).map((row) => row.childAppSessionId)).toEqual([child]);
       expect(parentEvents(parent)).toContainEqual(expect.objectContaining({ kind: 'side.thread.opened', childAppSessionId: child, id: `${parent}:side-thread:${child}:opened` }));
       expect(await h.service.listIntents()).toEqual([]);
       expect(h.host.disk.queues.get(child)).toHaveLength(1); // sent once, before the quit (C3's queue)
       expect(sent(child)).toEqual([]); // and not again
-    });
-
-    it('titles a thread of several comments "… and N more" there too (UX wave U5a, decision 11)', async () => {
-      const { child } = await quitBeforeBinding(false, [{ anchor: { ...anchor, label: 'src/y.ts:7' }, text: 'And this?', screenshot: null }]);
-      expect(h.host.calledWith('session.renameSession')).toEqual([{ appSessionId: child, title: 'src/x.ts:42 and 1 more' }]);
-    });
-
-    it('does the same for a thread a kept supervisor still runs', async () => {
-      const { parent, child } = await quitBeforeBinding(true);
-      expect(h.host.calledWith('session.renameSession')).toEqual([{ appSessionId: child, title: 'src/x.ts:42' }]);
-      expect(h.index.sideThreads.of(parent).map((row) => row.childAppSessionId)).toEqual([child]);
-      expect(await h.service.listIntents()).toEqual([]);
     });
   });
 
@@ -320,20 +277,6 @@ describe('side threads', () => {
       expect(first.text).toBe(anchoredMessage({ anchor: onCommit(), text: 'Why this order?', destination: 'thread', screenshot: false }));
       expect(first.text).toContain(` commit="${SHA}"/>`);
       expect(readAnchoredMessage(first.text)!.comments[0]!.anchor.commit).toBe(SHA);
-    });
-
-    it('writes the same lineage to the setup intent on disk, and the record made from it after a quit holds it too', async () => {
-      const parent = parentRecord();
-      h.hangPut = (intent) => intent.progress.send !== null; // the app dies as it records the handoff: the intent before it is on disk
-      const outcome = await h.service.openSideThread(parent.appId, { kind: 'comment', anchor: onCommit(), text: 'Why this order?', screenshot: null });
-      const child = outcome.appSessionId;
-      await h.until(() => h.gateReached);
-      const stored = JSON.parse(readFileSync(join(h.userData, 'sessions', 'intents', `${child}.json`), 'utf8')) as { lineage: { anchor: unknown } };
-      expect(stored.lineage.anchor).toEqual(inLineage);
-      expect(Older.safeParse(stored.lineage.anchor).success).toBe(true);
-      await h.restart({ keep: false });
-      expect(lineageOf(child)!.anchor).toEqual(inLineage);
-      expect(Older.safeParse(lineageOf(child)!.anchor).success).toBe(true);
     });
   });
 

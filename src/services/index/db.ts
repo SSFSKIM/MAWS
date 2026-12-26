@@ -249,8 +249,8 @@ export function openDb(
     const absentTables = tables.filter((table) => !hasTable(db, table.table));
     if (absent.length > 0 || absentTables.length > 0) {
       db.exec('BEGIN IMMEDIATE');
+      for (const table of absentTables) db.exec(table.sql); // first: a column can be an added table's
       for (const column of absent) db.exec(`ALTER TABLE ${column.table} ADD COLUMN ${column.column} ${column.definition}`);
-      for (const table of absentTables) db.exec(table.sql);
       db.exec('COMMIT');
     }
   } catch (error) {

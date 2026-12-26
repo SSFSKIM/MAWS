@@ -12,7 +12,9 @@
 import { createContext, useContext } from 'react';
 import type { Element } from 'hast';
 import { Markdown } from '../../transcript/view/markdown/Markdown';
-import { MESSAGE } from './copy';
+import type { Row } from '../../transcript/model/rows';
+import { NO_ACTIONS, useActions } from '../../transcript/view/context';
+import { MESSAGE, RELAYED } from './copy';
 import './view.css';
 
 // The label's words: the bullet before the first message of a text block and before a message-tool call (the engine
@@ -48,7 +50,31 @@ export function MessageView({ text }: { text: string }) {
     <div className="transcript-answer">
       <div className="owner-message-ink">
         <MessageLabel first />
-        <Markdown markdown={text} live={false} />
+        <Markdown markdown={text} live={false} pictures />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A subagent's message to the person, or their reply to it: a message of the same drawing, whose label's line says which
+ * subagent, by its task; pressing the task opens it where the mount can.
+ */
+export function RelayedView({ direction, task, agent, text }: Pick<Extract<Row, { kind: 'relayed' }>, 'direction' | 'task' | 'agent' | 'text'>) {
+  const { openSubagent } = useActions();
+  const open = agent === null || openSubagent === NO_ACTIONS.openSubagent ? null : () => openSubagent(agent);
+  return (
+    <div className="transcript-answer">
+      <div className="owner-message-ink">
+        <div className="owner-message-label" data-relayed={direction}>
+          <span className="owner-message-bullet">{MESSAGE.bullet}</span>
+          {direction === 'from' ? MESSAGE.label : MESSAGE.reply}
+          <span className="owner-message-of">
+            {` · ${direction === 'from' ? RELAYED.from : RELAYED.to} `}
+            {open === null ? task : <button type="button" className="transcript-name-link" title={RELAYED.open} onClick={open}>{task}</button>}
+          </span>
+        </div>
+        <Markdown markdown={text} live={false} pictures />
       </div>
     </div>
   );

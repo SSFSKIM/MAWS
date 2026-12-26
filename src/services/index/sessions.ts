@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import * as z from 'zod';
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
 import { CreatedPullSchema, withCreated, type CreatedPull } from '@shared/graph/pull-request';
-import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
+import { SessionRecordSchema, type LaunchedBy, type Lineage, type SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import { branchName } from '@shared/sessions/branch';
@@ -41,7 +41,7 @@ import { countLines } from '@shared/composer/pasted-framing';
 import { pastedPlaceholder, replacePasted } from '@shared/composer/pasted-content';
 import { planPromptOpened } from '@shared/engine/host-prompts'; // ticket 733a
 import { locate, type ProjectStore } from './projects';
-import { FolderReads, factsOf, folderColumns } from './folder-facts'; // UX wave U8c-2
+import { FolderReads, factsOf, folderColumns, isThere } from './folder-facts'; // UX wave U8c-2
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { PERSON_FACTS_VERSION, PersonFactsSchema, type HeldState, type PersonFacts } from '@shared/triage/facts';
 
@@ -51,6 +51,8 @@ const CONTINUATION_RESCAN_KEY = 'continuationRescan'; // board 940: rescanForCon
 // The home directory as `locate` answers it (realpathed), which discovery never makes a project of; read once.
 let home: string | null | undefined;
 const homeDirectory = () => (home === undefined ? (home = locate(homedir()).realpath) : home);
+
+const READ_AHEAD_MAX = 2_000;
 
 export type ChangeCause = 'discovered' | 'facts' | 'holder' | 'update' | 'live' | 'replay' | 'removed';
 
@@ -110,6 +112,7 @@ interface SessionRow {
   maws_tools?: string | null; // board ticket 421 (an added column): the set of MAWS's tools its launch served, JSON; null at the full set
   person_facts?: string | null; // an added column: `PersonFacts` with the size and mtime it was read at, JSON
   pull_requests?: string | null; // an added column: the pull requests it created, JSON
+  read_ahead?: string | null; // an added column: the record's `readAhead`, JSON
   described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
 
@@ -318,10 +321,22 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], hel
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
     ...personOf(row),
     ...pullRequestsOf(row),
+    ...readAheadOf(row),
     ...(held !== undefined && (holder.kind === 'terminal' || holder.kind === 'background_job') && { held }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+const ReadAheadSchema = SessionRecordSchema.shape.readAhead.unwrap();
+function readAheadOf(row: Pick<SessionRow, 'read_ahead'>): { readAhead?: string[] } {
+  if (typeof row.read_ahead !== 'string') return {};
+  try {
+    const ids = ReadAheadSchema.safeParse(JSON.parse(row.read_ahead));
+    return ids.success ? { readAhead: ids.data } : {};
+  } catch {
+    return {};
+  }
 }
 
 const CreatedPullsSchema = z.array(CreatedPullSchema).min(1);
@@ -359,7 +374,9 @@ const UNSEEN: ReaderRow = { pinned: 0, last_seen_uuid: null, last_seen_at: null,
 
 // The record as a member reads it: their own state in place of the session row's, which is the machine owners'.
 function readAs(record: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord {
-  return { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
+  const own = { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
+  delete own.readAhead;
+  return own;
 }
 
 // The facts of the person a row holds, while they are of the transcript as the row has it.
@@ -557,7 +574,7 @@ export class SessionStore {
               worktree_branch: location.worktreePath === null ? null : branch,
               // UX wave U8c-2 (§B): beside the columns above, which keep build F's rule, where the session was launched
               // and where its agent is, stamped with the size and mtime this write stores
-              ...folderColumns(summary, location, stored, this.db.scoped('folder-reads', () => new FolderReads())),
+              ...folderColumns(summary, location, stored, this.db.scoped('folder-reads', () => new FolderReads()), existing),
             };
       // Board 940 (§3, "The first prompt and the titles", "The family"): carried across on a continued row
       const carried = existing !== null && this.hasJoined(existing.app_id);
@@ -798,6 +815,20 @@ export class SessionStore {
   markSeen(appId: AppSessionId, cursor: { messageUuid: MessageUuid | null; at: string }, reader: Reader = 'owner'): SessionRecord {
     if (reader !== 'owner') return this.setReader(appId, reader, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: 0 });
     return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false }, 'update');
+  }
+
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the person read `ids` there, and did
+  // not look at the session, so the look stays where it is. A look keeps them too: a session on screen is still listed by
+  // the look before it, and what they had read stays read. Of those kept before, `still` says which matter yet.
+  readAhead(appId: AppSessionId, ids: readonly string[], still: (id: string) => boolean = () => true): SessionRecord {
+    const all = [...new Set([...(readAheadOf(this.row(appId)).readAhead ?? []).filter(still), ...ids])].slice(-READ_AHEAD_MAX);
+    return this.set(appId, { read_ahead: all.length === 0 ? null : JSON.stringify(all) }, 'update');
+  }
+
+  // When the session's transcript last moved, epoch ms; null where it has none.
+  movedAt(appId: AppSessionId): number | null {
+    const row = this.db.get<{ last_record_at: string | null }>('SELECT last_record_at FROM sessions WHERE app_id = ?', appId);
+    return row?.last_record_at == null ? null : Date.parse(row.last_record_at);
   }
 
   setUnread(appId: AppSessionId, unread: boolean, reader: Reader = 'owner'): SessionRecord {
@@ -1105,6 +1136,32 @@ export class SessionStore {
         if (folded.origin === 'discovered') this.projects.hide(folded.id);
       }
       return moved;
+    });
+  }
+
+  // The checkouts that went or came back while nothing was written of their sessions (2026-12-23; U8c's Decision Log 26): a
+  // session's folder is judged at its transcript's next row, which a finished session has none of. Once per start, beside
+  // the refold, the rows whose folder is no longer there, or was gone and is there again, are judged by the same rule from
+  // the summary they hold; every other row costs its folders' realpaths. Answers how many records changed.
+  refreshGoneFolders(): number {
+    return this.db.transaction(() => {
+      const reads = this.db.scoped('folder-reads', () => new FolderReads());
+      const there = (folder: string | null) => folder === null || folder === '' || isThere(folder, reads);
+      let changed = 0;
+      const rows = this.db.all<{ app_id: AppSessionId; directory: string; worktree_path: string | null; newest: string | null; checkout: string | null; cwd: string | null }>(
+        "SELECT app_id, directory, worktree_path, json_extract(summary, '$.newestCwd') AS newest, json_extract(agent_folder, '$.checkout') AS checkout, json_extract(agent_folder, '$.cwd') AS cwd FROM sessions WHERE summary IS NOT NULL AND directory <> ''",
+      );
+      for (const { app_id, directory, worktree_path, newest, checkout, cwd } of rows) {
+        const gone = !there(directory) || !there(worktree_path) || !there(newest) || !there(checkout);
+        if (gone === (cwd === '')) continue;
+        const row = this.row(app_id);
+        const home = { realpath: reads.resolved(directory), worktreePath: worktree_path };
+        const stamp = { size: row.transcript_size ?? 0, mtimeMs: row.transcript_mtime_ms ?? 0 };
+        if (!this.write(row, { ...folderColumns(JSON.parse(row.summary!) as TranscriptSummary, home, stamp, reads, row) })) continue;
+        this.changed(app_id, 'facts');
+        changed += 1;
+      }
+      return changed;
     });
   }
 

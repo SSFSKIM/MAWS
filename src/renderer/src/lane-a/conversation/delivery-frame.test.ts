@@ -121,7 +121,7 @@ describe('a delivered send’s frame line', () => {
         // a peer's: its message line in the running turn, never the owner's bubble (UC-2, class `peer`; O-41)
         expect(bubbles.map((u) => u.text), frame).toEqual(['List the files.']);
         const line = drawnRows.find((r) => r.kind === 'agent_message');
-        expect(line, frame).toMatchObject({ text: '@fakepeer: I read it.', turnId: bubbles[0].turnId });
+        expect(line, frame).toMatchObject({ text: 'fakepeer: I read it.', turnId: bubbles[0].turnId });
       } else {
         expect(bubbles.map((u) => u.text), frame).toEqual(['List the files.', text]);
         expect(bubbles[1], frame).toMatchObject({ messageUuid: delivery.uuid, steer: true });

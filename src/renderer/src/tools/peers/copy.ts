@@ -15,8 +15,10 @@ export const PEERS_COPY = {
   under: (n: number) => `(+${n})`, // a row's disclosure, closed
   underLabel: (n: number, alias: string) => (n > 0 ? `${n} ${n === 1 ? 'session' : 'sessions'} started by ${alias}` : `Sessions started by ${alias}`),
   showMore: (n: number) => `${n} more`, // as the Agents lists say it (the word cut, T174)
-  reading: 'Reading peers…', // the list before its first answer
+  reading: 'Reading the peers of this session', // the list before its first answer
   empty: 'No peer sessions',
+  emptyDetail: 'Sessions this one starts are listed here, and the session that started it.',
+  returns: 'Its peers are listed again when it is back.', // its machine is away, and the listing names none
   withheld: 'Started by a session not shared with you',
   failed: 'Peers could not be read',
   tryAgain: 'Try again',

@@ -19,10 +19,18 @@ export const TasksIcon = (props: MarkSize) => (
     <path d="m6.7 9.3 2.95 3 7.55-7.85" strokeWidth="1.85" />
   </Mark>
 );
+export const InboxIcon = (props: MarkSize) => (
+  <Mark {...props}>
+    <path d="m2.6 11.4 2-6.3a1.6 1.6 0 0 1 1.5-1.1h7.8a1.6 1.6 0 0 1 1.5 1.1l2 6.3v3.2a1.8 1.8 0 0 1-1.8 1.8H4.4a1.8 1.8 0 0 1-1.8-1.8z" />
+    <path d="M2.9 11.4h3.5l1.2 2.2h4.8l1.2-2.2h3.5" />
+  </Mark>
+);
+// A case, and no folder: Files and a project's row in the sidebar are folders
 export const ProjectsIcon = (props: MarkSize) => (
   <Mark {...props}>
-    <path d="M2 6.25A2.75 2.75 0 0 1 4.75 3.5h2.4c.8 0 1.35.27 1.95.96l.6.68c.53.6.96.86 1.73.86h3.82A2.75 2.75 0 0 1 18 8.75v5A2.75 2.75 0 0 1 15.25 16.5H4.75A2.75 2.75 0 0 1 2 13.75Z" />
-    <path d="M2 9h16v4.75a2.75 2.75 0 0 1-2.75 2.75H4.75A2.75 2.75 0 0 1 2 13.75Z" fill="currentColor" fillOpacity=".12" />
+    <rect x="2" y="6.1" width="16" height="11" rx="2.75" />
+    <path d="M6.9 6.1V5a2 2 0 0 1 2-2h2.2a2 2 0 0 1 2 2v1.1" />
+    <path d="M2 10.4c2.4 1.35 5.1 2.05 8 2.05s5.6-.7 8-2.05v3.95a2.75 2.75 0 0 1-2.75 2.75H4.75A2.75 2.75 0 0 1 2 14.35Z" fill="currentColor" fillOpacity=".12" />
   </Mark>
 );
 export const ArtifactsIcon = (props: MarkSize) => (

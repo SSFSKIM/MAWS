@@ -9,13 +9,13 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LibraryRow, LibrarySpace } from '@shared/ipc/schema/library';
-import { openArtifactTab } from './actions';
+import { useOpenArtifact } from './actions';
 import { LIBRARY_PAGE as P } from './copy';
 import { QuietSpinner } from '../ui/spinner';
 import { MakeSomethingNew } from './MakeSomethingNew';
 import { Row } from './Row';
 import { SpaceInstructionsMark, SpaceMenu } from './SpaceDialogs';
-import { showSpace } from './view';
+import { useShowSpace } from './view';
 
 export type Line =
   | { kind: 'make'; key: string; spaceId: string | null }
@@ -36,6 +36,7 @@ const MOVES: Record<string, (at: number, last: number) => number> = {
 const HEADING = 'm-0 text-ui-sm font-semibold text-fg-muted';
 
 function GroupHeading({ title, space }: { title: string; space?: LibrarySpace }) {
+  const showSpace = useShowSpace();
   if (!space) return <h2 className={`${HEADING} px-2 pt-4 pb-1.5`}>{title}</h2>;
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-2 pt-4 pb-1.5">
@@ -70,6 +71,7 @@ function Note({ text, retry, tone = 'quiet' }: { text: string; retry?: () => voi
 }
 
 export function Rows({ lines, machine }: { lines: Line[]; machine: MachineRef }) {
+  const openArtifact = useOpenArtifact();
   const scroller = useRef<HTMLDivElement>(null);
   const getItemKey = useCallback((index: number) => lines[index].key, [lines]);
 
@@ -121,7 +123,7 @@ export function Rows({ lines, machine }: { lines: Line[]; machine: MachineRef })
   const onRowKeyDown = (row: LibraryRow) => (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget || event.defaultPrevented) return;
     if (event.key === 'F10' && event.shiftKey) setMenuFor(row.id);
-    else if (event.key === 'Enter') openArtifactTab(row.id, undefined, machine);
+    else if (event.key === 'Enter') openArtifact(row.id, machine);
     else if (MOVES[event.key] && rowLines.length > 0) {
       const at = rowLines.findIndex((r) => r.id === row.id);
       const next = rowLines[MOVES[event.key](at, rowLines.length - 1)];

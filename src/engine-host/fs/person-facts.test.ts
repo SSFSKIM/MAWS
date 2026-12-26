@@ -7,6 +7,7 @@ import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
 import { PersonFactsReader } from './person-facts';
 import { pullTell } from '@shared/engine/pull-tell';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 
 // Rows in the shapes the engine writes them, as the recorded transcripts have them (test/fixtures/transcripts,
 // spikes/protocol-probe/fixtures/uxwave). The recorded files themselves are read at the end.
@@ -72,6 +73,15 @@ async function read(rows: readonly Row[], reader = new PersonFactsReader()) {
 }
 
 describe('who a turn addresses', () => {
+  it('tells each word since the prompt, a message by the call that sent it, and those of a program’s session that are messages', async () => {
+    const send = (id: string) => [calls('mcp__to-human__message', { text: id }, id), result(id)];
+    const answer = said('Done.');
+    const later = send('m2');
+    const rows = [typed('Before'), ...send('m0'), typed('Deploy'), ...send('m1'), answer, ended(), peer('Report ready'), ...later];
+    expect(await read(rows)).toMatchObject({ addressed: { at: later[1]!.timestamp }, words: [{ id: 'm1' }, { id: answer.uuid, at: answer.timestamp }, { id: 'm2', at: later[1]!.timestamp }] });
+    expect((await read([typed('Deploy')])).words).toBeUndefined();
+  });
+
   it('counts the end of a turn the person opened, with or without a turn_duration', async () => {
     const prompt = typed('Fix the build');
     const answer = said('Done.');
@@ -105,6 +115,16 @@ describe('who a turn addresses', () => {
     const rows = [peer('Report ready'), calls('mcp__to-human__message', { text: 'Which one?' }, 'm1'), sent, calls('Bash', { command: 'cat log' }, 't1'), result('t1', 'x'.repeat(200_000)), said('Noted.')];
     expect((await read(rows)).addressed).toMatchObject({ at: sent.timestamp });
     expect((await read([peer('Report ready'), calls('mcp__to-human__message', { text: 'Which one?' }, 'm1'), result('m1', 'no', true), said('Noted.')])).addressed).toBeNull();
+  });
+
+  it('counts a subagent’s message as a word to the person, and their reply to it as presence, no prompt', async () => {
+    const prompt = typed('Fix the build');
+    const kept = { agentId: 'a1', text: 'Which port?' };
+    const asked = relayedRow({ ...kept, from: 'Check the ports', uuid: uuid(701), timestamp: at() });
+    const rows = [prompt, said('Started an agent.'), ended(), asked];
+    expect((await read(rows)).addressed).toEqual({ uuid: asked.uuid, at: asked.timestamp });
+    const replied = replyRow({ ...kept, to: 'Check the ports', text: '8080', uuid: uuid(702), timestamp: at() });
+    expect(await read([...rows, replied])).toMatchObject({ promptAt: prompt.timestamp, presentAt: replied.timestamp });
   });
 
   it('counts a question or an essential the agent marked, and none it only wrote of', async () => {
@@ -245,54 +265,28 @@ describe('the terminal mod’s commands, as the engine recorded them (attention-
 });
 
 describe('a standing error', () => {
-  it('stands through a peer’s later turn and ends at the person’s next prompt', async () => {
+  it('stands at the end of the file, whoever’s turn it ended, and through a local command', async () => {
     const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), said('Noted.'), ended()];
-    expect((await read(rows)).error?.at).toBe(error.timestamp);
-    expect((await read([...rows, typed('Again')])).error).toBeNull();
-    expect((await read([...rows, steer('Again')])).error).toBeNull();
-  });
-
-  it('is read in an SDK session, which writes no end', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error])).error?.at).toBe(error.timestamp);
-  });
-
-  it('is none when the turn went on', async () => {
-    expect((await read([typed('Deploy'), failed(), calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Done.')])).error).toBeNull();
-  });
-});
-
-describe('a standing error and a later turn’s own', () => {
-  it('stands when a peer’s turn fails and goes on', async () => {
-    const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), failed()];
-    expect((await read(rows)).error?.at).toBe(rows.at(-1)!.timestamp);
-    expect((await read([...rows, said('Noted.'), ended()])).error?.at).toBe(error.timestamp);
-    expect((await read([...rows, calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Noted.')])).error?.at).toBe(error.timestamp);
-  });
-
-  it('stands with no end written, in an SDK session', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error, peer('Report ready'), failed(), said('Noted.')])).error?.at).toBe(error.timestamp);
-  });
-
-  it('is the later one when that turn ends in it', async () => {
+    expect((await read([typed('Deploy'), error])).error?.at).toBe(error.timestamp); // an SDK session writes no end
+    expect((await read([typed('Deploy'), error, ended()])).error?.at).toBe(error.timestamp);
+    expect((await read([typed('Deploy'), error, ended(), ...command('/model')])).error?.at).toBe(error.timestamp);
     const later = failed();
     expect((await read([typed('Deploy'), failed(), ended(), peer('Report ready'), later, ended()])).error?.at).toBe(later.timestamp);
   });
 
-  it('stands through a local command', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error, ended(), ...command('/model')])).error?.at).toBe(error.timestamp);
+  it('is over once the person prompts, or the agent answers again in that turn or a peer’s', async () => {
+    const rows = [typed('Deploy'), failed(), ended()];
+    expect((await read([...rows, typed('Again')])).error).toBeNull();
+    expect((await read([...rows, steer('Again')])).error).toBeNull();
+    expect((await read([typed('Deploy'), failed(), calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Done.')])).error).toBeNull();
+    expect((await read([...rows, peer('Report ready'), said('Noted.'), ended()])).error).toBeNull();
+    expect((await read([...rows, peer('Report ready'), calls('Bash', { command: 'make' }, 't1')])).error).toBeNull();
   });
 });
 
 const filler = (n: number) => Array.from({ length: n }, (_, i) => [calls('Bash', { command: 'make' }, `f${i}`), result(`f${i}`, 'y'.repeat(4000))]).flat();
 
 describe('how far back it reads', () => {
-  const later = (days: number, windows?: readonly number[]) => new PersonFactsReader(() => Date.now() + days * 86_400_000, windows);
-
   it('finds a prompt further back than the tail', async () => {
     const prompt = typed('Work through the list');
     const answer = said('All done.');
@@ -308,43 +302,12 @@ describe('how far back it reads', () => {
     expect(old.unsure).not.toBeNull();
   });
 
-  it('finds the failure that stands in an old file, however long the turn after it', async () => {
-    const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), ...filler(80), said('Noted.')];
-    expect((await read(rows)).error?.at).toBe(error.timestamp);
-    const old = await read(rows, later(5));
-    expect(old.error?.at).toBe(error.timestamp);
-    expect(old.errorUnsure).toBeUndefined();
-  });
-
-  it('looks in an old file past a failure that was got over, and no further than the person’s prompt', async () => {
-    const error = failed();
-    const gotOver = () => [peer('More'), failed(), said('Noted.'), ...filler(40)];
-    expect((await read([typed('Deploy'), error, ...gotOver(), ...gotOver(), ...gotOver()], later(5))).error?.at).toBe(error.timestamp);
-    const prompt = typed('Again');
-    expect(await read([typed('Deploy'), failed(), prompt, ...gotOver(), ...gotOver()], later(5))).toMatchObject({ promptAt: prompt.timestamp, error: null, unsure: null });
-  });
-
-  it('knows that no error stands in an old file it searched whole, and not past its bound', async () => {
-    const rows = [typed('Deploy'), said('Done.'), peer('Report ready'), ...filler(80), said('Noted.')];
-    const whole = await read(rows, later(5));
-    expect(whole.error).toBeNull();
-    expect(whole.errorUnsure).toBeUndefined();
-    expect(whole.unsure).not.toBeNull();
-    const error = failed();
-    for (const days of [0, 5]) {
-      const bounded = await read([typed('Deploy'), error, ...rows.slice(2)], later(days, [100_000]));
-      expect(bounded.error).toBeNull();
-      expect(Date.parse(bounded.errorUnsure!)).toBeGreaterThan(Date.parse(rows[2]!.timestamp));
-    }
-  });
-
   it('bounds what it did not find by the file’s time when no row it read has one', async () => {
     const path = join(dir, `${ID}.jsonl`);
     await writeFile(path, jsonl([typed('Deploy'), peer('Report ready'), ...filler(80)]));
     const stamp = new Date(Date.UTC(2026, 11, 22, 12));
     await utimes(path, stamp, stamp);
-    expect(await factsOf(new PersonFactsReader(() => stamp.getTime(), [70_000]), path)).toMatchObject({ unsure: stamp.toISOString(), errorUnsure: stamp.toISOString() });
+    expect(await factsOf(new PersonFactsReader(() => stamp.getTime(), [70_000]), path)).toMatchObject({ unsure: stamp.toISOString(), cut: true });
   });
 
   it('is unsure of the end of a turn that opened in another file', async () => {
@@ -487,6 +450,40 @@ describe('a reading that begins inside the file', () => {
 
 describe('following a file', () => {
   const sdk = (r: Row): Row => ({ ...r, entrypoint: 'sdk-cli' });
+
+  // 25 December: each line written to a session that others drive, 70 to 250 MB of it, had 73 MB read again
+  it('reads only what was added to a file it once read as far back as it looks, and still hears the person', async () => {
+    const reader = new PersonFactsReader(Date.now, [100_000]);
+    const path = join(dir, `${ID}.jsonl`);
+    const rows = [typed('Start'), peer('Go'), ...filler(80)];
+    const taken = async (added: Row[]) => {
+      await writeFile(path, jsonl(rows.concat(added)));
+      const file = await open(path, 'r');
+      try {
+        const info = await file.stat();
+        const bytes = await readFile(path);
+        let count = 0;
+        const counted = { read: async (buffer: Buffer, offset: number, length: number, position: number) => {
+          const answer = await file.read(buffer, offset, length, position);
+          count += answer.bytesRead;
+          return answer;
+        } } as unknown as typeof file;
+        const facts = await reader.read(counted, { path, size: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino, entrypoint: null, root: null }, bytes.subarray(0, HEAD_TAIL_BYTES), bytes.subarray(Math.max(0, info.size - HEAD_TAIL_BYTES)));
+        return { facts, count };
+      } finally {
+        await file.close();
+      }
+    };
+    const first = await taken([]);
+    expect(first).toMatchObject({ facts: { promptAt: null, cut: true } });
+    expect(first.count).toBeGreaterThan(90_000);
+    const more = said('Noted.');
+    const next = await taken([more]);
+    expect(next.facts).toMatchObject({ promptAt: null, cut: true });
+    expect(next.count).toBeLessThan(5_000);
+    const prompt = typed('And now?');
+    expect((await taken([more, prompt])).facts).toMatchObject({ promptAt: prompt.timestamp, unsure: null });
+  });
 
   it('knows a script’s first prompt though it read the file before it came', async () => {
     const reader = new PersonFactsReader();

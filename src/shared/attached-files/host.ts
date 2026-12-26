@@ -1,7 +1,7 @@
 // What a surface gives the attached-file component (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-
 // files-html.md §35, Y18): a file's bytes, read over the surface's own authenticated path and handed back as an object URL
-// of the surface's making, which the component draws from and releases. Nothing is loaded by a path, and no address of a
-// file exists that a credential does not guard: the URL is the surface's memory. Neutral: the board's host supplies it
+// of the surface's making, which the component draws from and releases. Nothing is loaded by a path. A video may have an
+// address instead, one the surface was given for its credential and that ends with its pairing. Neutral: the board's host supplies it
 // (src/renderer/src/task-board/host.ts) and the question sheet's can too; it names nothing of either.
 import type { AttachedKind } from './kinds';
 import type { LinkedKind } from './linked';
@@ -18,6 +18,11 @@ export interface AttachedFileHost {
    * card left before its video arrived); a caller that aborted releases any URL it is handed after all.
    */
   file(id: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad>;
+  /**
+   * A video's address that plays as it loads, where the surface has one (the local page's, docs/doperpowers/specs/
+   * 2026-12-25-page-files-design.md); a surface with none has it read whole by `file`.
+   */
+  stream?(id: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad>;
 }
 
 /**

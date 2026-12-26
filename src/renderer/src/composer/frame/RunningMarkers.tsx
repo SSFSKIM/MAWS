@@ -1,6 +1,6 @@
 // What runs in a started session, at the right end of the row under the composer (the owner's note of 2026-12-22): one
 // marker per kind, its mark and count, a press opening the panel that lists it. The counts, their sources and the
-// openers are the side cards' (`panel/summary/{Subagents,BackgroundWork}.tsx`), so the three never disagree. There is no
+// openers are the side cards' (`panel/summary/{Agents,BackgroundWork}.tsx`), so the three never disagree. There is no
 // elapsed time here, so no clock. The markers are the row's first to give up room: one that no longer fits wraps under
 // the row's one line and is not seen, and the folder and branch keep their full width until none is left. The keyboard still
 // reaches such a marker, which scrolls into sight while it has the focus.
@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { readable, useHoldsWhileShown, useWhileShown } from '../../app/shown';
 import { openBackground, openBackgroundTask, useBackgroundGraph } from '../../panel/summary/BackgroundWork';
-import { openSubagents } from '../../panel/summary/Subagents';
+import { openSubagents } from '../../panel/summary/Agents';
 import { KindMark, SubagentsIcon } from '../../tools/agents/marks';
 import { backgroundRunning, runningAgents, type TaskKind } from '../../tools/agents/model/task-graph';
 import { useTaskGraph } from '../../tools/agents/store';

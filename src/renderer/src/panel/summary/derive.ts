@@ -88,6 +88,13 @@ export function displayPath(path: string, directory: string): string {
   return path.startsWith(base) ? path.slice(base.length) : path;
 }
 
+// The same in two parts, for a row that says the file first: several files of one long folder else read alike.
+export function pathParts(path: string, directory: string): { name: string; folder: string | null } {
+  const shown = displayPath(path, directory).replace(/(?<=.)\/+$/, '');
+  const cut = shown.lastIndexOf('/');
+  return cut === -1 || cut === shown.length - 1 ? { name: shown, folder: null } : { name: shown.slice(cut + 1), folder: shown.slice(0, cut) || '/' };
+}
+
 // A source's path as a file tab opens it: a relative one (a Grep or Glob over `src`) resolved against the directory.
 export function absolutePath(path: string, directory: string): string {
   return path.startsWith('/') ? path : `${directory.replace(/\/$/, '')}/${path}`;

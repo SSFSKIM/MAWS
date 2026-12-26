@@ -72,6 +72,7 @@ export interface AttentionState {
   // the request was sent again under a new event, which is read afresh for the person to answer (`REQUEST_CHANGED`).
   deliveries: ReadonlyMap<AttentionId, Delivery>;
   deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
+  answerOut(item: AttentionItem): Promise<Outcome> | null; // an answer to this request that is on its way, whoever gave it: its outcome, which outlives the item
   // UX wave U1b M3 (the architect's ruling of 2026-11-15): the test reset's (`fillStores`), which no `setState` reaches:
   // the answers held in flight, so a case that left one out keeps no later case's answer from being sent. The app never
   // calls it.
@@ -524,6 +525,10 @@ export function createAttentionStore() {
         if (rest.length > 0) settling.set(appSessionId, rest);
         else settling.delete(appSessionId);
         set({ settling });
+      },
+      answerOut(item) {
+        const out = answering.get(item.id);
+        return out?.incarnation === incarnationOf(item) ? out.promise : null;
       },
       forgetAnswersInFlight() {
         answering.clear();

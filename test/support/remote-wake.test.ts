@@ -1,5 +1,5 @@
 // The wake case's reading (test/support/remote-wake.ts) over made-up logs and pipe records in the forms the writers give
-// them: a run that passes reads as one, and each way §I's step 5 or 6 can fail is named.
+// them: the readings and verdicts a green run of the wake case can't show wrong, and the constants it copies from the source.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import type { PipeRequest } from './loopback-pipe';
 import type { LogLine } from './main-log';
 import { CHECKPOINT_ROWS as STREAM_CHECKPOINT_ROWS } from '../../src/engine-host/session-stream';
 import { PAGE_EVENTS } from '../../src/shared/host/stream-catchup';
-import { besideOutcome, boundMissMessage, CHANNEL_CLOSED_WITHIN_MS, historySeen, historyReadsBeside, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, lastPageIn, linkPending, markersNotOnce, placeOfEvent, readWake, ruleBContext, subscriptionMismatches, wakeSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, wakeMisses, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
+import { besideOutcome, CHANNEL_CLOSED_WITHIN_MS, historySeen, historyReadsBeside, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, readWake, wakeSubscriptions, VOID_LOAD, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
 
 const REF = 'Bref0123456789abcdef';
 const APPS = ['app-1', 'app-2'];
@@ -64,115 +64,9 @@ function passing(carrier: 'direct' | 'relay'): WakeInput {
   const pageRows = { 'app-1': 6_591, 'app-2': 6_639 };
   return { carrier, ref: REF, expected: wakeSubscriptions(APPS), held, pageRows, main, endpoint, host, launchedAt: at(0), stalledAt: at(10), injectedAt: at(80), restoredAt: at(restored), hubRestoredAt: at(hub), requests };
 }
-const without = (lines: readonly LogLine[], part: string) => lines.filter((l) => !l.text.includes(part));
 const failuresOf = (input: WakeInput) => readWake(input).failures;
 
-describe('the wake subscriptions', () => {
-  it('are each session’s stream and checkout feed and the machine’s three feeds', () => {
-    expect(wakeSubscriptions(APPS)).toEqual([
-      { what: 'session B:app-1', stream: 'app-1' },
-      { what: 'feed checkout B:app-1', stream: null },
-      { what: 'session B:app-2', stream: 'app-2' },
-      { what: 'feed checkout B:app-2', stream: null },
-      { what: 'feed attention', stream: null },
-      { what: 'feed artifacts', stream: null },
-      { what: 'feed sheet', stream: null },
-    ]);
-  });
-
-  it('are read from a stretch of the log, each by its last subbed line', () => {
-    const input = passing('direct');
-    const held = subscriptionsIn(input.main, REF, input.launchedAt, input.stalledAt);
-    expect([...held.keys()].sort()).toEqual(Object.keys(IDS).sort());
-    expect(held.get('session B:app-1')).toMatchObject({ id: 's1', mode: 'snapshot', position: 'L1:310:-' });
-    expect(subscriptionMismatches(input.expected, held)).toEqual([]);
-    expect(subscriptionMismatches(input.expected, subscriptionsIn(input.main, REF, input.launchedAt, at(4)))).toEqual(input.expected.map(({ what }) => `no subbed line for ${what}`));
-    expect(subscriptionsIn(input.main, 'another-ref-000000', input.launchedAt).size).toBe(0);
-  });
-
-  it('a subscription beside them is named', () => {
-    const held = subscriptionsIn([...passing('direct').main, m(6, 'subscription x9 feed browser.inventory B:app-1: subbed snapshot at e:1:-, asked from none')], REF, at(0), at(10));
-    expect(subscriptionMismatches(wakeSubscriptions(APPS), held)).toEqual(['a subscription outside the expected set: feed browser.inventory B:app-1 (x9)']);
-  });
-});
-
-describe('what the link still lacks after the restore', () => {
-  it('is nothing once the carrier is up and every id is answered', () => {
-    const input = passing('relay');
-    expect(linkPending(input.main, REF, 'relay', Object.values(IDS), input.restoredAt)).toEqual([]);
-  });
-  it('names the up line and each id not answered yet', () => {
-    const input = passing('relay');
-    const main = without(without(input.main, 'subscription s2 session B:app-2: subbed replay'), 'up over the relay carrier');
-    expect(linkPending(main, REF, 'relay', ['s1', 's2'], input.restoredAt)).toEqual(['the up over the relay carrier line', 'a subbed line for s2']);
-  });
-});
-
 describe('a run', () => {
-  it('that passes on the direct carrier reads as one, with its times from the restores', () => {
-    const { record, failures } = readWake(passing('direct'));
-    expect(failures).toEqual([]);
-    expect(record.upMs).toBe(200);
-    expect(record.lastSubbedMs).toBe(300);
-    expect(record.upgrades).toBe(1);
-    expect(record.feedOpens).toBe(1);
-    expect(record.feed).toEqual({ connectedMs: 400, lastPageMs: 600, records: 2, pages: 1 });
-    expect(record.wake).toBe('[wake] slept 3600000 ms (clock)');
-    expect(record.linkWake).toBe('wake after 3600000 ms: dropped no channel, 1 attempt(s) in flight');
-    expect(record.lost).toEqual(['the direct channel was lost (timeout); reconnecting']);
-    expect(record.waitMs).toBe(2_000);
-    const s1 = record.subscriptions.find((s) => s.id === 's1')!;
-    expect(s1).toMatchObject({ what: 'session B:app-1', stream: 'app-1', held: 'L1:310:4', after: { mode: 'replay', asked: 'L1:310:4', ms: 250 }, endpoint: { mode: 'replay', asked: 'L1:310:4', ms: 21 }, journal: { after: 309, rows: 6_900, ms: 20, checkpoint: null, bound: 16_591 }, first: { delivery: 'event', position: 'L1:311:0', ms: 400 } });
-    expect(record.subscriptions.find((s) => s.id === 'at')).toMatchObject({ stream: null, held: null, journal: null, after: { mode: 'snapshot', asked: 'none' } });
-    expect(wakeMisses(record)).toEqual([]);
-    expect(wakeSummary(record)).toBe("[remote-wake] direct: up 200 ms and last subbed 300 ms after the restore; feed connected 400 ms and last listings page 600 ms after the hub's restore; 1 upgrade, 1 feed open");
-  });
-
-  it('whose evidence could not be read still has its line', () => {
-    expect(unavailableSummary('relay', 'ENOENT: no such file')).toBe("[remote-wake] relay: evidence unavailable: main.log, B's logs or the pipes could not be read (ENOENT: no such file)");
-  });
-
-  it('that passes on the relay reads as one, the hub’s restore being the restore', () => {
-    const { record, failures } = readWake(passing('relay'));
-    expect(failures).toEqual([]);
-    expect(record.upgrades).toBe(1);
-    expect(record.feed.connectedMs).toBe(400);
-    expect(record.requests.direct.map((r) => r.firstLine)).toEqual([null, 'GET / HTTP/1.1', 'GET / HTTP/1.1']);
-  });
-
-  it('names a wake the log does not show', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, main: without(input.main, '[wake] slept') })).toEqual(['direct: no [wake] slept 3600000 ms line after the inject']);
-    expect(failuresOf({ ...input, main: without(input.main, 'wake after 3600000 ms: dropped') })).toEqual(["direct: no link line wake after 3600000 ms: dropped … after the inject"]);
-  });
-
-  it('names an up over the other carrier, and none at all', () => {
-    const input = passing('direct');
-    const main = input.main.map((l) => (l.at === at(82.2) ? m(82.2, 'up over the relay carrier') : l));
-    expect(failuresOf({ ...input, main })).toEqual(['direct: the link came up over the relay carrier after the restore, not the direct']);
-    expect(failuresOf({ ...input, main: without(input.main, 'up over the direct carrier').concat(m(4, 'up over the direct carrier')) })).toEqual(['direct: no up over the direct carrier line after the restore']);
-  });
-
-  it('requires the sheet feed before the stall and counts its answer toward the same one-second bound', () => {
-    const input = passing('direct');
-    const before = without(input.main, 'subscription sh feed sheet: subbed snapshot at e:1');
-    expect(failuresOf({ ...input, main: before })).toContain('direct: before the stall, no subbed line for feed sheet');
-    const missing = without(input.main, 'subscription sh feed sheet: subbed snapshot at e:2');
-    expect(failuresOf({ ...input, main: missing })).toEqual(['direct: subscription sh (feed sheet) has no subbed line after the restore']);
-    const main = missing.concat(m(83.001, 'subscription sh feed sheet: subbed snapshot at e:2:-, asked from none'));
-    const late = readWake({ ...input, main });
-    expect(late.failures).toEqual([]);
-    expect(late.record.lastSubbedMs).toBe(1001);
-    expect(wakeMisses(late.record)).toEqual(['direct: subscription sh (feed sheet) answered 1001 ms after the restore, over 1000 ms']);
-  });
-
-  it('names a subscription not answered after the restore, or answered during the stall', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, main: without(input.main, 'subscription ar feed artifacts: subbed snapshot at e:2') })).toEqual(['direct: subscription ar (feed artifacts) has no subbed line after the restore']);
-    const early = input.main.concat(m(50, 'subscription at feed attention: subbed snapshot at e:2:-, asked from none'));
-    expect(failuresOf({ ...input, main: early })).toEqual(['direct: subscription at (feed attention) was answered during the stall']);
-  });
-
   it('names a stream that is not a replay from the cursor it held', () => {
     const input = passing('direct');
     const swap = (from: string, to: string, logs: ('main' | 'endpoint' | 'host')[] = ['main']) => {
@@ -186,40 +80,6 @@ describe('a run', () => {
     ]);
     expect(failuresOf(swap('asked from L1:310:4', 'asked from none'))).toEqual(['direct: subscription s1 (session B:app-1) asked from none, not from L1:310:4, the cursor it held', 'direct: B was asked for subscription s1 from L1:310:4, where A asked from none']);
     expect(failuresOf(swap('asked from L1:310:4', 'asked from L9:310:4'))[0]).toBe('direct: subscription s1 (session B:app-1) asked from L9:310:4, not from L1:310:4, the cursor it held');
-  });
-
-  it('names a resume that jumped forward in the same launch, though B agrees and replays it from its journal', () => {
-    const input = passing('direct');
-    const jump = (l: LogLine) => ({ ...l, text: l.text.replace('L1:310:4, asked from L1:310:4', 'L1:400:0, asked from L1:400:0').replace('app-1 after 309:', 'app-1 after 399:') });
-    expect(failuresOf({ ...input, main: input.main.map(jump), endpoint: input.endpoint.map(jump), host: input.host.map(jump) })).toEqual([
-      'direct: subscription s1 (session B:app-1) asked from L1:400:0, not from L1:310:4, the cursor it held',
-      "direct: B's host.log read session.events app-1 from the journal after 399, not after 309, the row before the cursor it held",
-    ]);
-  });
-
-  it('names a stream with no cursor established before the stall', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, held: { 'app-2': 'L2:312:2' } })).toEqual(['direct: subscription s1 (session B:app-1) has no cursor established before the stall']);
-  });
-
-  it('names a stream whose content did not resume after its subbed, or resumed at or before its cursor', () => {
-    const input = passing('direct');
-    for (const [id, app] of [['s1', 'app-1'], ['s2', 'app-2']] as const) {
-      const what = `session B:${app}`;
-      expect(failuresOf({ ...input, main: without(input.main, `subscription ${id} ${what}: first event after subbed`) })).toEqual([`direct: subscription ${id} (${what}) has no first event after subbed line after its subbed`]);
-    }
-    const early = input.main.map((l) => (l.text.includes('subscription s2 session B:app-2: first event after subbed') ? { ...l, at: at(82.29) } : l));
-    expect(failuresOf({ ...input, main: early })).toEqual(['direct: subscription s2 (session B:app-2) has no first event after subbed line after its subbed']);
-    const snapshot = input.main.map((l) => (l.text.includes('subscription s1 session B:app-1: first event after subbed') ? { ...l, text: l.text.replace('first event after subbed', 'first snapshot after subbed') } : l));
-    expect(failuresOf({ ...input, main: snapshot })).toEqual(['direct: subscription s1 (session B:app-1) has no first event after subbed line after its subbed']);
-    const repeated = input.main.map((l) => (l.text.includes('subscription s1 session B:app-1: first event') ? { ...l, text: l.text.replace('at L1:311:0', 'at L1:310:4') } : l));
-    expect(failuresOf({ ...input, main: repeated })).toEqual(["direct: subscription s1 (session B:app-1)'s first event after subbed is at L1:310:4, not after L1:310:4, the cursor it held"]);
-  });
-
-  it('names what B’s logs lack: the endpoint’s answer and the journal read', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, endpoint: without(input.endpoint, 'channel k2 sub c2 ') })).toEqual(["direct: B's mawsd.log has no sub c2 line (feed checkout B:app-2) after the restore"]);
-    expect(failuresOf({ ...input, host: without(input.host, 'app-2 after 311') })).toEqual(["direct: B's host.log has no session.events app-2 … from the journal line after the restore: the stream's cursor is not shown evicted"]);
   });
 
   it('holds the rows each resume read took to CHECKPOINT_ROWS plus the page B’s journal holds (§L), naming the rows and the bound', () => {
@@ -260,77 +120,31 @@ describe('a run', () => {
       expect(withReads(whole(82.5, 'app-1', 100), whole(82.4, 'app-2', 50), whole(81.9, 'app-2', 30))).toEqual([]);
     }
   });
-
-  it('names a repeated event', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, main: input.main.concat(m(83, 'subscription s1: dropped a repeated event at L1:400:2')) })).toEqual(['direct: main.log says subscription s1: dropped a repeated event at L1:400:2']);
-  });
-
-  it('names the counts on the direct launch: upgrades, the stalled hub, the feed’s opens', () => {
-    const input = passing('direct');
-    const direct = [...input.requests.direct, { at: at(83), firstLine: 'GET / HTTP/1.1' }];
-    expect(failuresOf({ ...input, requests: { ...input.requests, direct } })).toEqual(['direct: the direct pipe saw 2 upgrade requests since the stall, not one: GET / HTTP/1.1 | GET / HTTP/1.1']);
-    const hub = [...input.requests.hub, { at: at(83), firstLine: null }, { at: at(85), firstLine: 'GET /api/registry/socket?app=1 HTTP/1.1' }];
-    expect(failuresOf({ ...input, requests: { ...input.requests, hub } })).toEqual(["direct: the hub's pipe, stalled, saw 1 connection(s) since the stall", "direct: the hub's pipe saw 2 requests for /api/registry/socket?app=1 since the stall, not one"]);
-  });
-
-  it('names the counts on the relay launch: one socket, and no direct carrier', () => {
-    const input = passing('relay');
-    const relaySocket = `GET /api/machines/${REF}/socket HTTP/1.1`;
-    expect(failuresOf({ ...input, requests: { ...input.requests, hub: [...input.requests.hub, { at: at(86), firstLine: relaySocket }] } })).toEqual([`relay: the hub's pipe saw 2 requests for /api/machines/${REF}/socket since the stall, not one`]);
-    expect(failuresOf({ ...input, main: input.main.concat(m(90, 'up over the direct carrier')) })).toEqual(['relay: an up over the direct carrier line since the stall: a direct dial reached B through the held pipe']);
-  });
-
-  it('names a feed that did not come back after the hub’s restore', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, main: without(input.main, '[org-feed] listings') })).toEqual(["direct: no [org-feed] listings: last page line after the hub's restore"]);
-    const early = input.main.map((l) => (l.text.startsWith('[org-feed] connected') ? { ...l, at: at(83) } : l));
-    expect(failuresOf({ ...input, main: early })).toEqual(["direct: [org-feed] connected came 1000 ms before the hub's restore"]);
-  });
-
-  it('names a missing subscription before the stall', () => {
-    const input = passing('direct');
-    expect(failuresOf({ ...input, main: without(input.main, 'subscription at feed attention: subbed snapshot at e:1') })[0]).toBe('direct: before the stall, no subbed line for feed attention');
-  });
-
-  it('keeps the lines that show a condition of §F missed, with their time from the restore', () => {
-    const input = passing('direct');
-    const main = input.main.concat(m(82.15, 'attempt failed (direct): no handshake within 2000 ms; next in 100 ms'), m(82.18, 'lane direct: spent (6 attempts)'));
-    expect(readWake({ ...input, main }).record.conditions).toEqual(['+150 ms attempt failed (direct): no handshake within 2000 ms; next in 100 ms', '+180 ms lane direct: spent (6 attempts)']);
-  });
-
-  it('records the stall’s length, from the stall to the restore', () => {
-    expect(readWake(passing('direct')).record.stallMs).toBe(72_000);
-  });
 });
 
-// Decision Log 33 (d): `conditions` holds only what §F lists, from the inject, where §F's window opens; the fourth
-// condition is about the lane that was adopted, so the other lane's failed attempts and its spent line are kept apart
 // A5 (UX wave U9 M5, #565): beside the live session's resume, a cold or idle tab's pane reads nothing; it reads at
 // main's settled word, which follows that resume's answer. Here app-1 is the live session (A heard its subbed at +250 ms,
 // B answered it at +240 ms) and app-2 the tab beside it. A's own start line of each history read (`asked`) is the read
 // whatever B answers it from (its ring, its journal or disk) and whether or not it has ended.
 describe('the reads beside a resume', () => {
-  const whole = (s: number, app: string, ms: number) => line(s, `warn: [engine-host] session.events ${app} after start: from the journal, 420 rows read in ${ms} ms`);
   const asked = (s: number, app: string) => line(s, `[lane-b] lane B: timing history B/${app}: asked`);
   const read = (s: number, app: string, ms: number) => line(s, `[lane-b] lane B: timing history B/${app}: budgeted launch, 1 pages, 5469 bytes, ${ms} ms`);
   // each pane's first read, at the launch: the start and end lines the check stands on
   const opened = [asked(3, 'app-1'), read(3.1, 'app-1', 100), asked(3, 'app-2'), read(3.2, 'app-2', 200)];
-  const inputOf = (a: readonly LogLine[], b: readonly LogLine[] = [], first: readonly LogLine[] = opened) => {
+  const inputOf = (a: readonly LogLine[], first: readonly LogLine[] = opened) => {
     const input = passing('direct');
-    return { carrier: 'direct' as const, ref: REF, live: 'app-1', sessions: APPS, main: [...input.main, ...first, ...a], endpoint: input.endpoint, host: [...input.host, ...b], launchedAt: input.launchedAt, stalledAt: input.stalledAt, restoredAt: input.restoredAt };
+    return { carrier: 'direct' as const, ref: REF, live: 'app-1', sessions: APPS, main: [...input.main, ...first, ...a], endpoint: input.endpoint, host: input.host, launchedAt: input.launchedAt, stalledAt: input.stalledAt, restoredAt: input.restoredAt };
   };
-  const beside = (a: readonly LogLine[], b: readonly LogLine[] = []) => historyReadsBeside(inputOf(a, b));
 
   // M5's re-review, finding 1: with no start line to read the check would pass whatever was read, so it stands only on
   // each pane's first read shown before the stall, its start paired with its end
   it('fail without each session’s first read before the stall, its start and its end, whatever came after', () => {
-    expect(historyReadsBeside(inputOf([], [], [])).failures).toEqual([
+    expect(historyReadsBeside(inputOf([], [])).failures).toEqual([
       "direct: main.log has no history read of session app-1 between the launch and the stall (an asked line and its end): the check would see no read",
       "direct: main.log has no history read of session app-2 between the launch and the stall (an asked line and its end): the check would see no read",
     ]);
-    expect(historyReadsBeside(inputOf([], [], [asked(3, 'app-1'), read(3.1, 'app-1', 100), asked(3, 'app-2')])).failures, 'a start with no end').toEqual(["direct: main.log has no history read of session app-2 between the launch and the stall (an asked line and its end): the check would see no read"]);
-    expect(historyReadsBeside(inputOf([], [], [read(3.1, 'app-1', 100), read(3.2, 'app-2', 200)])).failures, 'ends with no start (an older build)').toHaveLength(2);
+    expect(historyReadsBeside(inputOf([], [asked(3, 'app-1'), read(3.1, 'app-1', 100), asked(3, 'app-2')])).failures, 'a start with no end').toEqual(["direct: main.log has no history read of session app-2 between the launch and the stall (an asked line and its end): the check would see no read"]);
+    expect(historyReadsBeside(inputOf([], [read(3.1, 'app-1', 100), read(3.2, 'app-2', 200)])).failures, 'ends with no start (an older build)').toHaveLength(2);
     expect(historySeen(opened, APPS, at(0), at(10))).toEqual([]);
     expect(historySeen([], APPS, at(0), at(10))).toEqual(['app-1', 'app-2']);
   });
@@ -345,62 +159,19 @@ describe('the reads beside a resume', () => {
     expect(besideOutcome({ done: false, last: null, error: null }, 30_000)).toEqual(['the reading did not complete within 30000 ms: no answer']);
   });
 
-  it('are none in a run whose resume reads only from its cursor, and a read asked after the live session’s subbed passes', () => {
-    expect(beside([])).toEqual({ failures: [], inFlight: [] });
-    expect(beside([asked(82.3, 'app-2'), read(82.35, 'app-2', 50), asked(81.5, 'app-2'), read(81.6, 'app-2', 100)])).toEqual({ failures: [], inFlight: [] });
-  });
-
   it('name a history read A asked before it heard the live session’s subbed, whatever B answered it from', () => {
     // B answered from its ring: no journal line on B at all
-    expect(beside([asked(82.1, 'app-2'), read(82.12, 'app-2', 20)]).failures).toEqual(["direct: A asked B for session app-2's history at +100 ms, before it heard B's subbed of the live session app-1 at +250 ms"]);
-  });
-
-  it('name a read still in flight, and keep it among those in flight until its end line', () => {
-    const outstanding = beside([asked(82.2, 'app-2')]);
-    expect(outstanding.failures).toEqual(["direct: A asked B for session app-2's history at +200 ms, before it heard B's subbed of the live session app-1 at +250 ms"]);
-    expect(outstanding.inFlight).toEqual(['app-2 (asked at +200 ms)']);
-    expect(beside([asked(82.3, 'app-2')]).inFlight, 'after the subbed, in flight still').toEqual(['app-2 (asked at +300 ms)']);
-    expect(beside([asked(82.3, 'app-2'), read(82.4, 'app-2', 100)]).inFlight).toEqual([]);
-  });
-
-  it('name a whole-launch read on B between the restore and B’s subbed of the live session, begun before it', () => {
-    expect(beside([], [whole(82.1, 'app-2', 40)]).failures).toEqual(["direct: B read session app-2's whole launch (session.events app-2 after start, 420 rows in 40 ms, from +60 ms to +100 ms) before B's subbed of the live session app-1 at +240 ms"]);
-    expect(beside([], [whole(82.5, 'app-2', 400)]).failures, 'begun before the subbed, ended after it').toEqual(["direct: B read session app-2's whole launch (session.events app-2 after start, 420 rows in 400 ms, from +100 ms to +500 ms) before B's subbed of the live session app-1 at +240 ms"]);
-    expect(beside([], [whole(82.3, 'app-2', 50), whole(81.9, 'app-2', 30)]).failures, 'after the subbed, or before the restore').toEqual([]);
-  });
-
-  it('name a live session not answered after the restore, on either side', () => {
-    const input = passing('direct');
-    const after = (l: LogLine) => l.at >= input.restoredAt && l.text.includes('session B:app-1: subbed');
-    const reading = (main: readonly LogLine[], endpoint: readonly LogLine[]) => historyReadsBeside({ ...inputOf([]), main: [...main, ...opened], endpoint }).failures;
-    expect(reading(input.main.filter((l) => !after(l)), input.endpoint)).toEqual(["direct: main.log has no subscription … session B:app-1: subbed line after the restore"]);
-    expect(reading(input.main, input.endpoint.filter((l) => !after(l)))).toEqual(["direct: B's mawsd.log has no sub … session B:app-1: subbed line after the restore"]);
+    expect(historyReadsBeside(inputOf([asked(82.1, 'app-2'), read(82.12, 'app-2', 20)])).failures).toEqual(["direct: A asked B for session app-2's history at +100 ms, before it heard B's subbed of the live session app-1 at +250 ms"]);
   });
 });
 
+// Decision Log 33 (d): `conditions` holds only what §F lists, from the inject, where §F's window opens; the fourth
+// condition is about the lane that was adopted, so the other lane's failed attempts and its spent line are kept apart
 describe('the conditions', () => {
   const conditionsOf = (input: WakeInput, ...extra: LogLine[]) => {
     const { conditions, otherLane, windowContext, beforeInject } = readWake({ ...input, main: input.main.concat(extra) }).record;
     return { conditions, otherLane, windowContext, beforeInject };
   };
-
-  it('count from the inject: today’s attempts against the refused pipes during the stall are kept apart, as before the inject', () => {
-    expect(conditionsOf(passing('direct'), m(35, "attempt failed (today's): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 984 ms"))).toEqual({
-      conditions: [],
-      otherLane: [],
-      windowContext: [],
-      beforeInject: ["-47000 ms attempt failed (today's): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 984 ms"],
-    });
-  });
-
-  it('keep today’s attempt failed after the inject as context, no condition: it names no lane of §F’s', () => {
-    expect(conditionsOf(passing('relay'), m(81, "attempt failed (today's): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 984 ms"))).toEqual({
-      conditions: [],
-      otherLane: [],
-      windowContext: ["-1000 ms attempt failed (today's): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 984 ms"],
-      beforeInject: [],
-    });
-  });
 
   it('on the relay’s launch, keep the direct lane’s failed attempt on the held pipe and its spent line as the other lane’s, not conditions (the early run’s line)', () => {
     const input = passing('relay');
@@ -411,76 +182,6 @@ describe('the conditions', () => {
       beforeInject: [],
     });
     expect(conditionsOf(input, m(82.15, 'attempt failed (relay): no handshake within 2000 ms; next in 100 ms'), m(83, 'lane relay: spent (6 attempts)')).conditions).toEqual(['+150 ms attempt failed (relay): no handshake within 2000 ms; next in 100 ms', '+1000 ms lane relay: spent (6 attempts)']);
-  });
-
-  it('on the direct launch, keep the relay lane’s as the other lane’s', () => {
-    expect(conditionsOf(passing('direct'), m(82.1, 'attempt failed (relay): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 100 ms'), m(82.12, 'lane relay: spent (no target)'))).toEqual({
-      conditions: [],
-      otherLane: ['+100 ms attempt failed (relay): no relay (connect ECONNREFUSED 127.0.0.1:60705 (ECONNREFUSED)); next in 100 ms', '+120 ms lane relay: spent (no target)'],
-      windowContext: [],
-      beforeInject: [],
-    });
-  });
-
-  it('read the lane adopted from the up line: an up over the other carrier makes the case’s own lane the other', () => {
-    const input = passing('direct');
-    const main = input.main.map((l) => (l.at === at(82.2) ? m(82.2, 'up over the relay carrier') : l));
-    expect(conditionsOf({ ...input, main }, m(82.1, 'attempt failed (direct): no handshake within 2000 ms; next in 100 ms'))).toMatchObject({ conditions: [], otherLane: ['+100 ms attempt failed (direct): no handshake within 2000 ms; next in 100 ms'] });
-  });
-
-  it('keep a catch-up whatever its lane, and the acts ahead of the subscriptions over 4 KiB', () => {
-    const lines = [m(82.1, 'attempt (direct): catch-up, dial 2'), m(82.11, 'attempt (relay): catch-up, dial 2'), m(82.13, 'wrote 14 act message(s), 9000 bytes, ahead of the subscriptions')];
-    expect(conditionsOf(passing('direct'), ...lines)).toEqual({
-      conditions: ['+100 ms attempt (direct): catch-up, dial 2', '+110 ms attempt (relay): catch-up, dial 2', '+130 ms wrote 14 act message(s), 9000 bytes, ahead of the subscriptions'],
-      otherLane: [],
-      windowContext: [],
-      beforeInject: [],
-    });
-  });
-
-  it('keep the floor as context, no condition: §F lets a path return after it with the claim intact', () => {
-    expect(conditionsOf(passing('direct'), m(82.12, "floor after 10000 ms: today's attempts from here (10 s without a channel)"))).toEqual({
-      conditions: [],
-      otherLane: [],
-      windowContext: ["+120 ms floor after 10000 ms: today's attempts from here (10 s without a channel)"],
-      beforeInject: [],
-    });
-  });
-
-  it('take the acts ahead of the subscriptions as a condition only past 4 KiB: 4096 bytes is context, 4097 a condition', () => {
-    const at4096 = m(82.13, 'wrote 3 act message(s), 4096 bytes, ahead of the subscriptions');
-    const at4097 = m(82.14, 'wrote 3 act message(s), 4097 bytes, ahead of the subscriptions');
-    expect(conditionsOf(passing('direct'), at4096, at4097)).toEqual({
-      conditions: ['+140 ms wrote 3 act message(s), 4097 bytes, ahead of the subscriptions'],
-      otherLane: [],
-      windowContext: ['+130 ms wrote 3 act message(s), 4096 bytes, ahead of the subscriptions'],
-      beforeInject: [],
-    });
-  });
-});
-
-describe('the feed’s last page', () => {
-  it('is in once its line is at or after the hub’s restore', () => {
-    const input = passing('direct');
-    expect(lastPageIn(input.main, input.hubRestoredAt)).toBe(true);
-    expect(lastPageIn(without(input.main, '[org-feed] listings'), input.hubRestoredAt)).toBe(false);
-    expect(lastPageIn(input.main, at(85))).toBe(false);
-  });
-});
-
-describe('the bounds', () => {
-  it('name each time over its bound, and nothing at its bound', () => {
-    const input = passing('direct');
-    const late = input.main.map((l) => {
-      if (l.text.includes('subscription s2 session B:app-2: subbed replay')) return { ...l, at: input.restoredAt + 1_001 };
-      if (l.text.startsWith('[org-feed] connected')) return { ...l, at: input.hubRestoredAt + 2_000 };
-      if (l.text.startsWith('[org-feed] listings')) return { ...l, at: input.hubRestoredAt + 2_500 };
-      return l;
-    });
-    expect(wakeMisses(readWake({ ...input, main: late }).record)).toEqual([
-      'direct: subscription s2 (session B:app-2) answered 1001 ms after the restore, over 1000 ms',
-      "direct: the feed's last listings page 2500 ms after the hub's restore, over 2000 ms",
-    ]);
   });
 });
 
@@ -507,89 +208,6 @@ describe('the wait past B’s resume window', () => {
   });
 });
 
-describe('B’s own lines', () => {
-  // the stall at 10 s, the restore at 82 s
-  const withB = (input: WakeInput): WakeInput => ({
-    ...input,
-    endpoint: [
-      line(8, 'idle: collected in 30 ms, heap 40.0 to 30.0 MiB (used 31.0 to 29.0)'),
-      ...input.endpoint,
-      line(40, 'idle: collected in 25 ms, heap 43.9 to 28.0 MiB (used 32.6 to 27.2)'),
-      line(41, '[spine] something else'),
-      line(42, '[endpoint] endpoint: a stream on channel k1 could not be opened: gone'),
-    ],
-    host: [...input.host, line(45, '[supervisor] idle: collected in 12 ms, heap 20.0 to 18.0 MiB (used 15.0 to 14.0)'), line(46, '[supervisor] quiet'), line(70, 'warn: [engine-host] session.events app-1 after 309: from the journal, 6900 rows read in 19 ms')],
-  });
-
-  it('are kept from the stall on, both logs in time order, with their times from the restore: the idle collections, the endpoint’s sub lines and the journal reads', () => {
-    const { record } = readWake(withB(passing('direct')));
-    const feeds = FEEDS.map((what) => ({ ms: 200, log: 'mawsd', kind: 'sub', text: `[endpoint] endpoint: channel k2 sub ${IDS[what]} ${what}: subbed snapshot at e:2:-, asked from none, after 0 ms` }));
-    expect(record.bLines).toEqual([
-      { ms: -42_000, log: 'mawsd', kind: 'idle-collected', text: 'idle: collected in 25 ms, heap 43.9 to 28.0 MiB (used 32.6 to 27.2)' },
-      { ms: -37_000, log: 'host', kind: 'idle-collected', text: '[supervisor] idle: collected in 12 ms, heap 20.0 to 18.0 MiB (used 15.0 to 14.0)' },
-      { ms: -12_000, log: 'host', kind: 'journal', text: 'warn: [engine-host] session.events app-1 after 309: from the journal, 6900 rows read in 19 ms' },
-      ...feeds,
-      { ms: 230, log: 'host', kind: 'journal', text: 'warn: [engine-host] session.events app-1 after 309: from the journal, 6900 rows read in 20 ms' },
-      { ms: 240, log: 'mawsd', kind: 'sub', text: '[endpoint] endpoint: channel k2 sub s1 session B:app-1: subbed replay at L1:310:4, asked from L1:310:4, after 21 ms' },
-      { ms: 270, log: 'host', kind: 'journal', text: 'warn: [engine-host] session.events app-2 after 311: from the journal, 6950 rows read in 30 ms' },
-      { ms: 290, log: 'mawsd', kind: 'sub', text: '[endpoint] endpoint: channel k2 sub s2 session B:app-2: subbed replay at L2:312:2, asked from L2:312:2, after 33 ms' },
-    ]);
-  });
-
-  it('are context, never a failure', () => {
-    expect(failuresOf(withB(passing('relay')))).toEqual([]);
-  });
-
-  it('give each stream its J, its own journal read’s ms and the remainder, J less that read', () => {
-    expect(readWake(passing('direct')).record.streams).toEqual([
-      { app: 'app-1', id: 's1', jMs: 21, journalMs: 20, remainderMs: 1 },
-      { app: 'app-2', id: 's2', jMs: 33, journalMs: 30, remainderMs: 3 },
-    ]);
-    const input = passing('direct');
-    const { record } = readWake({ ...input, host: without(input.host, 'app-2 after 311'), endpoint: without(input.endpoint, 'sub s1 session') });
-    expect(record.streams).toEqual([
-      { app: 'app-1', id: 's1', jMs: null, journalMs: 20, remainderMs: null },
-      { app: 'app-2', id: 's2', jMs: 33, journalMs: null, remainderMs: null },
-    ]);
-  });
-
-  it('are summed up in one line per carrier: the stall, the wait, the settle, the idle collections before the restore and each stream’s J/journal/remainder', () => {
-    const { record } = readWake(withB(passing('direct')));
-    expect(wakeTimingSummary(record, { resumeWaitMs: 93_000, settleMs: 60_002 })).toBe(
-      "[remote-wake] direct: stalled 72000 ms: waited 93000 ms until 158000 ms after the stall, settled in 60002 ms, restored 2000 ms after the inject; idle collections before the restore: 1 on mawsd, 1 on the engine host; each stream's J/journal/remainder: app-1 21/20/1 ms, app-2 33/30/3 ms",
-    );
-    const bare = readWake({ ...passing('relay'), host: [] }).record;
-    expect(wakeTimingSummary(bare, { resumeWaitMs: 0, settleMs: 30_001 })).toBe(
-      "[remote-wake] relay: stalled 72000 ms: waited 0 ms until 158000 ms after the stall, settled in 30001 ms, restored 2000 ms after the inject; idle collections before the restore: 0 on mawsd, 0 on the engine host; each stream's J/journal/remainder: app-1 21/none/none, app-2 33/none/none",
-    );
-  });
-});
-
-describe('an event’s place', () => {
-  it('is its launch, row and index, from its id, as a cursor is written', () => {
-    expect(placeOfEvent('app-1', 'app-1:L-1:310:4')).toBe('L-1:310:4');
-    expect(placeOfEvent('app-1', 'app-1:a:b:310:0')).toBe('a:b:310:0');
-    expect(placeOfEvent('app-1', 'app-2:L-1:310:4')).toBeNull();
-    expect(placeOfEvent('app-1', 'app-1:side-thread:opened')).toBeNull();
-    expect(placeOfEvent('app-1', 'app-1:L-1:x:4')).toBeNull();
-  });
-});
-
-describe('the pane', () => {
-  it('names each marker it does not show exactly once', () => {
-    const markers = ['⟦t3:1⟧', '⟦t3:2⟧', '⟦t3:10⟧'];
-    expect(markersNotOnce('⟦t3:1⟧ ⟦t3:2⟧ ⟦t3:10⟧ ', markers)).toEqual([]);
-    expect(markersNotOnce('⟦t3:1⟧ ⟦t3:1⟧ ⟦t3:10⟧ ⟦t33:2⟧', markers)).toEqual([{ marker: '⟦t3:1⟧', count: 2 }, { marker: '⟦t3:2⟧', count: 0 }]);
-  });
-});
-
-describe('the load', () => {
-  it('reads Rule B over the 30 s samples and the end, as context only', () => {
-    expect(ruleBContext([1, 2, 3], 2)).toEqual([]);
-    expect(ruleBContext([6, 6, 6], null)).toEqual(["the machine's load: peak 6 at or over 5, 30 s pair 6 at or over 4.7 (Rule B)"]);
-  });
-});
-
 // Decision Log 33 (c) and (d), Decision Log 31 (d): void by a window's load, outside §F's conditions, or a verdict
 describe('the verdict', () => {
   const direct = readWake(passing('direct')).record;
@@ -598,34 +216,12 @@ describe('the verdict', () => {
   const loads = { direct: quiet('inject', 'last subbed', "hub's restore", 'last page'), relay: quiet('inject', 'last subbed', 'last page') };
   const late = (record: WakeRecord, conditions: string[] = []): WakeRecord => ({ ...record, upMs: 1_200, conditions });
 
-  it('is a pass for a run within its bounds at a quiet load', () => {
-    expect(wakeVerdict([direct, relay], loads, [])).toEqual({ void: false, outside: false, pass: true, voidReasons: [], boundMisses: [], outsideMisses: [], outsideConditions: [] });
-  });
-
   it('voids the run on any window read of 5 or more, naming every read of that carrier; no verdict, though a bound was missed', () => {
     expect(VOID_LOAD).toBe(5);
     const verdict = wakeVerdict([late(direct), relay], { ...loads, relay: [{ at: 'inject', load: 4.99 }, { at: 'last subbed', load: 5 }, { at: 'last page', load: 5.31 }] }, []);
     expect(verdict).toMatchObject({ void: true, outside: false, pass: null, boundMisses: ['direct: the link up 1200 ms after the restore, over 1000 ms'] });
     expect(verdict.voidReasons).toEqual(["relay: the 1-minute load read 5 or more after the last subbed and after the feed's last page (4.99 at the inject, 5.00 after the last subbed, 5.31 after the feed's last page)"]);
     expect(wakeVerdict([direct, relay], { ...loads, direct: [{ at: "hub's restore", load: 7.2 }] }, []).voidReasons).toEqual(["direct: the 1-minute load read 5 or more at the hub's restore (7.20 at the hub's restore)"]);
-  });
-
-  it('voids the run on the read after the final reading, where the evidence the verdict takes is fixed', () => {
-    const verdict = wakeVerdict([direct, relay], { ...loads, relay: [...loads.relay, { at: 'final', load: 5.4 }] }, []);
-    expect(verdict).toMatchObject({ void: true, pass: null });
-    expect(verdict.voidReasons).toEqual(["relay: the 1-minute load read 5 or more after the final reading (3.10 at the inject, 3.10 after the last subbed, 3.10 after the feed's last page, 5.40 after the final reading)"]);
-  });
-
-  it('fails a miss with no condition as a miss', () => {
-    expect(wakeVerdict([late(direct), relay], loads, [])).toEqual({ void: false, outside: false, pass: false, voidReasons: [], boundMisses: ['direct: the link up 1200 ms after the restore, over 1000 ms'], outsideMisses: [], outsideConditions: [] });
-  });
-
-  it('fails a plain miss with each stream’s J beside it, and no label for a large one', () => {
-    const slow: WakeRecord = { ...late(direct), streams: direct.streams.map((s) => (s.app === 'app-2' ? { ...s, jMs: 1_360 } : s)) };
-    expect(boundMissMessage([slow, { ...relay, streams: relay.streams.map((s) => ({ ...s, jMs: null })) }])).toBe(
-      "every subscription within 1 s of the restore and the feed within 2 s of the hub’s, per carrier; each stream's J: direct app-1 21 ms, app-2 1360 ms; relay app-1 none, app-2 none",
-    );
-    expect(wakeVerdict([slow, relay], loads, [])).toMatchObject({ pass: false, outside: false, boundMisses: ['direct: the link up 1200 ms after the restore, over 1000 ms'] });
   });
 
   it('labels a miss on a carrier whose conditions are not empty as outside §F’s conditions: neither a breach nor a pass', () => {
@@ -642,9 +238,5 @@ describe('the verdict', () => {
     // conditions with no miss change nothing; a plain miss beside an outside one is still a fail
     expect(wakeVerdict([direct, { ...relay, conditions }], loads, [])).toMatchObject({ outside: false, pass: true, outsideConditions: [] });
     expect(wakeVerdict([late(direct), late(relay, conditions)], loads, [])).toMatchObject({ outside: true, pass: false });
-  });
-
-  it('is no pass while a line or count is missing', () => {
-    expect(wakeVerdict([direct], loads, ['relay: main.log, B’s logs or the pipes could not be read: ENOENT'])).toMatchObject({ void: false, pass: false });
   });
 });

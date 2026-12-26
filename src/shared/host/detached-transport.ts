@@ -8,7 +8,8 @@
 // ladder, the resync and the `ready` line: `connected` once a welcome is served; `disconnected` the moment a served
 // connection closes for a reason main did not ask for, then `lost` with what the close was once the welcomed pid has
 // been looked at again; `exited` when a candidate died before any hello succeeded (C1's ladder); `failed` when the
-// attempt gave up (`crashed`); `waiting` when an incompatible supervisor still runs sessions (it retries by itself).
+// attempt gave up (`crashed`; it tries again by itself, at growing waits); `waiting` when an incompatible supervisor still
+// runs sessions (it retries by itself).
 // E10 Task 2.3b: what main asks of a supervisor beside `exit` (a stop-all whose close is deliberate, the quit after which
 // nothing reconnects, the kill of a holder that never answers).
 //
@@ -101,6 +102,7 @@ export type BuildPolicy = 'replace' | 'serve';
 export const CONNECT_TIMEOUT_MS = 1_000;
 export const START_TIMEOUT_MS = 15_000; // one budget for the whole attempt, exit-3 loops included
 export const WAIT_RETRY_MS = 5_000; // how often an incompatible supervisor that still runs sessions is asked again
+export const FAILED_RETRY_MAX_MS = 60_000; // the longest wait between two tries at a host that could not be reached
 export const KILL_GRACE_MS = 2_000; // a candidate that never answered: SIGTERM, this long, then SIGKILL
 // P5 O16 M3b (#413): how long a host asked to exit when idle may outlive its closed socket before the close reads as quiet
 export const EXIT_WAIT_MS = 5_000;
@@ -344,6 +346,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   let adopting: ((served: boolean) => void) | null = null; // P5 O2 M3: the adoption under way, answered once
   // P5 O16 M3c fix wave 3c: a welcomed link not reported yet (its status asked, `serve`), and what joined its admission
   let admitting: ((served: boolean) => void)[] | null = null;
+  let failures = 0; // attempts given up since a welcome was last served
   let handoverAsks = 0; // P5 O16 M3b: the ids of `host.handover` requests, apart from any the host supervisor sends
 
   function after(ms: number, run: () => void): void {
@@ -361,6 +364,14 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
     for (const socket of attemptSockets) socket.destroy();
     attemptSockets.clear();
     answerAdoption(false); // P5 O2 M3: an adoption that ends without a welcome served nothing
+  }
+
+  // Given up, and asked again by itself: the budget is wall time, and a busy machine can spend all of it on this process
+  // not running, with nothing wrong with the host. Whatever starts an attempt meanwhile (Restart now) takes the try's place.
+  function failed(reason: DetachedFailure, message: string): void {
+    const gen = generation;
+    events.failed(reason, message);
+    if (gen === generation) after(Math.min(timing.waitRetryMs * 2 ** failures++, FAILED_RETRY_MAX_MS), launch);
   }
 
   function answerAdoption(servedIt: boolean): void {
@@ -401,7 +412,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       if (candidate && candidate.exit === null) stopCandidate(candidate.proc);
       finish();
       waitingFor = null;
-      events.failed(reason, message);
+      failed(reason, message);
     };
     const exited = (exit: ExitInfo) => {
       finish();
@@ -769,6 +780,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
     const connection: Served = { port, proc, exitAsked: idleArmed ? 'idle' : null, handovers: new Map(), replaced: false, recycled: null, silent: null };
     served = connection;
     unserved = null;
+    failures = 0;
     waitingFor = null;
     if (otherBuild && connection.exitAsked === null) {
       log(`supervisor pid ${welcome.pid} runs build ${welcome.peer.build} with ${welcome.liveSessions} sessions live; serving it until they are idle`);
@@ -897,7 +909,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       return events.disconnected();
     }
     // P5 O16 panel fix (scalpel-3#1): never reported, so nothing is disconnected; unresponsive, as a silent lock holder is
-    if (connection.silent) return connection.silent.report ? events.failed('held_lock', connection.silent.why) : undefined;
+    if (connection.silent) return connection.silent.report ? failed('held_lock', connection.silent.why) : undefined;
     // P5 O2 M3: a recycle's drain has ended: a fresh attempt at once, with nothing reported. P5 O2 M5: unless the host
     // was asked to exit now (a stop-all, `exit now`): its close stays deliberate, so an on-demand host parks
     if (connection.recycled) {

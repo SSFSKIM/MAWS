@@ -22,6 +22,7 @@
 // `running` with `waiting` beside it, which DX4 does not have.
 import { createHash } from 'node:crypto';
 import type { Job, JobStatus, SubagentOutcome, SubagentSpawn, SubagentStatus } from 'desk-hub/protocol';
+import { unescaped } from '@shared/engine/task-notification';
 import type { AgentJob, AgentMeta, AgentWaits, BridgeAgent, DerivedAgent } from '@shared/lane-a/agents';
 
 type Row = Record<string, unknown>;
@@ -115,7 +116,7 @@ function outputPath(content: unknown): string | null {
 
 function element(prompt: string, name: string): string | null {
   const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(prompt);
-  return m ? m[1].trim() : null;
+  return m ? unescaped(m[1].trim()) : null;
 }
 
 // Every non-empty element of that name, in order: the engine names several tasks in one block at a resume (R9).

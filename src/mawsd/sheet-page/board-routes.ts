@@ -35,36 +35,42 @@
 // An empty copy is answered, its length 0. The two routes share one transfer of pages (`transfer`); each keeps its own
 // admission, bounds and headers.
 //
+// A video plays as it loads (docs/doperpowers/specs/2026-12-25-page-files-design.md): `POST /api/tasks/files/<id>/play` reads
+// the file's first page and answers `{"url","kind"}`, the address media.ts serves its bytes at, each page from the
+// service as this route's sibling has one.
+//
 // The act's body is the door's input as the tab wrote it, one line an act, and is never parsed here: it is split at
 // each line feed (one at its end is the last line's) and each line goes to the service as the text it is, which reads
 // a copy of it before the door is handed the same text (P10). A body that is empty, or is not UTF-8, is 400; a
 // byte-order mark is kept, as every other byte is, for the service to refuse.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
+import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, extensionOf, VIDEO_MAX } from '@shared/attached-files/kinds';
 import { linkedBoundOf } from '@shared/attached-files/linked';
 import { readTakesLinks, type BoardLinkedRead, type BoardRead } from '@shared/task-board/model';
 import type { BoardAccess } from './board-access';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
+import type { Media } from './media';
 import { written } from './respond';
 import type { BodyRead } from './sheet-routes';
 import { SheetsUnavailable } from './sheets';
 
 export const ACT_BODY_MAX = 4 * 1024 * 1024; // fifty lines of 10,000 code points, four bytes each, with room
 
-export type BoardRoute = Extract<Route, { kind: 'board' | 'boardClosed' | 'boardTask' | 'boardAct' | 'boardFile' | 'boardStage' | 'boardLinked' }>;
+export type BoardRoute = Extract<Route, { kind: 'board' | 'boardClosed' | 'boardTask' | 'boardAct' | 'boardFile' | 'boardStage' | 'boardPlay' | 'boardLinked' }>;
 
 export interface BoardRoutesDeps {
   port(): number;
   board: BoardAccess;
+  media: Pick<Media, 'mint'>;
   hold(reason: string, standing?: boolean): () => void;
   readBody(req: IncomingMessage, max: number): Promise<BodyRead>;
   json(res: ServerResponse, status: number, value: unknown): void;
   refuse(res: ServerResponse, refused: Refusal): void;
 }
 
-// The seven data routes. The shell at `/tasks` (`boardShell`) never comes here: the handler answers it as the shell.
-const BOARD_ROUTES: ReadonlySet<Route['kind']> = new Set(['board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked']);
+// The eight data routes. The shell at `/tasks` (`boardShell`) never comes here: the handler answers it as the shell.
+const BOARD_ROUTES: ReadonlySet<Route['kind']> = new Set(['board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardPlay', 'boardLinked']);
 export const isBoardRoute = (route: Route): route is BoardRoute => BOARD_ROUTES.has(route.kind);
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -123,6 +129,25 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
     if (!first.ok) return first.why === 'gone' ? refuse(res, refusal(404)) : json(res, 503, { why: 'failed' });
     res.writeHead(200, { ...STANDING_HEADERS(deps.port()), 'Content-Type': first.kind, 'Content-Length': String(first.bytes), 'Cache-Control': 'no-store' });
     await transfer(res, first, (offset, length) => service.file(id, offset, length));
+  }
+
+  // A file's address, for an element to read it by; a page of another size or kind than the first ends the answer
+  async function play(id: string, res: ServerResponse, paired: () => boolean, browser: string): Promise<void> {
+    const service = await deps.board.service();
+    const first = await service.file(id, 0, ATTACHED_HEAD_BYTES);
+    if (!first.ok) return first.why === 'gone' ? refuse(res, refusal(404)) : json(res, 503, { why: 'failed' });
+    if (!paired()) return refuse(res, refusal(401)); // unpaired while the file was had
+    const { kind, bytes } = first;
+    const url = deps.media.mint(browser, {
+      kind,
+      bytes,
+      name: `${id.slice(0, 8)}.${extensionOf(kind)}`,
+      async read(offset, length) {
+        const page = await (await deps.board.service()).file(id, offset, length);
+        return page.ok && page.kind === kind && page.bytes === bytes ? Buffer.from(page.content, 'base64') : null;
+      },
+    });
+    json(res, 200, { url, kind });
   }
 
   // A linked copy's bytes, page by page from the service's held copy, under fixed headers, only where a listed task names
@@ -194,6 +219,8 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
         return file(route.id, res);
       case 'boardStage':
         return stage(req, res, paired, browser);
+      case 'boardPlay':
+        return play(route.id, res, paired, browser);
       case 'boardLinked':
         return linked(route.id, res);
     }

@@ -56,8 +56,18 @@
     "src/engine-host/rpc.ts",
     "src/engine-host/engine-compat.ts",
     "src/engine-host/fs/paths.ts",
+    "src/engine-host/fs/discovery.ts", // the profile-sized fixture (test/support/spine-fixture.ts) reads its transcripts by it; to surface-wire.ts, its graph
+    "src/engine-host/fs/backfill.ts",
+    "src/engine-host/fs/person-facts.ts",
+    "src/engine-host/fs/sidecars.ts",
+    "src/engine-host/fs/summarize.ts",
+    "src/engine-host/fs/watcher.ts",
+    "src/engine-host/normalizer-support.ts",
+    "src/engine-host/normalizer-system.ts",
+    "src/engine-host/surface-wire.ts",
     "src/engine-host/journal.ts",
     "src/engine-host/launch.ts",
+    "src/engine-host/engine-env.ts", // launch.ts’s environment rule
     "src/engine-host/relay-url.ts", // P5 O7 M9: launch.ts's relay URL, moved out so mawsd reads it off launch.ts's graph
     "src/engine-host/relay-health.ts",
     "src/engine-host/supervisor-files.ts", // P5 O2 M3: src/shared/host's detached transport and identity read the supervisor's files
@@ -150,7 +160,12 @@
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
+    "src/renderer/src/transcript/model/inflect.ts",
+    "src/renderer/src/transcript/model/listing.ts",
+    "src/renderer/src/transcript/model/outcome.ts",
     "src/renderer/src/transcript/model/rows.ts",
+    "src/renderer/src/transcript/model/shell.ts",
+    "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/model/time.ts",
     "src/renderer/src/tools/agents/model/elapsed.ts",
     "src/renderer/src/tools/agents/model/relay.ts",
@@ -241,5 +256,5 @@
     // P3-E (E2 M6): e2e/dashboard-scale.spec.ts binds and draws the scale bench
     "src/artifacts/dashboard/fixtures/bench.ts"
   ],
-  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
+  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts", "src/renderer/src/transcript/model/sminos/*.test.ts"]
 }

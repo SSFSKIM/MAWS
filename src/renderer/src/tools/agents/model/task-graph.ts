@@ -49,7 +49,7 @@ export interface TaskNode {
   lastToolName: string | null;
   activity: string | null; // the latest subagent.progress description: what the agent is doing now ("Reading one.txt"), not its dispatch description
   summary: string | null; // the engine's, as sent (a handed-back agent's is a pointer to its report: outcomeSummary)
-  report: string | null; // the report a background agent handed back through `SubagentHandback`, as the parent received it
+  report: string | null; // the report a background agent handed back through `SubagentHandback`, as the parent received it, or the last words its end carried
   reason: string | null;
   outputFile: string | null;
   isBackground: boolean | null; // the start event's, then task.updated.patch.isBackground; null for a node with no start event
@@ -271,6 +271,7 @@ function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.sta
     description: e.description || current.description,
     status: 'running',
     stopping: restarted ? false : current.stopping,
+    report: restarted ? null : current.report, // the last run's
     startedAt: e.at,
     endedAt: null,
     isBackground: e.isBackground,
@@ -288,7 +289,7 @@ function applyTerminal(draft: Draft, taskId: TaskId, status: TaskStatus, e: { at
   draft.patch(taskId, {
     status,
     stopping: false,
-    summary: e.summary || current.summary,
+    summary: isEnded(current.status) && current.summary && e.summary && saysNothing(e.summary) ? current.summary : e.summary || current.summary, // two events may tell one end: its words stand
     outputFile: e.outputFile || current.outputFile,
     reason: e.reason ?? current.reason,
     endedAt: current.endedAt ?? e.at,
@@ -373,6 +374,13 @@ function applyEvent(draft: Draft, e: SessionEvent): void {
     case 'user.message': {
       const handback = e.agentId === null && e.origin === 'peer' ? handbackOf(e.content) : null; // a peer message only: the same markup typed or quoted by the human is no report
       if (handback && draft.get(handback.taskId)) draft.patch(handback.taskId, { report: handback.report });
+      // an end the message carries brings the agent's own last words, which the task's event leaves out
+      for (const entry of e.arrival ?? []) {
+        const { taskId, summary, detail } = entry as { taskId?: unknown; summary?: unknown; detail?: unknown };
+        if (entry.class !== 'task' || typeof taskId !== 'string' || typeof detail !== 'string' || detail.trim() === '') continue;
+        if (typeof summary === 'string' && POINTER.test(summary)) continue; // the report itself came as a message
+        if (draft.get(taskId as TaskId)?.kind === 'agent') draft.patch(taskId as TaskId, { report: detail });
+      }
       return;
     }
     default:
@@ -400,10 +408,17 @@ function handbackOf(content: string | { type: string; [key: string]: unknown }[]
 // variant), and its two siblings that say no report came (`VTo`, `qTo`): none of them is the agent's outcome.
 const POINTER = /^(This agent's report was delivered to you as a message from "|This agent has not reported yet: |The subagent ended without delivering a report through )/;
 
-// What a Done row says the agent did: the engine's summary, or for a handed-back agent the first line of the report the
-// parent received (null until it has, or when none came).
+// The engine's sentences for an end that has no words of its own: they repeat the agent's name and say only what its mark
+// already shows. A failure's reason after such a start is kept.
+const BARE_END = /^(?:Agent "[\s\S]*" (?:finished|completed|failed|was stopped(?: by [\w ]+)?|is waiting on its own background work)|Successfully stopped task: [^\s()]+(?: \([\s\S]*\))?)\.?$/;
+const NAMED_FAILURE = /^Agent "[\s\S]*?" failed: (?=\S)/;
+const saysNothing = (summary: string): boolean => POINTER.test(summary) || BARE_END.test(summary.trim());
+
+// What a Done row says the agent did: the engine's summary; where that only points at a report or says that the agent
+// ended, the first line of the report the parent received (null until it has, or when none came). While it runs there is no report.
 export function outcomeSummary(node: TaskNode): string | null {
-  if (!node.summary || !POINTER.test(node.summary)) return node.summary || null;
+  if (node.summary && !saysNothing(node.summary)) return node.summary.replace(NAMED_FAILURE, '');
+  if (node.status === 'running') return null;
   const line = node.report?.split('\n').find((text) => text.trim() !== '');
   return line?.trim() ?? null;
 }

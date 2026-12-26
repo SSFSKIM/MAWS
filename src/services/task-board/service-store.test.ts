@@ -12,6 +12,7 @@ import { SET_PRESSED } from '@shared/task-board/model';
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
 import { BOARD_OUTPUT_MAX } from './cli';
 import { createTaskBoardService } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -31,7 +32,7 @@ function service(cli: string, { shell = {} }: { shell?: Record<string, string> }
   const home = tempDir();
   const board = createTaskBoardService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...shell }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...shell }),
     env: {},
     configHome: Promise.resolve(join(home, 'no-config')),
     copies: join(tempDir(), 'copies'),

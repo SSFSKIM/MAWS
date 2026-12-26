@@ -25,7 +25,7 @@ import { DeleteSheet, InUseSheet, RenameSheet } from './RowMenu';
 import { Rows, type Line } from './Rows';
 import { DeleteSpaceSheet, NewSpaceSheet, RenameSpaceSheet, SpaceInstructionsMark, SpaceInstructionsSheet, SpaceMenu } from './SpaceDialogs';
 import { refreshLibrary, useLibraryList, useLibrarySpaces, type LibraryList, type LibraryRead } from './store';
-import { currentSpaceOf, filterOf, setLibraryView, useLibraryView, type LibraryViewState } from './view';
+import { currentSpaceOf, filterOf, useLibraryView, useSetLibraryView, type LibraryViewState } from './view';
 
 // The read's answer, or while it has none yet the last answer shown of the same machine's library (P5 O7 M5a fix wave 1:
 // another machine's rows are never shown, or acted on, as this one's while its own list is read or refused).
@@ -77,6 +77,7 @@ function linesOf(view: LibraryViewState, read: LibraryRead<LibraryList>, list: L
 
 // By Space narrowed to one Space: the way back to every Space, the Space's name, where it mirrors to, and its menu.
 function SpaceBar({ space }: { space: LibrarySpace }) {
+  const setLibraryView = useSetLibraryView();
   return (
     <div className="shrink-0 border-b border-border">
       <div className="mx-auto flex max-w-(--measure-wide) min-w-0 items-center gap-2 px-6 py-2">
@@ -139,6 +140,7 @@ function focusSearch(event: KeyboardEvent<HTMLDivElement>): void {
 
 export function Library() {
   const view = useLibraryView(useShallow((s) => s));
+  const setLibraryView = useSetLibraryView();
   const machine = view.machine ?? undefined;
   const read = useLibraryList(filterOf(view), machine);
   const list = useKeptList(read, view.machine);
@@ -152,7 +154,7 @@ export function Library() {
   const narrowedGone = view.view === 'bySpace' && view.spaceId !== null && spacesRead.status === 'ready' && narrowedTo === undefined;
   useEffect(() => {
     if (narrowedGone) setLibraryView({ spaceId: null });
-  }, [narrowedGone]);
+  }, [narrowedGone, setLibraryView]);
 
   return (
     <div data-library className="flex h-full min-h-0 flex-col bg-bg" onKeyDown={focusSearch}>

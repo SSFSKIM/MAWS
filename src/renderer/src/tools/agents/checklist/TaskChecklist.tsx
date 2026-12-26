@@ -7,6 +7,7 @@
 // E7 (P-20): the read and the list body are shared with the Tasks panel (`useChecklist`, `ChecklistBody`), so the glance
 // and the panel are two surfaces over one list; this section's heading gains `Open`, which opens the panel, drawn on
 // pointing at the heading or focus within it (the word cut, P140). Its own module, neither tool's (E11 W-D).
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionRecord } from '@shared/graph/session';
@@ -19,11 +20,13 @@ import { checklistOf, listIdFor, type ListIdAnswer } from '../model/task-list';
 import { Group } from '../background/Group';
 import { ON_HOVER } from '../../../ui/hover-scope';
 import { machineFor } from '../../../ipc/machine';
+import { againWhenBusy } from '../../../ipc/query';
 
 export interface Checklist {
   answer: ListIdAnswer;
   list: ReturnType<typeof checklistOf> | null; // null until the first read answers, or while it cannot be read
   error: Error | null;
+  retry(): void;
 }
 
 export function useChecklist(status: EngineSessionStatus | null, session: SessionRecord | null): Checklist {
@@ -32,9 +35,15 @@ export function useChecklist(status: EngineSessionStatus | null, session: Sessio
   const appSessionId = session?.appId ?? status?.appSessionId ?? null;
   const machine = machineFor(appSessionId);
   // P5 O7 M8: the read names its session, so another machine admits it as that session's own list
-  const tasks = useQuery({ queryKey: ['fs.tasks', listId, machine], queryFn: () => agentWorkClient().tasks(machine, listId!, appSessionId), enabled: listId !== null });
+  const tasks = useQuery<PersistedTask[]>({ queryKey: ['fs.tasks', listId, machine], queryFn: () => agentWorkClient().tasks(machine, listId!, appSessionId), enabled: listId !== null, refetchInterval: againWhenBusy });
   const list = listId !== null && tasks.data ? checklistOf(tasks.data) : null;
-  return { answer, list, error: tasks.error };
+  // Why it could not be read stands while it asks again by itself, and goes when the person asks
+  const [last, setLast] = useState<{ of: string | null; error: Error } | null>(null);
+  if (tasks.error !== null) {
+    if (tasks.error !== last?.error) setLast({ of: listId, error: tasks.error });
+  } else if (last !== null && (tasks.data !== undefined || last.of !== listId)) setLast(null);
+  const error = tasks.error ?? (tasks.data === undefined && last?.of === listId ? last.error : null);
+  return { answer, list, error, retry: () => (setLast(null), void tasks.refetch()) };
 }
 
 interface Props {

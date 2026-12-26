@@ -30,6 +30,11 @@ describe('messagesSince', () => {
     expect(words([turn('peer', 1), ...tells(LONG, 2, 't1'), ended(3)], 0)).toEqual([LONG]);
   });
 
+  it('gives a subagent’s message to the person, saying whose it is, and not what agents say to each other', () => {
+    const message = (more: object) => event('subagent.message', 2, { direction: 'from_child', fromAgentId: 'a1', toAgentId: null, text: 'Two are off.', ...more });
+    expect(words([message({ task: 'Count the gauges' }), message({})], 0)).toEqual(['From subagent "Count the gauges":\n\nTwo are off.']);
+  });
+
   it('gives the end of a turn of the person’s, and not what was said between its tools', () => {
     const events = [turn('human', 1), says('Looking at the file.', 2), event('tool.use', 3, { toolName: 'Read', toolUseId: 'r', input: {} }), event('tool.result', 3, { toolUseId: 'r', isError: false }), says('It is fixed.', 4), ended(5)];
     expect(words(events, 0)).toEqual(['It is fixed.']);

@@ -68,7 +68,7 @@ import { CommentCardHost, type CardFrame } from '../../../side/card/CardHost';
 import type { OpenCard } from '../../../side/card/store';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
-import { useSessions } from '../../../stores/sessions';
+import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { openCommentComposer } from '../../code/anchor/anchor';
 import { openFile } from '../../code/open-file';
 import { FileBody } from '../../code/viewer/FileViewer';
@@ -145,7 +145,7 @@ const homeSession = (row: LibraryRow | null | undefined): AppSessionId | null =>
 // session while this window knows it. Fix wave 2: else none, and the body reads the file by the artifact alone
 // (`library.read`, main resolving its path), so an owner's file or one whose session is gone reads without a session.
 function useReaderSession(home: AppSessionId | null): AppSessionId | null {
-  return useSessions((s) => (home !== null && s.records.has(home) ? home : null));
+  return useHeldRecord(home) === null ? null : home;
 }
 
 // ---- the editor --------------------------------------------------------------------------------------------------------
@@ -443,7 +443,7 @@ const answered = async (pending: Promise<{ ok: true; value: { opened?: boolean; 
 function useViewerHeader({ kind, artifactId, machine, title, state, scope, content, body, session, selection, commentable, picking, frameKey, reloads, onReload, connectors }: HeaderInput): void {
   const revision = selection?.revision;
   const formats = useExportFormats(kind);
-  const sessionRecord = useSessions((s) => (session === null ? undefined : s.records.get(session)));
+  const sessionRecord = useHeldRecord(session);
   const drawnKind = useViewer((s) => (content && body === 'file' ? (s.entries.get(fileTabId(artifactId, machine, content.revision, reloads))?.kind ?? null) : null));
   const at = revision === undefined ? {} : { revision };
   const local = machine === ipc.localMachine;
@@ -468,7 +468,7 @@ function useViewerHeader({ kind, artifactId, machine, title, state, scope, conte
   }
   if (content && machineShown !== null) actions.push({ id: 'reveal', label: VIEWERS_COPY.reveal, icon: RevealIcon, unavailable: VIEWERS_COPY.revealOn(machineShown), onSelect: () => {} });
   else if (content) actions.push({ id: 'reveal', label: VIEWERS_COPY.reveal, icon: RevealIcon, onSelect: () => void answered(ipc.invoke('library.reveal', { artifactId, ...at }, { machine })) });
-  if (content && session !== null && drawnKind !== null && OPENS_AS_FILE.has(drawnKind) && underSession(content.path, sessionRecord)) {
+  if (content && session !== null && drawnKind !== null && OPENS_AS_FILE.has(drawnKind) && underSession(content.path, sessionRecord ?? undefined)) {
     actions.push({ id: 'file', label: VIEWERS_COPY.openAsFile, icon: OpenAsFileIcon, onSelect: () => openFile(session, content.path) });
   }
   const exports: EditorHostExport[] = formats.map((format) => ({

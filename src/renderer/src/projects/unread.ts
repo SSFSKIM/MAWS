@@ -11,6 +11,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
+import { relayedMessageOf, relayedWords } from '@shared/owner/relayed';
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { parse } from '@shared/owner/to-human-parser';
 import { readable, useWhileShown } from '../app/shown';
@@ -18,7 +19,7 @@ import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import { inputOf } from '../triage/places';
 
-export interface Said { id: string; at: string; text: string }
+export interface Said { id: string; at: string; text: string; row?: string } // `row`: of one written into a reply, the reply's own
 
 const MAX = 20; // the newest; a session left for a week is read by opening it
 const WINDOWS = 6; // of about 2 MB each
@@ -64,11 +65,16 @@ export function messagesSince(events: readonly SessionEvent[], since: number, ru
         if (text !== undefined && !event.isError) said.push({ id: event.toolUseId, at: event.at, text });
         break;
       }
+      case 'subagent.message': {
+        const message = relayedMessageOf(event);
+        if (message !== null) said.push({ id: event.id, at: event.at, text: relayedWords(message) });
+        break;
+      }
       case 'assistant.block.complete': {
         const block = finishedTextOf(event);
         if (block === null || block.text.trim() === '') break;
         const marked = markedParts(block.text);
-        if (marked !== null) said.push(...marked.map((text, i) => ({ id: `${event.id}:${i}`, at: event.at, text })));
+        if (marked !== null) said.push(...marked.map((text, i) => ({ id: `${event.id}:${i}`, at: event.at, text, row: event.messageUuid })));
         else answer = { id: event.id, at: event.at, text: answer === null ? block.text : `${answer.text}\n\n${block.text}` };
         break;
       }
@@ -148,7 +154,7 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
   // as one string, so a session's stream draws nothing here until it says something new to the person
   const key = useWhileShown(sessionsStore, () => {
     const unread = unreadSince(id);
-    return unread === null ? null : `${id} ${unread.since} ${unread.saidAt}`;
+    return unread === null ? null : `${id} ${unread.since} ${unread.saidAt} ${useSessions.getState().records.get(id)?.readAhead?.join() ?? ''}`;
   });
   const [answer, setAnswer] = useState<{ key: string; state: Unread } | null>(null);
   useEffect(() => {
@@ -161,7 +167,8 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
           if (live) setAnswer({ key, state: { status: 'failed' } });
           return;
         }
-        const said = messagesSince(answer.events, since(), running);
+        const ahead = new Set(useSessions.getState().records.get(id)?.readAhead); // read on the Messages page already
+        const said = messagesSince(answer.events, since(), running).filter((message) => !ahead.has(message.row ?? message.id));
         const found: Read = { said: said.slice(-MAX), more: answer.more || said.length > MAX };
         if (!answer.lost) {
           kept.set(key, found);

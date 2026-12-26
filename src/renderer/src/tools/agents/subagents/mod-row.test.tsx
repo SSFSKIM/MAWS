@@ -11,7 +11,6 @@ import { resetSurfaceRegistry } from '../../../engine-surface/registry';
 import { parseTree } from '../../../engine-surface/tree';
 import { useSessions } from '../../../stores/sessions';
 import { installFakeMain, ok } from '../../../test-support/code';
-import { cardAgentRows } from '../../../panel/summary/Subagents';
 import { applyTaskEvents, emptyGraph } from '../model/task-graph';
 import { event } from '../../../../../../test/support/agents-events';
 import { panelRows } from './panel-rows';
@@ -36,7 +35,7 @@ describe('what a mod changes of an agent’s row', () => {
 });
 
 describe('a hidden row', () => {
-  it('leaves its children in its own place, open or not, and none of the card’s four places taken', () => {
+  it('leaves its children in its own place, open or not, in the panel’s list', () => {
     const id = (name: string) => name as TaskId;
     const agent = (taskId: string, parent: string | null = null) => [
       ...(parent === null ? [] : [event('tool.use', { toolUseId: `toolu_${taskId}`, toolName: 'Agent', agentId: parent })]),
@@ -44,9 +43,6 @@ describe('a hidden row', () => {
     ];
     const graph = applyTaskEvents(emptyGraph(), [...agent('A'), ...agent('A1', 'A'), ...['B', 'C', 'D', 'E'].flatMap((name) => agent(name))]);
     const shown = (rows: readonly { taskId?: TaskId; depth: number }[]) => rows.map((row) => `${row.taskId} ${row.depth}`);
-    const card = cardAgentRows(graph, new Set(), new Set([id('A')]));
-    expect(shown(card.rows)).toEqual(['A 0', 'A1 0', 'B 0', 'C 0', 'D 0', 'E 0']);
-    expect(card.more).toBe(0);
     expect(shown(panelRows(graph, new Set([id('A')]), new Set()).running as never).slice(0, 2)).toEqual(['A 0', 'A1 1']);
     expect(shown(panelRows(graph, new Set(), new Set(), new Set([id('A')])).running as never).slice(0, 2)).toEqual(['A 0', 'A1 0']);
   });

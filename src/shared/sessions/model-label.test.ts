@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { fixtureLine, RESPONSES } from '../../../test/support/widget-backend';
-import { aliasOf, defaultTarget, modelAsk, modelName, reportsRequested, rowFor } from './model-label';
+import { aliasOf, claudeName, defaultTarget, modelAsk, modelName, reportsRequested, rowFor } from './model-label';
 
 const ROOT = join(__dirname, '../../..');
 const CATALOGUE = (fixtureLine(ROOT, RESPONSES.list_models) as ListModelsResponse).models; // pass2/auto-routed seq 143: default and opus share claude-opus-5-5[1m]
@@ -41,7 +41,7 @@ describe('the model is named as Claude Desktop names it', () => {
     expect(text('claude-opus-5-5[1m]', { effort: 'high', fast: true })).toBe('Opus 5.5 Fast High');
     expect(text('fable', { effort: 'xhigh' })).toBe('Fable 5.1 Extra high');
     expect(text('claude/astra', { effort: 'high' })).toBe('astra High');
-    expect(text('haiku', { effort: null })).toBe('Haiku');
+    expect(text('haiku', { effort: null })).toBe('Haiku 4.5'); // the title is the family alone: its version from the id
     expect(text('claude/deepseek/deepseek-v4.1-flash[1m]', { effort: 'max' })).toBe('DeepSeek V4.1 Flash Max'); // "(OpenRouter)" is a qualifier too
     expect(text('opus', { effort: 'turbo' })).toBe('Opus 5.5 turbo'); // a value outside the table as it is
     expect(text('opus', { fast: false })).toBe('Opus 5.5');
@@ -51,17 +51,33 @@ describe('the model is named as Claude Desktop names it', () => {
     expect(text('default', { effort: 'high' })).toBe('Opus 5.5 High');
     expect(text('default', { effort: 'high' }, [])).toBeNull();
     expect(text(null)).toBeNull();
-    expect(text('default', {}, BUILTIN_MODELS)).toBe('Opus 5.5');
+    expect(text('default', {}, BUILTIN_MODELS)).toBe('Opus 5.6');
   });
 
-  it('keeps the alias for a row whose display name is its own value or empty, and for an id no row lists', () => {
+  it('keeps the alias for a row whose display name is its own value or empty, and names an id by its version', () => {
     const terminal = [{ value: 'opus', displayName: 'opus' }, { value: 'sonnet', displayName: '' }, { value: 'haiku', displayName: 'haiku', resolvedModel: 'claude-haiku-5-5' }];
     expect(text('opus', { effort: 'high' }, terminal)).toBe('opus High');
     expect(text('sonnet', {}, terminal)).toBe('sonnet');
-    expect(text('claude-haiku-5-5', { effort: 'low' }, terminal)).toBe('haiku Low');
-    expect(text('claude-haiku-4-5-20251001', {}, [])).toBe('haiku');
+    expect(text('claude-haiku-5-5', { effort: 'low' }, terminal)).toBe('Haiku 5.5 Low');
+    expect(text('claude-haiku-4-5-20251001', {}, [])).toBe('Haiku 4.5');
+    expect(text('claude-opus-5-6[1m]', {}, CATALOGUE)).toBe('Opus 5.6'); // the list still names Opus 5.5
+    expect(text('sonnet', {}, [{ value: 'sonnet', displayName: 'claude-sonnet-5-5[1m]', resolvedModel: 'claude-sonnet-5-5[1m]' }])).toBe('Sonnet 5.5'); // a title that is an id
     expect(modelName('opus', terminal)).toMatchObject({ display: 'opus', alias: 'opus' });
   });
+});
+
+describe('a full Claude id reads as its family and version', () => {
+  it.each([
+    ['claude-opus-5-6[1m]', 'Opus 5.6'],
+    ['claude-sonnet-5', 'Sonnet 5'],
+    ['claude-sonnet-4-20250514', 'Sonnet 4'],
+    ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+    ['claude-3-5-haiku-20241022', 'Haiku 3.5'],
+    ['claude-3-opus-20240229', 'Opus 3'],
+    ['opus', null],
+    ['opus[1m]', null],
+    ['claude/vendor/some-model', null],
+  ])('%s', (id, name) => expect(claudeName(id)).toBe(name));
 });
 
 // The review of S-chip: whether the engine runs the model asked for is a question of exact ids through the catalogue;

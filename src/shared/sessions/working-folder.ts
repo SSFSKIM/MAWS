@@ -25,15 +25,17 @@ export interface WorkingFolder {
 // passes here.
 type Folders = Pick<SessionRecord, 'directory' | 'worktree'> & Partial<Pick<SessionRecord, 'launchFolder' | 'agentFolder'>>;
 
-// Validates nothing: a record whose directory is '' answers '' (the index writes that when it knows none).
+// Validates nothing: a record whose directory is '' answers '' (the index writes that when it knows none). A checkout that is
+// gone is still the session's (`goneFolder`): its name is the answer, never another folder's.
 export function workingFolder(record: Folders): WorkingFolder {
   const filed = record.worktree?.path ?? record.directory; // where the engine files the session: build F's folder
   const launch = record.launchFolder ?? filed;
   const path = record.agentFolder?.checkout ?? filed;
-  return { path, cwd: record.agentFolder?.cwd ?? record.directory, launch, moved: path !== launch };
+  return { path, cwd: record.agentFolder === undefined ? record.directory : record.agentFolder.cwd || path, launch, moved: path !== launch };
 }
 
-// The linked worktree the agent is working in now; null in the repository's main checkout and in a folder that is no worktree.
+// The linked worktree the agent is working in now, or worked in last where that is gone; null in the repository's main
+// checkout and in a folder that is no worktree.
 export function workingWorktree(record: Folders): { path: string; branch: string | null } | null {
   const at = record.agentFolder;
   return at === undefined ? record.worktree : at.linked ? { path: at.checkout, branch: at.branch } : null;
@@ -43,4 +45,42 @@ export function workingWorktree(record: Folders): { path: string; branch: string
 export function workingBranch(record: Folders & Pick<SessionRecord, 'branch'>): string | null {
   const at = record.agentFolder;
   return at === undefined ? (branchName(record.worktree?.branch) ?? branchName(record.branch)) : branchName(at.branch);
+}
+
+// The session's last checkout, once it is no longer there (2026-12-23; the plan's Decision Log 26).
+export interface GoneFolder {
+  path: string; // the last checkout known
+  branch: string | null; // the branch last known there; null: not known, and never another checkout's
+  worktree: boolean; // a linked worktree of a repository; false: a folder of any other kind
+  runsIn: string | null; // where a message sent now runs: the folder the engine files the session under; null: that is gone with it
+}
+
+// What the record itself says: the index writes an empty `cwd` for a checkout that is gone (src/services/index/folder-facts.ts),
+// a value every build's reader takes, so the wire is as it was.
+export function goneFolder(record: Folders): GoneFolder | null {
+  const at = record.agentFolder;
+  return at === undefined || at.cwd !== '' ? null : { path: at.checkout, branch: branchName(at.branch), worktree: at.linked, runsIn: runsIn(record, at.checkout) };
+}
+
+// The working folder as gone, for a reader that has just found it so: git's answer, or the disk's (the index writes at the
+// session's next row or the next start). null: the record names no folder at all.
+export function foundGone(record: Folders & Pick<SessionRecord, 'branch'>): GoneFolder | null {
+  const { path } = workingFolder(record);
+  if (path === '') return null;
+  return goneFolder(record) ?? { path, branch: workingBranch(record), worktree: workingWorktree(record) !== null || managedWorktree(path) !== null, runsIn: runsIn(record, path) };
+}
+
+const runsIn = ({ directory }: Folders, gone: string) => (directory === '' || directory === gone || directory.startsWith(`${gone}/`) ? null : directory);
+
+// Where a message sent now runs, and so where its files are found and saved: the working folder, or the folder that is
+// left once that is gone.
+export function runFolder(record: Folders): Pick<WorkingFolder, 'path' | 'cwd'> {
+  const left = goneFolder(record)?.runsIn ?? null;
+  return left === null ? workingFolder(record) : { path: left, cwd: left };
+}
+
+// A worktree in the engine's own place for them, and the checkout it was made in; null for any other path.
+export function managedWorktree(path: string): { path: string; main: string } | null {
+  const at = /^(.+)\/\.claude\/worktrees\/([^/]+)(?:\/.*)?$/.exec(path);
+  return at === null ? null : { path: `${at[1]}/.claude/worktrees/${at[2]}`, main: at[1] };
 }

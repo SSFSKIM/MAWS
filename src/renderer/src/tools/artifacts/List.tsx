@@ -26,8 +26,9 @@ import { refreshLibrary, useLibraryList } from '../../library/store';
 import { setLibraryView } from '../../library/view';
 import { ipc } from '../../ipc/client';
 import { openArtifacts } from '../../main/artifacts';
-import { QuietSpinner } from '../../ui/spinner';
+import { Standing, type StandingState } from '../../ui/standing';
 import { ARTIFACTS_TOOL_COPY } from './copy';
+import { useUnasked } from './unasked';
 
 export type ArtifactsScope = 'session' | 'all';
 
@@ -55,6 +56,16 @@ export function ArtifactsList({ appSessionId, scope, scrollTop, onScope, onScrol
   }, [restore]);
   const filter: LibraryFilter | null = scope === 'all' ? {} : appSessionId === null ? null : { appSessionId, lineage: true };
   const machine = appSessionId !== null && isAddress(appSessionId) ? machineOf(appSessionId) : ipc.localMachine;
+  // why This session lists nothing without asking; one a terminal runs there still has its machine's whole library
+  const unasked = useUnasked(appSessionId);
+  const why: StandingState | null =
+    scope === 'all'
+      ? null
+      : appSessionId === null
+        ? { kind: 'nothing', title: ARTIFACTS_TOOL_COPY.standing.open }
+        : unasked?.kind === 'not-offered'
+          ? { ...unasked, act: { label: ARTIFACTS_TOOL_COPY.showAll, run: () => onScope('all') } }
+          : unasked;
   const openLibrary = () => {
     setLibraryView({ machine: machine === ipc.localMachine ? null : machine, spaceId: null });
     openArtifacts();
@@ -74,12 +85,19 @@ export function ArtifactsList({ appSessionId, scope, scrollTop, onScope, onScrol
           {ARTIFACTS_TOOL_COPY.openLibrary}
         </button>
       </div>
-      {filter === null ? <Quiet>{ARTIFACTS_TOOL_COPY.noSession}</Quiet> : <Groups filter={filter} machine={machine} scope={scope} initialOffset={restore.top} onOpen={onOpen} />}
+      {why !== null || filter === null ? why !== null && <Fill state={why} /> : <Groups filter={filter} machine={machine} scope={scope} initialOffset={restore.top} onOpen={onOpen} />}
     </div>
   );
 }
 
-// A refused read, retryable: alone before the first answer, above the last good list after it (the store keeps it).
+// A state in place of the list, filling what the scope row leaves.
+const Fill = ({ state }: { state: StandingState }) => (
+  <div className="min-h-0 flex-1">
+    <Standing state={state} />
+  </div>
+);
+
+// A refused refresh, retryable, above the last good list (the store keeps it).
 function Failure({ message }: { message: string }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2 text-ui text-fg">
@@ -108,9 +126,10 @@ function Groups({ filter, machine, scope, initialOffset, onOpen }: { filter: Lib
   const read = useLibraryList(filter, machine);
   const error = read.status === 'error' ? (read.error ?? '') : null;
   if (read.value === undefined) {
-    // the word cut (T548): the first read is a quiet spinner below the scope row
-    return error === null ? <div className="px-3 py-2"><QuietSpinner label={ARTIFACTS_TOOL_COPY.reading} /></div> : <Failure message={ARTIFACTS_TOOL_COPY.couldNotList(error)} />;
+    const again = () => refreshLibrary();
+    return <Fill state={error === null ? { kind: 'reading', what: ARTIFACTS_TOOL_COPY.reading, retry: again } : { kind: 'failed', title: ARTIFACTS_TOOL_COPY.failed, reason: error, retry: again }} />;
   }
+  if (read.value.rows.length === 0 && error === null) return <Fill state={{ kind: 'nothing', title: scope === 'all' ? ARTIFACTS_TOOL_COPY.emptyAll : ARTIFACTS_TOOL_COPY.emptySession }} />;
   return <Lines rows={read.value.rows} error={error} scope={scope} appSessionId={filter.appSessionId} initialOffset={initialOffset} onOpen={(id) => onOpen(id, machine)} />;
 }
 

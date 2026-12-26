@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createWordsService, type WordsService } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const FAKE = join(__dirname, '..', '..', '..', 'test', 'support', 'fake-sminos-cli.mjs');
 const PARENT = '6d000000-0000-4000-8000-0000000000ee';
@@ -48,7 +49,7 @@ const runs = (): Array<{ args: string[]; stdin: string; parent?: string | null }
 function make(named: string | null = command, timing: { actMs?: number; setMs?: number } = {}): WordsService {
   service = createWordsService({
     home: Promise.resolve(join(root, 'sminos')),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: join(root, 'runs.jsonl'), FAKE_SMINOS_DOOR: join(root, 'door.json'), CLAUDE_CODE_SESSION_ID: PARENT }),
+    shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: join(root, 'runs.jsonl'), FAKE_SMINOS_DOOR: join(root, 'door.json'), CLAUDE_CODE_SESSION_ID: PARENT }),
     env: named === null ? {} : { MAWS_SMINOS_CLI: named },
     configHome: Promise.resolve(join(root, 'claude')),
     locate: { underTest: true },
@@ -84,7 +85,7 @@ describe('doorSet, telling absence from what could not be read', () => {
   const byRegistry = (): WordsService => {
     service = createWordsService({
       home: Promise.resolve(join(root, 'sminos')),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: join(root, 'runs.jsonl') }),
+      shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: join(root, 'runs.jsonl') }),
       env: {},
       configHome: Promise.resolve(join(root, 'claude')),
       locate: { underTest: false, systemRoot: join(root, 'system') },
@@ -141,7 +142,7 @@ describe('act', () => {
     // a barrier never written: the run keeps the reply and waits to print until it is ended
     service = createWordsService({
       home: Promise.resolve(join(root, 'sminos')),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_PRINT_BARRIER: join(root, 'barrier') }),
+      shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_PRINT_BARRIER: join(root, 'barrier') }),
       env: { MAWS_SMINOS_CLI: command },
       configHome: Promise.resolve(join(root, 'claude')),
       locate: { underTest: true },

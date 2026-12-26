@@ -19,8 +19,10 @@
 // image that one captured, asked under the question that names it.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetClosedLineSchema, SheetClosedQuestionSchema, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
+import { AskAnsweredSchema, type AskAnswered, type AskGiven } from '@shared/sheet/asks';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
-import type * as z from 'zod';
+import * as z from 'zod';
+import { MessageFileSchema, MessagesOverviewSchema, MessagesPageSchema, type MessageFile, type MessagesOverview, type MessagesPage, type MessagesRead } from '@shared/messages/model';
 import { lineText } from '@shared/task-board/lines';
 import { ATTACHED_KINDS, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StageAnswer } from '@shared/attached-files/stage';
@@ -44,6 +46,8 @@ export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unpro
 // A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
 // connection, a failure, an answer of another kind or none, or a read ended by its signal)
 export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+export type PlayAnswer = { ok: true; kind: AttachedKind; url: string } | { ok: false; why: 'gone' | 'failed' };
+const PlaySchema = z.strictObject({ url: z.string().regex(/^\/media\/[\w-]{43}$/), kind: z.enum(ATTACHED_KINDS) }); // this server's own address and no other
 // The question sheet's C9, Track V (its MAWS plan's E5, §I3): a question's file by its hash, a picture as a reference's
 // body (`ref=`) or a video by its own name (`video=`); its bytes whole as the body route sent them, or `gone` (no such
 // file, 404, or a hash that is none), or `failed` (no proven connection, a failure, a body that did not run to the length
@@ -62,6 +66,16 @@ export interface FrameApi {
   frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
 }
 
+// The Messages page's requests (docs/doperpowers/specs/2026-12-24-messages-page-design.md), each answer held to its schema
+export type MessagesAnswer<T> = { ok: true; read: T } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
+export interface MessagesApi {
+  messages(): Promise<MessagesAnswer<MessagesOverview>>;
+  project(id: string, asked: { unread: boolean; before: string | null }): Promise<MessagesAnswer<MessagesPage>>;
+  read(mark: MessagesRead): Promise<MessagesAnswer<MessagesOverview>>; // what was read, answered with the counts since
+  open(session: string): Promise<boolean>; // MAWS asked to show it; false where its app is not open, or it was not asked
+  file(message: string, path: string): Promise<MessageFile>; // a file the message links, `failed` where it was not asked
+}
+
 export interface Api extends FrameApi {
   pair(code: string): Promise<PairAnswer>;
   unpair(expected?: StoredPairing): Promise<Done>; // `expected`: made only while the live proof is that pairing's
@@ -78,12 +92,18 @@ export interface Api extends FrameApi {
   previousBytes(session: string, id: string, ref: string, signal: AbortSignal): Promise<BytesAnswer>; // the same image, whole, as `bodyBytes` has one
 }
 
+// An answer to a question asked with the tool before the sheet, or its dismissal; one with no answer in time is `unsure`
+export interface AskApi {
+  ask(given: AskGiven): Promise<AskAnswered>;
+}
+
 // The Task Board's requests, made by the same createApi
 export interface BoardApi extends FrameApi {
   board(): Promise<BoardAnswer>; // the open tasks
   closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
+  play(id: string, signal: AbortSignal): Promise<PlayAnswer>; // an address an element reads the file by, a video as it plays
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
   linked(id: string, signal: AbortSignal): Promise<LinkedAnswer>; // B9: a linked copy's bytes; an id that is no copy's id is `gone`, and nothing is asked
   stage(file: Blob): Promise<StageAnswer>; // a file's bytes staged; past VIDEO_MAX `too-large` and nothing is sent
@@ -123,7 +143,7 @@ export interface ApiDeps {
 
 const REFUSED_CODE = new Set(['expired', 'none']);
 
-export function createApi(deps: ApiDeps): Api & BoardApi {
+export function createApi(deps: ApiDeps): Api & BoardApi & AskApi & { inbox: MessagesApi } {
   const send = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, { ...init, credentials: 'omit', cache: 'no-store' });
   const read = async (response: Response): Promise<Record<string, unknown>> => {
     try {
@@ -142,7 +162,7 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     return send(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${pairing.credential}` } });
   }
 
-  // A board read: the service's answer held to its schema
+  // A read of the board's or of Messages: the service's answer held to its schema
   async function boardGet<T>(url: string, schema: z.ZodType<T>): Promise<{ ok: true; read: T } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' }> {
     let response: Response | 'unproven';
     try {
@@ -155,6 +175,19 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     if (response.status !== 200) return { ok: false, why: 'failed' };
     const parsed = schema.safeParse(await read(response));
     return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
+  }
+
+  // A JSON body posted, its answer held to its schema
+  async function post<T>(url: string, body: unknown, schema: z.ZodType<T>): Promise<MessagesAnswer<T>> {
+    try {
+      const response = await authorized(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+      if (response === 'unproven') return { ok: false, why: 'unproven' };
+      if (response.status === 503) return { ok: false, why: 'unavailable' };
+      const parsed = schema.safeParse(response.status === 200 ? await read(response) : null);
+      return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
+    } catch {
+      return { ok: false, why: 'failed' };
+    }
   }
 
   // One member of a read's answer held to its schema, or null where it was not had
@@ -267,6 +300,18 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       return result.success ? result.data : failed(SEND.noAnswer);
     },
 
+    async ask(given) {
+      try {
+        const response = await authorized('/api/asks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(given), signal: AbortSignal.timeout(PUT_WAIT_MS) });
+        if (response === 'unproven') return { ok: false, why: 'refused', message: SEND.notConnected };
+        if (response.status === 503) return { ok: false, why: 'refused', message: SEND.servicesDown };
+        const answered = AskAnsweredSchema.safeParse(response.status === 200 ? await read(response) : null);
+        return answered.success ? answered.data : { ok: false, why: 'unsure' };
+      } catch {
+        return { ok: false, why: 'unsure' }; // it left, and no answer came
+      }
+    },
+
     body: (session, of) => bodyAt(`${sheetPath(session)}/body?${bodyQuery(of)}`),
 
     async upload(session, image) {
@@ -292,9 +337,36 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     previousBody: (session, id, ref) => bodyAt(`${closedPath(session, id)}/body?ref=${ref}`),
     previousBytes: async (session, id, ref, signal) => (HASH.test(ref) ? bytesAt(`${closedPath(session, id)}/body?ref=${ref}`, signal) : { ok: false, why: 'gone' }),
 
+    inbox: {
+      messages: () => boardGet('/api/messages', MessagesOverviewSchema),
+      project: (id, { unread, before }) => boardGet(`/api/messages/project/${encodeURIComponent(id)}?unread=${unread ? 1 : 0}${before === null ? '' : `&before=${before}`}`, MessagesPageSchema),
+      read: (mark) => post('/api/messages/read', mark, MessagesOverviewSchema),
+      open: async (session) => {
+        const answer = await post('/api/messages/open', { session }, z.strictObject({ opened: z.boolean() }));
+        return answer.ok && answer.read.opened;
+      },
+      file: async (message, path) => {
+        const answer = await post('/api/messages/file', { message, path }, MessageFileSchema);
+        return answer.ok ? answer.read : { ok: false, why: 'failed' };
+      },
+    },
+
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),
     task: (id) => (isTaskId(id) ? boardGet(`/api/tasks/${id}`, TaskReadSchema) : Promise.resolve({ ok: true, read: { ok: true, task: null } })),
+
+    async play(id, signal) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`/api/tasks/files/${id}/play`, { method: 'POST', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const played = PlaySchema.safeParse(response.status === 200 ? await read(response) : null);
+        return played.success ? { ok: true, ...played.data } : { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
 
     async file(id, signal) {
       if (!isFileId(id)) return { ok: false, why: 'gone' };

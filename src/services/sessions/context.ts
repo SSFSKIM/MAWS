@@ -68,6 +68,7 @@ export interface SessionServiceDeps {
   timing?: { watchdogMs?: number; stopWaitMs?: number; exitWaitMs?: number /* P2-A */ };
   now?: () => string;
   log?: (message: string) => void;
+  shellAnswered?: () => boolean; // whether `env` is the login shell's own yet; absent, it is
   systemRoot?: string; // P5 O7 M9: the tests' seam, the file-system root the machine's managed settings are read beneath
   // the UX wave (U9, M2): whether the machine's ceiling refuses a session started from another machine in `mode`, read
   // where a fork from another machine is allocated (mawsd: its endpoint's policy); absent, every such fork is refused

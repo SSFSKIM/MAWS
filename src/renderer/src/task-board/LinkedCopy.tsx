@@ -31,7 +31,7 @@ import { Markdown } from '../transcript/view/markdown/Markdown';
 import { BOARD_WORDS as W } from './copy';
 
 /** The most bytes of text the reader draws (N23); past it the reader offers the download alone. */
-const COPY_SHOWN_MAX = 1024 * 1024;
+export const COPY_SHOWN_MAX = 1024 * 1024;
 
 /** When a copy was made, as the board writes a time with its day (K60 to K64). */
 export const madeOf = (link: BoardLink): string => formatDayTime(Date.parse(link.at));
@@ -44,7 +44,7 @@ export function copyAsFile(link: BoardLink): AttachedFileRecord | null {
   return isAttachedKind(link.kind) ? { id: link.id, name: nameOfCopy(link), kind: link.kind, bytes: link.bytes } : null;
 }
 
-const READER_WORDS: CopyReaderWords = { ...W.copies, size: W.files.size };
+const READER_WORDS: CopyReaderWords = W.copies;
 const LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2';
 const CONTROL = 'ml-0.5 inline-flex size-[18px] cursor-pointer items-center justify-center rounded-sm align-[-3px] text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 const MARKDOWN = /\.(?:md|markdown)$/i;
@@ -117,6 +117,44 @@ export function CopyLink({ href, children }: ComponentProps<'a'> & ExtraProps): 
 /** An image inside a copy's Markdown (K66): its alternative text, and nothing of it loaded, an inline `data:` one among them. */
 export function CopyImage({ alt }: ComponentProps<'img'> & ExtraProps): ReactNode {
   return <span data-copy-image="">{alt}</span>;
+}
+
+/**
+ * A file's text as the reader draws it (K62, K66): a Markdown file's through the transcript's Markdown, nothing in it run
+ * or fetched, any other as it stands, at `line` where one is named (a message's link, `#L42`).
+ */
+export function CopyText({ path, text, line, openLink }: { path: string; text: string; line?: number; openLink(url: string): void }) {
+  const named = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    named.current?.scrollIntoView({ block: 'center' }); // its answer is a promise in newer engines, which is no effect's end
+  }, []);
+  if (MARKDOWN.test(path))
+    return (
+      <div data-copy-markdown="" className="min-w-0 px-4 py-3">
+        <CopyOpenContext.Provider value={openLink}>
+          <OwnTranscriptActionsProvider>
+            <Markdown markdown={text} live={false} link={CopyLink} image={CopyImage} fences="code" />
+          </OwnTranscriptActionsProvider>
+        </CopyOpenContext.Provider>
+      </div>
+    );
+  const lines = line === undefined ? [] : text.split('\n');
+  const at = line === undefined || line < 1 || line > lines.length ? null : line - 1;
+  return (
+    <pre data-copy-text="" className="m-0 px-3 py-2 font-mono text-[length:var(--text-code)] whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {at === null ? (
+        text
+      ) : (
+        <>
+          {lines.slice(0, at).map((each) => `${each}\n`).join('')}
+          <span ref={named} data-copy-line={line} className="bg-accent-soft">
+            {lines[at]}
+          </span>
+          {lines.slice(at + 1).map((each) => `\n${each}`).join('')}
+        </>
+      )}
+    </pre>
+  );
 }
 
 export interface LinkedCopyProps {
@@ -227,7 +265,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
   // that kind, the copy is read whole and shown as its bytes are
   const throughFiles = (file: AttachedFileRecord, host: AttachedFileHost) => {
     setShown({ as: 'files' });
-    loads.load(host, file);
+    loads.press(host, file);
     const check = () => {
       const now = loads.loadOf(file);
       if (now.state !== 'failed' && now.state !== 'ready') return;
@@ -282,7 +320,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
                 : { state: 'loading' };
     return (
       <FullSizeDialog file={file} words={W.files} caption={W.copies.copied(made)} trigger={trigger} open={open} onOpenChange={onOpenChange}>
-        <FullSizeHeld key={holds.state === 'ready' ? holds.url : holds.state} file={file} holds={holds} words={W.files} />
+        <FullSizeHeld key={holds.state === 'ready' ? holds.url : holds.state} file={file} holds={holds} words={W.files} onBroken={() => record !== null && loads.broke(record)} />
       </FullSizeDialog>
     );
   }
@@ -292,8 +330,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
   return (
     <CopyReader
       name={name}
-      bytes={reading.bytes}
-      made={made}
+      about={`${W.files.size(reading.bytes)} · ${W.copies.copied(made)}`}
       state={reading.state}
       words={READER_WORDS}
       trigger={trigger}
@@ -301,19 +338,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
       onOpenChange={onOpenChange}
       onSave={save === undefined || data === undefined ? undefined : () => save(name, data)}
     >
-      {MARKDOWN.test(link.path) ? (
-        <div data-copy-markdown="" className="min-w-0 px-4 py-3">
-          <CopyOpenContext.Provider value={openLink}>
-            <OwnTranscriptActionsProvider>
-              <Markdown markdown={reading.text ?? ''} live={false} link={CopyLink} image={CopyImage} fences="code" />
-            </OwnTranscriptActionsProvider>
-          </CopyOpenContext.Provider>
-        </div>
-      ) : (
-        <pre data-copy-text="" className="m-0 px-3 py-2 font-mono text-[length:var(--text-code)] whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {reading.text ?? ''}
-        </pre>
-      )}
+      <CopyText path={link.path} text={reading.text ?? ''} openLink={openLink} />
     </CopyReader>
   );
 }

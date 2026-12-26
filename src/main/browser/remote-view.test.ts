@@ -132,6 +132,17 @@ describe('browser.remote.open: the feed and whether the view is possible', () =>
     expect(await opening).toMatchObject({ inventory: { state: 'unavailable' }, view: { kind: 'unsupported' } });
   });
 
+  it('tells a machine that refused the feed apart from a browser that stopped', async () => {
+    const endOf = async (word: string) => {
+      const t = stand();
+      const opening = t.bridge.open({ appSessionId: 'app-1' }, t.ctx());
+      t.link.subs[0]!.sink.ended(word);
+      return (await opening).view;
+    };
+    for (const word of ['grade', 'unknown', 'no-target']) expect(await endOf(word), word).toEqual({ kind: 'ended', end: 'removed' });
+    expect(await endOf('unavailable')).toEqual({ kind: 'ended', end: 'failed' });
+  });
+
   it('tells the connection’s loss as unavailable, resubscribes a feed that fell behind, and ends the view with a feed that ended', async () => {
     const t = stand();
     const { viewId } = await t.opened();

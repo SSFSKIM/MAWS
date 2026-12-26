@@ -59,6 +59,11 @@ export const carriesPluginMessageTool = (declared: number | null): boolean => de
 // read by src/services/owner/declaration.ts, never a release number); 8 where MAWS draws it, the mirror, at which every
 // release of the mod steps aside and registers its tool. No launch advertises 9 while TO_HUMAN_MOD_ROUTE is off.
 export const NATIVE_TO_HUMAN_ENV = 'MAWS_NATIVE_TO_HUMAN';
+// Beside it, on every launch that advertises: this MAWS draws a subagent's call of the plugin's message tool as a message
+// to the person, live from the subagent's own accepted call (src/engine-host/normalizer.ts) and from the plugin's
+// `to-human.relayed` row in the transcript. A variable of its own, since the number says who draws the view, which is
+// another question: 8 and 9 both mean it. A plugin that finds it unset (an older MAWS, or none) refuses such a call there.
+export const SUBAGENT_MESSAGES_ENV = 'MAWS_SUBAGENT_MESSAGES'; // '1'
 export const TO_HUMAN_CONTRACT_VERSION = 9; // advertised where the mod draws MAWS's view
 export const TO_HUMAN_MIRROR_VERSION = 8; // advertised where MAWS draws it: every installation steps aside and registers its tool
 // Off again since board ticket 850 (the owner, 2026-11-23): MAWS's mirror draws the view in every session, as it did

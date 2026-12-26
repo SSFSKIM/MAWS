@@ -11,6 +11,7 @@ import { cronHistoryOf, eventBytes, FOLLOW_RELEASED, historyWindowStart, soughtI
 import type { AppSessionId, EventId, MessageUuid, ParentToolUseId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, EventName, EventPayload, EventSource, MawsBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
+import { isMessageTool } from '@shared/owner/message-call';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
 import { createTranscriptStore } from '../../stores/transcript';
@@ -56,12 +57,12 @@ function history(): { events: SessionEvent[]; notice: SessionEvent } {
 // `before` (or the newest), cut by the same rule, with its `earlier` cursor, and where it stands to a message `seek`
 // names (`sought`, unless `seekless`: a host from before jumps into history); `paged: false` answers the whole history.
 // `gate`, when set, holds each paged answer until the test releases it.
-function fakeHost(events: SessionEvent[], notice: SessionEvent, paged: boolean, options: { seekless?: boolean; gate?: () => Promise<void>; failing?: () => boolean } = {}) {
+function fakeHost(events: SessionEvent[], notice: SessionEvent | null, paged: boolean, options: { seekless?: boolean; gate?: () => Promise<void>; failing?: () => boolean } = {}) {
   const sizeOf = (i: number) => eventBytes(events[i]!);
   const listeners = new Map<string, Set<(payload: unknown, from: EventSource) => void>>();
   const asked: unknown[] = [];
   const answer = (name: CommandName, input: Record<string, unknown>): CommandResult<CommandName> => {
-    if (name === 'session.appEvents') return { ok: true, value: { events: [notice] } } as never;
+    if (name === 'session.appEvents') return { ok: true, value: { events: notice === null ? [] : [notice] } } as never;
     if (name !== 'session.events') throw new Error(`unexpected ${name}`);
     asked.push(input);
     if (options.failing?.()) return { ok: false, error: { code: 'internal', message: 'the host is gone' } } as never;
@@ -70,7 +71,7 @@ function fakeHost(events: SessionEvent[], notice: SessionEvent, paged: boolean, 
     const start = historyWindowStart(events, end, sizeOf, BUDGET);
     const sought = input.seek !== undefined && !options.seekless ? soughtIn(events, input.seek as MessageUuid, start, end) : null;
     const crons = input.before === undefined ? cronHistoryOf(events, start) : [];
-    return { ok: true, value: { events: events.slice(start, end), lastSeq: 0, complete: true, ...(start > 0 && { earlier: events[start]!.id }), ...(sought && { sought }), ...(crons.length > 0 && { cronHistory: crons }) } } as never;
+    return { ok: true, value: { events: events.slice(start, end), lastSeq: 0, complete: true, ...(start > 0 && { earlier: events[start]!.id }), ...(events.slice(0, start).some((event) => event.kind === 'tool.use' && isMessageTool(event.toolName)) && { olderMessage: true }), ...(sought && { sought }), ...(crons.length > 0 && { cronHistory: crons }) } } as never;
   };
   const client: MawsBridge = {
     localMachine: TEST_MACHINE,
@@ -94,6 +95,36 @@ function fakeHost(events: SessionEvent[], notice: SessionEvent, paged: boolean, 
 }
 
 describe('a disk-backed session paged in from its newest window', () => {
+  // The host says of each answer whether the history before it holds a message to the person (`olderMessage`)
+  it('is in the to-human view from the first window on when the host says an older page holds a message, and still once every page is in', async () => {
+    const b = builder();
+    for (let n = 1; n <= 9; n++) {
+      b.turn(`u${n}`, `prompt ${n} ${'p'.repeat(300)}`);
+      if (n === 2) b.toolUse('said', 'mcp__to-human__message', { text: 'The survey is under way.' });
+      if (n === 2) b.result('said', [{ type: 'text', text: 'sent' }]);
+      b.text(`m${n}`, 0, `Answer ${n} ${'a'.repeat(300)}`);
+      b.end([`u${n}`]);
+    }
+    const events = b.events.map((event) => ({ ...event, seq: null }) as SessionEvent);
+    const store = createTranscriptStore();
+    const source = ipcSourceOver(fakeHost(events, null, true).client, APP);
+    await store.getState().attach(APP, source);
+    store.getState().setToHumanView(APP, { lane: true, tailMessage: false });
+    const inView = () => store.getState().entries[APP]!.state.ui.noTurnFold === true;
+    expect(source.older!.state.getState().more).toBe(true);
+    expect(inView()).toBe(true);
+    while (source.older!.state.getState().more) {
+      const revision = source.older!.state.getState().revision;
+      source.older!.loadOlder();
+      await vi.waitFor(() => {
+        expect(source.older!.state.getState().revision).toBe(revision + 1);
+        expect(store.getState().entries[APP]!.phase).toBe('live');
+      });
+      expect(inView()).toBe(true);
+    }
+    expect(store.getState().rows(APP).some((row) => row.kind === 'to_human')).toBe(true);
+  });
+
   it('draws the rows a whole-history load draws once every older page is in', async () => {
     const { events, notice } = history();
 

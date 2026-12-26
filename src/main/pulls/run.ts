@@ -8,7 +8,7 @@ export type SpawnFn = (program: string, argv: readonly string[], options: { cwd:
 export type KillFn = (pid: number, signal: NodeJS.Signals) => void;
 
 /** How it ended. `failure`: it was stopped, or never started (its words); `cut`: the start of its output was let go. */
-export interface Run { exitCode: number | null; stdout: Buffer; stderr: string; failure: 'timeout' | 'overflow' | (string & {}) | null; cut: boolean }
+export interface Run { exitCode: number | null; stdout: Buffer; stderr: string; failure: 'timeout' | 'overflow' | (string & {}) | null; cut: boolean; unread?: true /* run before the login shell answered (gh.ts) */ }
 
 export const killGroup: KillFn = (pid, signal) => {
   try {

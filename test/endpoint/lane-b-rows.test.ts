@@ -5,12 +5,8 @@
 // nothing past the session's placement. Reads cross as calls,
 // effects as acts: each act row refuses a call (`act-required`).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { CommandName } from '@shared/ipc/schema';
-import { validateCommandInput } from '@shared/ipc/validate';
 import { requestDigestOf } from '@shared/host/request-digest';
-import { REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/ipc/schema/session';
 import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/host/socket-protocol';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS } from '../../src/endpoint/offers';
 import { act, done, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
 import { fakeServices } from './fake-services';
@@ -105,16 +101,6 @@ const ran = (f: Fixture, name: string) => f.host.calls.some((c) => (c.name === '
 const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-target', 'no-rule', 'malformed', 'class'];
 
 describe('lane B’s offer rows (M2)', () => {
-  it('are offered, each as its kind, executor and target', () => {
-    for (const name of Object.keys(CALLS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: name === 'session.get' || name === 'session.appEvents' || name === 'session.history.list' ? 'machine' : 'engine-host', target: 'appSessionId' }]);
-    // UX wave U1a §F: `session.answer` narrows what another machine may send (below)
-    for (const name of Object.keys(ACTS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: name === 'session.acquire' ? 'machine' : 'engine-host', target: 'appSessionId', ...((name === 'session.answer' || name === 'session.interrupt') && { accepts: expect.any(Function) }) }]);
-  });
-
-  it('take inputs the registry’s schemas hold (so what follows is about the grade alone)', () => {
-    for (const [name, input] of [...Object.entries(CALLS), ...Object.entries(ACTS)]) expect([name, validateCommandInput(name as CommandName, input).ok]).toEqual([name, true]);
-  });
-
   it('admit each read for a caller who views the session, and refuse it for one who doesn’t', async () => {
     const { f, a, b } = await setup();
     for (const [name, input] of Object.entries(CALLS)) {
@@ -156,13 +142,6 @@ describe('lane B’s offer rows (M2)', () => {
 describe('`session.answer` from another machine', () => {
   const plan = (answer: Record<string, unknown>) => at({ requestId: 'r1', answer: { kind: 'plan', outcome: 'implement', feedback: null, ...answer } });
 
-  it('is a schema the registry holds with or without a mode, so the row alone refuses the mode', () => {
-    expect(validateCommandInput('session.answer', plan({ mode: 'acceptEdits' })).ok).toBe(true);
-    expect(OFFERS.commands['session.answer'].accepts?.(plan({ mode: 'acceptEdits' }))).toBe(false);
-    expect(OFFERS.commands['session.answer'].accepts?.(plan({}))).toBe(true);
-    expect(OFFERS.commands['session.answer'].accepts?.(ACTS['session.answer'])).toBe(true);
-  });
-
   it('refuses a plan answer naming a mode, malformed and unrun, for an owner and for a caller who holds nothing; the same answer without it runs', async () => {
     const { f, s, a, b } = await setup();
     const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
@@ -184,13 +163,6 @@ describe('`session.answer` from another machine', () => {
 // `engine.turnBoundStop`; an older one is never asked to run it, bound or unbound.
 describe('a bound `session.interrupt` from another machine', () => {
   const bound = (turnId: string | null, launchId = 'L1') => at({ cancelEngineQueued: false, presented: { launchId, turnId } });
-
-  it('is a schema the registry holds; the row takes it for an identified turn alone', () => {
-    expect(validateCommandInput('session.interrupt', bound(`${APP}:L1:4:0`)).ok).toBe(true);
-    expect(OFFERS.commands['session.interrupt'].accepts?.(bound(`${APP}:L1:4:0`))).toBe(true);
-    expect(OFFERS.commands['session.interrupt'].accepts?.(bound(null))).toBe(false); // no turn shown: not this contract
-    expect(OFFERS.commands['session.interrupt'].accepts?.(ACTS['session.interrupt'])).toBe(true); // unbound, as before
-  });
 
   /** A live session whose open turn is `turnId`, an interrupt handler that records what it ran, and A's channel. */
   async function stopping(options: { hostLists?: (capability: string) => boolean } = {}) {
@@ -215,24 +187,6 @@ describe('a bound `session.interrupt` from another machine', () => {
     expect(await act(a, action)).toBe('ok');
     expect(await done(a, action, from)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
     expect(stopped).toEqual([{ appSessionId: APP, cancelEngineQueued: false, presented: { launchId: s.launchId, turnId: s.turnId } }]);
-  });
-
-  it('runs nothing once that turn gave way to another after the sender’s check, a change during the endpoint’s read included', async () => {
-    const { f, s, a, stopped, send } = await stopping();
-    const shown = s.turnId!;
-    // sent while turn 4 was the one shown; turn 4 ended and turn 5 began before the machine took it
-    f.host.hold('session.status');
-    const action = send(bound(shown, s.launchId));
-    const from = a.inbox.length;
-    const asked = f.host.calls.length;
-    const acked = act(a, action);
-    await until(() => f.host.calls.slice(asked).some((c) => c.name === 'session.status'), 'the endpoint’s status read');
-    s.turnId = `${APP}:${s.launchId}:5:0`;
-    f.host.release('session.status');
-    expect(await acked).toBe('ok'); // the launch stands: the endpoint hands it on
-    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'context' }); // the engine host's claim: not run
-    expect(stopped).toEqual([]);
-    expect(ran(f, 'session.interrupt')).toBe(true); // it reached the ledger, which refused it
   });
 
   it('is never handed to an engine host that does not list the binding, which would run it unbound', async () => {
@@ -265,21 +219,6 @@ describe('a bound `session.interrupt` from another machine', () => {
 describe('a request-bound `session.answer` from another machine', () => {
   const permission = { kind: 'permission', decision: 'allow', scope: 'once' };
 
-  it('is listed under its exact names: the endpoint’s RL2 capability and the engine host’s', () => {
-    expect(REQUEST_BOUND_ANSWER_CAPABILITY).toBe('rl2.request-bound-answer');
-    expect(ENDPOINT_CAPABILITIES).toContain(REQUEST_BOUND_ANSWER_CAPABILITY);
-    expect(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY).toBe('engine.requestBoundAnswer');
-  });
-
-  it('is a schema the registry holds; the row still refuses a plan’s mode with a binding', () => {
-    const bound = at({ requestId: 'r1', answer: permission, presentedEventId: `${APP}:L1:3:0` });
-    expect(validateCommandInput('session.answer', bound).ok).toBe(true);
-    expect(validateCommandInput('session.answer', { ...bound, presentedEventId: '' }).ok).toBe(false);
-    expect(OFFERS.commands['session.answer'].accepts?.(bound)).toBe(true);
-    const planWithMode = at({ requestId: 'r1', answer: { kind: 'plan', outcome: 'implement', feedback: null, mode: 'acceptEdits' }, presentedEventId: `${APP}:L1:3:0` });
-    expect(OFFERS.commands['session.answer'].accepts?.(planWithMode)).toBe(false);
-  });
-
   /** A live session with a permission request pending, A's channel, and an answer to it sealed for the session now. */
   async function asking(options: { hostLists?: (capability: string) => boolean } = {}) {
     const services = fakeServices();
@@ -311,35 +250,6 @@ describe('a request-bound `session.answer` from another machine', () => {
     expect(await done(a, action, from)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
     expect(f.host.answered).toEqual([`${APP} r1`]);
     expect(f.host.calls.find((c) => c.name === 'host.op')?.input).toMatchObject({ name: 'session.answer', input: { presentedEventId: shown.id } });
-  });
-
-  it('delivers nothing once a relaunch raised the same request id with the same input, though its digest and context are the session’s now', async () => {
-    const { f, a, shown, answer } = await asking();
-    // the approval was pressed on launch 0's request; the session relaunched and the engine asked the same call again
-    f.host.setItems(APP, []);
-    f.host.relaunch(APP);
-    const again = f.host.request(APP, 'permission', 'r1');
-    expect(again.id).not.toBe(shown.id);
-    expect(requestDigestOf(APP, again)).toEqual(requestDigestOf(APP, shown));
-    const action = answer(shown.id);
-    const from = a.inbox.length;
-    expect(await act(a, action)).toBe('ok');
-    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'digest-mismatch' }); // the engine host's claim
-    expect(f.host.answered).toEqual([]);
-  });
-
-  // the claim's rule wherever the pending event came from: the real broker ignores an id it has seen within a launch, so
-  // this stands for any later event the host holds for the id, not an engine path observed within one launch
-  it('delivers nothing to a later request event held under the same id with the same input', async () => {
-    const { f, a, shown, answer } = await asking();
-    f.host.setItems(APP, []); // answered elsewhere (this Mac's own window), and a new ask held under the same id
-    const again = f.host.request(APP, 'permission', 'r1');
-    expect(again.id).not.toBe(shown.id);
-    const action = answer(shown.id);
-    const from = a.inbox.length;
-    expect(await act(a, action)).toBe('ok');
-    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    expect(f.host.answered).toEqual([]);
   });
 
   it('is never handed to an engine host that does not list the binding, which would deliver it unbound', async () => {

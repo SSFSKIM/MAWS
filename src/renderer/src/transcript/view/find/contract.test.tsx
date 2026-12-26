@@ -182,15 +182,26 @@ describe('a message’s and a notice’s line (decision 27: the line’s preview
   const message = (fields: Record<string, unknown> = {}) =>
     hand('m1', { kind: 'agent_message', direction: 'from_child', from: null, to: null, flow: 'in', text: 'Gauge readings are in', body: 'Gauge readings are in.\nNorth offset 0.42 mm, south 0.03 mm.', ...fields });
 
-  it('a message: its preview’s words are counted in the opened body only, and the line is no scope', () => {
+  it('a message: its words are counted once, in its body, and its line is no scope', () => {
     const mounted = mount(message());
     holdsTheContract(mounted, ['gauge readings', 'south 0.03', 'offset']);
     expect(counted(mounted, 'gauge readings')).toBe(1);
-    expect(mounted.root.querySelector('.transcript-line-words')?.closest(`[${FIND_PART}]`) ?? null).toBeNull();
+    expect(mounted.root.querySelector('.transcript-peer-line-of')!.querySelector(`[${FIND_PART}]`)).toBeNull();
+  });
+
+  // Closed, the row leaves out the address its line has said already, so what it draws is not what find counts
+  it('a message that opens with an address: a scope only once it is open and drawn whole', () => {
+    const row = message({ body: '@bench the gauge readings are in' });
+    const closed = renderRow(row).container;
+    expect([closed.querySelector('.transcript-peer-body')?.textContent, closed.querySelector(`[${FIND_PART}]`)]).toEqual(['the gauge readings are in', null]);
+    cleanup();
+    const mounted = mount(row);
+    holdsTheContract(mounted, ['@bench', 'gauge readings']);
+    expect(counted(mounted, '@bench')).toBe(1);
   });
 
   it('a message from another session: its send state and its Reply are never marked', () => {
-    const peer = { sender: { name: 'bench', address: 'bench@lab', owners: null }, recipient: null, body: 'Reply when the reply is ready', preview: 'Reply when the reply is ready', summary: null, replyTo: 'bench@lab', result: 'sent', resultText: null };
+    const peer = { sender: { name: 'bench', address: 'bench@lab', session: null, owners: null }, recipient: null, body: 'Reply when the reply is ready', preview: 'Reply when the reply is ready', summary: null, replyTo: 'bench@lab', result: 'sent', resultText: null };
     const mounted = mount(message({ direction: 'between', peer }));
     expect(mounted.root.querySelector('.transcript-peer-reply')).not.toBeNull();
     holdsTheContract(mounted, ['reply', 'sent']);
@@ -259,6 +270,13 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
     expect(counted(mounted, 'only-the-target')).toBe(0);
     expect(counted(mounted, 'copy')).toBe(0);
     expect(counted(mounted, 'docs and the gauge notes')).toBe(1);
+  });
+
+  it('a subagent’s message: its text, and not its label or its task', () => {
+    const mounted = mount(hand('h2', { kind: 'relayed', direction: 'from', task: 'Count the gauges', agent: null, text: 'The message: two gauges need a look.' }));
+    holdsTheContract(mounted, ['message', 'gauges']);
+    expect(counted(mounted, 'message')).toBe(1);
+    expect(counted(mounted, 'gauges')).toBe(1);
   });
 
   it('a message tool’s message: its text, and not its label', () => {

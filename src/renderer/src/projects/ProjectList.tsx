@@ -13,6 +13,7 @@ import type { GroupKey, Listing } from '../triage/places';
 import { rowActKey } from '../triage/RowActs';
 import { useStay } from '../triage/use-places';
 import { ChevronDownIcon } from '../ui/icons';
+import { useKept, usePagePlace } from '../pages/place';
 import { QUIET } from '../sessions/ui';
 import { LIST } from './copy';
 import { NewSessionField } from './NewSessionField';
@@ -40,9 +41,10 @@ export function ProjectList({ project }: { project: GroupKey }) {
   const [at, setAt] = useState<AppSessionId | null>(null);
   const { placed, unlisted } = useHeldPlacement(arranged, { pointer: on.pointer || drag !== null, keyboard: on.keyboard, focused: on.keyboard ? at : null, staying });
   const counts = placements(of.values());
-  const [folded, setFolded] = useState<ReadonlySet<PlacementKey>>(new Set(['quiet']));
-  const [shown, setShown] = useState(FIRST);
-  const [selected, setSelected] = useState<AppSessionId | null>(null);
+  const [folded, setFolded] = useKept<ReadonlySet<PlacementKey>>(`folded ${project}`, new Set(['quiet']));
+  const [shown, setShown] = useKept(`shown ${project}`, FIRST);
+  const [selected, setSelected] = useKept<AppSessionId | null>(`selected ${project}`, null);
+  const { tab } = usePagePlace();
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<Focused | null>(null);
 
@@ -52,9 +54,11 @@ export function ProjectList({ project }: { project: GroupKey }) {
   const stop = stops.some(({ id }) => id === at) ? at : (stops[0]?.id ?? null);
 
   // A project's list opened from its card, which is gone, takes the keyboard; opened from the sidebar, the row keeps it.
+  // In a tab the tab keeps it (`pages/PageTab.tsx`).
   useEffect(() => {
+    if (tab !== null) return;
     if (document.activeElement === null || document.activeElement === document.body) list.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true });
-  }, []);
+  }, [tab]);
   // A row that goes while the keyboard is on it, by its own act or by a change of its session, hands it to its neighbour.
   useLayoutEffect(() => {
     const had = focused.current;

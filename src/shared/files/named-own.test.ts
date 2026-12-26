@@ -13,6 +13,7 @@ import { wrapPasted } from '@shared/composer/pasted-framing';
 import { askSteerText } from '@shared/maws/ask';
 import { withLinkedReads } from '../../engine-host/linked-reads';
 import { OWN_TEXT_MAX_CHARS, ownTextRead, rowClaim } from './named';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 
 const P = '/work/out/notes.md';
 const LINK = `[the notes](${P})`;
@@ -147,5 +148,17 @@ describe('the person’s own text: the readers’ work is bounded', () => {
 
   it('a paste opener with no closer makes the text not count', () => {
     expect(both(`Fix ${LINK}\n\n<pasted_content id="ab12">\nnever closed`)).toEqual([OTHER, OTHER]);
+  });
+});
+
+// The row of a subagent's message to the person, which a plugin wrote and no person did
+describe('a subagent’s message kept in the main transcript', () => {
+  const kept = { agentId: 'a1', text: `The chart is at ${LINK}.`, uuid: 'r1' };
+  const message = relayedRow({ ...kept, from: 'Draw the chart' });
+
+  it('names the path it links for a read only, and no other row of its kind names one', () => {
+    expect(rowClaim(message, P)).toEqual(OTHER);
+    expect(rowClaim({ ...message, pluginRow: { ...message.pluginRow, plugin: 'other' } }, P)).toEqual(rowClaim({ type: 'system' }, P));
+    expect(rowClaim(replyRow({ ...kept, to: 'Draw the chart' }), P)).toEqual(rowClaim({ type: 'system' }, P));
   });
 });

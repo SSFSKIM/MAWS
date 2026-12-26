@@ -140,7 +140,7 @@ describe('the inbox', () => {
     expect(second.querySelector('b')).toBeNull();
     expect(second.querySelector('.katex')).not.toBeNull(); // math is drawn: KaTeX's output reaches the page as elements, never as an HTML sink (G7)
     expect(second.textContent).toContain('<b>bold</b>');
-    expect(second.querySelector('[data-fleet-file-link]')?.textContent).toBe('the plan');
+    expect(second.querySelector('[data-message-file-link]')?.textContent).toBe('the plan');
     expect(second.querySelector('a[href="https://example.test/pr/1"]')).not.toBeNull();
     expect(document.querySelector('[data-fleet-stub]')!.textContent).toContain('not available here');
     expect(document.querySelector(`[data-fleet-reply="${uuid(800)}"]`)!.textContent).toContain('Good. Take U13a next.');

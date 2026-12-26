@@ -5,10 +5,22 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { actionClass, Row } from '../../panel/summary/Section';
 import { useLibraryList } from '../../library/store';
+import { Standing } from '../../ui/standing';
 import type { ArtifactsParams } from './ArtifactsTool';
 import { ARTIFACTS_TOOL_COPY } from './copy';
+import { useUnasked } from './unasked';
 
 export function ArtifactsSummary({ appSessionId, open }: { appSessionId: AppSessionId; open(params?: ArtifactsParams): void }) {
+  const unasked = useUnasked(appSessionId);
+  if (unasked === null) return <Asked appSessionId={appSessionId} open={open} />;
+  return (
+    <div data-summary="artifacts">
+      <Standing inCard className="-mx-3 -mb-3" state={unasked} />
+    </div>
+  );
+}
+
+function Asked({ appSessionId, open }: { appSessionId: AppSessionId; open(params?: ArtifactsParams): void }) {
   const read = useLibraryList({ appSessionId, lineage: true });
   const rows = read.value?.rows;
   const latest = rows?.[0]; // main's order: newest first

@@ -4,6 +4,7 @@ import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { JournalRow } from '@shared/wire/journal';
 import { loadEngineJournal, loadJournal } from '../../test/support/fixtures';
 import { askSteerText } from '@shared/maws/ask';
+import { relayedRow } from '../../test/support/relayed-rows';
 import { Normalizer, type NormalizerWarning } from './normalizer';
 import { spillPathOf } from './normalizer-support';
 import { JOIN_ONE } from '../../test/support/plugin-join-frames'; // board ticket 1120
@@ -1302,5 +1303,32 @@ describe('normaliser: a task’s starter', () => {
         { taskId: 'brqab7ydc', taskType: 'local_bash', description: 'Sleep 30 seconds then print marker', ambient: false, parentTaskId: AGENT },
       ],
     })]);
+  });
+});
+
+// A subagent's message to the person (`@shared/owner/relayed`): the plugin's own row of it never reaches the wire
+// (spikes/protocol-probe/findings-tohuman-relayed-row.txt), so its accepted call is the message.
+describe('a subagent’s message to the person', () => {
+  const lane = { session_id: 'sess-1', parent_tool_use_id: 'toolu_agent' };
+  const started = inRow({ type: 'system', subtype: 'task_started', task_id: 'agent-1', tool_use_id: 'toolu_agent', description: 'Count the gauges', task_type: 'local_agent', session_id: 'sess-1', uuid: 't-1' });
+  const call = (id: string, text: string) => inRow({ ...lane, type: 'assistant', uuid: `a-${id}`, message: { id: `msg_${id}`, model: 'm', role: 'assistant', content: [{ type: 'tool_use', id, name: 'mcp__to-human__message', input: { text } }] } });
+  const answered = (id: string, isError = false) => inRow({ ...lane, type: 'user', uuid: `r-${id}`, agent_id: 'agent-1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', is_error: isError }] } });
+  const row = (uuid: string, text: string) => metaRow({ event: 'transcript_reseed', rows: [relayedRow({ from: 'Count the gauges', agentId: 'agent-1', text, uuid })] });
+  const told = (events: SessionEvent[]) => only(events, 'subagent.message');
+
+  it('is the main conversation’s once its call is accepted, under the subagent’s task, and nothing when the plugin refuses it', () => {
+    const events = feed(make(), [started, call('m1', 'Two are off.'), call('m2', 'Refused.'), answered('m2', true), answered('m1')]);
+    expect(told(events)).toHaveLength(1);
+    expect(told(events)[0]).toMatchObject({ direction: 'from_child', fromAgentId: 'agent-1', task: 'Count the gauges', text: 'Two are off.', agentId: null, parentToolUseId: null, seq: 5 });
+  });
+
+  it('is told once when a gap’s reseed reads the plugin’s row of it too, before its result or after, and twice when it was sent twice', () => {
+    expect(told(feed(make(), [started, call('m1', 'Two are off.'), answered('m1'), row('p1', 'Two are off.')]))).toHaveLength(1);
+    expect(told(feed(make(), [started, call('m1', 'Two are off.'), row('p1', 'Two are off.'), answered('m1')]))).toHaveLength(1);
+    expect(told(feed(make(), [started, call('m1', 'Off.'), answered('m1'), row('p1', 'Off.'), call('m2', 'Off.'), answered('m2')]))).toHaveLength(2);
+    // told by one route alone, the other's copy lost or long past, and sent again after the main conversation went on
+    const goesOn = inRow({ type: 'assistant', uuid: 'a-on', session_id: 'sess-1', parent_tool_use_id: null, message: { id: 'msg_on', model: 'm', role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] } });
+    expect(told(feed(make(), [started, row('p1', 'Off.'), goesOn, call('m2', 'Off.'), answered('m2')]))).toHaveLength(2);
+    expect(told(feed(make(), [started, call('m1', 'Off.'), answered('m1'), goesOn, row('p2', 'Off.')]))).toHaveLength(2);
   });
 });

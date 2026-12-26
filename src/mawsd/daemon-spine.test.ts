@@ -13,6 +13,7 @@ import { FakeSpineHost } from '../../test/support/fake-spine-host';
 import { SPINE_COMMANDS } from '../../test/support/spine-lists';
 import { createServicesFront, FRONT_COMMANDS, SPINE_ENGINE_INTERCEPTS, type ServicesFront } from './front';
 import { createLazySpine, type LazySpine, type SpineEntry, type SpineState } from './spine-seam';
+import { knownShell } from '../../test/support/known-shell';
 
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
 const BUILD = '0.0.0+daemon-spine-test';
@@ -43,7 +44,7 @@ function compose(): void {
       interest: () => new Set(),
       browserSocket: () => null,
       trash: async () => {},
-      engineEnv: Promise.resolve({ HOME: join(dir, 'home') }),
+      shell: knownShell({ HOME: join(dir, 'home') }),
       env: { SMINOS_HOME: sminos },
       packaged: false,
       appPath: dir,

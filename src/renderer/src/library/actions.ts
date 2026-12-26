@@ -13,7 +13,9 @@ import type { Space } from '@shared/artifacts/entity';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactCopiesKnown, artifactMachineOf, sessionArtifactMachine } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
+import { usePagePlace } from '../pages/place';
 import { useLayout } from '../stores/layout';
+import { toRef } from '../stores/layout-model';
 import { heldTabs, placeOfTab, shownKey, spaceKeyOf } from '../stores/spaces';
 import { requestArtifactOpen } from '../tools/artifacts/viewers/requests'; // P4-B4
 import { refreshSpaceInstructions } from './store'; // UX wave U10b (M9)
@@ -93,6 +95,21 @@ export function openArtifactTab(artifactId: string, location?: ArtifactLocation,
   if (session === undefined || session === layout.shown) layout.revealMain();
   layout.openTab(target, session === undefined ? {} : { space: session });
 }
+
+/**
+ * An artifact pressed in the library's tab: a tab of its own at the right of the same space, so the conversation stays in
+ * sight, or its tab brought forward where it stands.
+ */
+export function openArtifactBeside(artifactId: string, machine: MachineRef): void {
+  const layout = useLayout.getState();
+  const target = { kind: 'artifact', artifactId, machine } as const;
+  if (placeOfTab(layout, shownKey(layout), tabId(target)) !== null) return openArtifactTab(artifactId, undefined, machine);
+  layout.placeTab(layout.shown, toRef(target), { place: 'side' }, true);
+}
+
+/** How a row of the library opens its artifact, in the place the library is drawn in. */
+export const useOpenArtifact = (): ((artifactId: string, machine: MachineRef) => void) => (usePagePlace().tab === null ? openHere : openArtifactBeside);
+const openHere = (artifactId: string, machine: MachineRef): void => openArtifactTab(artifactId, undefined, machine);
 
 // The one machine a space holds a tab of the artifact on; null for none or several.
 function heldMachineOf(artifactId: string): MachineRef | null {

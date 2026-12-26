@@ -8,10 +8,11 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { expandedTurnRows, rowsOf, turnRows } from '../transcript/model/derive';
+import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
-import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi } from '../transcript/model/reduce';
+import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -111,8 +112,9 @@ export interface TranscriptStore {
   onForgotten(listener: (key: string) => void): () => void;
   // L197: the agents the host knows beyond the key's loaded turns (MAWS: the session's task graph, transcript/view/
   // agent-lookup.ts; the desk: its tree), naming a message to or from one no loaded turn launched. Kept for the key
-  // across its restarts and resets, until set again; undefined clears it.
-  setAgents(key: string, agents: AgentLookup | undefined): void;
+  // across its restarts and resets, until set again; undefined clears it. `waits`: its agents at work though their own
+  // turn is over, which the rows that started them say.
+  setAgents(key: string, agents: AgentLookup | undefined, waits?: AgentWaits): void;
   rows(key: string): Row[];
   lastAssistantLine(key: string): string | null;
   activity(key: string): TurnActivity[]; // what each turn did whatever the reader disclosed (C8's summary); stable while no turn changes
@@ -240,7 +242,7 @@ function holdsStoredMessage(state: TranscriptState): boolean {
     if (holds === undefined) turnMessages.set(rows, (holds = holdsMessage(rows, '')));
     if (holds) return true;
   }
-  return false;
+  return state.loose.some((event) => relayedMessageOf(event) !== null); // a subagent's, sent while no turn ran
 }
 
 // The guess at a lane turned on, without deriving a turn: a turn whose own events complete a text with a mark, kept per
@@ -266,17 +268,23 @@ function eventsHoldMark(state: TranscriptState): boolean {
 // `Transcript` writes before paint). Not sticky: when none holds one any more (a reset, a reply an interrupt cut), the
 // turn fold returns. But while older history waits unloaded (`older`), a message these events held before still counts
 // (`heldMessage`): one turn can outgrow the newest window, so a transcript read again on return would hold none of the
-// messages it showed, and the view would leave in the middle of the turn.
-const inForce = (state: TranscriptState, older: boolean): boolean =>
+// messages it showed, and the view would leave in the middle of the turn. And a message the source says that older
+// history holds (`OlderHistory.message`) counts as one read: a long session's newest window can lie whole inside one
+// turn that sent its last message long before, and the view is the session's, not the window's.
+interface OlderHistory {
+  waits: boolean;
+  message: () => boolean; // asked only when nothing held decides
+}
+const inForce = (state: TranscriptState, older: OlderHistory): boolean =>
   (state.ui.ownerLane === true || state.ui.modDraws === true) &&
-  (state.ui.tailMessage === true || (older && state.ui.heldMessage === true) || holdsStoredMessage(state) || liveMarkedRowIds(state) !== '');
+  (state.ui.tailMessage === true || (older.waits && state.ui.heldMessage === true) || holdsStoredMessage(state) || liveMarkedRowIds(state) !== '' || older.message());
 
 // The state with `noTurnFold` as its events, its streaming blocks, its lane and its outside rows make it: a change of
 // it re-derives every turn once (no turn folds while it is set).
-function withViewFlag(state: TranscriptState, older: boolean): TranscriptState {
+function withViewFlag(state: TranscriptState, older: OlderHistory): TranscriptState {
   const flag = inForce(state, older);
   const turned = flag !== (state.ui.noTurnFold === true);
-  const held = flag && state.ui.heldMessage !== true && holdsStoredMessage(state);
+  const held = flag && state.ui.heldMessage !== true && (holdsStoredMessage(state) || older.message());
   if (!turned && !held) return state;
   const ui = copyUi(state.ui, turned ? 'all' : []);
   if (turned) ui.noTurnFold = flag;
@@ -396,10 +404,11 @@ function fillsAPane(state: TranscriptState): boolean {
 
 export function createTranscriptStore() {
   const attachments = new Map<string, Attached>();
-  const lookups = new Map<string, AgentLookup>(); // L197: each key's host agent lookup, applied to every state it starts
+  const lookups = new Map<string, { agents: AgentLookup | undefined; waits: AgentWaits | undefined }>(); // L197: each key's host agent lookup, applied to every state it starts
   const fresh = (key: string, agentId: AgentId | null, ui?: TranscriptUi): TranscriptState => {
     const state = createState(null, agentId);
-    return withAgents(ui === undefined ? state : { ...state, ui }, lookups.get(key));
+    const known = lookups.get(key);
+    return withAgents(ui === undefined ? state : { ...state, ui }, known?.agents, known?.waits);
   };
   let nonce = 0;
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
@@ -489,7 +498,7 @@ export function createTranscriptStore() {
           // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
           // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
           const chosen = entry(key)?.state.ui;
-          const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key));
+          const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
           staged = null; // later batches apply to the installed state
           attached.restartUi = null;
           attached.holdingSince = null;
@@ -527,12 +536,19 @@ export function createTranscriptStore() {
     const cronHistoryOf = (attached: Attached) => attached.source.older?.state.getState().cronHistory;
     // Whether history older than what is loaded waits, or may: while the key is read again the source does not know yet.
     const olderWaits = (key: string, phase = entry(key)?.phase) => phase !== 'live' || (attachments.get(key)?.source.older?.state.getState().more ?? false);
+    const olderHistory = (key: string, phase = entry(key)?.phase): OlderHistory => ({
+      waits: olderWaits(key, phase),
+      message: () => {
+        const source = attachments.get(key)?.source;
+        return source?.olderMessage?.() ?? source?.older?.state.getState().olderMessage ?? false;
+      },
+    });
     const put = (key: string, patch: Partial<TranscriptEntry>) => {
       const current = entry(key);
       if (!current) return;
       const next = { ...current, ...patch };
       if (patch.state) {
-        next.state = withViewFlag(patch.state, olderWaits(key, patch.phase)); // UX wave U2b: in the same update as the events, the lane, the outside rows
+        next.state = withViewFlag(patch.state, olderHistory(key, patch.phase)); // UX wave U2b: in the same update as the events, the lane, the outside rows
         next.rows = rowsOf(next.state);
         next.working = next.state.current !== null;
         // UX wave U2b: an opening whose row the update took away passes to a surviving identity (`carriedKeys`), read over
@@ -773,11 +789,11 @@ export function createTranscriptStore() {
         return () => forgetting.delete(listener);
       },
 
-      setAgents(key, agents) {
-        if (agents === undefined) lookups.delete(key);
-        else lookups.set(key, agents);
+      setAgents(key, agents, waits) {
+        if (agents === undefined && waits === undefined) lookups.delete(key);
+        else lookups.set(key, { agents, waits });
         const current = entry(key);
-        if (current && current.state.agents !== agents) put(key, { state: withAgents(current.state, agents) });
+        if (current && (current.state.agents !== agents || current.state.waits !== waits)) put(key, { state: withAgents(current.state, agents, waits) });
       },
 
       rows: (key) => entry(key)?.rows ?? NO_ROWS,
@@ -879,7 +895,7 @@ export function createTranscriptStore() {
         const laneChanged = (was.ownerLane ?? false) !== lane;
         const drawsChanged = (was.modDraws ?? false) !== draws;
         if (!laneChanged && (was.tailMessage ?? false) === tailMessage && !drawsChanged) return;
-        const flag = inForce({ ...current.state, ui: { ...was, ownerLane: lane, tailMessage, modDraws: draws } }, olderWaits(key)) || ((lane || draws) && (laneChanged || drawsChanged) && eventsHoldMark(current.state));
+        const flag = inForce({ ...current.state, ui: { ...was, ownerLane: lane, tailMessage, modDraws: draws } }, olderHistory(key)) || ((lane || draws) && (laneChanged || drawsChanged) && eventsHoldMark(current.state));
         const flagChanged = flag !== (was.noTurnFold === true);
         changeUi(key, () => (laneChanged || drawsChanged || flagChanged ? 'all' : []), (ui) => {
           ui.ownerLane = lane;

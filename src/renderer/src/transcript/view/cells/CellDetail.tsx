@@ -6,6 +6,7 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import { SAFEGUARD_LINE } from '../../model/copy';
 import type { Cell, Row, TurnId } from '../../model/rows';
 import { useTranscriptContext } from '../context';
+import { ListingDetail } from '../rows/Listing';
 import { EditDetail } from './EditDetail';
 import { GenericDetail } from './GenericDetail';
 import { ImageDetail } from './ImageDetail';
@@ -18,7 +19,8 @@ import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 function Body({ cell }: { cell: Cell }) {
-  const { detail } = cell;
+  const { detail, outcome } = cell;
+  if (outcome?.listing !== undefined) return <ListingDetail cell={cell} listing={outcome.listing} />;
   switch (detail.kind) {
     case 'shell': return <ShellDetail cell={cell} detail={detail} />;
     case 'edit': return <EditDetail cell={cell} detail={detail} />;

@@ -32,6 +32,7 @@
 //   serialised, so a later read never lands before an earlier one, and each is numbered.
 // - Telling: a read whose rows or outcome differ from the kept one's (a change, a failure, a recovery) is said to the
 //   `onChanged` listeners.
+import type { ShellSource } from '@shared/host/shell-env';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { cutRow } from '@shared/peers/model';
@@ -69,7 +70,7 @@ export interface PeersClock {
 
 export interface PeersListingDeps {
   home: Promise<string>; // the sminos home, as the board's service gets it
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Record<string, string | undefined>; // MAWS's own (MAWS_SMINOS_CLI is read from it)
   configHome: Promise<string>; // the engine's config home, where the plugin's installation is read
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
@@ -138,7 +139,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   const clock = deps.clock ?? REAL_CLOCK;
   const stampOf = deps.stamp ?? recordsStamp;
   const log = deps.log ?? (() => {});
-  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a read runs
+  for (const input of [deps.home, deps.configHome]) input.catch(() => {}); // each awaited only when a read runs
   let stopped = false;
 
   // ---- one run of the command ----
@@ -146,7 +147,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   /** One run; null where `mayRun` said no just before the command would have started, or `abort` ended it. */
   async function runCommand(args: readonly string[], mayRun: () => boolean, abort: AbortSignal): Promise<ListingRead | null> {
     const deadline = Date.now() + timing.readMs;
-    const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+    const inputs = await Promise.all([deps.shell.read(), deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);
@@ -403,6 +404,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
   let history: { read: ListingRead; at: number } | null = null;
   let historyRunning: Promise<ListingRead> | null = null;
+  let historyEpoch = 0; // moves as the login shell answers: a failure of a read begun before it is not kept
 
   function listing(): Promise<ListingRead> {
     if (rechecking !== null) return rechecking.then(listing);
@@ -415,6 +417,13 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     return request('ask', true);
   }
 
+  // what failed without the shell's own PATH is read again, the history kept for ten minutes included
+  const offShell = deps.shell.onAnswer(() => {
+    historyEpoch += 1;
+    if (history?.read.ok === false) history = null;
+    if (kept === null || !kept.read.ok) signal('signal');
+  });
+
   return {
     listing,
 
@@ -425,10 +434,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     history() {
       if (history !== null && clock.now() - history.at < timing.historyEveryMs) return Promise.resolve(history.read);
       if (historyRunning !== null) return historyRunning;
+      const epoch = historyEpoch;
       const current = read(HISTORY, () => true).then((answer) => {
         historyRunning = null;
         const settled = answer ?? { ok: false as const, why: 'failed' as const, detail: DETAIL.stopped }; // an ask's own read always runs
-        history = { read: settled, at: clock.now() }; // a failure too: a failing history read is not run again per ask
+        if (settled.ok || epoch === historyEpoch) history = { read: settled, at: clock.now() }; // a failure too: a failing history read is not run again per ask
         return settled;
       });
       historyRunning = current;
@@ -486,6 +496,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
     stop() {
       stopped = true;
+      offShell();
       holds.clear();
       quiet();
       changedListeners.clear();

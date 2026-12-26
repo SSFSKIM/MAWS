@@ -179,7 +179,6 @@ export class MawsdScene {
   readonly logs: string[] = [];
   readonly collect: Mock<() => void> = vi.fn(); // the idle collection's stand-in (P5 Decision Log 124): a scene runs no real one
   readonly exits: number[] = [];
-  readonly commands: string[][] = [];
   readonly engines: StandIn[] = [];
   readonly ptys: StandIn[] = [];
   readonly supervisors: FakeSupervisor[] = [];
@@ -263,10 +262,7 @@ export class MawsdScene {
       refuse: (line) => void this.logs.push(`refused: ${line}`),
       endpoint: null,
       detached: { spawn: this.spawn as never, ...this.processes.deps, timing: TIMING },
-      runCommand: (command, args) => {
-        this.commands.push([command, ...args]);
-        return { status: 0, stdout: '' };
-      },
+      excludeFromBackup: async () => true,
       platform: 'linux',
       tmp: tmpdir(),
       execPath: '/opt/maws/node',

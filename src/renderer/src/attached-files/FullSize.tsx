@@ -92,9 +92,13 @@ export type FullSizeHolds = { state: 'loading' } | { state: 'ready'; url: string
 const SENTENCE = 'm-0 px-3 py-6 text-center text-ui-sm text-fg-muted';
 
 /** The full size's dialog's body for a file read at its press: a picture at its own size, a video playing, or a sentence. */
-export function FullSizeHeld({ file, holds, words }: { file: AttachedFile; holds: FullSizeHolds; words: AttachedFileWords }) {
+export function FullSizeHeld({ file, holds, words, onBroken }: { file: AttachedFile; holds: FullSizeHolds; words: AttachedFileWords; onBroken?(): void }) {
   const [broken, setBroken] = useState(false); // a picture the engine could not decode, or a video it could not play
   const video = isVideo(file.kind);
+  const broke = () => {
+    setBroken(true);
+    onBroken?.();
+  };
   if (holds.state === 'sentence' || (broken && !video)) return <p className={SENTENCE}>{holds.state === 'sentence' ? holds.sentence : words.cannotShow}</p>;
   if (broken) return <p className={SENTENCE}>{words.cannotPlay}</p>;
   if (holds.state === 'loading')
@@ -104,8 +108,8 @@ export function FullSizeHeld({ file, holds, words }: { file: AttachedFile; holds
       </p>
     );
   return video ? (
-    <video src={holds.url} controls autoPlay playsInline aria-label={file.name} onError={() => setBroken(true)} className="block max-h-[calc(100vh-80px)] w-[min(960px,calc(100vw-34px))] bg-bg" />
+    <video src={holds.url} controls autoPlay playsInline aria-label={file.name} onError={broke} className="block max-h-[calc(100vh-80px)] w-[min(960px,calc(100vw-34px))] bg-bg" />
   ) : (
-    <img src={holds.url} alt={file.name} onError={() => setBroken(true)} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
+    <img src={holds.url} alt={file.name} onError={broke} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
   );
 }

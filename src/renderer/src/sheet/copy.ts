@@ -34,6 +34,20 @@ export const SHEET_WORDS = {
     unreadOne: 'This question could not be read.',
     again: 'Try again', // beside either
   },
+  // A question asked with the tool before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md)
+  ask: {
+    mark: 'Not a sheet question', // the owner: "we can mark those from previous ask tool that they're not sheet tool"
+    waits: 'The session is waiting for this answer.',
+    subagent: 'from a subagent',
+    send: 'Send answer',
+    answerName: (header: string) => `Your answer to ${header}`,
+    skipped: 'Left unanswered', // one of several, in an answer that was sent
+    sent: 'Sent to the session.',
+    gone: 'This question is no longer waiting in its session.',
+    goneAnswer: 'Your answer was not sent.',
+    unsure: 'The session has not confirmed this answer. If the question stays here, send it again.',
+    closedUnsure: 'The question closed, but it is not known whether the session took your answer.',
+  },
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
   recommended: 'Recommended',
   dismiss: 'Dismiss',
@@ -82,6 +96,7 @@ export const SHEET_WORDS = {
     loading: 'Loading…', // a video read after its press
     cannotPlay: 'This video can’t be played here.',
     cannotShow: 'This file can’t be shown here.', // its bytes not had, or a surface with no way to read them (E8)
+    again: 'Try again',
     close: 'Close', // the full size's close button
     play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes),

@@ -431,6 +431,15 @@ export function checkoutIn(
   return { checkout: rc.workTree, cwd: c, workTree: rc.workTree, linked: rc.linked };
 }
 
+// A folder's realpath, or null when it does not resolve.
+export function resolved(folder: string): string | null {
+  try {
+    return canonical(folder);
+  } catch {
+    return null;
+  }
+}
+
 // The branch `HEAD` names at a work tree (its git directory's `HEAD`, `ref: refs/heads/<name>`); null when it is
 // detached, unreadable or no work tree's.
 export function headBranch(workTree: string): string | null {

@@ -54,9 +54,10 @@ describe('scm service', () => {
     remoteUrl: null, ahead: 0, behind: 0, dirty: files.length > 0, files: [...files], stashCount: 0, checkedAt: '2026-10-06T00:00:00.000Z',
   });
 
-  function service({ admitMs }: { admitMs?: number } = {}): ScmService {
+  function service({ admitMs, shellAnswered }: Pick<ScmServiceDeps, 'admitMs' | 'shellAnswered'> = {}): ScmService {
     return new ScmService({
       admitMs,
+      shellAnswered,
       view,
       read, status: readStatus, mutate, refresh,
       pushRead: () => read, // E11: status lists remotes through the push's own reader; the fake answers both
@@ -82,7 +83,7 @@ describe('scm service', () => {
         return `${top}\n${top}/.git\n${top}/.git\n`;
       }
       if (args[0] === 'log') return `${'f'.repeat(40)}\0From the panel\n`;
-      if (args.join(' ') === 'remote -v') return ''; // scm.status: no remote (E11: one `remote -v`)
+      if (args[0] === 'remote') return ''; // scm.status: no remote (E11: one `remote -v`); scm.pr.state asks their names
       throw new Error(`unexpected read: git ${args.join(' ')}`);
     });
     readStatus = vi.fn<ScmServiceDeps['status']>(async (directory) => statusOf(directory));
@@ -272,6 +273,16 @@ describe('scm service', () => {
       expect(await scm.status(ID)).toMatchObject({ gh: { state: 'missing' } });
     });
 
+    // A busy Mac: MAWS looked on its own bare PATH and said "GitHub CLI not installed" for as long as it ran
+    it('says gh is missing only once the shell has said the person’s PATH', async () => {
+      let answered = false;
+      const scm = service({ shellAnswered: () => answered });
+      captured = { ...captured, PATH: join(root, 'nowhere') };
+      expect((await scm.status(ID)).gh).toEqual({ state: 'missing', unsure: 'shell' });
+      answered = true;
+      expect((await scm.status(ID)).gh).toEqual({ state: 'missing' });
+    });
+
     it('answers a directory outside any repository without reading remotes', async () => {
       read.mockImplementation(async () => { throw new NotARepositoryError(); });
       expect(await service().status(ID)).toMatchObject({ directory: root, repository: false, trusted: true, remotes: [], defaultRemote: null, defaultBase: null });
@@ -403,6 +414,29 @@ describe('scm service', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    // 2026-12-23 (the plan's Decision Log 26): a removed worktree's pull request is asked about by its own branch, from a
+    // checkout that is left, whether the record says it is gone or the disk alone does; everything else of it refuses.
+    it('asks about the branch of a worktree that is gone, never the branch of the checkout it asks from', async () => {
+      const gone = join(repo.root, '.claude/worktrees/gone');
+      const records = {
+        'the record says so': sessionRecord(ID, { directory: repo.root, worktree: null, branch: 'main', agentFolder: { checkout: gone, cwd: '', branch: 'feat/gone', linked: true } }),
+        'the disk says so': sessionRecord(ID, { directory: repo.root, worktree: null, branch: 'main', agentFolder: { checkout: gone, cwd: gone, branch: 'feat/gone', linked: true } }),
+        'the session was filed in it': sessionRecord(ID, { directory: gone, worktree: { path: gone, branch: 'feat/gone' }, branch: 'feat/gone' }),
+      };
+      for (const [name, value] of Object.entries(records)) {
+        view.putRecord(value);
+        const judged: string[] = [];
+        const scm = service();
+        expect(await scm.prState({ appSessionId: ID, refresh: false }, async (folder) => void judged.push(folder)), name).toMatchObject({ branch: 'feat/gone', error: 'no_remote', pr: null });
+        expect(judged, name).toEqual([repo.root]);
+        expect(readStatus, name).not.toHaveBeenCalled();
+        expect(await scm.stage({ appSessionId: ID, paths: ['a.txt'] }).catch(() => 'refused'), name).not.toMatchObject({ ok: true });
+      }
+      view.putRecord(sessionRecord(ID, { directory: '/gone/for/good', worktree: null, agentFolder: { checkout: '/gone/for/good', cwd: '', branch: null, linked: false } }));
+      expect(await service().prState({ appSessionId: ID, refresh: false })).toMatchObject({ branch: null, error: 'not_repository' });
+      expect(mutate).not.toHaveBeenCalled();
     });
   });
 });

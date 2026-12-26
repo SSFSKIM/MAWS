@@ -10,7 +10,8 @@ import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { input } from './actions';
 import { usePaneRosters } from './pane-roster';
-import { resetSurfaceRegistry, useSurfaceAnswers } from './registry';
+import { letGoAll } from './held-panes';
+import { invalidateSession, resetSurfaceRegistry, useSurfaceAnswers } from './registry';
 import { connectEngineSurface } from './site';
 import { closeRestingPane, SurfaceSite } from './SurfaceSite';
 import type { SurfaceNode } from './tree';
@@ -69,6 +70,7 @@ beforeEach(() => {
   useSessions.setState({ engine: new Map() });
   useNotices.setState({ notices: [] });
   usePaneRosters.setState({ rosters: new Map() });
+  letGoAll(null);
   fake = fakeClient(ANSWERS);
   disconnect = connectEngineSurface(fake.client);
 });
@@ -365,18 +367,51 @@ describe('a pane at rest', () => {
   it('is pressed once the mod opens it again', async () => {
     await restPane();
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
-    await wake(drawn(button(2)));
-    await later(2000);
-    expect(fake.invoked('session.ui.render')).toHaveLength(1); // not asked for a pane the engine does not have
+    await wake({ ...drawn(), tree: { type: 'engine', ref: 0 } }); // it draws nothing there before
+    await later(4000);
+    expect(fake.invoked('session.ui.press')).toEqual([]);
+    next = drawn(button(2));
     roster(true);
+    act(() => invalidateSession(ID));
     await later(1000);
     expect(fake.invoked('session.ui.press')).toMatchObject([{ handle: 2 }]);
   });
 
-  it('that the mod does not open again says so', async () => {
+  it('is pressed though no mod opens it, where the mod draws it all the same', async () => {
     await restPane();
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
-    await wake(drawn(button(3)));
+    await wake(drawn(button(2)));
+    await later(1000);
+    expect(fake.invoked('session.ui.press')).toMatchObject([{ handle: 2 }]);
+    await later(PANE_BACK_MS);
+    expect(said()).toEqual([]);
+  });
+
+  it('takes the words typed there and then the press, though no mod opens it and its tab is off screen by then', async () => {
+    next = drawn(field(1), button(2));
+    attach(true);
+    roster(true);
+    const view = render(<SurfaceSite appSessionId={ID} component="Pane" instanceId="pane" props={{ title: 'Pane' }} client={fake.client} />);
+    await later(0);
+    attach(false);
+    roster(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    view.unmount();
+    let typed!: () => void;
+    instead('session.ui.input', () => new Promise((resolve) => (typed = () => resolve({ ok: true, value: { handled: true, element: 'input', value: null } }))));
+    await wake(drawn(field(3), button(4)));
+    await later(1000);
+    typed();
+    await later(1000);
+    expect(fake.invoked('session.ui.press')).toMatchObject([{ handle: 4 }]);
+    expect(said()).toEqual([]);
+  });
+
+  it('that the mod neither opens again nor draws says so', async () => {
+    await restPane();
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    await wake({ ...drawn(), tree: { type: 'engine', ref: 0 } });
     await later(PANE_BACK_MS);
     expect(said()).toEqual([`Nothing was pressed. ${PLUGIN} has not opened this pane again`]);
   });

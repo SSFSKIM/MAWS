@@ -1,9 +1,9 @@
 // A linked copy's reader (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52,
-// "The look" K62, K63, K65): a dialog over the surface, as the full size's is (./FullSize.tsx). Its head: the name, the
-// copy's size, when it was made, and Download where the caller can save the copy and its text is shown. Its body: what
+// "The look" K62, K63, K65): a dialog over the surface, as the full size's is (./FullSize.tsx). Its head: the name, a
+// line about the copy (its size and when it was made), and Download where the caller can save the copy and its text is shown. Its body: what
 // the caller made of the text (`children`: a <pre> of it, or its Markdown), or a sentence: the text too long to show
 // (above the same Download, where the caller can save it),
-// a copy that can't be shown here, one no longer held, one that couldn't be read now, or the read still out. Escape, the
+// a copy that can't be shown here (above Download likewise), one no longer held, one that couldn't be read now, or the read still out. Escape, the
 // close button and a press outside close it, and the keyboard returns to its trigger. Neutral: it draws what it is
 // handed, its words among them, and reads nothing itself, so a surface's own reading of a copy is its caller's.
 import { Dialog } from 'radix-ui';
@@ -11,8 +11,6 @@ import type { ReactElement, ReactNode } from 'react';
 
 /** What the reader says (K62, K63, K65): every string a prop, so each surface brings its own copy. */
 export interface CopyReaderWords {
-  copied(made: string): string; // K62: "Copied ‹time›"
-  size(bytes: number): string; // K62: the copy's size
   download: string; // K62: the head's button
   tooLong: string; // K62: text past the most shown
   unshown: string; // K63: a copy of another kind where the surface cannot save one
@@ -27,8 +25,7 @@ export type CopyReaderState = 'loading' | 'text' | 'too-long' | 'unshown' | 'gon
 
 export interface CopyReaderProps {
   name: string; // the last part of the link's path
-  bytes: number; // the copy's size, as its record says until its bytes are read
-  made: string; // when the copy was made, as the surface writes a time
+  about: string; // the line under the name (K62): the copy's size and when it was made
   state: CopyReaderState;
   children?: ReactNode; // the text as the caller draws it, for `text`
   onSave?: () => void; // Download, where the caller can save the copy
@@ -43,7 +40,7 @@ const BUTTON = 'flex-none rounded-sm border border-border-strong px-2 py-0.5 tex
 const SENTENCE = 'm-0 text-center text-ui-sm text-fg-muted';
 
 /** A linked copy's reader, opened by its trigger. */
-export function CopyReader({ name, bytes, made, state, children, onSave, words, trigger, open, onOpenChange }: CopyReaderProps) {
+export function CopyReader({ name, about, state, children, onSave, words, trigger, open, onOpenChange }: CopyReaderProps) {
   const sentence = state === 'too-long' ? words.tooLong : state === 'unshown' ? words.unshown : state === 'gone' ? words.gone : state === 'failed' ? words.failed : state === 'loading' ? words.loading : null;
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -63,7 +60,7 @@ export function CopyReader({ name, bytes, made, state, children, onSave, words, 
             <span className="flex min-w-0 flex-1 flex-col">
               <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{name}</Dialog.Title>
               <Dialog.Description className="m-0 min-w-0 truncate text-ui-sm text-fg-muted tabular-nums">
-                {words.size(bytes)} · {words.copied(made)}
+                {about}
               </Dialog.Description>
             </span>
             <span className="flex flex-none items-center gap-1">
@@ -87,7 +84,7 @@ export function CopyReader({ name, bytes, made, state, children, onSave, words, 
                 <p data-copy-sentence="" className={SENTENCE} aria-busy={state === 'loading' || undefined}>
                   {sentence}
                 </p>
-                {onSave !== undefined && state === 'too-long' && (
+                {onSave !== undefined && (state === 'too-long' || state === 'unshown') && (
                   <button type="button" data-copy-download="" onClick={onSave} className={BUTTON}>
                     {words.download}
                   </button>

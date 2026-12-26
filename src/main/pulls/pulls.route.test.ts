@@ -11,6 +11,7 @@ import { MachineRefSchema } from '@shared/machine/ref';
 import { ghChild } from '../../../test/support/fake-gh-child';
 import { github, oid, pull, repository } from '../../../test/support/fake-github';
 import type { MainContext } from '../ipc/router';
+import { knownShell } from '../../../test/support/known-shell';
 
 const DEV_URL = 'http://localhost:5173/';
 const LOCAL = MachineRefSchema.parse('LocalMachineRef0000000');
@@ -43,6 +44,9 @@ const INPUTS: Record<keyof typeof commands, unknown> = {
   'pulls.tells': {},
   'pulls.tell': { pull: REF, appSessionId: SESSION },
   'pulls.worktree': { ...REF, head: HEAD, trusted: true },
+  'pulls.account': REF,
+  'pulls.writeAccount': { ...REF, head: HEAD, base: 'main', baseOid: null },
+  'pulls.stopAccount': REF,
 };
 
 type Modules = { router: typeof import('../ipc/router'); windows: typeof import('../windows'); clients: typeof import('../ipc/clients'); openFile: typeof import('../files/open-file') };
@@ -79,7 +83,9 @@ beforeEach(async () => {
     invoke: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
     send: async () => true,
     file: join('/nowhere-invented', 'tells.json'),
-    captured: () => Promise.resolve({ PATH: '/invented' }),
+    accounts: join('/nowhere-invented', 'accounts.json'),
+    hosts: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
+    shell: () => knownShell({ PATH: '/invented' }),
     env: { MAWS_GH: '/invented/gh', MAWS_E2E: '1' },
     spawn: child.spawn,
   }).stop;
@@ -129,6 +135,7 @@ describe('the pull request commands', () => {
       ['pulls.log', { ...REF, job: '9?x' }],
       ['pulls.act', { act: 'comment', pull: REF, body: 'x', query: 'mutation {}' }],
       ['pulls.act', { act: 'merge', pull: REF }],
+      ['pulls.writeAccount', { ...REF, head: HEAD, base: 'main', baseOid: null, prompt: 'x' }],
     ] as const) await expect(invoke(top.event, name, input), JSON.stringify(input)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(child.calls).toEqual([]);
   });

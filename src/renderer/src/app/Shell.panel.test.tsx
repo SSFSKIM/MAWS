@@ -195,7 +195,8 @@ describe('shell renders the panel host in the region', () => {
     useLayout.getState().openTab({ kind: 'artifact', artifactId: 'document-a', machine: TEST_MACHINE });
     renderShell();
     const row = within(screen.getByRole('toolbar', { name: 'Session surfaces' }));
-    expect(row.getByRole('button', { name: 'Session cards' }).getAttribute('aria-disabled')).toBe('true');
+    // a document of A's space is in front: the cards are A's still, as the icons are
+    expect(row.getByRole('button', { name: 'Session cards' }).getAttribute('aria-disabled')).toBeNull();
     await user.click(row.getByRole('button', { name: 'Terminal' }));
     const id = panelOf(A)!.activeTabId!;
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'artifact', artifactId: 'document-a', machine: TEST_MACHINE });
