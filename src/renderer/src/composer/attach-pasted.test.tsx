@@ -133,20 +133,13 @@ describe('the hand-over, a write held while a composer comes', () => {
     expect(textOf(store.doc())).not.toContain('typed words'); // sent, so gone from the draft
   });
 
-  it.each(['before', 'after'] as const)('a composer mounts, the person types, and it unmounts, its flush landing %s the held write', async (order) => {
+  it('a composer mounts, the person types, and it unmounts, its flush going after the held write', async () => {
     const { store, a, write } = await pressedWithWriteHeld();
-    if (order === 'after') store.hold(SET); // the flush, held too, to land after the attach's write
     const box = mountComposer(S, store.client);
     await box.restored();
     await box.type(TYPED);
     box.unmount();
-    if (order === 'after') {
-      const flush = await heldWrite(store, 1);
-      write.land();
-      flush.land(); // in the order they were sent, as one window's commands reach its store
-      await write.answer();
-      await flush.answer();
-    } else await write.answer(); // the flush landed first: the write is stale
+    await write.answer(); // the flush, behind it in the session's order, goes over it, and the attach's next round finds that
     expect(await a.done).toEqual(added);
     expect(a.lines()).toHaveLength(1);
     a.holds(store.doc(), 'earlier words', TYPED);
@@ -357,12 +350,10 @@ describe('the task review’s findings (Decision Log 14)', () => {
     const a = attach(store);
     const save = await heldWrite(store);
     first.unmount();
-    store.hold(GET); // the next composer's restore
     const second = mountComposer(S, store.client);
-    await second.type(TYPED); // before its restore answers: the restore is skipped
+    await second.type(TYPED); // before its restore, which is this window's own newest save, still to be taken
     await save.answer(); // the departed composer's save is kept
     await settle();
-    await store.held(GET)[0]!.answer();
     expect(await a.done).toEqual(added);
     second.unmount(); // its final flush
     await settle();

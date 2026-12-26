@@ -208,6 +208,7 @@ beforeEach(() => {
   window.maws = preloadOf(fakeClient());
   resetComposerStore();
   resetQueueStore();
+  resetRemoteDrafts();
 });
 afterEach(() => {
   resetTakeBack();

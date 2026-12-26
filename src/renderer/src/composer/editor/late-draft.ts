@@ -12,7 +12,7 @@ import { UNREAD, type Unread } from './unread';
 /** How long after the stored draft could not be read, or taken by a box, it is read again. */
 export const DRAFT_REREAD_MS = 2_000;
 
-interface Port { load(): Promise<Draft | null | Unread>; save(draft: Draft | null): Promise<boolean> }
+interface Port { load(): Promise<Draft | null | Unread>; save(draft: Draft | null): Promise<boolean>; took?(loaded: Draft | null): void }
 /** A box waiting for the stored draft; `arrive` answers whether it waits no more (false: read again later). */
 export interface WaitingBox { arrive(loaded: Draft | null | Unread): boolean }
 interface Reader { port: Port; boxes: Set<WaitingBox>; left: ComposerDoc | null; newest: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null }
@@ -56,6 +56,7 @@ function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unrea
     const [stored, typed] = [docOfDraft(loaded), reader.left];
     reader.left = null;
     const both = stored === null ? typed : docOf([...(stored.content ?? []), ...(typed.content ?? [])], [...attachmentsOf(stored), ...attachmentsOf(typed)]);
+    reader.port.took?.(loaded);
     void reader.port.save(draftOf(both, new Date().toISOString()));
   }
   later(id, reader);

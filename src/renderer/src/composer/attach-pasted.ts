@@ -9,8 +9,10 @@
 //   box with no press (`firstSendPending`; (v)). An accepted send whose document held the block took it: the end is
 //   `added`, and the block is not put in again ((ii); `watchAcceptedSends`).
 // - With none mounted, the store is: a round reads the draft, and writes it with the block appended unless the block is
-//   there, naming the revision that read answered (`replacesOf`). A round a composer came or went under, or a send was
-//   in flight under, is not believed: the loop turns again and asks the authority of the moment.
+//   there, naming the revision that read answered. A round a composer came or went under, or a send was in flight under,
+//   is not believed: the loop turns again and asks the authority of the moment. RW6: where this window's words stand
+//   apart from another device's draft (../lane-b/remote-drafts.ts), they take the block and the store is left as it is:
+//   `unsaved`, the chat has it and the store does not.
 // - Three rounds, then one last read that writes nothing. A write whose answer is not definite (`timeout`, a failure of
 //   the route, a promise that rejects) is settled by a later read, or stays unaccounted for; so is an accepted one in a
 //   round not believed ((iii)), until a believed read answers (it landed, so a read that shows it gone shows it
@@ -30,7 +32,7 @@ import { takeWithheld } from '@shared/sessions/draft-fit';
 import { ipc } from '../ipc/client';
 import { available } from '../keymap/shell-navigation';
 import { isNotOffered, readerRowsOf } from '../lane-b/reader-rows';
-import { readRemoteDraft, remoteDraftsSent, saveRemoteDraftOnce, unsavedRemoteDraft } from '../lane-b/remote-drafts';
+import { draftStandsApart, readRemoteDraft, remoteDraftsSent, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../lane-b/remote-session';
 import { firstSendPending } from '../sessions/remote-spawn';
 import { useSetup } from '../sessions/store';
@@ -117,7 +119,7 @@ function readRefusal(result: CommandResult<CommandName>): AttachRefusal {
 
 // What one read of the round answered: the document the machine (or this Mac's store) keeps, by which a write is
 // accounted for; the document to keep, which the round looks for the block in and appends to; the revision to name.
-type Read = { ok: true; kept: unknown; keep: unknown; revision: string | null } | { ok: false; result: CommandResult<CommandName> };
+type Read = { ok: true; kept: unknown; keep: unknown; apart: boolean; revision: string | null } | { ok: false; result: CommandResult<CommandName> };
 
 // Each write's own stamp, later than the one before, so two writes of one hand-over never share a revision.
 let lastStamp = 0;
@@ -283,6 +285,10 @@ class HandOver {
     if (keeps && holdsBlock(read.kept, this.block.id)) return { kind: 'added' };
     const replaces = this.overLink ? read.revision : (read.revision ?? DRAFT_CLAIM);
     const draft = draftOf(keeps ? (read.keep as ComposerDoc) : appendPasted(read.keep, this.block), stamp());
+    if (read.apart) {
+      void saveRemoteDraft(this.client, this.session, draft, () => {}); // held in this window, that draft whole there
+      return this.refuse('unsaved');
+    }
     this.sent = true;
     const result = await this.within(this.write(draft, replaces));
     if (result === EXPIRED) return this.expired();
@@ -314,6 +320,7 @@ class HandOver {
     if (read === EXPIRED) return this.expired();
     if (!read.ok) return { kind: 'unconfirmed' };
     if (holdsBlock(read.kept, this.block.id)) return { kind: 'added' };
+    if (read.apart) return this.refuse('unsaved');
     if (unsavedRemoteDraft(this.session) !== undefined) return { kind: 'unconfirmed' }; // what may yet be sent
     return this.refuse('changed');
   }
@@ -326,36 +333,31 @@ class HandOver {
     const read = await this.within(this.read());
     if (read === EXPIRED) return this.expired();
     if (!read.ok || !this.believed(comings)) return { kind: 'unconfirmed' };
-    if (this.overLink && unsavedRemoteDraft(this.session) !== undefined) return { kind: 'unconfirmed' };
+    if (unsavedRemoteDraft(this.session) !== undefined) return { kind: 'unconfirmed' };
     if (holdsBlock(read.kept, this.block.id)) return { kind: 'added' };
     this.unaccountedLanded = false; // it landed, and was written over since
     return this.unaccounted() ? { kind: 'unconfirmed' } : { kind: 'refused', why: 'changed' };
   }
 
-  // On this Mac the window's read, which answers a cleared draft as none; over the link the machine's, every time
-  // (never this window's memory of its revision), and the document to keep the newest this window holds that the
-  // machine has not taken (a clear still out counts as a document with no block), else what the machine answered.
+  // The store's own answer, every time (never this window's memory of its revision), and the document to keep: the
+  // newest this window holds that the store has not taken (a clear still out counts as a document with no block), else
+  // what the store answered. A clear still out for a draft another device has written over since clears nothing.
   private read(): Promise<Read> {
     return this.readOnce().catch((): Read => ({ ok: false, result: rejected() }));
   }
 
   private async readOnce(): Promise<Read> {
-    if (!this.overLink) {
-      const result = await this.client.invoke('session.drafts.get', { appSessionId: this.session });
-      if (!result.ok) return { ok: false, result };
-      const kept = docOfDraft(result.value);
-      return { ok: true, kept, keep: kept, revision: result.value?.updatedAt ?? null };
-    }
     const result = await readRemoteDraft(this.client, this.session);
     if (!result.ok) return { ok: false, result };
     const kept: ComposerDoc | null = result.value === null ? null : docOfDraft(takeWithheld(result.value).draft);
     const unsaved = unsavedRemoteDraft(this.session);
-    return { ok: true, kept, keep: unsaved !== undefined ? docOfDraft(unsaved) : kept, revision: result.value?.updatedAt ?? null };
+    const other = draftStandsApart(this.session);
+    const keep = unsaved === undefined || (unsaved === null && other) ? kept : docOfDraft(unsaved);
+    return { ok: true, kept, keep, apart: other && unsaved !== null, revision: result.value?.updatedAt ?? null };
   }
 
   // A write whose promise rejects is not definite: it may have landed.
   private write(draft: Draft | null, replaces: string | null): Promise<CommandResult<'session.drafts.set'> | { withheld: true }> {
-    const written = this.overLink ? saveRemoteDraftOnce(this.client, this.session, draft, replaces) : this.client.invoke('session.drafts.set', { appSessionId: this.session, draft, ...(replaces !== null && { replaces }) });
-    return written.catch(() => rejected() as CommandResult<'session.drafts.set'>);
+    return saveRemoteDraftOnce(this.client, this.session, draft, replaces).catch(() => rejected() as CommandResult<'session.drafts.set'>);
   }
 }

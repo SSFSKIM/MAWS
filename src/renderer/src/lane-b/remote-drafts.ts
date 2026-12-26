@@ -1,7 +1,9 @@
-// A lane B session's draft on its machine (P5 O8 M6a, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md,
-// Interfaces §P): the composer's draft, kept per member on that machine's index (`session.drafts.get`, a call;
-// `session.drafts.set`, a `machine` act), so it outlives this app's run. `rememberingRemoteDrafts`
-// (../composer/editor/drafts.ts) brings a session's loads and saves here while its machine isn't known to refuse them.
+// A session's draft on its machine (P5 O8 M6a, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P):
+// the composer's draft, kept on that machine's index (`session.drafts.get` and `.set`), so it outlives this app's run. For
+// a lane B session on another machine it is this member's own, a call and an act over the link: `rememberingRemoteDrafts`
+// (../composer/editor/drafts.ts) brings its loads and saves here while its machine isn't known to refuse them. For this
+// Mac's own sessions it is the row of the machine's owners, whose other devices write it over the link too (RW6), so
+// `ipcDrafts` (../composer/editor/controller.ts) keeps it here by the same rules; what only a link needs is skipped.
 //
 // - One session's saves go one after another (M6a Task 2, item 6): main's adapter takes each as an act, and the machine
 //   decides acts concurrently, so two out at once could land in either order. While one is out only the newest waiting
@@ -12,13 +14,17 @@
 //   hears it. A refusal may be heard first by another session's request: the caller's next save then goes to its fallback
 //   and ends this session's saves here (`dropRemoteDraftSaves`), so a save still out, answered later, hands nothing over
 //   the newer one (Task 3's review, H1).
-// - Each save names the draft it replaces there (`replaces`, by its `updatedAt`: STALE_DRAFT_WORDS), as last read or
-//   saved (M6a's branch review, F1). Main answers a save still out at its pending bound `timeout`, and the act may yet
-//   land, so after one the next save reads what is kept first; the late one, landing after it, is refused there. A save
-//   refused so (it lost to a late act, or to another device of the member) reads what is kept and goes again, a few
-//   times: the newest typed here is this device's word. A `timeout` with nothing newer to send sends the newest again a
-//   while later, a few times, since a late act may yet make it stale there (M6a's re-review). A clear is kept there at a stamp its machine mints (M6a's
-//   re-review, K1), read as a draft with no document, which loads as none.
+// - RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "Two devices, one draft"). A save goes only on top of
+//   the version this window's text started from (`bases`): the draft a box took in (`tookRemoteDraft`), or this window's
+//   last save. Every other read says only what is kept there (`there`) and moves no base. The machine refuses a save
+//   whose `replaces` is no longer what it keeps (STALE_DRAFT_WORDS), and what it keeps is read then: this window's own
+//   act that landed after a `timeout` (`unsure`, by its `updatedAt`; a clear leaves no document, and its stamp is the
+//   machine's) is no other version, and the save goes again on top of it. Anything else was written, sent or cleared
+//   elsewhere: it stays as it is, and this window's words stand apart (`apart`): the box keeps them, the window's session
+//   storage too, over a reload, nothing is saved there, and one notice says so. That ends when they are sent or cleared
+//   here, which leaves the other version alone; the next box to open takes that one in. The two are never merged.
+// - Main answers a save still out at its pending bound `timeout`, and the act may yet land and make a newer one stale, so
+//   a `timeout` with nothing newer to send sends the newest again a while later, a few times (M6a's re-review).
 // - A save keeps the text there whatever its attachments weigh (M6a's branch review, F3; @shared/sessions/draft-fit.ts):
 //   those past one act's bound stay in this run, which loads the draft whole, and the composer is told once; a draft
 //   read from the machine names those its machine left there, which is said too, and each save after it names them
@@ -27,10 +33,11 @@
 // - UX wave U4a (decision 13; docs/doperpowers/plans/2026-11-12-ux-wave-U4a-composer.md, Interfaces K): a take-back's
 //   claim and its settling save (`replaces` given) go once each, in the order of the session's other saves, and their
 //   answer is the caller's: nothing here reads what is kept and goes again on their behalf, since a claim answered stale
-//   is an earlier store's answer and going again on top of what is kept would stage where nothing fences.
+//   is an earlier store's answer and going again on top of what is kept would stage where nothing fences. One that is
+//   taken is this window's last save.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
-import { STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
+import { DRAFT_CLAIM, DRAFT_KEPT_WORDS, STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { fitDraft, nameWithheld, takeWithheld, type Withheld } from '@shared/sessions/draft-fit';
 import { useMachines } from '../stores/machines';
@@ -42,16 +49,28 @@ import { heardReaderRows, isNotOffered } from './reader-rows';
 export const REMOTE_DRAFT_WORDS = {
   keptHere: (names: readonly string[], machine: string) => `${names.join(', ')} stays in this window only: too large to keep with the draft on ${machine}`,
   leftThere: (names: readonly string[], machine: string) => `${names.join(', ')} stayed on ${machine}: too large to bring here with the draft`,
+  changedThere: 'This draft was also changed on another device. What you typed here is kept in this window only. To see the other version, send or clear this one, then open the session again.',
+  clearedThere: 'This draft was sent or cleared on another device. What you typed here is kept in this window only.',
 } as const;
 
 /**
- * A session's saves not yet taken: the newest draft handed to `save`, whether a save is out, whether one waits, and the
- * newest's sending again after a `timeout` (how many times since it was handed, and the one due).
+ * A session's saves not yet taken: the newest draft handed to `save`, whether a save is out, whether one waits, the
+ * newest's sending again after a `timeout` (how many times since it was handed, and the one due), and who waits to hear
+ * whether it was taken.
  */
-type Saves = { latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number };
+type Saves = { latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number; heard: ((taken: boolean) => void)[] };
 const saves = new Map<AppSessionId, Saves>();
-/** The draft kept there as this run last knew it, by its `updatedAt` (null: none); absent while not known. */
+/** What the machine was last known to keep: no document (`none`) or one, and what a save on top of it names; absent while not known. */
+type Kept = { none: boolean; revision: string | null };
+const there = new Map<AppSessionId, Kept>();
+/** The version this window's text started from, by its `updatedAt` (null: no document); absent: no box took one in, and the first read decides. */
 const bases = new Map<AppSessionId, string | null>();
+/** This window's saves sent since one was last taken, by `updatedAt` (null: a clear): each may have landed unheard. */
+const unsure = new Map<AppSessionId, Set<string | null>>();
+/** This window's words where something else is kept there (RW6), and what was last said of it. */
+const apart = new Map<AppSessionId, Draft>();
+const apartSaid = new Map<AppSessionId, string>();
+const APART = 'maws.draft.apart:';
 /** A save refused as stale goes again this many times, each after reading what is kept. */
 const STALE_RETRIES = 3;
 /** After a `timeout` with nothing newer to send, the newest goes again this long after, at most this many times. */
@@ -63,8 +82,13 @@ const wholeHere = new Map<AppSessionId, Draft>();
 const leftThere = new Map<AppSessionId, Withheld[]>();
 /** The attachments last said as kept here, per session, so the same ones are said once. */
 const said = new Map<AppSessionId, string>();
-/** The sessions whose draft was last said not to be readable, so it is said once until a read succeeds. */
+/** The sessions whose draft was last said not to be readable, or not kept, so it is said once until it is. */
 const unreadSaid = new Set<AppSessionId>();
+const unkeptSaid = new Set<AppSessionId>();
+
+/** Whether the session's drafts cross a machine link: another machine's, but for another profile's of this Mac. */
+const overLink = (client: MawsBridge, appSessionId: AppSessionId): boolean =>
+  isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine && useMachines.getState().machines.get(machineOf(appSessionId))?.carrier !== 'socket';
 
 function say(client: MawsBridge, appSessionId: AppSessionId, names: readonly string[], words: (names: readonly string[], machine: string) => string): void {
   const key = `${words === REMOTE_DRAFT_WORDS.keptHere ? 'here' : 'there'}:${names.join('\n')}`;
@@ -76,7 +100,17 @@ function say(client: MawsBridge, appSessionId: AppSessionId, names: readonly str
 
 export function resetRemoteDraftSaves(): void {
   saves.clear();
+  there.clear();
   bases.clear();
+  unsure.clear();
+  apart.clear();
+  apartSaid.clear();
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(APART)) sessionStorage.removeItem(key);
+  } catch {
+    // no page, no storage
+  }
+  unkeptSaid.clear();
   leftThere.clear();
   wholeHere.clear();
   said.clear();
@@ -84,27 +118,113 @@ export function resetRemoteDraftSaves(): void {
   order.clear();
 }
 
-/** The newest draft of the session the machine doesn't hold whole: a save not yet taken, or one that left attachments out. */
-export function unsavedRemoteDraft(appSessionId: AppSessionId): Draft | null | undefined {
-  const queue = saves.get(appSessionId);
-  return queue !== undefined ? queue.latest : wholeHere.get(appSessionId);
+// ---- this window's words, and what is kept there (RW6) ----------------------------------------------------------------
+
+/** The window's storage of the words that stand apart, which a reload keeps; false where they don't fit (or no page is). */
+function stored(appSessionId: AppSessionId, draft: Draft | null): boolean {
+  try {
+    if (draft === null) sessionStorage.removeItem(APART + appSessionId);
+    else sessionStorage.setItem(APART + appSessionId, JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function keepApart(appSessionId: AppSessionId, draft: Draft): void {
+  apart.set(appSessionId, draft); // whole, in this page
+  const doc = draft.doc as { attrs?: Record<string, unknown> };
+  if (!stored(appSessionId, draft) && !stored(appSessionId, { ...draft, doc: { ...doc, attrs: { ...doc.attrs, attachments: [] } } })) stored(appSessionId, null);
+}
+function heldApart(appSessionId: AppSessionId): Draft | undefined {
+  const held = apart.get(appSessionId);
+  if (held !== undefined) return held;
+  let kept: string | null = null;
+  try {
+    kept = sessionStorage.getItem(APART + appSessionId);
+  } catch {
+    // no page, no storage
+  }
+  if (kept === null) return undefined;
+  const draft = JSON.parse(kept) as Draft; // the page was loaded again since
+  apart.set(appSessionId, draft);
+  return draft;
+}
+function endApart(appSessionId: AppSessionId): void {
+  apart.delete(appSessionId);
+  stored(appSessionId, null);
 }
 
-/** The session's saves here end, unanswered ones included: a newer save went to the caller's fallback. */
+/** Whether what is kept there is what this window's text started from, or this window's own act that landed unheard. */
+function startedFrom(appSessionId: AppSessionId, kept: Kept): boolean {
+  const base = bases.get(appSessionId);
+  const version = kept.none ? null : kept.revision;
+  return base === undefined || base === version || unsure.get(appSessionId)?.has(version) === true;
+}
+
+/** Whether this window holds words of the session that must not go over what is kept there, as last read. */
+export function draftStandsApart(appSessionId: AppSessionId): boolean {
+  if (heldApart(appSessionId) !== undefined) return true;
+  const kept = there.get(appSessionId);
+  return kept !== undefined && unsavedRemoteDraft(appSessionId) !== undefined && !startedFrom(appSessionId, kept);
+}
+
+/**
+ * A box took the draft in: its text starts from that version (null: none), which the saves name from now on. One loaded
+ * from this window's own unsaved words started where they did.
+ */
+export function tookRemoteDraft(appSessionId: AppSessionId, loaded: Draft | null): void {
+  if (unsavedRemoteDraft(appSessionId) === undefined) bases.set(appSessionId, loaded?.updatedAt ?? null);
+}
+
+function sending(appSessionId: AppSessionId, draft: Draft | null): void {
+  unsure.set(appSessionId, (unsure.get(appSessionId) ?? new Set()).add(draft?.updatedAt ?? null));
+}
+
+/** A save of this window's was taken: what is kept there is its own, and no save sent before it can land any more. */
+function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, whole: boolean): void {
+  unsure.delete(appSessionId);
+  apartSaid.delete(appSessionId);
+  unkeptSaid.delete(appSessionId);
+  bases.set(appSessionId, draft?.updatedAt ?? null);
+  if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt });
+  else if (overLink(client, appSessionId)) there.delete(appSessionId); // the machine stamped the clear: read before the next save
+  else there.set(appSessionId, { none: true, revision: DRAFT_CLAIM });
+  if (whole) wholeHere.delete(appSessionId);
+  else wholeHere.set(appSessionId, draft!); // the rest stays in this run
+}
+
+/** The newest draft of the session the machine doesn't hold whole: a save not yet taken, words that stand apart, or a save that left attachments out. */
+export function unsavedRemoteDraft(appSessionId: AppSessionId): Draft | null | undefined {
+  const queue = saves.get(appSessionId);
+  return queue !== undefined ? queue.latest : (heldApart(appSessionId) ?? wholeHere.get(appSessionId));
+}
+
+function tell(queue: Saves | undefined, taken: boolean): void {
+  queue?.heard.splice(0).forEach((heard) => heard(taken));
+}
+
+/** What this window holds of the session unsaved ends, unanswered saves included: something newer stands in its place. */
 export function dropRemoteDraftSaves(appSessionId: AppSessionId): void {
+  const queue = saves.get(appSessionId);
   saves.delete(appSessionId);
+  tell(queue, false);
+  endApart(appSessionId);
   wholeHere.delete(appSessionId);
 }
 
-const isStale = (result: CommandResult<CommandName>): boolean => !result.ok && result.error.message.includes(STALE_DRAFT_WORDS);
+const saidOf = (result: CommandResult<CommandName>, words: string): boolean => !result.ok && result.error.message.includes(words);
+/** Refused for what is kept there: another revision than the one named, or a document where none was. */
+const isStale = (result: CommandResult<CommandName>): boolean => saidOf(result, STALE_DRAFT_WORDS) || saidOf(result, DRAFT_KEPT_WORDS);
 
 /** The machine's draft read, what it says of the machine heard and what is kept there known. */
 async function readKept(client: MawsBridge, appSessionId: AppSessionId): Promise<CommandResult<'session.drafts.get'>> {
   const result = await client.invoke('session.drafts.get', { appSessionId });
-  heardReaderRows(appSessionId, result);
+  const link = overLink(client, appSessionId);
+  if (link) heardReaderRows(appSessionId, result);
   if (result.ok) {
     unreadSaid.delete(appSessionId);
-    bases.set(appSessionId, result.value?.updatedAt ?? null);
+    // this Mac's own read answers a cleared draft as none, so only the claim names one
+    there.set(appSessionId, { none: result.value === null || result.value.doc === null, revision: result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM) });
     const { withheld } = result.value === null ? { withheld: [] } : takeWithheld(result.value);
     if (withheld.length > 0) leftThere.set(appSessionId, withheld);
     else leftThere.delete(appSessionId);
@@ -112,7 +232,7 @@ async function readKept(client: MawsBridge, appSessionId: AppSessionId): Promise
   return result;
 }
 
-/** The member's draft there, or the one still being saved; `refused`, the fallback's, if the machine offers none. */
+/** The draft there, or this window's own unsaved one; `refused`, the fallback's, if the machine offers none. */
 export async function loadRemoteDraft(client: MawsBridge, appSessionId: AppSessionId, refused: () => Draft | null): Promise<Draft | null | Unread> {
   const unsaved = unsavedRemoteDraft(appSessionId);
   if (unsaved !== undefined) return unsaved;
@@ -124,28 +244,43 @@ export async function loadRemoteDraft(client: MawsBridge, appSessionId: AppSessi
     return draft;
   }
   if (isNotOffered(result)) return refused();
+  if (!overLink(client, appSessionId) && saidOf(result, 'unknown app session')) return null; // a session the index does not hold has none
   if (!unreadSaid.has(appSessionId)) console.warn('[composer] the draft could not be read from its machine', result.error.message);
   unreadSaid.add(appSessionId); // the box reads again until it can
   return UNREAD; // UX wave U6b-5a: not read, which is not none
 }
 
-/** The draft saved there after the session's saves before it; `refused` takes the newest if the machine offers none. */
-export function saveRemoteDraft(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, refused: (draft: Draft | null) => void): void {
+/**
+ * The draft saved there after the session's saves before it; `refused` takes the newest if the machine offers none. The
+ * answer is whether it, or a newer one in its place, was taken once the queue had sent what it held.
+ */
+export function saveRemoteDraft(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, refused: (draft: Draft | null) => void): Promise<boolean> {
+  if (heldApart(appSessionId) !== undefined) {
+    if (draft !== null) {
+      keepApart(appSessionId, draft);
+      return Promise.resolve(false);
+    }
+    endApart(appSessionId); // sent or cleared here: the box starts from nothing, and the other version stays
+    bases.set(appSessionId, null);
+    return Promise.resolve(true);
+  }
   const held = saves.get(appSessionId);
-  const queue = held ?? { latest: draft, out: false, waiting: false, refused, resent: 0, resend: null, handed: 0 };
+  const queue = held ?? { latest: draft, out: false, waiting: false, refused, resent: 0, resend: null, handed: 0, heard: [] };
   if (held === undefined) saves.set(appSessionId, queue);
   queue.latest = draft;
   queue.waiting = true;
   queue.refused = refused;
   queue.resent = 0;
   queue.handed = ++tickets; // in the session's order: a take-back's save taken after it supersedes it
+  const taken = new Promise<boolean>((resolve) => queue.heard.push(resolve));
   if (!queue.out) startPump(client, appSessionId, queue);
+  return taken;
 }
 
 // UX wave U6b-5a (the delta review's fix wave, H2): a write whose route threw instead of answering is a failure, which
 // leaves what is kept there to be read again; the queue goes on.
 const threw = (appSessionId: AppSessionId): CommandResult<CommandName> => {
-  bases.delete(appSessionId);
+  there.delete(appSessionId);
   return { ok: false, error: { code: 'internal', message: 'the route to the machine failed' } };
 };
 
@@ -157,37 +292,68 @@ export async function remoteDraftsSent(appSessionId: AppSessionId): Promise<void
   for (let turns = 0; turns < 8 && (saves.get(appSessionId)?.out ?? false); turns++) await (order.get(appSessionId)?.tail ?? Promise.resolve());
 }
 
-/** One draft saved on top of what is kept there: read first when that isn't known, and again after a stale refusal. */
-async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, current: () => boolean): Promise<CommandResult<CommandName> | null> {
-  for (let attempt = 0; ; attempt++) {
-    if (!bases.has(appSessionId)) {
+/** A draft as it is sent: fitted to a link, naming what is left out, and what was left out by this fitting. */
+function asSent(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null): { sent: Draft | null; withheld: Withheld[] } {
+  if (draft === null || !overLink(client, appSessionId)) return { sent: draft, withheld: [] };
+  const left = leftThere.get(appSessionId) ?? [];
+  const { draft: fitted, withheld } = fitDraft(nameWithheld(draft, left));
+  // M6a's last pass, L1: those this save's own fitting leaves out are named too, since the machine may hold them already
+  return { sent: withheld.length === 0 ? fitted : nameWithheld(fitted, [...left, ...withheld]), withheld };
+}
+
+/**
+ * One draft saved on top of the version it started from: what is kept there is read first when it isn't known, and again
+ * after a stale refusal. `apart`: something else is kept there, which stays (RW6).
+ */
+async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, current: () => boolean): Promise<CommandResult<CommandName> | { apart: Kept } | null> {
+  let olderStore = false; // than the claim (DRAFT_CLAIM), so it knows no name for none
+  for (let refusals = 0; ; ) {
+    const known = there.get(appSessionId);
+    if (known === undefined) {
       const read = await readKept(client, appSessionId);
       if (!current()) return null;
       if (!read.ok) return read;
     }
-    const fitted = draft === null ? { draft: null, withheld: [] } : fitDraft(nameWithheld(draft, leftThere.get(appSessionId) ?? []));
-    // M6a's last pass, L1: those this save's own fitting leaves out are named too, since the machine may hold them already
-    const sent = fitted.draft === null || fitted.withheld.length === 0 ? fitted.draft : nameWithheld(fitted.draft, [...(leftThere.get(appSessionId) ?? []), ...fitted.withheld]);
-    const result = await client.invoke('session.drafts.set', { appSessionId, draft: sent, replaces: bases.get(appSessionId) ?? null });
+    const kept = there.get(appSessionId);
+    if (kept === undefined) continue;
+    if (!bases.has(appSessionId)) bases.set(appSessionId, kept.none ? null : kept.revision);
+    if (!startedFrom(appSessionId, kept)) {
+      there.delete(appSessionId);
+      if (known !== undefined) continue; // as some earlier read found it: read now
+      if (draft !== null) return { apart: kept };
+      bases.set(appSessionId, null); // nothing is left here, and what is kept there is not this window's to clear
+      wholeHere.delete(appSessionId);
+      return { ok: true, value: undefined };
+    }
+    const { sent, withheld } = asSent(client, appSessionId, draft);
+    sending(appSessionId, draft);
+    const result = await client.invoke('session.drafts.set', { appSessionId, draft: sent, ...(!(olderStore && kept.revision === DRAFT_CLAIM) && { replaces: kept.revision }) });
     if (!current()) return null;
-    heardReaderRows(appSessionId, result);
+    if (overLink(client, appSessionId)) heardReaderRows(appSessionId, result);
     if (result.ok) {
-      if (draft === null) {
-        bases.delete(appSessionId); // the machine stamped the clear: read before the next save
-        leftThere.delete(appSessionId);
-      } else bases.set(appSessionId, draft.updatedAt);
-      if (draft === null || fitted.withheld.length === 0) {
-        wholeHere.delete(appSessionId);
-        said.delete(appSessionId); // what is left out next is said again
-      } else {
-        wholeHere.set(appSessionId, draft);
-        say(client, appSessionId, fitted.withheld.map((entry) => entry.name), REMOTE_DRAFT_WORDS.keptHere);
-      }
+      landed(client, appSessionId, draft, withheld.length === 0);
+      if (draft === null) leftThere.delete(appSessionId);
+      if (withheld.length === 0) said.delete(appSessionId); // what is left out next is said again
+      else say(client, appSessionId, withheld.map((entry) => entry.name), REMOTE_DRAFT_WORDS.keptHere);
       return result;
     }
-    bases.delete(appSessionId); // `timeout` (it may still land), stale, or lost: what is kept there is read again
-    if (!isStale(result) || attempt >= STALE_RETRIES) return result;
+    there.delete(appSessionId); // `timeout` (it may still land), stale, or lost: what is kept there is read again
+    if (!isStale(result) || refusals >= STALE_RETRIES) return result;
+    refusals += 1;
+    olderStore = kept.revision === DRAFT_CLAIM && saidOf(result, STALE_DRAFT_WORDS);
   }
+}
+
+/** The queue ends with its newest words standing apart from what is kept there, said once for each version found there. */
+function standApart(appSessionId: AppSessionId, queue: Saves, kept: Kept): void {
+  saves.delete(appSessionId);
+  wholeHere.delete(appSessionId);
+  keepApart(appSessionId, queue.latest!);
+  tell(queue, false);
+  const version = `${kept.none ? 'none' : 'draft'}:${kept.revision ?? ''}`;
+  if (apartSaid.get(appSessionId) === version) return;
+  apartSaid.set(appSessionId, version);
+  toast({ level: 'warning', text: kept.none ? REMOTE_DRAFT_WORDS.clearedThere : REMOTE_DRAFT_WORDS.changedThere, actions: [], dismissible: true });
 }
 
 // The session's queue takes its place in the session's order; a save handed meanwhile joins it (`waiting`).
@@ -210,18 +376,29 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
     sentOne = true;
     const result = await saveOnce(client, appSessionId, queue.latest, current).catch(() => threw(appSessionId));
     if (result === null) return void (queue.out = false);
+    if ('apart' in result) {
+      if (queue.waiting) continue; // the newest decides: a clear leaves nothing to keep apart
+      queue.out = false;
+      return standApart(appSessionId, queue, result.apart);
+    }
     if (isNotOffered(result)) {
       queue.out = false;
       saves.delete(appSessionId);
+      tell(queue, false);
       return queue.refused(queue.latest);
     }
     taken = result.ok;
     timedOut = !result.ok && result.error.code === 'timeout';
-    if (!result.ok) console.warn('[composer] the draft was not kept on its machine', result.error.message);
+    if (!result.ok && !unkeptSaid.has(appSessionId)) {
+      unkeptSaid.add(appSessionId);
+      console.warn('[composer] the draft was not kept on its machine', result.error.message);
+    }
   }
   queue.out = false;
   if (!current()) return;
-  if (taken) return void saves.delete(appSessionId);
+  if (taken) saves.delete(appSessionId);
+  tell(queue, taken);
+  if (taken) return;
   // A save past main's bound may land later, after a newer one it then makes stale there: nobody would send the newest
   // again, so it goes again itself, on top of what is kept by then (M6a's re-review, the enumerated draft path).
   if (timedOut && queue.resent < REMOTE_DRAFT_RETRIES) {
@@ -268,35 +445,36 @@ const handedAfter = (appSessionId: AppSessionId, ticket: number): boolean => (or
  * UX wave U6b-5a (finding 4): an attach's save names what the machine answered in its round, which may be none (`null`).
  */
 export async function saveRemoteDraftOnce(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, replaces: string | null): Promise<CommandResult<'session.drafts.set'> | { withheld: true }> {
-  if (draft !== null && isStage(draft) && fitDraft(draft).withheld.length > 0) return { withheld: true };
+  const link = overLink(client, appSessionId);
+  if (draft !== null && link && isStage(draft) && fitDraft(draft).withheld.length > 0) return { withheld: true };
   return inOrder(appSessionId, async (ticket) => {
-    const fitted = draft === null ? { draft: null, withheld: [] } : fitDraft(nameWithheld(draft, leftThere.get(appSessionId) ?? []));
-    const sent = fitted.draft === null || fitted.withheld.length === 0 ? fitted.draft : nameWithheld(fitted.draft, [...(leftThere.get(appSessionId) ?? []), ...fitted.withheld]);
+    const { sent, withheld } = asSent(client, appSessionId, draft);
+    there.delete(appSessionId); // read again before the next ordinary save, unless this one is taken
+    sending(appSessionId, draft);
     const result = await client.invoke('session.drafts.set', { appSessionId, draft: sent, replaces });
-    heardReaderRows(appSessionId, result);
+    if (link) heardReaderRows(appSessionId, result);
     if (result.ok) {
-      if (draft === null) bases.delete(appSessionId); // the machine stamped the clear: read before the next save
-      else bases.set(appSessionId, draft.updatedAt);
-      if (draft !== null && fitted.withheld.length > 0) wholeHere.set(appSessionId, draft); // the rest stays in this run
-      else wholeHere.delete(appSessionId);
+      landed(client, appSessionId, draft, withheld.length === 0);
+      endApart(appSessionId);
       retireOlderSaves(appSessionId, ticket);
-    } else bases.delete(appSessionId); // what is kept there is read again before the next ordinary save
+    } else there.delete(appSessionId);
     return result;
   });
 }
 // This window's ordinary save of the session handed before a take-back's save that was taken is superseded by it, and
 // so is its sending again after a `timeout`: it would land over the message (the panel's finding 2). One handed after
-// it is newer and stays. Between windows the last writer wins, as decision 13 leaves it.
+// it is newer and stays.
 function retireOlderSaves(appSessionId: AppSessionId, ticket: number): void {
   const queue = saves.get(appSessionId);
   if (queue === undefined || queue.handed > ticket) return;
   if (queue.resend !== null) clearTimeout(queue.resend);
   queue.resend = null;
   saves.delete(appSessionId);
+  tell(queue, false);
 }
 const isStage = (draft: Draft): boolean => typeof (draft.doc as { attrs?: { takeBack?: unknown } } | null)?.attrs?.takeBack === 'object';
 
-/** What is kept for the member there, as the take-back reads it (null: none, or cleared). */
+/** What is kept there now, as the take-back and an attach read it; no base moves (`tookRemoteDraft`). */
 export async function readRemoteDraft(client: MawsBridge, appSessionId: AppSessionId): Promise<CommandResult<'session.drafts.get'>> {
   return readKept(client, appSessionId);
 }

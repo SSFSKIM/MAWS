@@ -365,8 +365,9 @@ export const DraftSchema = z.strictObject({
 export type Draft = z.infer<typeof DraftSchema>;
 // P5 O8 M6a (M6a's branch review, F1): `session.drafts.set`'s `replaces` names the draft a save replaces, by the `updatedAt`
 // its writer gave it (null: none kept), and a save whose replaced draft is no longer the kept one is refused with these
-// words. A remote device names it: main answers a draft act still out at the pending bound `timeout`, the act may land
-// later, and acts are decided concurrently, so an older save could otherwise land over a newer one. Each `updatedAt` is
+// words. A device names it (RW6: this Mac's window too, whose row an owner's other device writes): main answers a draft
+// act still out at the pending bound `timeout`, the act may land later, and acts are decided concurrently, so an older
+// save could otherwise land over a newer one. Each `updatedAt` is
 // compared for identity only, never ordered, so two devices' clocks never meet. A save naming none writes as before.
 export const STALE_DRAFT_WORDS = 'session.drafts.set: the draft it replaces is no longer the one kept';
 // UX wave U4a (decision 13; Interfaces D): a take-back's stage is saved and settled through two more values of `replaces`,
