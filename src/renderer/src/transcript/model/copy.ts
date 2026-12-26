@@ -502,7 +502,7 @@ export const PLUGIN = {
 } as const;
 
 // A spilled result's loader (residue *Spilled results*).
-const sizeCopy = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`);
+export const sizeCopy = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`);
 export const SPILL = {
   load: (bytes: number | null) => (bytes === null ? 'Load full result' : `Load full result (${sizeCopy(bytes)})`),
   loading: 'Loading the full result…', // the word cut (T26): a quiet spinner's name, in the Load button's place
@@ -516,6 +516,17 @@ export const SPILL = {
 // history read has been out for 300 ms.
 export const HYDRATION = { failed: 'Couldn’t load this conversation', retry: 'Retry', loading: 'Loading…' /* the word cut (T111): a quiet spinner's name */ } as const;
 // The long-transcript window: an older page that did not load (lane A's words, session/controls/lane-a.ts)
+// RW5: a running launch's work before the first row drawn, whose content comes after the opening
+export const EARLIER = { loading: 'Loading earlier work', failed: 'Earlier work didn’t load', retry: 'Retry' } as const;
+// RW5: a result too large to have come with the rest: its head stands, and the rest is read once it is opened
+export const LARGE = {
+  head: (length: number) => `The beginning of ${sizeCopy(length)}`,
+  loading: SPILL.loading,
+  failed: 'Couldn’t load the full result',
+  tooLarge: (length: number) => `The beginning of ${sizeCopy(length)}, too large to load whole`,
+  notCopied: 'Couldn’t copy: the whole of it didn’t load',
+  retry: SPILL.retry,
+} as const;
 export const OLDER = { failed: (reason: string) => `Older messages didn’t load: ${reason}`, retry: 'Retry' } as const;
 
 // A jump to a message older than what is loaded (the store's `reach`): the pages back to it on their way, and how it ended

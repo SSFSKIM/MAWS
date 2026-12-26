@@ -17,6 +17,8 @@ import type { UserRow } from '../../composer/edit-prefill';
 import type { MessageUuid } from '@shared/graph/ids';
 import { toast } from '../../stores/notices';
 import { ipcSource, useTranscriptStore } from '../../transcript';
+import { factRowsOf } from '../../stores/transcript'; // RW5
+import { bringRows } from '../../transcript/view/whole'; // RW5
 import { toAnswer } from '../answers';
 import { CardButton, Controls, Muted, pretty } from '../controls';
 import { CARD_WORDS } from '../copy';
@@ -28,14 +30,20 @@ import type { VariantProps } from './types';
 // view's attachment is shared (counted, already hydrated), and with no holder the key hydrates again from the source.
 // A kept `live` entry alone is not current: the store keeps it after its last holder detaches, and stops following.
 // Board ticket 714: `'none'` where the newest human turn holds no prompt of the person's own (an answer opened it alone).
-async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | null> {
+async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | 'unread' | null> {
   const read = () => {
-    const rows = useTranscriptStore.getState().rows(appSessionId);
+    const rows = factRowsOf(useTranscriptStore.getState().entries[appSessionId]) ?? []; // RW5: the prompt of a long turn stands above the first row drawn
     const activity = useTranscriptStore.getState().activity(appSessionId);
     return opensWithoutPrompt(rows, activity) ? 'none' : initiatingPrompt(rows, activity);
   };
   await useTranscriptStore.getState().attach(appSessionId, ipcSource(appSessionId));
   try {
+    const prompt = read();
+    if (prompt === null || prompt === 'none') return prompt;
+    // RW5: the edit takes the message's whole text, from its drawn row
+    const { state } = useTranscriptStore.getState().entries[appSessionId]!;
+    const outcome = state.cut === null ? 'whole' : await bringRows(appSessionId, prompt.turnId!);
+    if (outcome === 'failed' || outcome === 'stopped') return 'unread';
     return read();
   } finally {
     useTranscriptStore.getState().detach(appSessionId);
@@ -51,7 +59,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   // Decision Log 52 (3): only rows a holder follows now hide it; a kept entry nobody follows (the overview's and the hover
   // card's hosts attach none) may be older than the session, so the button is offered and the click decides
   // board ticket 714: nor for a turn an answer opened alone, which holds no prompt of the person's to edit
-  const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId)) && (initiatingPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId))?.editable ?? true)));
+  const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId)) && (initiatingPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId))?.editable ?? true)));
   const [notEditable, setNotEditable] = useState(false); // the click found a prompt that cannot be edited in place
   // the click's own read attaches the key, its rows the kept ones until the fresh history is in: the button stands meanwhile
   const offersEdit = (editableShown || capturing) && !notEditable;
@@ -63,6 +71,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
     setCapturing(true);
     const prompt = await captureInitiatingPrompt(item.appSessionId);
     setCapturing(false);
+    if (prompt === 'unread') return void toast({ level: 'warning', text: CARD_WORDS.promptNotRead, actions: [], dismissible: true }); // RW5: the request stays, to be answered or tried again
     if (prompt === 'none' || (prompt !== null && !prompt.editable)) return setNotEditable(true); // UX wave U5a, board ticket 714: rows can change between the render and the click
     answer('edit_prompt', 'Edit prompt', () => {
       if (prompt) startInlineEdit(item.appSessionId, prompt.messageUuid, 'edit'); // ticket 733a: the stored row, by its id
