@@ -38,7 +38,7 @@ export function WaitingCard({ item, settled, project }: CardProps) {
   const card = useRef<HTMLLIElement>(null);
   useFloor(card);
   return (
-    <li ref={card} data-inbox-item={item.id} data-inbox-kind={item.kind} data-inbox-session={item.kind === 'questions' || item.kind === 'ask' ? (item.session ?? undefined) : undefined} data-settled={settled ? '' : undefined} className="min-w-0 rounded-lg border border-border bg-bg-raised px-3.5 py-2.5 data-settled:border-dashed data-settled:bg-transparent">
+    <li ref={card} data-inbox-item={item.id} data-inbox-kind={item.kind} data-inbox-session={item.kind === 'questions' || item.kind === 'ask' ? (item.session ?? undefined) : undefined} data-settled={settled ? '' : undefined} className="min-w-0 scroll-mt-3 rounded-lg border border-border bg-bg-raised px-3.5 py-2.5 data-settled:border-dashed data-settled:bg-transparent">
       {item.kind === 'questions' ? (
         item.session === null ? <LooseQuestions item={item} settled={settled} project={project} /> : <Questions item={item as QuestionsItem & { session: AppSessionId }} settled={settled} project={project} />
       ) : item.kind === 'task' ? (

@@ -20,6 +20,7 @@ let n = 0;
 const row = (kind: Row['kind'], fields: Record<string, unknown> = {}, turnId: TurnId | null = T1): Row => ({ id: `${kind}:${++n}`, turnId, at: AT, kind, ...fields }) as unknown as Row;
 const inbound = (body: string, name: string | null = 'agent-thread-spawn') => ({ direction: 'between', text: body, peer: { sender: { name, address: '@x', session: null, owners: null }, recipient: null, body, preview: body, replyTo: null, toolUseId: null, messageUuid: null, result: null, resultText: null, summary: null } });
 const outbound = (body: string) => ({ direction: 'between', text: body, peer: { sender: null, recipient: { name: null, address: '@x' }, body, preview: body, replyTo: null, toolUseId: 'toolu_s', messageUuid: null, result: 'sent', resultText: null, summary: null } });
+const spawned = (outcome: string) => { const sent = outbound('Audit the docs.'); return { ...sent, peer: { ...sent.peer, started: { machine: 'mini', outcome } } }; };
 const NOT_STARTED = 'sminos: the thread "auth-fix" you asked for with SpawnThread was not started: the machine mini is read-only [sminos: thread request r-5f2a]';
 const prompt = (turnId: TurnId = T1) => row('user', { text: 'Go on.', steer: false }, turnId);
 const text = (markdown: string, fields: Record<string, unknown> = {}) => row('assistant_text', { markdown, live: false, phase: 'commentary', blockIndex: 0, messageUuid: null, model: null, ...fields });
@@ -43,6 +44,9 @@ describe('§B: what stays in sight and what folds, row by row', () => {
     ['agent_message: sminos’ word that a thread may not have started', row('agent_message', inbound('sminos: whether the thread "auth-fix" you asked for with SpawnThread started is not known: the worker died. [sminos: thread request r-5f2a]')), 'stays'],
     ['agent_message: another session quoting sminos’ word', row('agent_message', inbound(`I saw this earlier:\n${NOT_STARTED}`)), 'folds'],
     ['agent_message: the same words this session sent on', row('agent_message', outbound(NOT_STARTED)), 'folds'],
+    ['agent_message: a thread the session started', row('agent_message', spawned('started')), 'stays'],
+    ['agent_message: a thread still being started', row('agent_message', spawned('accepted')), 'stays'],
+    ['agent_message: a thread that was refused', row('agent_message', spawned('failed')), 'folds'],
     ['agent_message: the same words from the person', row('agent_message', inbound(NOT_STARTED, 'human')), 'folds'],
     ['notice: a failed task of a spawn the transcript does not show, a shell’s', row('notice', { class: 'task', outcome: 'failed', toolUseId: 'toolu_elsewhere', text: 'Background command "npm test" failed with exit code 1' }), 'folds'],
     ['notice: a subagent’s failure whose spawn the rows do not hold, known by its words', row('notice', { class: 'task', outcome: 'failed', toolUseId: 'toolu_elsewhere', text: 'Agent "Review" failed: Agent terminated early due to an API error: 529 Overloaded' }), 'stays'],
