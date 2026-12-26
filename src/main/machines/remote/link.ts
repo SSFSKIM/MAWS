@@ -1692,8 +1692,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     phase = 'probing';
     if (current !== null || state === 'closed' || state === 'refused' || held) return;
     log(`floor after ${now() - floorFrom} ms: today's attempts from here (${floorWhy})`);
-    if (flaps > 0 && floorWhy !== FLOOR_TIME) {
-      failures = flaps; // the lanes' counts are what short-lived channels left: their pace goes on here
+    if (flaps > 1 && floorWhy !== FLOOR_TIME) {
+      failures = flaps - 1; // the lanes' counts are what short-lived channels left: their pace goes on here
       scheduleRetry();
     } else startAttempt();
   }
