@@ -35,7 +35,7 @@ function scripted(options: { side?: 'held' } = {}) {
     ev() {},
     paused() {},
     resumed() {},
-    ready: () => void told.push('ready'),
+    ready: (_at, unknown) => void told.push(['ready', ...unknown.map((part) => `-${part}`)].join(' ')),
     stalled: () => void told.push('stalled'),
     end(reason) {
       ends.push(reason);
@@ -127,15 +127,12 @@ describe('a stream’s ready mark (RW4)', () => {
     await vi.waitFor(() => expect(s.told.slice(5)).toEqual(['state', 'ready']));
   });
 
-  it('is withheld while a part of the state can’t be read, until that part is published', async () => {
+  it('names a part of the state that can’t be read, and comes again without it once that part is known', async () => {
     const s = scripted();
     s.failing.add('session.queue.list');
     s.open();
-    await vi.waitFor(() => expect(s.told).toEqual(['state']));
-    s.streams.liveEvent('session.catalogChanged', { appSessionId: APP, catalog: {} });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(s.told).toEqual(['state', 'catalog']);
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -queue']));
     s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
-    expect(s.told).toEqual(['state', 'catalog', 'queue', 'ready']);
+    expect(s.told.slice(2)).toEqual(['queue', 'ready']);
   });
 });

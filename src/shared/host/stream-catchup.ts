@@ -82,6 +82,8 @@ const SETTLE_ROUNDS = 5;
  * link's next streaming or a new launch: reads that fail this often fail for a reason a status does not change.
  */
 export const CATCHUP_RESTARTS = 3;
+/** RW4: a part of the state that couldn't be read is read again after each of these; then its next change repairs it. */
+const REPAIR_MS: readonly number[] = [1000, 4000, 15000];
 
 /** The replace-whole parts of a session, in the order an opening sends them (the status first). */
 export type StreamPart = 'status' | 'queue' | 'pendingItems' | 'catalog';
@@ -117,10 +119,10 @@ export interface StreamSink {
   resumed(): void;
   /**
    * RW4's ready mark: everything up to `at` went, the state that changed meanwhile and the requests waiting included. Sent
-   * once at the end of each opening and each catch-up (`resume`, `relink`, a relaunch), also when it had nothing to send;
-   * withheld while a part of the state can't be read, since what the reader holds of it may be old.
+   * once at the end of each opening and each catch-up (`resume`, `relink`, a relaunch), also when it had nothing to send.
+   * `unknown`: the parts of the state that couldn't be read, of which it says nothing; it is sent again once one is.
    */
-  ready?(at: StreamPosition): void;
+  ready?(at: StreamPosition, unknown: readonly StreamPart[]): void;
   /** RW4: the engine-host link dropped: nothing vouches for the stream until its next `ready`. */
   stalled?(): void;
   /**
@@ -216,6 +218,9 @@ class Stream implements StreamHandle {
   owes = true;
   /** RW4: parts of the state that couldn't be read since it opened, nor were published after. */
   readonly unread = new Set<StreamPart>();
+  /** RW4: the next read of them, and the reads made. */
+  repair: ReturnType<typeof setTimeout> | null = null;
+  repairs = 0;
   closed = false;
   constructor(
     readonly sink: StreamSink,
@@ -256,6 +261,7 @@ export class SessionStreams {
     if (!this.#streams.delete(stream)) return;
     stream.gen++;
     stream.closed = true;
+    if (stream.repair !== null) clearTimeout(stream.repair);
   }
 
   /** Room to send more (the reader took some of its backlog): the journal reads on. */
@@ -336,6 +342,9 @@ export class SessionStreams {
     stream.pastRow = false;
     stream.owes = true;
     stream.unread.clear();
+    stream.repairs = 0;
+    if (stream.repair !== null) clearTimeout(stream.repair);
+    stream.repair = null;
     stream.hydrated = ++stream.hydration;
     const read = await this.#read(stream, 'status');
     if (gen !== stream.gen) return;
@@ -441,18 +450,39 @@ export class SessionStreams {
     this.#ready(stream);
   }
 
-  /** A part of the state couldn't be read: read once more as the opening settles, and no mark goes until it is known. */
+  /** A part of the state couldn't be read: read once more as the opening settles, then the mark names it (`#repair`). */
   #unread(stream: Stream, part: StreamPart): void {
     stream.unread.add(part);
     stream.dirty.add(part);
   }
 
+  /** A part's value goes to the reader: one the last mark named unknown is owed a mark again. */
+  #known(stream: Stream, part: StreamPart): void {
+    if (stream.unread.delete(part)) stream.owes = true;
+  }
+
   /** RW4: the mark, once what the opening owed all went and nothing it stands on is being read again. */
   #ready(stream: Stream): void {
     if (!stream.owes || stream.failed || stream.closed || stream.sink.ended || !this.#available || !this.#linked) return;
-    if (stream.holdState || stream.holdEvents || stream.catching || stream.unread.size > 0 || stream.hydration !== stream.hydrated) return;
+    if (stream.holdState || stream.holdEvents || stream.catching || stream.hydration !== stream.hydrated) return;
     stream.owes = false;
-    stream.sink.ready?.(this.#at(stream));
+    stream.sink.ready?.(this.#at(stream), STREAM_PARTS.filter((part) => stream.unread.has(part)));
+    this.#repair(stream);
+  }
+
+  /** RW4: the parts the mark named unknown, read again after a while: one that answers goes, and the mark after it. */
+  #repair(stream: Stream): void {
+    if (stream.unread.size === 0 || stream.repair !== null || stream.repairs >= REPAIR_MS.length) return;
+    const gen = stream.gen;
+    stream.repair = setTimeout(() => {
+      stream.repair = null;
+      void this.#readParts(stream, [...stream.unread]).then((values) => {
+        if (gen !== stream.gen || stream.sink.ended) return;
+        this.#state(stream, values);
+        this.#repair(stream);
+      });
+    }, REPAIR_MS[stream.repairs++]);
+    stream.repair.unref?.();
   }
 
   /** After an opening: `resumed` once events are back after a `paused`, or `paused` for an opening while they are not. */
@@ -632,7 +662,7 @@ export class SessionStreams {
     // Each part its own snapshot, replacing one of its part not yet sent.
     for (const part of STREAM_PARTS) {
       if (values[part] === undefined) continue;
-      stream.unread.delete(part);
+      this.#known(stream, part);
       stream.sink.snap(this.#at(stream), { [part]: values[part] }, part);
     }
     this.#ready(stream);
@@ -695,8 +725,11 @@ export class SessionStreams {
     const { cards, whole } = await this.#hydrate(stream, list);
     if (n !== stream.hydration || gen !== stream.gen || stream.sink.ended) return;
     stream.hydrated = n;
-    if (whole) stream.unread.delete('pendingItems');
-    else stream.unread.add('pendingItems');
+    if (whole) this.#known(stream, 'pendingItems');
+    else if (!stream.unread.has('pendingItems')) {
+      stream.unread.add('pendingItems');
+      stream.owes = true;
+    }
     stream.sink.snap(this.#at(stream), { pendingItems: cards }, 'cards');
     this.#ready(stream);
   }

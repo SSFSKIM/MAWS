@@ -229,12 +229,13 @@ export class Subscription implements StreamSource {
 
   /**
    * RW4's ready mark, in the stream's order: everything the opening or the resume owed went before it, waiting requests
-   * and state included. Free of credit, so it never waits on its own; only to a device that listed it.
+   * and state included, but for the parts `unknown` names. Free of credit, so it never waits on its own; only to a device
+   * that listed it.
    */
-  ready(at: Position): void {
+  ready(at: Position, unknown: readonly string[] = []): void {
     if (this.ended || !this.marked) return;
     this.#unready();
-    const message: EndpointMessage = { t: 'ready', sub: this.id, ...at };
+    const message: EndpointMessage = { t: 'ready', sub: this.id, ...at, ...(unknown.length === 0 ? {} : { unknown: [...unknown] }) };
     this.#push({ message, cost: 0, bytes: byteLength(message) });
   }
 
