@@ -6,6 +6,7 @@
 import { SessionEventSchema, type EventKind, type SessionEvent } from '@shared/graph/events';
 import { askSteerText } from '@shared/maws/ask';
 import type { AskQuestion } from '@shared/maws/tools';
+import { ASYNC_RESULT } from '@shared/sheet/form';
 
 type Payload = Record<string, unknown>; // held to the event's schema as it is made
 interface Lane { agentId: string | null; parentToolUseId: string | null }
@@ -158,12 +159,12 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
       row();
       complete(api, 0, type === 'text' ? { type, text } : { type, thinking: text, signature: 'S'.repeat(400) }, MAIN, type === 'thinking' ? { thinkingDurationMs: below(20_000) } : {});
     };
-    const cut = chance(0.15) ? below(pieces.length) : null;
+    const cut = chance(0.35) ? below(pieces.length) : null;
     for (const [n, piece] of pieces.entries()) {
       if (n === cut) {
         interrupt();
         if (chance(0.3)) delta(piece); // one on its way when the Stop came
-        if (chance(0.3)) after(whole);
+        if (chance(0.5)) after(whole);
         return;
       }
       delta(piece);
@@ -235,24 +236,35 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
 
   const question = () => {
     const asked = Array.from({ length: 1 + below(3) }, () => ({ question: said('Which one'), header: 'Which', options: [{ label: said('This', 10), description: said('It is'), preview: null }, { label: 'That', description: null, preview: null }], multiSelect: false }));
+    const answers = Object.fromEntries(asked.map((q) => [q.question, q.options[0]!.label]));
+    const words = asked.map((q) => `"${q.question}"="${answers[q.question]}"`).join(', ');
+    // a plugin's in place of the engine's: its result, or a message after it, is all that says what was answered
+    if (chance(0.5)) {
+      const waits = chance(0.5);
+      const call = use(SHEET, { questions: asked, async: !waits });
+      if (waits) return result(call, words);
+      result(call, ASYNC_RESULT);
+      return after(() => arrive([{ class: 'answer', tool: 'sminos', call, summary: words, answers: null, dismissed: false }]));
+    }
     const toolUseId = use('AskUserQuestion', { questions: asked });
     request('question.requested', { toolUseId, questions: asked }, (requestId) => {
-      const answers = Object.fromEntries(asked.map((q) => [q.question, q.options[0]!.label]));
       emit('question.answered', { requestId, toolUseId, answers });
-      result(toolUseId, `Your questions have been answered: ${asked.map((q) => `"${q.question}"="${answers[q.question]}"`).join(', ')}.`, { questions: asked, answers });
+      result(toolUseId, `Your questions have been answered: ${words}.`, { questions: asked, answers });
     });
   };
-  // MAWS's own ask, whose answer comes as a message of the person's
+  // MAWS's own ask, whose answer is its result, or comes as a message of the person's
   const ask = () => {
     const asked: AskQuestion[] = [{ id: 'which', header: 'Which', question: said('Which way'), modality: 'choice', options: [{ label: said('Left', 150).slice(0, 200) }, { label: 'Right' }] } as AskQuestion];
-    const toolUseId = use('mcp__maws__ask', { blocking: false, context: said('Because'), questions: asked });
+    const answers = [{ id: 'which', question: asked[0]!.question, status: 'answered' as const, value: ['Right'], note: said('since') }];
+    const blocking = chance(0.3);
+    const toolUseId = use('mcp__maws__ask', { blocking, context: said('Because'), questions: asked });
     row();
-    emit('maws.ask.opened', { askId: toolUseId, toolUseId, requestId: id('req'), blocking: false, title: null, context: said('Because'), questions: asked });
+    emit('maws.ask.opened', { askId: toolUseId, toolUseId, requestId: id('req'), blocking, title: null, context: said('Because'), questions: asked });
+    if (blocking) return result(toolUseId, JSON.stringify({ status: 'answered', askId: toolUseId, answers }));
     result(toolUseId, JSON.stringify({ status: 'asked', askId: toolUseId }));
     if (chance(0.2)) return;
     after(() => {
       row();
-      const answers = [{ id: 'which', question: asked[0]!.question, status: 'answered' as const, value: ['Right'], note: said('since') }];
       if (chance(0.8)) emit('maws.ask.answered', { askId: toolUseId, toolUseId, answers, delivery: 'steer' });
       const uuid = message();
       emit('user.message', { messageUuid: uuid, content: askSteerText(toolUseId, asked, answers as never), isReplay: false, isSynthetic: false, origin: 'human', bash: null });
@@ -310,7 +322,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     emit('subagent.started', { taskId, toolUseId, description: name, subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: said('Your task', 800) }, lane);
   };
   const agent = () => {
-    const name = said('Agent', chance(0.2) ? 400 : 20);
+    const name = said('Agent', chance(0.4) ? 400 : 20);
     const taskId = id('a');
     const toolUseId = use('Agent', { description: name, prompt: said('Your task', 800), subagent_type: 'general-purpose' });
     startAgent(taskId, name, toolUseId);
@@ -340,8 +352,9 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
       row();
       const status = one(['completed', 'completed', 'failed', 'stopped']);
       const handback = status === 'completed' && chance(0.6);
-      const summary = handback ? `This agent's report was delivered to you as a message from "${it.taskId}" (its SubagentHandback call).` : `Agent "${it.name}" ${status === 'completed' ? 'finished' : status === 'failed' ? 'failed' : 'was stopped'}`;
+      const summary = handback ? `This agent's report was delivered to you as a message from "${it.taskId}" (its SubagentHandback call).` : chance(0.4) ? said('It found') : `Agent "${it.name}" ${status === 'completed' ? 'finished' : status === 'failed' ? 'failed' : 'was stopped'}`;
       emit('subagent.finished', { taskId: it.taskId, status, summary, outputFile: null, reason: null, usage: { totalTokens: 90, toolUses: 1, durationMs: 50 } });
+      if (chance(0.3)) emit('subagent.finished', { taskId: it.taskId, status, summary: `Agent "${it.name}" finished`, outputFile: null, reason: null }); // said again, with nothing in it
       if (!handback) return void (chance(0.6) && arrive([{ class: 'task', taskId: it.taskId, toolUseId: it.call, runId: null, outcome: status, summary, durationMs: 50, outputFile: null, detail: said('What it found', 700) }]));
       const body = `[Subagent hand-back] ${'The subagent has finished its work and hands it back. '.repeat(3)}The report follows:\n${said('Report', 900).split('\n').map((line) => `  ${line}`).join('\n')}`;
       fromElsewhere(`Another Claude session sent a message:\n<agent-message from="${it.taskId}">\n${body}\n</agent-message>\n\nThis came from another Claude session.`, () => ({ kind: 'subagent.message', payload: { direction: 'from_child', fromAgentId: it.taskId, toAgentId: null, text: body } }));
@@ -382,6 +395,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     const names = (of: string) => Array.from({ length: 40 }, (_, n) => `${of}-${n}`);
     emit('session.init', { cwd: '/repo', model: 'claude', permissionMode: 'default', tools: names('tool'), slashCommands: names('command'), agents: [], skills: names('skill'), plugins: [], mcpServers: [{ name: 'maws', status: 'connected' }], capabilities: [], engineVersion: '2.1.330', outputStyle: null });
     emit('session.commands', { commands: names('command').map((name) => ({ name, description: `What ${name} does`, argumentHint: null, builtin: true })) });
+    for (const end of ['One.', 'Two.']) emit('plugin.load_issue', { plugin: 'a', level: 'warning', message: `${'The same long beginning of a warning. '.repeat(12)}${end}` });
   };
   // A rewind to any message of the person's, however far back
   const rewind = () => {
@@ -398,7 +412,6 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     one<() => unknown>([
       () => emit('plugin.status', { plugin: one(['a', 'b']), text: chance(0.3) ? '' : said('status') }),
       () => emit('plugin.log', { plugin: 'a', text: said('log') }),
-      () => emit('plugin.load_issue', { plugin: 'a', level: 'warning', message: `${'The same long beginning of a warning. '.repeat(12)}${one(['One.', 'Two.'])}` }),
       () => emit('notice.posted', { level: 'info', text: said('Notice'), key: null }),
       () => emit('error.raised', { scope: 'turn', message: said('Trouble'), code: null, toolUseId: calls.length > 0 && chance(0.5) ? one(calls) : null, taskId: null, requestId: null }),
       () => emit('api.retry', { attempt: 1, maxRetries: 3, retryDelayMs: 100, errorStatus: 529, error: said('overloaded') }),

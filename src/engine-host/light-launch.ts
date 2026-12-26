@@ -20,7 +20,7 @@ export const NEWEST_BYTES = 128 * 1024;
 /** Every event of a launch, each whole or light. */
 export interface Opening {
   events: OpeningEvent[];
-  lastSeq: number; // where the live events go on from
+  lastSeq: number; // of the launch's last event, one left out included: where the live events go on from; 0 before the first
   lightThrough: number | null; // the seq of the newest event that is light for its age: the content to ask for ends there; null when none is
 }
 
@@ -40,6 +40,7 @@ const cutLength = (light: OpeningEvent): number => (isLight(light) ? light.light
 
 export class LightLaunch {
   private held: Held[] = [];
+  private last = 0; // the seq of the last event passed, one it leaves out included
   private dropped = 0; // the pieces among `held`
   private readonly streaming = new Map<string, Held[]>(); // each unfinished block's pieces since the last edge
   private readonly ownCalls = new Set<ToolUseId>(); // the calls of MAWS's own tools
@@ -51,7 +52,10 @@ export class LightLaunch {
   constructor(private readonly newestBytes: number = NEWEST_BYTES) {}
 
   push(events: readonly SessionEvent[]): void {
-    for (const event of events) if (!isLeftOut(event)) this.add(event);
+    for (const event of events) {
+      this.last = event.seq ?? this.last;
+      if (!isLeftOut(event)) this.add(event);
+    }
     this.trim();
   }
 
@@ -105,11 +109,6 @@ export class LightLaunch {
     }
   }
 
-  /** The seq of the launch's last event; 0 before the first. */
-  get lastSeq(): number {
-    return this.held.at(-1)?.seq ?? 0;
-  }
-
   /** Whether the light form has a place for the event: not a plugin's request, nor a piece of a finished block. */
   holds(event: SessionEvent): boolean {
     if (event.seq === null) return false;
@@ -136,7 +135,7 @@ export class LightLaunch {
       if (isLight(event) && !whole.has(held.id) && !isUndrawn(event)) lightThrough = held.seq;
       return [event];
     });
-    return { events, lastSeq: this.lastSeq, lightThrough };
+    return { events, lastSeq: this.last, lightThrough };
   }
 
   private newestPart(): Map<EventId, OpeningEvent> {

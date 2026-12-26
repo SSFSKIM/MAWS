@@ -18,8 +18,9 @@ A launch is heavy because of its text, not because of how much happened in it. O
 
 **[binding]** An opening carries **every event of the launch**, in order, each whole or *light*. Only its content can be missing, and an event with missing content says so.
 
-- The newest events, up to 128 KB, are whole, and so is the call that a whole result belongs to.
-- Older ones are light: each string over a small bound (256 characters to start) is cut to its head and its length. Ids, numbers, flags, links and times are never cut, nor is anything said to or by MAWS's own tools (questions, answers, deliveries), since the reader takes facts from that text.
+- The newest events are whole, up to 128 KB of those a cut would shorten, and so is the call that a whole result belongs to.
+- Older ones are light: each string over a small bound (256 characters to start) is cut to its head and its length. Ids, numbers, flags, links and times are never cut, nor is anything said to or by MAWS's own tools (questions, answers, deliveries), since the reader takes facts from that text. The same holds for the other words a reader recognises something by: how a task or an agent ended, the line a plugin shows now, the frame around a message from another session. `src/shared/graph/light-event.ts` has the rule for every kind and field.
+- The lists of commands, tools and skills that an engine names at each start of a turn are left out, and marked so. They were over half of a short launch's light form, and no reader takes them from the events: the slash menu reads the session's catalogue.
 - A finished text block keeps its first piece, which places it in time, and its finished form; the pieces between are left out. An interrupted block keeps all of them.
 - Requests to the plugin surface are left out. They are dead after 5 s and no view draws them. They were 40,028 of one launch's 40,563 events.
 
@@ -85,6 +86,7 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 ## Progress
 
 - 2026-12-26: approved; the mechanism replaced after the second review and a check over real journals.
+- 2026-12-26: delivery 1 built ([report](2026-12-24-rw5-light-report.md)). The largest launch here (47.8 MB) opens with 896 KB, 144 KB compressed; one of 13 MB, nearly all plugin requests, with 33 KB compressed; launches of 0.3 to 1.7 MB with 15 to 58 KB. The two turns whose closing time differed in the study were opened by an answer to MAWS's own question: cut, it was read as the person's message. No dropped piece was involved.
 
 ## Open questions
 

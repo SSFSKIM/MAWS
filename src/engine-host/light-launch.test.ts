@@ -3,14 +3,15 @@
 // They are compared whole, state against state, so nothing here says which facts matter: two states may differ only in a
 // text that one holds the head of. Over launches made up from a seed, few here; `LIGHT_LAUNCHES=2000` runs more by hand.
 import { describe, expect, it } from 'vitest';
+import { ev } from '../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../test/support/fixtures';
 import { launchOf } from '../../test/support/launches';
 import type { SessionEvent } from '@shared/graph/events';
-import { isLight, LIGHT_HEAD, type OpeningEvent } from '@shared/graph/light-event';
+import { isLight, LARGE_HEAD, LIGHT_HEAD, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
 import { rowsOf, withAllExpanded } from '../renderer/src/transcript/model/derive';
 import { applyEvents, createState, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
-import { LightLaunch } from './light-launch';
+import { LightLaunch, NEWEST_BYTES, type Opening } from './light-launch';
 import { Normalizer } from './normalizer';
 
 interface Reading { state: TranscriptState; graph: TaskGraph }
@@ -113,6 +114,44 @@ describe('an opening of a made-up launch', () => {
   it('holds of the kinds of event all that the made-up launches are to have', () => {
     const kinds = new Set(launches.flatMap(({ events }) => events.map((event) => event.kind)));
     for (const kind of ['question.answered', 'maws.ask.answered', 'plan.resolved', 'permission.resolved', 'boundary.rewind', 'boundary.reset', 'boundary.retraction', 'tool.summary', 'plugin.ask', 'task.notification', 'subagent.message', 'peer.message', 'process.exited'] as const) expect(kinds, kind).toContain(kind);
+  });
+});
+
+describe('the newest part of an opening', () => {
+  const HALF = NEWEST_BYTES / 2;
+  const text = (length: number) => 'word '.repeat(length / 5);
+  const call = (toolUseId: string, command: string) => ev('tool.use', { toolUseId, input: { command } });
+  const result = (toolUseId: string, content: string) => ev('tool.result', { toolUseId, content });
+  const opened = (events: SessionEvent[]) => {
+    const light = new LightLaunch();
+    light.push(events);
+    return light.opening();
+  };
+  const wholeOf = ({ events }: Opening) => events.filter((event) => !isLight(event)).map((event) => event.id);
+
+  it('is whole up to its bytes, a call with its result, and tells where content to ask for ends', () => {
+    const old = [call('a', text(600)), result('a', text(HALF)), call('b', text(600))];
+    const newest = [result('b', text(HALF)), result('c', text(HALF / 2))];
+    const opening = opened([...old, ...newest]);
+    expect(wholeOf(opening), 'a’s result has no room, and b’s call came with its result').toEqual([old[2]!, ...newest].map((event) => event.id));
+    expect(opening.lightThrough).toBe(old[1]!.seq);
+    expect(opening.lastSeq).toBe(newest[1]!.seq);
+  });
+
+  it('carries a result larger than itself by a longer head, and goes on past it', () => {
+    const before = result('a', text(600));
+    const huge = result('b', text(4 * NEWEST_BYTES));
+    const { events, lightThrough } = opened([before, huge]);
+    expect(events[0]).toEqual(before);
+    expect((events[1] as { content: string }).content.length).toBe(LARGE_HEAD);
+    expect(lightThrough, 'the row fetches the rest when it is opened').toBeNull();
+  });
+
+  it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {
+    const work = result('a', text(HALF));
+    const ask = (n: number) => ({ ...ev('notice.posted'), id: `ask-${n}`, kind: 'plugin.ask', requestId: `r-${n}`, ask: 'prompt_read', plugin: 'a', text: null, mode: null }) as unknown as SessionEvent;
+    const asks = Array.from({ length: 40_000 }, (_, n) => ask(n));
+    expect(opened([work, ...asks])).toEqual({ events: [work], lastSeq: asks.at(-1)!.seq, lightThrough: null });
   });
 });
 
