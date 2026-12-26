@@ -1,5 +1,5 @@
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId, RequestId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, EventId, RequestId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SpineView } from '@shared/spine/view';
@@ -17,14 +17,18 @@ const ANSWERS: Record<keyof OutsideAnswers, RequestAnswer> = {
   deny: { kind: 'permission', decision: 'deny' },
 };
 
+const OFFERS_KEPT = 100; // the latest offers' events: one unanswered past it is answered on the request read at the press
+
 // P5 O3-C (reader R2): a reply acquires the session, and the request's answers read it still waiting, through the spine's
 // view. UX wave U1a §H: a permission's notification offers what the one rule admits for the request as the engine host
 // holds it, and each action reads it again at the press and applies the rule to what it reads, so a request answered or
-// replaced between the banner and the press is never answered from it.
+// replaced between the banner and the press is never answered from it. RW6: the answer names the event the banner was
+// offered on, to which the engine host holds it as it writes.
 export function notificationActions(deps: {
   dispatch: HostDispatch;
   view: Pick<SpineView, 'acquire' | 'attention'>;
 }) {
+  const offered = new Map<AttentionId, EventId>();
   // The request the item names, while the item is still the session's waiting permission for that request; else null.
   const requestOf = async (item: AttentionItem): Promise<{ requestId: RequestId; event: SessionEvent | null } | null> => {
     const current = deps.view.attention(item.appSessionId).find((listed) => listed.id === item.id);
@@ -36,7 +40,7 @@ export function notificationActions(deps: {
   const answer = async (item: AttentionItem, act: keyof OutsideAnswers, done: string) => {
     const read = await requestOf(item);
     if (read === null || !outsideAnswers(read.event, 'notification')[act]) throw new Error(`This request can no longer be ${done} from its notification. Open the session to review it.`);
-    const result = await deps.dispatch('engine-host', 'session.answer', { appSessionId: item.appSessionId, requestId: read.requestId, answer: ANSWERS[act] });
+    const result = await deps.dispatch('engine-host', 'session.answer', { appSessionId: item.appSessionId, requestId: read.requestId, answer: ANSWERS[act], presentedEventId: offered.get(item.id) ?? read.event!.id });
     if (!result.ok) throw new Error(result.error.message);
     if ((result.value as { outcome: string }).outcome !== 'delivered') throw new Error('The answer was not delivered. Open the session to review it.');
   };
@@ -46,6 +50,9 @@ export function notificationActions(deps: {
       const read = await requestOf(item);
       if (read === null) return NOTHING;
       const answers = outsideAnswers(read.event, 'notification');
+      offered.delete(item.id);
+      if (read.event !== null) offered.set(item.id, read.event.id);
+      if (offered.size > OFFERS_KEPT) offered.delete(offered.keys().next().value!);
       return { ...answers, body: answers.allowOnce ? shownCommand(read.event, 'notification') : null };
     },
     allow: (item: AttentionItem): Promise<void> => answer(item, 'allowOnce', 'allowed'),

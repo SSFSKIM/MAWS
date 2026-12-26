@@ -3,17 +3,17 @@
 // when lane A can't carry it. The mapping is lane A's own, shared with the remote adapter (@shared/lane-a/answers).
 // A direct DX5 client gets none of the checks sminos's daemon makes on a remote RPC, and the child hands any rule list to
 // the engine, so the driver makes the daemon's checks itself: a scope only from the request's own one suggestion (the
-// shared mapping's rule), checked by the SHA-256 of its canonical JSON against the raised record the driver holds (what
-// the card drew), as `sminos_rpc.py` checks a remote one's.
+// shared mapping's rule), checked by its SHA-256 against the one the window showed, as `sminos_rpc.py` checks a remote one's.
 import type { RequestAnswer } from '@shared/engine/answers';
-import { answerIntent, suggestionSha256, type Controls } from '@shared/lane-a/answers';
+import { answerIntent, shownSha256, type Controls } from '@shared/lane-a/answers';
+import { REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 
 type Raised = Record<string, unknown>;
-export type Decision = { ok: true; body: Record<string, unknown> } | { ok: false; code: 'unsupported' | 'not-pending' | 'bad-args'; message: string };
+export type Decision = { ok: true; body: Record<string, unknown> } | { ok: false; code: 'unsupported' | 'request-changed' | 'bad-args'; message: string };
 
-// `current` is the request as the bridge holds it now (its `GET /requests/<id>`); `held` the raised record the driver
-// holds, which the card drew (null: none).
-export async function decisionFor({ current, held, answer, controls }: { current: Raised; held: Raised | null; answer: RequestAnswer; controls: Controls }): Promise<Decision> {
+// `current` is the request as the bridge holds it now (its `GET /requests/<id>`); `shown` the hash of the one suggestion
+// the window showed (`laneA.answer`'s `presented`; null: none).
+export async function decisionFor({ current, shown, answer, controls }: { current: Raised; shown: string | null; answer: RequestAnswer; controls: Controls }): Promise<Decision> {
   const read = answerIntent({ raised: current, answer, controls });
   if (!read.ok) return read;
   const { intent } = read;
@@ -26,11 +26,8 @@ export async function decisionFor({ current, held, answer, controls }: { current
       return { ok: true, body: { behavior: 'allow', updatedInput: { answers: intent.answers } } };
     case 'dismiss':
       return { ok: true, body: { behavior: 'dismiss' } }; // U1a §G: sminos 1.47.0's, carrying nothing but who made it
-    case 'allow-scoped': {
-      const shown = Array.isArray(held?.suggestions) && held.suggestions.length === 1 ? held.suggestions[0] : undefined;
-      const [drawn, now] = await Promise.all([shown === undefined ? null : suggestionSha256(shown), suggestionSha256(intent.suggestion)]);
-      if (drawn === null || now === null || drawn !== now) return { ok: false, code: 'not-pending', message: 'the suggestions changed: the request no longer offers the one shown' };
+    case 'allow-scoped':
+      if (shown === null || shown !== (await shownSha256(intent.suggestion))) return { ok: false, code: 'request-changed', message: REQUEST_CHANGED_WORDS() };
       return { ok: true, body: { behavior: 'allow', updatedPermissions: [{ ...intent.suggestion, destination: intent.destination }] } };
-    }
   }
 }

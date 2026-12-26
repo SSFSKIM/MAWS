@@ -6,6 +6,7 @@
 // mod surface) replaces this mount.
 import { useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { stopFailedWords } from '../lane-b/stop-act';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable';
 import { useSessionControls } from '../session/controls/controls-for';
 import type { SessionControls } from '../session/controls/types';
@@ -31,7 +32,7 @@ export function ComputerUseStrip({ appSessionId }: { appSessionId: AppSessionId 
         <span className="min-w-0 truncate">{running ? COMPUTER_USE_COPY.running : COMPUTER_USE_COPY.lingering}</span>
         {running ? (
           // its press belongs to this turn's running line, and goes with it
-          controls !== null && <StopButton key={state.turnId} controls={controls} reason={reason} />
+          controls !== null && <StopButton key={state.turnId} appSessionId={appSessionId} controls={controls} reason={reason} />
         ) : (
           <button type="button" onClick={dismiss} className={BUTTON}>
             {COMPUTER_USE_COPY.dismiss}
@@ -45,14 +46,14 @@ export function ComputerUseStrip({ appSessionId }: { appSessionId: AppSessionId 
 // The composer's Stop: the turn's interrupt, holding what is queued. Greyed with the sentence that says why when it
 // cannot work, keeping the keyboard, the sentence its tip and description (board ticket 815); once pressed, busy until
 // its line goes, unless refused, which enables it again and says why.
-function StopButton({ controls, reason }: { controls: SessionControls; reason: string | null }) {
+function StopButton({ appSessionId, controls, reason }: { appSessionId: AppSessionId; controls: SessionControls; reason: string | null }) {
   const [busy, setBusy] = useState(false);
   const stop = () => {
     setBusy(true);
     void controls.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }).then((result) => {
       if (result.ok) return;
       setBusy(false);
-      toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
+      toast({ level: 'warning', text: stopFailedWords(appSessionId, result.error), actions: [], dismissible: true });
     });
   };
   return (

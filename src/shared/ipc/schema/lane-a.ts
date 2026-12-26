@@ -34,6 +34,9 @@ export const LaneARaisedSchema = z.looseObject({
   toolUseId: z.string().optional(),
   suggestions: z.array(z.unknown()).optional(),
   t: z.number().optional(),
+  // RW6: which raise this is, a fresh random id each time a request becomes pending, compared where the decision is taken.
+  // Absent from an sminos before it: a request raised again in the same words then can't be told from the one before.
+  appearance: z.string().optional(),
 });
 export type LaneARaised = z.infer<typeof LaneARaisedSchema>;
 
@@ -112,7 +115,7 @@ export const LaneAStateSchema = z.strictObject({
   ops: z.array(z.string()),
   reads: z.array(z.string()),
   controls: ControlCapabilitiesSchema,
-  turn: z.strictObject({ running: z.boolean(), unknown: z.boolean() }), // the main loop's
+  turn: z.strictObject({ running: z.boolean(), unknown: z.boolean(), id: z.string().optional() }), // the main loop's; `id` (RW6): the running one's, absent while nothing named it
   // The session's model and effort as its main loop's latest request ran on them (the bridge's override applied), else
   // the model it started with and no effort: a `/model` or `/effort` typed in the terminal shows from its next request.
   model: z.string().nullable(),
@@ -136,6 +139,25 @@ export const LaneAStateSchema = z.strictObject({
   moving: z.literal(true).optional(),
 });
 export type LaneAState = z.infer<typeof LaneAStateSchema>;
+
+/**
+ * RW6: what the window showed as Stop was pressed: the launch and the running main turn's id, null when none ran, absent
+ * when one ran that nothing named (an older sminos). A Stop whose launch or turn no longer stands is refused, unrun.
+ */
+export const LaneAPresentedStopSchema = z.strictObject({ launch: z.string().nullable(), turn: z.string().nullable().optional() });
+export type LaneAPresentedStop = z.infer<typeof LaneAPresentedStopSchema>;
+
+/**
+ * RW6: the request the window showed as it was answered: the launch that raised it, its `appearance` when it has one, and
+ * the SHA-256 of its canonical input and, for a scoped allow, of its one suggestion. An answer to another is refused.
+ */
+export const LaneAPresentedAnswerSchema = z.strictObject({
+  launch: z.string().nullable(),
+  appearance: z.string().optional(),
+  inputSha256: z.string(),
+  suggestionSha256: z.string().optional(),
+});
+export type LaneAPresentedAnswer = z.infer<typeof LaneAPresentedAnswerSchema>;
 
 export const ControlResultSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('done'), result: z.unknown().optional() }),
@@ -228,8 +250,9 @@ export const commands = {
     owner: 'machine',
   },
   'laneA.send': { input: input({ text: z.string().min(1) }), output: LaneASendOutputSchema, owner: 'machine' }, // a `/` text is refused: commands go as laneA.command
-  'laneA.interrupt': { input: input({}), output: ControlResultSchema, owner: 'machine' },
-  'laneA.answer': { input: input({ request: z.string().min(1), answer: RequestAnswerSchema }), output: LaneAAnswerOutputSchema, owner: 'machine' },
+  // RW6: `presented`, for this and an answer: absent from an older window, whose act is checked by its launch and request alone
+  'laneA.interrupt': { input: input({ presented: LaneAPresentedStopSchema.optional() }), output: ControlResultSchema, owner: 'machine' },
+  'laneA.answer': { input: input({ request: z.string().min(1), answer: RequestAnswerSchema, presented: LaneAPresentedAnswerSchema.optional() }), output: LaneAAnswerOutputSchema, owner: 'machine' },
   'laneA.model': {
     input: input({ model: nullableName.optional(), effort: nullableName.optional() }).refine((v) => v.model !== undefined || v.effort !== undefined, { message: 'model, effort or both' }),
     output: ControlResultSchema,

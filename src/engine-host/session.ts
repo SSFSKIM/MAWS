@@ -106,6 +106,7 @@ export const FIRST_OUTPUT_MS = 30_000;
 // reported back (debt wave 6: the largest SessionStart `timeout` the launch's settings configure, at least 600 s).
 export { SESSION_START_HOOK_MS } from './session-start-hooks';
 const STDERR_TAIL_LINES = 20;
+const UNREAD_WAIT_MS = 1_000; // how long a bound Stop waits for output received and not yet read (RW6)
 
 // What the session journals through: JournalWriter satisfies it; tests use an in-memory journal.
 export interface SessionJournal {
@@ -711,11 +712,31 @@ export class EngineSession {
       this.checkPresented(presented);
       if (phase === 'write') this.checkHandoff(client);
     };
-    const response = await this.queue.stop({ hold: opts.holdEngineQueued === true, stands }, () => {
-      takeHold(); // the question sheet's C5, M4: at the handoff
-      return interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued }, { onIssued: (requestId) => this.writer?.immediate(requestId) });
-    });
-    return { stillQueued: [...response.still_queued], cancelled: [...(response.cancelled ?? [])] };
+    // RW6: a write in flight or a burst of output is over in milliseconds, and what it says settles whether the turn stands
+    const settled = async () => {
+      for (const until = Date.now() + UNREAD_WAIT_MS; this.unread() && Date.now() < until; ) {
+        this.checkPresented(presented);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const paused = this.queue.state.paused;
+    try {
+      const response = await this.queue.stop({ hold: opts.holdEngineQueued === true, stands, settled }, () => {
+        takeHold(); // the question sheet's C5, M4: at the handoff
+        return interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued }, { onIssued: (requestId) => this.writer?.immediate(requestId) });
+      });
+      return { stillQueued: [...response.still_queued], cancelled: [...(response.cancelled ?? [])] };
+    } catch (error) {
+      // refused after it had held waiting steers back: they stay in the paused queue, so the refusal says so
+      if (paused || !this.queue.state.paused || !(error instanceof HostCommandError)) throw error;
+      if ((error.ipcError.issues as { refusal?: unknown } | undefined)?.refusal !== STALE_STOP) throw error;
+      throw staleStop(`${error.ipcError.message}; the messages that were waiting are held in the queue`);
+    }
+  }
+
+  // Output received and not processed yet, behind a write in flight or in the transport's stream
+  private unread(): boolean {
+    return this.writer?.busy === true || this.held.length > 0 || this.transport?.frames.drained === false;
   }
 
   // RW6: the write's own preconditions, read in the stretch that writes it: this process ready and serving (not frozen for
@@ -727,7 +748,7 @@ export class EngineSession {
   private checkHandoff(client: ControlClient): void {
     const writer = this.writer;
     if (this.processState !== 'ready' || this.client !== client || this.frozen || writer === null) throw staleStop('the session was not ready to take it');
-    if (writer.busy || this.held.length > 0 || this.transport?.frames.drained === false) throw staleStop('the engine had output not yet read, so that turn may have ended');
+    if (this.unread()) throw staleStop('the engine had output not yet read, so that turn may have ended');
     if (this.transport?.writable?.() === false) throw staleStop('the session host\'s connection was being re-established, so that turn may have ended'); // its replay unread
   }
 
@@ -781,15 +802,17 @@ export class EngineSession {
     }
   }
 
-  // RL2's request-bound answer: `presentedEventId`, the request event the answer was given on; written
-  // only while that event is the broker item's own (`answersBound`), checked again by the broker at the write.
+  // RL2's request-bound answer, and this Mac's own cards' (RW6): `presentedEventId`, the request event the answer was given
+  // on; written only while what is pending under the id is what that event showed (PermissionBroker.shows), checked again
+  // by the broker at the write. Another request pending under it is refused `request-changed`, for the person to read.
   async answer(requestId: RequestId, answer: RequestAnswer, opts: { presentedEventId?: string } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     this.markUsed(); // C12
     let origin: { origin?: number } = {};
     if (opts.presentedEventId !== undefined) {
-      const seq = this.boundSeq(requestId, opts.presentedEventId);
-      if (seq === null) return 'not_pending';
-      origin = { origin: seq };
+      if (this.broker.item(requestId)?.attention.state !== 'pending') return 'not_pending';
+      const row = this.eventRow(opts.presentedEventId);
+      if (row === null || !this.broker.shows(requestId, row)) throw new HostCommandError({ code: 'internal', message: 'Not answered: the request changed. Review the current request.', issues: { refusal: 'request-changed' } });
+      origin = { origin: row };
     }
     const item = this.broker.item(requestId);
     if (answer.kind !== 'plan' || answer.outcome !== 'clear_and_implement' || item?.kind !== 'plan' || item.attention.state !== 'pending') return this.broker.answer(requestId, answer, origin);
@@ -805,10 +828,14 @@ export class EngineSession {
   }
 
   private boundSeq(requestId: RequestId, eventId: string): number | null {
-    const at = liveEventIdOf(eventId);
-    if (at === null || at.launchId !== this.plan.launchId || !eventId.startsWith(`${this.spec.appSessionId}:`)) return null;
     const origin = this.broker.boundOrigin(requestId);
-    return origin !== null && origin === at.seq ? origin : null;
+    return origin !== null && origin === this.eventRow(eventId) ? origin : null;
+  }
+
+  // The journal row this launch's live event `eventId` came from; null for any other event
+  private eventRow(eventId: string): number | null {
+    const at = liveEventIdOf(eventId);
+    return at !== null && at.launchId === this.plan.launchId && eventId.startsWith(`${this.spec.appSessionId}:`) ? at.seq : null;
   }
 
   // R2: the renderer's answer to one of the engine's requests to the surface (`session.ui.answer`).

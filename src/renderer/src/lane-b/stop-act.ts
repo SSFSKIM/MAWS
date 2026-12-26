@@ -45,7 +45,7 @@ const noticeOf = (appSessionId: AppSessionId): string => `stop-failed:${appSessi
 const say = (appSessionId: AppSessionId, text: string) => void toast({ id: noticeOf(appSessionId), level: 'warning', text, actions: [], dismissible: true });
 
 /** The sentence of a Stop that isn't known to have stopped, on the session's route. */
-function stopFailedWords(appSessionId: AppSessionId, error: Pick<IpcError, 'message'> & Partial<IpcError>): string {
+export function stopFailedWords(appSessionId: AppSessionId, error: Pick<IpcError, 'message'> & Partial<IpcError>): string {
   if (isOverRl2(appSessionId) || (error.issues as { unknown?: unknown } | null | undefined)?.unknown !== undefined) return error.message;
   return error.code !== undefined && isUnsure(error as IpcError) ? `Can’t say whether it stopped: ${error.message}` : `Not stopped: ${error.message}`;
 }

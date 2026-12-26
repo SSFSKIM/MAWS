@@ -1,8 +1,9 @@
 // The remote lane A adapter over a scripted link: what a terminal session's state says while its machine is reachable and
 // its subscription is not (MAWS #1080, RW4). A restart of the machine's sminos ends every subscription there `unavailable`
 // with the link up, so nothing the link says of itself shows it.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
+import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { FakeLink } from '../../../test/lane-b/fake-link';
 import type { RemoteLink, SubscriptionSink } from '../machines/remote/link';
 import { createRemoteLaneA } from './remote';
@@ -189,4 +190,59 @@ it('says a message is being asked about while it is, and keeps its end until a w
   await open();
   expect(deliveries()).toEqual([['unconfirmed', 'handed-over']]);
   lane.stop();
+});
+
+// RW6: what is sealed for the machine acts on what the window showed. Unbound, a Stop reached whichever turn ran there as
+// it landed, and an answer the request pending under the id by then.
+describe('a Stop and an answer on what was on screen', () => {
+  const at = (seq: number) => ({ epoch: 'e', seq });
+  const say = (kind: string, body: unknown) => ({ project: 'p', machine: 'mini', session: S, kind, sub: null, n: null, body });
+  async function watched(controls: Record<string, unknown> = {}) {
+    const link = new FakeLink();
+    link.peers = ['rl2.ready-mark'];
+    link.onAct = (act) => act.settle({ state: 'done', result: {} });
+    const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: () => {} });
+    const ctx = { client: { id: 'w', onGone: () => () => {} } } as never;
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+    const [{ sink }] = link.open();
+    const presence = { ...snapshot.body.presence, turn: 't2', capabilities: { ...snapshot.body.presence.capabilities, controls } };
+    sink.subbed('snapshot', at(1));
+    sink.snapshot(at(1), { ...snapshot, body: { ...snapshot.body, presence } });
+    sink.ready!(at(1), []);
+    const raise = (seq: number, body: Record<string, unknown>) => sink.event(at(seq), say('raised', { session: S, mac: 'm', request: 'rq-1', tool: 'Bash', ...body }) as never);
+    const stop = async (presented: unknown) => ((await lane.dispatch(link, 'laneA.interrupt', { appSessionId: S, presented }, ctx)) as { value: unknown }).value;
+    const allow = async (presented: unknown) => ((await lane.dispatch(link, 'laneA.answer', { appSessionId: S, request: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presented }, ctx)) as { value: unknown }).value;
+    return { link, lane, sink, raise, stop, allow };
+  }
+  const ENDED = { state: 'refused', message: 'Not stopped: the turn you stopped had already ended on mini' };
+  const CHANGED = { outcome: 'refused', code: 'request-changed', message: 'Not answered: the request changed on mini. Review the current request.' };
+
+  it('seals no Stop for a turn or a launch that is gone, and names the turn only to a sminos that compares it', async () => {
+    const older = await watched();
+    expect(await older.stop({ launch: 'L1', turn: 't1' })).toMatchObject(ENDED);
+    expect(await older.stop({ launch: 'L0', turn: 't2' })).toMatchObject(ENDED);
+    expect(older.link.acts).toEqual([]);
+    expect(await older.stop({ launch: 'L1', turn: 't2' })).toMatchObject({ state: 'done' });
+    expect(older.link.acts.map((act) => act.request.args)).toEqual([{ session: S }]);
+    older.lane.stop();
+    const { link, lane, stop } = await watched({ 'interrupt.turn': { available: true } });
+    link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'turn-ended' } });
+    expect(await stop({ launch: 'L1', turn: 't2' })).toMatchObject(ENDED);
+    expect(link.acts.map((act) => act.request.args)).toEqual([{ session: S, turn: 't2' }]);
+    lane.stop();
+  });
+
+  it('seals no answer to a request raised again since it was shown, and names the raise it answers', async () => {
+    const { link, lane, sink, raise, allow } = await watched();
+    raise(2, { input: { command: 'ls' }, appearance: 'raise-1' });
+    const shown = await presentedAnswerOf({ input: { command: 'ls' }, appearance: 'raise-1' }, 'L1');
+    link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'digest-mismatch' } });
+    expect(await allow(shown)).toEqual(CHANGED);
+    expect(link.acts.map((act) => act.request.args)).toMatchObject([{ session: S, decision: 'allow', appearance: 'raise-1' }]);
+    sink.event(at(3), say('settled', { request: 'rq-1', session: S, winner: 'terminal', outcome: 'allow', by: 'terminal' }) as never);
+    raise(4, { input: { command: 'ls' }, appearance: 'raise-2' }); // in the same words
+    expect(await allow(shown)).toEqual(CHANGED);
+    expect(link.acts).toHaveLength(1);
+    lane.stop();
+  });
 });

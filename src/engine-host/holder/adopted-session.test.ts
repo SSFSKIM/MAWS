@@ -678,7 +678,8 @@ describe('an adopted sheet launch whose journal holds a started ring', () => {
 // the engine is known to hold. A restored item stays unconfirmed until the re-initialize's answer lists it (or the engine
 // sends it again), and one that answer omits is stale (D49): the engine may have dropped it, so a bound answer to either is
 // refused at the claim and never written, and no session grant is kept for it; a listed one is answered as a live one is.
-// The stream and `host.op` are wired as ipc.ts wires them. A local, unbound answer to a stale card clears it as before.
+// The stream and `host.op` are wired as ipc.ts wires them. This Mac's own card's answer (RW6) is
+// held to the request its event showed alone, so it still clears a stale card, and stands when the engine asks it again.
 describe('a request-bound answer on an adopted session', () => {
   function bound(a: ReturnType<typeof adopter>, plan: LaunchPlan) {
     const stream = new SessionStream({
@@ -699,16 +700,18 @@ describe('a request-bound answer on an adopted session', () => {
       bound: (_id, requestId, eventId) => a.session.answersBound(requestId as RequestId, eventId),
     });
     let n = 0;
-    const answer = (requestId: string, scope: 'once' | 'session', bind = true, event = stream.pendingRequest(requestId as RequestId)) => {
+    const answer = (requestId: string, scope: 'once' | 'session', event = stream.pendingRequest(requestId as RequestId)) => {
       if (event === null) throw new Error(`nothing pending for ${requestId}`);
       return ops.op({
         opId: `op-adopted-bound-${String(++n).padStart(3, '0')}`, opCreated: new Date().toISOString(), member: 'm-a', device: 'd-a', fingerprint: `fp-${n}`, name: 'session.answer', context,
-        input: { appSessionId: spec.appSessionId, requestId, answer: { kind: 'permission', decision: 'allow', scope }, ...(bind ? { presentedEventId: event.id } : {}) },
+        input: { appSessionId: spec.appSessionId, requestId, answer: { kind: 'permission', decision: 'allow', scope }, presentedEventId: event.id },
         requestDigest: requestDigestOf(spec.appSessionId, event)!,
       } as never, { client: {} } as never);
     };
     return { stream, answer };
   }
+  // this Mac's own card's answer: the session's, past no claim
+  const onScreen = (a: ReturnType<typeof adopter>, id: string, presentedEventId: string) => a.session.answer(id as RequestId, { kind: 'permission', decision: 'allow', scope: 'once' } as never, { presentedEventId });
   const written = (a: ReturnType<typeof adopter>, id: string) => responses(a.transport).filter((r) => r.response.request_id === id);
 
   it('refuses a bound answer to a restored card the re-initialize omitted, writing nothing and keeping no grant, and runs one it listed', async () => {
@@ -732,11 +735,8 @@ describe('a request-bound answer on an adopted session', () => {
     expect(await b.answer('e-held', 'session')).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
     expect(written(a, 'e-held')).toHaveLength(1);
     expect(store.grants.get(spec.appSessionId)?.allow.length).toBe(1); // the listed card's session rule
-    // the handoff checks again: a bound answer handed to the session itself on the stale card is not written either
-    expect(await a.session.answer('e-stale' as never, { kind: 'permission', decision: 'allow', scope: 'session' } as never, { presentedEventId: b.stream.pendingRequest('e-stale' as never)!.id })).toBe('not_pending');
-    expect(written(a, 'e-stale')).toEqual([]);
-    // the unbound answer (this Mac's own card, an older device) clears the stale card as before (D49)
-    expect(await b.answer('e-stale', 'once', false)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    // this Mac's own card, bound to the event it drew, clears the stale card as it did unbound (D49)
+    expect(await onScreen(a, 'e-stale', b.stream.pendingRequest('e-stale' as never)!.id)).toBe('delivered');
     expect(written(a, 'e-stale')).toHaveLength(1);
     a.transport.exit(0);
     await a.session.exited;
@@ -776,6 +776,25 @@ describe('a request-bound answer on an adopted session', () => {
     await a.session.exited;
   });
 
+  it('takes this Mac’s own answer on a card drawn before the engine sent the same request again', async () => {
+    const plan = planOf();
+    predecessor(plan, (w) => w.row('in', permission('e-held')));
+    const a = adopter(plan, {}, undefined, { responder: { initialize: () => null } });
+    const b = bound(a, plan);
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
+    const drawn = b.stream.pendingRequest('e-held' as never)!;
+    a.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: a.transport.requestsOf('initialize')[0]!.request_id, response: INIT_RESPONSE } }, 1);
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    a.transport.push(permission('e-held'), 2);
+    await until(() => b.stream.pendingRequest('e-held' as never)?.id !== drawn.id, 'the redelivered event');
+    expect(await onScreen(a, 'e-held', drawn.id)).toBe('delivered');
+    expect(written(a, 'e-held')).toHaveLength(1);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+
   // The engine's word after an adoption can carry another request under a restored id: the restored card's binding names a
   // request the engine no longer holds, and the one it does hold is a card of its own, answered on its own input. The
   // redelivery's three ways: in the re-initialize's answer, as a frame before that answer (which then lists it), or after
@@ -795,8 +814,8 @@ describe('a request-bound answer on an adopted session', () => {
     await until(() => a.session.lifecycle === 'ready', 'ready');
     if (how === 'sent after an answer that omitted it') a.transport.push(changed, 3);
     await sleep(10);
-    expect(await b.answer('e-held', 'once', true, restored)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    expect(await a.session.answer('e-held' as never, { kind: 'permission', decision: 'allow', scope: 'once' } as never, { presentedEventId: restored.id })).toBe('not_pending');
+    expect(await b.answer('e-held', 'once', restored)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    await expect(onScreen(a, 'e-held', restored.id)).rejects.toMatchObject({ ipcError: { issues: { refusal: 'request-changed' } } });
     expect(written(a, 'e-held')).toEqual([]);
     const pending = b.stream.pendingRequest('e-held' as never)!;
     expect(pending).toMatchObject({ kind: 'permission.requested', input: { command: 'rm -rf build' } });

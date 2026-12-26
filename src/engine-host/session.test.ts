@@ -1351,6 +1351,30 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await t.session.exited;
   });
 
+  // RW6: a person presses Stop just as their steer goes out: refused, it told them that a turn still running had ended
+  it('waits for a write in flight, and stops the turn it finds still running', async () => {
+    let release: (() => void) | null = null;
+    let holding = false;
+    const t = setup({
+      transport: { holdWrite: (frame) => (holding && frame.type === 'user' ? new Promise<void>((done) => (release = done)) : null) },
+      responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }),
+    });
+    await t.session.start();
+    const a = await turn(t, 'turn A', 'lc-a');
+    holding = true;
+    const steering = t.session.steer('also this', { priority: 'next' });
+    await flush();
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } }).then(() => 'stopped', (error: unknown) => error);
+    for (let i = 0; i < 10; i += 1) await flush();
+    expect(t.transport.requestsOf('interrupt')).toEqual([]);
+    release!();
+    await steering;
+    expect(await stopping).toBe('stopped');
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
+    t.transport.exit(0);
+    await t.session.exited;
+  });
+
   // One read of the pipe can carry the withdrawal's answer, more output, then A's end and B's start: the Stop goes on from
   // the answer while the rest is still being processed, so what the session shows is not yet what the engine said
   it('refuses, writing nothing, while output received with the withdrawal’s answer is still being processed, for any length of it', async () => {

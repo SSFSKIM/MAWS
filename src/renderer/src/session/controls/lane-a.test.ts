@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { laneARequestId } from '@shared/lane-a/attention-entry';
+import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { item, record, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
@@ -178,17 +180,40 @@ describe('attachments', () => {
 });
 
 describe('the other controls', () => {
-  it('interrupts for Stop and Esc alike, the queue flags ignored', async () => {
-    const { fake, controls } = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'done', result: {} } });
+  it('interrupts for Stop and Esc alike, naming the launch and turn on screen, the queue flags ignored', async () => {
+    const { fake, controls } = port({ turn: { running: true, unknown: false, id: 't-1' } }, { 'laneA.interrupt': { state: 'done', result: {} } });
     expect(await controls.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
     expect(await controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: true });
-    expect(fake.invoked('laneA.interrupt')).toEqual([{ appSessionId: APP }, { appSessionId: APP }]);
+    expect(fake.invoked('laneA.interrupt')).toEqual([
+      { appSessionId: APP, presented: { launch: 'launch-1', turn: 't-1' } },
+      { appSessionId: APP, presented: { launch: 'launch-1', turn: 't-1' } },
+    ]);
+  });
+
+  // RW6: the turn ended in the same moment as the press; sent, the Stop would interrupt the next one
+  it('stops nothing with no turn on screen, sending nothing', async () => {
+    const { fake, controls } = port({}, { 'laneA.interrupt': { state: 'done', result: {} } });
+    expect(await controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: 'no turn was running when you pressed Stop' } });
+    expect(fake.invoked('laneA.interrupt')).toEqual([]);
+  });
+
+  // RW6: the request the card drew settled and another came under its id before the card was drawn again
+  it('answers the request on the card, and sends nothing to another raised under its id', async () => {
+    const drawn: LaneARaised = { request: 'req-1', session: 'eng-1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1' };
+    const { fake, controls } = port({ pending: [drawn] }, { 'laneA.answer': { outcome: 'delivered' } });
+    const card = item(APP, 'permission', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const allow: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
+    expect(await controls.answer(card, allow, laneARequestId(drawn))).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(fake.invoked('laneA.answer')).toEqual([{ appSessionId: APP, request: 'req-1', answer: allow, presented: await presentedAnswerOf(drawn, 'launch-1') }]);
+    applyLaneAState(APP, laneAState(APP, { pending: [{ ...drawn, input: { command: 'rm -rf build' }, appearance: 'raise-2' }] }));
+    expect(await controls.answer(card, allow, laneARequestId(drawn))).toMatchObject({ ok: false, error: { message: 'Not answered: the request changed. Review the current request.' } });
+    expect(fake.invoked('laneA.answer')).toHaveLength(1);
   });
 
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {
-    const stop = port({}, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
+    const stop = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
     expect(await stop.controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: LANE_A_WORDS.unknownStop('The terminal'), issues: { unknown: 'timeout' } } });
-    const refused = port({}, { 'laneA.interrupt': { state: 'refused', code: 'no-bridge', message: 'gone' } });
+    const refused = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'refused', code: 'no-bridge', message: 'gone' } });
     expect(await refused.controls.interrupt({ cancelEngineQueued: false })).toEqual({ ok: false, error: { code: 'internal', message: 'gone', issues: { refusal: 'no-bridge' } } });
     const unknown = port({}, { 'laneA.btw': { state: 'unknown', why: 'timeout' } });
     expect(await unknown.controls.btw('why?')).toMatchObject({ ok: false, error: { code: 'internal', issues: { unknown: 'timeout' } } });

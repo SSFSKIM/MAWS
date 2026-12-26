@@ -65,6 +65,25 @@ describe('lane B’s compact', () => {
   });
 });
 
+// RW6: a Stop on this Mac names what was on screen at the press, as one on another machine does; nothing running there, it
+// stops nothing. Without the binding it interrupted whatever turn ran once it landed.
+describe('lane B’s Stop on this Mac', () => {
+  it('names the launch and turn shown at the press', async () => {
+    ready({ turn: humanTurn });
+    const shown = useSessions.getState().engine.get(APP)!;
+    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
+    await laneBControls(null, { appSessionId: APP, client: fake.client }).interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    expect(fake.invoked('session.interrupt')).toEqual([{ appSessionId: APP, cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: shown.launchId, turnId: shown.turn!.id } }]);
+  });
+
+  it('is refused with no turn on screen, invoking nothing', async () => {
+    ready(); // a message sent, its turn not started
+    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
+    expect(await laneBControls(null, { appSessionId: APP, client: fake.client }).interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: 'no turn had started when you pressed Stop' } });
+    expect(fake.invoked('session.interrupt')).toEqual([]);
+  });
+});
+
 describe('lane B’s capabilities are today’s gates', () => {
   it('offers a resumable session’s writes (they start it), but no interrupt or stop until a process is ready', () => {
     const controls = laneBControls(withRecord(), { appSessionId: APP, client: fakeClient().client });
@@ -324,6 +343,7 @@ describe('lane B on another machine', () => {
 describe('lane B’s gate on a plan’s named mode', () => {
   const named: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null, mode: 'acceptEdits' };
   const plain: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null };
+  const SHOWN = `${APP}:L1:7:0` as EventId;
   const otherWire = hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' });
   beforeEach(() => useHosts.setState({ supervisor: null }));
 
@@ -333,8 +353,8 @@ describe('lane B’s gate on a plan’s named mode', () => {
     const port = laneBControls(null, { appSessionId: APP, client: fake.client });
     const asked = item(APP, 'plan', T0);
     expect(port.answerCapability(asked, named)).toEqual({ available: true });
-    expect(await port.answer(asked, named)).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: named }]);
+    expect(await port.answer(asked, named, SHOWN)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: named, presentedEventId: SHOWN }]);
   });
 
   it('under an engine host of another wire closes a named mode, refuses it without calling session.answer, and carries the plain implement', async () => {
@@ -346,8 +366,8 @@ describe('lane B’s gate on a plan’s named mode', () => {
     expect(await port.answer(asked, named)).toMatchObject({ ok: false, error: { message: PLAN_MODE_WORDS.otherHost } });
     expect(fake.invoked('session.answer')).toEqual([]);
     expect(port.answerCapability(asked, plain)).toEqual({ available: true });
-    await port.answer(asked, plain);
-    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: plain }]);
+    await port.answer(asked, plain, SHOWN);
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: plain, presentedEventId: SHOWN }]);
   });
 
   it('reads the status when asked, so a port made under this build’s host closes the mode once another serves', () => {
@@ -387,9 +407,9 @@ describe('lane B’s sendNow under the serving host', () => {
   });
 });
 
-// RW1 delayed approval: an answer to a lane B session on another machine names the exact `*.requested` event the person
-// answered (`presentedEventId`), so main binds it to that event and never to a replacement under the same request id. With
-// no such event the answer fails closed, sending nothing; a session on this Mac sends today's answer whatever is named.
+// RW1 delayed approval, RW6: an answer to a lane B session names the exact `*.requested` event the person answered
+// (`presentedEventId`), so it is never given to a replacement under the same request id. With no such event it fails
+// closed, sending nothing.
 describe('lane B’s answer names the event it was given on', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
   const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
@@ -415,14 +435,11 @@ describe('lane B’s answer names the event it was given on', () => {
     }
   });
 
-  it('sends today’s answer on this Mac, naming no event', async () => {
+  it('carries it on this Mac too, and sends no answer that names none', async () => {
     const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
     const port = laneBControls(null, { appSessionId: APP, client: fake.client });
     await port.answer(item(APP, 'permission', T0), ALLOW, SHOWN);
-    await port.answer(item(APP, 'permission', T0), ALLOW);
-    expect(fake.invoked('session.answer')).toEqual([
-      { appSessionId: APP, requestId: `req-${APP}`, answer: ALLOW },
-      { appSessionId: APP, requestId: `req-${APP}`, answer: ALLOW },
-    ]);
+    expect(await port.answer(item(APP, 'permission', T0), ALLOW, null)).toMatchObject({ ok: false });
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: ALLOW, presentedEventId: SHOWN }]);
   });
 });

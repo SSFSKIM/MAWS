@@ -1,8 +1,9 @@
 // Answers and decisions (P5 O9 M2, Interfaces §D): each `RequestAnswer` a card can make, mapped to the bridge's decision
 // body from typed fields, or refused when lane A can't carry it; a scope only from the request's own one suggestion,
-// checked by its SHA-256 against the raised record the driver holds.
+// checked by its SHA-256 against the one the window showed.
 import { describe, expect, it } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
+import { shownSha256 } from '@shared/lane-a/answers';
 import { decisionFor } from './decisions';
 
 const controls = {
@@ -16,7 +17,9 @@ const native = { request: 'toolu_q', tool: 'AskUserQuestion', input: { questions
 const asyncQ = { request: 'toolu_plugin_1', tool: 'mcp__sminos__AskUserQuestion', input: { questions: [{ question: 'Which?' }] }, async: true as const };
 const plan = { request: 'toolu_p', tool: 'ExitPlanMode', input: { plan: 'do it' } };
 
-const decide = (current: Record<string, unknown>, answer: RequestAnswer, held: Record<string, unknown> | null = current) => decisionFor({ current, held, answer, controls });
+// `shown`: the suggestion the window showed, the current request's one unless given
+const decide = async (current: Record<string, unknown>, answer: RequestAnswer, shown = (current.suggestions as unknown[] | undefined)?.[0] ?? null) =>
+  decisionFor({ current, shown: shown === null ? null : await shownSha256(shown), answer, controls });
 
 describe('lane A decisions', () => {
   it('maps a permission’s allow once, deny and deny with a message', async () => {
@@ -42,11 +45,11 @@ describe('lane A decisions', () => {
     expect(await decide({ ...permission, suggestions: undefined }, allow)).toMatchObject({ ok: false, code: 'unsupported' });
     expect(await decide({ ...permission, suggestions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] }, allow)).toMatchObject({ ok: false, code: 'unsupported' });
     const changed = { ...rule, rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }] };
-    expect(await decide({ ...permission, suggestions: [changed] }, allow, permission)).toEqual({ ok: false, code: 'not-pending', message: 'the suggestions changed: the request no longer offers the one shown' });
-    expect(await decide(permission, allow, null)).toMatchObject({ ok: false, code: 'not-pending' });
+    expect(await decide({ ...permission, suggestions: [changed] }, allow, rule)).toMatchObject({ ok: false, code: 'request-changed' });
+    expect(await decide(permission, allow, null)).toMatchObject({ ok: false, code: 'request-changed' });
     const sessionRule = { ...rule, destination: 'session' };
     expect(await decide({ ...permission, suggestions: [sessionRule] }, { kind: 'permission', decision: 'allow', scope: 'local_settings' })).toMatchObject({ ok: false, code: 'unsupported' });
-    expect(await decisionFor({ current: permission, held: permission, answer: allow, controls: { 'decide.scope': { available: false, reason: 'no scope here' } } })).toEqual({ ok: false, code: 'unsupported', message: 'no scope here' });
+    expect(await decisionFor({ current: permission, shown: await shownSha256(rule), answer: allow, controls: { 'decide.scope': { available: false, reason: 'no scope here' } } })).toEqual({ ok: false, code: 'unsupported', message: 'no scope here' });
     const dirs = { type: 'addDirectories', directories: ['/tmp/x'], destination: 'session' };
     expect(await decide({ ...permission, suggestions: [dirs] }, allow)).toEqual({ ok: true, body: { behavior: 'allow', updatedPermissions: [dirs] } });
   });
