@@ -5,11 +5,11 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, quietly, storedLayout, type LayoutState } from './layout';
+import { createLayoutStore, quietly, storedLayout, type LayoutState } from './layout';
 import { sideGroups } from '../panel/surface-model'; // UX wave U8b
 import { buildFSchemaOf } from '../../../../test/support/layout-build-f'; // UX wave U8b
 import { allTabs } from './layout-model';
-import { writeAgain } from './layout-persist';
+import { LAYOUT_WRITE_DELAY_MS, persistLayout, writeAgain } from './layout-persist';
 import { READ_AGAIN_MS, type ReadOptions } from './layout-read';
 import { HOME, stripOfSpace, type SpaceKey } from './spaces';
 
@@ -1010,10 +1010,10 @@ describe('the side column’s first read of a profile', () => {
     expect(later.after()).toMatchObject({ 'panelTools.widths': { version: 1, wide: 512, narrow: null }, regions: { panel: { width: 380 } } });
   });
 
-  it('reads cards.open absent, or holding a card it does not know, as Environment open', async () => {
-    expect((await launch({ ...fixed, ...SIDE_COLUMN_KEYS, 'cards.open': undefined })).store.getState().cardsOpen).toEqual(['environment']);
+  it('reads cards.open absent, or holding a card it does not know, as every one folded', async () => {
+    expect((await launch({ ...fixed, ...SIDE_COLUMN_KEYS, 'cards.open': undefined })).store.getState().cardsOpen).toEqual([]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await launch({ ...fixed, ...SIDE_COLUMN_KEYS, 'cards.open': { version: 1, open: ['context', 'artifacts'] } })).store.getState().cardsOpen).toEqual(['environment']);
+    expect((await launch({ ...fixed, ...SIDE_COLUMN_KEYS, 'cards.open': { version: 1, open: ['context', 'artifacts'] } })).store.getState().cardsOpen).toEqual([]);
     warn.mockRestore();
     expect((await launch({ ...fixed, ...SIDE_COLUMN_KEYS, 'cards.open': { version: 1, open: ['context'] } })).store.getState().cardsOpen).toEqual(['context']);
   });

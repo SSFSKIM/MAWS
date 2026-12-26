@@ -1067,6 +1067,7 @@ export class Rl10 {
    * lane B gives the same question and its outcome, so the journal keeps the first arrival of each. The question sheet's
    * C7: such an `answered` that closes its question without an answer names how (`closed`), handed as its structure
    * (`outcome`), so the journal's boundary words it as it words lane B's; an answer's is read there from the record.
+   * The Messages page: any other entry's own `src`, the tool call it was, goes with it (`call`).
    */
   #journal(message: SessionLaneMessage): void {
     const channel = this.#ctx.channel;
@@ -1085,7 +1086,7 @@ export class Rl10 {
     const closing = event.closed;
     const closed = kind === 'answered' && sheet !== null && (closing === 'dismissed' || closing === 'withdrawn' || closing === 'removed') ? closing : null;
     try {
-      channel.record({ project: message.project, appSessionId: null, engineSessionId: message.session as NewHostEntry['engineSessionId'], lane: 'A', kind, text, ...(choices.length > 0 ? { choices } : {}), at, src, ...(closed === null ? {} : { outcome: { how: closed } }) });
+      channel.record({ project: message.project, appSessionId: null, engineSessionId: message.session as NewHostEntry['engineSessionId'], lane: 'A', kind, text, ...(choices.length > 0 ? { choices } : {}), at, src, ...(sheet === null && typeof event.src === 'string' && event.src !== '' && event.src.length <= 200 ? { call: event.src } : {}), ...(closed === null ? {} : { outcome: { how: closed } }) });
     } catch (error) {
       this.#ctx.log(`endpoint: a host entry of ${message.project.slice(0, 64)} could not be handed to the channel: ${(error as Error).message}`);
     }

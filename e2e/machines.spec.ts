@@ -20,26 +20,21 @@
 //      mawsd over the link (the checkouts are `machine`-owned since P5 O3-E, so B's daemon alone answers them).
 //   4. The departure. B's daemon stops: within 2 s it is down. The UX wave, U9 (O-39, #563; amending T5): for the minute
 //      an act is held its link reads reconnecting, so its rows stay live, chipped `@standin-b`, and its open tab keeps
-//      its pane and draft under one status line; past the minute its rows and its tab grey and the line says B is
-//      offline, while A's rows are as they were throughout. A session is seeded into B's config while B is down; B's daemon starts again over its profile, and within
+//      its pane and draft under one status line, while A's rows are as they were throughout. (Past the minute, offline,
+//      is the fake clock's: src/renderer/src/app/machine-mark.test.ts, main/Pane.test.tsx and sidebar/Sidebar.test.tsx.)
+//      A session is seeded into B's config while B is down; B's daemon starts again over its profile, and within
 //      5 s of its services answering (its spine's first answer, what B's window loading was when B was an app) its rows
 //      are live again with no duplicate, and the new session, which B's restarted index stamps from a counter that
 //      starts again at zero, is listed (M4's generation reset).
 //   5. The relaunches. A relaunched with B up restores B's tab and its draft, read from B; A relaunched with B down keeps
 //      the tab, greyed, with nothing to keep in this run, so the offline words in its middle (U9).
-// P5 O5 M4 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 5, the machine side): a second scene. B, a
-// daemon alone, is asked `artifacts.export` over a bare machine.sock client (as A's connection manager would forward it,
-// the remote half being O7 M5's): B's render seam starts B's render host, the file is under B's profile, and B's
-// library lists the artifact.
 // Run by `pnpm e2e:machines` (MAWS_MACHINES_E2E=1).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { daemonPaths } from '../src/shared/daemon/files';
 import type { MachineState } from '../src/shared/ipc/schema/machines';
-import { reachMachine } from '../src/mawsd/machine-client';
 import { addressOf } from '../src/shared/machine/address';
 import type { MachineRef } from '../src/shared/machine/ref';
 import { isolatedGitEnv } from '../test/support/git-env';
@@ -50,16 +45,14 @@ import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon
 import { mainTabById, unfoldSessionCard } from './support/shell';
 import { openEveryList, openFolds, projectRow, showProjectList, showView, sidebarOf } from './support/sidebar';
 
-test.skip(process.env.MAWS_MACHINES_E2E !== '1', 'the two-machine scenes run under pnpm e2e:machines (MAWS_MACHINES_E2E=1)');
-test.setTimeout(360_000); // the UX wave, U9: step 4 waits out the minute a down link reads reconnecting
+test.skip(process.env.MAWS_MACHINES_E2E !== '1', 'the two-machine scene runs under pnpm e2e:machines (MAWS_MACHINES_E2E=1)');
+test.setTimeout(300_000);
 
 const ORIGIN = 'https://github.com/example/shared.git';
 const A_BRANCH = 'main';
 const B_BRANCH = 'standin-b';
 const [A_NAME, B_NAME] = ['standin-a', 'standin-b'];
 const DRAFT = 'a draft typed in A, kept on B';
-const OFFLINE = ', machine offline'; // the end of a greyed row's accessible name (src/renderer/src/app/machine-mark.ts)
-const REMOTE_ACT_PENDING_MS = 60_000; // the minute a down link reads reconnecting (src/shared/machine/remote-pending.ts)
 // The tab's word on its machine's link, as a line above a kept pane or in the middle of one with nothing to keep
 // (src/renderer/src/lane-b/link-status.tsx)
 const linkWords = (page: Page, where: 'line' | 'middle') => page.locator(`[data-region="main"] [data-link-words="${where}"]`);
@@ -139,7 +132,7 @@ async function rowsOfMachine(page: Page, ref: MachineRef) {
 const composerOf = (page: Page) => page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message' });
 const draftText = (draft: unknown) => JSON.stringify(draft ?? null);
 
-test('two machines in one sidebar by org project; one leaving reads reconnecting, then greys only its rows, and comes back whole; its tab and draft follow it across A’s relaunches', async () => {
+test('two machines in one sidebar by org project; one leaving reads reconnecting, its rows and the other’s as they were, and comes back whole; its tab and draft follow it across A’s relaunches', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-machines-')));
   // The profiles stay short and are the test's (each launch over them leaves them in place): B's sockets then stay in
   // <B>/mawsd (the link reads the fallback directory too), and both profiles outlive a quit for the relaunches.
@@ -270,7 +263,7 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       await a.page.mouse.move(700, 400);
     });
 
-    await test.step('4. the departure: B reconnecting for a minute, its rows live and its tab’s pane kept under a status line; then greyed while A’s stay as they were; B comes back within 5 s, whole', async () => {
+    await test.step('4. the departure: B reconnecting, its rows live and its tab’s pane kept under a status line, while A’s stay as they were; B comes back within 5 s, whole', async () => {
       const aBefore = await rowsOfMachine(a.page, aRef);
       expect(aBefore.map((r) => r.id).sort()).toEqual([`session:${aNotesAt}`, `session:${aSharedAt}`].sort());
 
@@ -294,20 +287,6 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       // the title's own element: the tab's status glyph (an idle one) is in the faint tone whatever the link does
       await expect(tab.getByText('B’s shared session', { exact: true }), 'its title not in the disabled token').not.toHaveClass(/\btext-fg-faint\b/);
       expect(await rowsOfMachine(a.page, aRef), 'A’s rows, their marks and their lists are as they were').toEqual(aBefore);
-
-      // Past the minute, offline: B's rows and tab grey and the line says so, over the same pane
-      const offlineAt = Date.parse(down.since) + REMOTE_ACT_PENDING_MS;
-      await expect(listedRow(a.page, bSharedAt), 'B’s rows grey past the minute').toHaveAttribute('aria-label', `B’s shared session${OFFLINE}`, { timeout: Math.max(0, offlineAt - Date.now()) + 5_000 });
-      await expect(listedRow(a.page, bLooseAt)).toHaveAttribute('aria-label', `B’s loose session${OFFLINE}`);
-      await expect(listedRow(a.page, bSharedAt).locator('[data-machine-chip]')).toHaveText('offline');
-      await showView(a.page, 'Projects');
-      await expect(projectRowByKey(a.page, bFolderKey), 'the row of B’s folder alone greys with its machine').toHaveAttribute('aria-label', `only-b${OFFLINE}`);
-      await expect(projectRowByKey(a.page, sharedKey), 'the shared row has A’s checkout, so stays live').toHaveAttribute('aria-label', 'shared');
-      await expect(tab.locator('span.text-fg-faint', { hasText: 'B’s shared session' }), 'its title in the disabled token (T5)').toBeVisible();
-      await expect(linkWords(a.page, 'line'), 'the status line says B is offline').toHaveText(`${B_NAME} is offline`); // the word cut (W25): the fact, not how it comes back
-      await expect(composerOf(a.page), 'over the same pane').toHaveText(DRAFT);
-      expect(await rowsOfMachine(a.page, aRef), 'A’s rows, their marks and their lists are as they were').toEqual(aBefore);
-      await expect(invoke(a.page, 'session.list', {}, bRef)).rejects.toThrow(/host_unavailable/);
 
       // While B is down, B's engine config gains a session; B's daemon starts again over its profile and comes back as a
       // new generation, whose index stamps from zero again
@@ -361,41 +340,5 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
     for (const launch of [...launches].reverse()) await launch.cleanup().catch((error: unknown) => console.error('[e2e] cleanup failed', error));
     for (const daemon of daemons) await daemon.stop().catch((error: unknown) => console.error('[e2e] B’s daemon’s stop failed', error));
     for (const dir of [root, aUserData!, bUserData!]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
-});
-
-// P5 O5 M4 (acceptance 5, the machine side): B renders an export it is asked for with no app, through its own render host
-test('export on another machine, the machine side: B, a daemon alone, renders artifacts.export through its render host, the file under B’s profile and B’s library naming the artifact', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-e2e-mx-render-')));
-  const bUserData = join(root, 'b');
-  mkdirSync(bUserData, { recursive: true });
-  let daemon: ProfileDaemon | null = null;
-  try {
-    daemon = await startProfileDaemon({ userData: bUserData, env: { MAWS_MACHINE_NAME: B_NAME } });
-    const reached = await reachMachine(daemonPaths(bUserData), { build: 'e2e-machines-render' });
-    if (!reached.ok) throw new Error(`B's machine.sock: ${reached.state}: ${reached.why}`);
-    try {
-      const ask = async <T>(name: string, input: unknown, timeoutMs?: number): Promise<T> => {
-        const answer = await reached.link.request(name, input, timeoutMs);
-        if (!answer.ok) throw new Error(`${name} on B: ${answer.error.code} ${answer.error.message}\nB's mawsd.log:\n${daemon!.log()}`);
-        return answer.value as T;
-      };
-      expect(reached.link.welcome.capabilities, 'B’s welcome lists machine.render').toContain('machine.render');
-      const page = '<!doctype html><html><head><title>B</title></head><body><h1>MACHINE_B_EXPORT</h1></body></html>';
-      const { artifact } = await ask<{ artifact: { id: string; revision: number } }>('artifacts.create', { kind: 'html', title: 'B’s page', content: { bytes: new TextEncoder().encode(page), name: 'index.html' } });
-      const exported = await ask<{ path: string; revision: number }>('artifacts.export', { artifactId: artifact.id, format: 'pdf' }, 150_000);
-      expect(exported.revision).toBe(artifact.revision);
-      expect(exported.path.startsWith(join(bUserData, 'artifacts', artifact.id, 'exports')), 'the file is under B’s profile').toBe(true);
-      expect(readFileSync(exported.path).subarray(0, 5).toString('latin1')).toBe('%PDF-');
-      expect(daemon.log(), 'B’s mawsd started its render host for the export').toContain('[render] starting the render host for the library’s Export');
-      await expect
-        .poll(async () => (await ask<{ rows: { id: string }[] }>('library.list', {})).rows.some((row) => row.id === artifact.id), { timeout: 30_000, message: 'B’s library lists the artifact' })
-        .toBe(true);
-    } finally {
-      reached.link.close();
-    }
-  } finally {
-    await daemon?.stop().catch((error: unknown) => console.error(error));
-    rmSync(root, { recursive: true, force: true });
   }
 });

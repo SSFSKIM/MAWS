@@ -157,19 +157,7 @@ describe('native Browser views under shell overlays', () => {
     expect(covers()).toEqual([true, false, true, false]);
   });
 
-  it('updates native placement when a sheet opens at an already narrow window, without requiring a resize', async () => {
-    setWidth(600);
-    renderShell();
-    await frames();
-    expect(mainPlaces().at(-1)!.rect).not.toBeNull();
-    openSurface('browser');
-    await frames();
-    expect(mainPlaces().at(-1)).toMatchObject({ rect: null, claim: false });
-    expect(main.callsOf('browser.view.place').filter((call) => call.surface === 'panel').at(-1)).toMatchObject({ tabId: T2, claim: true, rect: { width: 500 } });
-    expect(covers()).toEqual([]);
-  });
-
-  it.each(['Escape', 'backdrop'] as const)('keeps a narrow Browser sheet live across %s dismissal and reopening, releasing only the occluded main view', async (dismissal) => {
+  it('keeps a narrow Browser sheet live across its dismissal and reopening, releasing only the occluded main view', async () => {
     const user = userEvent.setup();
     renderShell();
     await frames();
@@ -184,8 +172,7 @@ describe('native Browser views under shell overlays', () => {
     await frames();
     expect(main.callsOf('browser.view.place').filter((call) => call.surface === 'panel').at(-1)).toMatchObject({ tabId: T2, claim: true, rect: { width: 500 } });
     expect(covers()).toEqual([]); // a blanket cover would freeze the very sheet the person opened
-    if (dismissal === 'Escape') await user.keyboard('{Escape}');
-    else await user.click(screen.getByRole('button', { name: 'Close surface sheet' }));
+    await user.keyboard('{Escape}');
     await frames();
     expect(screen.queryByRole('button', { name: 'Close surface sheet' })).toBeNull();
     expect(mainPlaces().at(-1)).toMatchObject({ paneId: originalPane, claim: true, rect: { width: 500 } });

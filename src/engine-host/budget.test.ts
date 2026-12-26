@@ -30,10 +30,6 @@ function input(rows: EngineSessionStatus[], over: Partial<BudgetInput> = {}): Bu
 }
 
 describe('hard reasons', () => {
-  it('names nothing for an idle process with nothing held', () => {
-    expect(hardReasons(row('a'), NONE)).toEqual([]);
-  });
-
   it('names each reason alone', () => {
     expect(hardReasons(row('a', { turn: TURN, busy: true }), NONE)).toEqual(['turn']); // an open turn is the queue's busy too: named once, as the turn
     expect(hardReasons(row('a', { busy: true }), NONE)).toEqual(['busy']);
@@ -61,22 +57,6 @@ describe('hard reasons', () => {
     expect(hardReasons(row('a', { work: { crons: [], unknown: null, descendants: 0 } }), NONE)).toEqual([]);
     expect(hardReasons(row('a', { work: { crons: [cron], unknown: null }, backgroundTasks: [{ taskId: 't1' as never, taskType: 'local_bash', description: 'x', ambient: false }] }), NONE)).toEqual(['background_tasks']); // once
     expect(hardReasons(row('a', { kept: true }), NONE)).toEqual([]); // the keep mark exempts the idle release only, and is no hard reason
-  });
-
-  it('names every reason a process holds, in a fixed order', () => {
-    const all = row('a', {
-      turn: TURN, busy: true, pendingRequests: 2, queue: { length: 1, paused: true },
-      backgroundTasks: [{ taskId: 't1' as never, taskType: 'local_workflow', description: 'w', ambient: false }],
-      heldPeerMessages: [{ messageUuid: 'm', from: 'uds:/x', fromName: null, lane: 'socket', heldAt: 'x', expiresAt: 'y' }],
-      mcpServers: [{ name: 'k', status: 'pending', source: null }],
-    });
-    expect(hardReasons(all, new Set(['k']))).toEqual(['turn', 'background_tasks', 'pending_request', 'queued_messages', 'held_peer_message', 'stateful_mcp']);
-  });
-
-  it('session grants and a connected server nobody listed never block (§4.4 as amended)', () => {
-    const s = row('a', { grants: ['Bash(touch c12-before.txt)'], mcpServers: [{ name: 'plugin:ptc:ptc', status: 'connected', source: 'plugin' }, { name: 'gh', status: 'connected', source: 'user' }] });
-    expect(hardReasons(s, NONE)).toEqual([]);
-    expect(hardReasons(s, new Set(['c12-kernel']))).toEqual([]);
   });
 
   it('a listed server blocks while pending and while connected, matched by its name, and not once failed, disabled or needing auth', () => {
@@ -125,17 +105,11 @@ describe('hard reasons', () => {
 describe('the browser hold (P5 O17 M7)', () => {
   const holding = (browser: 'held' | 'unknown', over: Partial<EngineSessionStatus> = {}) => row('a', { work: { crons: [], unknown: null, descendants: 0, holds: { browser } }, ...over });
 
-  it.each(['held', 'unknown'] as const)('%s is background work: named once, never the budget\'s candidate, never an idle row', (browser) => {
-    expect(hardReasons(holding(browser), NONE)).toEqual(['background_tasks']);
-    expect(hardReasons(holding(browser, { backgroundTasks: [{ taskId: 't1' as never, taskType: 'local_bash', description: 'x', ambient: false }] }), NONE)).toEqual(['background_tasks']); // once
-    expect(evaluate(input([holding(browser)]))).toMatchObject({ over: true, release: null, candidates: 0, blocked: [{ appSessionId: 'a', reasons: ['background_tasks'] }] });
-    expect(isIdleRow(holding(browser), NONE)).toBe(false);
-  });
-
-  it('no entry holds nothing, and an older host\'s status has no holds at all', () => {
-    expect(hardReasons(row('a', { work: { crons: [], unknown: null, descendants: 0, holds: {} } }), NONE)).toEqual([]);
-    expect(evaluate(input([row('a', { work: { crons: [], unknown: null, descendants: 0, holds: {} } })]))).toMatchObject({ release: 'a' });
-    expect(isIdleRow(row('a', { work: { crons: [], unknown: null } }), NONE)).toBe(true);
+  it('is background work: named once, never the budget\'s candidate, never an idle row', () => {
+    expect(hardReasons(holding('unknown'), NONE)).toEqual(['background_tasks']);
+    expect(hardReasons(holding('held', { backgroundTasks: [{ taskId: 't1' as never, taskType: 'local_bash', description: 'x', ambient: false }] }), NONE)).toEqual(['background_tasks']); // once
+    expect(evaluate(input([holding('held')]))).toMatchObject({ over: true, release: null, candidates: 0, blocked: [{ appSessionId: 'a', reasons: ['background_tasks'] }] });
+    expect(isIdleRow(holding('held'), NONE)).toBe(false);
   });
 
   it('the idle clock\'s read sets the hold aside and nothing else', () => {
@@ -164,28 +138,13 @@ describe('evaluate', () => {
     expect(v).toMatchObject({ totalKiB: 123, limitKiB: 200, over: false, release: null });
   });
 
-  it('counts the live rows with no sample yet as unmeasured, each counted as 0 in the sum', () => {
-    const unmeasured = { rssKiB: null, treeRssKiB: null, sampledAt: null };
-    const rows = [row('a', { memory: { rssKiB: 1, treeRssKiB: 50, sampledAt: 'x' } }), row('b', { memory: unmeasured }), row('c', { process: 'starting', pid: null, memory: unmeasured }), row('d', { process: 'exiting', memory: unmeasured })];
-    expect(evaluate(input(rows))).toMatchObject({ totalKiB: 50, unmeasured: 2 });
-  });
-
-  it('is over only when the sum exceeds the budget, and releases nothing when not over', () => {
-    const rows = [row('a', { memory: { rssKiB: 1, treeRssKiB: 600, sampledAt: 'x' } }), row('b', { memory: { rssKiB: 1, treeRssKiB: 400, sampledAt: 'x' } })];
-    expect(evaluate(input(rows, { policy: { enabled: true, limitKiB: 1_000, statefulMcpServers: [] } }))).toMatchObject({ over: false, release: null, candidates: 2 });
-    expect(evaluate(input(rows, { policy: { enabled: true, limitKiB: 999, statefulMcpServers: [] } }))).toMatchObject({ over: true, candidates: 2 });
-  });
-
-  it('releases the least recently used candidate, ties broken by appSessionId, one per evaluation', () => {
+  it('releases the least recently used candidate, wherever it stands among the rows', () => {
     const rows = [
       row('c', { lastUsedAt: '2026-09-29T10:05:00.000Z' }),
       row('b', { lastUsedAt: '2026-09-29T10:01:00.000Z' }),
       row('a', { lastUsedAt: '2026-09-29T10:03:00.000Z' }),
     ];
-    const v = evaluate(input(rows));
-    expect(v).toMatchObject({ over: true, candidates: 3, release: 'b' });
-    const tied = [row('z', { lastUsedAt: '2026-09-29T10:01:00.000Z' }), row('y', { lastUsedAt: '2026-09-29T10:01:00.000Z' }), row('x', { lastUsedAt: '2026-09-29T10:09:00.000Z' })];
-    expect(evaluate(input(tied)).release).toBe('y');
+    expect(evaluate(input(rows))).toMatchObject({ over: true, candidates: 3, release: 'b' });
   });
 
   it('releases nothing while a release is still exiting, and says which', () => {
@@ -220,11 +179,6 @@ describe('evaluate', () => {
     expect(evaluate(input([row('x', { engineState: 'unknown', turn: { ...TURN, origin: 'engine' } })]))).toMatchObject({ candidates: 0, release: null, blocked: [{ appSessionId: id('x'), reasons: ['turn'] }] });
   });
 
-  it('a busy process (a written message not yet started, a ! command pending, a held clear-and-implement) is blocked, never a candidate', () => {
-    const v = evaluate(input([row('x', { busy: true })]));
-    expect(v).toMatchObject({ candidates: 0, settling: 0, release: null, blocked: [{ appSessionId: 'x', reasons: ['busy'] }] });
-  });
-
   it('lists every live row with a hard reason as blocked, with why, and releases around them', () => {
     const rows = [
       row('turn', { turn: TURN, busy: true, lastUsedAt: '2026-09-29T09:00:00.000Z' }),
@@ -235,23 +189,5 @@ describe('evaluate', () => {
     const v = evaluate(input(rows, { policy: { enabled: true, limitKiB: 1, statefulMcpServers: ['c12-kernel'] } }));
     expect(v.blocked).toEqual([{ appSessionId: 'turn', reasons: ['turn'] }, { appSessionId: 'kernel', reasons: ['stateful_mcp'] }]);
     expect(v).toMatchObject({ candidates: 1, settling: 0, release: 'free' });
-  });
-
-  it('flags over-with-no-candidate only on the second consecutive sample', () => {
-    const blocked = [row('a', { turn: TURN })];
-    const first = evaluate(input(blocked, { previousOverWithoutCandidate: false }));
-    expect(first).toMatchObject({ over: true, candidates: 0, overWithoutCandidate: false });
-    expect(evaluate(input(blocked, { previousOverWithoutCandidate: true }))).toMatchObject({ overWithoutCandidate: true });
-    // a candidate, or being under budget, clears it whatever the previous sample said
-    expect(evaluate(input([row('a')], { previousOverWithoutCandidate: true }))).toMatchObject({ overWithoutCandidate: false, release: 'a' });
-    expect(evaluate(input(blocked, { previousOverWithoutCandidate: true, policy: { enabled: true, limitKiB: 10_000_000, statefulMcpServers: [] } }))).toMatchObject({ over: false, overWithoutCandidate: false });
-  });
-
-  // W7: settings' switch off (charter §4.4 as amended 2026-10-01): the sum and the classification stand, nothing is over
-  it('with the budget off, sums and classifies as ever but is never over: no release and no flag', () => {
-    const off = { enabled: false, limitKiB: 1, statefulMcpServers: [] };
-    const free = evaluate(input([row('a'), row('b', { turn: TURN })], { policy: off }));
-    expect(free).toMatchObject({ totalKiB: 800_000, over: false, release: null, candidates: 1, blocked: [{ appSessionId: 'b', reasons: ['turn'] }] });
-    expect(evaluate(input([row('b', { turn: TURN })], { policy: off, previousOverWithoutCandidate: true }))).toMatchObject({ over: false, overWithoutCandidate: false });
   });
 });

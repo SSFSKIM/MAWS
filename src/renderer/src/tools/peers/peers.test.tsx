@@ -121,6 +121,18 @@ describe('the list', () => {
     expect(rows('ended')).toHaveLength(12);
   });
 
+  it('does not say a session has no peers while its machine, away, is out of the listing', async () => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-06T00:00:00Z', generation: 1 } as never]);
+    try {
+      await mount(addressOf(OTHER_MACHINE, 'app-elsewhere' as AppSessionId));
+      await answer(read(1));
+      expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini is offline');
+      expect(screen.queryByText('No peer sessions')).toBeNull();
+    } finally {
+      useMachines.getState().applyRoster([]);
+    }
+  });
+
   it('says a spawner the reader may not see in one line, and nothing else of it', async () => {
     await mount();
     await answer(read(1, { spawner: { kind: 'withheld' }, spawned: [] }));
@@ -133,9 +145,9 @@ describe('the list', () => {
     await mount();
     expect(screen.queryByText('No peer sessions')).toBeNull();
     expect(document.querySelector('[data-view="list"]')!.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByText('Reading peers…')).toBeTruthy();
+    expect(screen.getByText('Reading the peers of this session')).toBeTruthy();
     await answer(read(1));
-    expect(screen.queryByText('Reading peers…')).toBeNull();
+    expect(screen.queryByText('Reading the peers of this session')).toBeNull();
     expect(screen.getByText('No peer sessions')).toBeTruthy();
   });
 

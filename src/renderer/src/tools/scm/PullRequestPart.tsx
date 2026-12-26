@@ -86,6 +86,7 @@ function Branch({ appSessionId, directory, mark, ui, branch }: PullRequestPartPr
         <RefreshButton label={SUMMARY_COPY.refreshPrState} tip={checkedAt ? SUMMARY_COPY.checkedAt(formatClock(Date.parse(checkedAt))) : SUMMARY_COPY.refreshPrState} disabled={refreshing} onClick={() => void refresh()} />
       </div>
       {line.kind === 'untrusted' && <Sentence>{SUMMARY_COPY.prUntrusted}</Sentence>}
+      {line.kind === 'gh_unsure' && <Sentence>{onMachine(SUMMARY_COPY.ghUnsure[line.why])}</Sentence>}
       {line.kind === 'gh_missing' && (
         <Sentence>
           {`${onMachine(SUMMARY_COPY.ghMissing)} · `}

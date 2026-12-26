@@ -159,6 +159,16 @@ describe('locateSminos: the probe', () => {
     expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: 'relative/sminos' } }))).toMatchObject({ ok: false, reason: 'not-runnable' });
   });
 
+  it('takes a command that is only slow, and any failure before the shell has said its PATH, as no answer yet', async () => {
+    const m = machine();
+    const slow = join(m.root, 'slow', 'sminos');
+    mkdirSync(join(slow, '..'));
+    writeFileSync(slow, '#!/bin/sh\nexec sleep 30\n');
+    chmodSync(slow, 0o755);
+    expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: slow }, probeMs: 100 }))).toMatchObject({ ok: false, reason: 'no-answer' });
+    expect(await locateSminos(m.deps({ shellAnswered: false }))).toMatchObject({ ok: false, reason: 'no-answer' });
+  });
+
   it('takes a command killed by a signal as one that could not be started, never as a sminos too old for the sheet', async () => {
     const m = machine();
     const killed = join(m.root, 'k', 'sminos');

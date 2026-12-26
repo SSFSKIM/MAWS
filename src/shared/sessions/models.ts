@@ -20,21 +20,29 @@ export const ModelCatalogueSchema = z.strictObject({
 });
 export type ModelCatalogue = z.infer<typeof ModelCatalogueSchema>;
 
-// The five entries `reads.jsonl` seq 3 carries before the relay's aliases, which exist only through the relay and
-// arrive with the first routed launch. Haiku is the one that cannot hold auto mode and has no effort levels. W3: with the
-// resolved model and the effort levels, so an unstarted tab names what `default` runs and offers its levels before any
-// launch has listed the catalogue (the engine is pinned, so the fixture's rows are its rows). W9 (H4): Sonnet resolves to
-// `claude-sonnet-5-5[1m]`, as every pass3 recording lists it (`pass3/w4-question-partial.jsonl` the latest) and as the
-// owner's sessions report it; reads.jsonl's `claude-sonnet-5[1m]` predates it, so an exact match on the resolved id
-// (the selector's check mark, the mode menu's auto verdict) missed a running Sonnet session.
+// What the engine lists for a profile that names no model of its own, before the relay's aliases, which exist only through
+// the relay and arrive with the first routed launch. It stands in until a launch lists the catalogue, so an unstarted tab
+// names what `default` runs and offers its levels, and a running session's resolved id finds its row. The rows are a
+// recording's (spikes/protocol-probe/fixtures/uxwave/uxwave-builtin-models.jsonl, 2.1.357; models.test.ts compares them):
+// a release that lists a new model is recorded again, never typed in here. An alias with no version ("Opus") is titled by
+// the id it runs (`titleOf`).
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BUILTIN_MODELS: readonly ModelCatalogueEntry[] = Object.freeze([
-  { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5[1m]', supportedEffortLevels: LEVELS, supportsAutoMode: true, supportsFastMode: true },
-  { value: 'opus', displayName: 'Opus 5.5 (1M context)', resolvedModel: 'claude-opus-5-5[1m]', supportedEffortLevels: LEVELS, supportsAutoMode: true, supportsFastMode: true },
-  { value: 'fable', displayName: 'Fable 5.1', resolvedModel: 'claude-fable-5-1[1m]', supportedEffortLevels: LEVELS, supportsAutoMode: true },
-  { value: 'sonnet', displayName: 'Sonnet 5', resolvedModel: 'claude-sonnet-5-5[1m]', supportedEffortLevels: LEVELS, supportsAutoMode: true },
-  { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-haiku-4-5-20251001', supportsAutoMode: false },
+  { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-6', supportedEffortLevels: LEVELS, supportsAutoMode: true },
+  { value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6', supportedEffortLevels: LEVELS, supportsAutoMode: true },
+  { value: 'fable', displayName: 'Fable', resolvedModel: 'claude-fable-5-2', supportedEffortLevels: LEVELS, supportsAutoMode: true, supportsFastMode: true },
+  { value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'claude-sonnet-5-6', supportedEffortLevels: LEVELS, supportsAutoMode: true },
+  { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-haiku-5-5', supportedEffortLevels: LEVELS, supportsAutoMode: true },
 ]);
+
+// The context window a session on a catalogue row would run with, in tokens, where the engine host could work it out from
+// the machine's settings (src/engine-host/context-window.ts), under this key of the loose entry; null where it could not,
+// and nothing is said of the window then (a model's own maximum is not the window in force).
+export const EFFECTIVE_WINDOW = 'effectiveWindow';
+export function effectiveWindowOf(row: object): number | null {
+  const window = (row as Record<string, unknown>)[EFFECTIVE_WINDOW];
+  return typeof window === 'number' && window > 0 ? window : null;
+}
 
 // The relay's aliases for non-Anthropic providers (`claude/astra`, `claude/<vendor>/…`).
 export function isGatewayModel(value: string): boolean {
@@ -46,7 +54,7 @@ export const autoFallbackNotice = (fallback: PermissionMode): string => `Auto mo
 export const cannotHoldAutoNote = (model: string, fallback: PermissionMode): string => `Auto mode isn't available for ${model}. This session will use ${PERMISSION_MODE_LABELS[fallback]} instead.`;
 // The UX wave (obs 4): a launch on another machine falls back to that machine's mode, which this one doesn't know.
 export const cannotHoldAutoElsewhereNote = (model: string, machine: string): string => `Auto mode isn't available for ${model}. This session will use ${machine}'s fallback mode instead.`;
-export const GATEWAY_AUTO_NOTE = 'Auto-mode reviews for this model run locally on Sonnet 5 and count against your usage.';
+export const GATEWAY_AUTO_NOTE = 'Auto-mode reviews for this model run locally and count against your usage.'; // on the model the engine picks, which it does not say
 
 // A model that cannot hold auto mode, when auto is chosen (W3: with the fallback the launch will set; the UX wave, obs 4:
 // another machine's, `{ machine }`, by its name alone); else a gateway model's local auto-mode lane (§19), when the mode

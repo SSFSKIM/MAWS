@@ -22,9 +22,6 @@ const c3Events = {
   // reader in another process (main's mirror) hears the restored marks in band; an emitter that restores nothing omits it.
   'attention.changed': z.strictObject({ appSessionId: AppSessionIdSchema, items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema).optional() }),
 } as const;
-
-export const C3_ATTENTION_COMMANDS = Object.keys(c3Commands) as (keyof typeof c3Commands)[];
-export const C3_ATTENTION_EVENTS = Object.keys(c3Events) as (keyof typeof c3Events)[];
 // C3 end
 
 // C5 start: the notifier's events and the queued navigation (C5 execution document, Interfaces "X2 — attention.*"). Owner
@@ -74,6 +71,7 @@ const windowFocusCommands = {
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const windowFocusEvents = {
   'attention.windowFocusChanged': WindowFocusSchema,
+  'attention.showAsked': z.strictObject({ appSessionId: AppSessionIdSchema }), // the Messages page's word to this machine's own app: bring its window forward on the session
 } as const satisfies Record<`attention.${string}`, z.ZodType>;
 
 export const commands = {

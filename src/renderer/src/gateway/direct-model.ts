@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { EffortSchema, type Effort } from '@shared/engine/launch-spec';
 import type { AppSessionId } from '@shared/graph/ids';
+import { titleOf } from '@shared/sessions/model-label';
 import { effortsOf, type ModelRow } from '../widgets/model';
 import type { SwitchAnswer } from './switch-route';
 
@@ -20,7 +21,7 @@ export function directChoice(entry: ModelRow, currentEffort: Effort | null): Swi
     const below = admitted.filter((e) => EFFORTS.indexOf(e) <= EFFORTS.indexOf(currentEffort));
     effort = below.at(-1) ?? admitted[0] ?? null;
   }
-  return { model: entry.value, displayName: entry.displayName, effort };
+  return { model: entry.value, displayName: titleOf(entry), effort };
 }
 
 // The row preselected: `default` when the Claude group has it, else its first.

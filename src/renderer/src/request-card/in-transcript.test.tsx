@@ -253,14 +253,14 @@ describe('a waiting plan its terminal settled before its result arrived', () => 
 
 describe('the call that waits, on its own row', () => {
   const cell = (id: string) => document.querySelector<HTMLElement>(`[data-cell-id="cell:${id}"]`);
-  it('reads Waiting for approval with no counts while its prompt waits, as running once allowed; a request with no call id leaves its label', async () => {
+  it('reads Waiting for your approval with no counts while its prompt waits, as running once allowed; a request with no call id leaves its label', async () => {
     const { question, prompt, second } = scene();
     await mount([question, prompt, { ...second, request: { ...second.request, toolUseId: null } }]);
     act(() => useTranscriptStore.getState().expandAll(APP));
     await waitFor(() => expect(cell('b1')).not.toBeNull());
     expect(document.body.textContent).not.toMatch(/answer below|Composer paused/); // (k): no pointer row, nothing paused
     expect(cell('b1')!.hasAttribute('data-waiting')).toBe(true);
-    expect(cell('b1')!.querySelector('.transcript-cell-label')?.textContent).toBe('Waiting for approval: make check');
+    expect(cell('b1')!.querySelector('.transcript-cell-label')?.textContent).toBe('Waiting for your approval: make check');
     expect(cell('b2')!.hasAttribute('data-waiting')).toBe(false);
     list([question]);
     await waitFor(() => expect(cell('b1')!.hasAttribute('data-waiting')).toBe(false));

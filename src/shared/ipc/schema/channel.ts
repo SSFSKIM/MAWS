@@ -61,7 +61,9 @@ export type SheetOutcomeFacts = z.infer<typeof SheetOutcomeFactsSchema>;
 
 // What a source hands the journal: everything but the journal's own id, and a sheet outcome's structure where the lane
 // has it (never stored).
-export const NewHostEntrySchema = HostEntrySchema.omit({ id: true }).extend({ outcome: SheetOutcomeFactsSchema.optional() });
+// `call` (the Messages page, docs/doperpowers/specs/2026-12-24-messages-page-design.md): the id of the tool call the entry
+// was, by which an answer names its question. Kept in the journal's row for this machine's own page, and never on an entry.
+export const NewHostEntrySchema = HostEntrySchema.omit({ id: true }).extend({ outcome: SheetOutcomeFactsSchema.optional(), call: z.string().min(1).max(200).optional() });
 export type NewHostEntry = z.infer<typeof NewHostEntrySchema>;
 
 export const commands = {

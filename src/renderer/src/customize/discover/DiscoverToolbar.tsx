@@ -14,7 +14,7 @@ import { useNow } from '../../app/use-now';
 import { ToolsLine } from '../ToolsLine';
 import { DISCOVER as D } from './copy';
 import { useCatalogHome, useCatalogRefresh, useCatalogSources } from './read';
-import { NO_CHOICES, setChoices, useDiscoverStore } from './store';
+import { NO_CHOICES, useDiscoverStore, useSetChoices } from './store';
 
 type Tab = CatalogTab; // P4-AGG M4: Connectors too
 const CHIPS: readonly CatalogChip[] = ['anthropic', 'partner', 'community', 'added'];
@@ -43,6 +43,7 @@ export function sourceWords(status: CatalogSourceStatus, now: number): string {
 
 export function DiscoverToolbar({ tab, add }: { tab: Tab; add?: React.ReactNode }) {
   const text = useDiscoverStore((s) => s[tab].text);
+  const setChoices = useSetChoices();
   const sources = useCatalogSources();
   const { refresh, running } = useCatalogRefresh();
   const now = useNow();
@@ -103,6 +104,7 @@ function Removable({ name, onRemove }: { name: string; onRemove(): void }) {
 
 export function FilterRow({ tab, cwd }: { tab: Tab; cwd: string | null }) {
   const choices = useDiscoverStore((s) => s[tab]);
+  const setChoices = useSetChoices();
   const home = useCatalogHome(tab, cwd);
   const categories = home.data?.categories ?? [];
   const words: Record<string, string> = { [ANY]: D.anyCategory, ...Object.fromEntries(categories.map((c) => [c.value, `${c.title} · ${c.total}`])) };

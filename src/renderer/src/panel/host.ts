@@ -19,6 +19,7 @@ import { currentTabRetention } from '../keymap/actions-runtime';
 import { useLayout, type LayoutState, landedIn } from '../stores/layout';
 import { foldEnded } from '../stores/layout-model'; // P4-B3x: foldEnded
 import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
+import { heldRecord } from '../lane-a/terminal-records';
 import { useSessions } from '../stores/sessions';
 import { askEditorHostClose, clearEditorHost } from './editor-host'; // P3-G
 import { groupForOpen, sideGroups, surfaceRefs, surfaceScope, surfaceSession, surfaceTabs, type SideGroupName } from './surface-model';
@@ -113,7 +114,7 @@ const selectionOf = (appSessionId: AppSessionId | null): string | null =>
   appSessionId === null ? layout().panelActiveNoSession : (layout().panelBySession.get(appSessionId)?.activeTabId ?? null);
 
 // UX wave U8b: the upper (or only) group's tab in view; none while the column is hidden.
-export const selectedPanelTabId = (state: LayoutState = layout()): string | null => surfaceTabs(state, surfaceSession(state))[0]?.id ?? null;
+const selectedPanelTabId = (state: LayoutState = layout()): string | null => surfaceTabs(state, surfaceSession(state))[0]?.id ?? null;
 
 // C5's own test for which sessions keep a layout list (`ipc/events.ts`, the predicate handed to `hydrate`).
 const known = (appSessionId: AppSessionId): boolean =>
@@ -147,16 +148,15 @@ export function ensureShownInstances(tabs: PanelTabRef[], appSessionId: AppSessi
   for (const ref of tabs) {
     const tool = tools.get(ref.toolId);
     if (!tool || instances.has(ref.id)) continue;
-    createInstance(ref, tool, { appSessionId, session: sessionRecord(appSessionId), instanceId: ref.id, params: restoredParams(ref.id), restored: true });
+    createInstance(ref, tool, { appSessionId, session: heldRecord(appSessionId), instanceId: ref.id, params: restoredParams(ref.id), restored: true });
   }
 }
 
 // Ensure-instance for a re-target: a restored ref whose list was never shown has none yet.
 function ensureInstance(ref: PanelTabRef, tool: AnyTool, target: AppSessionId | null): Instance {
-  return instances.get(ref.id) ?? createInstance(ref, tool, { appSessionId: target, session: sessionRecord(target), instanceId: ref.id, params: restoredParams(ref.id), restored: true });
+  return instances.get(ref.id) ?? createInstance(ref, tool, { appSessionId: target, session: heldRecord(target), instanceId: ref.id, params: restoredParams(ref.id), restored: true });
 }
 
-const sessionRecord = (appSessionId: AppSessionId | null) => (appSessionId === null ? null : (useSessions.getState().records.get(appSessionId) ?? null));
 
 function disposeInstance(tabId: string): void {
   const instance = instances.get(tabId);
@@ -344,7 +344,7 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
   }
   const tabId = id ?? mintTabId(tool.id);
   const ref: PanelTabRef = { id: tabId, toolId: tool.id, pinned: pin };
-  createInstance(ref, tool, { appSessionId: target, session: sessionRecord(target), instanceId: tabId, params });
+  createInstance(ref, tool, { appSessionId: target, session: heldRecord(target), instanceId: tabId, params });
   // Without `activate` the tab joins the strip and replaces nothing (a plugin roster's passive add; UX wave U8b, M2, decision 2). With two groups
   // it joins the one `groupFor` names (M3).
   if (add.at === undefined) writeRefs(target, (refs) => [...refs, ref], groupFor(target, tool.id, add.group));
@@ -358,7 +358,7 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
 // a new id) and moves the restored id's place in every scope, in view or remembered, to it.
 function replaceRestored(existing: PanelTabRef, add: Add, id: string): string {
   const ref: PanelTabRef = { id, toolId: add.tool.id, pinned: add.pin || existing.pinned };
-  createInstance(ref, add.tool, { appSessionId: add.target, session: sessionRecord(add.target), instanceId: id, params: add.params });
+  createInstance(ref, add.tool, { appSessionId: add.target, session: heldRecord(add.target), instanceId: id, params: add.params });
   layout().replaceTool(existing.id, ref);
   aliases.set(existing.id, id);
   if (add.activate) activateIn(add.target, id);

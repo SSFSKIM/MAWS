@@ -68,12 +68,12 @@ export function usePluginsRead<N extends PluginsRead>(command: N, cwd: string | 
 // answer came, since Settings › Engine may have chosen another binary meanwhile (E8 whole-branch review), nor while it
 // failed or names no binary (M2 review). `reread` answers the fresh read alone: a failed one is an error even when an
 // earlier answer is cached.
-export function usePluginsEnv(): PluginsReadResult<CommandOutput<'plugins.env'>> & { reread(): Promise<PluginsReadResult<CommandOutput<'plugins.env'>>> } {
+export function usePluginsEnv(enabled = true): PluginsReadResult<CommandOutput<'plugins.env'>> & { reread(): Promise<PluginsReadResult<CommandOutput<'plugins.env'>>> } {
   const active = useContext(WidgetReadPolicyContext).mode === 'active';
   const query = useQuery<CommandOutput<'plugins.env'>, IpcCommandError>({
     queryKey: ['maws', 'plugins.env', {}],
     queryFn: () => invokeRead('plugins.env', {}),
-    enabled: active,
+    enabled: active && enabled,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });

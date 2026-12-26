@@ -24,7 +24,7 @@ export interface GitDiagnosticsStore {
 
 const same = (a: GitCheckout | null, b: GitCheckout | null) => a?.machine === b?.machine && a?.directory === b?.directory;
 
-export function createGitDiagnosticsStore(client: MawsBridge) {
+function createGitDiagnosticsStore(client: MawsBridge) {
   // The directory whose watch main is holding for this page, if any.
   let held: GitCheckout | null = null;
   const unwatch = ({ machine, directory }: GitCheckout) => void client.invoke('git.unwatch', { directory }, { machine });

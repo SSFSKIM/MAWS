@@ -107,8 +107,8 @@ describe('the pty host in socket mode', () => {
     await until(() => pty.exit.mock.calls.length === 1);
     expect(pty.exit).toHaveBeenCalledWith(0);
     expect(isAlive(pid)).toBe(false);
+    await welcomed.closed; // what the host sent before it exited is read by the time its connection closes
     expect(welcomed.messages).toContainEqual({ t: 'evt', name: 'pty.exit', payload: { ptyId, exitCode: 0, signal: 1 } }); // SIGHUP, the ladder's first rung
-    await welcomed.closed;
     expect(existsSync(join(dir, 'host.lock'))).toBe(false);
     expect(existsSync(join(dir, 'host.sock'))).toBe(false);
   });

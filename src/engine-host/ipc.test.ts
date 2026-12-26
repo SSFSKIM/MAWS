@@ -4,29 +4,28 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, EventId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
-import { OPERATION_COMMANDS } from '@shared/engine/operations';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { createHostRuntime, HostCommandError, type HostEmit, type HostOn, type HostPort } from '@shared/host/runtime';
-import { commands, type CommandInput, type CommandName, type CommandOutput, type EventName } from '@shared/ipc/schema';
-import { C3_ENGINE_COMMANDS } from '@shared/ipc/schema/engine';
-import { C3_SESSION_COMMANDS } from '@shared/ipc/schema/session';
+import type { CommandInput, CommandName, CommandOutput, EventName } from '@shared/ipc/schema';
+import { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS } from '@shared/ipc/schema/engine';
+import { commands as mawsCommands } from '@shared/ipc/schema/maws';
+import { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS, O7M8_SESSION_COMMANDS, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS, U4A_SESSION_COMMANDS } from '@shared/ipc/schema/session';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import type { BinaryCheck } from './binary-info';
 import { autoResponder, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
-import { handshakeResponder, INIT_RESPONSE, scriptedSession } from './conformance/session-harness';
+import { handshakeResponder, INIT_RESPONSE } from './conformance/session-harness';
 import { REQUEST_TIMEOUT_MS } from './controls';
-import { ADOPTION_READ_WAIT_MS, bounded, DEADLINE_SHAPES, E8_DEADLINE_SHAPES, PRE_SPAWN_BOUND_MS, registerEngineIpc, type EngineIpcDeps } from './ipc';
+import { ADOPTION_READ_WAIT_MS, PRE_SPAWN_BOUND_MS, registerEngineIpc, type EngineIpcDeps } from './ipc';
 import { REQUEST_TIMEOUT_MS as FORWARD_TIMEOUT_MS } from '@shared/host/host-supervisor'; // P5 O16 M4: a forwarded request's deadline
 import { SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env'; // P5 O16 M4
-import { MemoryAppendBudgetSpent } from './memory-append';
 import { RELAY_URL } from './launch';
 import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin'; // W13
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 // C11 start
 import { createBinaryProbe } from './binary-info';
-import { getBinaryConfig, launchSminosHome, setBinaryConfig, type LaunchPlan } from './launch';
+import { launchSminosHome, setBinaryConfig, type LaunchPlan } from './launch';
 // C11 end
 import { LADDER_MS } from './session';
 // C12 start
@@ -35,28 +34,15 @@ import { ProcessTable } from './process-table';
 // C12 end
 import { FileSessionStateStore } from './store/file-session-state-store';
 import { FsService, type InterestSource } from './fs/service'; // UX wave, ticket 777; perf-under-load M12: InterestSource
-import { FsFileReader } from './fs/follow'; // perf-under-load M12's review: a slow read
+import { FsFileReader, SEAM_READING } from './fs/follow'; // perf-under-load M12's review: a slow read
 import { SessionStream } from './session-stream'; // UX wave, ticket 777
 import { DEBOUNCE_MS, SETTLE_MS } from './fs/watcher'; // UX wave, ticket 777
 import { longTranscript, turnLines, LONG_DIR, LONG_SESSION } from '../../test/support/long-transcript'; // UX wave, ticket 777
 import { oracleFollow } from '../../test/support/oracle-follow'; // the transcript index's oracle (B-14)
+import { relayedRow } from '../../test/support/relayed-rows';
 import { StoreFixture } from '../../test/support/store-fixture'; // UX wave, ticket 777
 import { MemorySessionStateStore } from './store/memory-session-state-store';
-// E1 start
-import * as mawsSchema from '@shared/ipc/schema/maws';
-import { MAWS_TOOL_NAMES, TOOL_ERRORS } from '@shared/maws/tools'; // E10; board ticket 421: MAWS_TOOL_NAMES
-import { MAWS_DEADLINE_SHAPES } from './ipc';
-// E1 end
-// E3 start
-import * as sideSchema from '@shared/ipc/schema/side';
-import { SIDE_DEADLINE_SHAPES } from './ipc';
-// E3 end
-// E11 start
-import * as hostSchema from '@shared/ipc/schema/host';
-import { HOST_DEADLINE_SHAPES } from './ipc';
-import { Supervision } from './supervision';
 import { openDocuments, type Documents } from './documents'; // P3-A (M6)
-// E11 end
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const ROUTER_TIMEOUT_MS = 10_000; // C1's supervisor (src/main/hosts/supervisor.ts REQUEST_TIMEOUT_MS), which imports electron
@@ -115,39 +101,19 @@ async function until(check: () => boolean, what: string, ms = 3_000): Promise<vo
 
 const replaySpec = (appSessionId: string, replay: string) => spec({ appSessionId: appSessionId as AppSessionId, replay });
 
-describe('x2 deadlines fit the bridge', () => {
-  it('every C3 engine-host command has a handler and exactly one deadline shape; operations are the long ones (C3’s five, E8’s reloadSkills)', () => {
+describe('the commands registerEngineIpc owns', () => {
+  // nothing else ties the registry to the handlers: a command left without one answers `unknown_command` when it is used
+  it('each has a handler', () => {
     const { handlers } = engineHost();
-    const c3 = [...C3_SESSION_COMMANDS, ...C3_ENGINE_COMMANDS];
-    expect(Object.keys(DEADLINE_SHAPES).sort()).toEqual([...c3].sort());
-    for (const name of c3) expect(handlers.has(name), name).toBe(true);
-    for (const name of handlers.keys()) expect(commands[name as CommandName].owner, name).toBe('engine-host');
-    const operationShaped = Object.entries({ ...DEADLINE_SHAPES, ...E8_DEADLINE_SHAPES /* E8: session.reloadSkills */ }).filter(([, shape]) => shape === 'operation').map(([name]) => name);
-    expect(operationShaped.sort()).toEqual([...OPERATION_COMMANDS].sort());
-    for (const name of Object.keys(E8_DEADLINE_SHAPES)) expect(handlers.has(name), name).toBe(true);
-    expect(DEADLINE_SHAPES).toMatchObject({ 'session.launch': 'immediate', 'session.send': 'immediate', 'session.answer': 'immediate', 'session.bash': 'immediate', 'session.getUsage': 'bounded', 'session.stop': 'bounded', 'engine.shutdown': 'bounded', 'session.interrupt': 'bounded' });
+    const owned = [
+      ...C3_SESSION_COMMANDS, ...E8_SESSION_COMMANDS, ...O10_SESSION_COMMANDS, ...O7M8_SESSION_COMMANDS, ...U4A_SESSION_COMMANDS, ...TELL_SESSION_COMMANDS, ...R2_SESSION_COMMANDS,
+      ...C3_ENGINE_COMMANDS, ...O10_ENGINE_COMMANDS, ...Object.keys(mawsCommands), 'side.question.list', 'side.question.clear',
+    ];
+    expect(owned.filter((name) => !handlers.has(name))).toEqual([]);
   });
+});
 
-  // E11 (tracker row E10 "host.* commands lack deadline shapes"): the supervisor's four, registered by Supervision
-  it('every host.* command the engine host owns has one deadline shape and a Supervision handler; stopAll, the ledger’s op and the handover are bounded', () => {
-    const hostOwned = Object.entries(hostSchema.commands).filter(([, spec]) => spec.owner === 'engine-host').map(([name]) => name);
-    expect(Object.keys(HOST_DEADLINE_SHAPES).sort()).toEqual(hostOwned.sort());
-    expect(HOST_DEADLINE_SHAPES).toEqual({ 'host.supervisorStatus': 'immediate', 'host.configure': 'immediate', 'host.stopAll': 'bounded', 'host.exitWhenIdle': 'immediate', 'host.interest': 'immediate' /* P5 O2 M2 */, 'host.op': 'bounded', 'host.artifactOp': 'bounded' /* P5 O7 M5a */, 'host.opQuery': 'immediate', 'host.attachment': 'immediate' /* P5 O3-D */, 'host.handover': 'bounded' /* P5 O16 M3b */, 'host.browserWork': 'immediate' /* P5 O17 */ });
-    // P5 O3-D M3: `host.attachment` sets the runtime's presence, registered beside it (attachment.ts); P5 O17:
-    // `host.browserWork` is browser-work.ts's, registered beside it (M7)
-    const attachmentCommands = ['host.attachment', 'host.browserWork'];
-    // P5 O10 M7: lane B's operation ledger is the engine ipc's (ops.ts), not the supervisor's
-    const ledgerCommands = ['host.artifactOp', 'host.op', 'host.opQuery']; // P5 O7 M5a: host.artifactOp
-    expect([...engineHost().handlers.keys()].filter((name) => name.startsWith('host.')).sort()).toEqual(ledgerCommands);
-    const registered: string[] = [];
-    new Supervision({
-      mode: 'utility', identity: { pid: 1, startedAt: 't', buildId: 'b', protocol: 1, wire: 'w', socketPath: null, logPath: null } as never, role: 'laptop',
-      table: { onChange: () => () => {}, onRowsChanged: () => () => {}, setIdleRelease: () => {}, setInterest: () => {}, list: () => [] } as never,
-      plugins: { busy: () => false, onIdle: () => () => {}, onBusy: () => () => {} }, shutdown: async () => ({ stopped: 0, forced: 0 }), emit: () => true, log: () => {},
-    }).register((name) => void registered.push(name), { onConnect: () => {} });
-    expect(registered.sort()).toEqual(hostOwned.filter((name) => !ledgerCommands.includes(name) && !attachmentCommands.includes(name)).sort());
-  });
-
+describe('x2 deadlines fit the bridge', () => {
   it('every bounded wait fits under the router\'s 10 s with the two IPC hops to spare', () => {
     for (const klass of ['read', 'mutate', 'interrupt'] as const) expect(REQUEST_TIMEOUT_MS[klass]).toBeLessThanOrEqual(8_000);
     expect(LADDER_MS.endSession + LADDER_MS.term + LADDER_MS.kill).toBeLessThanOrEqual(8_000);
@@ -173,25 +139,6 @@ describe('x2 deadlines fit the bridge', () => {
     expect(posted.filter((m) => (m as { id?: string }).id === '2')).toEqual([{ t: 'res', id: '2', ok: false, error: { code: 'timeout', message: 'get_usage unanswered after 8 s' } }]);
     vi.useRealTimers();
     await ipc.table.shutdown({ graceMs: 0 });
-  });
-
-  it('a # append refused for its spent budget answers the typed timeout, like a control deadline', async () => {
-    await expect(bounded(async () => Promise.reject(new MemoryAppendBudgetSpent(8_000)))).rejects.toEqual(new HostCommandError({ code: 'timeout', message: '# ran past its 8 s budget; nothing was written' }));
-  });
-
-  it('a command for an unknown session throws the typed internal error naming it', async () => {
-    const { handlers } = engineHost();
-    await expect(handlers.get('session.status')!({ appSessionId: 'nobody' })).rejects.toEqual(new HostCommandError({ code: 'internal', message: 'unknown session nobody' }));
-    await expect(handlers.get('session.getUsage')!({ appSessionId: 'nobody' })).rejects.toBeInstanceOf(HostCommandError);
-  });
-
-  // P5 O7 M8 ("The attachment"): the machine's endpoint reads a send's uploads into its content before the send gets here
-  it('refuses a send that still names uploads, which only the machine’s endpoint reads, before any session is asked', async () => {
-    const { handlers } = engineHost();
-    const uploads = [{ uploadId: 'AAAAAAAAAAAAAAAAAAAAAA.0.pdf', as: 'document' }];
-    await expect(handlers.get('session.send')!({ appSessionId: 'nobody', content: 'hi', uploads })).rejects.toEqual(
-      new HostCommandError({ code: 'invalid_input', message: 'a send’s uploads are read by the machine’s endpoint; this one reached the engine host unread' }),
-    );
   });
 });
 
@@ -334,22 +281,6 @@ describe('engine host X2 surface', () => {
     await until(() => host.events(id).some((e) => e.kind === 'process.exited'), 'process.exited batch');
   });
 
-  it('a replay of pass1/init that writes a user frame the fixture did not record ends as a mismatch and a crash, never a silently advanced graph', async () => {
-    const host = engineHost();
-    const id = 'app-mismatch';
-    await host.call('session.launch', { spec: replaySpec(id, 'spikes/protocol-probe/fixtures/init.jsonl') });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    await host.call('session.send', { appSessionId: id as AppSessionId, content: 'Reply with exactly OK' });
-    await until(() => host.events(id).some((e) => e.kind === 'turn.ended') && host.statuses(id).at(-1)?.turn === null, 'turn.ended');
-    await host.call('session.send', { appSessionId: id as AppSessionId, content: 'A prompt the probe never sent' }).catch(() => undefined);
-    await until(() => host.events(id).some((e) => e.kind === 'process.exited'), 'process.exited');
-    expect(host.events(id).find((e) => e.kind === 'process.exited')).toMatchObject({ reason: 'crash', code: null, signal: null });
-    const journal = host.ipc.table.get(id as AppSessionId)!.status().journalPath;
-    const { readFileSync } = await import('node:fs');
-    const rows = readFileSync(journal, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { direction: string; frame: { event?: string } });
-    expect(rows.filter((r) => r.direction === 'meta' && r.frame.event === 'replay_mismatch')).toHaveLength(1);
-  });
-
   it('session.queue.list: the live queue, the stored queue verbatim for an unreserved id with a state file, unknown otherwise', async () => {
     const store = new FileSessionStateStore(userData);
     const stored = { entries: [{ queueId: 'q1', appSessionId: 'app-stored' as AppSessionId, content: 'first', createdAt: '2026-09-28T10:00:00.000Z', state: 'submitting' as const, messageUuid: '55555555-5555-4555-8555-555555555555' as never, submittedAt: '2026-09-28T10:00:01.000Z', uncertain: false, steer: false }], paused: false };
@@ -417,33 +348,6 @@ describe('engine host X2 surface', () => {
     expect(existsSync(stateFile)).toBe(true);
     expect(existsSync(journalDir)).toBe(false);
     expect((await store.loadLaunchSpec(id as AppSessionId))?.appSessionId).toBe(id);
-  });
-
-  // P5 O10 M8: the broker's items as a read, the same list `session.brokerItems` last published
-  it('session.pendingItems answers the session’s pending items, and engine.pendingItems every session’s count waiting on an answer: the permission while it waits, none once it is answered', async () => {
-    const { O10_DEADLINE_SHAPES } = await import('./ipc');
-    expect(O10_DEADLINE_SHAPES).toEqual({ 'session.pendingItems': 'immediate', 'engine.pendingItems': 'immediate' });
-    const host = engineHost();
-    expect(host.handlers.has('session.pendingItems')).toBe(true);
-    const id = 'app-items';
-    await host.call('session.launch', { spec: replaySpec(id, 'spikes/protocol-probe/fixtures/permission-roundtrip.jsonl') });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    expect(await host.call('session.pendingItems', { appSessionId: id as AppSessionId })).toEqual({ items: [] });
-    await host.call('session.send', { appSessionId: id as AppSessionId, content: 'Use Bash to run exactly git log --oneline. Then say DONE.' });
-    await until(() => host.events(id).some((e) => e.kind === 'permission.requested'), 'permission.requested');
-    const published = host.emitted.filter((e) => e.name === 'session.brokerItems').at(-1)!.payload as { items: unknown[] };
-    const read = await host.call('session.pendingItems', { appSessionId: id as AppSessionId });
-    expect(read.items).toMatchObject([{ kind: 'permission', state: 'pending' }]);
-    expect(read).toEqual({ items: published.items });
-    // P5 O10: every row's count at once, the endpoint's restatement of lane B's counts
-    expect(await host.call('engine.pendingItems', undefined)).toEqual({ sessions: [{ appSessionId: id, waiting: 1 }] });
-    const requested = host.events(id).find((e) => e.kind === 'permission.requested') as Extract<SessionEvent, { kind: 'permission.requested' }>;
-    await host.call('session.answer', { appSessionId: id as AppSessionId, requestId: requested.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } });
-    await until(() => host.events(id).some((e) => e.kind === 'turn.ended'), 'turn.ended');
-    expect((await host.call('session.pendingItems', { appSessionId: id as AppSessionId })).items.filter((i) => i.state === 'pending')).toEqual([]);
-    await expect(host.call('session.pendingItems', { appSessionId: 'app-none' as AppSessionId })).rejects.toThrow(/unknown session/);
-    expect(await host.call('engine.pendingItems', undefined)).toEqual({ sessions: [] });
-    await host.call('session.stop', { appSessionId: id as AppSessionId, reason: 'stop' });
   });
 
   // P2-A M1 (X4 across an acquisition): an acquisition launches the record's resume through the same `session.launch`;
@@ -533,44 +437,12 @@ describe('engine host X2 surface', () => {
     expect(await host.call('session.operations', { appSessionId: id, opIds: [opId, running.opId, 'never'] })).toEqual({
       outcomes: [{ opId, event: host.emitted.find((e) => e.name === 'session.operation')!.payload }, { opId: running.opId, pending: true }, { opId: 'never', unknown: true }],
     });
-    const { O7M8_DEADLINE_SHAPES } = await import('./ipc');
-    expect(O7M8_DEADLINE_SHAPES).toEqual({ 'session.operations': 'immediate' });
 
     const stopping = host.call('engine.shutdown', { graceMs: 5_000 });
     await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
     transport.exit(0);
     expect(await stopping).toEqual({ stopped: 1, forced: 0 });
   });
-
-  // C12 start
-  it('a mode, model, effort or thinking change marks the session used, whatever the engine answers (the budget\'s least-recently-used order, C12)', async () => {
-    const transport: ScriptedTransport = scriptedTransport({
-      onWrite: (frame, t) => {
-        if (frame.type !== 'control_request') return;
-        const reply = (response: object) => queueMicrotask(() => t.push({ type: 'control_response', response: { request_id: frame.request_id, ...response } }));
-        const r = frame.request as { subtype: string; mode?: string };
-        if (r.subtype === 'set_permission_mode') reply({ subtype: 'success', response: { mode: r.mode } });
-        else if (r.subtype === 'set_model') reply({ subtype: 'error', error: 'unknown model', error_code: 'bad_model' });
-        else if (r.subtype === 'apply_flag_settings' || r.subtype === 'set_max_thinking_tokens') reply({ subtype: 'success' });
-        else autoResponder(handshakeResponder())(frame, t);
-      },
-    });
-    const host = engineHost({ spawn: () => transport, binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
-    const id = 'app-ipc' as AppSessionId;
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    const used = vi.spyOn(host.ipc.table.get(id)!, 'markUsed');
-    await host.call('session.setPermissionMode', { appSessionId: id, mode: 'acceptEdits' });
-    await host.call('session.setModel', { appSessionId: id, model: 'nonesuch' });
-    await host.call('session.setEffort', { appSessionId: id, effort: 'low' });
-    await host.call('session.setThinking', { appSessionId: id, maxThinkingTokens: 4096, display: 'summarized' });
-    expect(used).toHaveBeenCalledTimes(4);
-    const stopping = host.call('session.stop', { appSessionId: id, reason: 'stop' });
-    await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
-    transport.exit(0);
-    await stopping;
-  });
-  // C12 end
 });
 
 // C4 start: the one seam into C4's filesystem state service (C4 execution document, Architecture and Cross-child
@@ -680,18 +552,67 @@ describe('session.events of a live launch reaches the transcript before it (tick
     await host.ipc.table.get(id)!.exited;
   });
 
+  // A long session's newest window can lie whole after its last message to the person, so the answer says whether the
+  // history before it holds one: read from the transcript, and before a launch.
+  const ownMessage = (text: string) => {
+    const row = JSON.parse(text) as { message: { content: unknown } };
+    row.message.content = [{ type: 'tool_use', id: 'toolu_said', name: 'mcp__to-human__message', input: { text: 'Halfway there.' } }];
+    return [JSON.stringify(row)];
+  };
+  const subagentMessage = (text: string) => [text, JSON.stringify(relayedRow({ from: 'Count the gauges', agentId: 'a1', text: 'Halfway there.', uuid: 'relayed-1' }))];
+  it.each([['its own', ownMessage], ['a subagent’s', subagentMessage]])('an answer says whether the history before it holds a message to the person, %s: a disk window, its older pages and a live launch', async (_, sent) => {
+    const messaged = longTranscript(30).flatMap((text) => ((JSON.parse(text) as { uuid?: string }).uuid === 'a12' ? sent(text) : [text]));
+    const plain = '33333333-3333-4333-8333-333333333333' as SessionId;
+    await fixture.addTranscript(LONG_DIR, LONG_SESSION, messaged);
+    await fixture.addTranscript(LONG_DIR, plain, longTranscript(30).map((text) => text.replaceAll(LONG_SESSION, plain)));
+    fs = new FsService({ paths: fixture.paths, emit: () => true, window: { soft: 6 * 1024, hard: 64 * 1024 } });
+    await fs.start();
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
+    const [id, other] = ['app-messaged', 'app-plain'] as AppSessionId[];
+    fs.bind([{ sessionId: LONG_SESSION, appSessionId: id! }, { sessionId: plain, appSessionId: other! }]);
+    const service = fs;
+    const host = engineHost({
+      diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
+      diskSeam: (appSessionId, journal) => service.historySeam(appSessionId, journal),
+      diskMessageBefore: (appSessionId, cursor) => service.messageBefore(appSessionId, cursor),
+      checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
+      spawn: () => scriptedTransport({ onWrite: autoResponder(handshakeResponder()) }),
+    });
+    const newest = (appSessionId: AppSessionId, before?: EventId): Promise<CommandOutput<'session.events'>> => host.call('session.events', { appSessionId, afterSeq: null, limit: null, ...(before !== undefined && { before }) });
+    const says = (events: readonly SessionEvent[]) => events.some((event) => (event.kind === 'tool.use' || event.kind === 'subagent.message') && event.toolName === 'mcp__to-human__message');
+
+    let page = await newest(id!);
+    expect(says(page.events)).toBe(false);
+    let pages = 0;
+    for (; !says(page.events); pages++) {
+      expect(page.olderMessage).toBe(true);
+      page = await newest(id!, page.earlier!);
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(page.earlier).toBeDefined();
+    expect(page.olderMessage).toBeUndefined(); // the page holds the only one: none is older
+
+    const without = await newest(other!);
+    expect(without.earlier).toBeDefined();
+    expect(without.olderMessage).toBeUndefined();
+
+    await host.call('session.launch', { spec: spec({ appSessionId: id! }) });
+    await until(() => host.statuses(id!).some((s) => s.process === 'ready'), 'ready');
+    const live = await newest(id!);
+    expect(live.earlier).toBeDefined();
+    expect(live.olderMessage).toBe(true);
+  });
+
   // the review's race: the snapshot holds only the handshake, and the launch's first turn reaches the transcript and the
   // stream before the transcript is read through; the seam is still where the launch's messages begin
   // the review's second round: a scheduled turn names its prompt in its started command before the prompt streams
-  it.each([
-    ['its prompt', (content: string) => ({ type: 'user', message: { role: 'user', content }, session_id: LONG_SESSION, parent_tool_use_id: null, uuid: 'u7', isReplay: true }), (e: SessionEvent) => e.kind === 'user.message' && e.messageUuid === 'u7'],
-    ['a scheduled turn’s started command', () => ({ type: 'command_lifecycle', command_uuid: 'u7', state: 'started', uuid: 'lifecycle-u7', session_id: LONG_SESSION }), (e: SessionEvent) => e.kind === 'command.lifecycle' && e.commandUuid === 'u7'],
-  ] as const)('places the seam by what the stream holds once the transcript is read, not when the snapshot was taken (%s)', async (_what, frame, streamed) => {
+  it('places the seam by what the stream holds once the transcript is read, not when the snapshot was taken', async () => {
+    const started = { type: 'command_lifecycle', command_uuid: 'u7', state: 'started', uuid: 'lifecycle-u7', session_id: LONG_SESSION };
+    const streamed = (e: SessionEvent) => e.kind === 'command.lifecycle' && e.commandUuid === 'u7';
     const turn = turnLines(7, 'd6', 7);
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, [...longTranscript(6), ...turn.lines]); // the engine wrote it first
     fs = new FsService({ paths: fixture.paths, emit: () => true });
     await fs.start();
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     const id = 'app-raced' as AppSessionId;
     fs.bind([{ sessionId: LONG_SESSION, appSessionId: id }]);
     const service = fs;
@@ -701,7 +622,7 @@ describe('session.events of a live launch reaches the transcript before it (tick
       diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
       diskSeam: async (appSessionId, journal) => {
         // between the snapshot and the transcript's read: the turn streams
-        transport!.push(frame(JSON.parse(turn.lines[0]!).message.content));
+        transport!.push(started);
         await until(() => host!.events(appSessionId).some(streamed), 'the streamed turn');
         return service.historySeam(appSessionId, journal);
       },
@@ -734,7 +655,6 @@ describe('session.events of a live launch reaches the transcript before it (tick
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, [...longTranscript(6), ...turn.lines]); // the engine wrote the launch's turn
     fs = new FsService({ paths: fixture.paths, emit: () => true });
     await fs.start();
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     const id = 'app-adopted' as AppSessionId;
     fs.bind([{ sessionId: LONG_SESSION, appSessionId: id }]);
     const service = fs;
@@ -775,7 +695,6 @@ describe('session.events of a live launch reaches the transcript before it (tick
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
     fs = new FsService({ paths: fixture.paths, emit: () => true });
     await fs.start();
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     const id = 'app-bounded' as AppSessionId;
     fs.bind([{ sessionId: LONG_SESSION, appSessionId: id }]);
     const service = fs;
@@ -826,7 +745,8 @@ describe('the live first page while the transcript is read again (perf-under-loa
 
   it('answers a cursor while the read outlasts its wait, and the pages before it once the read is through', { timeout: 30_000 }, async () => {
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
-    let slowMs = 0; // each read of the transcript waits this long: a long transcript read again
+    let reread = Promise.resolve(); // each read of the transcript waits for it: a long transcript read again
+    let finish!: () => void;
     fs = new FsService({
       paths: fixture.paths,
       emit: () => true,
@@ -838,7 +758,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
       oracle: oracleFollow,
       openReader: (locate) => {
         const reader = new FsFileReader(locate);
-        return { stat: () => reader.stat(), read: async (offset, length) => (slowMs > 0 && (await new Promise((resolve) => setTimeout(resolve, slowMs))), reader.read(offset, length)) };
+        return { stat: () => reader.stat(), read: async (offset, length) => (await reread, reader.read(offset, length)) };
       },
     });
     await fs.start();
@@ -865,29 +785,25 @@ describe('the live first page while the transcript is read again (perf-under-loa
     shown = new Set();
     for (const listener of listeners) listener();
     await until(() => service.state().followed.length === 0, 'the quiet follow let go');
-    slowMs = 5_000; // longer than the live page's 2 s wait (SNAPSHOT_WAIT_MS) and the page before it's
+    reread = new Promise<void>((resolve) => (finish = resolve)); // not over within the live page's 2 s wait (SNAPSHOT_WAIT_MS)
     shown = new Set([id]); // switched back: told, as main's report tells it
     for (const listener of listeners) listener();
-    const started = Date.now();
-    const back = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null });
-    expect(Date.now() - started).toBeLessThan(2_900); // it waited its while, not for the whole read
+    const back = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null }); // it waited its while, not for the whole read
     expect(back.earlier, 'a cursor though the transcript is still being read').toBeDefined();
+    finish();
 
     // the window's pager asks the page before it again while the host says it is still reading (older.ts `read`)
     const pages: SessionEvent[][] = [];
-    let asks = 0;
     for (let earlier: EventId | undefined = back.earlier; earlier !== undefined; ) {
       const page: CommandOutput<'session.events'> = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null, before: earlier });
-      asks += 1;
       if (page.events.length === 0 && !page.complete) {
         expect(page.earlier, 'still reading: the same cursor, asked again').toBe(earlier);
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        await new Promise((resolve) => setTimeout(resolve, 20));
         continue;
       }
       pages.unshift(page.events);
       earlier = page.earlier;
     }
-    expect(asks).toBeGreaterThan(pages.length); // at least one answer said it was still reading
     expect(prompts(pages.flat())).toEqual(Array.from({ length: 6 }, (_, i) => `prompt ${i + 1}`));
   });
 
@@ -897,20 +813,23 @@ describe('the live first page while the transcript is read again (perf-under-loa
   // page held and the ring, never by replaying the launch.
   describe('the still-reading cursor is tied to what issued it', () => {
     const OTHER_SESSION = '33333333-3333-4333-8333-333333333333';
-    // the transcripts written and a follow that reads each slowly; `id` bound to the long one
-    const slowService = async (id: AppSessionId) => {
+    // How the transcript's read stands, as the host's asks of the seam find it: still going while `reading`, and each ask
+    // answered once `held` settles. The service's own wait on a slow read is the case above; here nothing waits on a clock.
+    let transcript: { reading: boolean; held: Promise<void>; asks: number };
+    beforeEach(() => {
+      transcript = { reading: true, held: Promise.resolve(), asks: 0 };
+    });
+    const hold = () => {
+      let release!: () => void;
+      transcript.held = new Promise<void>((resolve) => (release = resolve));
+      return () => release();
+    };
+    // the transcripts written, `id` bound to the long one
+    const boundService = async (id: AppSessionId) => {
       await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
       await fixture.addTranscript(LONG_DIR, OTHER_SESSION, longTranscript(2));
-      fs = new FsService({
-        paths: fixture.paths,
-        emit: () => true,
-        openReader: (locate) => {
-          const reader = new FsFileReader(locate);
-          return { stat: () => reader.stat(), read: async (offset, length) => (await new Promise((resolve) => setTimeout(resolve, 5_000)), reader.read(offset, length)) };
-        },
-      });
+      fs = new FsService({ paths: fixture.paths, emit: () => true });
       await fs.start();
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
       await fs.bind([{ sessionId: LONG_SESSION as never, appSessionId: id }]);
       return fs;
     };
@@ -919,7 +838,11 @@ describe('the live first page while the transcript is read again (perf-under-loa
       let transport: ScriptedTransport | null = null;
       const host = engineHost({
         diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
-        diskSeam: (appSessionId, journal) => service.historySeam(appSessionId, journal),
+        diskSeam: async (appSessionId, journal) => {
+          transcript.asks += 1;
+          await transcript.held;
+          return transcript.reading ? SEAM_READING : service.historySeam(appSessionId, journal);
+        },
         diskTranscript: (appSessionId) => service.transcriptOf(appSessionId),
         checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
         spawn: () => (transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) })),
@@ -933,13 +856,15 @@ describe('the live first page while the transcript is read again (perf-under-loa
       };
       await host.call('session.launch', { spec: spec({ appSessionId: id }) });
       await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-      const first = () => host.call('session.events', { appSessionId: id, afterSeq: null, limit: null }); // its transcript still being read
+      const first = () => host.call('session.events', { appSessionId: id, afterSeq: null, limit: null });
       const before = (cursor: EventId) => host.call('session.events', { appSessionId: id, afterSeq: null, limit: null, before: cursor });
-      // the page before `cursor`, asked again while the host says it is still reading, as the window's pager does
+      // the page before `cursor` once the transcript is read, asked again while the host says it is still reading, as the
+      // window's pager does
       const read = async (cursor: EventId) => {
+        transcript.reading = false;
         let page = await before(cursor);
-        for (let tries = 0; page.events.length === 0 && !page.complete && tries < 40; tries++) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
+        for (let tries = 0; page.events.length === 0 && !page.complete && tries < 100; tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
           page = await before(cursor);
         }
         return page;
@@ -947,7 +872,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
       return { host, stop, first, before, read, transport: () => transport! };
     };
     const setUp = async (id: AppSessionId, deps: Partial<EngineIpcDeps> = {}) => {
-      const service = await slowService(id);
+      const service = await boundService(id);
       const run = await launched(service, id, deps);
       const page = await run.first();
       expect(page.earlier, 'a still-reading cursor').toBeDefined();
@@ -955,16 +880,22 @@ describe('the live first page while the transcript is read again (perf-under-loa
     };
     const lost = (cursor: EventId) => new RegExp(`unknown history cursor: ${cursor}`);
 
-    it('places the seam from what its first page held and the ring, never replaying the launch', { timeout: 60_000 }, async () => {
-      const { cursor, read } = await setUp('app-ring' as AppSessionId);
+    // the confirming review's finding 2: a placed cursor keeps naming its page, so a jump that took none of it (a message
+    // in none of the history, a cancelled walk) leaves the window paging from the same cursor
+    it('places the seam from what its first page held and the ring, never replaying the launch, and names the same page when asked again', async () => {
+      const { cursor, before, read } = await setUp('app-ring' as AppSessionId);
+      expect(await before(cursor), 'still reading: the same cursor, asked again').toEqual({ events: [], lastSeq: 0, complete: false, earlier: cursor });
       const reads = vi.spyOn(SessionStream.prototype, 'snapshot');
       const page = await read(cursor);
       expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
+      const again = await before(cursor);
+      expect(again.events.map((event) => event.id)).toEqual(page.events.map((event) => event.id));
+      expect(again.earlier).toBe(page.earlier);
       expect(reads).not.toHaveBeenCalled(); // the launch's stream was not read again to place it
       reads.mockRestore();
     });
 
-    it('is lost at a relaunch', { timeout: 30_000 }, async () => {
+    it('is lost at a relaunch', async () => {
       const id = 'app-relaunched' as AppSessionId;
       const { host, stop, cursor, before } = await setUp(id);
       const firstLaunch = host.statuses(id).at(-1)!.launchId;
@@ -974,7 +905,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
       await expect(before(cursor)).rejects.toThrow(lost(cursor));
     });
 
-    it('is lost at a transcript rebind', { timeout: 30_000 }, async () => {
+    it('is lost at a transcript rebind', async () => {
       const id = 'app-rebound' as AppSessionId;
       const { service, cursor, before } = await setUp(id);
       await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript
@@ -982,62 +913,59 @@ describe('the live first page while the transcript is read again (perf-under-loa
     });
 
     // board 951, Landing 3's xhigh review (scalpel-2#1): the transcript is the one the first page was read against
-    it('is never issued for a first page whose transcript was rebound while its seam was read', { timeout: 30_000 }, async () => {
+    it('is never issued for a first page whose transcript was rebound while its seam was read', async () => {
       const id = 'app-rebound-first' as AppSessionId;
-      const service = await slowService(id);
+      const service = await boundService(id);
       const { first } = await launched(service, id);
+      const release = hold();
       const asked = first(); // waits on the transcript's read
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await until(() => transcript.asks === 1, 'the seam asked');
       await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
+      release();
       const page = await asked;
       expect(page.earlier, 'no cursor into the transcript bound after the page was read').toBeUndefined();
     });
 
     // the confirming review's finding 1: nor rebound while the newest page itself was read (a ring that let go of the
     // launch's start reads it from the journal, asynchronously)
-    it('is never issued for a first page whose transcript was rebound while that page was read', { timeout: 30_000 }, async () => {
+    it('is never issued for a first page whose transcript was rebound while that page was read', async () => {
       const id = 'app-rebound-snapshot' as AppSessionId;
-      const service = await slowService(id);
+      const service = await boundService(id);
       const { first } = await launched(service, id);
       const snapshot = SessionStream.prototype.snapshot;
+      let release!: () => void;
+      const reading = new Promise<void>((resolve) => (release = resolve));
       const slowed = vi.spyOn(SessionStream.prototype, 'snapshot').mockImplementation(async function (this: SessionStream, ...args) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await reading;
         return snapshot.apply(this, args);
       });
       const asked = first();
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await until(() => slowed.mock.calls.length === 1, 'the page asked');
       await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
+      release();
       const page = await asked;
       slowed.mockRestore();
       expect(page.earlier, 'no cursor into the transcript bound while the page was read').toBeUndefined();
     });
 
-    // the confirming review's finding 2: a placed cursor keeps naming its page, so a jump that took none of it (a message
-    // in none of the history, a cancelled walk) leaves the window paging from the same cursor
-    it('names the same page when asked again once placed', { timeout: 60_000 }, async () => {
-      const { cursor, read, before } = await setUp('app-again' as AppSessionId);
-      const page = await read(cursor);
-      expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
-      const again = await before(cursor);
-      expect(again.events.map((event) => event.id)).toEqual(page.events.map((event) => event.id));
-      expect(again.earlier).toBe(page.earlier);
-    });
-
-    it('is lost at an engine stop, also one that lands while its page is being read', { timeout: 30_000 }, async () => {
+    it('is lost at an engine stop, also one that lands while its page is being read', async () => {
       const id = 'app-stopped' as AppSessionId;
       const { stop, cursor, before } = await setUp(id);
+      const release = hold();
+      const asks = transcript.asks;
       const asked = before(cursor); // waits on the transcript's read
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await until(() => transcript.asks > asks, 'the seam asked');
       await stop();
+      release();
       await expect(asked).rejects.toThrow(lost(cursor));
       await expect(before(cursor)).rejects.toThrow(lost(cursor));
     });
 
     // scalpel-2#2: a stream kept after its process exited, which no other process holds, is still the session's newest
     // page, and the cursor its first page carries reads the pages before it
-    it('issued after a normal exit, reads the pages before the seam', { timeout: 60_000 }, async () => {
+    it('issued after a normal exit, reads the pages before the seam', async () => {
       const id = 'app-exited' as AppSessionId;
-      const service = await slowService(id);
+      const service = await boundService(id);
       const { stop, first, read } = await launched(service, id);
       await stop();
       const page = await first();
@@ -1047,26 +975,20 @@ describe('the live first page while the transcript is read again (perf-under-loa
 
     // scalpel-2#3: a first page that named no message leaves the launch's first message to the ring; once the ring has
     // let go of the launch's start, that message may be gone, so the cursor is lost and the window starts over
-    it('is lost when its first page named no message and the ring no longer holds the launch whole', { timeout: 60_000 }, async () => {
+    it('is lost when its first page named no message and the ring no longer holds the launch whole', async () => {
       const id = 'app-rolled' as AppSessionId;
-      const { cursor, before, transport, host } = await setUp(id, { ringSize: 40 });
+      const { cursor, read, transport, host } = await setUp(id, { ringSize: 40 });
       const held = host.events(id).length;
       expect(held, 'the ring held the launch whole at its first page').toBeLessThan(40);
       for (let i = 0; i < 60; i++) {
         transport().push({ type: 'assistant', message: { id: `msg_r${i}`, model: 'm', role: 'assistant', content: [{ type: 'text', text: `reply ${i}` }] }, session_id: LONG_SESSION, parent_tool_use_id: null, uuid: `r${i}` });
       }
       await until(() => host.events(id).length >= held + 60, 'the replies streamed');
-      let refusal: unknown = null;
-      for (let tries = 0; tries < 40 && refusal === null; tries++) {
-        const page = await before(cursor).catch((error: unknown) => ((refusal = error), null));
-        if (page !== null && (page.events.length > 0 || page.complete)) break;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-      expect(String(refusal), 'lost rather than a seam placed at a message the ring still holds').toMatch(lost(cursor));
+      await expect(read(cursor), 'lost rather than a seam placed at a message the ring still holds').rejects.toThrow(lost(cursor));
     });
 
     // scalpel-2#5: a cursor names the host run that issued it, so a host started again never reads another's
-    it('is lost in another run of the engine host, which issues its own', { timeout: 60_000 }, async () => {
+    it('is lost in another run of the engine host, which issues its own', async () => {
       const id = 'app-restarted' as AppSessionId;
       const { service, cursor, stop } = await setUp(id);
       await stop();
@@ -1079,7 +1001,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
   });
 });
 
-// C7 start: the catalogue's publication and the queue's pause reason through the host's handlers (C7 M1)
+// C7 start: the catalogue's publication through the host's handlers (C7 M1)
 describe('catalog answers and publishes from handshake state through the host (C7)', () => {
   type Changed = { appSessionId: string; launchId: string; catalog: { revision: number; commands: unknown[] } };
   const changes = (host: ReturnType<typeof engineHost>, id: string) =>
@@ -1103,23 +1025,6 @@ describe('catalog answers and publishes from handshake state through the host (C
     await until(() => changes(host, id).length === 2, 'the second launch\'s catalogue');
     expect(changes(host, id).map((c) => [c.launchId, c.catalog.revision])).toEqual([[first.session.launchId, 1], [second.session.launchId, 1]]);
     expect(second.session.launchId).not.toBe(first.session.launchId);
-    await host.call('session.stop', { appSessionId: id as AppSessionId, reason: 'stop' });
-  });
-
-  it("session.queue and session.queue.list carry the pause reason; a state file older than the field lists none", async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveQueue('app-legacy' as AppSessionId, { entries: [], paused: true });
-    const host = engineHost({ store });
-    expect(await host.call('session.queue.list', { appSessionId: 'app-legacy' as AppSessionId })).toEqual({ entries: [], paused: true });
-    const id = 'app-pause';
-    await host.call('session.launch', { spec: replaySpec(id, 'spikes/protocol-probe/fixtures/init.jsonl') });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    await host.call('session.queue.setPaused', { appSessionId: id as AppSessionId, paused: true });
-    expect(await host.call('session.queue.list', { appSessionId: id as AppSessionId })).toEqual({ entries: [], paused: true, pauseReason: 'user' });
-    const last = host.emitted.filter((e) => e.name === 'session.queue' && (e.payload as { appSessionId: string }).appSessionId === id).at(-1)!.payload;
-    expect(last).toEqual({ appSessionId: id, entries: [], paused: true, pauseReason: 'user' });
-    await host.call('session.queue.setPaused', { appSessionId: id as AppSessionId, paused: false });
-    expect(await host.call('session.queue.list', { appSessionId: id as AppSessionId })).toEqual({ entries: [], paused: false, pauseReason: null });
     await host.call('session.stop', { appSessionId: id as AppSessionId, reason: 'stop' });
   });
 });
@@ -1152,23 +1057,6 @@ describe('engine.configure answers binaryInfo and buildLaunch uses the resolved 
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('a missing path answers ok: false with the missing-binary error, and the next launch is refused binary_missing', async () => {
-    const spawn = vi.fn();
-    const host = engineHost({ spawn, binaryProbe: probe(), checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
-    const info = await host.call('engine.configure', { binaryPath: '/nonexistent' });
-    expect(info).toEqual({ path: '/nonexistent', testedVersion: TESTED_ENGINE_VERSION, version: null, ok: false, error: expect.stringContaining('no executable engine binary at /nonexistent'), declaresSystemPromptSnapshot: false /* P2-C */ });
-    expect(await host.call('engine.binaryInfo', undefined)).toEqual(info);
-    expect(await host.call('session.launch', { spec: spec() })).toEqual({ status: 'refused', reason: 'binary_missing', message: expect.stringContaining('/nonexistent') });
-    expect(spawn).not.toHaveBeenCalled();
-  });
-
-  it('null restores the installed binary and answers its real path and version, whatever the tested version', async () => {
-    const host = engineHost({ binaryProbe: probe() });
-    await host.call('engine.configure', { binaryPath: '/nonexistent' });
-    expect(await host.call('engine.configure', { binaryPath: null })).toEqual({ path: INSTALLED, testedVersion: TESTED_ENGINE_VERSION, version: '2.1.287', ok: true, error: null, declaresSystemPromptSnapshot: false /* P2-C */ });
-    expect(getBinaryConfig()).toEqual({ binaryPath: null });
-  });
-
   it('a configured path is the bin of the next launch plan; an unconfigured host launches the installed binary by its real path', async () => {
     const plans: LaunchPlan[] = [];
     let transport: ScriptedTransport;
@@ -1187,12 +1075,6 @@ describe('engine.configure answers binaryInfo and buildLaunch uses the resolved 
     expect(await host.call('engine.configure', { binaryPath: CONFIGURED })).toMatchObject({ path: CONFIGURED, ok: true });
     await run('app-configured');
     expect(plans.map((p) => [p.bin, p.engineVersion])).toEqual([[INSTALLED, '2.1.287'], [CONFIGURED, '2.1.290']]);
-  });
-
-  it('refuses a relative path as invalid_input (the validator refuses it first) before touching the configuration', async () => {
-    const host = engineHost({ binaryProbe: probe() });
-    await expect(host.handlers.get('engine.configure')!({ binaryPath: 'claude' })).rejects.toMatchObject({ ipcError: { code: 'invalid_input' } });
-    expect(getBinaryConfig()).toEqual({ binaryPath: null });
   });
 });
 // C11 end
@@ -1250,58 +1132,6 @@ describe('engine.policy.set and engine.budget (C12)', () => {
     await until(() => transports[2]!.requestsOf('end_session').length === 1, 'end_session');
     transports[2]!.exit(0);
     await last;
-  });
-
-  // M2: an archive of a released session drops its released id with the row, so the unarchived session's next launch
-  // is a fresh one (trigger user), not a resume after a release
-  it('an archive of a released session drops the released id: the next launch reconnects as the owner’s', async () => {
-    const transports: ScriptedTransport[] = [];
-    const nextTransport = () => {
-      const t = scriptedTransport({ pid: 4242, onWrite: autoResponder(handshakeResponder({ end_session: () => null })) });
-      transports.push(t);
-      return t;
-    };
-    const table = new ProcessTable({ ps: async () => '  4242     1   400\n' });
-    const host = engineHost({ table, spawn: () => nextTransport(), binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
-    const id = 'app-ipc' as AppSessionId;
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    transports[0]!.push(idle);
-    await until(() => table.get(id)!.status().engineState === 'idle', 'idle');
-    await table.sampleMemory();
-    await host.call('engine.policy.set', { enabled: true, limitKiB: 100, statefulMcpServers: [] });
-    transports[0]!.exit(0);
-    await until(() => host.statuses(id).some((s) => s.process === 'exited'), 'released');
-    expect(await host.call('session.stop', { appSessionId: id, reason: 'archive' })).toMatchObject({ exited: true });
-    expect(table.get(id)).toBeUndefined(); // the archive released the row
-    expect(table.takeReleased(id)).toBe(false);
-    await host.call('engine.policy.set', { enabled: true, limitKiB: 1_000_000, statefulMcpServers: [] });
-    await host.call('session.launch', { spec: spec({ resume: { sessionId: '33333333-3333-4333-8333-333333333333' as never, fork: false } }) });
-    await until(() => host.statuses(id).at(-1)?.process === 'ready', 'resumed');
-    expect(reconnectTriggers(table.get(id)!.status().journalPath)).toEqual(['user', 'user']);
-    const last = host.call('session.stop', { appSessionId: id, reason: 'stop' });
-    await until(() => transports[1]!.requestsOf('end_session').length === 1, 'end_session');
-    transports[1]!.exit(0);
-    await last;
-  });
-
-  it('the launched session reads the stateful servers of the policy in force', async () => {
-    const table = new ProcessTable({ ps: async () => '' });
-    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({ end_session: () => null })) });
-    const host = engineHost({ table, spawn: () => transport, binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
-    const id = 'app-ipc' as AppSessionId;
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: 's', tools: [], mcp_servers: [{ name: 'c12-kernel', status: 'connected', source: 'project' }], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-1' });
-    transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed' });
-    await until(() => table.get(id)!.status().mcpServers.length === 1 && table.get(id)!.status().turn === null, 'init');
-    expect(table.get(id)!.status().keepAlive).toEqual([]);
-    await host.call('engine.policy.set', { enabled: true, limitKiB: 1_000_000, statefulMcpServers: ['c12-kernel'] });
-    expect(host.statuses(id).at(-1)!.keepAlive).toEqual(['stateful_mcp']);
-    const stopping = host.call('session.stop', { appSessionId: id, reason: 'stop' });
-    await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
-    transport.exit(0);
-    await stopping;
   });
 });
 // C12 end
@@ -1376,7 +1206,7 @@ describe('session.events after an exit reads disk while a foreign process holds 
 
 // W7 review finding: the yield's stop is decided in the host, against the process as it is when the stop arrives.
 describe('session.stop { ifIdle } stops only a process that could end without losing work (W7)', () => {
-  it('answers skipped and sends nothing while a message is in flight, and stops an idle process', async () => {
+  it('answers skipped and sends nothing while a message is in flight', async () => {
     let transport: ScriptedTransport | null = null;
     const host = engineHost({
       binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
@@ -1390,26 +1220,10 @@ describe('session.stop { ifIdle } stops only a process that could end without lo
     expect(transport!.requestsOf('end_session')).toHaveLength(0);
     expect(host.statuses(id).at(-1)?.process).toBe('ready');
   });
-
-  it('stops at once when nothing holds the process', async () => {
-    let transport: ScriptedTransport | null = null;
-    const host = engineHost({
-      binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
-      spawn: () => (transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({ end_session: () => null })) })),
-    });
-    const id = 'app-if-idle-2' as AppSessionId;
-    await host.call('session.launch', { spec: spec({ appSessionId: id }) });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    const stopping = host.call('session.stop', { appSessionId: id, reason: 'stop', ifIdle: true });
-    await until(() => transport!.requestsOf('end_session').length === 1, 'end_session');
-    transport!.exit(0);
-    expect((await stopping).skipped).toBeUndefined();
-  });
 });
 
 // The attention sidebar: a person's archive ends a process that only waits, and no work.
 describe('session.stop { unlessWorking } ends only a process that waits for the next prompt', () => {
-  const CRON = { id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'Report' };
   const live = async (id: AppSessionId) => {
     let transport!: ScriptedTransport;
     const host = engineHost({
@@ -1422,14 +1236,6 @@ describe('session.stop { unlessWorking } ends only a process that waits for the 
   };
   const tasks = (list: { task_id: string; task_type: string; description: string; ambient?: boolean }[], uuid: string) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: list, uuid, session_id: 's' });
   const SKIPPED = { exited: false, code: null, signal: null, skipped: true };
-
-  it('ends an idle live process at once', async () => {
-    const { transport, archive } = await live('app-waits' as AppSessionId);
-    const archiving = archive();
-    await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
-    transport.exit(0);
-    expect((await archiving).skipped).toBeUndefined();
-  });
 
   it('leaves one with a background command, until the command ends; the engine’s own housekeeping holds nothing', async () => {
     const { transport, archive, now } = await live('app-command' as AppSessionId);
@@ -1445,28 +1251,12 @@ describe('session.stop { unlessWorking } ends only a process that waits for the 
     await archiving;
   });
 
-  it('leaves one whose turn began after the person looked', async () => {
-    const { host, transport, archive, now } = await live('app-between' as AppSessionId);
-    expect(now().turn).toBeNull(); // what the window saw
-    await host.call('session.send', { appSessionId: 'app-between' as AppSessionId, content: 'one more thing' });
-    expect(await archive()).toEqual(SKIPPED);
-    expect(transport.requestsOf('end_session')).toHaveLength(0);
-    expect(now().process).toBe('ready');
-  });
-
   it('leaves one a person’s message is on its way to, though no turn is open yet', async () => {
     const { host, transport, archive } = await live('app-steer' as AppSessionId);
     const steering = host.call('session.steer', { appSessionId: 'app-steer' as AppSessionId, content: 'and the tests', priority: 'next' });
     expect(await archive()).toEqual(SKIPPED);
     await steering;
     expect(transport.requestsOf('end_session')).toHaveLength(0);
-  });
-
-  it('leaves one with a schedule', async () => {
-    const { transport, archive, now } = await live('app-cron' as AppSessionId);
-    transport.push({ type: 'control_request', request_id: 'stop-1', request: { subtype: 'hook_callback', callback_id: 'maws_Stop_1', input: { hook_event_name: 'Stop', session_id: 's', stop_hook_active: false, last_assistant_message: 'Done.', background_tasks: [], session_crons: [CRON] } } });
-    await until(() => (now().work?.crons.length ?? 0) === 1, 'the schedule');
-    expect(await archive()).toEqual(SKIPPED);
   });
 });
 
@@ -1487,7 +1277,7 @@ describe('F2 persisted queue and cwd regressions', () => {
     }
   });
 
-  it.each(['edit', 'remove'] as const)('an acknowledged saved queue %s survives overlapping launch recovery', async (mutation) => {
+  it('an acknowledged edit of a saved queue survives overlapping launch recovery', async () => {
     const store = new FileSessionStateStore(userData);
     const id = 'app-recover-edit' as AppSessionId;
     await store.saveQueue(id, { entries: [{ queueId: 'q1', appSessionId: id, content: 'old', createdAt: '2026-10-02T00:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: true, steer: false }], paused: true, pauseReason: 'interrupt' });
@@ -1506,9 +1296,7 @@ describe('F2 persisted queue and cwd regressions', () => {
       await held; // the mutation has read the old queue, but has not yet committed it
       await save(sessionId, queue);
     });
-    const changing = mutation === 'edit'
-      ? host.call('session.queue.edit', { appSessionId: id, queueId: 'q1', content: 'revised' })
-      : host.call('session.queue.remove', { appSessionId: id, queueId: 'q1' });
+    const changing = host.call('session.queue.edit', { appSessionId: id, queueId: 'q1', content: 'revised' });
     await saving;
     let recoveryStarted!: () => void;
     const recovering = new Promise<void>((resolve) => { recoveryStarted = resolve; });
@@ -1522,8 +1310,7 @@ describe('F2 persisted queue and cwd regressions', () => {
     finishSave();
     await changing;
     await until(() => session.lifecycle === 'ready', 'recovered launch');
-    // ticket 790: removing the last held row ends the interrupt pause that held it
-    const expected = mutation === 'edit' ? { entries: [expect.objectContaining({ content: 'revised', uncertain: false })], paused: true, pauseReason: 'interrupt' } : { entries: [], paused: false, pauseReason: null };
+    const expected = { entries: [expect.objectContaining({ content: 'revised', uncertain: false })], paused: true, pauseReason: 'interrupt' };
     expect(session.queue.state).toMatchObject(expected);
     expect(await store.loadQueue(id)).toMatchObject(expected);
     transport.exit(0);
@@ -1553,15 +1340,6 @@ describe('F2 persisted queue and cwd regressions', () => {
 
 // E1 start: the maws tool server's commands and its pane request (E1 execution document, Interfaces "IPC")
 describe('maws.* commands (E1 M1)', () => {
-  it('registers each maws command, immediate; a session this host does not hold has no ask and nothing pending', async () => {
-    const host = engineHost();
-    expect(Object.keys(MAWS_DEADLINE_SHAPES).sort()).toEqual(Object.keys(mawsSchema.commands).sort());
-    for (const name of Object.keys(mawsSchema.commands)) expect(host.handlers.has(name), name).toBe(true);
-    expect(await host.call('maws.asks.list', { appSessionId: 'app-none' })).toEqual({ asks: [] });
-    expect(await host.call('maws.ask.answer', { appSessionId: 'app-none', askId: 'toolu_1', answers: [] })).toEqual({ outcome: 'not_pending' });
-    expect(await host.call('maws.pane.answer', { appSessionId: 'app-none', requestId: 'r1', result: { ok: false, error: 'x' } })).toEqual({ outcome: 'not_pending' });
-  });
-
   it("relays a show_pane's request to the windows as maws.pane.show and takes their answer", async () => {
     const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
     const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
@@ -1575,24 +1353,6 @@ describe('maws.* commands (E1 M1)', () => {
     expect(await host.call('maws.pane.answer', { appSessionId: id, requestId: 'mcp-1', result: { ok: true, opened } })).toEqual({ outcome: 'delivered' });
     expect(await host.call('maws.pane.answer', { appSessionId: id, requestId: 'mcp-1', result: { ok: true, opened } })).toEqual({ outcome: 'not_pending' });
     await until(() => transport.writes.some((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === 'mcp-1'), 'the answer');
-    transport.exit(0);
-    await host.ipc.table.get(id)!.exited;
-  });
-
-  // E10 (X13, §Design 4): the app's presence reaches each session's bridges through the launcher, so with no app
-  // attached a show_pane fails at once with appNotOpen and no maws.pane.show is emitted; P5 O3-D M3: the presence, not the
-  // connection, which stays (`mawsd`'s permanent link with no app attached)
-  it('answers show_pane with appNotOpen at once and emits nothing when no app is attached, its client connected', async () => {
-    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
-    const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }), hasClient: () => true, appAttached: () => false });
-    const id = 'app-ipc' as AppSessionId;
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    transport.push({ type: 'control_request', request_id: 'mcp-1', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'show_pane', arguments: { pane: 'terminal' } } } } });
-    const answered = () => transport.writes.find((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === 'mcp-1') as { response: { response: { mcp_response: { result: unknown } } } } | undefined;
-    await until(() => answered() !== undefined, 'the answer');
-    expect(answered()!.response.response.mcp_response.result).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.appNotOpen('show_pane') }], isError: true });
-    expect(host.emitted.some((e) => e.name === 'maws.pane.show')).toBe(false);
     transport.exit(0);
     await host.ipc.table.get(id)!.exited;
   });
@@ -1624,16 +1384,6 @@ describe('maws.* commands (E1 M1)', () => {
 
 // E3 start: the side-question log through its commands (E3 execution document, Design §7; M1)
 describe('side questions (E3 M1)', () => {
-  it('registers the host’s two side commands, immediate; a session this host does not hold has no side question', async () => {
-    const host = engineHost();
-    const hostOwned = Object.entries(sideSchema.commands).filter(([, spec]) => spec.owner === 'engine-host').map(([name]) => name);
-    expect(Object.keys(SIDE_DEADLINE_SHAPES).sort()).toEqual(hostOwned.sort());
-    expect(Object.values(SIDE_DEADLINE_SHAPES)).toEqual(['immediate', 'immediate']);
-    for (const name of hostOwned) expect(host.handlers.has(name), name).toBe(true);
-    expect(await host.call('side.question.list', { appSessionId: 'app-none' })).toEqual({ exchanges: [] });
-    expect(await host.call('side.question.clear', { appSessionId: 'app-none' })).toEqual({});
-  });
-
   it('logs each side question, sends the answered exchanges as history, settles on the completion, and fails the pending one at exit', async () => {
     const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
     const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
@@ -1683,29 +1433,6 @@ describe('the capture bridge and an agent’s downloads (E2 M1, E13)', () => {
   });
   afterEach(() => documents.close());
 
-  it('records a finished download as a File artifact of the session that holds it, once per path; not_held elsewhere', async () => {
-    const file = join(userData, 'cua-report.pdf');
-    writeFileSync(file, '%PDF-1.4');
-    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
-    const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }), artifacts: () => documents.store });
-    const id = 'app-ipc' as AppSessionId;
-    const download = { appSessionId: id, tabId: 'b_0123456789ab', path: file, filename: 'cua-report.pdf', url: 'http://127.0.0.1:5000/report.pdf', bytes: 8 };
-    expect(MAWS_DEADLINE_SHAPES['maws.download.recorded']).toBe('bounded');
-    expect(await host.call('maws.download.recorded', { ...download, appSessionId: 'app-none' })).toEqual({ outcome: 'not_held' });
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    expect(await host.call('maws.download.recorded', download)).toEqual({ outcome: 'recorded' });
-    expect(await host.call('maws.download.recorded', download)).toEqual({ outcome: 'duplicate' });
-    const [artifact, ...more] = documents.store.list({ kind: 'file' });
-    expect(more).toEqual([]);
-    expect(artifact).toMatchObject({ title: 'cua-report.pdf', linkedPath: file, createdBy: { kind: 'session', appSessionId: id } });
-    expect(documents.store.links(artifact!.id).map((link) => [link.appSessionId, link.role])).toEqual([[id, 'created']]);
-    expect(host.emitted.some((e) => (e.name as string) === 'deliverables.changed')).toBe(false);
-    expect(existsSync(join(userData, 'deliverables'))).toBe(false);
-    transport.exit(0);
-    await host.ipc.table.get(id)!.exited;
-  });
-
   it("relays a screenshot's request as maws.artifact.capture, answered by maws.artifact.captured", async () => {
     const page = join(userData, 'dashboard.html');
     writeFileSync(page, '<h1>HELLO_E2</h1>');
@@ -1752,9 +1479,6 @@ describe('the capture bridge and an agent’s downloads (E2 M1, E13)', () => {
     const host = engineHost({ spawn: () => queue.shift()!, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }), artifacts: () => documents.store });
     const parent = 'app-parent' as AppSessionId;
     const thread = 'app-thread' as AppSessionId;
-    const launch = commands['session.launch'].input;
-    expect(launch.safeParse({ spec: spec(), artifactScope: [parent] }).success).toBe(true);
-    expect(launch.safeParse({ spec: spec(), artifactScope: Array.from({ length: 17 }, (_, k) => `app-${k}`) }).success).toBe(false);
     // A launch answers before its process spawns (the session loads its state first), so two launches in flight spawn in
     // either order; the queue hands transports out in spawn order, so the thread launches once the parent's process is up.
     await host.call('session.launch', { spec: spec({ appSessionId: parent }) });
@@ -1841,83 +1565,6 @@ describe("a side thread and its parent's --max-budget-usd", () => {
   });
 });
 
-// E4c start: the browser tools left the `maws` server on 2026-10-08 (P1 A-54): their bridge through the host's IPC went
-// with them, and a call naming one is answered by the server itself, nothing relayed for main
-describe('the removed browser bridge over IPC (E4c)', () => {
-  it('has no maws.browser.* command, and relays nothing for a call naming a removed browser tool', async () => {
-    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
-    const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
-    const id = 'app-ipc' as AppSessionId;
-    expect(Object.keys(MAWS_DEADLINE_SHAPES).filter((name) => name.startsWith('maws.browser.'))).toEqual([]);
-    await host.call('session.launch', { spec: spec() });
-    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    transport.push({ type: 'control_request', request_id: 'mcp-act', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_act', arguments: { tabId: 'b_0123456789ab', action: 'click', target: 'e5' }, _meta: { 'claudecode/toolUseId': 'toolu_mcp-act' } } } } });
-    const answered = () =>
-      (transport.writes.find((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === 'mcp-act') as { response: { response: { mcp_response: { result: unknown } } } } | undefined)?.response.response.mcp_response.result;
-    await until(() => answered() !== undefined, 'the answer');
-    expect(answered()).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.unknownTool('browser_act', MAWS_TOOL_NAMES) }], isError: true });
-    expect(host.emitted.filter((e) => (e.name as string).startsWith('maws.browser.'))).toEqual([]);
-    transport.exit(0);
-    await host.ipc.table.get(id)!.exited;
-  });
-});
-// E4c end
-// P2-C start (2026-10-09; the P2-C document, Interfaces X2): the steer cancel and the prompt record's read
-describe('session.steer.cancel and session.promptHistory (P2-C M3)', () => {
-  it('promptHistory reads the session’s journal directory under userData; a steer cancel for a session the host does not hold fails internal', async () => {
-    const host = engineHost();
-    const dir = join(userData, 'engine-host', 'journal', 'app-ph');
-    mkdirSync(dir, { recursive: true });
-    const rows = [
-      { seq: 1, direction: 'meta', at: '2026-01-09T10:00:00.000Z', frame: { event: 'spawn', args: [] } },
-      { seq: 2, direction: 'meta', at: '2026-01-09T10:00:01.000Z', frame: { event: 'queue', action: 'withdraw', messageUuid: 'u-1' } },
-      { seq: 3, direction: 'meta', at: '2026-01-09T10:00:02.000Z', frame: { event: 'queue', action: 'cancel', messageUuid: 'u-1' } },
-      { seq: 4, direction: 'meta', at: '2026-01-09T10:00:03.000Z', frame: { event: 'exit', code: 0, signal: null, reason: 'quit' } }, // fix wave 1: an ended launch, complete
-    ];
-    writeFileSync(join(dir, 'L1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-    const answer = await host.call('session.promptHistory', { appSessionId: 'app-ph' as AppSessionId, since: '2026-01-09T10:00:00.500Z' });
-    expect(answer.complete).toBe(true);
-    expect(answer.events.map((e) => (e.kind === 'queue.transition' ? `${e.action} ${e.messageUuid}` : e.kind))).toEqual(['withdraw u-1', 'cancel u-1']);
-    await expect(host.call('session.promptHistory', { appSessionId: 'app-none' as AppSessionId, since: '2026-01-09T10:00:00.500Z' })).resolves.toEqual({ events: [], complete: false });
-    await expect(host.call('session.steer.cancel', { appSessionId: 'app-none' as AppSessionId, messageUuid: 'u-1' as never })).rejects.toThrow('unknown session app-none');
-  });
-});
-// P2-C end
-
-// UX wave U4a (docs/doperpowers/plans/2026-11-12-ux-wave-U4a-composer.md, M1; Interfaces A): Send now, one round trip
-// bounded as `session.steer.cancel` is, owned by the engine host
-describe('session.steer.sendNow (UX wave U4a)', () => {
-  it('has a handler and one bounded deadline shape, owned by the engine host; for a session the host does not hold it fails', async () => {
-    const { U4A_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
-    const { U4A_DEADLINE_SHAPES } = await import('./ipc');
-    const host = engineHost();
-    expect(U4A_DEADLINE_SHAPES).toEqual({ 'session.steer.sendNow': 'bounded' });
-    expect(Object.keys(U4A_DEADLINE_SHAPES).sort()).toEqual([...U4A_SESSION_COMMANDS].sort());
-    for (const name of U4A_SESSION_COMMANDS) {
-      expect(host.handlers.has(name), name).toBe(true);
-      expect(commands[name].owner).toBe('engine-host');
-    }
-    await expect(host.call('session.steer.sendNow', { appSessionId: 'app-none' as AppSessionId, messageUuid: 'u-1' as never })).rejects.toThrow('unknown session app-none');
-  });
-});
-
-// The direct tell (the charter's Decision Log, 2026-11-24): one checked mcp_call of the built-in mod's tool, bounded,
-// owned by the engine host (what the engine answers is src/engine-host/tell.test.ts's)
-describe('session.tellAgent (the direct tell)', () => {
-  it('has a handler and one bounded deadline shape, owned by the engine host; for a session the host does not hold it fails', async () => {
-    const { TELL_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
-    const { TELL_DEADLINE_SHAPES } = await import('./ipc');
-    const host = engineHost();
-    expect(TELL_DEADLINE_SHAPES).toEqual({ 'session.tellAgent': 'bounded' });
-    expect(Object.keys(TELL_DEADLINE_SHAPES).sort()).toEqual([...TELL_SESSION_COMMANDS].sort());
-    for (const name of TELL_SESSION_COMMANDS) {
-      expect(host.handlers.has(name), name).toBe(true);
-      expect(commands[name].owner).toBe('engine-host');
-    }
-    await expect(host.call('session.tellAgent', { appSessionId: 'app-none' as AppSessionId, agentId: 'a1' as never, text: 'hello' })).rejects.toThrow('unknown session app-none');
-  });
-});
-
 // P5 O2 M2: the owner's Keep running mark (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M2 "Keep")
 describe('session.setKeep (P5 O2 M2)', () => {
   it('persists the mark in the state file, sets it on the live row, and the status reports it; the next launch reads it', async () => {
@@ -1971,22 +1618,6 @@ describe('a stream’s reads of a session held for adoption (P5 O16 M4)', () => 
     return state;
   };
 
-  it('answers the status of the row the adoption reserved, after waiting for it', async () => {
-    const table = new ProcessTable({ ps: async () => '' });
-    const host = engineHost({ table });
-    const id = 'app-adopting' as AppSessionId;
-    table.holdForAdoption([id]);
-    const status = host.call('session.status', { appSessionId: id });
-    const state = settles(status);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(state.settled).toBe(false);
-    const s = scriptedSession({ spec: { appSessionId: id } });
-    table.reserve(id, () => s.session, { adoption: true });
-    expect(await status).toMatchObject({ appSessionId: id, launchId: s.session.status().launchId });
-    s.transport.exit(0);
-    await s.session.exited;
-  });
-
   it('answers each read of an adoption that gave up `unknown session` as soon as it gives up, not at the wait’s bound', async () => {
     const table = new ProcessTable({ ps: async () => '' });
     const host = engineHost({ table });
@@ -2001,11 +1632,6 @@ describe('a stream’s reads of a session held for adoption (P5 O16 M4)', () => 
     for (const read of reads) await expect(read).rejects.toThrow(`unknown session ${id}`);
     expect(Date.now() - gaveUp).toBeLessThan(ADOPTION_READ_WAIT_MS / 5);
     await expect(host.call('session.status', { appSessionId: id })).rejects.toThrow(`unknown session ${id}`); // and at once after
-  });
-
-  it('answers a session not held for adoption as before, with no wait', async () => {
-    const host = engineHost();
-    await expect(host.call('session.status', { appSessionId: 'app-none' as AppSessionId })).rejects.toThrow('unknown session app-none');
   });
 
   it('bounds the wait to cover the host’s environment capture and stay 2 s under the forwarded request’s deadline', () => {

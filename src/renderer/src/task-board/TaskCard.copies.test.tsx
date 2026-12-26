@@ -2,7 +2,8 @@
 // N17, N19, K61, K66): where the card's read allows linked copies, a link whose path is a record's opens that copy
 // wherever the surface cannot open the file itself, and in the app the copy is offered beside a link that opens the file;
 // a copy opens by the kind its bytes have; and nothing in a copy runs or is drawn as HTML. The rest (the reader's words, a
-// saved copy, placed pictures and recordings, a copy no longer held) is apps/sheet-page/e2e/board-drawn.spec.ts's.
+// saved copy, placed pictures, a copy no longer held) is apps/sheet-page/e2e/board-drawn.spec.ts's, and a recording's copy
+// e2e/lane-a.spec.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
@@ -103,8 +104,8 @@ describe('on a surface that opens no path (the page)', () => {
     expect([...dialog.querySelectorAll('[data-copy-image]')].map((image) => image.textContent)).toEqual(['a path', 'inline']);
     const refused = [...dialog.querySelectorAll('[data-link-refused]')];
     expect(refused.map((link) => [link.textContent, link.getAttribute('title'), link.getAttribute('href')])).toEqual([
-      ['the plan', 'Links inside a copy don’t open here.', null],
-      ['mail', 'Links inside a copy don’t open here.', null],
+      ['the plan', 'Links inside a file don’t open here.', null],
+      ['mail', 'Links inside a file don’t open here.', null],
     ]);
     fireEvent.click(within(dialog).getByRole('link', { name: 'the site' }));
     expect(links).toEqual(['https://docs.example/a']);

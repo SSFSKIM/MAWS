@@ -7,7 +7,7 @@ export const ACTION_BUTTON_PX = 24; // one action's button, and the puzzle butto
 export const ACTION_GAP_PX = 2; // the navigation row's gap between controls (`gap-0.5`)
 
 // The width the actions take inline.
-export const inlineActionsWidth = (count: number): number => (count === 0 ? 0 : count * ACTION_BUTTON_PX + (count - 1) * ACTION_GAP_PX);
+const inlineActionsWidth = (count: number): number => (count === 0 ? 0 : count * ACTION_BUTTON_PX + (count - 1) * ACTION_GAP_PX);
 
 // Whether the actions fold into the puzzle button, from the address field's width as laid out now: inline, they fold
 // when it is under the minimum; folded, they unfold only when the field would keep the minimum once it gives up the

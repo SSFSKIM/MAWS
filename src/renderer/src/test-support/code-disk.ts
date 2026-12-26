@@ -7,7 +7,7 @@
 // names the path, a read then answering `named: true`; any other call on a path there answers the refusal.
 // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, M3): what the daemon gained. A file
 // outside the folders stands admitted for a session by a grant (`grant`, which an `agent` read skips), the agent's
-// delivery (`sent`), a counted name (`names`), and, for a read alone, a name only a tool's result holds (`results`) or an
+// delivery, a counted name (`names`), and, for a read alone, a name only a tool's result holds (`results`) or an
 // added record of the Library (`added`); a read of such a file answers `named` with `outside: { real, writable, why? }`,
 // and a read of a file under MAWS's own folders (`own`) answers `own`. `files.writeOutside` writes by the save's evidence
 // alone, refuses MAWS's own folders and a path that no longer resolves to the real path it names (`FILES_MOVED`), and
@@ -28,7 +28,7 @@
 // (an unknown source or link, a source not admitted, a target that is not there), and `unknown_command` from an older
 // daemon. A record admits a read by name and a save for a caller that is not the agent, as a grant does, after it (one
 // that admits a save) or after the tool's result (one that does not, answered `why: 'result', linked: true`, or `why:
-// 'result'` alone for a subagent's result form); `unlink` drops it, as a record pushed out is gone.
+// 'result'` alone for a subagent's result form).
 import type { CommandName } from '@shared/ipc/schema';
 import { framedKindOf, frameUrl } from '@shared/files/framed';
 import { mimeOf } from '@shared/files/mime';
@@ -64,7 +64,7 @@ export function fakeHash(text: string): string {
 export const OUTSIDE_REFUSAL = "path outside the session's directories";
 
 // UX wave U6b-2: the `n`th token the fake main issues, 32 lower-case hexadecimal characters built, never written out.
-export const frameToken = (n: number): string => n.toString(16).padStart(32, 'a');
+const frameToken = (n: number): string => n.toString(16).padStart(32, 'a');
 
 type Answer = ReturnType<typeof ok>;
 // What main answers `layout.frameFile` for a path: by default a ready token of the path's framed kind (an HTML page that
@@ -77,7 +77,6 @@ export interface DiskOptions {
   frames?: FrameAnswerer; // UX wave U6b-2: main's answer to `layout.frameFile`, when not the default
   // UX wave U6e
   results?: (appSessionId: string, path: string) => boolean; // only a tool's result names the path
-  sent?: (appSessionId: string, path: string) => boolean; // the session's agent delivered the file
   added?: Iterable<string>; // files an added record of the Library points at
   own?: Iterable<string>; // MAWS's own folders, through the returned `own`
   older?: boolean; // a daemon of the parent pin, through the returned `daemon.older`
@@ -140,11 +139,10 @@ export function installDisk(files: Record<string, DiskFile>, options: DiskOption
   let pick: (appSessionId: string) => OpenFileOutput = () => ({ status: 'cancelled' });
   // What admits a path outside the folders for the session (§B's step 5): a save takes no result and no added record.
   // UX wave U6b-4c: and a link record, beside the grant when it admits a save, after the tool's result when it does not.
-  const markOf = (appSessionId: string, path: string, { agent, save }: { agent: boolean; save: boolean }): 'chosen' | 'linked' | 'sent' | 'named' | 'result' | 'link-only' | 'added' | null => {
+  const markOf = (appSessionId: string, path: string, { agent, save }: { agent: boolean; save: boolean }): 'chosen' | 'linked' | 'named' | 'result' | 'link-only' | 'added' | null => {
     if (!agent && granted(appSessionId, realOf(path))) return 'chosen';
     const link = agent ? undefined : recordOf(appSessionId, realOf(path));
     if (link === null) return 'linked';
-    if (options.sent?.(appSessionId, path)) return 'sent';
     if (options.names?.(appSessionId, path)) return 'named';
     if (save) return null;
     if (options.results?.(appSessionId, path)) return 'result';
@@ -286,9 +284,6 @@ export function installDisk(files: Record<string, DiskFile>, options: DiskOption
     links, // UX wave U6b-4c: what each source links, as the daemon would find it now
     /** UX wave U6b-4c: whether a follow recorded the path for the session; `why` null when the record admits a save. */
     linked: (appSessionId: string, path: string) => (records.has(`${appSessionId}\0${realOf(path)}`) ? { why: records.get(`${appSessionId}\0${realOf(path)}`)! } : null),
-    unlink: (appSessionId: string, path: string) => void records.delete(`${appSessionId}\0${realOf(path)}`), // UX wave U6b-4c
-    /** UX wave U6b-4c: the record a follow writes, published before its reply reaches the window (§D step 5; Decision Log 14). */
-    publish: (appSessionId: string, path: string, why: 'linked' | 'result' | null = null) => void records.set(`${appSessionId}\0${realOf(path)}`, why),
     released: () => main.callsOf('layout.releaseFrame').map((input) => input.token as string), // UX wave U6b-2
     // The next call of `name` is answered (as the disk is when it arrives) only once the returned gate is released.
     hold(name: CommandName) {

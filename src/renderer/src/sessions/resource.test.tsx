@@ -165,8 +165,8 @@ describe('mounted surfaces on exited sessions start nothing (G5)', () => {
     await settle();
     expect(starts()).toEqual([]);
     expect([...unmounted].sort(), 'tools that cannot mount in this DOM').toEqual([]);
-    expect(screen.getAllByRole('button', { name: 'Load now' }).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Load now' })[0]);
+    expect(screen.getAllByRole('button', { name: 'Start the session to read this' }).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Start the session to read this' })[0]);
     await settle();
     expect(starts().map((c) => [c.command, (c.input as { reason?: string }).reason])).toEqual([['session.acquire', 'read']]);
   });

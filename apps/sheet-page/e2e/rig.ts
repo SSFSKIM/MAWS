@@ -12,8 +12,7 @@
 // 2026-11-28-task-board-b2-local-page.md §14) a daemon can be started with the board's switch set, the board's stand-in
 // (test/support/fake-sminos-board.mjs) named in place of C3's, which it hands every other verb, and a store seeded
 // from a side of the board's pin; the spec then moves an asker's state through the stand-in's targets, replaces the
-// store as the door does, stages a step of the pin, arms one failure of the stand-in's door, and reads what the
-// stand-in was handed, what its readers print and the store's bytes.
+// store as the door does, stages a step of the pin, and reads what the stand-in was handed and the store's bytes.
 //
 // With `ingress` (the question sheet's C9, M2's review): every request the daemon's page server takes in, recorded where it
 // arrives, before the server answers it. A hook the daemon's Node loads first (`--require`) records each `request` event of
@@ -57,8 +56,6 @@ export interface BoardRig {
   targets(given: Record<string, Record<string, unknown>>): void; // FAKE_SMINOS_TARGETS, replaced whole
   replace(fixture: string, side?: 'before' | 'after'): void; // the store replaced whole by a pin's side, as the door replaces it
   stage(fixture: string): void; // a step of the pin, after any staged before it, for the stand-in's door to replay
-  fail(code: number): void; // the stand-in's next `task act` exits with `code` and applies nothing (FAKE_SMINOS_BOARD_EXIT)
-  read(...args: string[]): unknown; // the stand-in's reader (`task <args> --json`) over the store as it stands, its targets with it
 }
 
 /** A request as the daemon's page server took it in: its method, its Host, its path and query, and its Origin (null: none). */
@@ -139,7 +136,6 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
       MAWS_TASK_BOARD: '1',
       FAKE_SMINOS_BOARD_HEARD: join(scratch, 'board-heard.jsonl'),
       FAKE_SMINOS_TARGETS: join(scratch, 'board-targets.json'),
-      FAKE_SMINOS_BOARD_EXIT: join(scratch, 'board-exit'),
     }),
   };
   const replaced = (file: string, text: string) => {
@@ -158,8 +154,6 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
       replaced(join(dirs.sminos, 'tasks', 'state.json'), text);
     },
     stage: (fixture) => stageStep(dirs.sminos, fixture),
-    fail: (code) => writeFileSync(join(scratch, 'board-exit'), String(code)),
-    read: (...args) => JSON.parse(execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', ...args, '--json'], { env: { PATH: base.PATH!, SMINOS_HOME: dirs.sminos, FAKE_SMINOS_TARGETS: join(scratch, 'board-targets.json') }, encoding: 'utf8' })) as unknown,
   };
   if (options.board?.store) seedStore(dirs.sminos, options.board.store, options.board.side);
   if (options.board?.targets) board.targets(options.board.targets);

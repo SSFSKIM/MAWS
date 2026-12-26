@@ -33,16 +33,16 @@ const engine = { type: 'engine', ref: 0 };
 const answer = (props: unknown, tree: unknown = engine) => ({ tree, props, rewritten: false, hooked: true });
 const of = <K extends Row['kind']>(rows: Row[], kind: K) => rows.find((row): row is Extract<Row, { kind: K }> => row.kind === kind)!;
 
-const INBOX = 'Another Claude session sent a message:\n<cross-session-message from-name="docs">\nthe index is stale\n</cross-session-message>';
+const inboxOf = (text: string) => `Another Claude session sent a message:\n<cross-session-message from-name="docs">\n${text}\n</cross-session-message>`;
 const TASK = '<task-notification>\n<task-id>bt1</task-id>\n<tool-use-id>tu-bt1</tool-use-id>\n<status>failed</status>\n<summary>Background command "count files" failed with exit code 1</summary>\n</task-notification>';
 const taskEnd: ArrivalEntry = { class: 'task', taskId: 'bt1', toolUseId: 'tu-bt1', runId: 'run-1', outcome: 'failed', summary: 'Background command "count files" failed with exit code 1', durationMs: null, outputFile: null, detail: null };
 
 // A peer's message the engine's inbox delivered, in a turn it opened (left running, so its line is in the rows).
-function inbound() {
+function inbound(text = 'the index is stale') {
   const b = builder();
   b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-  b.emit('user.message', { messageUuid: uuid('p1'), content: INBOX, isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
-  b.emit('peer.message', { messageUuid: uuid('p1'), from: 'uds:/tmp/socks/docs.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text: 'the index is stale', midTurn: false, lineage: 'peer', replyable: true });
+  b.emit('user.message', { messageUuid: uuid('p1'), content: inboxOf(text), isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
+  b.emit('peer.message', { messageUuid: uuid('p1'), from: 'uds:/tmp/socks/docs.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
   return b;
 }
 const line = (container: HTMLElement) => container.querySelector('.transcript-line-text')?.textContent;

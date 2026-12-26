@@ -2,13 +2,15 @@
 // catalog's body by fingerprint, and the pending-send strip's entries following the state's deliveries.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
+import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { laneACatalog, laneAState } from '../lane-a/test-support/lane-a-state';
 import { hostStatus } from '../test-support/host-status';
 import { useSessions } from './sessions';
-import { applyLaneAState, connectLaneA, holdPendingSend, dismissPendingSend, resetLaneAStore, useLaneA } from './lane-a';
+import { applyLaneAState, connectLaneA, holdPendingSend, dismissPendingSend, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from './lane-a';
 
 const A = at('app-a') as AppSessionId;
 const B = at('app-b') as AppSessionId;
@@ -16,6 +18,29 @@ const key = { writer: 'maws/m', seq: 7 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => resetLaneAStore());
+
+describe('readMachineModels', () => {
+  it('is asked for the session shown, once for a machine and directory whichever of its sessions asks', async () => {
+    const row = (id: AppSessionId, directory: string) => [id, { ...record(id), directory } as SessionRecord] as const;
+    const C = at('app-c') as AppSessionId;
+    useSessions.setState({ records: new Map([row(A, '/work/one'), row(B, '/work/one'), row(C, '/work/two')]) });
+    const fake = fakeClient({ 'laneA.list': { states: [laneAState(A), laneAState(B), laneAState(C)] }, 'laneA.catalog': laneACatalog() });
+    const off = connectLaneA(fake.client);
+    await settle();
+    expect(fake.invoked('engine.models')).toEqual([]); // listing them asks nothing
+    readMachineModels(A);
+    readMachineModels(B); // in flight
+    const rows = [{ value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6' }];
+    await fake.reply('engine.models', { models: rows, source: 'cached', at: null });
+    readMachineModels(B); // and just answered
+    expect(fake.invoked('engine.models')).toEqual([{ refresh: false, route: 'machine', cwd: '/work/one' }]);
+    expect([laneAModelsOf(A), laneAModelsOf(B), laneAModelsOf(C)]).toEqual([rows, rows, null]);
+    readMachineModels(C);
+    expect(fake.invoked('engine.models')).toHaveLength(2);
+    useSessions.setState({ records: new Map() });
+    off();
+  });
+});
 
 describe('connectLaneA', () => {
   it('subscribes before it lists, and applies a change that raced the list after it', async () => {

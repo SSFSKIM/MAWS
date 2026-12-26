@@ -12,7 +12,7 @@ import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
-import { workingFolder } from '@shared/sessions/working-folder';
+import { runFolder } from '@shared/sessions/working-folder';
 import { Mark } from '../../../ui/Mark';
 import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
@@ -27,7 +27,9 @@ import { SHEET } from './copy';
 import { canSubmit, EMPTY_DRAFT } from './draft';
 import { AnsweredSection, QuestionSection } from './QuestionSection';
 import { WaitingWords } from '../../../ui/spinner';
+import { Standing } from '../../../ui/standing';
 import { UnavailableButton } from '../../../ui/tip';
+import { useSessionStanding } from '../../../panel/session-standing';
 import { DetailedLine } from './detail';
 import { askSheet, chooseOption, dismissAsk, editDraft, ensureLoaded, loadAsks, retryAsk, selectAsk, shownAsk, submitAsk, type AskSheetState as SheetStore, type SheetAsk } from './store';
 import { OwnPart } from '../../../ui/own-look'; // mod client repair, U6
@@ -52,13 +54,6 @@ function QuestionsIcon({ className }: { className?: string }) {
 
 const SCROLL = 'flex h-full min-h-0 flex-col bg-bg text-ui text-fg';
 
-function Centered({ title }: { title: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-      <p className="m-0 text-ui text-fg-muted">{title}</p>
-    </div>
-  );
-}
 
 function Header({ title, status, tone = 'muted', context }: { title: string | null; status: string | null; tone?: 'muted' | 'danger'; context: string | null }) {
   return (
@@ -200,8 +195,11 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
   useEffect(() => {
     setTitle(title);
   }, [setTitle, title]);
-  const directory = ctx.session ? workingFolder(ctx.session).path : null;
+  const directory = ctx.session ? runFolder(ctx.session).path : null;
   const held = [...state.asks.values()];
+  // another machine's session whose questions are not to be known here: its machine is away, or sends none for it
+  const standing = useSessionStanding(appSessionId, ctx.session, SHEET.standing);
+  const unheard = shown.kind === 'rest' && (standing?.kind === 'away' || standing?.kind === 'not-offered');
 
   let body: ReactNode;
   if (shown.kind === 'live') {
@@ -216,8 +214,10 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
         <ReadOnly questions={ask.questions} answers={ask.state === 'answered' ? (ask.answers ?? []) : null} />
       </div>
     );
+  } else if (unheard) {
+    body = <Standing state={standing} className="flex-1" />;
   } else if (state.readError === null) {
-    body = <Centered title={SHEET.rest} />;
+    body = <Standing state={state.loaded ? { kind: 'nothing', title: SHEET.rest } : { kind: 'reading', what: SHEET.reading }} className="flex-1" />;
   }
 
   return (
@@ -227,7 +227,7 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
           {state.notice}
         </p>
       )}
-      {state.readError !== null && (
+      {state.readError !== null && !unheard && (
         // the host's table could not be read: "No open questions" would hide a pending ask, so say so and offer a read
         <div role="alert" className="mx-4 mt-3 flex items-center gap-2 rounded-sm border border-danger px-2.5 py-1.5 text-ui text-danger">
           <DetailedLine words={SHEET.readFailed} detail={state.readError} />
@@ -250,7 +250,7 @@ function AskSheetBody({ ctx }: { state: AskSheetState; ctx: PanelToolContext }) 
   if (appSessionId === null) {
     return (
       <div className={SCROLL}>
-        <Centered title={SHEET.noSession} />
+        <Standing state={{ kind: 'nothing', title: SHEET.standing.open }} />
       </div>
     );
   }

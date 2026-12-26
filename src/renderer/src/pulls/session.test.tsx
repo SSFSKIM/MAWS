@@ -31,9 +31,9 @@ const THREAD = at('side-thread' as AppSessionId);
 let fake: ReturnType<typeof fakeClient>;
 let given: Partial<Record<CommandName, unknown>>;
 const start = (answers: Partial<Record<CommandName, unknown>>) => {
-  given = { 'layout.openExternal': undefined, 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.read': (input: PullRef) => read(view({ repository: input.repository, number: input.number })), ...answers };
+  given = { 'layout.openExternal': undefined, 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.account': { account: null, writing: null, failed: null, missing: null }, 'pulls.read': (input: PullRef) => read(view({ repository: input.repository, number: input.number })), ...answers };
   const answer = (name: CommandName) => (input: unknown) => (typeof given[name] === 'function' ? (given[name] as (i: unknown) => unknown)(input) : given[name]);
-  fake = fakeClient(Object.fromEntries((['layout.openExternal', 'pulls.tells', 'pulls.projects', 'pulls.read', 'pulls.states'] as const).map((name) => [name, answer(name)])));
+  fake = fakeClient(Object.fromEntries((['layout.openExternal', 'pulls.tells', 'pulls.projects', 'pulls.account', 'pulls.read', 'pulls.states'] as const).map((name) => [name, answer(name)])));
   window.maws = fake.client as unknown as PreloadBridge;
 };
 const tabsOf = (session: AppSessionId) => (panelOf(session)?.tabs ?? []).filter(({ toolId }) => toolId === PULL_TOOL);

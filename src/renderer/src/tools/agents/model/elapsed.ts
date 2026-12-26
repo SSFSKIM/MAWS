@@ -1,7 +1,7 @@
 // Elapsed time and token counts for the agent tools (C8b execution document, Interfaces *Elapsed*): a running node ticks
 // from its start event; one with no start reads the engine's own count at its last report; an ended one reads its
 // usage or its end minus its start; with neither, the view says `elapsed unavailable` rather than guessing.
-import { formatAgo as formatAgoIn, formatUntil } from '@shared/app/date-format';
+import { dateFormats, formatAgo as formatAgoIn, formatUntil } from '@shared/app/date-format';
 import type { TaskNode } from './task-graph';
 
 export function elapsedOf(node: TaskNode, now: number): { ms: number; live: boolean } | null {
@@ -24,6 +24,9 @@ export function formatElapsed(ms: number): string {
   if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
   return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }
+
+/** A span on a card's row: "4m", "2h"; one that is over within a minute in its seconds, since "now" would say when. */
+export const spanWords = ({ ms, live }: { ms: number; live: boolean }): string => (!live && ms < 60_000 ? formatElapsed(Math.max(1_000, ms)) : dateFormats().age(ms));
 
 // How long ago an agent ended, in the app's compact relative form (the status line's), in the display locale
 // (`@shared/app/date-format`): `now`, `3m ago`, `2h ago`, `1d ago`.

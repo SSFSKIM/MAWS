@@ -37,7 +37,7 @@ export function placeOf(p: Projection): Place {
 // A page by its kind (what its `Destination` carries besides, Customize's view and filter, is the entry's state, not
 // another place; the Library's query lives in its own store and is not the record's, Decision Log 12); the Overview by what
 // it is over.
-export function samePlace(a: Place, b: Place): boolean {
+function samePlace(a: Place, b: Place): boolean {
   if (a.kind === 'space') return b.kind === 'space' && a.key === b.key;
   if (a.kind === 'page') return b.kind === 'page' && a.destination.kind === b.destination.kind;
   return b.kind === 'overview' && samePlace(a.over, b.over);

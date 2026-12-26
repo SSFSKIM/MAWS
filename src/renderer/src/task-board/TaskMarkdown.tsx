@@ -99,8 +99,8 @@ function TaskImage(props: ComponentProps<'img'> & ExtraProps & { [ATTACHED_NAME_
 
 /** The surface's host as the file component takes it, or null where it reads no file (K34). */
 export function useFileHost(host: Partial<AttachedFileHost>): AttachedFileHost | null {
-  const file = host.file;
-  return useMemo(() => (file === undefined ? null : { file }), [file]);
+  const { file, stream } = host;
+  return useMemo(() => (file === undefined ? null : { file, ...(stream !== undefined && { stream }) }), [file, stream]);
 }
 
 /** The surface's host as a linked copy's opening takes it, or null where it reads no linked copy (B9's K63). */

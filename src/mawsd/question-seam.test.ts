@@ -12,7 +12,8 @@ import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type StoredState } from '../../test/support/sheet-records';
 import { createSheetService, type SheetService, type SheetStoreCalls, type StoredRead } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
-import { listSheets, QUESTION_STORE_DEFAULT_ON, QUESTION_STORE_MARKER, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetIndex, type SheetReads } from './question-seam';
+import { listSheets, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetIndex, type SheetReads } from './question-seam';
+import { knownShell } from '../../test/support/known-shell';
 
 const dirs: string[] = [];
 const services: SheetService[] = [];
@@ -42,7 +43,7 @@ function service(stored: Record<string, StoredRead> = {}) {
 function realService(home: string): SheetService & SheetStoreCalls {
   const sheet = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({}),
+    shell: knownShell({}),
     env: {},
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,
@@ -57,25 +58,6 @@ function realService(home: string): SheetService & SheetStoreCalls {
 describe('questionExtras (QS2)', () => {
   const spine = { ensure: vi.fn() };
   const own = () => ({ home: async () => null, profile: scratchHome() });
-  const marker = (profile: string) => join(profile, QUESTION_STORE_MARKER);
-
-  it('gives nothing while the switch is unset, the default being off', () => {
-    expect(QUESTION_STORE_DEFAULT_ON).toBe(false);
-    const lines: string[] = [];
-    const at = own();
-    expect(questionExtras(spine, at, {}, (line) => void lines.push(line))).toEqual({});
-    expect(lines).toEqual([]);
-    expect(fs.existsSync(marker(at.profile))).toBe(false);
-  });
-
-  it('gives the kind on at 1, its marker written, and built and off at 0', () => {
-    const at = own();
-    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
-    expect(fs.readFileSync(marker(at.profile), 'utf8')).toBe('');
-    const never = own();
-    expect(questionExtras(spine, never, { MAWS_QUESTION_STORE: '0' }, () => {}).question).toMatchObject({ on: false });
-    expect(fs.existsSync(marker(never.profile))).toBe(false);
-  });
 
   // H8 (Q1): as the tasks kind: a variable taken away after it was on leaves the kind built and off, so the hub drops the copy
   it('gives the kind off, unset, in a profile where it was once on', () => {
@@ -289,54 +271,14 @@ describe('questionSource', () => {
 });
 
 describe('questionSource, a press’s calls (M4)', () => {
-  it('passes each through to the spine’s sheet service, loaded as an event, and answers a failure where it cannot be loaded or the call throws', async () => {
-    const calls: unknown[][] = [];
-    const sheet = {
-      doorSet: async () => {
-        calls.push(['doorSet']);
-        return { is: 'set' as const, set: 4, token: 'sminos 9' };
-      },
-      start: async (storage: string) => (calls.push(['start', storage]), { keeper: storage, running: false, startSet: 4 }),
-      keys: async (storage: string, keys: readonly string[]) => (calls.push(['keys', storage, keys]), { is: 'none' as const }),
-      stage: async (storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }) => (calls.push(['stage', storage, name, from, judged]), 'staged' as const),
-      pressPut: async (storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean) => (calls.push(['put', storage, lines, judged, token, stands()]), { started: false as const }),
-    } satisfies Pick<SheetStoreCalls, 'doorSet' | 'start' | 'keys' | 'stage' | 'pressPut'>;
-    const ensure = vi.fn(async (reason: string) => {
-      void reason;
-      return { sheet } as unknown as SpineRoot;
-    });
-    const source = questionSource({ ensure }, async () => '/nowhere');
-    expect(await source.doorSet()).toEqual({ is: 'set', set: 4, token: 'sminos 9' });
-    expect(await source.start(S)).toEqual({ keeper: S, running: false, startSet: 4 });
-    expect(await source.keys(S, ['desk-00000001'])).toEqual({ is: 'none' });
-    expect(await source.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('staged');
-    expect(await source.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', () => true)).toEqual({ started: false });
-    expect(calls).toEqual([['doorSet'], ['start', S], ['keys', S, ['desk-00000001']], ['stage', S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 }], ['put', S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', true]]);
-    expect(new Set(ensure.mock.calls.map(([reason]) => reason))).toEqual(new Set(['event']));
-    for (const failing of [questionSource({ ensure: () => Promise.reject(new Error('refused')) }, async () => '/nowhere'), questionSource({ ensure: async () => ({ sheet: { ...sheet, doorSet: () => Promise.reject(new Error('x')), start: () => Promise.reject(new Error('x')), keys: () => Promise.reject(new Error('x')), stage: () => Promise.reject(new Error('x')), pressPut: () => Promise.reject(new Error('x')) } }) as unknown as SpineRoot }, async () => '/nowhere')]) {
+  it('answers each a failure of its own, never none, where the spine cannot be loaded or the call throws', async () => {
+    for (const failing of [questionSource({ ensure: () => Promise.reject(new Error('refused')) }, async () => '/nowhere'), questionSource({ ensure: async () => ({ sheet: { doorSet: () => Promise.reject(new Error('x')), start: () => Promise.reject(new Error('x')), keys: () => Promise.reject(new Error('x')), stage: () => Promise.reject(new Error('x')), pressPut: () => Promise.reject(new Error('x')) } }) as unknown as SpineRoot }, async () => '/nowhere')]) {
       expect(await failing.doorSet()).toEqual({ is: 'unknown' });
       expect(await failing.start(S)).toBeNull();
       expect(await failing.keys(S, ['desk-00000001'])).toEqual({ is: 'busy' });
       expect(await failing.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('failed');
       expect(await failing.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', () => true)).toEqual({ started: false });
     }
-  });
-
-  it('reads, through the real service, a press’s line no step has judged as queued, and a judged one as its verdict, by the storage session exactly', async () => {
-    const home = scratchHome();
-    const P = fixtureSession('press-answer-applied');
-    seedRecord(home, 'press-answer-applied'); // its press file holds desk-3001a001 past the state's cursor: unjudged
-    const sheet = realService(home);
-    expect(await sheet.keys(P, ['desk-3001a001', 'desk-unknown1'])).toEqual({ is: 'read', keeper: P, empty: false, keys: { 'desk-3001a001': 'queued' } });
-    // the step judged it: its verdict, word for word
-    fs.rmSync(join(home, 'sheet', P), { recursive: true });
-    seedRecord(home, 'press-answer-applied', 'after');
-    expect(await sheet.keys(P, ['desk-3001a001'])).toEqual({ is: 'read', keeper: P, empty: false, keys: { 'desk-3001a001': { at: '2026-11-23T10:00:00.000Z', id: 'q1', kind: 'answer', verdict: 'applied' } } });
-    expect(await sheet.keys(B, ['desk-3001a001'])).toEqual({ is: 'none' });
-    expect(await sheet.keys('not-a-session', ['desk-3001a001'])).toEqual({ is: 'busy' });
-    // a record another record names as its keeper is still read as its own directory's
-    seedRecord(home, 'references', 'before', undefined, keptBy(P));
-    expect((await sheet.keys(P, []))).toMatchObject({ is: 'read', keeper: P });
   });
 
   it('answers none, through the real service, only where the record’s directory is absent: one there with no state reads busy', async () => {

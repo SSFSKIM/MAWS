@@ -26,13 +26,11 @@ import { DiscoverPane } from './discover/DiscoverPane';
 import { SkillsDiscover } from './discover/SkillsDiscover';
 import type { Inventory } from './inventory';
 import { InventoryState } from './InventoryState';
-import { openMine } from './open';
-import { dropOpenRequest, useCustomizePage, useOpenRequest, type CustomizeShow } from './page';
+import { useOpenMine } from './open';
+import { dropOpenRequest, useClearSearch, useCustomizePage, useOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { usePlace, WithoutReload } from './place';
 import type { PageView } from './CustomizeHead';
 import { MineAll } from './MineAll';
-
-const clearSearch = () => useCustomizePage.setState({ search: '' });
 
 export function CustomizeBody({ view, show, onDetail, toList }: { view: PageView; show: CustomizeShow; onDetail(open: boolean): void; toList: number }) {
   const { cwd } = usePlace();
@@ -55,6 +53,7 @@ export function CustomizeBody({ view, show, onDetail, toList }: { view: PageView
 
 function DiscoverBody({ kind, onDetail, toList }: { kind: CustomizeShow; onDetail(open: boolean): void; toList: number }) {
   const { cwd } = usePlace();
+  const openMine = useOpenMine();
   switch (kind) {
     case 'all':
       // a card installed here opens My items on its own kind: a plugin on its detail, a connector's list
@@ -103,6 +102,7 @@ function PluginsAt({ directory, show, onDetail, toList }: { directory: string; s
   const selection = useLibrarySelection(library.identities, '[data-customize-page]');
   const { detail, open, close } = selection;
   const text = useCustomizePage((s) => s.search);
+  const clearSearch = useClearSearch();
   // the view shown or a Show value pressed: the list again
   const [listed, setListed] = useState(toList);
   if (listed !== toList) {
@@ -113,21 +113,22 @@ function PluginsAt({ directory, show, onDetail, toList }: { directory: string; s
   useLayoutEffect(() => () => onDetail(false), [onDetail]);
   // `openMine`'s plugin, once this list holds it; another row opened first ends the request
   const request = useOpenRequest((s) => s.request);
+  const requests = useOpenRequestHere();
   const { identities } = library;
   useEffect(() => {
     if (request === null || request.place !== cwd || request.show !== show || !identities.some((identity) => identity.id === request.pluginId)) return;
-    dropOpenRequest();
+    dropOpenRequest(requests);
     open(request.pluginId);
-  }, [request, cwd, show, identities, open]);
+  }, [request, requests, cwd, show, identities, open]);
   const rowSelection = useMemo(
     () => ({
       ...selection,
       open: (id: string) => {
-        dropOpenRequest();
+        dropOpenRequest(requests);
         open(id);
       },
     }),
-    [selection, open],
+    [selection, open, requests],
   );
   return (
     <div data-customize-body="plugins" className="flex min-h-0 flex-1 flex-col px-1 pt-2">
@@ -154,6 +155,7 @@ function DiskSkills({ inventory, onDetail, toList }: { inventory: Inventory; onD
   const groups = useMemo(() => diskSkillGroups(inventory.skills, { invocable: false }), [inventory]);
   const view = useLibraryStore((s) => s.skills);
   const search = useCustomizePage((s) => s.search);
+  const clearSearch = useClearSearch();
   const plugins = hasPluginSkills(groups);
   const shown = skillsView(groups, { ...view, search, sort: plugins ? view.sort : 'name' });
   const reset = () => {
@@ -169,6 +171,7 @@ function DiskSkills({ inventory, onDetail, toList }: { inventory: Inventory; onD
 function ConnectorsBody() {
   const { cwd, directory, session, name, inventory, attached, askIn } = usePlace();
   const search = useCustomizePage((s) => s.search);
+  const clearSearch = useClearSearch();
   const pluginConnectors = (inventory.data?.pluginServers?.length ?? 0) > 0;
   const pluginList = usePluginList(usePluginsLibrary(pluginConnectors ? directory : null, session));
   return (

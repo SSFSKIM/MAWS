@@ -1,6 +1,6 @@
 // The React Compiler as the shipped renderer build runs it (electron.vite.config.ts: @vitejs/plugin-react with
-// babel-plugin-react-compiler and no options), for the suites that hold what it compiles: test/react-compiler.test.ts
-// (named components of named files) and src/renderer/src/perf/compiler-coverage.test.ts (every renderer file).
+// babel-plugin-react-compiler and no options), for the suite that holds what it compiles: test/react-compiler.test.ts
+// (named components of named files).
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';

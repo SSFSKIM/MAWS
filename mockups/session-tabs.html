@@ -118,10 +118,10 @@ const TOOL={term:['Terminal','term'],web:['Browser','web'],review:['Review','rev
 const seed=()=>[
 ['ux','MAWS','ux-renewal','question','4m','Take the tab idea and show me how it would work.','Read 9 files, ran 4 commands','The two places are drawn. One thing left for you: which one should a new terminal open in?'],
 ['cm','MAWS','composer-markers','message','22m','Add the counters under the message box.','Edited 6 files','The counters are in. They show running agents and background commands, and each opens its list.'],
-['rr','Palladion','render-research','message','40m','Compare the two lighting methods on the test scene.','Ran 31 commands, used the browser','The second method is 2.1 times faster and looks the same at normal distance. The comparison page is open in the browser tab.'],
-['cd','Palladion','classifier-deploy','permission','58m','Deploy the classifier to staging.','Ran 8 commands','I need your approval to restart the gateway.'],
+['rr','Orchard','render-research','message','40m','Compare the two lighting methods on the test scene.','Ran 31 commands, used the browser','The second method is 2.1 times faster and looks the same at normal distance. The comparison page is open in the browser tab.'],
+['cd','Orchard','classifier-deploy','permission','58m','Deploy the classifier to staging.','Ran 8 commands','I need your approval to restart the gateway.'],
 ['st','MAWS','session-tasks','running','now','List the tasks a session left for me in its side panel.','Running the unit tests','The list is built. I am running the tests now.'],
-['gd','Palladion','gpu-driven-rendering','running','now','Move the culling step to the GPU.','Editing the culling pass','The new pass draws correctly. I am measuring it.'],
+['gd','Orchard','gpu-driven-rendering','running','now','Move the culling step to the GPU.','Editing the culling pass','The new pass draws correctly. I am measuring it.'],
 ['ci','doperpowers','ci-handoff','open','2h','Write down how the checks are run.','Wrote 1 file','The notes are written.']
 ].map(([id,project,title,kind,age,me,did,say])=>({id,project,title,kind,age,me,did,say}));
 let S,U,N,seq,pins;

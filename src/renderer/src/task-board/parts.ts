@@ -8,7 +8,7 @@ import type { BoardStub } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import type { BoardMemory } from './memory';
-import type { OneBoardProps } from './TaskBoard';
+import type { LeftStore, OneBoardProps } from './TaskBoard';
 
 /** A task among several machines' (S3): `machine` is a `StoreMachine.ref`. */
 export type TaskRef = { machine: string; task: string };
@@ -55,6 +55,8 @@ export interface BoardPartsProps {
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void;
   onActed?(task: TaskRef): void;
+  left?: LeftStore; // how the list was left, where the surface keeps it
+  wideFrom?: number; // its own width at which the card stands beside the list, where the surface has something else beside the board (BOARD_WIDE_PX)
   /** H8, section 5: the hub cannot be used, so nothing of another Mac's part can be sent or grow newer. `list`: the list's
    *  one line, which stands for each part's own of its age; `card`: under the head of another Mac's card; `acts`: beside its
    *  acts, which are disabled meanwhile. */

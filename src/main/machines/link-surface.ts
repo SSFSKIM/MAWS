@@ -4,7 +4,7 @@
 //
 // - Commands: every command whose route class is not `client` (src/shared/ipc/routes.ts), and no `internal` one (main's
 //   own, which no caller holds), each presented with owner `machine` and its own schemas. The attention sidebar's
-//   `triage.*` are none of it: they are one person's view of their sessions, kept for the app they sit at, and another
+//   `triage.*` and the Inbox's `messages.*` are none of it: they are one person's view of their sessions, kept for the app they sit at, and another
 //   profile's `mawsd` refuses them of a link as well (src/mawsd/front.ts, APP_COMMANDS).
 // - Events: the link events, whose payload names a session, a pty or a path in a session's checkout, or reports the
 //   machine's engine or pty host. Every other event is the app's own until the child that spans its surface moves it.
@@ -13,6 +13,7 @@
 // Main-owned schemas cross the link outside the wire manifest (the O6 document's Constraints, "The wire"), so a link joins
 // two profiles of one build; cross-build machine links come when O3 brings the moved namespaces into the manifest.
 import { gradeOf } from '@shared/ipc/grades';
+import { commands as MESSAGES_COMMANDS } from '@shared/ipc/names/messages';
 import { commands as TRIAGE_COMMANDS } from '@shared/ipc/names/triage';
 import { REGISTRY, type WireRegistry } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
@@ -39,7 +40,9 @@ const CLIENT_RULES = {
   names: ['attention.navigate', 'attention.notified', 'attention.windowFocusChanged' /* ticket 979: a page's own native window */, 'engine.budget', 'host.status', 'host.supervisorStatus', 'clientPort.request', 'daemon.engineHandover', 'host.browserIdle', 'engine.prestart' /* ticket 851 (R4-6): the engine host's word to mawsd's endpoint about a prestart's hidden row, heard by no app and no link */, 'projects.act.request', 'projects.act.withdrawn' /* the project registry's M12: mawsd's request to its own app and its withdrawal, never a link's */, 'mods.foldSummariesChanged',
     'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app, which no profile's mawsd relays; C6.2: main's adapter says it for an RL2 machine from that machine's `sheet` feed (src/main/lane-b/remote-sheet.ts) */,
     'taskBoard.changed' /* the Task Board's B3 M1: this machine's board to its own app; no remote caller reads the board until B4 */,
-    'triage.changed' /* the attention sidebar: the person's own view of their sessions, this machine's to its own app */],
+    'triage.changed' /* the attention sidebar: the person's own view of their sessions, this machine's to its own app */,
+    'messages.changed' /* the Inbox: what the person has read, this machine's to its own app */,
+    'attention.showAsked' /* the Messages page's press, this machine's to its own app */],
 };
 
 const placedBy = (rules: { namespaces: string[]; names: string[] }) => (name: string) => rules.names.includes(name) || rules.namespaces.includes(name.slice(0, name.indexOf('.')));
@@ -47,7 +50,7 @@ const eventNames = Object.keys(REGISTRY.events) as EventName[];
 export const LINK_EVENTS: readonly EventName[] = eventNames.filter(placedBy(LINK_RULES));
 export const CLIENT_EVENTS: readonly EventName[] = eventNames.filter(placedBy(CLIENT_RULES));
 
-const OWN_APP: ReadonlySet<string> = new Set(TRIAGE_COMMANDS);
+const OWN_APP: ReadonlySet<string> = new Set([...TRIAGE_COMMANDS, ...MESSAGES_COMMANDS]);
 
 // Whether a command crosses a machine link.
 export function onLink(name: string): boolean {

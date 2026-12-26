@@ -13,7 +13,6 @@ import {
   BoardUndeferStaleSchema,
   BoardVerdictSchema,
   type BoardActLine,
-  type BoardActResult,
   type BoardDeferVerdict,
   type BoardDismissVerdict,
   type BoardFileMissing,
@@ -100,30 +99,4 @@ export function awaiting(presses: readonly StorePress<BoardActLine>[], open: rea
  *  `boardCounts` takes as its second argument. */
 export function awaited(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlySet<string> {
   return new Set(awaiting(presses, open).keys());
-}
-
-/**
- * M3, S5: a door's receipt as a `BoardActResult`, its one verdict in the list its act rides (`verdicts`, `reopened`,
- * `deferred`, `undeferStale`, `dismissed`, or its key in `fileMissing`), so that it is read as a door's answer is; null where the fate is
- * no receipt, or the receipt is no verdict this build reads. `line`: the line it was pressed with, to which the receipt's
- * key and act are held (a verdict for another line answers nothing of this one); or null where the host holds none, when
- * the receipt's own are read.
- */
-export function resultOfFate(line: BoardActLine | null, fate: Answered): BoardActResult | null {
-  const verdict = heldVerdict(line, fate, line?.task ?? null);
-  if (verdict === null) return null;
-  if (verdict.verdict === 'refused' && verdict.reason === 'file-missing') return { ok: true, verdicts: [], fileMissing: [verdict.key] };
-  switch (verdict.act) {
-    case 'reopen':
-      return { ok: true, verdicts: [], reopened: [verdict as BoardReopenVerdict] };
-    case 'undefer':
-      if (verdict.verdict === 'stale') return { ok: true, verdicts: [], undeferStale: [verdict as BoardUndeferStale] };
-      return { ok: true, verdicts: [], deferred: [verdict as BoardDeferVerdict] };
-    case 'defer':
-      return { ok: true, verdicts: [], deferred: [verdict as BoardDeferVerdict] };
-    case 'dismiss':
-      return { ok: true, verdicts: [], dismissed: [verdict as BoardDismissVerdict] };
-    default:
-      return { ok: true, verdicts: [verdict as BoardVerdict] };
-  }
 }

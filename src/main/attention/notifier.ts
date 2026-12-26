@@ -214,7 +214,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     updateBadge();
   };
   const now = () => (deps.now ?? Date.now)();
-  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held);
+  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held, record.readAhead);
   const tellsTurns = (record: SessionRecord | null): record is SessionRecord => {
     const policy = deps.settings().notifications;
     return record !== null && !record.archived && record.holder.kind === 'self' && policy.enabled && policy.kinds.turnFinished;
@@ -224,7 +224,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   const unread = new Map<AppSessionId, { body: string; tellBefore: number; words: string; state: string | undefined; at: string | undefined }>();
   // What was last said between the session and the person, as the placing rule reads it
   const wordsOf = (record: SessionRecord): string => {
-    const { addressedAt, promptAt } = placeInputOf({ record, items: [], running: null, activeAt: null, triage: null });
+    const { addressedAt, promptAt } = placeInputOf({ record: { ...record, readAhead: undefined }, items: [], running: null, activeAt: null, triage: null }); // reading one on the Messages page says nothing new
     return `${addressedAt}\n${promptAt}`;
   };
   const onRecord = (id: AppSessionId, record: SessionRecord | null) => {

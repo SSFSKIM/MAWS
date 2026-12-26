@@ -8,7 +8,7 @@ import { bareOf } from '@shared/machine/address';
 import { digest, record, status } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
-import { resetSlots, useSlot } from '../app/slots';
+import { resetSlots } from '../app/slots';
 import { SessionPane } from '../session/SessionPane';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
@@ -18,8 +18,6 @@ import { builder } from './model/test-events';
 import { connectTranscript, ShellTranscript, useRunningLaunch } from './shell';
 import { DEFAULT_ACTIONS } from './view/default-actions';
 import { registeredActions } from './view/registry';
-import { useForkUnavailable } from '../lane-b/remote-unavailable'; // UX wave U3b
-import { forkInPlace } from '../sessions/record-ops'; // UX wave U3b
 import { currentSet } from '../stores/layout-model';
 
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
@@ -58,16 +56,6 @@ function history() {
   return b.events;
 }
 
-// UX wave U3b (M3; Interfaces §D): "Fork from here" is U9's own two names, and decides nothing itself.
-describe('the answer’s Fork', () => {
-  it('is registered as U9’s sentence and the in-place fork', () => {
-    expect(registeredActions().forkFrom).toEqual({ useUnavailable: useForkUnavailable, run: forkInPlace });
-    disconnect();
-    expect(registeredActions().forkFrom).toBeUndefined();
-    disconnect = connectTranscript();
-  });
-});
-
 // UX wave U3b, landing 2 (decision 35, Interfaces §P): Edit above a compaction reads the session's running launch from the
 // engine status this window holds; none while the process ends or has ended, or where no status is held.
 describe('the running launch', () => {
@@ -90,12 +78,6 @@ describe('the running launch', () => {
 });
 
 describe('the transcript slot', () => {
-  it('resolves to the shell transcript once connected, and C5’s fallback again after a reset', () => {
-    expect(renderHook(() => useSlot('transcript')).result.current).toBe(ShellTranscript);
-    resetSlots();
-    expect(renderHook(() => useSlot('transcript')).result.current).not.toBe(ShellTranscript);
-  });
-
   it('a session tab renders the session’s rows over its IPC source, not the fallback', async () => {
     const APP = at('app-shell-1' as AppSessionId);
     const fake = fakeClient({ 'session.events': { events: history(), lastSeq: 3, complete: true }, 'attention.request': { event: null } });

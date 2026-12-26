@@ -22,8 +22,7 @@ import type { EventPayload, ProjectRecord, SessionDigest } from '@shared/ipc/sch
 import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import type { NeedsYouRow } from '../attention/derive';
-import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, sortSessions, type ListDigest, type SidebarSort, type StreamingDigestField } from '../overview/derive';
+import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../overview/derive';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
 import { sameValue } from './same'; // perf-under-load M7
@@ -537,33 +536,6 @@ export function selectHiddenProjects(state: SessionsState): ProjectRecord[] {
 export const selectSeenAt = (state: Pick<SessionsState, 'listed' | 'turnsSeen'>, appSessionId: AppSessionId): number | undefined =>
   seenAt(state.listed.get(appSessionId), state.turnsSeen.get(appSessionId));
 
-const sessionsOfMemo = new Map<string, ReturnType<typeof memo<number, SessionRecord[]>>>();
-export function selectSessionsOf(state: SessionsState, projectId: ProjectId | null): SessionRecord[] {
-  const key = projectId ?? '\u0000none';
-  let m = sessionsOfMemo.get(key);
-  if (!m) sessionsOfMemo.set(key, (m = memo<number, SessionRecord[]>()));
-  return m(
-    state.records,
-    state.recordsVersion,
-    () => [...state.records.values()].filter((r) => !r.archived && r.projectId === projectId),
-    (a, b) => a === b,
-  );
-}
-
-type SortKey = { records: number; digests: number; sort: SidebarSort; rows: NeedsYouRow[]; now: number }; // `rows` comes memoised from selectNeedsYou
-const sortedMemo = new Map<string, ReturnType<typeof memo<SortKey, SessionRecord[]>>>();
-export function selectSortedSessions(state: SessionsState, projectId: ProjectId | null, sort: SidebarSort, rows: NeedsYouRow[], now: number): SessionRecord[] {
-  const id = projectId ?? '\u0000none';
-  let m = sortedMemo.get(id);
-  if (!m) sortedMemo.set(id, (m = memo<SortKey, SessionRecord[]>()));
-  return m(
-    state.records,
-    { records: state.recordsVersion, digests: state.digestsVersion, sort, rows, now },
-    () => sortSessions(selectSessionsOf(state, projectId), sort, { digests: state.digests, rows, now }),
-    (a, b) => a.records === b.records && a.digests === b.digests && a.sort === b.sort && a.rows === b.rows && a.now === b.now,
-  );
-}
-
 // ---- perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): the list's projections -------------------
 //
 // The sidebar's list and the channel's names read the records and digests through these, which ignore what moves only
@@ -587,8 +559,12 @@ type ListInputs = Pick<SessionsState, 'records' | 'digests' | 'listed' | 'turnsS
 interface ListMemo {
   from: ListInputs;
   out: ListRecords;
+  held: Map<AppSessionId, Held>;
   digests: { from: SessionsState['digests']; out: ReadonlyMap<AppSessionId, ListDigest> } | null;
 }
+// A session whose record the list holds as it was: that one, the live one beside it, and what tells them apart, so a
+// record that nobody wrote since is not compared again for another session's
+interface Held { was: SessionRecord; live: SessionRecord; by: 'nothing' | 'time' | 'more' }
 const listMemos = new WeakMap<object, ListMemo>();
 const NO_MEMO = {}; // a state written whole without the store's key (`setState(…, true)`): no memory, nothing held
 
@@ -600,24 +576,55 @@ const hasTurnTimes = (digest: SessionDigest | undefined) => digest !== undefined
  * changes no order the list draws: its digest has turn times (its rank reads those), or, held, it still ranks strictly
  * above every other key the sidebar ranks by (every session's activity, every listing's, every project's creation time,
  * which is how an empty project ranks). An unread record with no digest is always caught up: its unread mark ranks on
- * the time. Linear in the records: one pass for the two highest keys, then each candidate in constant time.
+ * the time. A write costs a look at each record and the comparison of those written; the keys are ranked only for a
+ * record whose digest has no turn times.
  */
 export function selectListRecords(state: SessionsState): ListRecords {
   const key = state.listMemo ?? NO_MEMO;
   const memo = listMemos.get(key);
   const { records, digests, listed, turnsSeen, projects } = state;
   if (memo && memo.from.records === records && memo.from.digests === digests && memo.from.listed === listed && memo.from.turnsSeen === turnsSeen && memo.from.projects === projects) return memo.out;
-  const before = key === NO_MEMO ? undefined : memo?.out.records;
-  const list = new Map<AppSessionId, SessionRecord>();
-  const candidates: [AppSessionId, SessionRecord][] = []; // the list's record, whose last-record time alone moved forward
-  for (const [id, live] of records) {
-    const was = before?.get(id);
-    if (was === undefined || was === live) list.set(id, live);
-    else if (sameValue(was, live)) list.set(id, was);
-    else if (live.updatedAt > was.updatedAt && sameValue(was, live, UPDATED_AT)) candidates.push([id, was]);
-    else list.set(id, live);
+  const from = { records, digests, listed, turnsSeen, projects };
+  if (memo === undefined || key === NO_MEMO) {
+    const out = { records, version: (memo?.out.version ?? 0) + 1 };
+    listMemos.set(key, { from, out, held: new Map(), digests: memo?.digests ?? null });
+    return out;
   }
-  if (candidates.length > 0) {
+  const before = memo.out.records;
+  const { held } = memo;
+  let list = null as Map<AppSessionId, SessionRecord> | null; // a copy, made at the first difference
+  const write = (id: AppSessionId, live: SessionRecord) => {
+    (list ??= new Map(before)).set(id, live);
+    held.delete(id);
+  };
+  const ranked: Held[] = []; // those whose last-record time alone moved forward, and may move them
+  let stood = 0;
+  for (const [id, live] of records) {
+    const was = before.get(id);
+    if (was === undefined) {
+      write(id, live);
+      continue;
+    }
+    stood += 1;
+    if (was === live) continue;
+    let known = held.get(id);
+    if (known?.was !== was || known.live !== live) {
+      known = { was, live, by: sameValue(was, live) ? 'nothing' : live.updatedAt > was.updatedAt && sameValue(was, live, UPDATED_AT) ? 'time' : 'more' };
+      held.set(id, known);
+    }
+    if (known.by === 'nothing') continue;
+    const digest = digests.get(id);
+    if (known.by === 'more' || (was.unread && digest === undefined)) write(id, live);
+    else if (!hasTurnTimes(digest)) ranked.push(known);
+  }
+  if (stood < before.size) {
+    for (const id of before.keys()) {
+      if (records.has(id)) continue;
+      (list ??= new Map(before)).delete(id);
+      held.delete(id);
+    }
+  }
+  if (ranked.length > 0) {
     const seen = seenActivity(listed, turnsSeen);
     const activityOf = (id: AppSessionId, record: SessionRecord) => lastActivity(record, digests.get(id), seen.get(id));
     // the two highest keys over everything the sidebar ranks, every record as it is now
@@ -632,16 +639,37 @@ export function selectListRecords(state: SessionsState): ListRecords {
     for (const [id, record] of records) consider(id, activityOf(id, record));
     for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, issuedAt(session));
     for (const [id, project] of projects) consider(`project:${id}`, Date.parse(project.createdAt));
-    for (const [id, was] of candidates) {
-      const digest = digests.get(id);
-      const othersTop = first.id === id ? second : first.at; // every key but this session's own
-      const keep = !(was.unread && digest === undefined) && (hasTurnTimes(digest) || activityOf(id, was) > othersTop);
-      list.set(id, keep ? was : records.get(id)!);
+    for (const { was, live } of ranked) {
+      const othersTop = first.id === was.appId ? second : first.at; // every key but this session's own
+      if (activityOf(was.appId, was) <= othersTop) write(was.appId, live);
     }
   }
-  const same = before !== undefined && before.size === list.size && [...list].every(([id, record]) => before.get(id) === record);
-  const out = same ? memo!.out : { records: list, version: (memo?.out.version ?? 0) + 1 };
-  listMemos.set(key, { from: { records, digests, listed, turnsSeen, projects }, out, digests: memo?.digests ?? null });
+  const out = list === null ? memo.out : { records: list, version: memo.out.version + 1 };
+  listMemos.set(key, { from, out, held, digests: memo.digests });
+  return out;
+}
+
+/** What a list nests and leads its rows by, once their places are known. */
+export type RowRecord = Pick<SessionRecord, 'pinned' | 'lineage' | 'createdAt'>;
+const rowMemos = new WeakMap<object, { from: SessionsState['records']; out: ReadonlyMap<AppSessionId, RowRecord> }>();
+const sameRow = (a: RowRecord, b: RowRecord) => a === b || (a.pinned === b.pinned && a.createdAt === b.createdAt && a.lineage?.parentAppSessionId === b.lineage?.parentAppSessionId);
+/** The records by those facts alone: the same map until one of them changes or a session comes or goes, however much is written meanwhile. */
+export function selectRowRecords(state: SessionsState): ReadonlyMap<AppSessionId, RowRecord> {
+  const key = state.listMemo ?? NO_MEMO;
+  const { records } = state;
+  const memo = key === NO_MEMO ? undefined : rowMemos.get(key);
+  if (memo?.from === records) return memo.out;
+  let same = memo !== undefined && memo.out.size === records.size;
+  if (same) {
+    for (const [id, record] of records) {
+      const was = memo!.out.get(id);
+      if (was !== undefined && sameRow(was, record)) continue;
+      same = false;
+      break;
+    }
+  }
+  const out = same ? memo!.out : records;
+  rowMemos.set(key, { from: records, out });
   return out;
 }
 

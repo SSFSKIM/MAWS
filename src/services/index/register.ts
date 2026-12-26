@@ -1,7 +1,7 @@
 // Main's handlers for the record side of `session.*` (C4 execution document, M4): `session.list`, `session.get`,
 // `session.update`, `session.projects.*` and `session.drafts.*`, answered from the index. A handler that throws becomes
 // `internal` with the thrown message at the router (an unknown app session id, a read-only index, a bad directory).
-import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
+import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
 import { readerStateOf, type SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import type { ReaderPatch, SessionPatch } from '@shared/ipc/schema/session';
@@ -22,6 +22,11 @@ export function registerIndexHandlers(index: Index, { register }: Pick<ServicesB
   register('session.list', ({ includeArchived }, { reader }) => ({ sessions: index.sessions.list({ includeArchived }, reader), revision: index.revision }));
   // An app session id with no row (an unstarted tab) is an answer, not an error.
   register('session.get', ({ appSessionId }, { reader }) => index.sessions.get(appSessionId as AppSessionId, reader));
+  // `getByEngineId` also resolves a superseded id to the session that went on: that one's record is not this session's
+  register('session.terminalRecord', ({ session }, { reader }) => {
+    const record = index.sessions.getByEngineId(session as SessionId);
+    return record === null || record.engineSessionId !== session ? null : index.sessions.get(record.appId, reader);
+  });
   register('session.update', ({ appSessionId, patch }, { reader }) => {
     const app = appSessionId as AppSessionId;
     if (reader === undefined) return applyPatch(index, app, patch as SessionPatch);

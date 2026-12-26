@@ -48,6 +48,7 @@ import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b
 import { launchRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
 import { UnsettledFold } from './prompt-history'; // P5 O16 M3
 import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed's transcript
+import { relayedOfRow } from '@shared/owner/relayed';
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc'; // P5 O16 M3: the barrier and the disposal
 import { Normalizer, type NormalizerWarning, type QuietTurnEnd } from './normalizer';
 import { JournalClosed, OutboundWriter, type WriteOptions } from './outbound-writer';
@@ -87,8 +88,8 @@ import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 
 import type { Promotion } from './transport'; // ticket 851, M2
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
-import { count, lineEntry, probing, sessionTag, timed } from '@shared/perf/load-probe'; // perf-under-load M0
-import { countInboundFrame, sizeBucketMiB } from './load-counts'; // perf-under-load M0
+import { lineEntry, probing, timed } from '@shared/perf/load-probe'; // perf-under-load M0
+import { countInboundFrame, countStatusOut, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
 export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
@@ -1139,7 +1140,10 @@ export class EngineSession {
   // it as requested; the resolved model and the effective mode still come from the frames.
   noteRequested(patch: { permissionMode?: { mode: PermissionMode; refusal: AutoModeRefusalCode | null; effective: string | null }; model?: string | null; effort?: Effort | null }): void {
     if (patch.permissionMode) this.tracker.requestMode(patch.permissionMode.mode, patch.permissionMode.refusal, patch.permissionMode.effective);
-    if (patch.model !== undefined) this.requestedModel = patch.model;
+    if (patch.model !== undefined) {
+      this.requestedModel = patch.model;
+      if (this.processState === 'ready') void this.sampleContext(); // another model's window: the last sample is not this one's
+    }
     if (patch.effort !== undefined) this.requestedEffort = patch.effort;
     this.touch();
   }
@@ -2089,7 +2093,8 @@ export class EngineSession {
   }
 
   // Holder design §3.3 (D23): output lost from the session host's ring is the conversation's, restored from the engine's
-  // own transcript: its main-lane `user` and `assistant` records after the last message the journal holds, journaled as
+  // own transcript: its main-lane `user` and `assistant` records, and the rows a plugin keeps of a subagent's message to
+  // the person (`@shared/owner/relayed`), after the last message the journal holds, journaled as
   // one `transcript_reseed` row the normaliser maps as the disk reader does. True when the transcript was read from that
   // message (the rows may be none); false when it could not be (no message, no file, the message not in it).
   private reseed(): boolean {
@@ -2125,7 +2130,7 @@ export class EngineSession {
       this.log(`the gap's transcript does not hold message ${after}; nothing is reseeded`);
       return false;
     }
-    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true && typeof r.uuid === 'string');
+    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant' || relayedOfRow(r) !== null) && r.isSidechain !== true && typeof r.uuid === 'string');
     if (rows.length > 0) this.record('meta', { event: 'transcript_reseed', rows }); // its row moves lastMessageUuid (noteMessage)
     return true;
   }
@@ -2265,7 +2270,9 @@ export class EngineSession {
       if (offLine) this.log(`live checkpoints off for launch ${this.plan.launchId} at seq ${row.seq}: an engine line holds a number the journal writes otherwise`);
       const frame = item.frame as Frame;
       if (!this.handshakeDone) this.hookBeforeAnswer(frame);
+      const ran = this.tracker.resolvedModel;
       this.tracker.observe(frame, typeof frame.timestamp === 'string' ? frame.timestamp : row.at);
+      if (ran !== null && this.tracker.resolvedModel !== ran && this.processState === 'ready') void this.sampleContext(); // a fallback's, or a command's: no request of MAWS's named it
       if (frame.type === 'system') this.publishCatalog(); // C7: only system/init and system/commands_changed move the catalogue
       // R2: an init that advertises the surface after an initialize answer that did not
       if (this.handshakeDone && this.client && frame.type === 'system' && frame.subtype === 'init' && Array.isArray(frame.capabilities)) {
@@ -2596,9 +2603,9 @@ export class EngineSession {
     this.touch();
   }
 
-  // The status line's `ctx` once ready and after every turn (debt wave 3): the engine's context read, whose answer the normaliser turns
-  // into `context.sample` from its journal row; a failed read samples nothing and the last sample stands. E11: a read a
-  // replay never recorded is logged by nothing but its journal row.
+  // The status line's `ctx` once ready, after every turn (debt wave 3) and when the model changes: the engine's context
+  // read, whose answer the normaliser turns into `context.sample` from its journal row; a failed read samples nothing and
+  // the last sample stands. E11: a read a replay never recorded is logged by nothing but its journal row.
   // Ticket 619: the servers once the session is ready, before any system/init (which the engine sends with the first
   // turn): mcp_status asked once at ready. A server still pending then is said by the next init frame, reload or read
   // (a page's, the dialog's), which the status keeps too.
@@ -2819,8 +2826,8 @@ export class EngineSession {
     let status!: EngineSessionStatus;
     const signature = timed('status.sign', () => JSON.stringify({ ...(status = this.status()), lastEventSeq: 0 })); // perf-under-load M0
     if (signature === this.lastStatusSignature) return;
+    if (probing()) countStatusOut(this.spec.appSessionId, this.lastStatusSignature, signature); // perf-under-load M0
     this.lastStatusSignature = signature;
-    if (probing()) count(`status.out#${sessionTag(this.spec.appSessionId)}`); // perf-under-load M0
     this.emit('status', status);
   }
 

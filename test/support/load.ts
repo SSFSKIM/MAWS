@@ -2,16 +2,14 @@
 // its windows, the summary's contract and arithmetic, the machine's load rule, the probe's counters per window, the
 // counted readings and their budget, the validity checks every arm must pass before any of its numbers count, the
 // baseline, and the refusal of a comparison whose product is not the pinned one. e2e/load.spec.ts and
-// e2e/support/load-scene.ts drive the app and read the processes; everything here is pure, so it is pinned by
-// test/support/load.test.ts on any machine. The stop rule itself is scripts/load-compare.mjs's, re-exported here.
+// e2e/support/load-scene.ts drive the app and read the processes; everything here is pure, so test/support/load.test.ts
+// holds on any machine what would let a measurement or a bound pass on something it did not read. The stop rule itself
+// is scripts/load-compare.mjs's.
 //
 // Nothing here is a sampled bound. A measured run asserts its validity and nothing about a sampled value; a counted run
 // asserts its validity and LOAD_COUNT_BUDGET. A reading no head produces yet is pending, with the milestone or run that
 // will first produce it, and is never read as zero.
-import { verdict as stopRule } from '../../scripts/load-compare.mjs';
 import type { CpuTimes } from './daemon-idle';
-
-export const verdict = stopRule;
 
 // ---- windows ---------------------------------------------------------------------------------------------------------
 
@@ -26,7 +24,7 @@ export interface PlannedWindow extends LoadWindow {
 }
 
 // Design §1's table. `floor` runs before the load is built, `settle` right after it.
-export const MEASURED_WINDOWS: readonly LoadWindow[] = [
+const MEASURED_WINDOWS: readonly LoadWindow[] = [
   { name: 'floor', seconds: 180 },
   { name: 'settle', seconds: 120 },
   { name: 'idle', seconds: 240 },
@@ -39,7 +37,7 @@ export const MEASURED_WINDOWS: readonly LoadWindow[] = [
 ];
 
 // The counted scene: `settle`, then a minute of each window it counts (Design §1).
-export const COUNTED_WINDOWS: readonly LoadWindow[] = [
+const COUNTED_WINDOWS: readonly LoadWindow[] = [
   { name: 'settle', seconds: 120 },
   { name: 'idle', seconds: 60 },
   { name: 'idle.panel-hidden', seconds: 60 },
@@ -55,7 +53,7 @@ export const COUNTED_WINDOWS: readonly LoadWindow[] = [
  * windows see the scene aged as the whole scene's did (an engine released, a hidden tab suspended after so long). The
  * `floor` runs before the load is built and ages nothing of it, so it is played only when named.
  */
-export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWindow[] {
+function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWindow[] {
   const all = mode === 'measured' ? MEASURED_WINDOWS : COUNTED_WINDOWS;
   const named = only.split(',').map((name) => name.trim()).filter(Boolean);
   const unknown = named.filter((name) => !all.some((w) => w.name === name));
@@ -375,7 +373,7 @@ export const TIMEOUT_MARGIN_MINUTES = 10;
 export const AB_SPARE_MINUTES = 20;
 // The longest wait before a take of `stream.burst`: the background and untabbed streamers' gap between directives stays
 // far under their 15-minute idle release.
-export const BURST_WAIT_MS = 2 * 60_000;
+const BURST_WAIT_MS = 2 * 60_000;
 // A retake's edges besides its clock: the directive started, closed and its burst read.
 const RETAKE_EDGE_MS = 30_000;
 const MAX_RETAKES = 1;
@@ -500,14 +498,49 @@ export interface ProbeLine {
   gauges: Record<string, number>;
   mem: { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   loop: { p50: number; p99: number; max: number };
+  statuses?: StatusSent[]; // the engine host's alone, and only on a line whose period sent one
+}
+
+// A status the engine host sent, as its line says it (src/engine-host/load-counts.ts `countStatusOut`): the fields that
+// moved since the session's last one, and the two memory figures it carries, before and after.
+export interface StatusSent {
+  session: string;
+  at: number;
+  moved: string[];
+  rssKiB: [number | null, number | null]; // the engine's own process
+  treeRssKiB: [number | null, number | null]; // with its children
+}
+
+// Design §5's rule for a memory sample: published once the tree has moved by this fraction of the last figure published.
+// The scene's own copy, not the product's constant, so a product that publishes at less is seen to.
+const MEMORY_STEP = 0.02;
+
+/**
+ * Whether a status of an idle session was owed to it: nothing moved in it but the memory figure, by the rule's fraction or
+ * more, and it was the engine's own process that moved, not what runs under it (an idle engine has no children, so a
+ * tree that moved otherwise is something MAWS put there). An engine's size moves with nothing said to it: its garbage is
+ * collected, or the machine, short of memory, compresses its pages and gives them back.
+ */
+export function owedStatus({ moved, rssKiB, treeRssKiB }: StatusSent): boolean {
+  const [before, after] = treeRssKiB;
+  if (moved.length !== 1 || moved[0] !== 'memory' || before === null || after === null || rssKiB[0] === null || rssKiB[1] === null) return false;
+  return Math.abs(after - before) >= before * MEMORY_STEP && before - rssKiB[0] === after - rssKiB[1];
+}
+
+/** A status in one line: the fields it moved, its memory figures when it moved those, and whether it was owed. */
+export function statusLine(status: StatusSent): string {
+  const [before, after] = status.treeRssKiB;
+  const memory = !status.moved.includes('memory') ? '' : ` (${before ?? 'unread'} to ${after ?? 'unread'} KiB${before && after !== null ? `, ${after < before ? '' : '+'}${(((after - before) / before) * 100).toFixed(1)}%` : ''})`;
+  return `${status.session} moved ${status.moved.join(', ') || 'nothing'}${memory}: ${owedStatus(status) ? 'owed, the engine’s own memory by the 2% rule' : 'not owed'}`;
 }
 
 /**
  * What each role counted between `from` and `to`, as `<role>:<counter>`: per process run, from its last line at or
  * before `from` (from zero when the run began inside) to its last line at or before `to`; `seconds`, the span the
- * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it.
+ * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it. `statuses`: the
+ * statuses on the same lines the counts are read from.
  */
-export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; bytes: Record<string, number>; seconds: number } {
+export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; bytes: Record<string, number>; seconds: number; statuses: StatusSent[] } {
   const runs = new Map<string, ProbeLine[]>();
   for (const line of lines) {
     const key = `${line.role}\u0000${line.pid}\u0000${line.run}`;
@@ -515,6 +548,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
   }
   const counters: Record<string, number> = {};
   const bytes: Record<string, number> = {};
+  const statuses: StatusSent[] = [];
   let span = 0;
   for (const own of runs.values()) {
     own.sort((x, y) => x.at - y.at);
@@ -522,6 +556,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
     if (!end || end.at <= from) continue;
     const start = own.filter((l) => l.at <= from).at(-1);
     span = Math.max(span, end.at - (start?.at ?? from));
+    for (const line of own) if (line.at <= end.at && (start === undefined || line.at > start.at)) statuses.push(...(line.statuses ?? []));
     for (const [name, { n, bytes: b }] of Object.entries(end.counters)) {
       const key = `${end.role}:${name}`;
       const moved = n - (start?.counters[name]?.n ?? 0);
@@ -529,7 +564,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
       if (b !== null) bytes[key] = (bytes[key] ?? 0) + b - (start?.counters[name]?.bytes ?? 0);
     }
   }
-  return { counters, bytes, seconds: span / 1_000 };
+  return { counters, bytes, seconds: span / 1_000, statuses };
 }
 
 // The roles whose probe every counted reading depends on: the hops H1 to H3, the statuses, the spawns and listings.
@@ -588,6 +623,7 @@ const counterName = (qualified: string) => qualified.slice(qualified.indexOf(':'
 export function countReadings(input: {
   counters: Record<string, number>;
   bytes: Record<string, number>; // what the counters carried, as probeDelta keys them
+  statuses?: readonly StatusSent[]; // the statuses the counters counted (probeDelta); absent, none of them is known to be owed
   renderer: Record<string, number> | null; // null: the build has no page probe
   gauges?: Record<string, number> | null; // the page probe's gauges at the window's end edge; null or absent: not read
   seconds: number;
@@ -596,7 +632,7 @@ export function countReadings(input: {
   gaps: readonly string[]; // probeGaps: a role missing here leaves every reading unknown
   roots: number;
 }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
-  const { counters, bytes, renderer, gauges = null, seconds, sessions, idle, gaps, roots } = input;
+  const { counters, bytes, statuses = [], renderer, gauges = null, seconds, sessions, idle, gaps, roots } = input;
   const metrics: Record<string, Metric> = {};
   const perSecond = (n: number) => round(n / seconds);
   const perMinute = (n: number) => round((n * 60) / seconds);
@@ -641,8 +677,12 @@ export function countReadings(input: {
   const unshownDeltas = (step: string) => sessions.unshown.reduce((sum, s) => sum + counted(`ipc.deltas.${step}#${s}`), 0);
   const deltasRead = renderer !== null && sessions.unshown.length > 0 && sessions.unshown.every((s) => counted(`ipc.deltas.prescan#${s}`) > 0);
   const arrived = counted('ipc.in.session.eventBatch');
+  const sent = idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0);
+  const owed = statuses.filter((status) => idle.includes(status.session) && owedStatus(status)).length;
   const readings: Record<string, number | null> = {
-    'status.out.unchanged': idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
+    // every status of an idle session but those owed to it (owedStatus), which are counted beside it
+    'status.out.unchanged': sent - owed,
+    'status.out.memory': owed,
     'h1.unshown-share': share(...batches.h1),
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
@@ -721,13 +761,20 @@ const FIRST_READ = '037356305';
 // Landing 2's counted run on a macOS lane: the first to read M3's H4 counts and M7's holds gauges, each at its target,
 // and the one where `status.out.unchanged` reached its target.
 const LANDING2_READ = '8a2b626b1';
+// The load-counts repair's first run: the first to record what each idle status moved (DL-68).
+const OWED_READ = '0bc5402e3';
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
 // no head has produced it. Shares and rates are per minute or per cent as countReadings states.
-export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
-  // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
+const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
+  // Acceptance 3: no status for a session whose state did not change, in `idle` (M10). Those owed to an engine whose own
+  // memory moved are out of it (owedStatus, DL-68), so it reads the same on a loaded machine as on a quiet one
   'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
+  // the owed ones, at half the samples: ten idle sessions, sampled every 10 s for a minute, are 60. An engine at rest moves
+  // and settles, and a machine short of memory has reached 25; figures that swing by the step at most samples are the
+  // product's (two sources that disagree, engines it keeps waking), and each such status is owed when judged alone
+  'status.out.memory': { window: 'idle', target: 30, max: 30, since: OWED_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
   'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
   // H1 to H3 are reported, not bounded (LOAD_COUNT_REPORTED)
@@ -751,7 +798,7 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
 // Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. H1 to H3,
 // an unshown session's batches as a share of the shown session's (Acceptance 4): M11, which would have bounded them, was
 // cut (DL-50), and equal frame totals do not make equal batch counts in a sampled window, so a share can pass 100%.
-export const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
+const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
   'h1.unshown-share': { window: 'stream', why: 'DL-50' },
   'h2.unshown-share': { window: 'stream', why: 'DL-50' },
   'h3.unshown-share': { window: 'stream', why: 'DL-50' },

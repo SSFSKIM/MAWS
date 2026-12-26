@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ProjectId } from '@shared/graph/ids';
 import type { PullView } from '@shared/ipc/schema/pulls';
 import { isolatedGitEnv } from '../../../test/support/git-env';
-import { LocalGit } from './git';
+import { GitLate, LocalGit } from './git';
 import { githubRepositoryOf, projectFolders, repositoriesOfConfig } from './repositories';
 import { openWorktree, type PullWorktreesDeps } from './worktree';
 
@@ -77,6 +77,13 @@ describe('a project’s repositories on GitHub', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('are asked for again after a git too slow to say, not taken as none for minutes', async () => {
+    const git = vi.fn(async () => 'remote.origin.url git@github.com:harbor/atlas.git\n').mockRejectedValueOnce(new GitLate('git did not end in time'));
+    const folders = projectFolders({ projects: () => [{ id: PROJECT, name: 'atlas', directory: '/work/atlas', order: 0, createdAt: '' }], git });
+    expect(await folders()).toEqual([]);
+    expect(await folders()).toMatchObject([{ repositories: ['harbor/atlas'] }]);
   });
 
   it('reads a remote in any form git takes, and no other host', () => {

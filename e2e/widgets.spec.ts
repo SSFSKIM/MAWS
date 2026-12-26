@@ -628,12 +628,13 @@ test.describe('interactive', () => {
   // Session info is C11's panel tool rendered for the shown session; W2: its Route row carries the route switch, which
   // the status line's usage popover footer carried before (the switch itself: gateway/switch-route.test.ts).
 
-  test('Session info renders the six sections and derives the lane from the status and the model', async ({ backend }) => {
+  test('Session info renders its sections, names what is not reported, and derives the lane from the status and the model', async ({ backend }) => {
     const { page, app } = backend;
     await openPage(page, { appSessionId: READY, mode: 'interactive' });
     const info = page.locator(`[data-session-info="${await addressed(page, READY)}"]`);
-    // the word cut: the group of the context, usage and cost is Usage (T249), and only Permissions and Usage start open
-    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Usage', 'Hooks and MCP']) await expect(info.getByRole('region', { name: title })).toBeVisible();
+    // the word cut: only Permissions and Usage start open; the cost is not reported here, so Usage has nothing to hold
+    await expect(info.locator('[data-info-unknown]')).toContainText('cost');
+    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Hooks and MCP']) await expect(info.getByRole('region', { name: title })).toBeVisible();
     await unfoldInfoGroup(info, 'Gateway');
     await expect(valueOf(info, 'Route')).toHaveText('Gateway · http://127.0.0.1:8641Switch to Direct…Back to the machine’s own…'); // W2: with its switch; P5 O7 M9: and back; the word cut (T256): the route and its URL
     // the word cut (P176): no Context row; the composer's ring and its popover show the context
@@ -654,7 +655,7 @@ test.describe('interactive', () => {
       const turn = b.emitTurnStarted(id as never);
       b.emitStatus(id as never, { gateway: { ...b.status(id as never).gateway, localLane: { observedInTurn: turn, at: new Date().toISOString() } } });
     }, READY);
-    await expect(lane).toHaveAccessibleDescription(/^Local · Sonnet 5 through .+ · counted as usage · the engine's notice is in the transcript$/);
+    await expect(lane).toHaveAccessibleDescription(/^Local · through .+ · counted as usage · the engine's notice is in the transcript$/);
     await expect(lane).toHaveText('Local');
 
     // the next turn on Sonnet: C3 cleared the observation at its turn.started
@@ -1377,12 +1378,12 @@ test.describe('plugin management (E8)', () => {
     expect(backend.consoleErrors()).toEqual([]);
   });
 
-  test('the Connectors card counts the loaded plugins and reloads mods and skills; /skills reloads skills', async ({ appBackend: backend }) => {
+  test('the Environment card counts the loaded plugins and reloads mods and skills; /skills reloads skills', async ({ appBackend: backend }) => {
     const { page } = backend;
     await holdOperations(backend, true);
-    // The product's window: the session's tab and the Plugins controls inside its floating Connectors card.
+    // The product's window: the session's tab and the Plugins controls at the end of its Environment card.
     await (await sidebarRow(page, { appSessionId: READY })).click();
-    const plugins = await unfoldSessionCard(page, 'Connectors');
+    const plugins = await unfoldSessionCard(page, 'Environment');
     // pass2/real-settings seq 15. The word cut (P65): the line is the count alone, "11 plugins", while it is loaded now
     await expect(plugins.getByText('11 plugins', { exact: true })).toBeVisible();
     await expect(plugins).not.toContainText('Loaded now');

@@ -49,3 +49,7 @@ export function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+
+// Git answers in a linked worktree for the worktree itself, never for the checkout around it, which would say it was removed.
+export const answeredAt = <S extends { repoRoot: string }>(status: S, input: Record<string, unknown>): S =>
+  typeof input.directory === 'string' && input.directory.includes('/.claude/worktrees/') ? { ...status, repoRoot: input.directory } : status;

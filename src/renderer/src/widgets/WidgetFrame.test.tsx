@@ -8,6 +8,7 @@ import { digest, record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { NOT_RUNNING } from '../statusline';
 import { useSessions } from '../stores/sessions';
+import { FRAME } from './copy';
 import { useReadLoads } from './read';
 import { WidgetFrame } from './WidgetFrame';
 import { REL } from '../test-support/relative-time';
@@ -42,11 +43,11 @@ describe('WidgetFrame', () => {
       setRecord();
       render(frame({ state: 'dormant', readAt: null }));
       expect(screen.queryByText('Not read yet.')).toBeNull();
-      expect(document.querySelector('[data-dormant-gesture]')!.textContent).toBe('Load now');
+      expect(document.querySelector('[data-dormant-gesture]')!.textContent).toBe('Start the session to read this' + FRAME.startNote); // its name says what it does; the rest is its description
       expect(screen.queryByText('the body')).toBeNull();
       expect(screen.queryByText(NOT_RUNNING)).toBeNull();
       expect(acquires()).toHaveLength(0);
-      fireEvent.click(screen.getByRole('button', { name: 'Load now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start the session to read this' }));
       await vi.waitFor(() => expect(acquires()).toEqual([['session.acquire', { appSessionId: BARE, reason: 'read' }, TEST_MACHINE]]));
     });
 
@@ -69,15 +70,15 @@ describe('WidgetFrame', () => {
       expect(screen.getByText('Held by terminal · 4711')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /Load now|Refresh/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Start the session/ })).toBeNull();
       expect(screen.getByText('the body')).toBeTruthy(); // its facts, read-only
       act(() => setRecord({ archived: true }, 'archived'));
       rerender(frame({ state: 'unavailable', error: 'Archived · unarchive it to continue' }));
-      expect(screen.queryByRole('button', { name: /Load now|Take over/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Start the session|Take over/ })).toBeNull();
       act(() => setRecord());
       rerender(frame({ state: 'unavailable', error: 'Directory not found: /gone' }));
       expect(screen.getByText('Directory not found: /gone')).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy();
     });
   });
 });

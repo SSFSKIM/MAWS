@@ -36,9 +36,14 @@ export function openPullUrl(from: AppSessionId | null, url: string): boolean {
   const pull = pullOfUrl(url);
   const session = pull === null || !usePanelHost.getState().tools.has(PULL_TOOL) ? null : spaceOf(from);
   if (pull === null || session === null) return false;
-  const part = partOfUrl(url);
+  openPullTab(session, pull, partOfUrl(url));
+  return true;
+}
+
+/** Opens a pull request as a tab of a session's space, or brings the one it has there forward. */
+export function openPullTab(session: AppSessionId | null, pull: PullRef, part: Part | null = null): void {
+  if (session === null || !usePanelHost.getState().tools.has(PULL_TOOL)) return;
   const tab = panelHost.addTool<PullParams>(PULL_TOOL, { appSessionId: session, params: { ...pull, ...(part !== null && { part }) } });
   const layout = useLayout.getState();
   if (layout.panelParams[tab] === undefined) layout.setPanelParams(tab, pull);
-  return true;
 }

@@ -121,9 +121,6 @@ export const PULL_PICTURES_EGRESS: EgressRule = {
   ],
 };
 
-/** Every rule MAWS declares. */
-export const EGRESS_RULES: readonly EgressRule[] = [GOOGLE_FONTS_EGRESS, CATALOG_EGRESS, PULL_PICTURES_EGRESS];
-
 /** Why a request was refused or failed; `notAdmitted` and `tooLarge` are the caller's to name, the rest transient. */
 export type EgressFailure = 'notAdmitted' | 'redirect' | 'timeout' | 'network' | 'tooLarge' | 'contentType' | 'aborted';
 export class EgressError extends Error {

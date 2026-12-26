@@ -192,7 +192,7 @@ test('one that never yields is ended, a sentence in its place, while the window 
   await expect(live(page, 'spinner').getByRole('note')).toHaveText('spinner’s live drawing stopped: it stopped answering', { timeout: 20_000 });
   await expect(frames).toHaveCount(running - 1);
   expect(asked('ui_client_fault')).toContainEqual(expect.objectContaining({ plugin: 'spinner', phase: 'run', reason: 'it stopped answering' }));
-  expect(await beats(page)).toBeGreaterThan(before + 10);
+  await expect.poll(() => beats(page), 'the other drawing’s clock goes on').toBeGreaterThan(before + 10);
   await expect(page.getByText('the band stands')).toBeVisible();
 });
 

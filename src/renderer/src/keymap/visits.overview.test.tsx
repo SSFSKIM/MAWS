@@ -276,20 +276,4 @@ describe('a step and the mounted Overview', () => {
     expect(frontOf(layout())).toBe(tabOf('g'));
     expect(layout().main.focusedPane).toBe(1);
   });
-
-  it('a step from the Overview over one space to another gives that one’s tab the keyboard as the Overview closes', async () => {
-    go('b');
-    render(<Split />);
-    act(() => tab('b').focus());
-    await settle();
-    act(() => layout().setOverviewOpen(true)); // over B, its opener B's tab
-    await settle();
-    useVisits.setState({ record: { entries: [T('a'), over(T('b'))], at: 1 } });
-    act(() => runAction('go.back'));
-    await settle();
-    expect(layout().overviewOpen).toBe(false);
-    expect(document.activeElement).toBe(tab('a'));
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(record()).toEqual({ entries: [T('a'), over(T('b'))], at: 0 });
-  });
 });

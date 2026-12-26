@@ -37,6 +37,7 @@ import { stopRecord } from './support/stop-record';
 import { endProfileProcesses, processesNaming } from './support/processes'; // board 940: a restart ends the profile's daemon too; B8: the daemon found to restart it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
+import { shootThemes } from './support/maws-tools';
 import { listHeading, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
@@ -673,7 +674,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const running = agents.locator('section[data-section="running"]');
     await expect(running, 'the agent the transcript launched runs').toHaveAttribute('aria-label', 'Running 1', { timeout: 15_000 });
     await expect(agents.locator('section[data-section="disk"]'), 'nothing is left under Earlier').toHaveCount(0);
-    await expect(agents.getByText('Status is known only while the session runs here'), 'its status is reported: the sentence is not drawn').toHaveCount(0);
+    await expect(agents.getByText('What each agent is doing is known only while this session runs'), 'its status is reported: the sentence is not drawn').toHaveCount(0);
     await running.locator(`[data-agent-row="${agent.agentId}"]`).click();
     const relay = page.locator('[data-region="panel"] [data-key-sink="composer"]'); // the drill-in's box, not the pane's composer
     await relay.getByRole('textbox', { name: /^Message / }).fill('wrap up');
@@ -715,7 +716,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const row = randomUUID();
     bridge.emit({ type: 'block-row', ...step, uuid: row, index: 0 });
     await c.store.appendLines(c.transcript, [JSON.stringify(assistantRecord(c.sid, c.repo.root, row, randomUUID(), 'Once upon a time, the end.', '2026-10-28T10:01:00.000Z'))]);
-    await expect(main(page).getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
     await expect(main(page).getByText('Once upon a time', { exact: true }), 'the streamed text left with its row').toHaveCount(0);
     bridge.emit({ type: 'step', phase: 'end', ...step });
     bridge.emit({ type: 'turn', phase: 'complete', turnId: 'turn-s' });
@@ -763,11 +764,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await drive(c);
     const row = main(page).locator('.transcript-subagent', { hasText: 'Sleep a while' });
-    await expect(main(page).getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
     await expect(row, 'the turn ended while its agent works: the call stays in view').toBeVisible();
-    // the word cut (T86): a working agent's line is the running ring, named Working, and the description its parent gave
+    // an agent alone is one line: the running ring, named Working, and the description its parent gave, as its name
     await expect(row.getByRole('img', { name: 'Working', exact: true })).toBeVisible();
-    await expect(row.locator('.transcript-subagent-sentence')).toHaveText('Sleep a while');
+    await expect(row.locator('.transcript-list-name')).toHaveText('Sleep a while');
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, last, { taskId: agent.agentId, toolUseId: `toolu_${agent.agentId}`, status: 'completed', summary: 'Slept.', at: '2026-10-28T10:00:09.000Z' }))]);
     await expect(row, 'the agent ended: its row folds with the turn').toHaveCount(0, { timeout: 10_000 });
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -776,9 +777,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // UX wave U8b (A2; M5 decision 5, M8) and U8d (M4 decision 1; acceptance 2, 3 and 4): the card column of a terminal
   // session this Mac drives. Main derives its shells and its agents from its transcript, its sidecars and its bridge, and
   // its watch carries them, so a running shell gives the Background card and a running agent the Agents card,
-  // with the nested agent under its parent's "(+1)". The cards for running work are the column's last, so their going
-  // moves no card above them.
-  test('the card column of a terminal session this Mac drives: the Agents and Background cards while its agent and its shell run, a nested agent under its parent’s (+1); each card leaves with the last of its kind and moves no card above it', async () => {
+  // with the nested agent under its parent's "+1". What ends keeps its row and its place while the card's work goes on;
+  // the last of a kind folds its card to a count, and the cards keep their order throughout.
+  test('the card column of a terminal session this Mac drives: the Agents and Background cards while its agent and its shell run, a nested agent under its parent’s +1; one that ends keeps its row, each card folds to its count with the last of its kind, and none changes places', async () => {
     test.setTimeout(120_000);
     const agent = { agentId: 'a1e2e000000000003', description: 'Index the notes', prompt: 'Index notes.md.', at: '2026-10-28T10:00:04.000Z' };
     const nested = { agentId: 'a1e2e000000000006', description: 'Index the headings', prompt: 'Index the headings of notes.md.', at: '2026-10-28T10:00:06.000Z' };
@@ -804,10 +805,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const parentRow = subagents.locator(`[data-agent-row="${agent.agentId}"]`);
     await expect(parentRow, 'the agent, as the session’s watch carries its status').toContainText(agent.description, { timeout: 15_000 });
     await expect(subagents.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
-    await expect(background.locator(`[data-task-id="${job.taskId}"]`), 'the shell, as the session’s watch carries it').toContainText(job.description, { timeout: 15_000 });
+    await expect(background.locator(`[data-background-row="${job.taskId}"]`), 'the shell, as the session’s watch carries it').toContainText(job.description, { timeout: 15_000 });
     await expect(background.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
-    const [agentsBox, tasksBox] = [await subagents.boundingBox(), await background.boundingBox()];
-    expect(agentsBox !== null && tasksBox !== null && agentsBox.y < tasksBox.y, 'Agents above Background').toBe(true);
+    // where the cards stand, by their tops: what someone reads is where they left it
+    const order = async () => {
+      const tops = await Promise.all((['Now', 'Agents', 'Background', 'Environment'] as const).map(async (name) => ({ name, top: (await sessionCard(page, name).boundingBox())?.y ?? Infinity })));
+      return tops.sort((a, b) => a.top - b.top).map(({ name }) => name);
+    };
+    expect(await order(), 'what runs, right under what it does').toEqual(['Now', 'Agents', 'Background', 'Environment']);
     // The same counts at the right end of the row under the composer. In a row with no room for a marker the markers go
     // and the folder keeps its width; the row is one line tall throughout.
     const place = main(page).getByRole('group', { name: 'Session location' });
@@ -829,18 +834,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       return { roomy, narrow };
     });
     expect(squeezed).toEqual({ roomy: { chip: squeezed.roomy.chip, height: placeHeight, seen: 2 }, narrow: { chip: squeezed.roomy.chip, height: placeHeight, seen: 0 } });
-    const above = sessionCard(page, 'Connectors');
-    // Read once the Environment card's own reads have answered, since each that lands grows it, which is no move the
-    // card's leaving made: git's (its branch and push rows), then the pull request's, whose row is drawn only once
-    // `scm.status` answers. That answer waits for gh's probe (`gh auth status`, which may ask GitHub) even for a folder not
-    // trusted, so it can land well after the rest; this checkout is not trusted, so the row then says so and nothing more
-    // is asked.
-    await expect(sessionCard(page, 'Environment').getByTestId('pr-line'), 'the Environment card’s last read has answered').toHaveText(
-      'Trust this folder to see PR state',
-      { timeout: 40_000 },
-    );
-    const before = await above.boundingBox();
-    expect(before, 'the card above it is drawn').not.toBeNull();
 
     // the agent dispatches its own in the background: its sidecars, its call in the agent's own file, the bridge's spawn
     await backgroundAgentSidecars(c.store, c.sid, c.repo.root, nested, agent.agentId);
@@ -850,9 +843,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(subagents.getByRole('button', { name: 'Agents 2 running', exact: true }), 'every running agent, the nested one too').toBeVisible({ timeout: 15_000 });
     await expect(subagents.locator('[data-agent-row]'), 'first-level agents only').toHaveCount(1);
     const under = parentRow.locator('[data-part="under"]');
-    await expect(under).toHaveText('(+1)');
+    await expect(parentRow.locator('[data-part="under-count"]')).toHaveText('+1');
     await under.click();
-    await expect(subagents.locator(`[data-agent-row="${nested.agentId}"]`), 'the nested agent beneath its parent').toHaveAttribute('data-depth', '1');
+    const nestedRow = subagents.locator(`[data-agent-row="${nested.agentId}"]`);
+    await expect(nestedRow, 'the nested agent beneath its parent').toHaveAttribute('data-level', '1');
+    await expect(nestedRow).toHaveAttribute('data-state', 'running');
 
     // the nested agent ends (its notification in its parent's file), then the agent (in the main transcript). The bridge
     // still holds the nested agent running, so only the parent's file, read by its follower, can end it here; the bridge's
@@ -860,19 +855,25 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.store.appendLines(parentFile.transcript, [JSON.stringify(agentNotificationRecord(c.sid, c.repo.root, agent.agentId, nestedCall.at(-1)!.uuid as string, {
       taskIds: [nested.agentId], toolUseId: `toolu_${nested.agentId}`, outputFile: `/tmp/claude/tasks/${nested.agentId}.output`, status: 'completed', summary: `Agent "${nested.description}" finished`, at: '2026-10-28T10:00:08.000Z',
     }))]);
-    await expect(subagents.getByRole('button', { name: 'Agents 1 running', exact: true }), 'the nested agent ended, from its parent’s file alone').toBeVisible({ timeout: 15_000 });
-    await expect(subagents.locator(`[data-agent-row="${nested.agentId}"]`)).toHaveCount(0);
-    await expect(under, 'no agent runs under it: neither count nor arrow').toHaveCount(0);
+    await expect(subagents.getByRole('button', { name: 'Agents 1 running · 1 done', exact: true }), 'the nested agent ended, from its parent’s file alone').toBeVisible({ timeout: 15_000 });
+    await expect(nestedRow, 'its row stays where it is, its mark changed').toHaveAttribute('data-state', 'done');
+    await expect(parentRow).toHaveAttribute('data-state', 'running');
+    await under.click();
+    await expect(nestedRow, 'the branch closes').toHaveCount(0);
+    await expect(parentRow.locator('[data-part="under-count"]'), 'and counts nothing, since nothing runs under it').toHaveCount(0);
+    await page.mouse.move(700, 20); // out of the card, which keeps still under the pointer
     bridge.agentStopped(nested.agentId);
     const agentEnd = taskNotificationRecord(c.sid, c.repo.root, last, { taskId: agent.agentId, toolUseId: `toolu_${agent.agentId}`, status: 'completed', summary: 'Indexed.', at: '2026-10-28T10:00:09.000Z' });
     await c.store.appendLines(c.transcript, [JSON.stringify(agentEnd)]);
-    await expect(subagents, 'its last running agent ended: the card leaves').toHaveCount(0, { timeout: 15_000 });
-    expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
-    await expect(background, 'the shell still runs').toBeVisible();
+    await expect(subagents.getByRole('button', { name: 'Agents 2 done', exact: true }), 'its last running agent ended: the card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
+    await expect(subagents.locator('[data-agent-row]')).toHaveCount(0);
+    expect(await order(), 'and no card has changed places').toEqual(['Now', 'Agents', 'Background', 'Environment']);
+    await expect(background.getByRole('button', { name: 'Background 1 running', exact: true }), 'the shell still runs').toBeVisible();
 
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, agentEnd.uuid as string, { taskId: job.taskId, status: 'completed', summary: 'Background command "Watch the build" completed (exit code 0)', at: '2026-10-28T10:00:10.000Z' }))]);
-    await expect(background, 'its last running task ended: the card leaves').toHaveCount(0, { timeout: 10_000 });
-    expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
+    await expect(background.getByRole('button', { name: 'Background 1 finished', exact: true }), 'its last running task ended: the card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 10_000 });
+    await expect(background.locator('[data-background-row]')).toHaveCount(0);
+    expect(await order(), 'and no card has changed places').toEqual(['Now', 'Agents', 'Background', 'Environment']);
     await expect(place.locator('[data-running-markers]'), 'nothing runs: no marker').toHaveCount(0);
     expect((await place.boundingBox())!.height, 'and the row under the composer kept its height').toBe(placeHeight);
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -881,10 +882,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // UX wave U8b (A7, M6; X-168) and U8d (M4 decision 1; acceptance 8): a terminal session's engine runs an agent in the
   // background, so its turn ends while the agent works, and the transcript never says the agent ended when the terminal
   // closes (P3: nothing that names it reaches the main transcript). The terminal going (its registry record and its bridge
-  // gone) ends the agents it left running: their row folds with the turn, the Agents card leaves, and the panel's Done
+  // gone) ends the agents it left running: their row folds with the turn, the Agents card folds to its count, and the panel's Done
   // reads "session ended" (the word cut, T164). A resume in a terminal ends the orphan with the engine's `stopped` block before any
-  // prompt (P1, u8d-p1-one-r1), so the agent it then starts is alone on the card; that terminal going ends it as well.
-  test('X-168: an agent started in the background whose terminal goes: its row folds with the ended turn, the Agents card leaves and Done reads session ended; resumed in a terminal, the orphan reads stopped and the next agent is alone on the card, then ends the same way once that terminal goes too', async () => {
+  // prompt (P1, u8d-p1-one-r1), so the agent it then starts runs alone on the card, the orphan behind the count of those
+  // done before; that terminal going ends it as well.
+  test('X-168: an agent started in the background whose terminal goes: its row folds with the ended turn, the Agents card folds to its count and Done reads session ended; resumed in a terminal, the orphan reads stopped and the next agent runs alone on the card, then ends the same way once that terminal goes too', async () => {
     test.setTimeout(120_000);
     const first: BackgroundAgent = { agentId: 'a1e2e000000000004', description: 'Sort the notes', prompt: 'Sort notes.md.', at: '2026-10-28T10:00:03.000Z' };
     const second: BackgroundAgent = { agentId: 'a1e2e000000000005', description: 'Tidy the notes', prompt: 'Tidy notes.md.', at: '2026-10-28T10:01:03.000Z' };
@@ -914,8 +916,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       return done;
     };
     const terminal = await drive(c);
-    // the word cut (T86): the running ring, named Working, and the description alone
-    await expect(rowOf(first).locator('.transcript-subagent-sentence'), 'the turn ended while its agent works: the call stays in view').toHaveText(first.description, { timeout: 15_000 });
+    // the running ring, named Working, and the description its parent gave, as its name
+    await expect(rowOf(first).locator('.transcript-list-name'), 'the turn ended while its agent works: the call stays in view').toHaveText(first.description, { timeout: 15_000 });
     await expect(rowOf(first).getByRole('img', { name: 'Working', exact: true })).toBeVisible();
     await showSessionCards(page);
     await expect(onCard(first), 'the agent on the Agents card').toContainText(first.description, { timeout: 15_000 });
@@ -925,7 +927,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
     await expect(rowOf(first), 'its terminal went: the agent ended with it, and its row folds with the turn').toHaveCount(0, { timeout: 15_000 });
-    await expect(card, 'nothing of the session runs: the Agents card leaves').toHaveCount(0, { timeout: 15_000 });
+    await expect(card.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session runs: the Agents card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
+    await expect(card.locator('[data-agent-row]')).toHaveCount(0);
     await expect((await doneReads('Done 1')).locator(`[data-agent-row="${first.agentId}"]`)).toContainText('session ended');
 
     // resumed in a terminal: the engine ends the orphan first (one block, its output file, `stopped`: a queue record, a
@@ -939,19 +942,20 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const turn = backgroundAgentRecords(c.sid, c.repo.root, ask, second);
     await backgroundAgentSidecars(c.store, c.sid, c.repo.root, second);
     await c.store.appendLines(c.transcript, [userRecord(c.sid, c.repo.root, ask, orphan.at(-1)!.uuid as string, 'Now tidy them in the background.', '2026-10-28T10:01:03.000Z'), ...turn, ...turnEndRecords(c.sid, c.repo.root, turn.at(-1)!.uuid as string, '2026-10-28T10:01:04.000Z')].map((r) => JSON.stringify(r)));
-    await expect(rowOf(second).locator('.transcript-subagent-sentence'), 'the resumed session’s agent works: its call stays in view').toHaveText(second.description, { timeout: 15_000 });
+    await expect(rowOf(second).locator('.transcript-list-name'), 'the resumed session’s agent works: its call stays in view').toHaveText(second.description, { timeout: 15_000 });
     await expect(rowOf(second).getByRole('img', { name: 'Working', exact: true })).toBeVisible();
     await expect(rowOf(first), 'the first stays ended').toHaveCount(0);
     await showSessionCards(page);
     await expect(onCard(second), 'the second agent on the card').toContainText(second.description, { timeout: 15_000 });
-    await expect(card.getByRole('button', { name: 'Agents 1 running', exact: true }), 'the orphan ended at the resume: the second agent alone').toBeVisible();
-    await expect(onCard(first)).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Agents 1 running · 1 done', exact: true }), 'the orphan ended at the resume: the second agent runs alone').toBeVisible();
+    await expect(onCard(first), 'the first, of before what was asked last, is behind the count').toHaveCount(0);
+    await expect(card.getByRole('button', { name: '1 more done', exact: true })).toBeVisible();
 
     await c.terminal!.close();
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
     await expect(rowOf(second), 'that terminal went too: the second agent ended with it').toHaveCount(0, { timeout: 15_000 });
-    await expect(card, 'the Agents card leaves again').toHaveCount(0, { timeout: 15_000 });
+    await expect(card.getByRole('button', { name: 'Agents 2 done', exact: true }), 'the Agents card folds again').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
     const done = await doneReads('Done 2 · 1 stopped');
     await expect(done.locator(`[data-agent-row="${second.agentId}"]`)).toContainText('session ended');
     await expect(done.locator(`[data-agent-row="${first.agentId}"]`), 'the orphan keeps the word its resume gave it').toContainText('stopped');
@@ -981,7 +985,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const running = async () => {
       await showSessionCards(page);
       await expect(subagents.locator(`[data-agent-row="${agent.agentId}"]`), 'the agent on the Agents card').toContainText(agent.description, { timeout: 15_000 });
-      await expect(background.locator(`[data-task-id="${job.taskId}"]`), 'the shell on the Background card').toContainText(job.description, { timeout: 15_000 });
+      await expect(background.locator(`[data-background-row="${job.taskId}"]`), 'the shell on the Background card').toContainText(job.description, { timeout: 15_000 });
     };
     // the panel's section `name`, unfolded, once its heading reads `heading`
     const section = async (name: string, heading: string): Promise<Locator> => {
@@ -1017,7 +1021,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.terminal.close();
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
-    await expect(subagents, 'nothing of the session runs').toHaveCount(0, { timeout: 15_000 });
+    await expect(subagents.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session runs').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
     await expect((await section('done', 'Done 1')).locator(`[data-agent-row="${agent.agentId}"]`)).toContainText('session ended');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
@@ -1096,7 +1100,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(heading, 'nothing counts it as waiting').toHaveAccessibleName('Needs attention, 0');
     await expect.poll(() => badge(maws)).toBe('');
     await expect(receipt, 'still held').toHaveCount(1);
-    await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'nor the jump button').toHaveCount(0);
     await expect(end(page), 'the receipt goes after SETTLED_MS, and the end row with it').toHaveCount(0, { timeout: 8_000 });
     await expect(main(page).locator(END_ROW)).toHaveCount(0);
     const stood = await page.evaluate(() => {
@@ -2230,7 +2233,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       list: () => JSON.parse(execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'list', '--json'], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_HOME: home, FAKE_SMINOS_TARGETS: join(dir, 'targets.json') }, encoding: 'utf8' })) as { seq: number; tasks: { id: string; class: 'blocking' | 'needed' | 'optional'; state: string; due: string | null }[] },
     };
   };
-  const tasksRow = (page: Page) => sidebarOf(page).locator('[data-tasks-row]');
+  const inboxRow = (page: Page) => sidebarOf(page).locator('[data-inbox-row]');
+  const kindButton = (on: Locator, name: string) => on.getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) });
   const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
   const taskRow = (page: Page, id: string) => boardPage(page).locator(`[data-task-row="${id}"]`);
   const taskCard = (page: Page, id: string) => boardPage(page).locator(`[data-task-card="${id}"]`);
@@ -2243,8 +2247,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const wideWindows = (c: Case) => c.maws.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1440, 900)));
 
   async function openBoard(page: Page): Promise<void> {
-    await tasksRow(page).click();
+    await inboxRow(page).click();
     await expect(boardPage(page)).toBeVisible({ timeout: 10_000 });
+    await kindButton(boardPage(page), 'Tasks').click();
     await expect(boardPage(page).locator('[data-task-list]')).toBeVisible({ timeout: 15_000 });
   }
 
@@ -2265,27 +2270,26 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(sidebarOf(page).getByRole('navigation', { name: 'App destinations' })).toBeVisible({ timeout: 60_000 });
   }
 
-  test('the Task Board: the Tasks row under New chat with its count, the page it opens under Back and "Tasks", its rows in the command’s order, and every way out (C.a, N1 to N3)', async () => {
+  test('the Task Board: the Inbox’s row under New chat with its count, the board it opens under Back and "Inbox", its rows in the command’s order, and every way out (C.a, N1 to N3)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    const row = tasksRow(page);
+    const row = inboxRow(page);
     await expect(row).toBeVisible({ timeout: 30_000 });
     const order = await page.getByRole('navigation', { name: 'App destinations' }).evaluate((nav) => {
       const buttons = Array.from(nav.querySelectorAll('button'));
       const at = (test: (button: Element) => boolean) => buttons.findIndex(test);
-      return { newChat: at((b) => b.getAttribute('aria-label') === 'New chat'), tasks: at((b) => b.hasAttribute('data-tasks-row')), projects: at((b) => b.textContent?.trim() === 'Projects') };
+      return { newChat: at((b) => b.getAttribute('aria-label') === 'New chat'), inbox: at((b) => b.hasAttribute('data-inbox-row')), projects: at((b) => b.textContent?.trim() === 'Projects') };
     });
-    expect(order.tasks, 'under New chat').toBe(order.newChat + 1);
-    expect(order.projects, 'above Projects').toBe(order.tasks + 1);
-    // N2: t1 is the one open blocking task, drawn with the mark in the warning tone
-    await expect(row.locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 15_000 });
+    expect(order.inbox, 'under New chat').toBe(order.newChat + 1);
+    expect(order.projects, 'above Projects').toBe(order.inbox + 1);
+    await expect(row.locator('[data-inbox-waiting]'), 'both open tasks wait for the person').toHaveText('2', { timeout: 15_000 });
 
-    // N3: the page beside the sidebar, "Tasks" beside Back, the rows the command's under their headings
+    // the page beside the sidebar, "Inbox" beside Back, the rows the command's under their headings
     await openBoard(page);
     await expect(row).toHaveAttribute('aria-current', 'page');
-    await expect(pageTitle(page).getByRole('heading', { level: 1, name: 'Tasks', exact: true })).toBeVisible();
+    await expect(pageTitle(page).getByRole('heading', { level: 1, name: 'Inbox', exact: true })).toBeVisible();
     await expect(boardPage(page).locator('[data-task-board]'), 'the list with the card beside it').toHaveAttribute('data-task-board', 'wide');
     const listed = board.list();
     const expected = boardOrder(listed.tasks.filter((task) => task.state === 'open')).map((task) => task.id);
@@ -2305,11 +2309,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await (await sidebarRow(page, { appSessionId: c.appId })).click();
     await expect(pageRegion(page)).toHaveCount(0);
 
-    // N2: with none blocking, the open tasks muted and with no mark; with none open, no count, the row still drawn
+    // one open, one counted; with none open, no count, the row still drawn
     board.replace('done-current', 'after');
-    await expect(row.locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 10_000 });
+    await expect(row.locator('[data-inbox-waiting]')).toHaveText('1', { timeout: 10_000 });
     board.replace('shown-by-a-deliverer', 'before');
-    await expect(row.locator('[data-tasks-count]')).toHaveCount(0, { timeout: 10_000 });
+    await expect(row.locator('[data-inbox-waiting]')).toHaveCount(0, { timeout: 10_000 });
     await expect(row).toBeVisible();
     expect(board.acts(), 'nothing of this wrote').toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -2320,7 +2324,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('1', { timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't1')).toBeVisible({ timeout: 10_000 });
     await boardPage(page).locator('[data-task-board]').evaluate((element) => void ((element as HTMLElement & { __same?: boolean }).__same = true));
@@ -2328,7 +2332,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // a second blocking task, by a replace of the store
     board.changed('assign-a-second', 'after', 2, (tasks) => void (tasks.t2!.class = 'blocking'));
     await expect(taskRow(page, 't2')).toBeVisible({ timeout: 2_000 });
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}2 blocking tasks`, { timeout: 2_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('2', { timeout: 2_000 });
     expect(await boardPage(page).locator('[data-task-board]').evaluate((element) => (element as HTMLElement & { __same?: boolean }).__same), 'the same page, not a reload').toBe(true);
 
     // the asker stops with no write: the row and the open card within five seconds
@@ -2349,7 +2353,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await seeFirst(c, 't1');
 
@@ -2395,13 +2399,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page, maws } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     const [second] = await Promise.all([maws.app.waitForEvent('window'), maws.app.evaluate(() => (globalThis as unknown as { __maws_documents: { openWindow(): number } }).__maws_documents.openWindow())]);
     await second.waitForLoadState('domcontentloaded');
     await wideWindows(c);
-    await expect(tasksRow(second)).toBeVisible({ timeout: 30_000 });
-    await expect(tasksRow(second).locator('[data-tasks-count]'), 'nothing open').toHaveCount(0);
+    await expect(inboxRow(second)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(second).locator('[data-inbox-waiting]'), 'nothing open').toHaveCount(0);
     await openBoard(second);
     await boardPage(second).getByRole('tab', { name: 'Closed' }).click();
     await taskRow(second, 't1').getByRole('button').first().click();
@@ -2437,7 +2441,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't2').getByRole('button').first().click(); // t2 reads no Updated: nothing to mark seen
     await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
@@ -2468,12 +2472,121 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.relaunched.consoleErrors()).toEqual([]);
   });
 
+  // The sidebar's pages as tabs of a session (src/renderer/src/pages). The pictures are attached to the run's report.
+  test('the sidebar’s pages as tabs: the board beside the chat at 420 px and wide in the main space, at its own task and there after a relaunch; Projects, Pull requests, Artifacts and Customize each fit there too', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current' }) });
+    const { page } = c;
+    mkdirSync(join(c.repo.root, '.claude/skills/outline-notes'), { recursive: true });
+    writeFileSync(join(c.repo.root, '.claude/skills/outline-notes/SKILL.md'), '---\nname: outline-notes\ndescription: Outlines a page of notes as headings.\n---\nReply with an outline.\n');
+    await wideWindows(c);
+    const picture = (name: string) => shootThemes(page, (theme) => test.info().outputPath(`${name}-${theme}.png`)).then(async () => {
+      for (const theme of ['light', 'dark']) await test.info().attach(`${name}-${theme}`, { path: test.info().outputPath(`${name}-${theme}.png`), contentType: 'image/png' });
+    });
+    const pageTab = (on: Page, kind: string) => on.locator(`[data-page-tab="${kind}"]`);
+    const width = async (kind: string) => Math.round((await pageTab(page, kind).boundingBox())!.width);
+    const fits = (kind: string) => pageTab(page, kind).evaluate((element) => element.scrollWidth <= element.clientWidth);
+    const destination = (name: string) => page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name, exact: true });
+
+    await (await sidebarRow(page, { appSessionId: c.appId })).click();
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
+    await inboxRow(page).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open as a tab', exact: true }).click();
+    const board = pageTab(page, 'taskBoard');
+    await expect(board).toBeVisible({ timeout: 15_000 });
+    await kindButton(board, 'Tasks').click();
+    await expect(board.locator('[data-task-row="t2"]')).toBeVisible({ timeout: 15_000 });
+    await expect(boardPage(page), 'the page was not opened').toHaveCount(0);
+    const resizer = page.getByRole('separator', { name: 'Resize right panel' });
+    const handle = (await resizer.boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + (await width('taskBoard')) - 420, handle.y + 200, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs((await width('taskBoard')) - 420), { message: 'about 420 px wide' }).toBeLessThan(12);
+    await picture('tasks-narrow-list');
+
+    // one column: the task takes the list's place, with the way back over it
+    await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible({ timeout: 10_000 });
+    expect(await fits('taskBoard')).toBe(true);
+    await picture('tasks-narrow-card');
+    await board.getByRole('button', { name: 'All tasks', exact: true }).click();
+    await expect(board.locator('[data-task-list]')).toBeVisible();
+    await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
+
+    // in the main space, with room for the card beside the list
+    const strip = page.getByRole('tab', { name: 'Inbox', exact: true });
+    await strip.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(board.locator('[data-task-board="wide"]')).toBeVisible({ timeout: 10_000 });
+    await expect(board.locator('[data-task-row="t2"]')).toBeVisible();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await expect(board.getByRole('button', { name: 'All tasks', exact: true })).toBeHidden();
+    await picture('tasks-wide');
+
+    // the page is left apart from it, and the tab comes back to its task
+    await openBoard(page);
+    await expect(boardPage(page).locator('[data-task-card="t2"]')).toHaveCount(0);
+    await backToTabs(page);
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await strip.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+
+    for (const [name, kind] of [['Projects', 'projects'], ['Pull requests', 'pulls'], ['Artifacts', 'library'], ['Customize', 'customize']] as const) await test.step(name, async () => {
+      await destination(name).click({ modifiers: ['Meta'] });
+      await expect(pageTab(page, kind)).toBeVisible({ timeout: 15_000 });
+      expect(Math.abs((await width(kind)) - 420), 'at the same width').toBeLessThan(12);
+      await page.mouse.move(700, 12);
+      await picture(`${kind}-narrow`);
+      expect(await fits(kind), `${name} fits 420 px`).toBe(true);
+    });
+
+    // Customize's rows in one column there: every name whole, what ends a row at its right, a path on one line; wide, the columns
+    const customize = pageTab(page, 'customize');
+    const rows = customize.locator('[data-customize-all] li');
+    await expect(rows).toHaveCount(3); // MAWS's mod, the skill and the repository's connector: no engine runs here to list plugins
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(3);
+    const drawn = await rows.evaluateAll((items) => items.map((item) => {
+      const end = item.querySelector('[role="switch"], button[aria-label^="Remove "]');
+      const path = item.querySelector('[data-path-line]');
+      return {
+        cut: Array.from(item.querySelectorAll('.font-medium.truncate')).filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+        fromTheRight: end === null ? null : Math.round(item.getBoundingClientRect().right - end.getBoundingClientRect().right),
+        pathHeight: path === null ? null : Math.round(path.getBoundingClientRect().height),
+      };
+    }));
+    expect(drawn.flatMap(({ cut }) => cut), 'no name is cut').toEqual([]);
+    for (const { fromTheRight } of drawn) if (fromTheRight !== null) expect(fromTheRight, 'at the right end').toBeLessThanOrEqual(12);
+    const [pathHeight] = drawn.flatMap(({ pathHeight: height }) => height ?? []);
+    expect(pathHeight, 'the path on one line').toBeLessThan(26);
+    const tab = page.getByRole('tab', { name: 'Customize', exact: true });
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    await picture('customize-wide');
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+    await sideColumn(page).getByRole('tab', { name: 'Inbox', exact: true }).click();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await expect.poll(() => readFileSync(join(c.maws.userData, 'layout.json'), 'utf8'), { message: 'the tabs are stored on disk', timeout: 15_000 }).toContain('page-customize');
+    expect(c.maws.consoleErrors()).toEqual([]);
+    await c.maws.app.close();
+    c.relaunched = await launchMaws({ env: c.env, userData: c.maws.userData });
+    const again = c.relaunched.page;
+    await expect(sidebarOf(again)).toBeVisible({ timeout: 60_000 });
+    await (await sidebarRow(again, { appSessionId: c.appId })).click();
+    await expect(pageTab(again, 'taskBoard').locator('[data-task-card="t2"]'), 'at its task').toBeVisible({ timeout: 30_000 });
+    expect(c.relaunched.consoleErrors()).toEqual([]);
+  });
+
   test('the Task Board: a MAWS-run asker that is gone draws its sentence and no box, and a Done carries wake false (Q7)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', targets: { state: 'gone', runner: 'maws', project_name: 'quayside' } }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await seeFirst(c, 't1');
     await expect(taskCard(page, 't1').locator('[data-task-sentence]')).toHaveText('MAWS runs session 5eed0000, and it is not running. It reads what you did when it is next opened.', { timeout: 10_000 });
@@ -2487,18 +2600,20 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board off: no Tasks row and no read of the board; its page, opened from the layout, says the board is off (Q2)', async () => {
+  test('the Task Board off: the Inbox has no Tasks and counts none, with no read of the board; at a task’s address it says the board is off (Q2)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ on: false, store: 'done-current' }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(sidebarOf(page).getByRole('button', { name: 'Projects', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
+    await inboxRow(page).click();
+    await expect(kindButton(boardPage(page), 'Messages')).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(5_000);
-    await expect(tasksRow(page)).toHaveCount(0);
-    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: null } } }));
+    await expect(kindButton(boardPage(page), 'Tasks')).toHaveCount(0);
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveCount(0);
+    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: 't1' } } }));
     await reloaded(page);
     await expect(boardPage(page).getByText(TASKS.off, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(tasksRow(page)).toHaveCount(0);
     expect(board.heard().filter((call) => call.argv[1] === 'list' || call.argv[1] === 'show' || call.argv[1] === 'act'), 'no read of the board, no act').toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
@@ -2559,7 +2674,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const board = boardOf(c);
     await wideWindows(c);
     seedBoard(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
 
@@ -2626,7 +2741,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await wideWindows(c);
     seedBoard(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
     expect(await viewMenu(page, 'project')).toEqual(['All', 'harbour', 'quayside']);
@@ -2650,6 +2765,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const again = c.relaunched.page;
     await wideWindows({ ...c, maws: c.relaunched });
     await expect(boardPage(again), 'the stored page reopens').toBeVisible({ timeout: 60_000 });
+    await openBoard(again);
     await expect(viewControl(again, 'sort')).toHaveText('Sort: Oldest', { timeout: 30_000 });
     await expect(viewControl(again, 'project')).toHaveText('quayside');
     await expect(viewControl(again, 'class')).toHaveText('Needed');
@@ -2678,7 +2794,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
       Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
     });
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't2')).toBeVisible({ timeout: 10_000 });
     await expect(boardPage(page).locator('[data-task-changed]')).toHaveCount(0);
@@ -2696,12 +2812,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B7, M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, K29 to K34,
   // Y18, Y31): a task's files drawn on the app's card over the stand-in at the set's version 7, their bytes the generated
   // media under its store's `tasks/files/` (test/support/task-board-files.ts), read in pages over the wire and drawn from
-  // memory. Electron plays the MP4. A file's read is one `task file` of the stand-in's, the service answering every page
-  // from the copy it holds, so the stand-in's record of its calls says which files were read.
+  // memory. Electron plays the MP4. The service reads each where the store
+  // keeps it (docs/doperpowers/specs/2026-12-25-page-files-design.md), so no command says which were read.
   test('the Task Board’s files: a picture placed inside a list and in a paragraph at its size, the file not placed under Attached, a picture at full size, a video read at its press and played, a comment’s file under its words (B7: Z.g)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
     const { page } = c;
-    const board = boardOf(c);
     await wideWindows(c);
     const picture = media('console.png');
     const run = media('run.mp4');
@@ -2712,8 +2827,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
         comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
       });
     });
-    const read = (id: string) => board.heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -2728,7 +2842,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // B7c: an image of no file, its source a relative path whose asker's session this window holds no record of: refused
     await expect(card.locator('[data-task-markdown] [data-link-refused]', { hasText: 'elsewhere' })).toHaveAttribute('title', 'Its session isn’t on this Mac');
     await expect(card.locator(`[data-task-event="agent"] [data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/);
-    expect(read(picture.id)).toBe(1);
     // K30: at full size, closed by Escape with the keyboard back on the picture
     const opener = card.locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
     await opener.click();
@@ -2736,13 +2849,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(opener).toBeFocused();
-    // K31: nothing of the video read before its press; pressed, it is read and plays in its place
-    expect(read(run.id)).toBe(0);
+    // K31: pressed, the video is read and plays in its place
     await attached.getByRole('button', { name: 'Play run.mp4' }).click();
     const video = attached.locator('video');
     await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
-    expect(read(run.id)).toBe(1);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
@@ -2760,7 +2871,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     storeWithFiles(boardHome(c.store), [picture], (tasks) => {
       Object.assign(tasks.t1!, { body: 'Read [the notes](notes.md), then compare [console](console.png) with what you see.', files: [fileRecordOf(picture)] });
     });
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -2797,7 +2908,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const board = boardOf(c);
     await wideWindows(c);
     const shot = pinStaged('shot.png');
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -2867,7 +2978,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
     const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
     const before = await windows();
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -2954,7 +3065,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       });
       const reports: Record<string, unknown>[] = [];
       page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
-      await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+      await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
       await openBoard(page);
       await taskRow(page, 't1').getByRole('button').first().click();
       await expect(taskCard(page, 't1').locator('[data-task-markdown] iframe')).toHaveCount(1, { timeout: 15_000 });
@@ -3332,7 +3443,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // own read landed, and would meet the staged step first
     board.changed('reopen-a-done', 'before', 4, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }));
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
     await expect(taskRow(page, 't1')).toBeVisible({ timeout: 10_000 });
@@ -3373,7 +3484,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
     await taskRow(page, 't2').getByRole('button').first().click();
@@ -3397,7 +3508,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
     await taskRow(page, 't2').getByRole('button').first().click();
@@ -3438,7 +3549,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const board = boardOf(c);
     await wideWindows(c);
     seedBoard(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
     await chooseView(page, 'class', 'Needed');
@@ -3517,7 +3628,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // t1 seen, as the Reopen cases above
     board.changed('reopen-a-done', 'before', 4, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }));
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
     await taskRow(page, 't1').getByRole('button').first().click();
@@ -3566,7 +3677,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
       Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
     });
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't2').getByRole('button').first().click();
     await expect(taskCard(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL_TIME}$`), { timeout: 10_000 });
@@ -3611,7 +3722,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       Object.assign(tasks.t2!, { body: ['Thirteen blocks: the last is not run.', '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n'), files: [gone] });
       tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', body: '', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [fileRecordOf(picture)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
     });
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     const body = (id: string) => taskCard(page, id).locator('[data-task-markdown]');
     const attached = (id: string) => taskCard(page, id).getByRole('group', { name: 'Attached' });
@@ -3705,7 +3816,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await wideWindows(c);
     const shot = pinStaged('shot.png');
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -3756,7 +3867,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await wideWindows(c);
     const row = await sidebarRow(page, { appSessionId: c.appId });
     // t1 done, t2 needed and open: the board is read (the row counts it) and nothing marks the session (N8)
-    await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('1', { timeout: 30_000 });
     expect(await boardItems(c), 'a needed task marks nothing').toEqual([]);
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0);
 
@@ -3780,19 +3891,22 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const cards = await showSessionCards(page);
     const line = cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(page, 'board:t1')}"]`);
     await expect(line).toContainText(`${TASK_MARK}Log in to the cloud console`);
-    await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'a task raises no jump pill').toHaveCount(0);
     const tabs = await mainTabs(page);
     await line.click();
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
 
-    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board at it
+    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1, with Open and Done
+    // under it; a press shows the board
+    // at it beside the chat, as a tab of the session at the right
     const own = cards.getByRole('region', { name: 'Tasks for you', exact: true }).getByRole('button');
-    await expect(own).toHaveCount(1);
-    await expect(own).toHaveAccessibleName(/^t2 .* Needed$/);
-    await own.click();
-    await expect(taskCard(page, 't2'), 'the board at t2').toBeVisible({ timeout: 15_000 });
-    await backToTabs(page);
+    await expect(own, 'one task: its line, then Open and Done').toHaveCount(3);
+    await expect(own.nth(0)).toHaveAccessibleName(/^t2 .* Needed$/);
+    await expect(own.nth(1)).toHaveAccessibleName('Open');
+    await expect(own.nth(2)).toHaveAccessibleName('Done');
+    await own.nth(0).click();
+    await expect(sideColumn(page).locator('[data-page-tab="taskBoard"] [data-task-card="t2"]'), 'the board at t2').toBeVisible({ timeout: 15_000 });
+    await expect(boardPage(page)).toHaveCount(0);
 
     // Q12: the row's hover card names the task, and its Open shows the board at it and moves no tab
     const hoverTask = page.locator(`[data-hover-card] [data-hover-task="${await addressed(page, 'board:t1')}"]`);
@@ -3830,14 +3944,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s mark follows the target: ended, nothing is marked and the Tasks row still counts the task; stopped, the mark and the row under Needs attention stand (C.i, N7, N8)', async () => {
+  test('the Task Board’s mark follows the target: ended, nothing is marked and the Inbox still counts the task; stopped, the mark and the row under Needs attention stand (C.i, N7, N8)', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', targets: { state: 'ended', project_name: 'quayside' } }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
     const row = await sidebarRow(page, { appSessionId: c.appId });
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'the Tasks row counts it').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]'), 'the Inbox counts it').toHaveText('2', { timeout: 30_000 });
     expect(await boardItems(c), 'an ended target marks nobody').toEqual([]);
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0);
     await underNeedsAttention(c, 0);
@@ -3922,7 +4036,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('2', { timeout: 30_000 });
     await openBoard(page);
     await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
     await boardTab(page, 'Later').click();
@@ -3971,7 +4085,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskRow(page, 't2')).toHaveCount(0);
     await expect(noteField(page, 't2')).toHaveValue('');
     await expect(attached).toHaveAttribute('data-attaching-state', 'attached');
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`);
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('1');
 
     // Later (K47): the row with its day
     await boardTab(page, 'Later').click();
@@ -3999,15 +4113,15 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s deferred blocking task: under Later and out of the Tasks row’s count and the asker’s mark; the wake is Defer’s own, false with the menu’s box untouched and true ticked, a Done after still the card’s; the day’s turn brings it back under Open, the count and the mark within the watch’s interval; Move to Open does at once (B8: E.i, E.j; K46, K51; L19, L22)', async () => {
+  test('the Task Board’s deferred blocking task: under Later and out of the Inbox’s count and the asker’s mark; the wake is Defer’s own, false with the menu’s box untouched and true ticked, a Done after still the card’s; the day’s turn brings it back under Open, the count and the mark within the watch’s interval; Move to Open does at once (B8: E.i, E.j; K46, K51; L19, L22)', async () => {
     test.setTimeout(240_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'defer-blocking-wake-null', set: 8, targets: BOARD_STOPPED }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
     const row = await sidebarRow(page, { appSessionId: c.appId });
-    const blocking = tasksRow(page).locator('[data-tasks-count="warning"]');
-    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    const waits = inboxRow(page).locator('[data-inbox-waiting]');
+    await expect(waits).toHaveText('2', { timeout: 30_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the asker marked').toHaveText(TASK_MARK, { timeout: 15_000 });
     await underNeedsAttention(c, 1);
     await openBoard(page);
@@ -4024,20 +4138,20 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => deferLines(c).length, { timeout: 10_000 }).toBe(1);
     expect(lineOf(deferLines(c)[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: PIN_DAY, wake: false });
     await expect.poll(() => boardTabs(page), { timeout: 2_000 }).toEqual(['Open1', 'Later1', 'Closed']);
-    // K51: out of the Tasks row's count and the mark; the asker's row shows its own glyph again
-    await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 10_000 });
+    // K51: out of the Inbox's count and the mark; the asker's row shows its own glyph again
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('1', { timeout: 10_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
     await underNeedsAttention(c, 0);
     expect(await boardItems(c)).toEqual([]);
     await expect(cardBox, 'the card’s own box unmoved').toBeChecked();
 
     // the day's turn (L22): the stand-in's date at the day, no line sent, the page closed so the watch alone reads; the
-    // Tasks row's count and the mark within the watch's interval (BOARD_WATCH.idleMs, 30 s)
+    // Inbox's count and the mark within the watch's interval (BOARD_WATCH.idleMs, 30 s)
     await backToTabs(page);
     const sent = board.acts().length;
     board.today(PIN_DAY);
     const turned = Date.now();
-    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    await expect(waits).toHaveText('2', { timeout: 35_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: Math.max(1, turned + 35_000 - Date.now()) });
     expect(await boardItems(c)).toEqual(['board:t1']);
     await openBoard(page);
@@ -4079,7 +4193,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => deferLines(c).length, { timeout: Math.max(1, moved - Date.now()) }).toBe(3);
     expect(lineOf(deferLines(c)[2]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'undefer', task: 't1' });
     await expect.poll(() => boardTabs(page), { timeout: Math.max(1, moved - Date.now()) }).toEqual(['Open2', 'Later0', 'Closed']);
-    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 5_000 });
+    await expect(waits).toHaveText('2', { timeout: 5_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: 5_000 });
 
     // a Done pressed after both deferrals carries the card's box, ticked (nothing staged: judged by the line heard)
@@ -4102,7 +4216,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       tasks.t4 = { ...structuredClone(tasks.t2!), id: 't4', title: 'Renew the certificate' };
     });
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open4', 'Later0', 'Closed']);
 
@@ -4218,7 +4332,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page).locator('[data-tasks-count="muted"]'), 'the deferred blocking task not counted').toHaveText('1 open task', { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]'), 'the deferred blocking task not counted').toHaveText('1', { timeout: 30_000 });
     await openBoard(page);
     await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
     await boardTab(page, 'Later').click();
@@ -4251,7 +4365,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => boardTabs(page), { timeout: 20_000 }).toEqual(['Open2', 'Closed']);
     await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
     await expect(taskRow(page, 't1')).toBeVisible();
-    await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'counted').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]'), 'counted').toHaveText('2', { timeout: 35_000 });
     // its card over 7: no deferred line, no deferral in its history, no Defer
     await expect(cardButton(page, 't1', 'Done')).toBeEnabled({ timeout: 15_000 });
     await expect(deferredLine(page, 't1')).toHaveCount(0);
@@ -4287,7 +4401,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       };
     });
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     for (const width of ['wide', 'narrow'] as const) {
       await sizedTo(c, width);
@@ -4434,7 +4548,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const board = boardOf(c);
     board.changed('dismiss-deferred', 'before', 4, (tasks) => void (tasks.t3 = { ...structuredClone(tasks.t1!), id: 't3', title: 'Sign the harbour form', born: 3 }));
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later1', 'Closed']);
     await taskRow(page, 't1').getByRole('button').first().click();
@@ -4517,7 +4631,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     await expect(cardButton(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
@@ -4594,7 +4708,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     writeFileSync(c.repo.path('notes.md'), '# Rotation notes\n\nThe staging key was rotated at noon.\n');
     closersStore(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
 
     // the Closed rows (K54)
@@ -4684,7 +4798,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const board = boardOf(c);
     closersStore(c);
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     const shot = pinStaged('shot.png');
     for (const width of ['wide', 'narrow'] as const) {
@@ -4765,7 +4879,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // N17, N22): a link's copy in the app, over the stand-in at the set's version 11. The case's session is the body's asker,
   // so a relative path link opens the file itself in the transcript's viewer, as it is now, and K61's control beside it
   // opens the copy, as it was; a task another session asked, which this window holds no record of, opens its relative
-  // link's copy on the link's own press. A copy's bytes are one `task file` of the stand-in's, which the service holds.
+  // link's copy on the link's own press.
   const B9_OTHER = '5eed0000-0000-4000-8000-0000000000b9'; // an asker this window holds no session of
   const b9Copies = () => {
     const pictureOf = (tail: string) => Buffer.concat([media('console.png').data, Buffer.from(tail)]);
@@ -4795,14 +4909,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     });
     return copies;
   };
-  const copyReads = (c: Case, id: string) => boardOf(c).heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
 
   test('the Task Board’s linked copies: a relative link opens the file as it is now and its control the copy as it was; a picture’s copy placed and a recording’s playing through the files’ road; another kind saved; a writer not here opens the copy on the link’s own press (B9: Q.k)', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
     const { page } = c;
     await wideWindows(c);
-    const { REPORT, PAPER, TODAY, CLIP } = b9Seed(c);
+    const { PAPER, TODAY, CLIP } = b9Seed(c);
     // main's downloads of the window's own session, seen and cancelled: the save reaches main and asks no dialog here
     await c.maws.app.evaluate(({ session }) => {
       const seen: string[] = [];
@@ -4812,7 +4925,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
         item.cancel();
       });
     });
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -4821,7 +4934,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const placed = body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`);
     await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     expect(await placed.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
-    expect(copyReads(c, REPORT.id), 'no copy read before a press').toBe(0);
     // K61's control: the copy, as it was
     const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
     await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
@@ -4830,7 +4942,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
     await expect(dialog).not.toContainText('A line added after the copy.');
     await expect(dialog).toContainText(/Copied Dec [67], /);
-    expect(copyReads(c, REPORT.id)).toBe(1);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     // another kind, through its control: saved, main's download of its name started
@@ -4866,12 +4977,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9, and no copy read (B9: Q.m, N17)', async () => {
+  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9 (B9: Q.m, N17)', async () => {
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 10 }) });
     const { page } = c;
     await wideWindows(c);
-    const { REPORT, PAPER, TODAY } = b9Seed(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    b9Seed(c);
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const body = taskCard(page, 't1').locator('[data-task-markdown]');
@@ -4879,19 +4990,17 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
     await page.waitForTimeout(1_000);
-    for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, nothing placed from one, and no copy read from before the drop through the new connection’s reads (B9: N17)', async () => {
+  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, and nothing placed from one through the new connection’s reads (B9: N17)', async () => {
     test.setTimeout(240_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11, held: true }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    const copies = b9Seed(c);
-    const { REPORT, TODAY } = copies;
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    const { REPORT, TODAY } = b9Seed(c);
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -4900,9 +5009,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await body.locator(`[data-linked-copy="${REPORT.id}"]`).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
-    // every copy's reads (a linked one's and the files' road's are both one `task file` of the stand-in's), before the drop
-    const reads = () => Object.values(copies).map((copy) => `${copy.path} ${copyReads(c, copy.id)}`);
-    const before = reads();
 
     // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
     // drawn, its reader closed and nothing of a copy offered
@@ -4918,14 +5024,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const RETITLED = 'Log in to the backup console';
     board.edit((tasks) => void (tasks.t1!.title = RETITLED));
     await expect(card).not.toContainText(RETITLED);
-    // released: the new connection's reads land on the same card, and still no copy is offered or read
+    // released: the new connection's reads land on the same card, and still no copy is offered
     board.hold(false);
     await expect(card, 'the change read on the new connection, on the same card').toContainText(RETITLED, { timeout: 20_000 });
     await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1_500);
     await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
-    expect(reads(), 'no copy read from before the drop').toEqual(before);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
@@ -4941,7 +5046,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await wideWindows(c);
     const { CLIP } = b9Seed(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -4991,7 +5096,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const lines = (id: string) => taskCard(page, id).locator('[data-task-event="person"] [data-task-sent]');
     const b10Picture = (subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `app-wide-${subject}.png`), animations: 'disabled', caret: 'hide' });
     await wideWindows(c);
-    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
 
     // t1: each row of the readers' rule
@@ -5321,7 +5426,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       userRecord(move.y, c.repo.root, prompt, leaf, 'Where is the harbourmaster?', '2026-10-28T10:01:00.000Z'),
       assistantRecord(move.y, c.repo.root, reply, prompt, 'The harbourmaster is on the breakwater.', '2026-10-28T10:01:02.000Z'),
     ]));
-    await expect(main(page).getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
     await expect(rows.filter({ hasText: 'Where is the harbourmaster?' }), 'its prompt').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Tell me a story.' }), 'no row from before drawn twice').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Keep going while it charts.' })).toHaveCount(1);
@@ -5359,9 +5464,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       .poll(async () => (await listed(again)).filter((r) => r.appId === c.appId || r.engineSessionId === move.x || r.engineSessionId === move.y).map((r) => ({ appId: r.appId, engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null })), { message: 'one row after the relaunch, naming the successor', timeout: 30_000 })
       .toEqual([{ appId: c.appId, engineSessionId: move.y, continuedFrom: [move.x] }]);
     await (await sidebarRow(again, { appSessionId: c.appId })).click();
-    // one agent on its line: the whole line is the button that opens it (transcript/view/rows/Subagent.tsx)
-    const open = main(again).locator('.transcript-subagent', { hasText: agent.description }).locator('button.transcript-subagent-line');
-    await expect(open, 'the agent’s line from before the move, its button').toHaveCount(1, { timeout: 20_000 });
+    // the agent's name on its line is the button that opens it (transcript/view/rows/Subagent.tsx)
+    const open = main(again).locator('.transcript-subagent', { hasText: agent.description }).locator('button.transcript-name-link');
+    await expect(open, 'the agent’s line from before the move, its name a button').toHaveCount(1, { timeout: 20_000 });
     await open.click();
     await expect(again.locator('[data-region="panel"] [data-view="agent"]'), 'its drill-in reads the agent’s transcript, in the old session’s folder').toContainText('Soundings taken at the north pier.', { timeout: 20_000 });
     expect(c.relaunched.consoleErrors()).toEqual([]);

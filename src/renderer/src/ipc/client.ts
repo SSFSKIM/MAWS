@@ -30,6 +30,7 @@ import { ADDRESS_SEPARATOR, addressingOf, bareOf, isAddress, machineOf } from '@
 import type { MachineRef } from '@shared/machine/ref';
 import * as z from 'zod';
 import { artifactRouteOf, heardArtifacts } from '../artifacts/machines';
+import { inWords } from './busy';
 
 // E10: main's own refusals, heard app-wide by what must react to one wherever it was asked (a launch refused while an
 // incompatible supervisor is waited for shows its banner again, `app/supervisor-notices.ts`). P5 O7 M5c: with the machine
@@ -122,7 +123,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
             console.error(`[ipc] a refusal listener failed on ${name}`, error);
           }
         }
-        return envelope.data;
+        return { ok: false, error: inWords(envelope.data.error, machine, local) };
       }
       const output = validateCommandOutput(name, envelope.data.value);
       if (!output.ok) return output;

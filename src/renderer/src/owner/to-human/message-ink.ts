@@ -15,6 +15,7 @@
 import type { Element, ElementContent, Root, RootContent } from 'hast';
 import type { Plugin } from 'unified';
 import { readMarked } from '@shared/owner/marked';
+import { picturesUnder } from '../../transcript/view/markdown/pictures';
 import { messageLabelNode } from '../view/Message';
 import { isOutputTag, sourceTags } from './source-tags';
 
@@ -212,7 +213,7 @@ const decorateWith = ({ live }: { live: boolean }): Plugin<[], Root> => () => (t
       drawn += 1;
       grouped.push(wrapper);
     }
-    wrapper.children.push(node);
+    wrapper.children.push(node, ...(picturesUnder(node) ?? []));
   }
   tree.children = grouped;
 };

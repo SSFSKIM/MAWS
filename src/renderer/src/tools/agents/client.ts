@@ -14,6 +14,7 @@ import type { EventsSnapshot } from '@shared/ipc/schema/session';
 import type { FilesChanged, FilesReadInput, FilesReadOutput } from '@shared/ipc/schema/files'; // E7
 import type { PersistedTask } from '@shared/wire/store';
 import { ipc } from '../../ipc/client';
+import { IpcCommandError } from '../../ipc/query';
 import type { MachineRef } from '@shared/machine/ref';
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
@@ -46,11 +47,11 @@ export interface AgentWorkClient {
 }
 
 const valueOf = <N extends CommandName>(result: CommandResult<N>) => {
-  if (!result.ok) throw new Error(result.error.message);
+  if (!result.ok) throw new IpcCommandError(result.error);
   return result.value;
 };
 
-export function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
+function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
   return {
     subagents: async (appSessionId) => valueOf(await bridge.invoke('fs.subagents', { appSessionId })).agents,
     workflows: async (appSessionId) => valueOf(await bridge.invoke('fs.workflows', { appSessionId })).runs,

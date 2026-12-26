@@ -78,6 +78,7 @@
     // C8a start: suites under test/ and the host's own run C6's pure transcript model and journalToEvents; the project is
     // composite (tsconfig.base.json), which refuses a file the include does not list
     "src/renderer/src/transcript/model/*.ts",
+    "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/dev/journal.ts",
     // C8a end
     // C8b start: the agent tools' pure models and their copy; listed for the same reason as C8a's
@@ -90,6 +91,7 @@
     "src/renderer/src/composer/submit/submit-state.ts",
     // E3 end
     "src/renderer/src/composer/editor/mention-text.ts", // UX wave U1c: test/support/person-sends.test.ts runs the mention's writer
+    "src/renderer/src/ipc/busy.ts",
     "src/renderer/src/ipc/client.ts",
     "src/renderer/src/artifacts/machines.ts", // P5 O7 M5a: the renderer's client asks it which machine an artifact is on
     // P5 O8 M7a: test/org/channel.local.test.ts folds main's channel answers through the Channel tab's pure projection

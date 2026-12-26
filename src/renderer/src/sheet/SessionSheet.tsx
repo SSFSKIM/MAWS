@@ -37,7 +37,7 @@
 // link never confirmed is offered again here as one press of the same lines, where the copy holds what they answer, and
 // a Take back of that press also withdraws each line tried over the link. Once the sheet is the link's again, what still
 // stands at the hub is drawn on its card (`carried`), with Send again over the link under the same keys.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
@@ -63,7 +63,8 @@ interface SheetProps {
   memory: SheetMemory;
   onMemory(update: (current: SheetMemory) => SheetMemory): void; // applied to this session's memory as it is at commit; may be called after unmount
   focus?: { id: string; request: number } | null; // bring this question's card into view and put the keyboard on it; `request` grows with each ask
-  density?: 'full' | 'compact';
+  density?: 'full' | 'compact' | 'inline'; // inline: whole cards in a list of the surface's own (the Inbox): no scroller, and only what waits or was answered from this window
+  aside?: ReactNode; // inline: what the surface says of the sheet beside its first question
   pinNotes?: boolean; // reserve a bounded strip above the full sheet’s scrolling questions
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
@@ -71,6 +72,7 @@ interface SheetProps {
   elsewhere?: ReadonlySet<string>; // H8: the questions the Mac's other road lists, whose drafts are kept though this model does not
   aged?: boolean; // H8: false where what is around a sheet says itself how old its Mac's copy is, and the sheet does not; absent: it does
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
+  lead?: ReactNode; // what stands above the sheet's own cards, in their column: the session's questions no sheet holds
 }
 
 /** A sheet a door answers: as every mount of before H7. */
@@ -105,7 +107,7 @@ const NONE_SETTLING: ReadonlyMap<string, 'applied' | 'other'> = new Map();
 const S = SHEET_WORDS.store;
 
 export function SessionSheet(props: SessionSheetProps) {
-  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true } = props;
+  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true, aside, lead = null } = props;
   const stored = isStoreSheet(props) ? props : null;
   const machine = stored?.machine;
   const presses = stored?.presses ?? NO_PRESSES;
@@ -259,10 +261,15 @@ export function SessionSheet(props: SessionSheetProps) {
   // KS12: on a store's sheet, a note whose question is gone from the sheet shows the answer that was sent
   const goneAct = (act: SentAct) => (door === null && act.kind !== 'retract' && act.id !== null && !model.open.some((question) => question.id === act.id) ? act : null);
   const compact = density === 'compact';
-  const withdrawn = movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
-  const previous = !compact && door?.history !== undefined && previousOf(model).size > 0; // C11: never in place, where the sheet is what waits
+  const inline = density === 'inline';
+  const sentHere = (key: string | undefined) => memory.acts.some((act) => act.key === key);
+  const open = inline ? model.open.filter((question) => question.queued === undefined || sentHere(question.queued.key) || memory.drafts.has(question.id)) : model.open;
+  const hiddenRows = inline ? model.hidden.filter((hidden) => sentHere(hidden.key)) : model.hidden;
+  const pending = inline ? [] : model.pending;
+  const withdrawn = inline ? [] : movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
+  const previous = !compact && !inline && door?.history !== undefined && previousOf(model).size > 0; // C11: never in place, where the sheet is what waits
   const beside = stored?.beside ?? [];
-  const nothing = beside.length === 0 && model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
+  const nothing = beside.length === 0 && open.length === 0 && pending.length === 0 && hiddenRows.length === 0 && withdrawn.length === 0;
 
   // No question here takes an answer now: each has one under way
   const idle = pressed !== null && takes.takes && unavailable === null && !retries && memory.parked == null && model.open.every((question) => question.queued !== undefined || standsOver(pressed.get(question.id)));
@@ -302,14 +309,14 @@ export function SessionSheet(props: SessionSheetProps) {
 
   // The side tool can have several screens of questions. A refused Send must stay visible
   // without scrolling the person's draft away. Leave inline and page sheets in document order.
-  const pinned = !compact && props.pinNotes;
+  const pinned = !compact && !inline && props.pinNotes;
   const noticeList = useRef<HTMLDivElement>(null);
   const latest = pinned ? notes.at(-1)?.key : undefined;
   useEffect(() => {
     if (latest !== undefined && noticeList.current) noticeList.current.scrollTop = 0;
   }, [latest]);
   const notices = notes.length > 0 && (
-    <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
+    <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : inline ? '' : 'px-3 pt-3'}`}>
       {(pinned ? notes.toReversed() : notes).map((act) => (
         <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
           <span className="min-w-0 flex-1">
@@ -329,15 +336,21 @@ export function SessionSheet(props: SessionSheetProps) {
     </div>
   );
 
+  // In a list of cards the Send stands on the last question's own last line, where that is the last thing here and is being
+  // answered; else on a line of its own
+  const end = open.at(-1);
+  const footAt = inline && takes.takes && end !== undefined && end.queued === undefined && !pressed?.has(end.id) && !tooLarge.questions.has(end.id) && beside.length + hiddenRows.length === 0 ? end.id : null;
+
   const content = (
     <>
-      {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : 'px-3 pt-3'} />}
+      {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : inline ? '' : 'px-3 pt-3'} />}
       {!pinned && notices}
-      {nothing ? (
+      {lead}
+      {nothing && lead !== null ? null : nothing ? (
         <p className={`m-0 text-center text-fg-muted ${compact ? 'py-2' : `flex min-h-42 items-center justify-center p-6 ${previous ? '' : 'flex-1'}`}`}>{SHEET_WORDS.empty}</p>
       ) : (
-        <div className={`flex min-w-0 flex-col ${compact ? '' : 'gap-2 p-3'}`}>
-          {model.open.map((question) => (
+        <div className={`flex min-w-0 flex-col ${compact ? '' : inline ? 'gap-3' : 'gap-2 p-3'}`}>
+          {open.map((question, i) => (
             <QuestionCard
               key={question.id}
               session={model.session}
@@ -347,6 +360,8 @@ export function SessionSheet(props: SessionSheetProps) {
               busy={!free || awaiting.has(question.id)}
               host={host}
               density={density}
+              aside={i === 0 ? aside : undefined}
+              foot={footAt === question.id ? foot : undefined}
               live={live}
               tooLarge={tooLarge.questions.has(question.id)}
               inView={inView}
@@ -369,13 +384,13 @@ export function SessionSheet(props: SessionSheetProps) {
               </span>
             </div>
           ))}
-          {model.pending.map((outcome) => (
+          {pending.map((outcome) => (
             <OutcomeCard key={outcome.key} outcome={outcome} tooLarge={tooLarge.outcomes.has(outcome.key)} />
           ))}
           {withdrawn.map(([id, entry]) => (
             <WithdrawnCard key={id} id={id} entry={entry} />
           ))}
-          {model.hidden.map((hidden) => (
+          {hiddenRows.map((hidden) => (
             <div key={hidden.key} data-sheet-hidden={hidden.id} className={`flex min-w-0 items-baseline gap-1.5 text-fg-muted ${compact ? 'py-1' : 'px-3 py-1'}`}>
               <span className="shrink-0 text-ui-sm text-fg-faint tabular-nums">{hidden.id}</span>
               {memory.headers.has(hidden.id) && <span className="min-w-0 truncate">{memory.headers.get(hidden.id)}</span>}
@@ -407,6 +422,14 @@ export function SessionSheet(props: SessionSheetProps) {
       <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="compact" className="flex min-w-0 flex-col text-ui-sm text-fg">
         {content}
         {(!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2 border-t border-border pt-2">{foot}</div>}
+      </OwnPart>
+    );
+  }
+  if (inline) {
+    return (
+      <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="inline" className="flex min-w-0 flex-col gap-3 text-ui text-fg">
+        {content}
+        {footAt === null && (!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2">{foot}</div>}
       </OwnPart>
     );
   }

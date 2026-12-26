@@ -8,7 +8,8 @@
 // rather than out of the 760 px (`watchBodyBar`); an overlay bar takes none. Behind it everything stays drawn and on
 // screen, dimmed by the one scrim (`Backdrop`). The keyboard returns where it was (`useDialogFocus`). Esc: Radix
 // dismisses from a capture listener before anything inside speaks, so what takes the key first is decided here
-// (`escapeTaker`, §H rows 1 and 3 to 5); a layer over the dialog is Radix's own (row 2).
+// (`escapeTaker`, §H rows 1 and 3 to 5); a layer over the dialog is Radix's own (row 2), once Radix lets it hear keys
+// (`passOn`).
 import { Dialog } from 'radix-ui';
 import { useCallback, useRef } from 'react';
 import { useDialogFocus } from '../app/dialog-focus';
@@ -30,6 +31,24 @@ const layerOver = (content: HTMLElement | null): boolean =>
   [...document.querySelectorAll('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')].some(
     (layer) => layer !== content && !content.contains(layer) && !layer.contains(content) && (content.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
   );
+
+// Presses `key` again for a layer over the dialog that does not hear keys yet. Radix keeps one Esc listener, the top
+// layer's, so the key is pressed until the dialog's is not the one that hears it; the layer then answers it by its own
+// rules, such as a sheet that keeps unsaved work. With the layer gone meanwhile the key is spent, never the dialog's.
+const PASS_ON_MS = 10;
+const PASS_ON_TRIES = 100;
+let passing: KeyboardEvent | null = null; // the press being made; null once the dialog's listener heard it
+const passOn = (key: KeyboardEvent, waiting: () => boolean, tries = PASS_ON_TRIES): void => {
+  setTimeout(() => {
+    if (tries === 0 || !waiting()) return;
+    const again = new KeyboardEvent('keydown', key);
+    passing = again;
+    (document.activeElement ?? document.body).dispatchEvent(again);
+    const heardHere = passing === null;
+    passing = null;
+    if (heardHere) passOn(key, waiting, tries - 1);
+  }, PASS_ON_MS);
+};
 
 const INSET = 30; // px: the body's right inset, its scroll bar included
 
@@ -72,10 +91,19 @@ export function SettingsDialog() {
     else focusPaneElement(currentSet(useLayout.getState().main).focusedPane);
   };
   const onEscapeKeyDown = (event: KeyboardEvent) => {
+    if (event === passing) {
+      passing = null;
+      return event.preventDefault();
+    }
     // §H row 2: a layer over the dialog takes Esc. Radix makes a sheet the top layer a few frames after it is drawn (its
-    // layer registers in an effect), and until then this listener is still the top one: an Esc in those frames is not
-    // the dialog's (the second Mac run, where it closed Settings with the sheet in it).
-    if (layerOver(content.current)) return event.preventDefault();
+    // layer registers in an effect, and its listener moves in the next), and until then this listener is still the one
+    // that hears keys: an Esc in those frames is the sheet's (the second Mac run, where it closed Settings with the sheet
+    // in it), except an input method's, which ends its composition and nothing else, and one the keymap already ran an
+    // action for.
+    if (layerOver(content.current)) {
+      if (!event.defaultPrevented && escapeTaker(null, event) === null) passOn(event, () => layerOver(content.current));
+      return event.preventDefault();
+    }
     const taker = escapeTaker(event.target, event); // an input method's Esc ends its composition, nothing else
     if (taker === null) return;
     event.preventDefault();

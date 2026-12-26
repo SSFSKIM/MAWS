@@ -1,4 +1,4 @@
-// The types of scripts/load-compare.mjs, for test/support/load.ts, which re-exports its verdict (Interfaces §B).
+// The types of scripts/load-compare.mjs, for the TypeScript that imports it (Interfaces §B).
 export function floorOf(metric: string): number;
 export function verdict(input: { a1: number; a2: number; b: number; better: 'lower' | 'higher'; baselineSpread: number; floor: number }): { verdict: 'win' | 'same' | 'flagged'; tolerance: number };
 export function repeatGroupOf(window: string, metric: string): 'e2e:load-ab' | 'e2e:load-ab-idle' | 'e2e:load-ab-stream';

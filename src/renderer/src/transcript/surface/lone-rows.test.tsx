@@ -1,13 +1,12 @@
 // UX wave U2b, M5 (the execution document, §E; R3; reported points 23 and 24): every row the to-human view can fold asks
 // a site of its own while it is mounted, so the mod's answer hides or shows it whichever other rows are mounted. Each
 // row here is mounted with no other row of its stretch, and answered as the engine answered the probe's lone ask of the
-// same row (check 1's C4: u2b-mod-lone-thought, -listing, -notice, -turn): before the first mark (the engine's drawing),
+// same row (check 1's C4: u2b-mod-lone-thought, -turn): before the first mark (the engine's drawing),
 // at the first mark (its invalidation re-asks), at each of the view's two switches, and across a plugin reload, which
 // may push nothing (the status's `pluginsObservedAt` re-asks). Then the action row under an answer the mod folds, and a
 // browser activity under a call, which follows its call's row and asks nothing of its own. Every text is invented.
 import { act, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArrivalEntry } from '@shared/engine/arrival-schema';
 import type { RenderAnswer } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -17,7 +16,7 @@ import { connectEngineSurface } from '../../engine-surface/site';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../model/rows';
-import { builder, uuid } from '../model/test-events';
+import { builder } from '../model/test-events';
 import { AnswerActionsStore } from '../view/context';
 import { renderRow, storeWith } from '../view/rows/test-support';
 import { publishFollows } from './follow';
@@ -85,21 +84,10 @@ const lone = (name: string) => {
 };
 
 const MARK = '<message>Done.</message>';
-const TASK = 'Background command "count files" completed (exit code 0)';
-const taskEnd: ArrivalEntry = { class: 'task', taskId: 'bt1', toolUseId: 'tu-bt1', runId: 'run-1', outcome: 'completed', summary: TASK, durationMs: null, outputFile: null, detail: null };
-// Each lone row, its fixture, and how its session is built
+// A row that asks its own site and one that follows the row after it, with the fixture and how its session is built (that
+// the listing, the notice and the turn's line ask theirs is mod-route.test.tsx's)
 const ROWS: { name: string; kind: Row['kind']; fixture: string; build: (b: ReturnType<typeof builder>) => void; follows?: Row['kind'] }[] = [
   { name: 'a thought', kind: 'thinking', fixture: 'u2b-mod-lone-thought', build: (b) => { b.thinking('m1', 0, 'The notes come first.'); b.text('m1', 1, MARK); } },
-  { name: 'an agent listing', kind: 'agent_list', fixture: 'u2b-mod-lone-listing', build: (b) => { b.toolUse('t6', 'ListAgents', {}); b.result('t6', 'No agents are running.'); b.text('m2', 0, MARK); } },
-  {
-    name: 'a notice with no record of its own', kind: 'notice', fixture: 'u2b-mod-lone-notice', build: (b) => {
-      b.toolUse('t1', 'Bash', { command: 'count files' });
-      b.result('t1', 'ok');
-      b.emit('user.message', { messageUuid: uuid('n1'), content: '', isReplay: true, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [taskEnd] });
-      b.text('m2', 0, MARK);
-    },
-  },
-  { name: 'a turn’s line', kind: 'divider', fixture: 'u2b-mod-lone-turn', build: (b) => { b.toolUse('t1', 'Bash', { command: 'ls' }); b.result('t1', 'ok'); b.text('m2', 0, MARK); } },
   { name: 'a time separator', kind: 'time', fixture: 'u2b-mod-lone-turn', follows: 'divider', build: (b) => { b.toolUse('t1', 'Bash', { command: 'ls' }); b.result('t1', 'ok'); b.text('m2', 0, MARK); } },
 ];
 
@@ -126,7 +114,7 @@ describe('a row mounted with no other row of its stretch is hidden or shown by i
     expect(own).not.toBe('');
     const asked = new Set(asks().map((ask) => `${ask.component} ${ask.instanceId}`));
     expect(asked.size).toBe(1); // one ask: the row's own (a follower's is the followed row's, asked at its address)
-    const folded = kind === 'divider' || kind === 'time' ? '' : '› working record'; // C4: a lone row heads its run; a lone turn's line is empty
+    const folded = kind === 'time' ? '' : '› working record'; // C4: a lone row heads its run; a lone turn's line is empty
     const steps: [string, () => void, string][] = [
       ['the first mark', () => invalidateSession(s.id), folded],
       ['the full transcript', () => invalidateSession(s.id), own],

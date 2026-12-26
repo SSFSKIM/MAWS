@@ -17,7 +17,9 @@ const RelativePath = z.string().min(1).max(4096);
 export const ScmGhStateSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('ready'), path: z.string(), version: z.string() }),
   z.strictObject({ state: z.literal('unauthenticated'), path: z.string(), version: z.string().nullable(), detail: z.string() }),
-  z.strictObject({ state: z.literal('missing') }),
+  // `unsure`: whether gh is there and signed in is not known yet, since that machine's login shell has not said its PATH
+  // (`shell`), or gh did not answer in time (`gh`); asked again while it shows
+  z.strictObject({ state: z.literal('missing'), unsure: z.enum(['shell', 'gh']).optional() }),
 ]);
 export type ScmGhState = z.infer<typeof ScmGhStateSchema>;
 export const ScmStatusSchema = z.strictObject({
@@ -32,7 +34,7 @@ export const ScmStatusSchema = z.strictObject({
   checkedAt: z.string(),
 });
 export type ScmStatus = z.infer<typeof ScmStatusSchema>;
-export const ScmRefusalCodeSchema = z.enum([
+const ScmRefusalCodeSchema = z.enum([
   'untrusted', 'not_repository', 'changed', 'unmerged', 'nothing_staged', 'empty_message', 'git_failed', 'busy',
   'no_remote', 'detached', 'behind', 'not_pushed', 'gh_missing', 'gh_unauthenticated', 'plan_expired',
   'unborn', // E11: a push of a branch with no commits yet

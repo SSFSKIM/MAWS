@@ -9,7 +9,7 @@ import { MAWS_TOOLS } from '../../settings-tab/copy'; // board ticket 421: the g
 
 export const LANE = {
   off: (mode: PermissionMode) => `Auto mode is off · ${PERMISSION_MODE_LABELS[mode]}`,
-  observed: (account: string) => `Local · Sonnet 5 through ${account} · counted as usage · the engine's notice is in the transcript`,
+  observed: (account: string) => `Local · through ${account} · counted as usage · the engine's notice is in the transcript`,
   someAccount: 'the routing account',
   expectedGateway: 'Local (expected) · a GPT route carries no Anthropic verdict',
   expectedFast: 'Local (expected) · fast mode is on',
@@ -23,7 +23,7 @@ export const LANE = {
 
 export const INFO = {
   title: 'Session info',
-  noSession: 'Open a session to see its details',
+  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '' }, // StandingWords
   sections: { engine: 'Engine', model: 'Model', gateway: 'Gateway', permissions: 'Permissions', usage: 'Usage' /* T249 */, hooks: 'Hooks and MCP' },
   // Engine
   version: 'Version',
@@ -113,18 +113,35 @@ export const INFO = {
   lane: 'Auto-mode lane',
   rules: 'Rules',
   ruleCounts: (allow: number, ask: number, deny: number, grants: number) => `${allow} allow · ${ask} ask · ${deny} deny · ${grants} session grant${grants === 1 ? '' : 's'}`,
+  settingsRules: (allow: number, ask: number, deny: number) => `${allow} allow · ${ask} ask · ${deny} deny in settings`, // a terminal session's: its own session rules are not reported
   grantsOnly: (grants: number) => `${grants} session grant${grants === 1 ? '' : 's'}`, // T258: until the rules are read
   openPermissions: '/permissions',
   // Usage (P176: the context and the usage windows are the context ring's and the usage displays', not repeated here)
   pace: 'Pace', // W2: the usage popover's pace line, here since the status line is gone
   cost: 'Cost',
+  costRecorded: 'The total the session last wrote in its transcript',
   costLine: (total: string, since: string) => `${total} · ${since} new`, // T264
   // Hooks and MCP
   hooks: 'Hooks',
   hookCounts: (settings: number, plugin: number) => `${settings} settings hook${settings === 1 ? '' : 's'} · ${plugin} plugin hook${plugin === 1 ? '' : 's'}`,
+  settingsHooks: (n: number) => `${n} settings hook${n === 1 ? '' : 's'}`, // a terminal session's: its plugins' hooks are not reported
   mcp: 'MCP',
   mcpConnected: (n: number) => `${n} connected`,
   failed: (name: string, error: string | null) => (error ? `${name} failed · ${error}` : `${name} failed`),
-  unread: 'not read',
-  none: '—',
+  unread: 'not read yet',
+  none: '—', // a row's value while it is not known: never drawn, its name goes into the line below (`unknown.ts`)
+  // the right sidebar's design: what is not known, said once, by why
+  unknown: {
+    terminal: (names: string) => `A terminal runs this session, and it does not tell MAWS these: ${names}.`,
+    job: (names: string) => `A background job runs this session, and it does not tell MAWS these: ${names}.`,
+    neverRun: (names: string) => `MAWS has not seen this session run, so it does not know these: ${names}.`,
+    failed: (names: string) => `MAWS could not read what this session last reported, so it does not know these: ${names}.`,
+    resting: (names: string) => `This session is not running, and these were not reported when it last ran: ${names}.`,
+    waiting: (names: string) => `Not reported yet: ${names}.`,
+  },
+  // a row's name in that line, where its label needs its group beside it; the rest are their labels
+  unknownNames: { Version: 'Claude Code version', Main: 'model', Subagents: 'subagents’ model', Mode: 'permission mode', Rules: 'permission rules', MCP: 'MCP servers' } as Readonly<Record<string, string>>,
+  reading: 'reading…', // such a row's value while a running session's first answers are out, so no row jumps
+  remoteRest: (machine: string) => `MAWS on ${machine} sends no more about this session, because a terminal runs it.`,
+  budgetScope: 'counts the sessions MAWS runs on this Mac', // the memory budget's, which a session a terminal runs is not in
 };

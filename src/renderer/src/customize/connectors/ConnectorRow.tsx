@@ -22,7 +22,8 @@ import { OperationLine, useManage } from '../../widgets/plugins/manage';
 import { TextButton } from '../../widgets/parts';
 import { ItemImage } from '../image/ItemImage';
 import { KindWord, NoLastControl, NoMenu } from '../KindWord';
-import { openMine } from '../open';
+import { NarrowRow, PathLine, useNarrowRow } from '../narrow';
+import { useOpenMine } from '../open';
 import { CONNECTORS as C } from './copy';
 import type { AskIn } from './manage';
 import { pluginRowViewOf, type PluginRowState } from './plugin-row';
@@ -53,7 +54,7 @@ export interface ConnectorRowProps {
 
 // What the row draws and sends for its kind: the name drawn and its marks, the words after the name, the second line, the
 // server a sign-in is kept for, where a file sign-in runs, and the removal.
-function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string) {
+function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string, openMine: ReturnType<typeof useOpenMine>) {
   switch (row.kind) {
     case 'configured': {
       const own = row.scope === 'app';
@@ -80,7 +81,8 @@ function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string)
 
 export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, liveRead, posture, fingerprint, revision, iconUrl, kindWord = false, plugin }: ConnectorRowProps) {
   const { ops } = useManage();
-  const { shown, marks, after, second, own, target, kept, remove, runIn } = partsOf(row, cwd, plugin?.name ?? '');
+  const openMine = useOpenMine();
+  const { shown, marks, after, second, own, target, kept, remove, runIn } = partsOf(row, cwd, plugin?.name ?? '', openMine);
   // P5 O7 M5c: the result of the machine its Sign in runs on (a session's address names it; none, this Mac)
   const machine = signInMachineOf(row.kind === 'plugin' ? (plugin?.state.signIn ?? null) : session);
   const named = useSignIns((s) => (kept === null ? null : (s.byServer.get(signInKeyOf({ ...kept, machine })) ?? null)));
@@ -98,83 +100,85 @@ export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, li
         ? { text: shadowWords(shadow, shown), tone: 'muted', signIn: false, cancel: false }
         : signInViewOf({ live, liveRead, posture, last: record, transport: row.transport });
   const busy = ops.entries.get(row.key)?.state.phase === 'working';
+  const narrow = useNarrowRow();
+  const image = <ItemImage kind="connector" seed={shown} iconUrl={iconUrl} size="row" />;
+  const stateShown = state?.text ? (
+    <span data-sign-in-state className={`text-ui-sm ${TONE[state.tone]}`}>
+      {state.text}
+    </span>
+  ) : null;
+  const notInAttached = pluginView?.notInAttached ? (
+    <span data-not-in-attached className="text-ui-sm text-fg-muted">
+      {C.notInAttached}
+    </span>
+  ) : null;
+  const signInHere = row.kind === 'configured' && state?.signIn === true;
+  // U11a M8: MAWS's own only with the revision the press must carry, so it signs in this configuration or nothing
+  const asksSession = pluginView !== null ? pluginView.openSession : signInHere && session === null && (!own || (kept !== null && revision !== null));
+  const needsSession = asksSession ? (
+    <span data-sign-in-needs-session className="text-ui-sm text-fg-muted">
+      {C.openSession(row.kind === 'configured' && !own && row.scope !== 'user' ? place : null)}
+    </span>
+  ) : null;
+  const signIn = (press: () => void) => (
+    <button type="button" aria-label={C.signInName(shown)} className={SECONDARY} onClick={press}>
+      {C.signIn}
+    </button>
+  );
+  const actions = (
+    <>
+      {state?.cancel && last && <TextButton onClick={() => cancelSignIn(last.opId, record!.appSessionId)}>{C.cancel}</TextButton>}
+      {pluginView !== null && row.kind === 'plugin' && row.name !== null && revision !== null && pluginView.signIn !== null &&
+        // §E row 9: through the session the rule admits, with the engine's name and the revision the row was drawn with
+        signIn(() => void startSignInFromRow(row.key, { name: row.name!, revision }, revision, pluginView.signIn as AppSessionId))}
+      {signInHere && session !== null && own && kept !== null && revision !== null && signIn(() => void startSignInDynamic({ name: shown, revision }, fingerprint, session as AppSessionId))}
+      {/* offered once main has said which configuration this is, so the result can be tied to it */}
+      {signInHere && session !== null && target !== null && fingerprint !== null && signIn(() => void startSignIn(target, fingerprint, session))}
+      {!narrow && needsSession}
+      {remove && (
+        <button type="button" aria-label={C.removeName(shown)} disabled={busy} className={BUTTON} onClick={() => askIn(row.key, remove, runIn)}>
+          {C.remove}
+        </button>
+      )}
+    </>
+  );
+  const operation = (
+    <div className="text-ui-sm empty:hidden">
+      <OperationLine opKey={row.key} />
+    </div>
+  );
   return (
     <li {...marks} className="flex min-w-0 items-start gap-3 border-b border-border px-2 py-2 last:border-b-0">
-      <ItemImage kind="connector" seed={shown} iconUrl={iconUrl} size="row" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span data-connector-main className="contents">
-            <span className="font-medium [overflow-wrap:anywhere]">{shown}</span>
-            <span className="text-ui-sm text-fg-muted">{after}</span>
-            {state?.text && (
-              <span data-sign-in-state className={`text-ui-sm ${TONE[state.tone]}`}>
-                {state.text}
-              </span>
-            )}
-            {pluginView?.notInAttached && (
-              <span data-not-in-attached className="text-ui-sm text-fg-muted">
-                {C.notInAttached}
-              </span>
-            )}
-          </span>
-          <span data-connector-trailing className="ml-auto flex shrink-0 items-baseline gap-1">
-            {state?.cancel && last && <TextButton onClick={() => cancelSignIn(last.opId, record!.appSessionId)}>{C.cancel}</TextButton>}
-            {pluginView !== null && row.kind === 'plugin' && row.name !== null && revision !== null && pluginView.signIn !== null && (
-              // §E row 9: through the session the rule admits, with the engine's name and the revision the row was drawn with
-              <button type="button" aria-label={C.signInName(shown)} className={SECONDARY} onClick={() => void startSignInFromRow(row.key, { name: row.name!, revision }, revision, pluginView.signIn as AppSessionId)}>
-                {C.signIn}
-              </button>
-            )}
-            {pluginView?.openSession && (
-              <span data-sign-in-needs-session className="text-ui-sm text-fg-muted">
-                {C.openSession(null)}
-              </span>
-            )}
-            {row.kind === 'configured' &&
-              state?.signIn &&
-              (own ? (
-                // U11a M8: only with the revision the press must carry, so it signs in this configuration or nothing
-                kept !== null &&
-                revision !== null &&
-                (session === null ? (
-                  <span data-sign-in-needs-session className="text-ui-sm text-fg-muted">
-                    {C.openSession(null)}
-                  </span>
-                ) : (
-                  <button type="button" aria-label={C.signInName(shown)} className={SECONDARY} onClick={() => void startSignInDynamic({ name: shown, revision }, fingerprint, session as AppSessionId)}>
-                    {C.signIn}
-                  </button>
-                ))
-              ) : session === null ? (
-                <span data-sign-in-needs-session className="text-ui-sm text-fg-muted">
-                  {C.openSession(row.scope === 'user' ? null : place)}
-                </span>
-              ) : (
-                // offered once main has said which configuration this is, so the result can be tied to it
-                target !== null &&
-                fingerprint !== null && (
-                  <button type="button" aria-label={C.signInName(shown)} className={SECONDARY} onClick={() => void startSignIn(target, fingerprint, session)}>
-                    {C.signIn}
-                  </button>
-                )
-              ))}
-            {remove && (
-              <button type="button" aria-label={C.removeName(shown)} disabled={busy} className={BUTTON} onClick={() => askIn(row.key, remove, runIn)}>
-                {C.remove}
-              </button>
-            )}
-          </span>
-        </div>
-        {second !== null && <span className="font-mono text-ui-sm break-all text-fg-faint">{second}</span>}
-        <div className="text-ui-sm empty:hidden">
-          <OperationLine opKey={row.key} />
-        </div>
-      </div>
-      {kindWord && (
+      {narrow ? (
+        <NarrowRow image={image} name={<span className="truncate font-medium">{shown}</span>} kind={kindWord && <KindWord kind="connector" />} end={<span data-connector-trailing className="flex items-center gap-1 empty:hidden">{actions}</span>} facts={[after, stateShown, notInAttached, needsSession]}>
+          {second !== null && <PathLine path={second} />}
+          {operation}
+        </NarrowRow>
+      ) : (
         <>
-          <KindWord kind="connector" />
-          <NoLastControl />
-          <NoMenu />
+          {image}
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span data-connector-main className="contents">
+                <span className="font-medium [overflow-wrap:anywhere]">{shown}</span>
+                <span className="text-ui-sm text-fg-muted">{after}</span>
+                {stateShown}
+                {notInAttached}
+              </span>
+              <span data-connector-trailing className="ml-auto flex shrink-0 items-baseline gap-1">
+                {actions}
+              </span>
+            </div>
+            {second !== null && <span className="font-mono text-ui-sm break-all text-fg-faint">{second}</span>}
+            {operation}
+          </div>
+          {kindWord && (
+            <>
+              <KindWord kind="connector" />
+              <NoLastControl />
+              <NoMenu />
+            </>
+          )}
         </>
       )}
     </li>

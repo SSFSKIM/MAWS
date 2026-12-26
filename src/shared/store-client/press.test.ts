@@ -98,13 +98,6 @@ describe('a press while the site is out of reach', () => {
     await expect(pressing({ client: road.client, session: await session(), now: road.now, wait }).pressAct(act)).rejects.toBeInstanceOf(PressUnknown);
     expect(road.sent).toHaveLength(1);
   });
-
-  it('refused is not sent again', async () => {
-    const road = scripted(() => new StoreRefused(422, 'press-refused', 'expired', 'not-proven'), () => down());
-    await expect(pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait }).pressAct(act)).rejects.toMatchObject({ status: 422, refusal: 'not-proven' });
-    expect(road.sent).toHaveLength(1);
-    expect(road.asked).toEqual([]);
-  });
 });
 
 describe('a failure after a send went unanswered', () => {

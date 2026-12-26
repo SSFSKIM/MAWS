@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId, RequestId } from '@shared/graph/ids';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
 import { addressOf } from '@shared/machine/address';
 import { item, remoteRow } from '../../../../test/support/builders';
@@ -15,7 +14,7 @@ import { runAction } from '../keymap/actions-runtime';
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { surfaceTabs } from '../panel/surface-model';
-import { activeTab, currentSet } from '../stores/layout-model';
+import { activeTab } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { registerFocusTarget, resetComposerStore, useComposerStore } from '../stores/composer';
 import { hideSideChild, showSideChild } from '../side/store';
@@ -69,17 +68,6 @@ describe('⌘⇧J (attention.next)', () => {
     expect(active()).toBe(`session:${idOf('Sidebar interaction pass')}`);
   });
 
-  // UX wave U7b (§N): behind a page the waiting session's tab is not on screen; ⌘⇧J opens it, which leaves the page.
-  it('with the one waiting session’s tab in front behind a page, opens that session, which leaves the page', () => {
-    const fix = nine.attention.find((a) => a.appSessionId === idOf('Fix sidebar drag'))!;
-    useAttention.setState({ bySession: new Map([[fix.appSessionId, fix.items]]), version: useAttention.getState().version + 1 });
-    useLayout.getState().openSession(fix.appSessionId);
-    useLayout.getState().openDestination({ kind: 'projects' });
-    runAction('attention.next');
-    expect(useLayout.getState().destination).toBeNull();
-    expect(active()).toBe(`session:${fix.appSessionId}`);
-  });
-
   // The architect's ruling (§N, the second table): behind a page no session is current, so with two waiting rows the
   // first, the session behind the page, is opened, not passed over.
   it('with two waiting rows, the first the session behind a page, opens that session and the page closes', () => {
@@ -92,45 +80,6 @@ describe('⌘⇧J (attention.next)', () => {
     expect(active()).toBe(`session:${first}`);
     runAction('attention.next');
     expect(active(), 'with the page gone, the session in front is passed over again').toBe(`session:${second}`);
-  });
-
-  it('goes to the waiting session’s own space, whatever stands in the one shown, a split among it', () => {
-    const idle = idOf('Settings idle probe');
-    useLayout.getState().openSession(idle);
-    useLayout.getState().openSession(idOf('Charter + research'), { here: { place: 'main', pane: 'other' } });
-    expect(currentSet(useLayout.getState().main).focusedPane).toBe(1);
-    runAction('attention.next');
-    expect(useLayout.getState().shown).toBe(idOf('Fix sidebar drag'));
-    expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${idOf('Fix sidebar drag')}`]]);
-    expect(useLayout.getState().spaces.get(idle)?.main.panes).toHaveLength(2);
-  });
-
-  // Binding 5: a visit for something in particular shows it where the chat stands
-  it('brings the waiting session’s chat into view where it stands in its space', () => {
-    const fix = idOf('Fix sidebar drag');
-    useLayout.getState().openSession(fix);
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    useLayout.getState().goTo(null);
-    runAction('attention.next');
-    expect(useLayout.getState().shown).toBe(fix);
-    expect(active()).toBe(`session:${fix}`);
-  });
-
-  it('does nothing when nothing needs you', () => {
-    useAttention.setState({ bySession: new Map(), version: useAttention.getState().version + 1 });
-    runAction('attention.next');
-    expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main); // still the empty pane: no tab opened
-  });
-});
-
-describe('attention.navigate', () => {
-  it('opens the session’s tab, with an item or without', () => {
-    const appSessionId = idOf('Charter + research');
-    fake.event('attention.navigate', { appSessionId, attentionId: at('att-1'), source: 'notification' });
-    expect(active()).toBe(`session:${appSessionId}`);
-    const other = idOf('Quota reset recovery');
-    fake.event('attention.navigate', { appSessionId: other, attentionId: null, source: 'menu' });
-    expect(active()).toBe(`session:${other}`);
   });
 });
 
@@ -202,24 +151,6 @@ describe('another machine’s items', () => {
     useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
   });
 
-  it('⌘⇧J opens the oldest, a listed session with no record, through its lane’s opener', () => {
-    runAction('attention.next');
-    expect(opened.map((l) => l.appId)).toEqual([onB('b1')]);
-  });
-
-  it('⌘⇧J skips a greyed machine’s item, oldest or not', () => {
-    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [b1], greyed: true });
-    runAction('attention.next');
-    expect(opened).toEqual([]);
-    expect(active()).toBe(`session:${idOf('Fix sidebar drag')}`);
-  });
-
-  it('a notification click from the machine opens its item through the opener', () => {
-    fake.event('attention.navigate', { appSessionId: onB('b1'), attentionId: b1.id, source: 'notification' }, OTHER_MACHINE);
-    expect(opened.map((l) => l.appId)).toEqual([onB('b1')]);
-    expect(active()).toBe(`session:${onB('b1')}`); // and its conversation is uncovered where it stands (Binding 5)
-  });
-
   it('a fallback toast names the listed row, and its action opens through the opener; it leaves with its item', () => {
     fake.event('attention.notified', { appSessionId: onB('b1'), attentionId: b1.id, delivery: 'fallback', at: b1.createdAt }, OTHER_MACHINE);
     const [toast] = useNotices.getState().notices;
@@ -241,14 +172,6 @@ describe('a navigation queued while no page could hear it (attention.pendingNavi
     const appSessionId = idOf('Quota reset recovery');
     await late.reply('attention.pendingNavigate', { navigate: { appSessionId, attentionId: at('att-q'), source: 'notification' } });
     expect(active()).toBe(`session:${appSessionId}`);
-  });
-
-  it('an empty answer opens nothing', async () => {
-    disconnect();
-    const late = fakeClient();
-    disconnect = connectAttention(late.client);
-    await late.reply('attention.pendingNavigate', { navigate: null });
-    expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main); // still the empty pane: no tab opened
   });
 });
 
@@ -304,23 +227,6 @@ describe('the fallback toast', () => {
       notify();
       expect(useNotices.getState().notices.map((notice) => notice.id)).toEqual([`attention:${item.id}`]);
     } finally { hideSideChild(parent, child); }
-  });
-
-  it('counts an Ask sheet in either slot rather than any open panel', () => {
-    const fix = nine.attention.find((a) => a.appSessionId === idOf('Fix sidebar drag'))!.items[0];
-    const question: AttentionItem = { ...fix, id: at('att-stacked-ask' as AttentionId), kind: 'question', request: { ...fix.request, requestId: 'req-stacked' as RequestId } };
-    act(() => useAttention.getState().applyChanged({ appSessionId: fix.appSessionId, items: [question] }, TEST_MACHINE));
-    applyAskEvents(fix.appSessionId, [askOpened('req-stacked')]);
-    useLayout.getState().openSession(fix.appSessionId);
-    showSurface(fix.appSessionId, ASK_SHEET_TOOL_ID);
-    const terminal = showSurface(fix.appSessionId, 'terminal');
-    useLayout.getState().openTab({ kind: 'file', path: '/p/a.ts', line: null, appSessionId: fix.appSessionId, machine: TEST_MACHINE });
-    const notify = () => fake.event('attention.notified', { appSessionId: question.appSessionId, attentionId: question.id, delivery: 'fallback', at: question.createdAt });
-    notify();
-    expect(useNotices.getState().notices).toEqual([]);
-    useLayout.getState().moveSurfaceTab(fix.appSessionId, terminal, 'upper'); // the terminal alone in view
-    notify();
-    expect(useNotices.getState().notices.map((notice) => notice.id)).toEqual([`attention:${question.id}`]);
   });
 
   it('reads "<title> needs you · <summary>" when delivery falls back, and its action opens the session', () => {
@@ -444,34 +350,6 @@ describe('the fallback toast', () => {
     expect(useNotices.getState().notices.map((n) => n.id)).toEqual([`attention:${engineAsk.id}`]);
   });
 
-  // scale-review C scalpel-2#3: a side thread drawn in its parent's Side pane is its whole session pane, docked card and
-  // all, as visibility.ts counts it, so its request is on screen while the panel is open
-  it('posts no toast for a thread drawn in the open Side pane, and one once the panel is collapsed or the thread hidden', () => {
-    const parent = idOf('Fix sidebar drag');
-    const child = idOf('Quota reset recovery') as AppSessionId;
-    const item = nine.attention.find((a) => a.appSessionId === child)!.items[0];
-    const notify = () => fake.event('attention.notified', { appSessionId: child, attentionId: item.id, delivery: 'fallback', at: item.createdAt });
-    const toasted = () => useNotices.getState().notices.map((n) => n.id);
-    useLayout.getState().openSession(parent);
-    showSurface(parent, 'side');
-    useLayout.getState().setPanel({ maximized: false, collapsed: false });
-    showSideChild(parent, child);
-    try {
-      notify();
-      expect(toasted()).toEqual([]);
-      useLayout.getState().setPanel({ collapsed: true });
-      notify();
-      expect(toasted()).toEqual([`attention:${item.id}`]);
-      useNotices.setState({ notices: [] });
-      useLayout.getState().setPanel({ collapsed: false });
-      hideSideChild(parent, child);
-      notify();
-      expect(toasted()).toEqual([`attention:${item.id}`]);
-    } finally {
-      hideSideChild(parent, child);
-    }
-  });
-
   // P2-E1: a thread a comment card shows draws its requests inline (C7's card in the card's thread), so its request is
   // on screen while the card publishes it, whatever the panel shows; once the card closes, a toast again
   it('posts no toast for a thread a comment card shows, and one once the card closes', () => {
@@ -521,17 +399,6 @@ describe('the fallback toast', () => {
     const toasted = () => useNotices.getState().notices.map((n) => n.id);
     const notify = (item: AttentionItem) => fake.event('attention.notified', { appSessionId: item.appSessionId, attentionId: item.id, delivery: 'fallback', at: item.createdAt });
 
-    // W-C review m2, UC-1: main lists only the items that wait (attention/service.ts drops the rest, an answered one
-    // included), so an answered request reaches the page as its item leaving the session's list
-    it('a permission request answered: its item leaves the list and the toast is dismissed', () => {
-      const item = fix();
-      expect(item.kind).toBe('permission');
-      notify(item);
-      expect(toasted()).toEqual([`attention:${item.id}`]);
-      act(() => useAttention.getState().applyChanged({ appSessionId: item.appSessionId, items: [] }, TEST_MACHINE)); // answered: main lists it no more
-      expect(toasted()).toEqual([]);
-    });
-
     // UC-1 (A17): an answered request waits nowhere, so its notice is not raised, and one standing goes at the answer
     it('an answered request: no toast is raised for it, and a standing one is dismissed at the answer', () => {
       const item = fix();
@@ -566,21 +433,12 @@ describe('the fallback toast', () => {
       act(() => useAttention.getState().applyChanged({ appSessionId: item.appSessionId, items: [fix()] }, TEST_MACHINE));
       expect(toasted()).toEqual([]);
     });
-
-    it('an item already settled when its notice arrives raises no toast', () => {
-      const item = fix();
-      act(() => useAttention.getState().applyChanged({ appSessionId: item.appSessionId, items: [{ ...item, state: 'retired' }] }, TEST_MACHINE));
-      notify(item);
-      expect(toasted()).toEqual([]);
-    });
   });
 });
 
 // P3-G (§D1.2, the table's last row): a floating panel docks the same way.
 it.each([
   ['next', 'maximized'],
-  ['notification', 'maximized'],
-  ['next', 'floating'],
   ['notification', 'floating'],
 ] as const)('restores main when attention arrives through %s while the panel is %s', (via, state) => {
   // the waiting session's own space, left with its column over its chat

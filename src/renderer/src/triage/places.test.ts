@@ -83,6 +83,17 @@ describe('the places', () => {
     expect(listing('two').running).toBe(true);
   });
 
+  it('drops a session that goes and one that is archived, and takes one back as it is then', () => {
+    hold([{ name: 'one' }, { name: 'two' }, { name: 'three' }]);
+    expect(placesStore.getState().of.size).toBe(3);
+    const { records } = useSessions.getState();
+    useSessions.setState({ records: new Map([[id('one'), records.get(id('one'))!], [id('three'), { ...records.get(id('three'))!, archived: true }]]) });
+    expect([...placesStore.getState().of.keys()]).toEqual([id('one')]);
+    useSessions.setState({ records: new Map(records).set(id('two'), { ...records.get(id('two'))!, person: facts({ addressed: said(NOW - 5 * MIN) }) }) });
+    expect(placesStore.getState().of.size).toBe(3);
+    expect(placeOf('two')).toBe('attention');
+  });
+
   it('brings a snoozed session back at its time, with one timer', () => {
     hold([{ name: 'later' }]);
     useTriage.setState({ entries: new Map([[id('later'), kept({ state: 'snoozed', until: iso(NOW + 5 * MIN) })]]) });

@@ -18,7 +18,7 @@ import { EMPTY_MEMORY, SHEET_WORDS, type DoorSessionSheetProps, type SheetMemory
 import { ipc } from '../../ipc/client';
 import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
-import { useSessions } from '../../stores/sessions';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { readSheetAgain, selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
 import { otherMacs } from '../../task-board-app/other-macs';
 import { appSheetHost } from './host';
@@ -73,7 +73,7 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const tooLarge = useSheets((s) => (machine === null || session === null ? undefined : s.views.get(session)?.tooLarge));
   const where = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.name ?? machine))); // the machine's name in the roster
   useEffect(() => (session === null || !watch ? undefined : watchSheet(session)), [session, watch]);
-  const held = useSessions((s) => s.records.has(appSessionId)); // MAWS issue 1073: a relative path link resolves against its folder
+  const held = useHeldRecord(appSessionId) !== null; // MAWS issue 1073: a relative path link resolves against its folder
   const host = useMemo(() => appSheetHost(appSessionId, ipc, held), [appSessionId, held]);
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
   const stored = useStoreSheet(appSessionId, session, model ?? null, live);

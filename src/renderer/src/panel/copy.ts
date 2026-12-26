@@ -1,5 +1,7 @@
 // Every sentence the panel host shows (C8a execution document, Interfaces *Copy*; the exact strings are decisions).
 // M2 adds the summary's section copy here.
+import type { TerminalStanding } from '@shared/ipc/schema/remote';
+
 export const COPY = {
   add: 'Add a tool',
   addNoSession: 'Open a session to add a tool',
@@ -67,6 +69,7 @@ export const SUMMARY_COPY = {
   openSourceControl: 'Open Source control',
   prUntrusted: 'Trust this folder to see PR state',
   ghMissing: 'GitHub CLI not installed',
+  ghUnsure: { shell: 'MAWS is still reading your shell’s settings', gh: 'GitHub CLI not answering yet' },
   install: 'Install',
   ghSignedOut: 'GitHub CLI not signed in',
   signIn: 'Sign in',
@@ -84,6 +87,7 @@ export const SUMMARY_COPY = {
   // E6 end
   // UX wave U8b (M8; its execution document, Interfaces §F): the two cards for running work, their heading's count, the
   // overflow that opens the panel and the tail that opens its Done
+  count: (n: number, words: string) => `${n} ${words}`, // a heading's or the line's count: "3 running"
   running: (n: number) => `${n} running`, // the word cut (P67): the heading's bare count's meaning, its name and tooltip
   more: (n: number) => `${n} more`,
   finished: (n: number) => `${n} finished`,
@@ -95,6 +99,15 @@ export const SUMMARY_COPY = {
   listedState: 'State',
   machineOffline: (machine: string) => `${machine} · offline`, // the Environment card's machine row says it so too
   runsOutside: (machine: string) => `Runs outside MAWS on ${machine}, so this window holds no record of it.`,
+  // 2026-12-23: why its machine gave no record of it (`useTerminalStanding`); a held one draws the cards instead
+  noRecord: {
+    reading: (machine: string) => `Reading its details from ${machine}.`,
+    away: (machine: string) => `Its details come back when ${machine} does.`,
+    'too-old': (machine: string) => `MAWS on ${machine} is too old to send this session’s files, changes and steps. Update it there to see them here.`,
+    'no-access': (machine: string) => `You can’t see this session’s files on ${machine}.`,
+    'not-known': (machine: string) => `MAWS on ${machine} has not found this session yet.`,
+    failed: (machine: string) => `${machine} could not say which files this session works in. Asking again.`,
+  } satisfies Record<Exclude<TerminalStanding, 'held'>, (machine: string) => string>,
   // Sources
   noSources: 'No sources yet',
   openSession: 'Open the session to list its sources',
@@ -109,6 +122,109 @@ export const SUMMARY_COPY = {
   pluginsButton: 'Plugins…',
   manageUnavailable: 'Open the session to manage its connectors',
   pluginsUnavailable: 'Open the session to manage its plugins',
+} as const;
+
+// The cards that say how a session goes, and the line over a tab that stands for them
+// (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md).
+export const CARDS_COPY = {
+  now: {
+    title: 'Now',
+    step: (at: number, of: number, what: string) => `Step ${at} of ${of}: ${what}`,
+    steps: (done: number, of: number) => (done === of ? `${plural(of, 'step')} done` : `${done} of ${plural(of, 'step')} done`),
+    openSteps: 'Open the steps',
+    told: (when: string) => `Told you ${when}`,
+    last: (when: string | null) => (when === null ? 'Its last line' : `Its last line, ${when}`),
+    at: (clock: string) => `at ${clock}`,
+    goTo: 'Go to it in the conversation',
+    ended: (ago: string, took: string | null) => (took === null ? ago : `${ago} · took ${took}`),
+    silent: 'That terminal does not say whether it is working.',
+    reading: 'Reading the conversation',
+    unread: 'The conversation could not be read',
+    returns: 'This card is current again when it is back.',
+  },
+  agents: {
+    title: 'Agents',
+    running: 'running',
+    waiting: 'waiting',
+    done: 'done',
+    failed: 'failed',
+    failedEarlier: 'failed earlier',
+    moreDone: (n: number) => `${n} more done`,
+    failedNow: 'Failed',
+    under: (n: number) => `+${n}`,
+    openAll: 'Open every branch',
+    closeAll: 'Close every branch',
+    couldNot: 'The agents could not be read',
+  },
+  made: {
+    title: 'Made',
+    earlier: (n: number) => `${n} earlier`,
+    reading: 'Reading what it made',
+    couldNot: 'The list could not be read',
+  },
+  pulls: {
+    title: 'Pull requests',
+    open: 'open',
+    reading: 'Reading the pull requests',
+    couldNot: 'They could not be read',
+    asOf: (clock: string, why: string) => `As of ${clock}. ${why}`,
+    finished: (merged: number, closed: number) => [merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`].filter(Boolean).join(' · '),
+    unread: 'not read',
+  },
+  background: {
+    title: 'Background',
+    running: 'running',
+    scheduled: 'scheduled',
+    failed: 'failed',
+    finished: (n: number, failed: number) => [n > failed ? `${n - failed} finished` : null, failed > 0 ? `${failed} failed earlier` : null].filter((part) => part !== null).join(', '),
+    more: (n: number) => `${n} more`,
+    ended: 'finished',
+    atRest: 'at rest',
+    retry: 'Try again',
+    stop: 'Stop',
+    stopping: 'Stopping',
+    stopName: (what: string) => `Stop ${what}`,
+    next: (when: string) => `next ${when}`,
+    withSession: 'when it opens',
+    failedWord: 'failed',
+    output: (what: string) => `Last output of ${what}`,
+    readingOutput: 'Reading its output',
+    noOutput: 'No output yet',
+    outputGone: 'Its output file is gone.',
+    noPath: 'It has not said where its output goes yet.',
+    couldNotOutput: 'The output could not be read',
+    whole: 'Open all of it',
+    details: 'Open its details',
+    prompt: 'Prompt',
+    on: (name: string, machine: string) => `${name} on ${machine}`,
+  },
+  environment: {
+    words: { subject: 'Folder and branch', open: 'Open a session to see where it works', none: 'It was started outside any folder, so there is no branch.' },
+    returns: 'Its branch and changes are read again when it is back.',
+    reading: 'Reading the branch',
+    gitFailed: 'Git could not be read',
+  },
+  limits: {
+    session: '5-hour limit',
+    weekly: 'Weekly limit',
+    model: (model: string) => `${model} weekly limit`,
+    used: (percent: number, resets: string | null) => `${percent}% used${resets === null ? '' : ` · resets ${resets}`}`,
+  },
+  connectors: {
+    broken: (name: string, words: string) => `${name}: ${words}`,
+    reconnect: 'Reconnect',
+    reconnecting: 'Reconnecting',
+    signIn: 'Sign in…',
+  },
+  line: {
+    label: 'How this session goes',
+    open: 'Show its cards',
+    wait: (n: number) => plural(n, 'thing waits for you', 'things wait for you'),
+    agents: (n: number) => plural(n, 'agent'),
+    running: (n: number) => `${n} running`,
+    failed: (n: number) => `${n} failed`,
+    dialog: 'Session cards',
+  },
 } as const;
 
 // A tab or a summary button whose tool the host has no registration for: a restored tab before its tool registers, or a

@@ -13,6 +13,8 @@ import { record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set';
+import { laneAState } from '../../lane-a/test-support/lane-a-state';
+import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import type { ChipBinding } from '../frame/bindings';
 import { PlusMenu } from './PlusMenu';
@@ -44,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetLaneAStore();
   useSessions.setState({ records: new Map(), engine: new Map() });
   delete (window as { maws?: PreloadBridge }).maws;
 });
@@ -71,6 +74,21 @@ describe('the "+" menu’s submenus', () => {
     started({ process: 'exited' } as Partial<EngineSessionStatus>);
     await openSubmenu('Connectors');
     expect(screen.getByText('Session not running')).toBeTruthy();
+  });
+
+  it('lists the connectors a terminal session’s bridge names, and its words where it gives none', async () => {
+    const answers = { 'laneA.watch': { watch: 'w-1' }, 'laneA.read': { ok: true, result: { exact: false, servers: [{ name: 'notes', status: 'connected', tools: 2 }] } } };
+    window.maws = fakeClient(answers).client as unknown as PreloadBridge;
+    started({ process: 'exited' } as Partial<EngineSessionStatus>);
+    applyLaneAState(ID, laneAState(ID));
+    const rows = await openSubmenu('Connectors');
+    expect(screen.queryByText('Session not running')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /^notes/ }).textContent).toBe('notesConnected'));
+    expect(rows.slice(-2)).toEqual([expect.stringMatching(/^In this chat…/), 'Manage…']);
+    cleanup();
+    window.maws = fakeClient({ ...answers, 'laneA.read': { ok: false, code: 'unsupported', message: 'Not in this sminos' } }).client as unknown as PreloadBridge;
+    await openSubmenu('Connectors');
+    await waitFor(() => expect(screen.getByText('Not in this sminos')).toBeTruthy());
   });
 });
 

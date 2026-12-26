@@ -49,7 +49,7 @@ const setStatus = (patch: Partial<EngineSessionStatus>) => useSessions.setState(
 describe('model', () => {
   it('/model opus applies set_model and toasts the widget’s words', async () => {
     expect(await TYPED_APPLY.model!(READY, 'opus')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Opus 5.5 (1M context)']]);
+    await toastSoon().toEqual([['info', 'Model · Opus 5.5']]);
     expect(controls('session.setModel')).toEqual([{ appSessionId: READY_ID, model: 'opus' }]);
   });
 

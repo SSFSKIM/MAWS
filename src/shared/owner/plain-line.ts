@@ -4,14 +4,18 @@
 // What stands inside inline code keeps its own characters.
 const OPENING = /^(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,3}[.)]\s+)+/;
 const LINK = /!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?(?:\)|$)/g;
-const PAIR = /(\*\*\*|\*\*|~~|\*)(?=\S)(.*?\S)\1/g;
-const CUT = /\*\*(?=\S)(?!.*\*\*)/; // an opening whose end the bound cut off
+// a star beside a path's slash is a glob's, and so is a single one that a word runs into
+const PAIR = /(?<!\/)(\*\*\*|\*\*|~~|(?<!\w)\*)(?=[^\s/])(.*?\S)\1(?!\/|(?<=[^*]\*)\.?\w)/g;
+const CUT = /(?<!\/)\*\*(?=[^\s/])(?!.*\*\*)/; // an opening whose end the bound cut off
 
 const HELD = '\uE000'; // a private character, which stands for the code taken out while the rest is read
 
-export function plainLine(line: string): string {
+export interface PlainPiece { text: string; code: boolean }
+/** The line's words in runs, those that stood inside inline code told apart. */
+export function plainPieces(line: string): PlainPiece[] {
   const codes: string[] = [];
   const held = line.replaceAll(HELD, '').replace(OPENING, '').replace(/(`+)(.+?)\1(?!`)/g, (_, _run: string, code: string) => `${HELD}${codes.push(code.trim()) - 1}${HELD}`);
   const drawn = held.replace(LINK, '$1').replace(PAIR, '$2').replace(PAIR, '$2').replace(CUT, '').replaceAll('`', '');
-  return drawn.replace(/\uE000(\d+)\uE000/g, (_, index: string) => codes[Number(index)]!).trim();
+  return drawn.trim().split(/\uE000(\d+)\uE000/).map((part, i) => (i % 2 === 1 ? { text: codes[Number(part)]!, code: true } : { text: part, code: false })).filter((piece) => piece.text !== '');
 }
+export const plainLine = (line: string): string => plainPieces(line).map((piece) => piece.text).join('').trim();

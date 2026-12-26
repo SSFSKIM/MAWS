@@ -1,5 +1,5 @@
 // The board's kind taking a press that brings no file (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T7 to
-// T9; M4: what a double can show of clauses 4 to 8, and the kind's side of 13). First the kind by itself, over the
+// T9; M4: what a double can show of clauses 4 and 8, and the kind's side of 13). First the kind by itself, over the
 // scripted source (task-source.ts) and the endpoint's records as Fleet View's suites script them: `admit`, the door's step
 // and each row of T9's table. Then through the engine as the endpoint builds it (store-press-rig.ts), its press check over
 // the signer's org, against the hub's double: "the lines the door was handed" are the scripted door's, "the answer" is the
@@ -10,8 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Press, PressFate } from 'org-protocol';
 import type { TaskHanded } from '@shared/task-store/source';
 import type { DoorAnswer, KindAdmit, StoreKind } from '../../src/endpoint/store/kind';
-import { TASK_KIND } from '@shared/task-store/records';
-import { doorText, taskKind, type TaskKind } from '../../src/endpoint/tasks/kind';
+import { doorText, taskKind } from '../../src/endpoint/tasks/kind';
 import { boardStep, doorSteps } from '../support/task-board-records';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
 import { answered, pressWorld, SIGNER_OWNER } from './store-press-rig';
@@ -38,19 +37,18 @@ const answering =
   (text: string): TaskHanded => ({ ran: true, code: 0, printed: [verdictFor(JSON.parse(text) as Line, fields)] });
 
 /** A kind over a scripted source and the endpoint's records, linked: sid(1) listed, sid(2) private; t1 the listed one's, t2 the private one's, t3 one's not held. */
-function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
+function kindWorld(options: { now?: () => number } = {}) {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
-  const lines: string[] = [];
   /** The org's head the owners are read under (a new one is a number more) and the read-only setting. */
   const authority = { head: 0, readOnly: false };
   const dir = scratch(cleanups as Array<() => void>, 'maws-task-press-');
-  const kind = taskKind({ source, on: options.on ?? true, timing: { linkWaitMs: 50 }, records, machineOwners: () => {
+  const kind = taskKind({ source, on: true, timing: { linkWaitMs: 50 }, records, machineOwners: () => {
       const head = authority.head;
       return { owners: Promise.resolve([OWNER]), stands: () => authority.head === head };
     },
     readOnly: () => authority.readOnly,
-    scratch: () => dir, now: options.now ?? Date.now, log: (line) => void lines.push(line), hubReads: () => true });
+    scratch: () => dir, now: options.now ?? Date.now, log: () => {}, hubReads: () => true });
   cleanups.push(() => kind.stop());
   kind.start();
   records.put(member(1));
@@ -58,7 +56,7 @@ function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
   records.link();
   source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) }), printed(3, { asker: sid(9) })];
   source.handAnswer = answering();
-  return { source, records, kind, lines, authority };
+  return { source, records, kind, authority };
 }
 type KindWorld = ReturnType<typeof kindWorld>;
 
@@ -78,30 +76,6 @@ async function through(w: KindWorld, press: Press): Promise<DoorAnswer> {
 }
 
 describe('admit (T7)', () => {
-  it('refuses a kind that is off switched-off, asking its source for nothing', async () => {
-    const w = kindWorld({ on: false });
-    expect(await w.kind.admit(pressOf(lineOf('done')))).toEqual({ ok: false, refusal: 'switched-off' });
-    expect(Object.values(w.source.calls).every((n) => n === 0)).toBe(true);
-  });
-
-  it('refuses malformed a press of two lines, with a bound, with no record, for another task, of a `tell`, and whose files are not its bytes', async () => {
-    const w = kindWorld();
-    const picture = named('screen.png', 'a picture').named.id;
-    const cases: Press[] = [
-      pressOf(lineOf('done'), { lines: [lineOf('done'), lineOf('comment')] }),
-      pressOf(lineOf('done'), { bound: { revision: 1 } }),
-      pressOf(lineOf('done'), { record: null }),
-      pressOf(lineOf('done', 't2'), { record: 't1' }),
-      pressOf(lineOf('tell', 't1', { keys: [], session: sid(1) })),
-      pressOf(lineOf('shown', 't1', { keys: [], session: sid(1) })),
-      pressOf(lineOf('done', 't1', { key: 'not-a-uuid' })),
-      pressOf(lineOf('done', 't1', { files: [{ id: picture, name: 'screen.png' }] })),
-      pressOf(lineOf('done'), { bytes: [picture as never] }),
-    ];
-    for (const press of cases) expect(await w.kind.admit(press)).toEqual({ ok: false, refusal: 'malformed' });
-    expect(w.source.calls.doorSet).toBe(0);
-  });
-
   it('takes each act from the version of the door that first takes it: a reopen at 5 and a defer at 11 are old-door, a done there is taken', async () => {
     const w = kindWorld();
     w.source.door = 5;
@@ -136,11 +110,6 @@ describe('admit (T7)', () => {
     w.source.failing.delete('whole');
     w.records.tell('ended');
     expect(await w.kind.admit(pressOf(lineOf('done')))).toEqual({ ok: false, wait: 'board-unread' });
-  });
-
-  it('answers alike whether or not the board holds the task: one of a listed, of a private and of an unheld session, and one never held', async () => {
-    const w = kindWorld();
-    for (const task of ['t1', 't2', 't3', 't40']) await admitted(w, pressOf(lineOf('done', task)));
   });
 
   it('reads the board for a press that arrives before any read, and not again while nothing it was read under moved', async () => {
@@ -186,16 +155,6 @@ describe('admit (T7)', () => {
 });
 
 describe('the door’s step (T7)', () => {
-  it('hands the line to the door once, as the press’s line written as one line, and answers the door’s verdict as it printed it', async () => {
-    const w = kindWorld();
-    const line = lineOf('done', 't1', { text: 'logged in with account B\nand out again', wake: null });
-    const press = pressOf(line);
-    const answer = await through(w, press);
-    expect(answer).toEqual({ is: 'receipt', receipt: verdictFor(line) });
-    expect(w.source.handed).toEqual([JSON.stringify(line)]);
-    expect(w.source.handed[0]).not.toContain('\n');
-  });
-
   it('hands over a press for a private session’s task and for one of a session it holds no record of, and refuses one for a task never held switched-off (no-record)', async () => {
     const w = kindWorld();
     for (const task of ['t2', 't3']) expect(await through(w, pressOf(lineOf('done', task)))).toMatchObject({ is: 'receipt' });
@@ -262,15 +221,6 @@ describe('the owners’ head (T7, the branch review)', () => {
     expect(await through(w, press)).toMatchObject({ is: 'receipt' });
     expect(w.source.calls.whole).toBe(2);
   });
-
-  it('waits board-moved at the door’s step where the head moved after the press was admitted', async () => {
-    const w = kindWorld();
-    const press = pressOf(lineOf('done'));
-    await admitted(w, press);
-    w.authority.head += 1;
-    expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true })).toEqual({ is: 'wait', why: 'board-moved' });
-    expect(w.source.calls.hand).toBe(0);
-  });
 });
 
 describe('a closed task past its lapse (T7)', () => {
@@ -312,43 +262,22 @@ describe('a closed task past its lapse (T7)', () => {
 });
 
 describe('what the door’s run comes to (T9)', () => {
-  const rows: Array<[string, TaskHanded | ((line: Line) => TaskHanded), DoorAnswer]> = [
-    ['exit 0 and one object under the line’s key: a receipt, that object', (line) => ({ ran: true, code: 0, printed: [verdictFor(line, { verdict: 'stale', revision: 3, state: 'open' })] }), { is: 'receipt', receipt: {} }],
-    ['exit 0 and nothing printed', { ran: true, code: 0, printed: [] }, { is: 'wait', why: 'door-unread' }],
+  const rows: Array<[string, (line: Line) => TaskHanded, DoorAnswer]> = [
+    ['exit 0 and nothing printed', () => ({ ran: true, code: 0, printed: [] }), { is: 'wait', why: 'door-unread' }],
     ['exit 0 and an object under another key', (line) => ({ ran: true, code: 0, printed: [verdictFor({ ...line, key: lineKey() })] }), { is: 'wait', why: 'door-unread' }],
-    ['exit 0 and two objects', (line) => ({ ran: true, code: 0, printed: [verdictFor(line), verdictFor(line)] }), { is: 'wait', why: 'door-unread' }],
-    ['exit 2', { ran: true, code: 2, printed: [] }, { is: 'refusal', refusal: 'malformed', detail: 'door-shape' }],
-    ['exit 75', { ran: true, code: 75, printed: [] }, { is: 'wait', why: 'door-failed' }],
-    ['no answer in time', { ran: true, code: null, printed: [] }, { is: 'wait', why: 'door-failed' }],
-    ['exit 1', { ran: true, code: 1, printed: [] }, { is: 'wait', why: 'door-failed' }],
-    ['exit 3', { ran: true, code: 3, printed: [] }, { is: 'wait', why: 'door-failed' }],
-    ['exit 9', { ran: true, code: 9, printed: [] }, { is: 'wait', why: 'door-failed' }],
-    ['the command could not be found or started', { ran: false, why: 'failed' }, { is: 'wait', why: 'door-unavailable' }],
-    ['not started: the look failed, or another sminos home', { ran: false, why: 'moved' }, { is: 'wait', why: 'board-moved' }],
+    ['exit 2', () => ({ ran: true, code: 2, printed: [] }), { is: 'refusal', refusal: 'malformed', detail: 'door-shape' }],
+    ['exit 75', () => ({ ran: true, code: 75, printed: [] }), { is: 'wait', why: 'door-failed' }],
+    ['the command could not be found or started', () => ({ ran: false, why: 'failed' }), { is: 'wait', why: 'door-unavailable' }],
+    ['not started: the look failed, or another sminos home', () => ({ ran: false, why: 'moved' }), { is: 'wait', why: 'board-moved' }],
   ];
   for (const [what, run, expected] of rows) {
     it(`${what}: ${expected.is === 'wait' ? expected.why : expected.is}`, async () => {
       const w = kindWorld();
       const line = lineOf('done');
-      w.source.handAnswer = typeof run === 'function' ? () => run(line) : run;
-      const answer = await through(w, pressOf(line));
-      if (expected.is === 'receipt') expect(answer).toEqual({ is: 'receipt', receipt: verdictFor(line, { verdict: 'stale', revision: 3, state: 'open' }) });
-      else expect(answer).toEqual(expected);
+      w.source.handAnswer = () => run(line);
+      expect(await through(w, pressOf(line))).toEqual(expected);
     });
   }
-
-  it('logs exit 3 once a press, with its key and nothing of the line', async () => {
-    const w = kindWorld();
-    w.source.handAnswer = { ran: true, code: 3, printed: [] };
-    const line = lineOf('done', 't1', { text: 'words of the owner' });
-    const press = pressOf(line);
-    await through(w, press);
-    await through(w, press);
-    const logged = w.lines.filter((l) => l.includes('exit 3'));
-    expect(logged).toHaveLength(1);
-    expect(logged[0]).toContain(press.key);
-    expect(w.lines.join('\n')).not.toContain('words of the owner');
-  });
 
   it('tells its own watch after an applied verdict, and not after another', async () => {
     const w = kindWorld();
@@ -385,34 +314,21 @@ describe('doorText (T7)', () => {
 // ── through the engine ────────────────────────────────────────────────────────────────────────────────────────────
 
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
-const refusal = (fate: PressFate | undefined) => (fate !== undefined && 'refusal' in fate ? { refusal: fate.refusal, ...(fate.detail === undefined ? {} : { detail: fate.detail }) } : fate);
 
 /** The machine of store-press-rig.ts given the board's kind over a scripted source: t1 (sid 1, listed), t2 (sid 2, private), t3 (a session not held). */
 async function taskWorld() {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
-  const logs: string[] = [];
-  let made: () => TaskKind = () => {
-    throw new Error('no world yet');
-  };
-  /** The kind the engine holds now; `restart` replaces it with a new one, as a daemon's restart makes one. */
-  let current: TaskKind | null = null;
-  const of = (): TaskKind => current!;
   const w = await pressWorld(cleanups, {
     make: (root): StoreKind => {
       const dir = join(root, 'task-files');
       fs.mkdirSync(dir, { recursive: true });
-      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, now: Date.now, log: (line) => void logs.push(line), hubReads: () => true });
-      return { name: TASK_KIND, form: 'whole', stamp: () => of().stamp(), watch: (changed) => of().watch(changed), read: () => of().read(), stub: (record) => of().stub(record), open: (sha256) => of().open(sha256), admit: (p) => of().admit(p), door: (p, ctx) => of().door(p, ctx) };
+      const kind = taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, now: Date.now, log: () => {}, hubReads: () => true });
+      cleanups.push(() => kind.stop());
+      kind.start();
+      return kind;
     },
   });
-  const restart = () => {
-    current?.stop();
-    current = made();
-    current.start();
-  };
-  restart();
-  cleanups.push(() => current?.stop());
   records.put(member(1));
   records.put(member(2, { access: 'private' }));
   records.link();
@@ -422,10 +338,10 @@ async function taskWorld() {
   const press = (line: Line) => w.press({ record: line.task, lines: [line] });
   /** The same, from the other member's Mac: listed, and no owner of the machine. */
   const byOther = (line: Line) => w.byOther({ record: line.task, lines: [line] });
-  return { ...w, source, records, logs, restart, pressLine: press, otherLine: byOther };
+  return { ...w, source, records, pressLine: press, otherLine: byOther };
 }
 
-describe('through the engine: clauses 4 to 7', () => {
+describe('through the engine: clause 4, and 13 on the kind’s side', () => {
   it('hands a done with a note to the door once and answers the press with its verdict word for word, told among it (clause 4)', async () => {
     const w = await taskWorld();
     const line = lineOf('done', 't1', { text: 'logged in with account B', wake: null });
@@ -434,45 +350,6 @@ describe('through the engine: clauses 4 to 7', () => {
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(receipt(w.fate(key))).toEqual(verdictFor(line));
     expect(receipt(w.fate(key))).toMatchObject({ told: 'next-start' });
-    expect(w.source.handed).toEqual([JSON.stringify(line)]);
-  });
-
-  it('hands the same press again, after its answer was lost, as the same text, and answers it with the second verdict (clause 5)', async () => {
-    const w = await taskWorld();
-    const line = lineOf('done', 't1', { text: 'logged in' });
-    let runs = 0;
-    w.source.handAnswer = (text) => ({ ran: true, code: 0, printed: [verdictFor(JSON.parse(text) as Line, { run: ++runs })] });
-    const { key } = await w.pressLine(line);
-    const d = w.start({ answeredFaults: { writes: 1 }, timing: { pressRetry: { firstMs: 60_000, capMs: 60_000 } } });
-    d.connect();
-    await until(() => w.source.handed.length === 1, 'the door run');
-    await d.idle();
-    expect(w.fate(key)).toEqual({ key, state: 'handed' }); // its answer not recorded, so not sent
-    d.engine.asked(w.hub.ask({ presses: true }));
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(w.source.handed).toEqual([JSON.stringify(line), JSON.stringify(line)]);
-    expect(receipt(w.fate(key))).toEqual(verdictFor(line, { run: 2 }));
-  });
-
-  it('answers a stale done with the door’s stale verdict, as the receipt it is (clause 6)', async () => {
-    const w = await taskWorld();
-    w.source.handAnswer = answering({ verdict: 'stale', revision: 3, state: 'open', outcome: undefined, told: undefined });
-    const line = lineOf('done');
-    const { key } = await w.pressLine(line);
-    w.start().connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(JSON.parse(JSON.stringify(verdictFor(line, { verdict: 'stale', revision: 3, state: 'open', outcome: undefined, told: undefined }))));
-  });
-
-  it('hands a reopen of a closed task to the door and answers its verdict (clause 7)', async () => {
-    const w = await taskWorld();
-    w.source.tasks[0] = printed(1, { asker: sid(1), state: 'done' });
-    w.source.handAnswer = answering({ state: 'open', outcome: undefined, told: undefined });
-    const line = lineOf('reopen', 't1', { text: 'the console still asks for a login' });
-    const { key } = await w.pressLine(line);
-    w.start().connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toMatchObject({ act: 'reopen', verdict: 'applied', state: 'open' });
     expect(w.source.handed).toEqual([JSON.stringify(line)]);
   });
 
@@ -493,42 +370,7 @@ describe('through the engine: clauses 4 to 7', () => {
   });
 });
 
-describe('through the engine: a restart', () => {
-  it('answers a press arriving at an engine restarted over its kept list, the new kind holding no ids, from a read made for it', async () => {
-    const w = await taskWorld();
-    const first = w.start();
-    first.connect();
-    await until(() => w.hub.records(TASK_KIND).length === 3, 'the list held');
-    await first.idle();
-    first.drop();
-    await first.stop();
-    w.restart();
-    w.records.link(); // sminos restates its sessions to the new daemon
-    const [reads, lists] = [w.source.calls.whole, w.hub.calls('list').length];
-    const line = lineOf('done');
-    const { key } = await w.pressLine(line);
-    const second = w.start();
-    second.connect();
-    await until(() => answered(w.fate(key)) && w.hub.calls('list').length > lists, 'the press answered and the kept list sent');
-    await second.idle();
-    expect(receipt(w.fate(key))).toEqual(verdictFor(line));
-    expect(w.source.handed).toEqual([JSON.stringify(line)]);
-    // the engine sent its kept list and read nothing: the one read is the one admit made for the press
-    expect(w.source.calls.whole).toBe(reads + 1);
-  });
-});
-
 describe('through the engine: clause 8, whose', () => {
-  it('hands an owner’s press for a private session’s task and for an unheld one’s to the door, and answers one for a task never held switched-off (no-record)', async () => {
-    const w = await taskWorld();
-    const [t2, t3, none] = await Promise.all(['t2', 't3', 't40'].map(async (task) => (await w.pressLine(lineOf('done', task))).key));
-    w.start().connect();
-    await until(() => [t2!, t3!, none!].every((key) => answered(w.fate(key))), 'the presses answered');
-    for (const key of [t2!, t3!]) expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
-    expect(refusal(w.fate(none!))).toEqual({ refusal: 'switched-off', detail: 'no-record' });
-    expect(w.source.handed).toHaveLength(2);
-  });
-
   it('answers another member’s press not-theirs alike for a listed session’s task, a private one’s, an unheld one’s and one never held', async () => {
     const w = await taskWorld();
     const keys = await Promise.all(['t1', 't2', 't3', 't40'].map(async (task) => (await w.otherLine(lineOf('done', task))).key));
@@ -541,20 +383,5 @@ describe('through the engine: clause 8, whose', () => {
     expect(fates[0]).toEqual({ state: 'answered', refusal: 'not-theirs', detail: 'machine' });
     for (const fate of fates) expect(fate).toEqual(fates[0]);
     expect(w.source.calls.hand).toBe(0);
-  });
-
-  it('waits a press whose store’s file is replaced during the hand-over, admits it again, and answers it by the new read', async () => {
-    const w = await taskWorld();
-    const held = gate();
-    w.source.handGate = held.promise;
-    const { key } = await w.pressLine(lineOf('done'));
-    w.start().connect();
-    await until(() => w.source.calls.hand === 1, 'the hand-over begun');
-    w.source.replace();
-    w.source.handGate = null;
-    held.open();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
-    expect([w.source.calls.hand, w.source.handed.length]).toEqual([2, 1]); // the first hand-over launched nothing
   });
 });

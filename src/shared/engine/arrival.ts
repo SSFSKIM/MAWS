@@ -3,7 +3,7 @@
 // enters a session from elsewhere, read off the frame or row that carried it (its carrier) as the engine wrote it: a
 // message from a peer or a subagent, a background task's notification, a scheduled prompt's firing, an answer to a
 // question asked without waiting, a slash command's output, the person's own words sminos delivered, the bridge's wake,
-// and MAWS's own consent message. The three places that turn the engine's frames and rows into X1 events (the live
+// any other prompt a plugin submitted as itself, and MAWS's own consent message. The three places that turn the engine's frames and rows into X1 events (the live
 // normaliser, the transcript-file backfill, the reader of another machine's rows) ask this module, so a class becomes
 // the same events on every route. Pure: it imports nothing from the renderer or the engine host.
 //
@@ -29,10 +29,11 @@ import { INTERRUPT_MARKER, localCommandParts } from './engine-markers';
 import { GRANT_ONE, GRANT_OPENING, GRANT_SEVERAL } from './grant';
 import { handbackReport, messageText, parsePeerMessage, peerEventsOf, sminosFrameAlias, sminosFrameOwners, sminosFrameSender, sminosParts } from './peer-envelope';
 import { BRIDGE_PLUGINS, BRIDGE_WAKE_LINE, deliveredPrompts, deliveredText, firstLine, isBridgeWake, markedSteerWords, STEER_LINE } from './sminos-delivery';
+import { pluginPrompt } from './plugin-prompt';
 import { sheetCarried, withoutSheetEnvelopes } from './sheet-carrier';
 import { notificationText, taskNotificationBlocks } from './task-notification';
 
-export { ArrivalEntrySchema, CarriedArrivalSchema, carriedOf, commandEntry, commandOf, isSheetRing, ringEntry, sheetDeliveriesOf, sheetEntry, sheetFactsOf, type Arrival, type ArrivalEntry, type CarriedArrival, type CommandFacts } from './arrival-schema';
+export { ArrivalEntrySchema, CarriedArrivalSchema, carriedOf, commandEntry, commandOf, isSheetRing, pluginEntry, pluginPromptOf, ringEntry, sheetDeliveriesOf, sheetEntry, sheetFactsOf, type Arrival, type ArrivalEntry, type CarriedArrival, type CommandFacts } from './arrival-schema';
 
 type Json = Record<string, unknown>;
 type Answer = Extract<Arrival, { class: 'answer' }>;
@@ -570,8 +571,8 @@ function inboxPeer(text: string, origin: Json | null, frame: string | null, note
 }
 
 /**
- * A row of the bridge's plugin: its answer prompt, its wake, or a delivery it submitted as the user or appended into the
- * running turn. UX wave U1c (M4, Interfaces §C, 6): a row a bridge plugin submitted as the user whose whole text is the
+ * A plugin's row: the bridge's answer prompt, its wake, or a delivery it submitted as the user or appended into the
+ * running turn; else any plugin's prompt submitted as itself. UX wave U1c (M4, Interfaces §C, 6): a row a bridge plugin submitted as the user whose whole text is the
  * grant is the grant it carried for the person (MAWS's "Approve and retry" through the terminal's bridge, probe T); a
  * row that opens with a sminos frame line is read as the delivery it is, before this.
  */
@@ -580,7 +581,10 @@ function pluginRow(row: Json): Arrival[] {
   if (carried.length > 0) return carried;
   if (isBridgeWake(row)) return [{ class: 'wake' }];
   const prompts = deliveredPrompts(row);
-  if (prompts === null || (prompts.kind !== 'submitted' && prompts.kind !== 'appended')) return [];
+  if (prompts === null || (prompts.kind !== 'submitted' && prompts.kind !== 'appended')) {
+    const prompt = pluginPrompt(row);
+    return prompt === null ? [] : [{ class: 'plugin', ...prompt }];
+  }
   const appended = prompts.kind === 'appended';
   if (appended) {
     const steer = markedSteerWords(row);
@@ -680,7 +684,11 @@ function attachmentRow(row: Json, open: OpenArrivals): Read {
   if (origin?.kind === 'plugin') {
     // The bridge's submission into a running turn before doperpowers PR 233 appended it instead.
     const delivery = framedDelivery(prompt, 'bridge', true);
-    return { arrivals: delivery === null ? [] : [delivery], open };
+    if (delivery !== null) return { arrivals: [delivery], open };
+    // a plugin's own prompt, taken into the running turn: its bare words, the framing in what the model read alone
+    const name = string(origin.name);
+    const own = name !== null && origin.asUser !== true && attachment.commandMode === 'prompt' && attachment.isMeta !== true && prompt.trim() !== '';
+    return { arrivals: own ? [{ class: 'plugin', name, text: prompt }] : [], open };
   }
   if (persons) return { arrivals: personsText(prompt), open };
   return none(open);

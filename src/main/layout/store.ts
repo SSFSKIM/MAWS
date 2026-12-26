@@ -26,7 +26,7 @@ export interface LayoutStore {
 }
 
 const WINDOW_KEY = 'window.main';
-export const WINDOW_DEBOUNCE_MS = 500;
+const WINDOW_DEBOUNCE_MS = 500;
 // Main's own keys: the window's state, (UX wave U5, l6-artifacts-20) the folder the last export saved to, and (UX wave
 // U6b-5b) the window's zoom.
 const MAIN_KEYS: ReadonlySet<string> = new Set<LayoutKey>([WINDOW_KEY, 'library.exportFolder', 'window.zoom']);
@@ -168,7 +168,7 @@ export const panelKeysOf = (local: MachineRef, appSessionId: AppSessionId): Layo
 // Whether `layout.set` may write a session's panel key: another machine's unchecked (its machine reports its removal to
 // the renderer, M4), a local one's only while main knows the session. A bare key is the local machine's, so the renderer's
 // migration can still read it and an e2e spec can write it through the raw bridge.
-function panelKeyAllowed(session: string, local: MachineRef, known: (appSessionId: AppSessionId) => boolean): boolean {
+export function panelKeyAllowed(session: string, local: MachineRef, known: (appSessionId: AppSessionId) => boolean): boolean {
   if (!isAddress(session)) return known(session as AppSessionId);
   return machineOf(session) !== local || known(bareOf(session) as AppSessionId);
 }

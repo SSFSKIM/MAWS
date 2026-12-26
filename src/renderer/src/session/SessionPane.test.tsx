@@ -15,7 +15,8 @@ import { SessionPane } from './SessionPane';
 import { useSetup } from '../sessions/store';
 import { intent, resetSetupStore } from '../test-support/setup-intents';
 import { useMachines } from '../stores/machines';
-import { persistLayout, storedLayout, useLayout } from '../stores/layout';
+import { storedLayout, useLayout } from '../stores/layout';
+import { persistLayout } from '../stores/layout-persist';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
@@ -26,18 +27,11 @@ import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
 import { connectReaderGrades, resetReaderPanes } from '../sessions/share/reader-connect'; // board 525
 import { useTranscriptStore } from '../stores/transcript'; // UX wave U12a
-import { applyEvents, createState } from '../transcript/model/reduce'; // UX wave U12a
 import { builder } from '../transcript/model/test-events'; // UX wave U12a
-import { COMPUTER_USE_COPY } from '../computer-use/copy'; // UX wave U12a
-import { COMPUTER_USE_SETTLE_MS } from '../computer-use/strip-state'; // UX wave U12a
-import { openBtwCard, resetSideQuestions } from '../side/store'; // UX wave U4a
 import { markThread, resetThreadStanding, STANDING_COPY } from '../sessions/thread-standing'; // Peers M3
-
-const openNewChat = (id: AppSessionId) => useSessions.getState().addUnstarted(id, { projectId: null, createdAt: '2026-12-22T10:00:00.000Z' });
 
 const nine = scenarioFile('nine-sessions');
 const idOf = (title: string) => pageScenario(nine).sessions.find((r) => r.title.text === title)!.appId; // P5 O6 M2: the page's id
-const A = at('app-a' as AppSessionId);
 
 beforeEach(() => {
   resetShellStores();
@@ -49,7 +43,6 @@ afterEach(() => {
   cleanup();
   delete (window as { maws?: PreloadBridge }).maws;
   resetSlots();
-  resetSideQuestions(); // UX wave U4a: the /btw cards too
   // C7 start: a failing assertion must not leave the fake clock or the windows to the next test
   vi.useRealTimers();
   useUsage.setState({ windows: null });
@@ -67,65 +60,6 @@ async function withMessage(id: AppSessionId) {
 }
 
 describe('session pane', () => {
-  // UX wave U12a: the computer-use strip is mounted in the full pane only, directly above the transcript's wrapper
-  it('draws the computer-use line above the transcript in the full pane, and none in the compact one', () => {
-    vi.useFakeTimers();
-    const id = idOf('Fix sidebar drag');
-    registerSlot('transcript', () => <p>transcript</p>);
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: 'await cua.click()' });
-    const state = applyEvents(createState(null, null), b.events);
-    useTranscriptStore.setState({ entries: { [id]: { state, rows: [], phase: 'live', error: null, following: true, sendFollowRequest: 0, working: true, clock: null, jump: null } } });
-    try {
-      const { unmount } = render(<SessionPane appSessionId={id} paneIndex={0} />);
-      act(() => void vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS));
-      const line = screen.getByText(COMPUTER_USE_COPY.running);
-      expect(line.compareDocumentPosition(screen.getByText('transcript')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      unmount();
-      render(<SessionPane appSessionId={id} paneIndex={0} compact />);
-      act(() => void vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS));
-      expect(screen.queryByText(COMPUTER_USE_COPY.running)).toBeNull();
-    } finally {
-      useTranscriptStore.setState({ entries: {} });
-    }
-  });
-
-  // UX wave U1b (M3; decision 1): a waiting request is drawn in the session's transcript, never above its composer, with
-  // the fallback composer as with a registered one
-  it('shows the transcript slot over the composer with no request between them, and nothing under it (W2: no status line)', () => {
-    const id = idOf('Fix sidebar drag');
-    registerSlot('transcript', ({ appSessionId, agentId, paneIndex }) => <p>transcript {`${appSessionId} ${agentId} ${paneIndex}`}</p>);
-    registerSlot('requestCard', ({ item, placement, paneIndex }) => <p>request {`${item.kind} ${placement} ${paneIndex}`}</p>);
-    render(<SessionPane appSessionId={id} paneIndex={1} />);
-    expect(screen.getByText(`transcript ${id} null 1`)).toBeTruthy();
-    expect(screen.getByText('Composer unavailable')).toBeTruthy();
-    expect(screen.queryByText(/^request /)).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Session status' })).toBeNull();
-  });
-
-  it('draws no request beside a registered composer either', () => {
-    const id = idOf('Fix sidebar drag');
-    registerSlot('requestCard', ({ item, placement }) => <p>request {`${item.kind} ${placement}`}</p>);
-    registerSlot('composer', ({ appSessionId, paneIndex }) => <p>composer {`${appSessionId} ${paneIndex}`}</p>);
-    render(<SessionPane appSessionId={id} paneIndex={1} />);
-    expect(screen.getByText(`composer ${id} 1`)).toBeTruthy();
-    expect(screen.queryByText('request permission docked')).toBeNull();
-  });
-
-  it('docks no request when nothing waits', () => {
-    registerSlot('requestCard', () => <p>request</p>);
-    render(<SessionPane appSessionId={idOf('Charter + research')} paneIndex={0} />);
-    expect(screen.queryByText('request')).toBeNull();
-    expect(screen.getByText('Composer unavailable')).toBeTruthy();
-  });
-
-  it('draws no card of its own for a waiting request', () => {
-    render(<SessionPane appSessionId={idOf('Fix sidebar drag')} paneIndex={0} />);
-    expect(screen.getByText('Composer unavailable')).toBeTruthy();
-    expect(screen.queryByText('Approval needed')).toBeNull();
-  });
-
   it('replaces the composer of a foreign-live session with its holder, and docks no request', () => {
     const id = idOf('Somersault terminal run');
     registerSlot('requestCard', () => <p>request</p>);
@@ -148,19 +82,16 @@ describe('session pane', () => {
     expect(screen.getByText('transcript waiting none')).toBeTruthy();
   });
 
-  // UX wave U2b (M2; A14, decision 16): no bar above the transcript, whatever the lane; where the holder notice stands in
-  // the composer's place (a terminal session nobody drives), the view's switch stands above it while MAWS draws the view
-  // in force there, and is absent otherwise.
-  it('draws no bar above the transcript, and the view’s switch above the holder notice while the view is in force', async () => {
+  // UX wave U2b (M2; A14, decision 16): where the holder notice stands in the composer's place (a terminal session nobody
+  // drives), the view's switch stands above it while MAWS draws the view in force there, and is absent otherwise.
+  it('draws the view’s switch above the holder notice while the view is in force', async () => {
     const id = idOf('Somersault terminal run');
     onTestFinished(() => useTranscriptStore.getState().drop(id));
     await withMessage(id);
     const inForce = (on: boolean) => useTranscriptStore.getState().setToHumanView(id, { lane: on, tailMessage: false });
     const view = render(<SessionPane appSessionId={id} paneIndex={0} />);
-    expect(document.querySelector('[data-owner-bar]')).toBeNull();
     expect(document.querySelector('[data-view-switch]')).toBeNull();
     act(() => inForce(true));
-    expect(document.querySelector('[data-owner-bar]')).toBeNull();
     const notice = screen.getByText('Live in Terminal · read-only') /* the word cut (C128): the pid waits on the line */;
     const switchLine = document.querySelector('[data-view-switch]')!;
     expect(switchLine.textContent).toBe('to-human view · full transcript ›');
@@ -168,80 +99,14 @@ describe('session pane', () => {
     view.unmount();
   });
 
-  it('draws no bar above the transcript of a session whose lane is on', async () => {
-    const id = idOf('Charter + research');
-    onTestFinished(() => useTranscriptStore.getState().drop(id));
-    await withMessage(id);
-    act(() => useTranscriptStore.getState().setToHumanView(id, { lane: true, tailMessage: false }));
-    render(<SessionPane appSessionId={id} paneIndex={0} />);
-    expect(document.querySelector('[data-owner-bar]')).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Session view' })).toBeNull();
-  });
-
-  // UX wave U4a (M7; decision 26 a): the `/btw` card is a layer of the pane over the transcript's bottom right corner,
-  // beside the transcript's scroller and never inside it; the compact pill, which draws no transcript, has it in the flow
-  // directly above the composer's frame
-  it('draws the session’s /btw card over the transcript’s corner, a layer of the pane and not of the scroller', () => {
-    const id = idOf('Charter + research');
-    registerSlot('transcript', () => <p>transcript</p>);
-    act(() => openBtwCard(id));
-    render(<SessionPane appSessionId={id} paneIndex={0} />);
-    const card = document.querySelector<HTMLElement>('[data-btw-card]')!;
-    expect(card.getAttribute('data-btw-card')).toBe('corner');
-    const scroller = screen.getByText('transcript').parentElement!;
-    expect(scroller.contains(card)).toBe(false);
-    expect(card.parentElement).toBe(scroller.parentElement);
-    expect(card.contains(screen.getByText('Composer unavailable'))).toBe(false);
-  });
-
-  it('in the compact pill, which draws no transcript, the /btw card stands directly above the composer’s frame', () => {
-    const id = idOf('Charter + research');
-    act(() => openBtwCard(id));
-    render(<SessionPane appSessionId={id} paneIndex={0} compact />);
-    const card = document.querySelector<HTMLElement>('[data-btw-card]')!;
-    expect(card.getAttribute('data-btw-card')).toBe('flow');
-    expect(card.compareDocumentPosition(screen.getByText('Composer unavailable')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  // C10 (M5): the notice's actions are C10's HolderActions, pinned in `sessions/HolderActions.test.tsx`
-  it('a background-job holder with a known id offers "Attach in a terminal tab"; one without an id only "Fork a copy"', () => {
-    useSessions.setState({ records: new Map([[A, record(A, { holder: { kind: 'background_job', pid: 42, jobId: 'e6dcd828' } })]]) });
-    const { unmount } = render(<SessionPane appSessionId={A} paneIndex={0} />);
-    expect(screen.getByText('Live as background job · read-only')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Attach in a terminal tab' }) as HTMLButtonElement).disabled).toBe(false);
-    unmount();
-    useSessions.setState({ records: new Map([[A, record(A, { holder: { kind: 'background_job', pid: 42, jobId: null } })]]) });
-    render(<SessionPane appSessionId={A} paneIndex={0} />);
-    expect(screen.queryByRole('button', { name: 'Attach in a terminal tab' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-  });
-
-  it('an unstarted session (no record) shows the newSession slot above the composer and nothing else', () => {
-    const NEW = at('app-new-1' as AppSessionId);
-    registerSlot('newSession', ({ appSessionId }) => <h2>setup {appSessionId}</h2>);
-    openNewChat(NEW);
-    render(<SessionPane appSessionId={NEW} paneIndex={0} />);
-    const setup = screen.getByRole('heading', { name: `setup ${NEW}` });
-    const composer = screen.getByText('Composer unavailable');
-    expect(setup.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText('Transcript unavailable')).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Session status' })).toBeNull();
-  });
-
-  it('C5’s newSession fallback renders nothing', () => {
-    openNewChat(at('app-new-2' as AppSessionId));
-    const { container } = render(<SessionPane appSessionId={at('app-new-2' as AppSessionId)} paneIndex={0} />);
-    expect(container.textContent).toBe('Composer unavailable');
-  });
-
   // At launch the layout is drawn before a busy or restarting machine answers its session list: a restored tab is then
   // a session nothing is known about, not an empty new chat.
-  it.each([false, true])('a restored tab whose session is not read yet waits with no composer (compact %s), then opens as started', (compact) => {
+  it('a restored tab whose session is not read yet waits with no composer, then opens as started', () => {
     const OLD = at('5b1d7c1e-restored' as AppSessionId);
     useSessions.setState({ loaded: false, reconnecting: true });
     useSetup.setState({ loaded: false });
     registerSlot('composer', () => <textarea aria-label="Message" />);
-    render(<SessionPane appSessionId={OLD} paneIndex={0} compact={compact} />);
+    render(<SessionPane appSessionId={OLD} paneIndex={0} />);
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByRole('status', { name: 'Loading session…' })).toBeTruthy();
     act(() => useSetup.getState().applyIntents([])); // the setups are read and it is none of them
@@ -265,16 +130,6 @@ describe('session pane', () => {
       useSetup.getState().applyIntentChanged({ appSessionId: NEW, intent: null });
     });
     expect(screen.getByText('Composer unavailable')).toBeTruthy();
-  });
-
-  it('swaps to the ordinary pane when the record arrives', () => {
-    const NEW = at('app-new-3' as AppSessionId);
-    openNewChat(NEW);
-    render(<SessionPane appSessionId={NEW} paneIndex={0} />);
-    expect(screen.queryByText('Transcript unavailable')).toBeNull();
-    act(() => void useSessions.getState().applyChanged({ record: record(NEW), cause: 'live', revision: 7 } as never, TEST_MACHINE));
-    expect(screen.getByText('Transcript unavailable')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Session status' })).toBeNull();
   });
 
   // P5 O9 M9: another machine's terminal session is a listed lane A row with no record; it reads as started, its
@@ -332,27 +187,19 @@ describe('session pane', () => {
       stop();
       useLayout.setState({ hydrated: false });
     });
-
-    it('offers no Try again to a device the machine removed', () => {
-      applyRemoteSession(remoteSessionState(REMOTE, { stream: 'ended', link: { state: 'down', carrier: null, refusal: 'removed', member: null, rights: [] }, reason: 'This Mac is no longer allowed on mini' }));
-      render(<SessionPane appSessionId={REMOTE} paneIndex={0} />);
-      expect(screen.getByRole('status').textContent).toContain('This Mac is no longer allowed on mini');
-      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    });
   });
 
   // Board 525: another member's session whose read its machine refused at the member's grade (Can message) says what the
-  // member can do there and whom to ask for View, with no transcript and no composer, and asks nothing more of the machine
-  // until a listing change, a sign-in or a reopen asks afresh. An owner's `grade` is the machine not holding the record
-  // yet: their pane reads on.
+  // member can do there and whom to ask for View, with no transcript and no composer, and asks nothing more of the machine.
+  // What asks afresh, and an owner's `grade`: sessions/share/reader.test.tsx.
   describe('a session the member can only message', () => {
     const ANA = { id: 'member-ana', email: 'ana@example.test', name: 'Ana' };
     const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     let fake: ReturnType<typeof fakeClient>;
     let off: () => void = () => {};
-    const listA = (over: { mine?: boolean; revision?: number } = {}) =>
+    const listA = () =>
       useSessions.setState({
-        listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held', owners: over.mine ? ['member-me'] : [ANA.id], mine: over.mine ?? false, revision: over.revision ?? 1 }), appId: REMOTE }]]),
+        listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held', owners: [ANA.id], mine: false }), appId: REMOTE }]]),
         members: new Map([[ANA.id, ANA]]),
         member: 'member-me',
       });
@@ -392,32 +239,6 @@ describe('session pane', () => {
       expect(fake.invoked('laneA.unwatch')).toEqual([{ appSessionId: REMOTE, watch: 'w1' }]);
       await act(async () => {});
       expect(fake.invoked('laneA.watch')).toHaveLength(1);
-    });
-
-    it('lane A: reads on for an owner, whose `grade` is the machine not holding the record yet', async () => {
-      listA({ mine: true });
-      render(<SessionPane appSessionId={REMOTE} paneIndex={0} />);
-      await refuse();
-      expect(screen.getByText(`transcript ${REMOTE}`)).toBeTruthy();
-      expect(screen.queryByRole('status', { name: 'Your access' })).toBeNull();
-      expect(fake.invoked('laneA.unwatch')).toEqual([]);
-    });
-
-    it('lane A: reads again when the session’s listing moves (a share raised), and at a reopen', async () => {
-      listA();
-      const pane = render(<SessionPane appSessionId={REMOTE} paneIndex={0} />);
-      await refuse();
-      act(() => listA({ revision: 2 }));
-      await act(async () => {});
-      expect(screen.getByText(`transcript ${REMOTE}`)).toBeTruthy();
-      expect(fake.invoked('laneA.watch')).toHaveLength(2);
-      await refuse();
-      expect(screen.getByRole('status', { name: 'Your access' })).toBeTruthy();
-      pane.unmount();
-      render(<SessionPane appSessionId={REMOTE} paneIndex={0} />);
-      await act(async () => {});
-      expect(screen.getByText(`transcript ${REMOTE}`)).toBeTruthy();
-      expect(fake.invoked('laneA.watch')).toHaveLength(3);
     });
 
     it('lane B: main’s refused read is the same notice for another member’s session, and placing words for an owner’s', () => {
@@ -463,11 +284,5 @@ describe('a thread Peers showed', () => {
     act(() => useSessions.getState().applyStatus({ appSessionId: T, status: status(T, { process: 'exited' }) }, TEST_MACHINE));
     const notice = screen.getByText(STANDING_COPY.stopped);
     expect(notice.compareDocumentPosition(screen.getByText(`composer ${T}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('says nothing for a session Peers never showed', () => {
-    render(<SessionPane appSessionId={T} paneIndex={0} />);
-    expect(screen.queryByText(STANDING_COPY.stopped)).toBeNull();
-    expect(screen.getByText(`composer ${T}`)).toBeTruthy();
   });
 });

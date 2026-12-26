@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { classifySend, createPeersSender, SEND_TEXT_MAX_BYTES, type PeersSender } from './send';
 import { PEERS_SEND_FLOOR } from './version';
+import { knownShell } from '../../../test/support/known-shell';
 
 let root: string;
 let plugin: string;
@@ -60,7 +61,7 @@ const woken = (id: string, words = 'are you there?') => ({ type: 'user', uuid: `
 function make(named: string | null = command, sendMs?: number): PeersSender {
   return createPeersSender({
     home: Promise.resolve(join(root, 'sminos')),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', PEERS_KNOBS: join(root, 'knobs.json'), PEERS_HEARD: join(root, 'heard.jsonl'), CLAUDE_CODE_SESSION_ID: '6d000000-0000-4000-8000-0000000000ee' }),
+    shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', PEERS_KNOBS: join(root, 'knobs.json'), PEERS_HEARD: join(root, 'heard.jsonl'), CLAUDE_CODE_SESSION_ID: '6d000000-0000-4000-8000-0000000000ee' }),
     env: named === null ? {} : { MAWS_SMINOS_CLI: named },
     configHome: Promise.resolve(join(root, 'claude')),
     locate: { underTest: true },

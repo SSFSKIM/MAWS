@@ -68,7 +68,7 @@ export function request(port: number, method: string, target: string, headers: H
 export const SIX = (port: number): Record<string, string> => ({
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
-  'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://sheet.localhost:${port}; frame-src http://sealed-frame.localhost:${port}; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, // B7: the frame host alone, and a video from memory
+  'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://sheet.localhost:${port}; frame-src http://sealed-frame.localhost:${port}; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, // B7: the frame host alone, and a video from memory or an address of the page's own
   'x-frame-options': 'DENY',
   'cross-origin-opener-policy': 'same-origin',
   'cross-origin-resource-policy': 'same-origin',

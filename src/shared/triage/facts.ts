@@ -7,27 +7,42 @@ import { MessageUuidSchema } from '../graph/ids';
 // The whole summary comes with that reading, so a mended rule of another of its fields (4: the first prompt) raises it too.
 // 5: an answer the turn went on from is no word to the person, a turn that ended is timed by its last answer, dismissing
 // a sheet's questions answers none of them, and a program's session is known as one at any age.
-export const PERSON_FACTS_VERSION = 5;
+// 7: each word to the person is told, not the newest alone (`words`). 8: a subagent's message to the person is one of the
+// session's, and their reply to it says that they were there. (6 was each of them alone, in the builds before they met.)
+// 9: an error is over once the agent answered again, whoever it answered, and a file not read to its start says so (`cut`).
+export const PERSON_FACTS_VERSION = 9;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
   promptAt: z.string().nullable(), // the person's newest prompt, a steer or a queued one included
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
   addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or the answer that ended a turn of theirs
+  // Every such word since that prompt, oldest first, `addressed` the last of them; absent when there is none. A message goes
+  // by the id of the call that sent it, any other by its row's: a message can be read alone, on the Messages page, and the
+  // rest are still unread then. The newest WORDS_MAX of them.
+  words: z.array(z.strictObject({ id: z.string(), at: z.string() })).min(1).max(200).optional(),
   // Present only while the file cannot say whether a turn of theirs is over: its newest answer, which a Stop hook may
   // still send the turn on from. Nothing may ever follow it (an SDK session writes no end), so whoever reads it asks
   // whether the turn runs.
   answer: MomentSchema.optional(),
-  error: MomentSchema.nullable(), // a turn's error with no prompt of the person's since, whoever's turns followed it
+  error: MomentSchema.nullable(), // a turn's error with no prompt of the person's and no answer of the agent's since
   // null: the facts are known; else a word to the person may lie at or before this time that the reading did not find: the
   // file goes further back than it looks, or a turn ended here whose opening another file holds (a session moved midway)
   unsure: z.string().nullable(),
-  // Present only while `error` is null and the reading cannot say whether one stands: a turn may have failed at or before
-  // this time, in a part of the file further back than it looks. Absent: `error` null means that none stands.
-  errorUnsure: z.string().optional(),
+  // Present only where `unsure` stands for no more than this: the file goes further back than the reading looked, and no
+  // prompt of the person's was met. A session written to that much since is not placed by what may lie there.
+  cut: z.literal(true).optional(),
+  errorUnsure: z.string().optional(), // no longer written or read (rule 9); a machine of an older build still sends it
   script: z.boolean(), // a program's session, which nobody typed in after its first prompt
 });
 export type PersonFacts = z.infer<typeof PersonFactsSchema>;
+export const WORDS_MAX = 200;
+/** When the newest word to the person was said that is not among `read`, those they read on the Messages page. */
+export function unreadWordAt(person: PersonFacts | undefined, read: readonly string[] = []): string | null {
+  if (person?.words === undefined || read.length === 0) return person?.addressed?.at ?? null;
+  const seen = new Set(read);
+  return person.words.findLast(({ id }) => !seen.has(id))?.at ?? null;
+}
 /** The newest thing said to the person that is known of, whether or not its turn may still go on from it. */
 export const lastWord = (person: PersonFacts | undefined): z.infer<typeof MomentSchema> | null => person?.answer ?? person?.addressed ?? null;
 

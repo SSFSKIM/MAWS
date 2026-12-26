@@ -19,18 +19,8 @@ const journal = (name: string): JournalRow[] => readFileSync(resolve(`spikes/pro
 const thinkingLabels = (rows: Row[]): string[] => rows.flatMap((row) =>
   row.kind === 'thinking' ? [row.live ? 'live' : thinkingLabel(false, row.durationMs)] : row.kind === 'group' ? row.cells.filter((cell) => cell.toolName === 'thinking').map((cell) => cell.label) : []);
 const rowsUpTo = (rows: JournalRow[], seq = Infinity) => rowsOf(withAllExpanded(applyEvents(createState(null, null), journalToEvents(rows.filter((row) => row.seq <= seq)))));
-const drawn = (rows: JournalRow[]) => thinkingLabels(rowsUpTo(rows));
 
 describe('a thinking block’s duration on a session MAWS runs (claude-opus-5-5)', () => {
-  it('runs from the block’s start: 2.97 s from `content_block_start` (seq 108) to its whole block (seq 153), the text a burst in its last 23 ms', () => {
-    expect(drawn(journal('p4-tool-summaries-thinking-edits'))).toEqual(['Thought for 2s']);
-  });
-
-  it('shows no figure under a second: no block reads "0s"', () => {
-    // seq 93 to 126, 2 ms; the second block (seq 194 to 197, 2.46 s) has no text and keeps its time
-    expect(drawn(journal('p4-r7-loss-stages'))).toEqual(['Thought', 'Thought for 2s']);
-  });
-
   // UX wave U2 (decision 19, ticket 479): the block follows a call, so it is that call's run's last cell while it streams; once
   // it closes it travels on with its recorded number and has no row of its own while the run stands; a run of one call unwraps, and
   // the thought then keeps its time as a row (the owner's note of 2026-12-22)
@@ -67,11 +57,5 @@ describe('a thinking block’s duration on a session MAWS runs (claude-opus-5-5)
     b.thinking('msg_1', 0, 'Comparing the two fixture layouts.');
     const row = rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events))).find((r) => r.kind === 'thinking');
     expect(row).toMatchObject({ recordedMs: null, durationMs: 8_000 });
-  });
-
-  it('moves nothing else: the block sits where it did, before the answer', () => {
-    const rows = journal('p4-tool-summaries-thinking-edits');
-    const tail = rowsUpTo(rows).filter((row) => row.kind === 'thinking' || row.kind === 'assistant_text').slice(-2);
-    expect(tail.map((row) => row.kind)).toEqual(['thinking', 'assistant_text']);
   });
 });

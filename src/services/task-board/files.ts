@@ -1,8 +1,12 @@
 // The board's service's own copies of files (the Task Board's B7, M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
 // §32, Y19 and Y20). Two tables, each of nameless files: created in the daemon's own directory, owner-only, and their
 // names removed at once, as main's frame copies are (src/main/file-frames/index.ts), so nothing else can open them and
-// they go when they are closed. Nothing here reads or writes under the sminos home: a file's bytes come from
-// `sminos task file`, and an upload's go to `sminos task stage`, both run by the service.
+// they go when they are closed. An upload's bytes go to `sminos task stage`, run by the service.
+//
+// Since 2026-12-25 a file is first opened where sminos keeps it (`stored`), at the place its published set names
+// (`tasks/files/<id>.<extension>`, never changed once written), and held as that open file: no copy, no command. Until
+// then every picture and video waited for a run of `sminos task file`, whose start alone took four to twelve seconds on
+// the owner's loaded Mac, and a large video never came. The command is still asked for a file not found there.
 //
 // - Held copies (Y19): a file's bytes as the command printed them, its kind read from those bytes (never from a record or
 //   a name), pages answered from the copy. The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-
@@ -29,10 +33,9 @@ import { BOARD_TIMING } from './timing';
 
 /**
  * How long a held copy and an open upload are kept with nothing asked of them, and how long a file read may wait for room
- * to fill before it is given up: the wire's bound for `taskBoard.file` (COMMAND_BUDGETS_MS), after which its caller has
- * gone and nothing should be started for it.
+ * to fill before it is given up, well inside the wire's bound for `taskBoard.file` (COMMAND_BUDGETS_MS).
  */
-export const FILE_TIMING = { heldIdleMs: 2 * 60_000, uploadIdleMs: 10 * 60_000, fillWaitMs: BOARD_TIMING.readMs + 5_000 } as const;
+export const FILE_TIMING = { heldIdleMs: 2 * 60_000, uploadIdleMs: 10 * 60_000, fillWaitMs: BOARD_TIMING.fileMs } as const;
 
 /** The daemon's directory, under its profile, that holds a nameless file's name for the instant it is made. */
 export const TASK_BOARD_COPIES = 'task-board-copies';
@@ -97,7 +100,7 @@ export interface HeldCopies {
   stop(): void;
 }
 
-type Held = { handle: FileHandle; kind: LinkedKind; bytes: number; used: number; reading: number; idle?: NodeJS.Timeout };
+type Held = { handle: FileHandle; kind: LinkedKind; bytes: number; copied: boolean; used: number; reading: number; idle?: NodeJS.Timeout };
 
 /**
  * The kind of the `bytes` bytes a copy's file holds, read from them as a linked copy's is (§48's `linked_kind`): one of
@@ -127,6 +130,8 @@ export function createHeldCopies(deps: {
   waitMs?: number; // how long a fill may wait for room before it is answered `failed`, nothing started: FILE_TIMING.fillWaitMs
   /** Writes the file's bytes into `into`, at most `reserve` of them. */
   fetch(id: string, into: FileHandle): Promise<Fetched>;
+  /** The file opened where sminos keeps it; null where it is not found there. */
+  stored?(id: string): Promise<FileHandle | null>;
   now?: () => number;
   open?: OpenCopy;
   maxBytes?: number; // the tests' seam: HELD_MAX_BYTES
@@ -146,7 +151,7 @@ export function createHeldCopies(deps: {
   const waiting: { start(started: boolean): void; expiry: NodeJS.Timeout }[] = []; // fills waiting for room, oldest first
   let stopped = false;
 
-  const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
+  const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + (copy.copied ? copy.bytes : 0), 0);
   const usage = (): number => heldBytes() + filling * reserve;
   // room for one more fill: its bytes set aside, and one more open file, within both bounds
   const room = (): boolean => heldBytes() + (filling + 1) * reserve <= maxBytes && held.size + filling + 1 <= maxHandles;
@@ -183,7 +188,42 @@ export function createHeldCopies(deps: {
     pump();
   };
 
+  // Held for the reads that asked for it: each pins it as it resumes, and this pin goes once they all have
+  const keep = (id: string, file: Pick<Held, 'handle' | 'kind' | 'bytes' | 'copied'>): Held => {
+    const kept: Held = { ...file, used: now(), reading: 1 };
+    held.set(id, kept);
+    touch(id, kept);
+    setImmediate(() => unpin(kept));
+    return kept;
+  };
+
+  // The file as sminos keeps it, or null where the command is to be asked for it. It takes one open file and no bytes
+  async function inPlace(id: string): Promise<Held | BoardLinkedRead | null> {
+    const handle = (await deps.stored?.(id).catch(() => null)) ?? null;
+    if (handle === null) return null;
+    let kept = false;
+    try {
+      const { size } = await handle.stat();
+      const kind = await kindOfCopy(handle, size);
+      if (kind === null) return { ok: false, why: 'gone' }; // past its kind's bound
+      if (stopped) return failed;
+      for (const [other, copy] of [...held.entries()].sort(([, a], [, b]) => a.used - b.used)) {
+        if (held.size + filling < maxHandles) break;
+        if (copy.reading === 0) drop(other);
+      }
+      if (held.size + filling >= maxHandles) return failed; // each open one is being read from this moment
+      kept = true;
+      return keep(id, { handle, kind, bytes: size, copied: false });
+    } catch {
+      return null;
+    } finally {
+      if (!kept) closing(handle);
+    }
+  }
+
   async function fill(id: string): Promise<Held | BoardLinkedRead> {
+    const placed = await inPlace(id);
+    if (placed !== null) return placed;
     // A fill that waits past `waitMs` is answered `failed` and starts nothing: its caller has stopped waiting for it
     const started = new Promise<boolean>((resolve) => {
       const waiter = {
@@ -209,20 +249,12 @@ export function createHeldCopies(deps: {
       const kind = await kindOfCopy(handle, fetched.bytes);
       if (kind === null) return { ok: false, why: 'gone' }; // past its kind's bound
       if (stopped) return failed;
-      // Held for the reads that asked for it: each pins it as it resumes, and this pin goes once they all have
-      kept = { handle, kind, bytes: fetched.bytes, used: now(), reading: 1 };
-      held.set(id, kept); // its reserve becomes its bytes, never more
-      touch(id, kept);
-      return kept;
+      return (kept = keep(id, { handle, kind, bytes: fetched.bytes, copied: true })); // its reserve becomes its bytes, never more
     } catch {
       return failed;
     } finally {
       if (kept === undefined && handle !== undefined) await handle.close().catch(() => {}); // its bytes gone before its room is
       filling -= 1;
-      if (kept !== undefined) {
-        const copy = kept;
-        setImmediate(() => unpin(copy));
-      }
       pump();
     }
   }

@@ -33,6 +33,7 @@ import { grades as sheet } from './grades/sheet'; // the question sheet's C3 M2
 import { grades as taskBoard } from './grades/task-board'; // the Task Board's B3 M1
 import { grades as peers } from './grades/peers'; // the Peers spec's M1
 import { grades as triage } from './grades/triage'; // the attention sidebar
+import { grades as messages } from './grades/messages'; // the Inbox
 import { grades as pulls } from './grades/pulls'; // pull requests
 import { grades as machineSettings } from './grades/machine-settings'; // P5 O3-D
 import { grades as clientPort } from './grades/client-port'; // P5 O3-D
@@ -81,7 +82,7 @@ export type CommandGrades<N extends Namespace> = { readonly [K in CommandsOf<N>]
 export type NamespaceGrades<C extends string> = GradeSpec | { readonly [K in C]: GradeSpec };
 
 // One entry per namespace; `satisfies` refuses a missing namespace.
-export const NAMESPACE_GRADES = {
+const NAMESPACE_GRADES = {
   session, engine, fs, git, pty, layout, attention, settings, files, plugins, marketplaces, voice, maws, scm, side, host,
   browser, mods, ownerChannel, artifacts, spaces, library, designSystems, presentations, connectors, delivery,
   customization, catalog, daemon, machine, machines, org, laneA, // P5 O2 M5: daemon; P5 O8 M1: org; P5 O9 M2: laneA
@@ -98,6 +99,7 @@ export const NAMESPACE_GRADES = {
   peers, // the Peers spec's M1
   triage, // the attention sidebar
   pulls, // pull requests
+  messages, // the Inbox
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
 
 const isSpec = (declared: NamespaceGrades<string>): declared is GradeSpec =>
@@ -121,16 +123,4 @@ export function gradeOf(name: string): GradeSpec | undefined {
   if (declared === undefined) return undefined;
   if (isSpec(declared)) return declared;
   return Object.hasOwn(declared, name) ? (declared as Readonly<Record<string, GradeSpec>>)[name] : undefined;
-}
-
-// The namespaces (each once) and the commands of `commands`' keys with no grade, sorted. Structural, so a fixture map
-// needs nothing from the registry's types.
-export function missingGrades(commands: Readonly<Record<string, unknown>>): string[] {
-  const missing = new Set<string>();
-  for (const name of Object.keys(commands)) {
-    if (gradeOf(name) !== undefined) continue;
-    // an undeclared namespace is named once; a mixed namespace's ungraded command, or a name with no namespace, itself
-    missing.add(declaredFor(name) === undefined ? (namespaceOf(name) ?? name) : name);
-  }
-  return [...missing].sort();
 }

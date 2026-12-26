@@ -49,6 +49,13 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   },
   'one-conflict': (page) => openOne(page, 'Stop agents from reading old message logs'),
   'one-stranger': (page) => openOne(page, 'Fix a typo in the README'),
+  'one-account': async (page) => {
+    await openOne(page, 'Let every session keep its own tabs');
+    const box = viewOf(page).getByRole('region', { name: 'What changes' });
+    await box.getByRole('button', { name: 'What changes' }).click();
+    await expect(box.getByText('Written by a model')).toBeVisible();
+    await away(page);
+  },
   'ask-merge': async (page) => {
     await openOne(page, 'Read older pages from the index');
     await viewOf(page).getByRole('button', { name: 'Merge', exact: true }).click();

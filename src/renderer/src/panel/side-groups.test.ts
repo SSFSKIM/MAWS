@@ -272,9 +272,11 @@ describe('the acts that change what is in view (Interfaces §B)', () => {
 
   it('a card folds and unfolds in the cards’ order', () => {
     const store = storeWith({});
-    expect(store.getState().cardsOpen).toEqual(['environment']);
+    expect(store.getState().cardsOpen).toEqual([]); // each folded says its one fact in its heading
+    store.getState().setCardOpen('environment', true);
     store.getState().setCardOpen('connectors', true);
     store.getState().setCardOpen('context', true);
+    expect(store.getState().cardsOpen).toEqual(['environment', 'context', 'connectors']);
     store.getState().setCardOpen('environment', false);
     expect(store.getState().cardsOpen).toEqual(['context', 'connectors']);
     expect(storedLayout(store.getState()).get('cards.open')).toEqual({ version: 1, open: ['context', 'connectors'] });

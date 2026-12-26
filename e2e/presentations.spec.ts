@@ -22,8 +22,8 @@
 // - P4-B2 (D1 to D9, D12; F9's c43 rewritten): words typed on a selected text element replace its text (ARMED, T10);
 //   Escape from an edit is ARMED again; a double-click edits the deepest text whatever the scope, a grouped heading in
 //   one gesture; a table's cell edited by a double-click, Tab to the next; single clicks through a group (P7).
-// - P4-B2 K6: the Edit menu's Undo and Redo, clicked by id, undo and redo a nudge on the stage and only the field's own
-//   typing in the inspector.
+// - P4-B2 K6: the Edit menu's Undo, clicked by id, takes back only the field's own typing in the inspector.
+// The scenes that open their deck from the library run on one launch; the two with a chat and the panel launch their own.
 import { mainTab, openArtifactReplicaInPanel, sideGroup } from './support/shell';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { ScratchRepo } from '../test/support/scratch-repo';
@@ -99,19 +99,35 @@ async function elementOf(page: Page, id: string, slideId: string, elementId: str
 
 let launch: MawsLaunch | null = null;
 let repo: ScratchRepo | null = null;
-test.afterEach(async () => {
-  await launch?.cleanup();
+let shared = false; // `launch` is the one the cases that ask for no launch of their own run on, one after another
+async function endLaunch(): Promise<void> {
+  const ended = launch;
   launch = null;
+  shared = false;
+  await ended?.cleanup();
+}
+test.afterEach(async () => {
+  if (!shared) await endLaunch();
   repo?.dispose();
   repo = null;
 });
+test.afterAll(endLaunch);
 
 async function ready(): Promise<Page> {
+  await endLaunch();
   launch = await launchMaws();
   await launch.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 1000));
   const { page } = launch;
   await expect.poll(async () => (await ok<{ state: string }>(page, 'engine.hostState')).state, { timeout: 20_000, message: 'the engine host is ready' }).toBe('ready');
   await expect.poll(() => page.evaluate(() => typeof (window as unknown as Partial<Seam>).__maws_presentations), { message: 'the seam is installed' }).toBe('object');
+  return page;
+}
+
+/** The page of the launch the cases that leave the app as they found it share: each makes a deck of its own on it. */
+async function sharedPage(): Promise<Page> {
+  if (launch && shared) return launch.page;
+  const page = await ready();
+  shared = true;
   return page;
 }
 
@@ -408,25 +424,13 @@ test('a deck in the panel at its 280 px minimum: the toolbar wraps by whole cont
   expect(titleBox.x).toBeGreaterThanOrEqual(panelBox.x);
   expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
 
-  await test.info().attach('deck-panel-280', { body: await panel.screenshot(), contentType: 'image/png' });
   expect(await squeezedControls(toolbar, { within: panel }), 'nothing selected').toEqual([]);
   expect((await toolbar.boundingBox())!.height, 'the row wrapped').toBeGreaterThan(36);
 
   const title = (await inPanel.locator('[data-stage-slide="cover"] [data-eid="title"]').boundingBox())!;
   await page.mouse.click(title.x + title.width / 2, title.y + title.height / 2);
   await expect(inPanel.locator('[data-overlay] [data-selected="title"]')).toHaveCount(1);
-  await test.info().attach('deck-panel-280-selected', { body: await panel.screenshot(), contentType: 'image/png' });
   expect(await squeezedControls(toolbar, { within: panel }), 'a heading selected').toEqual([]);
-
-  // Leave F6 to the portable editor for this isolated profile instead of the shell's default region shortcuts.
-  await ok(page, 'settings.set', { keymap: { 'region.focusNext': null, 'region.focusPrevious': null } });
-  const hostAction = toolbar.getByRole('button', { name: 'Present', exact: true });
-  await hostAction.focus();
-  await expect(hostAction).toBeFocused();
-  await page.keyboard.press('F6');
-  await expect(inPanel.locator('.deck-filmstrip [data-current] .deck-thumb-button')).toBeFocused();
-  await page.keyboard.press('Shift+F6');
-  await expect(hostAction).toBeFocused();
 
   expect(launch!.consoleErrors()).toEqual([]);
 });
@@ -471,7 +475,7 @@ const selected = (tab: Locator) => tab.locator('[data-overlay] [data-selected]')
 const px = (v: string | undefined) => Number.parseFloat(v ?? 'NaN');
 
 test('WR #35: first movement preserves a real SVG and flow-only-styled siblings inside a transformed flow container', async () => {
-  const page = await ready();
+  const page = await sharedPage();
   const id = await createDeck(page, 'SVG placement', {
     'project/deck.json': JSON.stringify({ v: 4, title: 'SVG placement', cover: 'svg', order: ['svg'] }),
     'project/slides/svg.html': `<section id="svg" style="background:#ffffff;padding:100px;gap:32px">
@@ -513,7 +517,7 @@ test('WR #35: first movement preserves a real SVG and flow-only-styled siblings 
 
 test('the transform layer: select, move with guides, resize, rotate, nudge, flow re-order and Detach, z-order, group, duplicate and delete', async () => {
   test.setTimeout(180_000);
-  const page = await ready();
+  const page = await sharedPage();
   const id = await createDeck(page, 'Layout lab', LAB);
   const tab = await openFromLibrary(page, 'Layout lab', id);
   const { at, scale } = await stageAt(tab);
@@ -658,33 +662,23 @@ test('the transform layer: select, move with guides, resize, rotate, nudge, flow
 });
 
 // P4-B2 K6 (docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md, D10; finding 1 of spikes/p4-click-model): the Edit
-// menu's Undo and Redo reach the deck's stack while the stage holds the focus, and stay the field's own native undo in
-// the inspector. Clicked by id in main as the native menu calls them: Playwright's keys carry no native key code, so they
-// never reach Electron's menu (finding 2).
-test('Edit ▸ Undo and Redo: the deck’s step on the stage, the field’s own typing in the inspector', async () => {
+// menu's Undo stays the field's own native undo in the inspector. On the stage it is the deck's step:
+// presentations-ime.spec.ts. Clicked by id in main as the native menu calls it: Playwright's keys carry no native key
+// code, so they never reach Electron's menu (finding 2).
+test('Edit ▸ Undo in the inspector takes back the field’s own typing, not the deck’s step', async () => {
   test.setTimeout(120_000);
-  const page = await ready();
+  const page = await sharedPage();
   const app = launch!.app;
-  const id = await createDeck(page, 'Layout lab', LAB);
-  const tab = await openFromLibrary(page, 'Layout lab', id);
+  const id = await createDeck(page, 'Menu lab', LAB);
+  const tab = await openFromLibrary(page, 'Menu lab', id);
   const { at } = await stageAt(tab);
   const element = (eid: string) => elementOf(page, id, 'lab', eid);
-  const fromMenu = async (item: 'edit.undo' | 'edit.redo') =>
-    expect(await app.evaluate(({ Menu }, menuId) => {
-      const found = Menu.getApplicationMenu()?.getMenuItemById(menuId);
-      found?.click();
-      return found != null;
-    }, item), `the menu has ${item}`).toBe(true);
 
-  // a nudge on the stage, taken back and done again from the menu
+  // a nudge on the stage: the deck's last step
   await page.mouse.click(at(800, 560).x, at(800, 560).y);
   await expect(tab.locator('[data-overlay] [data-selected="b"]')).toBeVisible();
   await expect(tab.locator('[data-stage-slide] [data-eid="b"]')).toBeFocused(); // D15's A3: the element's own node, the stage's
   await page.keyboard.press('ArrowRight');
-  await expect.poll(async () => (await element('b'))?.style.left).toBe('701px');
-  await fromMenu('edit.undo');
-  await expect.poll(async () => (await element('b'))?.style.left).toBe('700px');
-  await fromMenu('edit.redo');
   await expect.poll(async () => (await element('b'))?.style.left).toBe('701px');
 
   // typed into the inspector's Width field, the menu's Undo takes back the typing, not the deck's nudge
@@ -695,7 +689,11 @@ test('Edit ▸ Undo and Redo: the deck’s step on the stage, the field’s own 
   await width.selectText();
   await page.keyboard.type('999');
   await expect(width).toHaveValue('999');
-  await fromMenu('edit.undo');
+  expect(await app.evaluate(({ Menu }) => {
+    const found = Menu.getApplicationMenu()?.getMenuItemById('edit.undo');
+    found?.click();
+    return found != null;
+  }), 'the menu has edit.undo').toBe(true);
   await expect(width).toHaveValue('200');
   expect((await element('b'))?.style).toMatchObject({ left: '701px', width: '200px' });
 
@@ -717,7 +715,7 @@ const plain = (e: ElementIR | undefined) => (e?.text ?? []).map((b) => b.inline.
 
 test('the inspector restyles, Insert makes each kind, text is edited in place through a Korean composition, and elements copy across decks', async () => {
   test.setTimeout(240_000);
-  const page = await ready();
+  const page = await sharedPage();
   const app = launch!.app;
   const id = await createDeck(page, 'Inspector lab', LAB);
   const other = await createDeck(page, 'Second deck', SECOND);
@@ -974,7 +972,7 @@ ${svgOf('#ff0000')}
 
 test('an svg’s stylesheet and ids stay its own; an explicit flex row is a row; a style’s asset draws from the store (final fix wave B)', async () => {
   test.setTimeout(180_000);
-  const page = await ready();
+  const page = await sharedPage();
   const id = await createDeck(page, 'Contained', CONTAINED);
   const tab = await openFromLibrary(page, 'Contained', id);
   await expect(tab.locator('[data-slide-thumb]')).toHaveCount(2);

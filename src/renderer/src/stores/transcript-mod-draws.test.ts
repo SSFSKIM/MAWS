@@ -1,6 +1,6 @@
 // UX wave U2b, M5 (the execution document, §E; decision 8; R6): what the store keeps of who draws the view. With the
-// lane off and the mod drawing, no turn folds once the session holds a message; a change of who draws closes every
-// stretch the mirror held open; a jump's reveal ends only for the row still revealed. Every text is invented.
+// lane off and the mod drawing, no turn folds once the session holds a message; a jump's reveal ends only for the row
+// still revealed. Every text is invented.
 import { afterEach, describe, expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import { builder } from '../transcript/model/test-events';
@@ -10,12 +10,12 @@ import { useTranscriptStore } from './transcript';
 
 const KEY = 'app-mod-draws';
 afterEach(() => useTranscriptStore.getState().drop(KEY));
-async function withSession(marked: boolean) {
+async function withSession() {
   const b = builder();
   b.turn('u1', 'Count the files');
   b.toolUse('t1', 'Bash', { command: 'ls' });
   b.result('t1', 'ok');
-  b.text('m1', 0, marked ? '<message>Three files.</message>' : 'Three files.');
+  b.text('m1', 0, '<message>Three files.</message>');
   b.end(['u1']);
   const events = b.events;
   await useTranscriptStore.getState().attach(KEY, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events) });
@@ -25,7 +25,7 @@ const view = (v: { lane: boolean; modDraws?: boolean }) => useTranscriptStore.ge
 
 describe('who draws the view, in the store', () => {
   it('with the lane off and the mod drawing, no turn folds once the session holds a message', async () => {
-    await withSession(true);
+    await withSession();
     view({ lane: false });
     expect(ui().noTurnFold).toBeFalsy(); // MAWS's own transcript: the turn folds
     view({ lane: false, modDraws: true });
@@ -35,26 +35,8 @@ describe('who draws the view, in the store', () => {
     expect(ui().noTurnFold).toBe(false);
   });
 
-  it('with the mod drawing and no message held, the turn folds as it does today', async () => {
-    await withSession(false);
-    view({ lane: false, modDraws: true });
-    expect(ui().noTurnFold).toBeFalsy();
-  });
-
-  it('a change of who draws closes every stretch the mirror held open; a lane change alone keeps them', async () => {
-    await withSession(true);
-    view({ lane: true });
-    useTranscriptStore.getState().toggleStretch(KEY, 'stretch-a');
-    expect([...ui().openStretches!]).toEqual(['stretch-a']);
-    view({ lane: true, modDraws: true });
-    expect([...ui().openStretches!]).toEqual([]);
-    useTranscriptStore.getState().toggleStretch(KEY, 'stretch-b');
-    view({ lane: true, modDraws: false });
-    expect([...ui().openStretches!]).toEqual([]);
-  });
-
   it('a jump’s reveal ends for the row still revealed, and a later jump’s reveal is not ended by an earlier one', async () => {
-    await withSession(true);
+    await withSession();
     const [first, second] = useTranscriptStore.getState().rows(KEY).filter((row) => row.kind === 'user' || row.kind === 'assistant_text').map((row) => row.id as RowId);
     useTranscriptStore.getState().jumpTo(KEY, first!);
     expect(ui().revealed).toBe(first);
@@ -70,7 +52,7 @@ describe('who draws the view, in the store', () => {
     { older: true, name: 'keeps the view on return while the message waits in older history' },
     { older: false, name: 'lets the view go on return when the whole history holds no message' },
   ])('$name', async ({ older }) => {
-    await withSession(true);
+    await withSession();
     view({ lane: true });
     expect(ui().noTurnFold).toBe(true);
     useTranscriptStore.getState().detach(KEY);

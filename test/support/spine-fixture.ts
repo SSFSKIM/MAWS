@@ -7,10 +7,10 @@
 // The same seed writes the same records; only what the index mints itself (app and project ids, a record's creation
 // time) differs from one profile to the next.
 // P5 O3-D M6 (fix round 1; the architect's ruling (a) on the discovery wake): with `transcripts` (an engine config
-// directory), each session's transcript is written there too, its row's size and mtime the file's own stat and its
-// search text stamped ready, with the facts of the person its file holds, so the store on disk matches the index exactly
-// and an engine host's scan finds nothing to summarise, remove or re-index. Without it (the unit suite's cases that never scan) no file is written, as before.
-import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+// directory), each session's transcript is written there too, its row what the engine host reads in that file and its
+// search text stamped ready, so the store on disk matches the index exactly: an engine host's scan finds nothing to
+// summarise, remove or re-index, and a transcript read again all the same changes nothing. Without it (the unit suite's cases that never scan) no file is written, as before.
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ArtifactKind, ArtifactSessionLink } from '@shared/artifacts/entity';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -18,7 +18,9 @@ import type { AttentionKind, AttentionState } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { LibraryEntry } from '@shared/ipc/schema/library';
-import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
+import type { TranscriptSummary } from '@shared/wire/store';
+import { Discovery } from '../../src/engine-host/fs/discovery';
+import { resolveStorePaths } from '../../src/engine-host/fs/paths';
 import { PromptHistory } from '../../src/services/history/prompt-history';
 import { Index } from '../../src/services/index/index';
 import { item } from './builders';
@@ -59,22 +61,25 @@ function generator(seed: number): () => number {
   };
 }
 
-// A session's transcript as the engine writes one (its prompt, then the answer), its mtime the session's last record
-// on a whole second (so the stat reads it back exactly); the row records the file's own size and mtime.
-function writeTranscript(folder: string, t: { sessionId: string; directory: string; first: number; last: number; firstPrompt: string; lastAssistantText: string }): { transcriptPath: string; size: number; mtimeMs: number } {
+// A session's transcript as the engine writes one (its prompt, then the answer, then its generated title), its mtime the
+// session's last record on a whole second (so the stat reads it back exactly). `n` numbers its records' uuids, the
+// fixture's nth session's own: the index takes sessions of one project whose transcripts share a first uuid for forks of
+// each other, and recomputes that family at each one it reads.
+function writeTranscript(folder: string, n: number, t: { sessionId: string; directory: string; first: number; last: number; aiTitle: string | null; firstPrompt: string; lastAssistantText: string }): string {
   mkdirSync(folder, { recursive: true });
   const transcriptPath = join(folder, `${t.sessionId}.jsonl`);
-  const row = (n: number, at: number, message: object) => ({ parentUuid: n === 0 ? null : uuid(n), isSidechain: false, type: n === 0 ? 'user' : 'assistant', message, uuid: uuid(n + 1), timestamp: new Date(at).toISOString(), cwd: t.directory, sessionId: t.sessionId, version: '2.1.291' });
-  writeFileSync(transcriptPath, `${JSON.stringify(row(0, t.first, { role: 'user', content: t.firstPrompt }))}\n${JSON.stringify(row(1, t.last, { role: 'assistant', content: [{ type: 'text', text: t.lastAssistantText }] }))}\n`);
+  const [prompt, answer] = [uuid(2 * n + 1), uuid(2 * n + 2)];
+  const row = (id: string, parentUuid: string | null, at: number, message: object) => ({ parentUuid, isSidechain: false, type: parentUuid === null ? 'user' : 'assistant', message, uuid: id, timestamp: new Date(at).toISOString(), cwd: t.directory, sessionId: t.sessionId, version: '2.1.291' });
+  const rows = [
+    row(prompt, null, t.first, { role: 'user', content: t.firstPrompt }),
+    row(answer, prompt, t.last, { role: 'assistant', content: [{ type: 'text', text: t.lastAssistantText }] }),
+    ...(t.aiTitle === null ? [] : [{ type: 'ai-title', aiTitle: t.aiTitle, sessionId: t.sessionId }]),
+  ];
+  writeFileSync(transcriptPath, `${rows.map((each) => JSON.stringify(each)).join('\n')}\n`);
   const seconds = Math.floor(t.last / 1000);
   utimesSync(transcriptPath, seconds, seconds);
-  const stat = statSync(transcriptPath);
-  return { transcriptPath, size: stat.size, mtimeMs: stat.mtimeMs };
+  return transcriptPath;
 }
-
-// What the engine host reads of the person in such a transcript: their prompt, and no word to them, as its answer names no
-// reason it stopped for (the test holds this to the reader itself).
-const factsOf = (first: number): PersonFacts => ({ v: PERSON_FACTS_VERSION, promptAt: new Date(first).toISOString(), presentAt: null, addressed: null, error: null, unsure: null, script: false });
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 
@@ -99,34 +104,39 @@ export async function writeSpineFixture({ profile, folders, counts = PROFILE_SIZ
   mkdirSync(profile, { recursive: true });
   const index = new Index(join(profile, 'index.sqlite'));
   try {
-    // Sessions: every folder holds one, the rest spread at random, each a summary as discovery reads a transcript
-    const records: SessionRecord[] = index.transaction(() =>
-      Array.from({ length: counts.sessions }, (_, n) => {
-        const directory = directories[n < counts.projects ? n : below(counts.projects)]!;
-        const sessionId = sessionIdFor(n + 1);
-        const first = timeBefore(365 * DAY);
-        const last = first + below(3 * DAY);
-        const slug = directory.replace(/[^a-zA-Z0-9]/g, '-');
-        // drawn in the order the fixture always drew them, so a seed writes the same records with or without transcripts
-        let stamp = { transcriptPath: join(profile, 'claude-config', 'projects', slug, `${sessionId}.jsonl`), size: 2_000 + below(4_000_000), mtimeMs: last };
-        const aiTitle = random() < 0.8 ? words(2, 6) : null;
-        const firstPrompt = words(4, 40);
-        const lastAssistantText = words(6, 60);
-        if (transcripts !== undefined) stamp = writeTranscript(join(transcripts, 'projects', slug), { sessionId, directory, first, last, firstPrompt, lastAssistantText });
-        const record = index.sessions.upsertFromSummary(summary({
-          sessionId,
-          directory,
-          slug,
-          ...stamp,
-          birthtimeMs: first,
+    // Sessions: every folder holds one, the rest spread at random, each a summary as discovery reads a transcript: with
+    // `transcripts`, the engine host's own reading of the file, so a row holds what any later reading of it would find.
+    const reader = transcripts === undefined ? null : new Discovery(resolveStorePaths({ CLAUDE_CONFIG_DIR: transcripts }));
+    const summaries: TranscriptSummary[] = [];
+    for (let n = 0; n < counts.sessions; n += 1) {
+      const directory = directories[n < counts.projects ? n : below(counts.projects)]!;
+      const sessionId = sessionIdFor(n + 1);
+      const first = timeBefore(365 * DAY);
+      const last = first + below(3 * DAY);
+      const slug = directory.replace(/[^a-zA-Z0-9]/g, '-');
+      // drawn in the order the fixture always drew them, so a seed writes the same records with or without transcripts
+      const size = 2_000 + below(4_000_000);
+      const aiTitle = random() < 0.8 ? words(2, 6) : null;
+      const firstPrompt = words(4, 40);
+      const lastAssistantText = words(6, 60);
+      if (reader === null) {
+        summaries.push(summary({
+          sessionId, directory, slug, size, mtimeMs: last, birthtimeMs: first, aiTitle, firstPrompt, lastAssistantText,
+          transcriptPath: join(profile, 'claude-config', 'projects', slug, `${sessionId}.jsonl`),
           firstRecordAt: new Date(first).toISOString(),
           lastRecordAt: new Date(last).toISOString(),
-          aiTitle,
-          firstPrompt,
-          lastAssistantText,
-          ...(transcripts !== undefined && { person: factsOf(first) }), // a row without them is read again at the first scan
-        })).record;
-        if (transcripts !== undefined) index.sessionSearch.replace(record.appId, sessionId, stamp.size, stamp.mtimeMs, `${firstPrompt}\n${lastAssistantText}`, true);
+        }));
+        continue;
+      }
+      const path = writeTranscript(join(transcripts!, 'projects', slug), n, { sessionId, directory, first, last, aiTitle, firstPrompt, lastAssistantText });
+      const read = await reader.summarizeOne(path);
+      if (read === null) throw new Error(`the fixture's transcript is not there: ${path}`);
+      summaries.push(read);
+    }
+    const records: SessionRecord[] = index.transaction(() =>
+      summaries.map((each) => {
+        const { record } = index.sessions.upsertFromSummary(each);
+        if (reader !== null) index.sessionSearch.replace(record.appId, each.sessionId, each.size, each.mtimeMs, `${each.firstPrompt}\n${each.lastAssistantText}`, true);
         return record;
       }),
     );

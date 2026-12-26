@@ -30,23 +30,23 @@
 // so the tab's read waits for it; an open the agent asked for never follows. The source is held in memory alone: nothing
 // of it reaches the layout or a tab's params (UC-14).
 import type { AppSessionId } from '@shared/graph/ids';
-import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/named';
+import { clickTarget, normalizeLexically } from '@shared/files/named';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { panelHost, shownSession } from '../../panel/host';
 import { landedIn, pageOpen, quietly, useLayout } from '../../stores/layout';
 import { HOME, placeOfTab } from '../../stores/spaces';
 import { useMachines } from '../../stores/machines';
-import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
+import { readPicture } from './picture-file';
 import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
-// `normalizeLexically` and `resolveRelative` live in the rule of a file the transcript names (UX wave U6c, U6b-4c:
-// `src/shared/files/named.ts`), so the daemon's check reads a path, and resolves a Markdown file's relative link, as the
-// click does; exported here as before.
-export { normalizeLexically, resolveRelative };
+// `normalizeLexically` lives in the rule of a file the transcript names (UX wave U6c, U6b-4c: `src/shared/files/named.ts`),
+// so the daemon's check reads a path as the click does; exported here as before.
+export { normalizeLexically };
 
 export interface OpenFileOptions {
   main?: boolean; // ⌘-click: in the main area, a tab of Files that holds the file moved there
@@ -123,8 +123,8 @@ export function openFileWhenRead(appSessionId: AppSessionId, path: string, line:
 // base, else the working folder the session's record says now (none: no session, no record yet, a folder the index does
 // not know), then lexically normal.
 function resolvedPath(appSessionId: AppSessionId | null, path: string, options: OpenFileOptions): string {
-  const record = options.base !== undefined || appSessionId === null ? undefined : useSessions.getState().records.get(appSessionId);
-  const base = options.base !== undefined ? options.base : record === undefined ? null : workingFolder(record).path;
+  const record = options.base !== undefined || appSessionId === null ? null : heldRecord(appSessionId);
+  const base = options.base !== undefined ? options.base : record === null ? null : workingFolder(record).path;
   const home = useMachines.getState().machines.get(machineFor(appSessionId))?.home ?? null;
   return clickTarget(path, base, home);
 }
@@ -236,13 +236,12 @@ export function resetKeptOpens(): void {
 
 // The session a turn belongs to, for a call outside a click: the transcript store key whose state holds the turn, the
 // session's own (`<appSessionId>`) or a child agent's (`<appSessionId>:<agentId>`), when the session is known.
-export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
+function sessionOfTurn(turnId: TurnId): AppSessionId | null {
   const { entries } = useTranscriptStore.getState();
-  const { records } = useSessions.getState();
   for (const key of Object.keys(entries)) {
     if (!entries[key].state.turns.has(turnId)) continue;
     const candidates = (key.includes(':') ? [key, key.slice(0, key.indexOf(':'))] : [key]) as AppSessionId[];
-    const found = candidates.find((id) => records.has(id));
+    const found = candidates.find((id) => heldRecord(id) !== null);
     if (found) return found;
   }
   return null;
@@ -254,7 +253,8 @@ export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
 // id (its transcript's mount adds it), the source of a follow. The owner, 2026-12-01 (U6b-1's Decision Log 27): a file a
 // person opens from the transcript (a path link, a Read or Edit chip, a prompt's anchor chip) opens as a kept tab of its
 // own (`apart`), so the file in the preview tab stays beside the chat.
-export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile'> = {
+export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile' | 'readPicture'> = {
+  readPicture,
   reviewChanges(turnId, path, rowSession) {
     // The focused pane may have changed since the summary opened. The turn alone is
     // ambiguous across forks; prefer the session whose transcript supplied it.

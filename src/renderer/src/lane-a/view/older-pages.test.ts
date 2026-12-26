@@ -169,6 +169,27 @@ describe('paging older rows in', () => {
     expect(controller.state.getState().more).toBe(true);
   });
 
+  // The plane says nothing of the rows it did not send, but the engine records the style it runs under
+  it('a session under the to-human style whose newest rows hold no message is in the to-human view, and pages back to its messages; under another style it is not', async () => {
+    const styled = (style: string) => [...markedTurn, ...workRows.map((row, i) => ({ ...row, uuid: `later-${i}`, parentUuid: i === 0 ? 'answer' : `later-${i - 1}`, message: { ...row.message, id: `msg_later-${i}` } })), { ...attachments[0], uuid: 'style', parentUuid: 'later-8', attachment: { type: 'output_style', style } }];
+    const openAt = async (style: string) => {
+      const at = open(styled(style), 6, { scrollHeight: 60, clientHeight: 300, scrollTop: 0 }, { report: true });
+      await act(async () => {
+        at.plane.snapshot(at.script, at.script.length, 5);
+        await settle();
+        await settle();
+      });
+      return { ...at, inView: () => useTranscriptStore.getState().entries[at.controller.key].state.ui.noTurnFold === true };
+    };
+    const held = await openAt('doperpowers:to-human');
+    expect(held.controller.state.getState().more).toBe(true);
+    expect(held.inView()).toBe(true);
+    for (let page = 0; page < 6 && held.controller.state.getState().more; page += 1) await held.answer();
+    expect(held.controller.state.getState().more).toBe(false);
+    expect(held.inView()).toBe(true); // by the message itself now
+    expect((await openAt('Explanatory')).inView()).toBe(false);
+  });
+
   it('in the to-human view, a page whose rows all fold into a closed record draws nothing new, and the next is asked for', async () => {
     const geometry = { scrollHeight: 1000, clientHeight: 300, scrollTop: 700 };
     const { plane, controller, list, script, answer } = open(markedTurn, 3, geometry, { report: true });

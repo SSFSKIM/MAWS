@@ -8,10 +8,10 @@ import { ipc } from '../ipc/client';
 import { panelHost } from '../panel/host';
 import { TERMINAL_TOOL_ID, type TerminalParams } from '../tools/terminal';
 
-export const UPDATE_COMMAND = 'cd ~ && claude update';
+const UPDATE_COMMAND = 'cd ~ && claude update';
 // The label the update's shell is filed under in the PTY host: no session owns it (Settings shows none).
 // P5 O6 M2: an address of the local machine, whose PTY host runs the update.
-export const ENGINE_UPDATE_OWNER = addressOf(ipc.localMachine, 'maws-engine-update' as AppSessionId);
+const ENGINE_UPDATE_OWNER = addressOf(ipc.localMachine, 'maws-engine-update' as AppSessionId);
 
 export function openEngineUpdate(): string {
   return panelHost.addTool<TerminalParams>(TERMINAL_TOOL_ID, { appSessionId: null, pin: true, params: { cwd: '/', command: UPDATE_COMMAND, owner: ENGINE_UPDATE_OWNER } });

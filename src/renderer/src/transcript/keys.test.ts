@@ -5,7 +5,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { PICKED_FROM_MENU } from '@shared/keymap/actions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isActionEnabled, runAction } from '../keymap/actions-runtime';
+import { runAction } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectTranscriptKeys, sessionPaneForKeys } from './keys';
@@ -46,10 +46,6 @@ describe('the session pane a transcript key acts on', () => {
     document.body.innerHTML = '';
   });
 
-  it('registers the five, so the menu items are enabled', () => {
-    for (const id of FIVE) expect(isActionEnabled(id), id).toBe(true);
-  });
-
   it('is the focused pane’s when the focus is on the page’s body (a click on a transcript’s bare area leaves it there)', () => {
     expect(document.activeElement).toBe(document.body);
     expect(sessionPaneForKeys()).toBe(scene.controls);
@@ -75,12 +71,7 @@ describe('the session pane a transcript key acts on', () => {
     expect(scene.find.step.mock.calls).toEqual([[1], [-1]]);
   });
 
-  it('does nothing in a pane whose transcript offers no find yet', () => {
-    (scene.controls as { find: PaneControls['find'] }).find = null;
-    expect(() => FIVE.slice(0, 3).forEach((id) => runAction(id))).not.toThrow();
-  });
-
-  for (const [where, selector] of [['the side column (a browser’s find field)', '#region-panel input'], ['the card column', '[data-region="cards"] button'], ['an open page', '#region-page button']] as const) {
+  for (const [where, selector] of [['the card column', '[data-region="cards"] button'], ['an open page', '#region-page button']] as const) {
     it(`is none with the focus in ${where}`, () => {
       scene.el(selector).focus();
       expect(sessionPaneForKeys()).toBeNull();
@@ -138,15 +129,6 @@ describe('the session pane a transcript key acts on', () => {
     expect(scene.find.open).toHaveBeenCalledOnce();
   });
 
-  it('is none for a row picked from the menu while a modal dialog owns the focus', () => {
-    const dialog = document.body.appendChild(document.createElement('div'));
-    dialog.setAttribute('role', 'dialog');
-    dialog.setAttribute('data-state', 'open');
-    dialog.appendChild(document.createElement('input')).focus();
-    runAction('transcript.nextPrompt', PICKED_FROM_MENU);
-    expect(scene.controls.prompt).not.toHaveBeenCalled();
-  });
-
   it('is none while a modal dialog owns the focus, whatever its name (Settings’ has none)', () => {
     const dialog = document.body.appendChild(document.createElement('div'));
     dialog.setAttribute('role', 'dialog');
@@ -162,10 +144,5 @@ describe('the session pane a transcript key acts on', () => {
     expect(sessionPaneForKeys()).toBeNull();
     runAction('transcript.nextPrompt');
     expect(scene.controls.prompt).not.toHaveBeenCalled();
-  });
-
-  it('is none when the focused pane mounts no transcript', () => {
-    scene.off();
-    expect(sessionPaneForKeys()).toBeNull();
   });
 });

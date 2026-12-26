@@ -62,7 +62,7 @@ describe('the daemon stops between the send and the bind', () => {
     const channel = startOwnerChannel({
       index,
       settings,
-      engineEnv: Promise.resolve(env()),
+      engineEnv: () => Promise.resolve(env()),
       onEvent: ((name: string, listener: (payload: unknown) => void) => {
         listeners.set(name, [...(listeners.get(name) ?? []), listener]);
         return () => listeners.set(name, (listeners.get(name) ?? []).filter((l) => l !== listener));

@@ -54,7 +54,7 @@ const DOWNLOADS = '.downloads';
 // `dependencies`, `optionalDependencies` and installed peers, each resolved from the package that needs it as Node
 // resolves it (the nearest node_modules up the tree). An optional dependency or peer that is not installed is skipped;
 // any other refuses the pack.
-export function closure(root, names) {
+function closure(root, names) {
   const found = new Map(); // real path -> path relative to root
   const visit = (from, name, needer) => {
     const dir = resolvePackage(root, from, name);
@@ -87,7 +87,7 @@ function resolvePackage(root, from, name) {
 // that one directory, the addon (and spawn-helper, where a platform has one); the sources, winpty and conpty, the
 // build's intermediates and every prebuild go. A package with no addon there refuses the pack. A Mac pack is not
 // trimmed: its loader's fallback from a stale build to the prebuild (the remote bench's packs) needs both.
-export function trimNodePty(dir, platform, arch) {
+function trimNodePty(dir, platform, arch) {
   const native = ['build/Release', `prebuilds/${platform}-${arch}`].find((at) => existsSync(join(dir, at, 'pty.node')));
   if (native === undefined) throw new Error(`node-pty has no addon for ${platform}-${arch} (build/Release/pty.node or prebuilds/${platform}-${arch}/pty.node)`);
   const kept = (rel) => rel === 'package.json' || rel === 'LICENSE' || rel === `${native}/pty.node` || rel === `${native}/spawn-helper` || (rel.startsWith('lib/') && !/(\.test\.js|\.map)$/.test(rel));
@@ -113,7 +113,7 @@ function commitOf(root) {
 
 // 8 hex of the SHA-256 of the tree under `dir`: every entry's path relative to it, its kind (file, executable file,
 // link) and its bytes or link target, in path order.
-export function contentId(dir) {
+function contentId(dir) {
   const hash = createHash('sha256');
   const walk = (at) => {
     for (const name of readdirSync(join(dir, at)).sort()) {
@@ -135,7 +135,7 @@ export function contentId(dir) {
 
 const sha256Of = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
-export async function fetchTo(url, to) {
+async function fetchTo(url, to) {
   const release = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url);
   if (release) {
     const fetched = spawnSync('bash', [join(REPO, '.github/scripts/release-fetch.sh'), release[1], decodeURIComponent(release[2]), decodeURIComponent(release[3]), to], { encoding: 'utf8' });

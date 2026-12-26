@@ -20,7 +20,12 @@ export const REFUSAL = "path outside the session's directories";
 export const FILES_COPY = {
   title: 'Files',
   refresh: 'Refresh',
-  noSession: 'Open a session to see its files',
+  // why the tab has no folder to list (the right sidebar's five states, 2026-12-23)
+  standing: { subject: 'Files', open: 'Open a session to see its files', none: 'Without one there are no files to show.' }, // StandingWords
+  reading: 'Reading the files of this session',
+  noFolderYet: 'No folder yet', // a new chat whose setup names no project
+  noFolderYetDetail: 'Choose a project for this session to see its files.',
+  noFiles: 'No files to show',
   roles: { directory: 'directory', additional: 'additional directory', worktree: 'worktree' },
   // The word cut (T316): a link's row reads its arrow and target; its kind's words stay for a screen reader
   symlink: (target: string | null) => `→ ${target ?? 'unknown target'}`,
@@ -118,6 +123,9 @@ export const NOTICE_COPY = {
   unreachableHere: "MAWS's service on this Mac is not answering.",
   unreachable: (machine: string) => `${machine} is not reachable.`,
   notOnRecord: (machine: string) => `${machine} does not have this session on record right now.`,
+  // the right sidebar's five states: a session a terminal runs there, whose files that machine sends to nobody, so no Retry
+  runsInTerminal: (machine: string) => `A terminal on ${machine} runs this session, and MAWS there sends no files for it.`,
+  openThere: (machine: string) => `Open it in MAWS on ${machine}.`,
   noAccess: (machine: string) => `Your access to this session on ${machine} does not include its files.`,
   other: { file: 'This file could not be opened.', folder: 'This folder could not be listed.' },
   retry: 'Retry',
@@ -131,7 +139,7 @@ const count = (n: number) => n.toLocaleString('en-US');
 
 export const REVIEW_COPY = {
   title: 'Review',
-  noSession: 'Open a session to review its changes',
+  standing: { subject: 'Review', open: 'Open a session to review its changes', none: 'Without one there are no changes to review.' }, // StandingWords
   scopes: { uncommitted: 'Uncommitted', branch: 'This branch', turn: 'Last turn', staged: 'Staged', commit: 'Commit' }, // UX wave U5b-2: a commit's chip reads `commitChip`
   commitChip: (sha: string) => `Commit ${sha.slice(0, 7)}`, // UX wave U5b-2 (§I): a commit's chip, its title the subject
   // UX wave U5b (§I; card 1 at its default, built in `totalsWords`): the totals without the scope's name, which the
@@ -147,6 +155,12 @@ export const REVIEW_COPY = {
   noDefaultBranch: 'No default branch to compare with',
   branchNeedsReads: (machine: string | null) => `This branch needs a newer MAWS on ${machine ?? 'this Mac'}`,
   noTurnChangedFiles: 'No turn has changed files yet', // UX wave U5b (l5-code-12 c): Last turn is always listed
+  // the same while earlier messages are not loaded, which may hold one, and the page of them a press brings
+  noLoadedTurnChangedFiles: 'No files changed in the loaded part of this chat',
+  loadEarlier: 'Load earlier messages',
+  loadEarlierTip: 'Last turn looks only in the loaded part of this chat. This loads the messages before it.',
+  loadingEarlier: 'Loading earlier messages',
+  earlierFailed: (reason: string) => `Could not load earlier messages: ${reason}`,
   // Empty scopes: the word cut (T362, N40) says "No changes" for every scope but This branch, the pressed chip naming the
   // scope (a commit's chip the commit)
   noChanges: 'No changes',
@@ -273,7 +287,6 @@ export const EDITOR_COPY = {
     linked: 'The file that links this one is read-only in this conversation.',
   },
   comment: (line: number) => `Comment on line ${line}`,
-  anchorTitle: (label: string) => `Comment on ${label}`, close: 'Close', // the word cut (T352): the placeholder sheet has no build-plan sentence
   // M5: the quit-when-idle banner's part (the quit question's own words are main's, in quit-guard.ts)
   unsavedFilesPart: (n: number) => `${n} unsaved ${n === 1 ? 'file' : 'files'}`,
   // UX wave U6e (§D, decision 18): an outside save's failure, after "Could not save: "

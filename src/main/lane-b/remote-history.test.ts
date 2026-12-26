@@ -102,7 +102,7 @@ describe('readEventsInPages within a byte budget', () => {
         }
         taken.push(row);
       }
-      return { ok: true, output: { events: taken.flat(), lastSeq: taken.at(-1)?.[0].seq ?? (input.afterSeq as number | null) ?? 0, complete: taken.length === rows.length, ...(input.afterSeq === null && source.earlier !== undefined && { earlier: source.earlier }) } };
+      return { ok: true, output: { events: taken.flat(), lastSeq: taken.at(-1)?.[0].seq ?? (input.afterSeq as number | null) ?? 0, complete: taken.length === rows.length, ...(input.afterSeq === null && source.earlier !== undefined && { earlier: source.earlier, olderMessage: true }) } };
     });
     return { link, asked };
   }
@@ -121,13 +121,14 @@ describe('readEventsInPages within a byte budget', () => {
   // ticket 777: the launch's first page carries the cursor into the transcript before it; the assembled answer keeps it
   it('keeps a live launch’s cursor into the transcript before it, whether its answer took one page or several', async () => {
     const one = budgeted({ rows: [[event(1)], [event(2)]], earlier: 'history-seam:before' });
-    expect(await within(one.link, { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [event(1), event(2)], lastSeq: 2, complete: true, earlier: 'history-seam:before' } });
+    expect(await within(one.link, { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [event(1), event(2)], lastSeq: 2, complete: true, earlier: 'history-seam:before', olderMessage: true } });
     const rows = Array.from({ length: 10 }, (_, i) => [event(i + 1, 0, 'r'.repeat(900))]);
     const several = budgeted({ rows, earlier: 'history-seam:before' });
-    const answer = (await within(several.link, { appSessionId: APP, afterSeq: null, limit: null })) as { ok: true; value: { events: SessionEvent[]; earlier?: string } };
+    const answer = (await within(several.link, { appSessionId: APP, afterSeq: null, limit: null })) as { ok: true; value: { events: SessionEvent[]; earlier?: string; olderMessage?: true } };
     expect(several.asked.length).toBeGreaterThan(1);
     expect(answer.value.events).toEqual(rows.flat());
     expect(answer.value.earlier).toBe('history-seam:before');
+    expect(answer.value.olderMessage).toBe(true); // and what it says of that history
   });
 
   it('reads again without the budget when the engine host behind the endpoint refuses it (`invalid_input`)', async () => {

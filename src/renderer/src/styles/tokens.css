@@ -29,6 +29,10 @@
   --accent: #ac4422; --accent-soft: rgba(198,85,40,0.12); --focus: #3065b6;
   --find-mark: rgba(201,102,63,0.26); --find-current: #ad5b3a;
   --success: #22704f; --warning: #945315; --danger: #b1373d; --info: #2d5ea9;
+  /* Claude Code's CLI, by its own palettes (light `rgb(150,108,30)` and `rgb(87,105,247)`, dark `rgb(255,193,7)` and
+     `rgb(147,165,255)`): the yellow a long thought turns to (its `warning`), and what it writes compaction in (its
+     `claudeBlue_FOR_SYSTEM_SPINNER`), the light one a shade deeper, to read at 4.5 to 1. */
+  --thinking-warm: #966c1e; --compaction: #4a5ce6;
   --diff-add-bg: rgba(31,143,85,0.11); --diff-del-bg: rgba(201,59,59,0.10);
   --shimmer-highlight: rgba(255,255,255,0.75);
 
@@ -79,6 +83,7 @@
   --accent: #f79672; --accent-soft: rgba(236,133,91,0.15); --focus: #94beff;
   --find-mark: rgba(217,119,87,0.30); --find-current: #ed987a;
   --success: #77d4a5; --warning: #f4af70; --danger: #ff8f90; --info: #90bbff;
+  --thinking-warm: #ffc107; --compaction: #93a5ff;
   --diff-add-bg: rgba(76,195,138,0.14); --diff-del-bg: rgba(242,109,109,0.14);
   --shadow-composer: 0 0 0 1px rgba(255,255,250,0.17), 0 4px 16px rgba(0,0,0,0.14);
   --shadow-float: 0 2px 6px rgba(0,0,0,0.22), 0 12px 36px rgba(0,0,0,0.36);

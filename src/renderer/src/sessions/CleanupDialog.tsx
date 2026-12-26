@@ -75,7 +75,7 @@ async function readFacts(identity: Identity): Promise<Facts | { error: string }>
 const refusalWords = (r: CleanupRefusal) => `${r.refused}: ${r.detail}`;
 
 // The confirm button names exactly what is checked: "Archive 2, remove and delete branch".
-export function confirmLabel(steps: { archive: number | null; remove: boolean; discard: boolean; deleteBranch: boolean }): string {
+function confirmLabel(steps: { archive: number | null; remove: boolean; discard: boolean; deleteBranch: boolean }): string {
   const parts = [
     ...(steps.archive !== null ? [`archive ${steps.archive}`] : []),
     ...(steps.discard ? ['discard and remove'] : steps.remove ? ['remove'] : []),

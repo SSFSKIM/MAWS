@@ -1,8 +1,10 @@
 // The machine's listing (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5; M1's "the service, with a fake
 // clock"): when a read runs, held and not, over a clock this suite moves and reads it controls. What one run of the
 // command answers, over a scripted command, is ./command.test.ts's.
+import type { ShellSource } from '@shared/host/shell-env';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPeersListingService, type ListingRead, type PeersClock, type PeersListingService, type RawRow } from './service';
+import { busyShell, knownShell } from '../../../test/support/known-shell';
 
 /** A clock whose timers run only when the suite moves it, each in its time's order. */
 class FakeClock implements PeersClock {
@@ -50,13 +52,13 @@ let service: PeersListingService | null = null;
 afterEach(() => service?.stop());
 
 /** A service over the fake clock; each run waits until the suite answers it, unless `auto` gives the answer at once. */
-function scene(options: { auto?: (args: readonly string[]) => ListingRead } = {}) {
+function scene(options: { auto?: (args: readonly string[]) => ListingRead; shell?: ShellSource } = {}) {
   const clock = new FakeClock();
   const runs: Run[] = [];
   let stampValue = 'a';
   const made = createPeersListingService({
     home: Promise.resolve('/scratch/sminos'),
-    shell: Promise.resolve({}),
+    shell: options.shell ?? knownShell({}),
     env: {},
     configHome: Promise.resolve('/scratch/claude'),
     clock,
@@ -203,6 +205,22 @@ describe('the service, asked', () => {
     await s.clock.advance(600_000);
     expect(s.live()).toHaveLength(1);
     expect(s.clock.pending()).toBe(0);
+  });
+
+  it('reads again what failed before the shell answered, a history kept for ten minutes included', async () => {
+    const shell = busyShell({});
+    const failed: ListingRead = { ok: false, why: 'failed', detail: 'x' };
+    let answer: ListingRead = failed;
+    const s = scene({ auto: () => answer, shell });
+    s.service.hold('main');
+    expect(await s.service.listing()).toEqual(failed);
+    expect(await s.service.history()).toEqual(failed);
+    answer = ok([row('s1')]);
+    const heard = new Promise<void>((resolve) => void s.service.onChanged(resolve));
+    shell.answer({});
+    await heard;
+    expect(await s.service.listing()).toEqual(answer);
+    expect(await s.service.history()).toEqual(answer);
   });
 
   it('reads the history at most once in ten minutes', async () => {

@@ -6,36 +6,13 @@
 // l1-sessions-13: main keeps awake every session `main.tabs` holds, so a session that joins it is written at once rather
 // than after the delay; one leaving waits as any change does.
 import type { MawsBridge } from '@shared/ipc/schema';
-import type { Destination, LayoutKey } from '@shared/ipc/schema/layout';
+import type { LayoutKey } from '@shared/ipc/schema/layout';
 import { sameJson } from './side-scopes';
 import { useLayout, type LayoutState } from './layout';
-import { openSessions, spaceValues } from './spaces-stored';
+import { commitLayout, storedLayout, type Entry } from './layout-stored';
+import { openSessions } from './spaces-stored';
 
 export const LAYOUT_WRITE_DELAY_MS = 250;
-
-type Entry = { key: LayoutKey; value: unknown };
-
-export async function commitLayout(client: MawsBridge, entries: Entry[]): Promise<boolean> {
-  if (entries.length === 0) return true;
-  const result = await client.invoke('layout.commit', { entries });
-  if (!result.ok) console.error('[layout] layout.commit failed', result.error);
-  return result.ok;
-}
-
-// The Projects page at one project's list, which is stored beside the page (`projects.open`) and not in it: the build
-// before it reads the page strictly.
-export const openProjectOf = (page: Destination | null): string | null => (page?.kind === 'projects' ? (page.project ?? null) : null);
-
-/** Every key this build keeps, as this state is stored: null for one the file should not hold. */
-export function storedLayout(state: LayoutState): Map<LayoutKey, unknown> {
-  const { destination: page } = state;
-  const project = openProjectOf(page);
-  return spaceValues(state)
-    .set('regions', state.regions)
-    .set('cards.open', { version: 1, open: state.cardsOpen })
-    .set('destination', page === null ? null : { version: 1, destination: page.kind === 'projects' ? { kind: 'projects' } : page })
-    .set('projects.open', project === null ? null : { version: 1, project });
-}
 
 // What of the state is stored; anything else (a drag, the Overview, the dialog) schedules nothing.
 const STORED: readonly (keyof LayoutState)[] = [

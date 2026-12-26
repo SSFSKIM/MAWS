@@ -108,6 +108,11 @@ export const ENDPOINT_CAPABILITIES = [
   // session; a device sends a machine that option only when its `h2` listed it (SPECULATIVE_ACQUIRE_CAPABILITY), since an
   // older one refuses the field as malformed.
   'rl2.speculative-acquire',
+  // 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md): this endpoint offers
+  // `session.terminalRecord`, and serves the record it answers by its app session id (offers.ts' TERMINAL_ROWS and the
+  // `checkout` feed) to a caller who views the terminal session; a device asks neither of a machine whose `h2` did not
+  // list it (TERMINAL_RECORDS_CAPABILITY), since an older one ranks nobody on such an id.
+  'rl2.terminal-records',
   // The hosted store's H8 (T1; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 5): the kinds this
   // daemon's settings have it send to the hub, each listed exactly while they do (`Endpoint`'s `#lists`). Not an offer:
   // a device that reads the hub's copy takes a kind not listed as switched off here, so a copy left behind by a machine

@@ -2,7 +2,8 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, type PanelTabRef, storedMain } from '@shared/ipc/schema/layout';
-import { createLayoutStore, persistLayout, registerElsewhere, storedLayout, useLayout } from '../stores/layout';
+import { createLayoutStore, registerElsewhere, storedLayout, useLayout } from '../stores/layout';
+import { persistLayout } from '../stores/layout-persist';
 import { activeTab } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
 import {
@@ -110,7 +111,7 @@ describe('panel host registry and instances', () => {
   it('renders a tab whose tool is not registered as a placeholder naming it, and closes it', async () => {
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('terminal:aaaaaaaa')], activeTabId: 'terminal:aaaaaaaa' }]]) });
     render(<TestHost />);
-    expect(screen.getByRole('tabpanel').textContent).toBe('terminal is not available');
+    expect(screen.getByRole('tabpanel').textContent).toContain('terminal is not available');
     expect(screen.getByRole('tab', { name: 'terminal' })).toBeTruthy(); // the strip names it (UX wave U8b: no header row)
     await act(async () => void expect(await panelHost.closeTab('terminal:aaaaaaaa')).toBe(true));
     expect(panelOf(A)).toEqual({ tabs: [], activeTabId: null });

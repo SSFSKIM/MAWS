@@ -9,6 +9,7 @@ import { useCallback, useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { BandNothingDrawn, drawnTree, SurfaceSite } from '../../engine-surface';
 import { useCells } from '../../engine-surface/cells';
+import { useSavedDrawings } from '../../engine-surface/saved-drawings';
 import type { SiteAnswer } from '../../engine-surface';
 import { BandMenu } from './BandMenu';
 import { shownBand, useHiddenRows } from './band-rows';
@@ -25,6 +26,7 @@ const MODE_BUTTONS = '[&_button.border]:border-transparent [&_button.border]:bg-
 const HINT_CLASS = 'min-w-0 truncate px-3 text-ui-sm text-fg-faint';
 
 export function PluginBand({ appSessionId, working }: { appSessionId: AppSessionId; working: boolean }) {
+  useSavedDrawings(appSessionId);
   const ref = useRef<HTMLDivElement>(null);
   const hidden = useHiddenRows((s) => s.mods);
   const shown = useCallback((answer: SiteAnswer) => shapedBand(answer, shownBand(answer, hidden)), [hidden]);

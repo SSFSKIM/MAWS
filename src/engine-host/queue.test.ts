@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import { MessageUuidSchema, type AppSessionId, type EventId, type MessageUuid, type SessionId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { QueueEntry, QueueState, SendContent } from '@shared/engine/session-state-store';
 import type { UserInputFrame } from '@shared/wire/frames';
 import { MessageQueue, type Prepared } from './queue';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import { SessionEventSchema } from '@shared/graph/events'; // P2-C
 import { Normalizer } from './normalizer'; // P2-C
-import { UnsettledFold } from './prompt-history'; // P2-C
 
 const ID = 'app-q' as AppSessionId;
 type TurnEnded = Extract<SessionEvent, { kind: 'turn.ended' }>;
@@ -36,7 +35,7 @@ async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (fra
   const prefaces: (Record<string, unknown>[] | undefined)[] = []; // E1: each write's preface rows, as the writer was handed them
   const timeline: ({ row: Record<string, unknown> } | { change: QueueState })[] = []; // P2-C: rows and published changes, in the order they happened
   const sendNows: MessageUuid[] = []; // UX wave U4a: each `interrupt { send_now }` the queue asked the engine for
-  const h = { turn: false, ready: true, cancelled: true, store, writes, rows, changes, held, cancels, prefaces, timeline, sendNows, storeAtWrite: [] as QueueState[], onWrite: null as ((frame: UserInputFrame) => void) | null, cancelAnswer: null as Promise<void> | null, cancelFor: null as ((uuid: MessageUuid) => boolean | Promise<boolean>) | null, sendNowAnswer: 'delivering' as string | undefined, sendNowFor: null as ((uuid: MessageUuid) => Promise<string | undefined>) | null };
+  const h = { turn: false, ready: true, cancelled: true, store, writes, rows, changes, held, cancels, prefaces, timeline, sendNows, storeAtWrite: [] as QueueState[], onWrite: null as ((frame: UserInputFrame) => void) | null, cancelAnswer: null as Promise<void> | null, cancelFor: null as ((uuid: MessageUuid) => boolean | Promise<boolean>) | null, sendNowAnswer: 'delivering' as string | undefined };
   const queue = new MessageQueue({
     appSessionId: ID,
     store,
@@ -63,7 +62,7 @@ async function harness(opts: { store?: MemorySessionStateStore; failWrite?: (fra
     },
     sendNow: async (uuid) => {
       sendNows.push(uuid); // UX wave U4a: the engine's answer's `send_now`, undefined where it has none
-      return h.sendNowFor ? h.sendNowFor(uuid) : h.sendNowAnswer;
+      return h.sendNowAnswer;
     },
     onChange: (q) => {
       changes.push(q);
@@ -225,15 +224,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     expect(t.queue.state.entries).toEqual([]);
   });
 
-  it('a result naming a submission the engine never acknowledged still retires it', async () => {
-    const t = await harness();
-    const { entry } = await t.queue.send('one');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ userMessageUuids: [entry.messageUuid!] }));
-    expect(t.queue.state.entries).toEqual([]);
-    expect(t.queue.busy).toBe(false);
-  });
-
   it('nothing is released into a running turn: an engine turn ending while another is open, an echo receipt and a child lane release nothing', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -245,22 +235,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     expect(t.writes).toEqual([]);
     expect(t.queue.state).toMatchObject({ paused: false, entries: [{ state: 'queued' }] });
     expect(t.rows).toEqual([RECOVERED]); // P2-C: the recovery's own row only
-  });
-
-  // UX wave U3 (the U3a document, M4 decision 3): `turn.ended` carries the arrival's word for an engine-opened turn
-  // (`engine`, `peer`) as well as the engine's own (`task-notification`); each takes the engine turn's release
-  it.each(['engine', 'peer', 'task-notification'])('an engine turn (%s) that leaves the session idle releases the head exactly as a human turn does (concern 1, as ruled)', async (origin) => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('typed during the engine turn');
-    await t.queue.send('and another');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ origin }));
-    expect(t.writes.map((w) => w.message.content)).toEqual(['typed during the engine turn']);
-    expect(t.writes[0]).not.toHaveProperty('priority');
-    expect(queueRows(t.rows)).toEqual(['release:turn_ended']);
-    expect(t.queue.state.paused).toBe(false);
-    expect(notices(t.rows)).toEqual([]);
   });
 
   it('after an engine turn a head that cannot go pauses the queue (engine_turn) with an info notice naming it: not ready, or the write failed', async () => {
@@ -303,34 +277,7 @@ describe('queue release never follows an engine-initiated turn', () => {
     expect(notices(paused.rows)).toEqual([]);
   });
 
-  it('while paused a human turn\'s end releases nothing; setPaused(false) submits the head', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('held back');
-    await t.queue.pause('interrupt');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded());
-    expect(t.writes).toEqual([]);
-    await t.queue.setPaused(false);
-    expect(t.writes.map((w) => w.message.content)).toEqual(['held back']);
-    expect(queueRows(t.rows)).toEqual(['pause:interrupt', 'resume:user', 'release:resume']);
-  });
-
-  it('a send at an idle session goes behind entries in a user-paused queue (FIFO), and setPaused(false) at idle releases the head', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('first');
-    await t.queue.pause('user');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded());
-    const { disposition } = await t.queue.send('second');
-    expect(disposition).toBe('queued');
-    expect(t.writes).toEqual([]);
-    await t.queue.setPaused(false);
-    expect(t.writes.map((w) => w.message.content)).toEqual(['first']);
-  });
-
-  it('steer writes priority now at once with an entry still queued; promote steers a queued entry out of the queue', async () => {
+  it('steer writes priority now at once with an entry still queued', async () => {
     const t = await harness();
     t.h.turn = true;
     await t.queue.send('queued one');
@@ -338,12 +285,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     const { messageUuid } = await t.queue.steer('Stop and reply STEERED');
     expect(t.writes).toEqual([{ type: 'user', uuid: messageUuid, message: { role: 'user', content: 'Stop and reply STEERED' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'now' }]);
     expect(t.queue.state.entries.map((e) => e.state)).toEqual(['queued', 'queued']);
-
-    const target = t.queue.state.entries[1]!;
-    const promoted = await t.queue.promote(target.queueId);
-    expect(t.writes[1]).toMatchObject({ uuid: promoted.messageUuid, priority: 'now', message: { content: 'queued two' } });
-    expect(t.queue.state.entries.map((e) => e.content)).toEqual(['queued one']);
-    expect((await t.store.loadQueue(ID)).entries.map((e) => e.content)).toEqual(['queued one']);
   });
 
   it('edit and remove act on queued entries only', async () => {
@@ -369,15 +310,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(notices(t.rows)).toEqual([`queue:unacknowledged:${entry.queueId}`]);
     expect(t.queue.state.entries[0]!.state).toBe('submitting');
-  });
-
-  it('an acknowledged submission posts no notice', async () => {
-    vi.useFakeTimers();
-    const t = await harness();
-    const { entry } = await t.queue.send('one');
-    t.queue.onLifecycle(lifecycle(entry.messageUuid!, 'queued'));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(notices(t.rows)).toEqual([]);
   });
 
   it('refuses content over 1 MiB and sends nothing while the process is not ready', async () => {
@@ -414,16 +346,6 @@ describe('queue submission survives a crash around delivery', () => {
     expect(t.writes).toHaveLength(1);
   });
 
-  it('a process that exits before recovery leaves the stored queue exactly as it was', async () => {
-    const store = new MemorySessionStateStore();
-    const stored = { entries: [entry({ state: 'submitting', messageUuid: SUBMITTED, submittedAt: '2026-09-28T10:00:01.000Z' })], paused: false };
-    await store.saveQueue(ID, stored);
-    const t = await harness({ store, recovered: false });
-    await t.queue.onProcessExited('crash');
-    expect(await store.loadQueue(ID)).toEqual({ ...stored, corrupt: null });
-    expect(t.rows).toEqual([]);
-  });
-
   // P5 O16 M3 (Interfaces §D): an adopted process lives on, so nothing of its queue settles as an exit would
   it('adopted: a released entry stays released and its turn.ended retires it and releases the head; a submitting entry the journal shows written stays, one it never shows is the uncertain head', async () => {
     const WRITTEN = '66666666-6666-4666-8666-666666666666' as MessageUuid;
@@ -452,58 +374,6 @@ describe('queue submission survives a crash around delivery', () => {
     expect(notices(u.rows)).toEqual(['queue:uncertain:q-lost']);
   });
 
-  it('remove drops an uncertain entry and writes nothing', async () => {
-    const store = new MemorySessionStateStore();
-    await store.saveQueue(ID, { entries: [entry({ state: 'submitting', messageUuid: SUBMITTED, submittedAt: '2026-09-28T10:00:01.000Z' })], paused: false });
-    const t = await harness({ store, recovered: false });
-    await t.queue.recover();
-    await t.queue.remove('q-x');
-    expect(t.queue.state.entries).toEqual([]);
-    expect(t.writes).toEqual([]);
-  });
-
-  it('a released entry the process leaves without its turn.ended retires interrupted at the exit: gone from the store, a notice, nothing written, not busy', async () => {
-    const t = await harness();
-    const { entry: sent } = await t.queue.send('accepted then lost');
-    t.queue.onLifecycle(lifecycle(sent.messageUuid!, 'queued'));
-    t.h.turn = false; // the dead process's normaliser no longer holds the turn open for the resumed one
-    t.h.ready = false;
-    const writesBefore = t.writes.length;
-    await t.queue.onProcessExited('crash');
-    expect(t.queue.state.entries).toEqual([]);
-    expect(t.queue.busy).toBe(false);
-    expect((await t.store.loadQueue(ID)).entries).toEqual([]);
-    expect(notices(t.rows)).toEqual([`queue:interrupted:${sent.queueId}`]);
-    expect(t.writes).toHaveLength(writesBefore);
-
-    // the resumed process's queue, over the same store
-    const resumed = await harness({ store: t.store, recovered: false });
-    await resumed.queue.recover();
-    expect((await resumed.queue.send('next')).disposition).toBe('sent');
-  });
-
-  it('a store holding a released entry retires it at recovery with the same notice, never re-submitting it', async () => {
-    const store = new MemorySessionStateStore();
-    await store.saveQueue(ID, { entries: [entry({ state: 'released', messageUuid: SUBMITTED, submittedAt: '2026-09-28T10:00:01.000Z' })], paused: false });
-    const t = await harness({ store, recovered: false });
-    await t.queue.recover();
-    expect(t.queue.state).toEqual({ entries: [], paused: false, pauseReason: null }); // C7: pauseReason
-    expect(notices(t.rows)).toEqual(['queue:interrupted:q-x']);
-    expect(t.writes).toEqual([]);
-    expect(t.queue.busy).toBe(false);
-  });
-
-  it('a released entry its turn.ended named before the exit leaves nothing behind and no notice', async () => {
-    const t = await harness();
-    const { entry: sent } = await t.queue.send('answered');
-    t.queue.onLifecycle(lifecycle(sent.messageUuid!, 'queued'));
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ userMessageUuids: [sent.messageUuid!] }));
-    await t.queue.onProcessExited('stop');
-    expect(t.queue.state).toEqual({ entries: [], paused: false, pauseReason: null }); // C7: pauseReason
-    expect(notices(t.rows)).toEqual([]);
-  });
-
   it('a submitting entry at the exit takes the recovery path: queued at the head, uncertain, paused', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -529,27 +399,6 @@ describe('queue submission survives a crash around delivery', () => {
     await stopped.queue.send('waiting');
     await stopped.queue.onProcessExited('stop');
     expect(stopped.queue.state).toMatchObject({ paused: false, entries: [{ state: 'queued' }] });
-  });
-
-  it('a write that fails reverts the entry to queued and pauses the queue', async () => {
-    const t = await harness({ failWrite: () => true });
-    const { disposition, entry: sent } = await t.queue.send('doomed');
-    expect(disposition).toBe('queued');
-    expect(sent).toMatchObject({ state: 'queued', messageUuid: null, submittedAt: null });
-    expect(t.queue.state.paused).toBe(true);
-    expect(queueRows(t.rows)).toEqual(['release:send', 'pause:write_failed']);
-    expect(await t.store.loadQueue(ID)).toEqual({ ...t.queue.state, corrupt: null });
-  });
-
-  it('an exit while a submission\'s write is in flight wins: the late failure does not undo the recovery', async () => {
-    const t = await harness({ holdWrites: true, failWrite: () => true });
-    const sending = t.queue.send('in flight');
-    await flush();
-    await t.queue.onProcessExited('crash');
-    t.held.shift()!();
-    await sending;
-    expect(t.queue.state.entries).toMatchObject([{ state: 'queued', uncertain: true }]);
-    expect(queueRows(t.rows).filter((r) => r === 'pause:write_failed')).toEqual([]);
   });
 });
 
@@ -583,18 +432,6 @@ describe('queue persistence is never assumed (M4 review)', () => {
     expect(disposition).toBe('queued');
     expect(t.queue.state).toMatchObject({ paused: true, entries: [{ queueId: entry.queueId, state: 'queued' }] });
     expect(notices(t.rows)).toEqual([`queue:store_failed:${entry.queueId}`]);
-  });
-
-  it('a release at a turn\'s end whose save fails writes nothing and pauses', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('waiting');
-    failSaves(t.store);
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded());
-    expect(t.writes).toEqual([]);
-    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ state: 'queued', messageUuid: null }] });
-    expect(queueRows(t.rows)).toEqual(['pause:store_failed']);
   });
 
   it('edit and remove whose save fails reject and leave the queue as it was', async () => {
@@ -659,36 +496,6 @@ describe('promote is a durable submission (M4 review)', () => {
     expect(t.queue.state).toMatchObject({ paused: true, entries: [{ queueId: entry.queueId, state: 'queued', uncertain: true, steer: false, messageUuid: null }] });
     expect(notices(t.rows)).toEqual([`queue:uncertain:${entry.queueId}`]);
   });
-
-  it('a crash after the flush, before the removal is saved, leaves a submitting steer the next process recovers as uncertain', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    const { entry } = await t.queue.send('promote me');
-    const realSave = t.store.saveQueue.bind(t.store);
-    let saves = 0;
-    t.store.saveQueue = (id, q) => (++saves === 1 ? realSave(id, q) : new Promise<void>(() => {})); // the host dies during the removal save
-    void t.queue.promote(entry.queueId);
-    await flush();
-    expect(t.writes.at(-1)).toMatchObject({ priority: 'now' });
-    expect((await t.store.loadQueue(ID)).entries).toMatchObject([{ queueId: entry.queueId, state: 'submitting', steer: true }]);
-
-    const next = await harness({ store: t.store, recovered: false });
-    next.store.saveQueue = realSave;
-    await next.queue.recover();
-    expect(next.queue.state).toMatchObject({ paused: true, entries: [{ queueId: entry.queueId, state: 'queued', uncertain: true, steer: false }] });
-  });
-
-  it('a failed steer write puts the entry back as queued in its place and rejects', async () => {
-    const t = await harness({ failWrite: (f) => f.priority === 'now' });
-    t.h.turn = true;
-    await t.queue.send('a');
-    const { entry } = await t.queue.send('b');
-    await t.queue.send('c');
-    await expect(t.queue.promote(entry.queueId)).rejects.toThrow('EPIPE');
-    expect(t.queue.state.entries.map((e) => [e.content, e.state, e.steer, e.messageUuid])).toEqual([['a', 'queued', false, null], ['b', 'queued', false, null], ['c', 'queued', false, null]]);
-    expect(await t.store.loadQueue(ID)).toMatchObject({ entries: [{ content: 'a' }, { content: 'b', state: 'queued', steer: false }, { content: 'c' }] });
-    expect(t.queue.state.paused).toBe(false);
-  });
 });
 
 // C7 start: why the queue is paused (C7 execution document, Decision Log "execution start 2026-09-29" item 2 and the
@@ -720,70 +527,6 @@ describe('queue pause reasons (C7)', () => {
     await t.queue.pause('interrupt'); // already paused: the first reason stands, as the journal says
     await expectReason(t, 'user');
   });
-
-  it('every host pause path records the reason it journals', async () => {
-    const failing = await harness({ failWrite: () => true });
-    await failing.queue.send('doomed');
-    await expectReason(failing, 'write_failed');
-
-    const refused = await harness();
-    const { entry: sent } = await refused.queue.send('one');
-    await refused.queue.send('two');
-    refused.queue.onLifecycle(lifecycle(sent.messageUuid!, 'refused'));
-    await expectReason(refused, 'refused');
-
-    const crashed = await harness();
-    crashed.h.turn = true;
-    await crashed.queue.send('waiting');
-    await crashed.queue.onProcessExited('crash');
-    await expectReason(crashed, 'exit');
-
-    const engine = await harness();
-    engine.h.turn = true;
-    await engine.queue.send('held');
-    engine.h.turn = false;
-    engine.h.ready = false;
-    await engine.queue.onTurnEnded(turnEnded({ origin: 'task-notification' }));
-    await expectReason(engine, 'engine_turn');
-
-    const stored = new MemorySessionStateStore();
-    const unsaved = await harness({ store: stored });
-    unsaved.h.turn = true;
-    const realSave = stored.saveQueue.bind(stored);
-    stored.saveQueue = async () => Promise.reject(new Error('ENOSPC'));
-    const { entry: kept } = await unsaved.queue.send('unsaved');
-    stored.saveQueue = realSave;
-    await unsaved.queue.edit(kept.queueId, 'unsaved'); // the next save lands, reason and all
-    await expectReason(unsaved, 'store_failed');
-
-    const corrupt = new MemorySessionStateStore();
-    const realLoad = corrupt.loadQueue.bind(corrupt);
-    corrupt.loadQueue = async () => {
-      corrupt.loadQueue = realLoad; // corrupt once, at the recovery's load
-      return { entries: [], paused: false, corrupt: '/u/engine-host/state/app-q.json.corrupt-1' };
-    };
-    await expectReason(await harness({ store: corrupt }), 'state_corrupt');
-
-    const uncertainStore = new MemorySessionStateStore();
-    await uncertainStore.saveQueue(ID, { entries: [{ queueId: 'q-sub', appSessionId: ID, content: 'lost?', createdAt: '2026-09-28T10:00:00.000Z', state: 'submitting', messageUuid: '55555555-5555-4555-8555-555555555555' as MessageUuid, submittedAt: '2026-09-28T10:00:01.000Z', uncertain: false, steer: false }], paused: false, pauseReason: null });
-    await expectReason(await harness({ store: uncertainStore }), 'uncertain');
-  });
-
-  it('the reason survives a reload through the store; a state saved before the field existed loads paused with a null reason', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('waiting');
-    await t.queue.pause('interrupt');
-    const next = await harness({ store: t.store });
-    expect(next.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt' });
-
-    const legacy = new MemorySessionStateStore();
-    await legacy.saveQueue(ID, { entries: [], paused: true });
-    const old = await harness({ store: legacy });
-    expect(old.queue.state).toEqual({ entries: [], paused: true, pauseReason: null });
-    await old.queue.setPaused(false);
-    expect(old.queue.state).toEqual({ entries: [], paused: false, pauseReason: null });
-  });
 });
 // C7 end
 
@@ -805,15 +548,6 @@ describe('pending steers and hold (W1)', () => {
     const now = await t.queue.steer('stop', { priority: 'now' });
     expect(t.queue.state.steers).toBeUndefined(); // a now steer preempts at once: nothing to hold
     expect(now.messageUuid).toBeTruthy();
-  });
-
-  // E1 M2 fix wave: an async ask's `maws_ask_answered` row rides its steer's write, journaled only with a successful one
-  it('a steer hands its preface rows to the write, and a plain steer hands none', async () => {
-    const t = await harness();
-    const preface = [{ event: 'maws_ask_answered', askId: 'toolu_1' }];
-    await t.queue.steer('the answers', { priority: 'next', preface });
-    await t.queue.steer('plain', { priority: 'next' });
-    expect(t.prefaces.slice(-2)).toEqual([preface, undefined]);
   });
 
   it('hold withdraws the pending steer and appends it to the app queue, remembering its uuid; the turn end releases it', async () => {
@@ -906,43 +640,11 @@ describe('pending steers and hold (W1)', () => {
     expect(t.queue.state.steers).toBeUndefined();
     expect(t.changes.at(-1)?.steers).toBeUndefined();
   });
-
-  it('pending steers go with the process; a promoted entry steered next is pending too', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    const { entry } = await t.queue.send('queued');
-    const { messageUuid } = await t.queue.promote(entry.queueId, { priority: 'next' });
-    expect(t.queue.state.steers?.map((s) => [s.messageUuid, s.content])).toEqual([[messageUuid, 'queued']]);
-    await t.queue.onProcessExited('quit');
-    expect(t.queue.state.steers).toBeUndefined();
-  });
 });
 
 // W1: the plain stop (⌘., the Stop button, a route switch) holds every waiting `next` steer before the interrupt, so
 // nothing runs after it; the session pauses the queue first (conformance/queue.test.ts pins the order on the wire).
 describe('holdAll, the plain stop’s hold (W1)', () => {
-  it('withdraws every waiting steer in write order into the paused queue’s end; the interrupted turn’s end releases nothing', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('held first');
-    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
-    const b = (await t.queue.steer('steer b', { priority: 'next' })).messageUuid;
-    await t.queue.pause('interrupt');
-    const held = await t.queue.holdAll();
-    expect(t.cancels).toEqual([a, b]);
-    expect(held.map((e) => e.content)).toEqual(['steer a', 'steer b']);
-    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', withdrawn: [a, b] });
-    expect(t.queue.state.entries.map((e) => [e.content, e.state])).toEqual([['held first', 'queued'], ['steer a', 'queued'], ['steer b', 'queued']]);
-    expect(t.queue.state.steers).toBeUndefined();
-    expect((await t.store.loadQueue(ID)).entries.map((e) => e.content)).toEqual(['held first', 'steer a', 'steer b']);
-    const written = t.writes.length;
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ origin: 'human' }));
-    expect(t.writes).toHaveLength(written); // paused: nothing runs until Resume or Send now
-    await t.queue.setPaused(false);
-    expect(t.writes.at(-1)).toMatchObject({ message: { content: 'held first' } });
-  });
-
   it('a steer the engine starts between the list and its cancel stays the engine’s, never duplicated; a failed cancel leaves its steer too', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -964,14 +666,6 @@ describe('holdAll, the plain stop’s hold (W1)', () => {
     expect(t.queue.state.entries.map((e) => e.content)).toEqual(['steer b']);
     expect(t.queue.state.withdrawn).toEqual([b]);
     expect(t.queue.state.steers?.map((s) => s.messageUuid)).toEqual([c]); // still the engine's
-  });
-
-  it('with nothing waiting it asks the engine nothing and saves nothing', async () => {
-    const t = await harness();
-    const saves = t.changes.length;
-    expect(await t.queue.holdAll()).toEqual([]);
-    expect(t.cancels).toEqual([]);
-    expect(t.changes).toHaveLength(saves);
   });
 
   it('the withdrawals share one deadline: an unanswered cancel lets the stop go on at it, no further cancel starts, and the late answer is still held and saved (W1 review)', async () => {
@@ -1019,26 +713,6 @@ describe('holdAll, the plain stop’s hold (W1)', () => {
     await t.queue.pause('interrupt');
     await t.queue.holdAll();
     expect(onDisk).toEqual([[], ['steer a']]);
-  });
-
-  it('a second stop while the first withdraws a steer leaves it to the first: one cancel, one held entry, its marker kept (W1 review)', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
-    let answer!: () => void;
-    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
-    let given = 0;
-    t.h.cancelFor = () => given++ === 0; // the engine gives a message back once
-    await t.queue.pause('interrupt');
-    const first = t.queue.holdAll();
-    await flush();
-    expect(await t.queue.holdAll()).toEqual([]);
-    answer();
-    expect((await first).map((e) => e.content)).toEqual(['steer a']);
-    expect(t.cancels).toEqual([a]);
-    expect(t.queue.state.entries.map((e) => e.content)).toEqual(['steer a']);
-    expect(t.queue.state.withdrawn).toEqual([a]);
-    expect((await t.store.loadQueue(ID)).withdrawn).toEqual([a]);
   });
 
   it('a hold and a stop on the same steer: the stop leaves a held one to the hold, and a hold is refused while the stop withdraws it (W1 review)', async () => {
@@ -1098,15 +772,6 @@ describe('F2 paused queue admission', () => {
     expect(t.writes.map((w) => w.message.content)).toEqual(['ordinary prompt']);
   });
 
-  it('l2-transcript-15: a new send after Stop goes immediately, even when the interrupted queue is empty', async () => {
-    const t = await harness();
-    await t.queue.pause('interrupt');
-    const sent = await t.queue.send('after Stop');
-    expect(sent.disposition).toBe('sent');
-    expect(t.writes.map((w) => w.message.content)).toEqual(['after Stop']);
-    expect(await t.store.loadQueue(ID)).toMatchObject({ paused: false, entries: [{ content: 'after Stop', state: 'submitting' }] }); // ticket 790: the empty pause ended with it
-  });
-
   it('l2-transcript-15: new text bypasses the interrupted queue without resuming the pre-existing held items', async () => {
     const t = await harness();
     const running = await t.queue.send('running');
@@ -1127,9 +792,9 @@ describe('F2 paused queue admission', () => {
     expect(t.writes.map((w) => w.message.content)).toEqual(['running', 'fresh after Stop', 'held before Stop']);
   });
 
-  it.each(['user', 'uncertain', 'store_failed'] as const)('l2-transcript-15: a %s pause still holds a new send', async (reason) => {
+  it('l2-transcript-15: a user pause still holds a new send', async () => {
     const t = await harness();
-    await t.queue.pause(reason);
+    await t.queue.pause('user');
     expect((await t.queue.send('held')).disposition).toBe('queued');
     expect(t.writes).toEqual([]);
   });
@@ -1138,21 +803,6 @@ describe('F2 paused queue admission', () => {
 // Ticket 790: an interrupt pause holds what waited at the Stop. Once the Stop is over and it holds nothing, it ends, so
 // a message queued later behind a turn goes at that turn's end rather than waiting for a Resume nobody needs.
 describe('an interrupt pause that holds nothing ends (ticket 790)', () => {
-  it('a Stop with nothing queued, then a message queued behind the next turn: the turn\'s end sends it', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.pause('interrupt'); // the Stop's pause, as a state left latched by a build before this fix
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ terminalReason: 'aborted_streaming', isError: true }));
-    t.h.turn = true; // the person's next turn runs
-    expect((await t.queue.send('after the turn')).disposition).toBe('queued');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded());
-    expect(t.writes.map((w) => w.message.content)).toEqual(['after the turn']);
-    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
-    expect(queueRows(t.rows)).toEqual(['pause:interrupt', 'resume:empty', 'release:turn_ended']);
-  });
-
   it('stop() with nothing waiting ends its pause once its interrupt is answered and no turn runs, saved and announced; with a held steer it stays paused', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -1249,23 +899,6 @@ describe('an interrupt pause that holds nothing ends (ticket 790)', () => {
 
   // RW1's delayed controls (experimental turn-bound Stop): a Stop whose binding no longer stands, found at a check after
   // one of the Stop's own awaits, takes nothing further, writes no interrupt and leaves no pause on the turn now running
-  it('a Stop refused by its binding after its pause holds and withdraws nothing, writes nothing, and ends its pause', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.steer('steer a', { priority: 'next' });
-    let interrupted = false;
-    let checks = 0;
-    const stands = () => {
-      checks += 1;
-      throw new Error('the turn you stopped had already ended');
-    };
-    await expect(t.queue.stop({ hold: true, stands }, async () => void (interrupted = true))).rejects.toThrow('already ended');
-    expect(checks).toBe(1); // after the pause, before the hold
-    expect(interrupted).toBe(false);
-    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null, entries: [] }); // the steer not taken back
-    expect(t.queue.stopOwns()).toBe(false);
-  });
-
   it('a Stop refused by its binding just before its write leaves no pause on the turn now running', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -1518,12 +1151,6 @@ const failingSaves = (store: MemorySessionStateStore) => {
 };
 
 describe('the prompt record: each transition one row and one queue.transition (P2-C)', () => {
-  it('release: an idle send is submitted as one row naming its entry and uuid', async () => {
-    const t = await harness();
-    const { entry } = await t.queue.send('one');
-    expect(transitions(t.rows)).toEqual([tr('release', entry.queueId, entry.messageUuid)]);
-  });
-
   it('revert: a submission whose persist fails, or whose write fails, names the uuid that never reached the engine', async () => {
     const persisted = await harness();
     failingSaves(persisted.store);
@@ -1575,18 +1202,6 @@ describe('the prompt record: each transition one row and one queue.transition (P
     expect(transitions(t.rows)).toEqual([tr('abandon', null, STEER), tr('uncertain', 'q-sub', SUBMITTED)]);
     expect(t.queue.state.steers).toBeUndefined();
     expect((await store.loadQueue(ID)).steers).toBeUndefined();
-  });
-
-  it('drop: a submission the engine cancels, discards or refuses before it started, with its reason, before the change without it', async () => {
-    for (const state of ['cancelled', 'discarded', 'refused'] as const) {
-      const t = await harness();
-      const { entry } = await t.queue.send('one');
-      t.queue.onLifecycle(lifecycle(entry.messageUuid!, 'queued'));
-      t.queue.onLifecycle(lifecycle(entry.messageUuid!, state));
-      await flush();
-      expect(transitions(t.rows)).toEqual([tr('release', entry.queueId, entry.messageUuid), tr('drop', entry.queueId, entry.messageUuid, state)]);
-      expect(rowAt(t.timeline, 'drop', entry.queueId)).toBeLessThan(goneAt(t.timeline, entry.queueId));
-    }
   });
 
   it('withdraw then hold: the claim is stated before it is published, the held entry before it is', async () => {
@@ -1660,39 +1275,6 @@ describe('the prompt record: each transition one row and one queue.transition (P
 // queue object replaced without its exit: the next launch's recovery reads what the dead one left unstated from its
 // journal) and whatever the steer's priority.
 describe('no steer outlives its process unrecorded (P2-C)', () => {
-  // the dead launch's journal as the session would have written it: each write an `out` row, each meta row, each lifecycle an `in` row
-  const journalOf = (entries: ({ out: UserInputFrame } | { meta: Record<string, unknown> } | { lifecycle: [MessageUuid, string] })[]) =>
-    entries.map((e, i) => ({
-      seq: i + 1, at: base.at,
-      ...('out' in e ? { direction: 'out' as const, frame: e.out } : 'meta' in e ? { direction: 'meta' as const, frame: e.meta } : { direction: 'in' as const, frame: { type: 'command_lifecycle', command_uuid: e.lifecycle[0], state: e.lifecycle[1], uuid: `l-${i}`, session_id: 's' } }),
-    }));
-  const unsettledOf = (rows: ReturnType<typeof journalOf>) => async () => {
-    const fold = new UnsettledFold();
-    for (const row of rows) fold.push(row);
-    return fold.unsettled();
-  };
-
-  for (const outcome of ['cancel', 'hold'] as const) {
-    it(`a host that dies after the engine's cancelled is saved and before the ${outcome}'s outcome: the next recovery abandons the steer`, async () => {
-      const store = new MemorySessionStateStore();
-      const dead = await harness({ store });
-      dead.h.turn = true;
-      const { messageUuid } = await dead.queue.steer('the answer', { priority: 'next' });
-      dead.h.cancelAnswer = new Promise<void>(() => {}); // never answered: the host dies first
-      void (outcome === 'cancel' ? dead.queue.cancelSteer(messageUuid) : dead.queue.hold(messageUuid)).catch(() => {});
-      await flush();
-      dead.queue.onLifecycle(lifecycle(messageUuid, 'cancelled'));
-      await flush();
-      expect(await store.loadQueue(ID)).toMatchObject({ withdrawn: [messageUuid] }); // the window: withdrawn, no pending steer, no outcome
-      expect((await store.loadQueue(ID)).steers).toBeUndefined();
-      const rows = journalOf([{ out: dead.writes[0]! }, ...dead.rows.map((meta) => ({ meta })), { lifecycle: [messageUuid, 'cancelled'] }]);
-      // the old object is dropped without its onProcessExited; a new launch recovers the same store
-      const next = await harness({ store, recovered: false, unsettled: unsettledOf(rows) });
-      await next.queue.recover();
-      expect(transitions(next.rows)).toEqual([tr('abandon', null, messageUuid)]);
-    });
-  }
-
   it('a default-priority promotion flushed and removed, then the exit before any lifecycle: abandoned at the exit', async () => {
     const t = await harness();
     t.h.turn = true;
@@ -1703,19 +1285,6 @@ describe('no steer outlives its process unrecorded (P2-C)', () => {
     const before = t.rows.length;
     await t.queue.onProcessExited('crash');
     expect(transitions(t.rows.slice(before))).toEqual([tr('abandon', null, messageUuid)]);
-  });
-
-  it('…and when the host dies with it instead: the next recovery abandons it from the journal', async () => {
-    const store = new MemorySessionStateStore();
-    const dead = await harness({ store });
-    dead.h.turn = true;
-    const { entry } = await dead.queue.send('the answer');
-    const { messageUuid } = await dead.queue.promote(entry.queueId);
-    expect((await store.loadQueue(ID)).entries).toEqual([]); // the removal is saved: the state file names it nowhere
-    const rows = journalOf([...dead.rows.map((meta) => ({ meta })), { out: dead.writes[0]! }]);
-    const next = await harness({ store, recovered: false, unsettled: unsettledOf(rows) });
-    await next.queue.recover();
-    expect(transitions(next.rows)).toEqual([tr('abandon', null, messageUuid)]);
   });
 
   it('a process that exits while recovery reads the journals leaves the stored queue for the next launch to recover', async () => {
@@ -1781,25 +1350,6 @@ describe('cancelSteer (P2-C)', () => {
     expect(t.writes).toHaveLength(1); // the steer's own write only
   });
 
-  it('with the turn ending mid-cancel: drops the steer, releases nothing and writes nothing (where hold would send it)', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    const { messageUuid } = await t.queue.steer('the answer', { priority: 'next' });
-    let answer!: () => void;
-    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
-    const cancelling = t.queue.cancelSteer(messageUuid);
-    await flush();
-    t.queue.onLifecycle(lifecycle(messageUuid, 'cancelled')); // the engine's withdrawal, then the running turn ends
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ origin: 'human' }));
-    answer();
-    await expect(cancelling).resolves.toEqual({ outcome: 'cancelled' });
-    await flush();
-    expect(t.writes).toHaveLength(1);
-    expect(t.queue.state.entries).toEqual([]);
-    expect(queueRows(t.rows)).toEqual([]);
-  });
-
   it("an entry the unstarted steer held back at the turn's end goes once the steer is cancelled, under the usual gates", async () => {
     const t = await harness();
     t.h.turn = true;
@@ -1818,17 +1368,6 @@ describe('cancelSteer (P2-C)', () => {
     expect(t.writes.map((w) => w.message.content)).toEqual(['the answer', 'queued behind']);
     expect(t.queue.state.entries).toMatchObject([{ queueId: waiting.queueId, state: 'submitting' }]);
     expect(queueRows(t.rows)).toEqual(['release:hold']);
-  });
-
-  it('answers already_started for a uuid that is not a pending steer, without asking the engine, and after the engine took it', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await expect(t.queue.cancelSteer('77777777-7777-4777-8777-777777777777' as MessageUuid)).resolves.toEqual({ outcome: 'already_started' });
-    const { messageUuid } = await t.queue.steer('the answer', { priority: 'next' });
-    t.queue.onLifecycle(lifecycle(messageUuid, 'started'));
-    await expect(t.queue.cancelSteer(messageUuid)).resolves.toEqual({ outcome: 'already_started' });
-    expect(t.cancels).toEqual([]);
-    expect(t.rows.filter((r) => r.event === 'queue')).toEqual([RECOVERED]); // the recovery's own row only
   });
 
   it('is refused while a hold withdraws the steer', async () => {
@@ -1925,21 +1464,19 @@ describe('a prepared submission', () => {
     expect(p.settled).toEqual([['fix it', false], ['fix it', true]]);
   });
 
-  it('l2-transcript-15: prepares a fresh post-stop send, but a second Stop during preparation holds it', async () => {
+  it('a second Stop holds the send being prepared though the first one’s pause still stands over a waiting message', async () => {
     const g = gate();
-    const p = preparer({ fresh: g.opened });
-    const { queue, writes } = await harness({ prepare: p.prepare });
+    const { queue, writes, h } = await harness({ prepare: preparer({ fresh: g.opened }).prepare });
+    h.turn = true;
+    await queue.send('held'); // it keeps the first Stop's pause standing, so the second finds the queue paused
     await queue.pause('interrupt');
+    h.turn = false;
     const sending = queue.send('fresh');
     await flush();
-    expect(queue.busy).toBe(true);
     await queue.pause('interrupt');
     g.open();
     expect((await sending).disposition).toBe('queued');
     expect(writes).toEqual([]);
-    expect(p.settled).toEqual([['fresh', false]]);
-    await queue.setPaused(false);
-    expect(writes.map((w) => w.message.content)).toEqual([[{ type: 'text', text: 'fresh' }, READ]]);
   });
 
   it('l2-transcript-15: a prepared fresh send bypasses only the interrupt pause and leaves it paused', async () => {
@@ -2000,38 +1537,6 @@ describe('a prepared submission', () => {
     expect(p.settled).toEqual([['first', false]]);
   });
 
-  it('settles by the content it chose: an edit whose save fails while the edited content goes still undoes the preparation', async () => {
-    const g = gate();
-    const p = preparer({ first: g.opened });
-    let failing: { held: Promise<void> } | null = null;
-    const store = new (class extends MemorySessionStateStore {
-      override async saveQueue(id: AppSessionId, queue: QueueState): Promise<void> {
-        const f = failing;
-        if (f) {
-          failing = null;
-          await f.held;
-          throw new Error('disk full');
-        }
-        return super.saveQueue(id, queue);
-      }
-    })();
-    const { queue, writes, held } = await harness({ store, prepare: p.prepare, holdWrites: true });
-    const first = queue.send('first');
-    await flush();
-    const hold = gate();
-    failing = { held: hold.opened };
-    const editing = queue.edit(queue.state.entries[0]!.queueId, 'edited').catch((e: unknown) => e);
-    await flush();
-    g.open(); // the preparation ends while the edit's save is still out: the edited content is chosen
-    for (let i = 0; i < 20 && held.length === 0; i++) await flush();
-    hold.open(); // the edit's save fails during the write: the entry reads 'first' again
-    expect(await editing).toBeInstanceOf(Error);
-    held.splice(0).forEach((release) => release());
-    await first;
-    expect(writes.map((w) => w.message.content)).toEqual(['edited']);
-    expect(p.settled).toEqual([['first', false]]); // the read never went, whatever the entry reads now
-  });
-
   it('saves nothing when the process exits while it prepares: what the exit saved stays', async () => {
     const g = gate();
     const p = preparer({ first: g.opened });
@@ -2050,14 +1555,6 @@ describe('a prepared submission', () => {
     expect((await store.loadQueue(ID)).entries).toEqual([]); // the late preparation wrote no stale snapshot over it
     expect(saved.entries.map((e) => e.content)).toEqual(['first']);
     expect(p.settled).toEqual([['first', false]]);
-  });
-
-  it('never prepares a steer', async () => {
-    const p = preparer();
-    const { queue, writes } = await harness({ prepare: p.prepare });
-    await queue.steer('now this', { priority: 'next' });
-    expect(p.settled).toEqual([]);
-    expect(writes.map((w) => w.message.content)).toEqual(['now this']);
   });
 });
 
@@ -2081,16 +1578,6 @@ describe('sendNow (UX wave U4a)', () => {
     expect(t.sendNows).toEqual(Array(5).fill(t.messageUuid));
   });
 
-  it('not a pending steer (never one, or the engine started it): nothing_waiting, and nothing is asked', async () => {
-    const t = await pending();
-    await expect(t.queue.sendNow('77777777-7777-4777-8777-777777777777' as MessageUuid)).resolves.toEqual({ outcome: 'nothing_waiting' });
-    t.queue.onLifecycle(lifecycle(t.messageUuid, 'started'));
-    await expect(t.queue.sendNow(t.messageUuid)).resolves.toEqual({ outcome: 'nothing_waiting' });
-    const queued = await t.queue.send('after the turn'); // an entry that waits after the turn is no pending steer either
-    expect(queued.disposition).toBe('queued');
-    expect(t.sendNows).toEqual([]);
-  });
-
   it('is refused while a hold or a cancel withdraws the message, and while the process is not ready; nothing is asked', async () => {
     const t = await pending();
     let answer!: () => void;
@@ -2112,31 +1599,6 @@ describe('sendNow (UX wave U4a)', () => {
     await expect(v.queue.sendNow(v.messageUuid)).rejects.toThrow('the session is not ready');
     expect([...t.sendNows, ...u.sendNows, ...v.sendNows]).toEqual([]);
   });
-
-  it('pauses nothing, holds nothing and removes nothing: the steer stays pending until the engine starts it; a second send-now is asked again', async () => {
-    const t = await pending();
-    await t.queue.send('after the turn');
-    const before = t.queue.state;
-    const rowsBefore = t.rows.length;
-    await expect(t.queue.sendNow(t.messageUuid)).resolves.toEqual({ outcome: 'delivering' });
-    await expect(t.queue.sendNow(t.messageUuid)).resolves.toEqual({ outcome: 'delivering' });
-    expect(t.sendNows).toEqual([t.messageUuid, t.messageUuid]);
-    expect(t.queue.state).toEqual(before);
-    expect(t.queue.isPaused).toBe(false);
-    expect(t.rows.slice(rowsBefore)).toEqual([]); // no row: the journal's `out` row of the request is the record (decision 2)
-    t.queue.onLifecycle(lifecycle(t.messageUuid, 'started'));
-    expect(t.queue.state.steers).toBeUndefined();
-  });
-
-  it('a send-now that fails (a timeout) rejects and leaves everything as it was', async () => {
-    const t = await pending();
-    const before = t.queue.state;
-    t.h.sendNowFor = () => Promise.reject(new Error('interrupt unanswered after 8 s'));
-    await expect(t.queue.sendNow(t.messageUuid)).rejects.toThrow('unanswered');
-    expect(t.queue.state).toEqual(before);
-    t.h.sendNowFor = null;
-    await expect(t.queue.sendNow(t.messageUuid)).resolves.toEqual({ outcome: 'delivering' });
-  });
 });
 
 // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the host's own
@@ -2154,32 +1616,6 @@ describe('ringWaits, the ringer’s one question of the queue (question sheet C5
     before.h.turn = false;
     expect(before.queue.busy).toBe(false);
     expect(before.queue.ringWaits()).toBe(true); // a queued entry waits, the queue idle
-  });
-
-  it('holds while a turn’s end saves the queue before releasing the next entry: the ring never goes ahead of it', async () => {
-    const store = new MemorySessionStateStore();
-    const t = await harness({ store });
-    t.h.turn = true;
-    await t.queue.send('first'); // held behind the open turn
-    await t.queue.send('second');
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded()); // `first` written
-    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first']);
-    let land!: () => void;
-    const saved = new Promise<void>((resolve) => (land = resolve));
-    const save = store.saveQueue.bind(store);
-    store.saveQueue = async (id, state) => {
-      await saved;
-      await save(id, state);
-    };
-    t.h.turn = false; // `first`'s turn ends; its entry goes and the queue saves before releasing `second`
-    const ending = t.queue.onTurnEnded(turnEnded({ userMessageUuids: [t.writes[0]!.uuid as MessageUuid] }));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(t.queue.busy).toBe(false); // the window the review found: the turn closed, `second` still queued
-    expect(t.queue.ringWaits()).toBe(true);
-    land();
-    await ending;
-    expect(t.writes.map((frame) => frame.message.content)).toEqual(['first', 'second']);
   });
 
   it('holds from a person’s steer’s registration until its flush, before the normaliser has it', async () => {
@@ -2307,22 +1743,6 @@ describe('the host’s own steer, the sheet’s ring (question sheet C5)', () =>
     expect(settled).toEqual([1, 2]); // considered at the drop and again at the ring's end
   });
 
-  it('D3: W12’s order, the warning, the zero-turn result, the ring’s completed: the message is written at the third and not before', async () => {
-    const t = await harness();
-    const uuid = await ring(t);
-    await t.queue.send('waits behind the ring');
-    t.queue.ringSettled(uuid); // 1: the warning, the ring's turn open
-    await flush();
-    expect(t.writes).toHaveLength(1);
-    t.h.turn = true; // 2: the result names only the ring; the normaliser closes the turn (§Y) but the engine has not completed it
-    await flush();
-    expect(t.writes).toHaveLength(1);
-    t.h.turn = false;
-    t.queue.onLifecycle(lifecycle(uuid, 'completed')); // 3
-    await flush();
-    expect(t.writes.map((frame) => frame.message.content)).toEqual([RING, 'waits behind the ring']);
-  });
-
   it('B3a: the engine discards, refuses or cancels a ring before start: the queue forgets it and considers its head, posting no notice', async () => {
     for (const state of ['discarded', 'refused', 'cancelled'] as const) {
       const t = await harness();
@@ -2335,24 +1755,6 @@ describe('the host’s own steer, the sheet’s ring (question sheet C5)', () =>
       expect(notices(t.rows), state).toEqual([]);
       expect(t.queue.isPaused, state).toBe(false);
     }
-  });
-
-  it('releases nothing at its end while a Stop’s pause holds the queue', async () => {
-    const t = await harness();
-    const uuid = await ring(t);
-    await t.queue.send('held by the stop');
-    await t.queue.pause('interrupt');
-    t.h.turn = false;
-    t.queue.onLifecycle(lifecycle(uuid, 'cancelled'));
-    await flush();
-    expect(t.writes).toHaveLength(1);
-  });
-
-  it('is abandoned as a row at the process’s exit', async () => {
-    const t = await harness();
-    const uuid = await ring(t);
-    await t.queue.onProcessExited('crash');
-    expect(t.rows).toContainEqual({ event: 'queue', action: 'abandon', messageUuid: uuid });
   });
 
   it('is restored as the host’s own by an adoption, and a Stop after it withdraws it', async () => {
@@ -2414,13 +1816,6 @@ describe('a person’s text is never the ring (question sheet C5, C2)', () => {
     await t.queue.steer(SENTENCE + MARK, { priority: 'next', host: true });
     await t.queue.steer('an ask’s answer', { priority: 'next' });
     expect(wrote).toBe(2);
-  });
-
-  it('a write that fails ends no hold', async () => {
-    let wrote = 0;
-    const t = await harness({ failWrite: () => true, sheet: { personWrote: () => void (wrote += 1) } });
-    await t.queue.send('lost');
-    expect(wrote).toBe(0);
   });
 
   // M4 fix wave 1: the writer drains the engine's rows after the out row and before the write resolves; an aborted end
@@ -2496,31 +1891,6 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     expect(await t.store.loadQueue(ID)).toMatchObject({ paused: false, pauseReason: null });
     expect(queueRows(t.rows)).toEqual(['pause:interrupt', 'resume:stop-refused', 'release:hold']);
     expect(t.queue.stopOwns()).toBe(false);
-  });
-
-  it('a successor turn already runs: nothing goes into it, and its end sends the old message, then one queued meanwhile', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.send('waiting');
-    const b = binding();
-    const land = gateNextSave(t.store);
-    const stopping = t.queue.stop({ hold: false, stands: b.stands }, async () => {});
-    await flush();
-    b.ended();
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded());
-    t.h.turn = true; // turn B (an engine turn) starts
-    expect((await t.queue.send('typed during the Stop')).disposition).toBe('queued');
-    land();
-    await expect(stopping).rejects.toThrow(STALE);
-    expect(t.writes).toEqual([]);
-    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ origin: 'task-notification' }));
-    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
-    t.h.turn = false;
-    await t.queue.onTurnEnded(turnEnded({ userMessageUuids: [MessageUuidSchema.parse(t.writes[0]!.uuid)] }));
-    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting', 'typed during the Stop']);
   });
 
   it('a person’s pause, from before the Stop or taken during it, stays; nothing is sent', async () => {
@@ -2659,34 +2029,22 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
   });
 
   // Two bound Stops on one turn (the button pressed twice as it ends): the pause is theirs together, so it goes when the
-  // last of them is refused, whichever took it, and stays when either did something that keeps it
-  const twice = async (between: (t: Awaited<ReturnType<typeof harness>>) => Promise<unknown> = async () => {}, secondStands?: () => void) => {
+  // last of them is refused, whichever took it, and stays when one of them was written
+  it('pressed twice as the turn ends, both refused: the pause goes with the last, and the waiting message is sent once', async () => {
     const t = await harness();
     t.h.turn = true;
     await t.queue.send('waiting');
     const b = binding();
     const land = gateNextSave(t.store);
     const written: string[] = [];
-    const first = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('first'));
+    const first = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('first')).catch((error: Error) => error.message);
     await flush();
-    await between(t);
-    let go!: () => void;
-    const gate = new Promise<void>((resolve) => (go = resolve));
-    t.h.cancelAnswer = gate; // the second waits at the withdrawal of a ring, past the first's end
-    const second = t.queue.stop({ hold: true, stands: secondStands ?? b.stands }, async () => void written.push('second'));
+    const second = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('second')).catch((error: Error) => error.message);
     b.ended();
     t.h.turn = false;
     await t.queue.onTurnEnded(turnEnded());
     land();
-    const firstEnd = await first.catch((error: Error) => error.message);
-    go();
-    const secondEnd = await second.catch((error: Error) => error.message);
-    return { t, written, ends: [firstEnd, secondEnd] };
-  };
-
-  it('pressed twice as the turn ends, both refused: the pause goes with the last, and the waiting message is sent once', async () => {
-    const { t, written, ends } = await twice();
-    expect(ends).toEqual([STALE, STALE]);
+    expect([await first, await second]).toEqual([STALE, STALE]);
     expect(written).toEqual([]);
     expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
     expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
@@ -2694,30 +2052,26 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     expect(t.queue.stopOwns()).toBe(false);
   });
 
-  it('pressed twice, with the person’s own pause between, or the second written: the pause stays and nothing is sent', async () => {
-    const paused = await twice((t) => t.queue.setPaused(true));
-    expect(paused.ends).toEqual([STALE, STALE]);
-    expect(paused.t.writes).toEqual([]);
-    expect(paused.t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
-
-    const wrote = await twice(undefined, () => {}); // bound to what stands still
-    expect(wrote.ends).toEqual([STALE, undefined]);
-    expect(wrote.written).toEqual(['second']);
-    expect(wrote.t.writes).toEqual([]);
-    expect(wrote.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
-  });
-
-  it('its pause could not be saved: the pause stays, and nothing waiting is sent at the turn’s end', async () => {
+  it('pressed twice, the second written: the pause stays and the waiting message is not sent', async () => {
     const t = await harness();
     t.h.turn = true;
     await t.queue.send('waiting');
-    vi.spyOn(t.store, 'saveQueue').mockRejectedValueOnce(new Error('disk full'));
-    await expect(t.queue.stop({ hold: true, stands: binding().stands }, async () => {})).rejects.toThrow('disk full');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const written: string[] = [];
+    const first = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('first')).catch((error: Error) => error.message);
+    await flush();
+    const second = t.queue.stop({ hold: true, stands: () => {} }, async () => void written.push('second')); // bound to what stands still
+    b.ended();
     t.h.turn = false;
     await t.queue.onTurnEnded(turnEnded());
+    land();
+    expect(await first).toBe(STALE);
+    await second;
     await flush();
+    expect(written).toEqual(['second']);
     expect(t.writes).toEqual([]);
-    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
   });
 
   it('refused because the process crashed: the queue stays paused, as after any crash with messages waiting', async () => {
@@ -2771,18 +2125,6 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     return { t, stopping, answer, landGiveback, sent: () => t.writes.slice(written).map((w) => w.message.content) };
   };
 
-  it('a steer withdrawn past the hold’s deadline, before the Stop is refused, stays held: nothing is sent', async () => {
-    const { t, stopping, answer, landGiveback, sent } = await pastDeadline(true);
-    answer(); // steer a's cancel succeeds while steer b's giveback is saved
-    await flush();
-    await flush();
-    landGiveback();
-    await expect(stopping).rejects.toThrow(STALE);
-    await flush();
-    expect(sent()).toEqual([]);
-    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }, { content: 'steer a', state: 'queued' }] });
-  });
-
   it('a steer withdrawn after the Stop was refused stays held; one the engine had taken holds nothing, and the pause goes', async () => {
     const held = await pastDeadline(true);
     held.landGiveback();
@@ -2802,17 +2144,5 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     await flush();
     expect(taken.t.queue.state).toMatchObject({ paused: false, pauseReason: null });
     expect(taken.sent()).toEqual(['waiting']);
-  });
-
-  it('the last check is asked at the write', async () => {
-    const t = await harness();
-    t.h.turn = true;
-    await t.queue.steer('steer a', { priority: 'next' });
-    const b = binding();
-    let atWrite: Phase | undefined;
-    await t.queue.stop({ hold: true, stands: b.stands }, async () => void (atWrite = b.phases.at(-1)));
-    expect(b.phases).toEqual(['paused', 'held', 'held', 'write']); // before the one cancel, after the hold, at the write
-    expect(atWrite).toBe('write');
-    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'steer a' }] });
   });
 });

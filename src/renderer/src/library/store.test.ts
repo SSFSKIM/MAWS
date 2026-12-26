@@ -1,11 +1,11 @@
 // The renderer's library store over a fake main (the P3-L execution document, M3): the lists, rows and Spaces the
 // window watches, read on first watch and read again on every `library.changed`; a failed read keeps the last good
 // answer; an answer a newer read superseded is dropped; what nobody watches is not refreshed.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryRow, LibrarySpace } from '@shared/ipc/schema/library';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import {
-  connectLibrary, library, libraryList, libraryRow, librarySpaces, resetLibrary, spaceInstructionsOf, spaceInstructionsReadOf, watchLibraryList,
+  connectLibrary, library, libraryList, libraryRow, librarySpaces, refreshLibrary, resetLibrary, spaceInstructionsOf, spaceInstructionsReadOf, watchLibraryList,
   watchLibraryRow, watchLibrarySpaces, watchSpaceInstructions,
 } from './store';
 import { TEST_MACHINE } from '../../../../test/support/machine';
@@ -60,6 +60,53 @@ describe('a list', () => {
     await fake.reply('library.list', answer(row(2), row(1)));
     expect(libraryList(state(), { kind: 'html', pinned: true })).toMatchObject({ status: 'ready', error: null });
     expect(libraryList(state(), { kind: 'html', pinned: true }).value?.rows.map((r) => r.id)).toEqual([id(2), id(1)]);
+  });
+
+  it('asks again by itself, quietly and ever less often, while a list its machine was too busy to answer is watched', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const landed = async (answered: Promise<unknown>) => (await vi.advanceTimersByTimeAsync(0), answered); // the fake main lets an answer land in a timer
+      const off = watch(watchLibraryList());
+      const busy = () => landed(fake.fail('library.list', 'machine did not answer library.list within 10 s', 'timeout'));
+      await busy();
+      expect(libraryList(state())).toMatchObject({ status: 'error', value: undefined, error: 'This Mac was too busy to answer' });
+      const asked = () => fake.invoked('library.list').length;
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(asked()).toBe(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(asked()).toBe(2);
+      expect(libraryList(state()).status, 'nothing is said of the try').toBe('error');
+      await busy();
+      await vi.advanceTimersByTimeAsync(9_800);
+      expect(asked()).toBe(2);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(asked()).toBe(3);
+      await landed(fake.reply('library.list', answer(row(1))));
+      expect(libraryList(state())).toMatchObject({ status: 'ready', error: null });
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(asked(), 'answered: no more').toBe(3);
+      refreshLibrary();
+      await busy();
+      off();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(asked(), 'out of view: no more').toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a list that failed for another reason to the person', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      watch(watchLibraryList());
+      const failed = fake.fail('library.list', 'index unavailable');
+      await vi.advanceTimersByTimeAsync(0);
+      await failed;
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(fake.invoked('library.list')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the last good list across a failed read, with the refusal’s message, until a read succeeds', async () => {

@@ -826,7 +826,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // would be its older window, and the next older page's rebuild would drop what the current one has shown.
         if (latest === subscription && !subscription?.ended.signal.aborted) {
           appAside = app.filter((event) => !placed.includes(event));
-          pager.started(events, earlier, answer.cronHistory);
+          pager.started(events, earlier, answer.cronHistory, answer.olderMessage);
           provisional = read.provisional === true; // tail-first
           provisionalAt = pager.state.getState().revision;
         }
@@ -1290,7 +1290,7 @@ export const ipcSource = (appSessionId: AppSessionId, agentId?: AgentId): Transc
 const truncatedSpills = new Set<string>();
 export const spillWasTruncated = (path: string) => truncatedSpills.has(path);
 
-export const ipcLoadSpillOver = (client: MawsBridge) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
+const ipcLoadSpillOver = (client: MawsBridge) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
   const machine = appSessionId === null ? client.localMachine : machineOf(appSessionId); // P5 O6 M4: the row's session's machine holds the file
   const read = valueOf(await client.invoke('fs.readSpill', { path: spill.path, length: SPILL_READ_BYTES }, { machine }));
   if (read.truncated) truncatedSpills.add(spill.path);

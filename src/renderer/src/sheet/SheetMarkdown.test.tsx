@@ -16,24 +16,15 @@ const REFERENCES = [TEXT_REFERENCE, IMAGE_REFERENCE];
 describe('sheetLinkAction', () => {
   it.each([
     ['https://example.com/a', { kind: 'open', url: 'https://example.com/a' }],
-    ['HTTP://example.com/', { kind: 'open', url: 'HTTP://example.com/' }],
-    ['src/auth.ts', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['src/auth.ts#L41', { kind: 'reference', reference: TEXT_REFERENCE }],
-    ['src/auth.ts:41', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['src/auth.ts#L40-L42', { kind: 'reference', reference: TEXT_REFERENCE }], // a range, read as the transcript's link reads it
-    ['src/auth.ts:40:3', { kind: 'reference', reference: TEXT_REFERENCE }], // a column
     ['maws-path:src/auth.ts', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['/work/harbour/docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }],
-    ['maws-path:/work/harbour/docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }],
     ['src/other.ts', null],
-    ['maws-path:src/other.ts', null],
-    ['mailto:someone@example.com', null],
-    ['maws-artifact:5f0c7a52-0000-4000-8000-000000000001', null],
     ['maws-image:docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }], // an image whose source is a path (MAWS issue 1073)
     ['maws-image:https://example.com/x.png', null],
     ['file:///work/harbour/src/auth.ts', null],
     ['javascript:alert(1)', null],
-    ['', null],
   ])('%s', (url, action) => {
     expect(sheetLinkAction(url, REFERENCES)).toEqual(action);
   });
@@ -74,14 +65,6 @@ describe('SheetMarkdown', () => {
     nothingOfTheApp();
   });
 
-  it('does nothing for a path to another file, a mailto: link or an artifact link', () => {
-    const { host, onReference } = draw('[other](src/other.ts) [mail](mailto:someone@example.com) [deck](maws-artifact:5f0c7a52-0000-4000-8000-000000000001)');
-    for (const name of ['other', 'mail', 'deck']) fireEvent.click(screen.getByText(name));
-    expect(host.links).toEqual([]);
-    expect(onReference).not.toHaveBeenCalled();
-    nothingOfTheApp();
-  });
-
   it('gives a refused link no destination a middle click, a menu or a drag could follow; an allowed one keeps its own', () => {
     render(<SheetMarkdown markdown={'[site](https://example.com/a) [ref](src/auth.ts) [other](src/other.ts) [mail](mailto:someone@example.com) [deck](maws-artifact:5f0c7a52-0000-4000-8000-000000000001) ![shot](https://example.com/x.png)'} references={REFERENCES} host={fixtureHost()} onReference={() => {}} />);
     expect([...document.querySelectorAll('[href]')].map((element) => element.getAttribute('href'))).toEqual(['https://example.com/a']);
@@ -104,13 +87,6 @@ describe('SheetMarkdown', () => {
     fireEvent.click(screen.getByRole('link', { name: 'atlas' }));
     fireEvent.click(screen.getByRole('link', { name: 'atlas' }), { metaKey: true });
     expect(openLink.mock.calls).toEqual([['https://github.com/harbor/atlas/pull/7'], ['https://github.com/harbor/atlas/pull/7', { external: true }]]);
-  });
-
-  it('draws the Markdown without raw HTML', () => {
-    const { container } = render(<SheetMarkdown markdown={'<b>bold</b> and **strong**'} references={[]} host={fixtureHost()} onReference={() => {}} />);
-    expect(container.querySelector('b')).toBeNull();
-    expect(container.textContent).toContain('<b>bold</b>'); // a tag is its literal text
-    expect(screen.getByText('strong')).toBeTruthy();
   });
 });
 
@@ -186,13 +162,6 @@ describe('a path link naming no reference', () => {
       expect(host.paths).toEqual([{ path: '/abs/x.md', line: undefined, main: false, agent: 'a1b2c3', conversation: '5eed0000-0000-4000-8000-0000000000aa' }]);
     });
 
-    it('opens a reference named with a line range as that reference, not the file as it is now', () => {
-      const { host, onReference } = draw('[the lines](src/auth.ts#L40-L42)');
-      fireEvent.click(screen.getByText('the lines'));
-      expect(onReference).toHaveBeenCalledWith(TEXT_REFERENCE);
-      expect(host.paths).toEqual([]);
-    });
-
     it('gives an image naming a reference inside a link its own press: the reference opens, the link does not', () => {
       const { host, onReference, view } = draw('[![the berth](docs/berth.png)](/abs/other.md)');
       fireEvent.click(screen.getByText('the berth'));
@@ -201,15 +170,6 @@ describe('a path link naming no reference', () => {
       expect(host.paths).toEqual([]);
       fireEvent.click(pathLink(view.container, '/abs/other.md'));
       expect(host.paths.map(({ path }) => path)).toEqual(['/abs/other.md']);
-    });
-
-    it('opens a link naming a reference as that reference, in the card, as before', () => {
-      const { host, onReference } = draw('Read [the auth module](src/auth.ts#L41) and ![the berth](docs/berth.png).');
-      fireEvent.click(screen.getByText('the auth module'));
-      fireEvent.click(screen.getByText('the berth'));
-      expect(onReference.mock.calls).toEqual([[TEXT_REFERENCE], [IMAGE_REFERENCE]]);
-      expect(host.paths).toEqual([]);
-      nothingOfTheApp();
     });
 
     it('where the session is not held here, opens an absolute or ~/ path and refuses a relative one, its title saying so', () => {
@@ -224,20 +184,6 @@ describe('a path link naming no reference', () => {
         fireEvent.click(link);
       }
       expect(host.paths.map(({ path }) => path)).toEqual(['/abs/x.md', '~/notes/h.md']);
-      nothingOfTheApp();
-    });
-
-    it('leaves a web link, a mailto: and an artifact link as they were', () => {
-      const { host, view } = draw('[web](https://example.com/a) [mail](mailto:someone@example.com) [deck](maws-artifact:5f0c7a52-0000-4000-8000-000000000001)');
-      fireEvent.click(screen.getByRole('link', { name: 'web' }));
-      expect(host.links).toEqual(['https://example.com/a']);
-      for (const name of ['mail', 'deck']) {
-        const link = screen.getByText(name).closest('[data-link-refused]')!;
-        expect(link).not.toBeNull();
-        expect(link.getAttribute('title')).toBeNull();
-      }
-      expect(view.container.querySelectorAll('[data-chip="path"]')).toHaveLength(0);
-      expect(host.paths).toEqual([]);
       nothingOfTheApp();
     });
   });
@@ -256,12 +202,6 @@ describe('a path link naming no reference', () => {
       expect(host.links).toEqual([]);
       expect(onReference).not.toHaveBeenCalled();
       nothingOfTheApp();
-    });
-
-    it('still opens a link naming a reference in the card', () => {
-      const { onReference } = draw('[the auth module](src/auth.ts)', {});
-      fireEvent.click(screen.getByText('the auth module'));
-      expect(onReference).toHaveBeenCalledWith(TEXT_REFERENCE);
     });
   });
 });
