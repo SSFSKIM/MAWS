@@ -34,6 +34,7 @@ import {
   type Channel,
   type ClientAnswerMessage,
   type ChannelMessage,
+  type PackedMessage,
   type CreditMessage,
   type DeviceClass,
   type DeviceStreamMessage,
@@ -68,13 +69,13 @@ export interface RemoteChannel {
   readonly capabilities: readonly string[];
   readonly closed: boolean;
   /** Sends `message` after everything sent before it; false once the channel is closed. */
-  send(message: EndpointMessage): boolean;
+  send(message: EndpointMessage | PackedMessage): boolean;
   /**
    * `send`, resolved once the message is sealed onto the carrier and the carrier has room again (its send buffer under
    * its soft cap, send-buffer.ts), or the carrier has ended; false: the channel closed first. It never rejects. A subscription's stream goes
    * through it (stream-window.ts), so the channel's queue, and the socket under it, hold only a window of the stream.
    */
-  transmit(message: EndpointMessage): Promise<boolean>;
+  transmit(message: EndpointMessage | PackedMessage): Promise<boolean>;
   close(reason: string): void;
   /**
    * Ends the carrier under the channel at once, with no sealed close: for a send that never completes, behind which a
@@ -195,7 +196,7 @@ class Remote implements RemoteChannel {
     return this.#channel.closed;
   }
 
-  send(message: EndpointMessage): boolean {
+  send(message: EndpointMessage | PackedMessage): boolean {
     if (this.#channel.closed) return false;
     this.#channel.send(message).catch((error: unknown) => {
       if (!this.#channel.closed) this.#log(`endpoint: a \`${message.t}\` could not be sent on channel ${this.key}: ${(error as Error).message}`);
@@ -203,7 +204,7 @@ class Remote implements RemoteChannel {
     return true;
   }
 
-  transmit(message: EndpointMessage): Promise<boolean> {
+  transmit(message: EndpointMessage | PackedMessage): Promise<boolean> {
     if (this.#channel.closed) return Promise.resolve(false);
     return this.#channel.send(message).then(
       async () => {

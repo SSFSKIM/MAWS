@@ -9,7 +9,7 @@
 // window past the cap. A message not taken within its deadline (a carrier that stopped taking bytes while the device's
 // own traffic keeps the channel alive) ends the carrier under it: a sealed close would wait behind the same bytes. The
 // channel closes, and its subscriptions' cursors resume on the device's next channel.
-import type { EndpointMessage } from 'org-protocol';
+import type { EndpointMessage, PackedMessage } from 'org-protocol';
 import type { RemoteChannel } from './channels';
 
 /** Stream bytes handed to the channel and not yet taken by its carrier, at most (one message past it at most). */
@@ -17,7 +17,7 @@ export const STREAM_WINDOW_BYTES = 256 * 1024;
 
 /** A subscription's side: its next message the device's credit allows, or null when it has none to send now. */
 export interface StreamSource {
-  next(): { message: EndpointMessage; bytes: number } | null;
+  next(): { message: EndpointMessage | PackedMessage; bytes: number } | null;
 }
 
 export class StreamWindow {

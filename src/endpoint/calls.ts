@@ -98,7 +98,7 @@
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { randomUUID } from 'node:crypto';
-import { MESSAGE_MAX_BYTES, type CallMessage, type Listing, type Signed } from 'org-protocol';
+import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
 import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { LegacyRoute, Route } from '@shared/engine/route';
@@ -429,7 +429,10 @@ export class Calls {
         }
         return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       }
-      channel.send({ t: 'result', id: m.id, ok: true, output });
+      const answered = { t: 'result' as const, id: m.id, ok: true as const, output };
+      // RW5: what a launch was opened without goes packed, to a device that reads it so
+      if (m.name !== 'session.content' || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered);
+      packMessage(answered).then((packed) => void channel.send(packed), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));

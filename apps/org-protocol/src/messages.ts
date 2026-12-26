@@ -71,7 +71,12 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  * as sminos spells an agent id, in place of the main one. A device names one only to an endpoint that listed the
  * capability: an older one passes the field by unread and would serve the main transcript in its place.
  */
-export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; cursor: Cursor | null; credit: number };
+/**
+ * `light` (behind `rl2.light-opening`; RL2_PROTOCOL 1.23; docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): on
+ * a lane B session's `full` stream, that its first `snap` after a `subbed` that starts over carries the launch as one
+ * `opening`, up to the `subbed` position, and that the device reads messages that come packed (sealed-channel.ts).
+ */
+export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; light?: true; cursor: Cursor | null; credit: number };
 /** One of the machine's own feeds (M6's `attention`, M5a's `artifacts`), which name no session; `channel`'s its `project`. */
 export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; cursor: Cursor | null; credit: number };
 export type SubMessage = SessionSubMessage | MachineFeedSubMessage;
@@ -313,10 +318,11 @@ const FROM_DEVICE: Record<string, (m: Fields) => boolean> = {
         optional(m.view, (v) => v === 'full' || v === 'cards') &&
         isCursor(m.cursor, m.session.lane) &&
         // `rl2.agent-scope`: one subagent's transcript, of a lane A session's `full` stream alone
-        optional(m.agentId, (a) => typeof a === 'string' && AGENT_ID.test(a) && (m.session as SessionRef).lane === 'A' && m.view !== 'cards')
+        optional(m.agentId, (a) => typeof a === 'string' && AGENT_ID.test(a) && (m.session as SessionRef).lane === 'A' && m.view !== 'cards') &&
+        optional(m.light, (v) => v === true && (m.session as SessionRef).lane === 'B' && m.view !== 'cards')
       : // A feed's cursor is `(epoch, seq)`, as lane A's; it has no view and names no agent. `checkout` names its session,
         // the machine's none.
-        FEEDS.includes(m.feed as string) && m.view === undefined && m.agentId === undefined && isCursor(m.cursor, 'A') && (isMachineFeed(m.feed) ? m.session === undefined : isSessionRef(m.session))) &&
+        FEEDS.includes(m.feed as string) && m.view === undefined && m.agentId === undefined && m.light === undefined && isCursor(m.cursor, 'A') && (isMachineFeed(m.feed) ? m.session === undefined : isSessionRef(m.session))) &&
     // P5 O8 M7b: `channel` names its project, and no other sub names one.
     (m.feed === 'channel' ? isText(m.project, 512) : m.project === undefined),
   credit: (m) => isText(m.sub, 128) && isPositive(m.bytes, SUB_CREDIT_MAX),

@@ -142,7 +142,7 @@ import { closeLease, createRemoteConnectors, MACHINE_CALLS, reportWindow, type M
 import { createRemotePort, type CallbackServer, type CallbackHandler, type RemotePortTiming } from './remote-port';
 import { createRemoteWindows } from './remote-windows';
 import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout, type RemoteCheckoutTiming } from './remote-checkout';
-import { readEventsInPages } from './remote-history';
+import { HISTORY_PAGE_BYTES, readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
@@ -384,6 +384,8 @@ export { MACHINE_CALLS } from './remote-connectors';
  * route is offered (`rl2.engine-models`) and goes to the machine; with one it is still answered here.
  */
 export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models']);
+/** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
+export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content']);
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
 export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.events', 'files.read']); // files.read: M4's milestone review
 /**
@@ -530,6 +532,9 @@ const failure = (code: IpcErrorCode, message: string, issues?: unknown): Command
 type Follows = { followed: Set<string>; reading: Map<Promise<unknown>, string> };
 const withoutUploads = (fields: Fields): Fields => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== 'uploads'));
 
+/** RW5: how long an ask for a launch waits for its tab to be read, and how often it looks. */
+const LANE_WAIT_MS = 500;
+const LANE_POLL_MS = 20;
 /** RW4: a newest history window the link failed to carry is read again this often, and so many times. */
 const HISTORY_RETRY_MS: readonly [number, number] = [1_000, 30_000];
 const HISTORY_RETRIES = 6;
@@ -1280,6 +1285,31 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return answer;
   }
 
+  /** RW5: the session's open lane, waited for a moment: a window can ask for a tab before main has read its tabs. */
+  async function laneOpened(link: RemoteLink, app: string): Promise<Lane | undefined> {
+    for (let waited = 0; ; waited += LANE_POLL_MS) {
+      const lane = laneNow(link, app);
+      if (lane?.open === true || waited >= LANE_WAIT_MS) return lane?.open === true ? lane : undefined;
+      await new Promise((resolve) => setTimeout(resolve, LANE_POLL_MS));
+    }
+  }
+
+  /**
+   * RW5: whole events of the launch a window opened, a page the channel carries at a time (what alone passes one is left
+   * out, as `session.events` leaves it). A machine that has the launch no more, or whose engine host can't give its
+   * content, is answered null, on which the window opens the session again, and what is held here of the launch goes.
+   */
+  async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
+    const app = String(fields.appSessionId);
+    const maxBytes = Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES);
+    const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app)), 'session.content', { ...fields, maxBytes }), false);
+    const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
+    const gone = answer.ok ? (answer.value as CommandOutput<'session.content'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
+    if (!gone) return answer;
+    laneNow(link, app)?.session.lost(String(fields.launchId));
+    return { ok: true, value: { page: null } };
+  }
+
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
     const deadline = now() + timing.sendPendingMs;
@@ -1335,6 +1365,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (answer.ok) opened?.rows();
       return answer;
     }
+    if (name === 'session.open') {
+      const app = String(fields.appSessionId);
+      opens.get(`${link.machine}/${app}`)?.asked();
+      const opened = (await (await laneOpened(link, app))?.session.open()) ?? false;
+      if (opened) opens.get(`${link.machine}/${app}`)?.rows();
+      return { ok: true, value: { opened } };
+    }
+    if (name === 'session.content') return content(link, fields);
     if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(inTurn(link, () => shown(link.machine, String(fields.appSessionId))), name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
@@ -1359,7 +1397,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
+    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);

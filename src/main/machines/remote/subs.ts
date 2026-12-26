@@ -47,6 +47,12 @@ export interface SessionSubscribeRequest {
    * subscription ends `not-offered`, never sent.
    */
   agentId?: string;
+  /**
+   * RW5: its sink takes the launch as one `opening` in the state a snapshot starts from. Asked of an endpoint that listed
+   * `rl2.light-opening`, for a lane B session's `full` stream; from any other, and where the engine host there has none to
+   * give, the state comes without one and the launch's events follow it.
+   */
+  light?: true;
 }
 /**
  * P5 O7 M6: the machine's `attention` feed, which names no session; M5a's `artifacts` feed (behind `rl2.artifacts`) the
@@ -108,7 +114,7 @@ type Entry = {
   floor: Cursor | null;
   /** A snapshot's position, taken as the cursor when the snapshot that follows the `subbed` is whole. */
   pending: Cursor | null;
-  assembly: { at: Cursor; next: number; bodies: string[] } | null;
+  assembly: { at: Cursor; next: number; bodies: string[]; size: number } | null;
   /** Bytes delivered and not yet returned as credit. */
   owed: number;
   creditTimer: ReturnType<typeof setTimeout> | null;
@@ -127,6 +133,11 @@ const same = (a: Cursor, b: Cursor) => a.epoch === b.epoch && a.seq === b.seq &&
 /** Whether `at` is at or before `floor` within the same epoch. */
 const atOrBefore = (at: Cursor, floor: Cursor | null) => floor !== null && at.epoch === floor.epoch && (at.seq < floor.seq || (at.seq === floor.seq && (at.idx ?? -1) <= (floor.idx ?? -1)));
 const cursorOf = (m: { epoch: string; seq: number; idx?: number }): Cursor => ({ epoch: m.epoch, seq: m.seq, ...(m.idx === undefined ? {} : { idx: m.idx }) });
+/**
+ * RW5: the most a snapshot's pages may come to, joined: an opening's own bound (OPENING_MAX_BYTES) and what goes beside it.
+ * One past it is let go, as one with a page missing is, and its `ready` with it.
+ */
+export const SNAPSHOT_MAX_CHARS = 24 * 1024 * 1024;
 const costOf = (message: EndpointMessage) => Buffer.byteLength(JSON.stringify(message), 'utf8');
 /** A position as the lines write it: `<epoch>:<seq>:<idx or ->`. */
 const positionOf = (at: Cursor | null) => (at === null ? 'none' : `${at.epoch}:${at.seq}:${at.idx ?? '-'}`);
@@ -347,7 +358,9 @@ export class SubTable {
         this.#remove(entry);
         return void queueMicrotask(() => entry.sink.ended('not-offered'));
       }
-      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), cursor: entry.cursor, credit });
+      const light = request.light === true && peers?.includes('rl2.light-opening') === true;
+      // RW5: an opening is one state, read once whole: its credit is all it may need, so no page waits for a round trip
+      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit });
     }
     const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {
@@ -360,11 +373,16 @@ export class SubTable {
   }
 
   #page(entry: Entry, at: Cursor, page: number, last: boolean, body: unknown): void {
-    if (page === 0) entry.assembly = { at, next: 0, bodies: [] };
+    if (page === 0) entry.assembly = { at, next: 0, bodies: [], size: 0 };
     const assembly = entry.assembly;
     if (assembly === null || page !== assembly.next || !same(at, assembly.at) || typeof body !== 'string') {
       entry.assembly = null;
       return this.#deps.log(`subscription ${entry.id}: a snapshot page out of order (page ${page}); the assembly is discarded`);
+    }
+    assembly.size += body.length;
+    if (assembly.size > SNAPSHOT_MAX_CHARS) {
+      entry.assembly = null;
+      return this.#deps.log(`subscription ${entry.id}: a snapshot past ${SNAPSHOT_MAX_CHARS} characters; discarded`);
     }
     assembly.bodies.push(body);
     assembly.next += 1;

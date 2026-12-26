@@ -135,4 +135,9 @@ export const ENDPOINT_CAPABILITIES = [
   // {reason: 'service'}` until its next `ready`. A device takes a view as current only on a `ready`; one from an
   // endpoint that doesn't list it stays unverified, and acts as before.
   'rl2.ready-mark', // READY_MARK_CAPABILITY
+  // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): a lane B
+  // `sub` may ask for its launch `light`, one opening in the stream's first state instead of a replay, and
+  // `session.content` gives its whole events. The opening and the content go packed (deflated) to a device that asked for
+  // the one, and that listed the name for the other. Where the engine host has no opening to give the stream is as before.
+  'rl2.light-opening',
 ] as const;

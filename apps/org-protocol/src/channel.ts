@@ -32,8 +32,8 @@
 import { base64urlDecode, base64urlEncode, isBase64urlOf } from './base64url.ts';
 import { canonicalize } from './canonical.ts';
 import { closeQuietly, Inbox, isCount, isObject, SealedChannel, STRICT_UTF8 } from './sealed-channel.ts';
-import { ChannelError } from './sealed-channel.ts';
-export { ChannelError, MESSAGE_MAX_BYTES, PART_CHUNK_BYTES } from './sealed-channel.ts';
+import { ChannelError, type PackedMessage } from './sealed-channel.ts';
+export { ChannelError, MESSAGE_MAX_BYTES, packMessage, PART_CHUNK_BYTES, type PackedMessage } from './sealed-channel.ts';
 import { FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
 import { isPublicKey, isSig, keyId, signBody, signingInput, utf8, verifyInput, type B64, type Sig, type SigningKey } from './keys.ts';
 import { isMachineRef, isMemberId } from './names.ts';
@@ -43,7 +43,7 @@ import { CHANNEL_HEADER_BYTES, RL1_MESSAGE_LIMIT } from './relay.ts';
 import { SIGNING_DOMAINS, type DeviceClass, type RootTransition, type Signed, type SignedOrgState } from './types.ts';
 
 /** Each landing that adds a capability moves the minor (P5 O7, Constraints); a peer checks the capability, never the minor. */
-export const RL2_PROTOCOL = { major: 1, minor: 22 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`
+export const RL2_PROTOCOL = { major: 1, minor: 23 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW5's `rl2.light-opening`
 /** The most an `h2` or `h3` message is, on both carriers: an RL1 message less the multiplex header. */
 export const HANDSHAKE_PAGE_BYTES = RL1_MESSAGE_LIMIT - CHANNEL_HEADER_BYTES;
 /** The most an `h1` is. */
@@ -73,7 +73,8 @@ export interface Channel {
   readonly id: string;
   readonly peer: PeerInfo;
   readonly closed: boolean;
-  send(message: ChannelMessage): Promise<void>;
+  /** A packed message (`packMessage`) only to a peer that reads one (`rl2.light-opening`). */
+  send(message: ChannelMessage | PackedMessage): Promise<void>;
   /** Messages arriving while no listener is subscribed wait for the next one. */
   onMessage(listener: (message: ChannelMessage) => void): () => void;
   onClose(listener: (reason: string, stateVersion?: number) => void): () => void;

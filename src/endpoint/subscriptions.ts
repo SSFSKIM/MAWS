@@ -46,7 +46,7 @@
 // P5 O15 M2b §H: each `subbed` queued is a line with its mode, its position, the cursor its `sub` asked from and the
 // milliseconds since the table received that `sub` (§F's `J`), in the forms the app's own `subbed` line writes, so the
 // two can be paired.
-import { isMachineFeedSub, MESSAGE_MAX_BYTES, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
+import { isMachineFeedSub, MESSAGE_MAX_BYTES, packMessage, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type PackedMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
 import type { AuthorizeRequest, Decision, Who } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -56,6 +56,8 @@ import { StreamWindow, type StreamSource } from './stream-window';
 
 /** A `snap` page's message is at most this many bytes of plaintext. */
 export const SNAP_PAGE_BYTES = 256 * 1024;
+/** RW5: one that goes packed, before it is: text deflates to a fifth or less, so it takes one frame. */
+export const PACKED_PAGE_BYTES = 512 * 1024;
 /** How many subscriptions one channel may hold at once. */
 export const MAX_SUBS = 64;
 export { STREAM_WINDOW_BYTES } from './stream-window';
@@ -92,9 +94,10 @@ export interface Plane<S extends Subscription = Subscription> {
 
 /**
  * A queued stream message: its credit cost (`subbed` costs none) and size; a snapshot page, its snapshot and kind; an
- * `ev` (or, the question sheet's C6.1, a snapshot's page) true only while a condition stands, that condition.
+ * `ev` (or, the question sheet's C6.1, a snapshot's page) true only while a condition stands, that condition; RW5: one
+ * that goes packed, what goes, null until it is made, which the stream waits for.
  */
-type Out = { message: EndpointMessage; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
+type Out = { message: EndpointMessage; packed?: PackedMessage | null; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
 
 /** One subscription of one channel. */
 /** Who holds a subscription's stream (`Subscription.hold`). */
@@ -112,6 +115,8 @@ export class Subscription implements StreamSource {
   /** 2026-11-06 (`rl2.agent-scope`): the subagent whose transcript a lane A `full` stream carries; null for the main one. */
   readonly agentId: string | null;
   readonly cursor: Cursor | null;
+  /** RW5: its device takes the launch as one opening, and what goes packed. */
+  readonly light: boolean;
   /** RW4: both sides listed `rl2.ready-mark` on its channel: it is told where it stands current (`ready`), and why not. */
   readonly marked: boolean;
   /** The `sub` message it answers (a later `sub` of the same id replaces it); a feed's names it (`feed`). */
@@ -153,6 +158,7 @@ export class Subscription implements StreamSource {
     this.view = isMachineFeedSub(message) ? 'full' : (message.view ?? 'full');
     this.agentId = isMachineFeedSub(message) ? null : (message.agentId ?? null);
     this.cursor = message.cursor;
+    this.light = !isMachineFeedSub(message) && message.light === true;
     this.message = message;
     this.#credit = Math.min(message.credit, SUB_CREDIT_MAX);
     this.#window = window;
@@ -226,6 +232,28 @@ export class Subscription implements StreamSource {
       this.#push({ message: page, cost: bytes, bytes, group, ...(key === undefined ? {} : { key }), ...(stands === undefined ? {} : { stands }) });
     }
     if (mark !== null) this.#push(mark);
+  }
+
+  /**
+   * RW5: one value at `at`, its pages packed before they are sealed, for a `light` one's device. None replaces another, and
+   * each costs the credit its JSON is, as the device counts it.
+   */
+  packed(at: Position, value: unknown): void {
+    if (this.ended) return;
+    const group = ++this.#groups;
+    for (const page of pagesOf(JSON.stringify(value), (body, n, last): EndpointMessage => ({ t: 'snap', sub: this.id, ...at, page: n, last, body }), PACKED_PAGE_BYTES)) {
+      const bytes = byteLength(page);
+      const out: Out = { message: page, packed: null, cost: bytes, bytes, group };
+      this.#push(out);
+      packMessage(page).then(
+        (packed) => {
+          out.packed = packed;
+          out.bytes = packed.packed.length;
+          this.#window.ready(this);
+        },
+        () => this.end('unavailable'),
+      );
+    }
   }
 
   /**
@@ -308,10 +336,10 @@ export class Subscription implements StreamSource {
   }
 
   /** The stream window's turn: the next message, if the device's credit (and no hold) allows one. */
-  next(): { message: EndpointMessage; bytes: number } | null {
+  next(): { message: EndpointMessage | PackedMessage; bytes: number } | null {
     if (this.ended || this.#holds.size > 0 || this.#out.length === 0) return null;
     const head = this.#out[0];
-    if (head.cost > 0 && this.#credit <= 0) return null;
+    if (head.packed === null || (head.cost > 0 && this.#credit <= 0)) return null;
     const stands = head.stands?.();
     // C8 (M4's fix round 2): a condition may hold the stream while what it needs is worked out: nothing goes, nothing ends
     if (this.#holds.size > 0) return null;
@@ -324,7 +352,7 @@ export class Subscription implements StreamSource {
     this.#credit -= head.cost;
     if (head.group !== undefined) this.#started = (head.message as { last?: boolean }).last === true ? null : head.group;
     this.#wake();
-    return { message: head.message, bytes: head.bytes };
+    return { message: head.packed ?? head.message, bytes: head.bytes };
   }
 
   /** Tells the plane there may be room, once per turn and outside the window's own loop. */
