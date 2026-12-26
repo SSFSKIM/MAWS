@@ -220,6 +220,17 @@ describe('the window report per machine', () => {
   });
 
   // the review's finding 3: a page's end closes its leases on the channel that opened them, and an open answered after it
+  // RW4: the channel's end ends its leases, and each dashboard on them rebuilds
+  it('keeps the channel from a page’s open to its last lease’s close, so the link isn’t moved under it', async () => {
+    const l = await ready();
+    let kept = 0;
+    Object.assign(l.link, { keepChannel: () => ((kept += 1), () => void (kept -= 1)) });
+    await l.cmd('connectors.open', { artifactId: ART });
+    expect(kept).toBe(1);
+    await l.cmd('connectors.close', { leaseId: LEASE });
+    expect(kept).toBe(0);
+  });
+
   it('closes a page’s leases when it ends, and a lease whose open answered after the page ended, on their own channel alone', async () => {
     const l = await ready();
     const a = l.page('page-a', true);

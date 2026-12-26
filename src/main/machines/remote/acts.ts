@@ -107,6 +107,8 @@ export interface ActTableDeps {
   peerCapabilities(): readonly string[] | null;
   timing: RemoteTiming;
   now(): number;
+  /** An act settled, or was given to the ledger to answer for (link.ts: a move by choice waits for the last one). */
+  eased?(): void;
   log(line: string): void;
 }
 
@@ -184,6 +186,14 @@ export class ActTable {
 
   get size(): number {
     return this.#entries.size;
+  }
+
+  /**
+   * Whether the current channel's end would take something from an act: the answer of a copy out on it, or anything of an
+   * act bound to it. An ambiguous act's answer is the ledger's already, asked again on any channel.
+   */
+  get busy(): boolean {
+    return [...this.#entries.values()].some((entry) => entry.oneChannel || (entry.outstanding && !entry.ambiguous));
   }
 
   /** A new act; `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
@@ -610,6 +620,7 @@ export class ActTable {
     this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, () => {
       entry.ambiguous = true;
       this.#query(entry);
+      this.#deps.eased?.();
     });
   }
 
@@ -654,6 +665,7 @@ export class ActTable {
     this.#clearTimers(entry);
     if (entry.horizon !== null) clearTimeout(entry.horizon);
     this.#entries.delete(entry.opId);
+    this.#deps.eased?.();
     entry.resolve(outcome);
   }
 }

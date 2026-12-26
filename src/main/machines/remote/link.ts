@@ -29,8 +29,9 @@
 // would otherwise go on serving. A delegated machine's key also stops speaking for it when its delegation expires, with
 // no session change: the same check runs at that instant.
 //
-// The window (P5 O15 M2b §F, docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md). A wake or an address change
-// opens the reach's window (`wake`, `probe('network')`), and for its 60 s a link seeks a channel in one of three modes:
+// The window (P5 O15 M2b §F, docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md; every connection since RW4,
+// docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md). The link's launch, a lost channel, a wake and an
+// address change each open the reach's window, and for its 60 s a link seeks a channel in one of three modes:
 //   today                     no window: the attempts below, one at a time, unchanged
 //   lanes                     the window open and its floor not yet come: the direct lane and the relay lane, each with
 //                             its own targets, probes (`reach.reachable`) and attempt, adopted by whichever completes first
@@ -38,6 +39,15 @@
 //                             since the opening still waiting, its first answer returning the link to the lanes (row 12)
 // The lanes and today's attempts never run together, so there is one direct dialler at a time. Every attempt in flight
 // carries an abort signal, which an opening, a return to the lanes or the other lane's adoption over direct fires.
+//
+// The pace (RW4). An attempt that reached neither the machine nor the hub (refused, reset, unanswered) cost them nothing
+// and is made again after LANE_RETRY_MS, uncounted; one that was answered and failed backs off and counts. Neither lane
+// waits for the other: one past its count goes on at its last backoff while the other seeks, and the direct lane spends the
+// listener's last token on an attempt with today's patient deadlines, then waits for the next token, the floor with it.
+//
+// The winner stays (RW4). A relay channel is moved to the direct route by choice only when nothing on it would be lost
+// (`carriesWork`): subscriptions resume from their cursors, but a stream, a call or a copy of an act without its answer, an
+// act bound to the channel, a machine's request of this device and what a consumer keeps on it (`keepChannel`) do not move.
 import {
   ChannelError,
   connectChannel,
@@ -66,13 +76,13 @@ import { errorWords } from '@shared/host/error-words';
 import { fromWire, needsCodec, toWire } from '@shared/host/json-bytes';
 import { ANSWERS_BYTES } from './bytes';
 import { peerLists } from './capabilities';
-import { CARRIER_CLOSED, dialDirect as dialDirectCarrier, isTailnetAddress, openRelaySocket, raceDirect, RelayUpgradeError, type RelaySocket } from './carriers';
+import { CARRIER_CLOSED, dialDirect as dialDirectCarrier, isTailnetAddress, openRelaySocket, raceDirect, RelayUpgradeError, wasAnswered, type RelaySocket } from './carriers';
 import { dispatchOverLink } from './dispatch';
 import type { EndpointRecords } from './endpoint-records';
 import { StreamTable, type RemoteStream, type StreamRequest, type StreamSink } from './streams';
 import { SubTable, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
 import { timingOf, TokenBucket, type RemoteTiming } from './timing';
-import { NO_REACH, WINDOW_FLOOR_MS, type Reach } from '../../net/reach';
+import { NO_REACH, WINDOW_FLOOR_MS, type Reach, type WindowReason } from '../../net/reach';
 import { WAKE_DROP_MS } from '../../net/wake';
 
 export type { ActHandle, ActOutcome, ActProgress, ActRequest } from './acts';
@@ -106,6 +116,12 @@ export interface RemoteLink extends MachineLink {
    * relay-to-direct swap, a refusal or `close()`), which `onState` doesn't say through the grace's `up`.
    */
   onChannel(listener: (event: 'current' | 'lost') => void): () => void;
+  /**
+   * RW4: what only the current channel holds outside the link's own tables (a page's lease, a sign-in its act started):
+   * while kept, the link doesn't leave that channel by choice. Answers its release; the channel's own end releases it too.
+   * Optional, as `peerBuild` is.
+   */
+  keepChannel?(): () => void;
   /**
    * P5 O7 M3: the link's end, heard on `onState`: `closed` once `close()` ran (for good), `removed` while a sealed
    * `removed` holds it refused (until the session changes or a person acts on the machine); null while it lives.
@@ -234,25 +250,36 @@ type Internal = 'connecting' | 'up' | 'reconnecting' | 'down' | 'refused' | 'clo
 type Trust = { generation: number; keys: string[]; identity: string };
 type Current = {
   channel: Channel; carrier: Carrier; serial: number; trust: Trust;
+  /** When it became current, on the monotonic clock. */
+  since: number;
   lastPing: number;
   /** The probe pings not yet echoed, oldest first: each its own deadline from its trigger, only the newest's echo a recovery. */
   probes: Array<{ at: number; timer?: ReturnType<typeof setTimeout> }>;
 };
-type Attempt = { channel: Channel; carrier: Carrier; trust: Trust } | { failed: string };
+type Adoptable = { channel: Channel; carrier: Carrier; trust: Trust };
+/** `reached`: the machine or the hub answered it, so the next backs off (the pace, in the header). */
+type Failed = { failed: string; reached: boolean };
+type Attempt = Adoptable | Failed;
 
 /** P5 O15 M2b §F: a lane's target, where its probe goes and where its attempt dials (an advertised address, the relay route). */
 type LaneTarget = { probe: string; dial: string };
 /** One attempt in flight: a lane's, today's or today's recheck (`recheck`), which the direct lane may take as its own. */
-type InFlight = { controller: AbortController; trust: Trust | null; recheck: boolean };
+type InFlight = {
+  controller: AbortController;
+  trust: Trust | null;
+  recheck: boolean;
+  /** RW4: the direct lane's on the listener's last token: today's deadlines, and the floor waits for its end. */
+  last?: true;
+};
 /** A lane's attempt as it ends: a relay attempt's channel comes with the socket it owns until its adoption. */
-type LaneResult = { channel: Channel; carrier: Carrier; trust: Trust; socket?: RelaySocket } | { failed: string };
+type LaneResult = (Adoptable & { socket?: RelaySocket }) | Failed;
 type Lane = {
   readonly name: Carrier;
   /** Seeking since the link entered the lanes: stopped by an adoption, the floor's time or the window's close. */
   running: boolean;
-  /** Row 4: no more attempts until the link next enters the lanes. */
+  /** Row 4: past its count, or with no target; it attempts on only while the other lane still seeks (`done`). */
   spent: boolean;
-  /** Its attempts since the link last entered the lanes. */
+  /** Its attempts that reached the far side since the link last entered the lanes, and the one in flight. */
   count: number;
   targets: LaneTarget[];
   attempt: InFlight | null;
@@ -261,6 +288,8 @@ type Lane = {
   backoff: ReturnType<typeof setTimeout> | null;
   /** Row 2: a target that answered during the backoff. */
   kept: LaneTarget | null;
+  /** RW4: the backoff is the direct lane's wait for the listener's next token. */
+  tokenless: boolean;
 };
 /**
  * §F's three modes, with *lanes* in two parts: `lanes` before the floor's time and with the window open; `draining`
@@ -269,6 +298,7 @@ type Lane = {
  */
 type Phase = 'today' | 'lanes' | 'draining' | 'probing';
 const BUCKET_SHORT = 'the bucket holds fewer than two tokens';
+const SIGNED_OUT: Failed = { failed: 'signed out', reached: true };
 type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
 
 /** P5 O7 M5c: the client port's answer when this device performs nothing (`src/shared/client/port.ts`'s `NO_CLIENT`). */
@@ -399,6 +429,14 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let silenceTimer: ReturnType<typeof setTimeout> | null = null;
   let heard = false;
+  // RW4, "the winner stays": what the relay channel carries beside the tables' own, and a move waiting for it to end.
+  let clientsAsked = 0; // the machine's requests of this device on the current channel, not answered yet
+  let keeps = new Set<symbol>(); // `keepChannel`, of the current channel
+  let easedAt = -Infinity; // when something under way last ended, on the monotonic clock
+  let moveDue = false; // the direct route is to be tried once the channel is quiet
+  let ready: Adoptable | null = null; // a direct channel, waiting for that
+  let readyTimer: ReturnType<typeof setTimeout> | null = null;
+  let quietTimer: ReturnType<typeof setTimeout> | null = null;
   let payload = 0; // messages heard other than ping and pong: a probe's grace while a reply still streams in
   let unanswered = 0;
   let nextCall = 0;
@@ -439,9 +477,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   };
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
-  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, log });
+  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
   const subs = new SubTable({ send, current: () => current !== null, peerCapabilities, timing, log });
-  const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, log });
+  const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
   // The carrier a reported `up` stands on: the last current channel's, so a reconnect within the grace over the same
   // carrier is heard as nothing, and a switch is heard.
@@ -493,27 +531,28 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       today = null;
       finish(result);
     };
-    void connect(false, controller.signal).then(ended, (error: unknown) => ended({ failed: error instanceof Error ? error.message : String(error) }));
+    void connect(false, controller.signal).then(ended, (error: unknown) => ended({ failed: error instanceof Error ? error.message : String(error), reached: true }));
   }
 
   /** One attempt: the direct carrier when the record names a tailnet address and the bucket holds a token, else the relay. */
   async function connect(directOnly: boolean, signal: AbortSignal): Promise<Attempt> {
     const generation = trustGeneration;
     const signedIn = deps.session.current();
-    if (signedIn === null) return { failed: 'signed out' };
+    if (signedIn === null) return SIGNED_OUT;
     const trust = await trustOf(signedIn, generation);
     attemptTrust = trust;
-    const direct = await viaDirect(signedIn, signal);
+    const heard = { reached: false };
+    const direct = await viaDirect(signedIn, signal, heard);
     if (direct !== null) return { channel: direct, carrier: 'direct', trust };
-    if (signal.aborted) return { failed: 'aborted' };
-    if (directOnly) return { failed: 'no direct carrier' };
-    if (signedIn.hub === null) return { failed: 'no direct carrier, and no hub' };
+    if (signal.aborted) return { failed: 'aborted', ...heard };
+    if (directOnly) return { failed: 'no direct carrier', ...heard };
+    if (signedIn.hub === null) return { failed: 'no direct carrier, and no hub', ...heard };
     let socket: RelaySocket;
     try {
       socket = await relaySocket(signedIn, signal);
     } catch (error) {
       if (error instanceof RelayUpgradeError && (error.status === 401 || error.status === 403)) once('relay-auth', `the hub refused the relay socket (${error.status}): the hub session needs renewing`);
-      return { failed: `no relay (${errorWords(error)})` };
+      return { failed: `no relay (${errorWords(error)})`, reached: heard.reached || wasAnswered(error) };
     }
     const dialling = dialCounter("today's");
     try {
@@ -531,11 +570,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
         trust,
       };
     } catch (error) {
-      return { failed: signal.aborted ? 'aborted' : verdict('relay', error) };
+      return { failed: signal.aborted ? 'aborted' : verdict('relay', error), reached: true };
     }
   }
 
-  async function viaDirect(signedIn: SignedIn, signal: AbortSignal): Promise<Channel | null> {
+  /** `heard.reached` is set once the listener answered, a refusal or an upgrade. */
+  async function viaDirect(signedIn: SignedIn, signal: AbortSignal, heard: { reached: boolean }): Promise<Channel | null> {
     const record = await deps.records.resolve(ref, signedIn);
     // The 12-03 mini swap: each way this returns null without a dial's verdict says why, once.
     if (record === null) {
@@ -566,6 +606,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     try {
       won = await raceDirect(addresses, timing.DIRECT_DIAL_MS, dialOne);
     } catch (error) {
+      heard.reached ||= wasAnswered(error);
       // its words name no address (carriers.ts's `dialWords`); scrubbed all the same
       if (!signal.aborted) {
         const reason = withoutAddresses(errorWords(error));
@@ -578,6 +619,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       return null;
     }
     bucket.take();
+    heard.reached = true;
     let first: ByteDuplex | null = won.carrier;
     const dialling = dialCounter("today's");
     const dial = async (): Promise<ByteDuplex> => {
@@ -646,7 +688,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       }
       return adopt(result);
     }
-    failures += 1;
+    failures = result.reached ? failures + 1 : 1; // RW4: one that reached no one keeps the pace steady
     if (state === 'connecting') {
       state = 'down';
       notify();
@@ -700,7 +742,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       result.channel.close('closed'); // every path that adopts: a held link adopts nothing
       return;
     }
-    const mine: Current = { channel: result.channel, carrier: result.carrier, serial: ++serial, trust: result.trust, lastPing: -1, probes: [] };
+    const mine: Current = { channel: result.channel, carrier: result.carrier, serial: ++serial, trust: result.trust, since: performance.now(), lastPing: -1, probes: [] };
     current = mine;
     mine.channel.onMessage((message) => {
       if (current === mine) receive(message);
@@ -714,6 +756,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     graceTimer = clear(graceTimer);
     retryTimer = clear(retryTimer);
     floorTimer = clear(floorTimer); // P5 O15 M2b §F: an adopted channel clears the floor's timer
+    floorDue = false;
+    clientsAsked = 0;
+    keeps = new Set();
+    moveDue = false;
+    dropReady();
     logged.clear();
     log(`up over the ${result.carrier} carrier${resumed ? ' (within the grace)' : ''}`);
     heard = false;
@@ -727,8 +774,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     streams.onCurrent();
     flushCalls();
     channelSaid('current'); // P5 O7 M5c
-    if (result.carrier === 'direct') closeRelay();
-    else armRecheck();
+    if (result.carrier === 'direct') {
+      closeRelay();
+      recheckTimer = clear(recheckTimer);
+    } else armRecheck();
     notify();
   }
 
@@ -793,10 +842,14 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     const on = current;
     if (on === null || !on.channel.peer.capabilities.includes('rl2.client-port')) return;
     let answered = false;
+    clientsAsked += 1;
     const answer = (value: unknown): void => {
       if (answered) return;
       answered = true;
-      if (current === on) send({ t: 'clientAnswer', id: message.id, answer: value ?? NO_CLIENT_ANSWER });
+      if (current !== on) return;
+      clientsAsked -= 1;
+      send({ t: 'clientAnswer', id: message.id, answer: value ?? NO_CLIENT_ANSWER });
+      eased();
     };
     if (clientListeners.size === 0) return answer(NO_CLIENT_ANSWER);
     for (const listener of [...clientListeners]) listener({ id: message.id, kind: message.kind, request: message.request }, answer);
@@ -891,7 +944,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     failures = 0;
     lossAt = now();
     notify();
-    seek();
+    const next = takeReady();
+    if (next !== null) return adopt(next); // a direct channel was ready, waiting for this one's work: it is the reconnect
+    if (reason === 'wake') return seek(); // `open` entered the lanes already
+    race('loss', was !== null && performance.now() - was.since < WINDOW_FLOOR_MS);
   }
 
   function refuse(reason: string): void {
@@ -918,7 +974,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     failures = 0;
     lossAt = now();
     notify();
-    seek();
+    race('launch');
   }
 
   // ---- Liveness, probes and the direct recheck -------------------------------------------------------------------
@@ -960,19 +1016,24 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   /**
    * While up on the relay: a direct handshake, which becomes the channel once it completes (the switch). P5 O15 M2b §F,
-   * row 11: while the direct lane runs it is the recheck, and this dials nothing.
+   * row 11: while the direct lane runs it is the recheck, and this dials nothing. RW4: nor while the channel carries
+   * work, whose end tries it then (`settleMove`), nor on the listener's last token, which a loss would need.
    */
   function recheckDirect(): void {
-    if (state !== 'up' || current?.carrier !== 'relay' || attempting || directLaneRuns()) {
-      if (state === 'up' && current?.carrier === 'relay') armRecheck();
+    if (state !== 'up' || current?.carrier !== 'relay' || attempting || ready !== null || directLaneRuns() || !bucket.holds(2) || carriesWork()) {
+      if (state === 'up' && current?.carrier === 'relay') {
+        moveDue ||= carriesWork();
+        armRecheck();
+      }
       return;
     }
+    moveDue = false;
     attempting = true;
     const generation = trustGeneration;
     const mine: InFlight = { controller: new AbortController(), trust: null, recheck: true };
     recheck = mine;
     void connect(true, mine.controller.signal)
-      .catch((error: unknown) => ({ failed: String(error) }) as Attempt)
+      .catch((error: unknown): Attempt => ({ failed: String(error), reached: true }))
       .then((result) => {
         if (recheck !== mine) return void ('channel' in result && result.channel.close('closed')); // aborted (row 10)
         recheck = null;
@@ -1002,8 +1063,67 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           return adopt(result);
         }
         if (current.carrier !== 'relay') return void result.channel.close('closed');
-        switchToDirect(result);
+        moveTo(result);
       });
+  }
+
+  // ---- The winner stays (RW4) ----------------------------------------------------------------------------------------
+
+  /** Whether the current channel's end would lose something (the header's list). */
+  const carriesWork = (): boolean => current !== null && (streams.busy || acts.busy || calls.size > 0 || clientsAsked > 0 || keeps.size > 0);
+
+  /** Something under way ended: a move that waits for the last of it is considered again. */
+  function eased(): void {
+    easedAt = performance.now();
+    settleMove();
+  }
+
+  /** The direct channel that is ready becomes the link's at once if nothing would be lost, else once the relay's is quiet, or never. */
+  function moveTo(result: Adoptable): void {
+    dropReady();
+    ready = result;
+    result.channel.onClose(() => {
+      if (ready === result) dropReady();
+    });
+    armRecheck();
+    readyTimer = setTimeout(() => {
+      dropReady();
+      moveDue = true; // tried again once the channel is quiet
+      settleMove();
+    }, timing.MOVE_HOLD_MS);
+    settleMove();
+  }
+
+  /** A waiting move made, when the relay channel has carried nothing for MOVE_QUIET_MS: to the ready channel, or a dial for one. */
+  function settleMove(): void {
+    quietTimer = clear(quietTimer);
+    if ((ready === null && !moveDue) || current?.carrier !== 'relay' || carriesWork()) return;
+    const left = easedAt + timing.MOVE_QUIET_MS - performance.now();
+    if (left > 0) {
+      quietTimer = setTimeout(settleMove, left);
+      return;
+    }
+    const next = takeReady();
+    if (next !== null) return switchToDirect(next);
+    if (moveDue) recheckDirect();
+  }
+
+  /** The ready channel, if it still stands under the present trust, now the caller's; one that doesn't is closed. */
+  function takeReady(): Adoptable | null {
+    const taken = ready;
+    ready = null;
+    readyTimer = clear(readyTimer);
+    if (taken === null || taken.channel.closed) return null;
+    if (taken.trust.generation === trustGeneration && !held) return taken;
+    taken.channel.close('closed');
+    return null;
+  }
+
+  function dropReady(): void {
+    const dropped = ready;
+    ready = null;
+    readyTimer = clear(readyTimer);
+    dropped?.channel.close('closed');
   }
 
   /** Today's switch: the relay channel replaced by `result`'s direct one, then closed (the recheck's end, §F row 7). */
@@ -1076,7 +1196,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   // ---- The window: its opening, the lanes and the floor (P5 O15 M2b §F) ----------------------------------------------
 
-  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null });
+  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null, tokenless: false });
   const lanes: Record<Carrier, Lane> = { direct: newLane('direct'), relay: newLane('relay') };
   const bothLanes = () => [lanes.direct, lanes.relay];
   let phase: Phase = 'today';
@@ -1086,6 +1206,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let floorFrom = 0; // when the floor's timer last started
   let floorAt: number | null = null; // when the floor's time came, since the link last entered the lanes
   let floorWhy = '';
+  let floorDue = false; // RW4: the floor's time came while the direct lane was owed its last attempt
   let entry = 0; // each entry into the lanes; a target read begun under an earlier one is dropped
   let targetsOf = -1; // the entry the lanes' targets were read for
   let directReads = 0; // the direct lane's target reads still out: the cached record, and the hub's
@@ -1099,6 +1220,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if (state === 'closed' || state === 'refused') return void log(`probe ${reason}: ${state}`);
     if (held) return void log(`probe ${reason}: held`); // the bench's hold: passed over (P5 O15 M2b Decision Log 20)
     const drop = sleptMs !== null && sleptMs >= WAKE_DROP_MS;
+    dropReady(); // made over the path from before
     reach.openWindow(reason);
     const windowed = reach.windowOpen();
     if (!drop && current !== null) {
@@ -1127,11 +1249,18 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if (!windowed) seek();
   }
 
-  /** The link's creation, a seek: inside an open window it enters the lanes, as an opening does less `reach.openWindow`. */
-  function begin(): void {
-    if (state === 'closed' || state === 'refused' || held || !reach.windowOpen()) return seek();
+  /**
+   * RW4: a launch, a loss, or a session that lifts a refusal: every route at once, in the window and the lanes a wake
+   * uses. With no reach, today's attempts. `flapping`: the channel lost had lived less than the floor, so the lanes go on
+   * from their counts: a far side that ends each channel as it comes is met by their pace, and not by a loop.
+   */
+  function race(reason: Extract<WindowReason, 'launch' | 'loss'>, flapping = false): void {
+    if (state === 'closed' || state === 'refused' || held) return;
+    reach.openWindow(reason);
+    if (!reach.windowOpen()) return seek();
+    abortToday();
     hadAnswer.direct = hadAnswer.relay = false;
-    enterLanes();
+    enterLanes({ flapping });
   }
 
   /** Wherever today's code started an attempt: in the lanes, the lanes; while a lane attempt runs to its end, nothing. */
@@ -1152,8 +1281,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   }
 
   /** The link enters the lanes: both counts at zero, the floor's timer started, and with no channel each lane seeking. */
-  function enterLanes(answering?: { lane: Lane; target: LaneTarget }): void {
+  function enterLanes({ answering, flapping = false }: { answering?: { lane: Lane; target: LaneTarget }; flapping?: boolean } = {}): void {
     phase = 'lanes';
+    floorDue = false;
     entry += 1;
     retryTimer = clear(retryTimer);
     floorTimer = clear(floorTimer);
@@ -1162,7 +1292,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       idle(l);
       l.running = false;
       l.spent = false;
-      l.count = l.attempt === null ? 0 : 1; // an attempt in flight across the entry (row 12's other lane's) is its first
+      if (!flapping) l.count = l.attempt === null ? 0 : 1; // an attempt in flight across the entry (row 12's other lane's) is its first
       l.targets = [];
     }
     if (current !== null) return;
@@ -1173,10 +1303,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /** Each lane not running and not spent starts: waiting on its targets, or attempting on an answer it brings (row 12). */
   function startLanes(answering?: { lane: Lane; target: LaneTarget }): void {
     if (targetsOf !== entry) readTargets();
-    const starting = bothLanes().filter((l) => !l.running && !l.spent);
+    const starting = bothLanes().filter((l) => !l.running && !done(l));
     for (const l of starting) l.running = true;
     // §F, "A link with a channel": a recheck's dial in flight at the relay channel's loss is the direct lane's attempt
-    if (recheck !== null && lanes.direct.running && !lanes.direct.spent && lanes.direct.attempt === null) {
+    if (recheck !== null && lanes.direct.running && !done(lanes.direct) && lanes.direct.attempt === null) {
       lanes.direct.attempt = recheck;
       lanes.direct.count += 1;
     }
@@ -1218,11 +1348,19 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     resume(l);
   }
 
+  /** Row 4, RW4: a spent lane goes on at its last backoff while the link has no channel and the other lane still seeks. */
+  const done = (l: Lane) => l.spent && (current !== null || l.targets.length === 0 || lanes[l.name === 'direct' ? 'relay' : 'direct'].spent);
+
   /** A running lane with nothing in flight waits on its targets; with none, and none to come, it is spent (row 4). */
   function resume(l: Lane): void {
-    if (!l.running || l.spent || l.attempt !== null || l.wait !== null) return;
+    if (!l.running || done(l) || l.attempt !== null || l.wait !== null) return;
     if (phase === 'today' || (phase !== 'lanes' && hadAnswer[l.name])) return; // past the floor only an unanswered lane waits (row 8)
-    if (l.count >= timing.LANE_ATTEMPTS) return spend(l, `${timing.LANE_ATTEMPTS} attempts`); // row 4: at its count, it waits on nothing
+    if (l.count >= timing.LANE_ATTEMPTS && !l.spent) {
+      // a loss, or the relay's win, at its count
+      spend(l, `${timing.LANE_ATTEMPTS} attempts`);
+      if (phase !== 'lanes' || done(l)) return;
+      if (l.backoff === null) backOff(l, jittered(timing.LANE_BACKOFF_MS.at(-1)!));
+    }
     if (l.targets.length === 0) {
       if (l.name === 'relay' || directReads === 0) spend(l, 'no target');
       return;
@@ -1257,21 +1395,43 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   /** Whether a lane may start an attempt: in the lanes, running, not spent, idle, and the link without a channel (the direct lane: or on the relay). */
   function seeking(l: Lane): boolean {
-    if (phase !== 'lanes' || !l.running || l.spent || l.attempt !== null) return false;
+    if (phase !== 'lanes' || !l.running || done(l) || l.attempt !== null) return false;
     return current === null || (l.name === 'direct' && current.carrier === 'relay');
   }
 
-  /** Rows 1 and 4: the attempt, the direct lane's only while the bucket would keep a token after it. */
+  /**
+   * Rows 1 and 4: the attempt. The direct lane's beside a relay channel only when it could move there now, and only while
+   * the bucket would keep a token for a loss. With no channel it takes the last token too, with today's deadlines (a
+   * machine too slow for the window's is met by no other), and waits for the next when there is none.
+   */
   function attemptOn(l: Lane, target: LaneTarget): void {
-    if (l.count >= timing.LANE_ATTEMPTS) return spend(l, `${timing.LANE_ATTEMPTS} attempts`); // successes count too
-    if (l.name === 'direct' && !bucket.holds(2)) return spend(l, BUCKET_SHORT);
-    l.count += 1;
     const attempt: InFlight = { controller: new AbortController(), trust: null, recheck: false };
+    if (current !== null) {
+      if (l.count >= timing.LANE_ATTEMPTS) return spend(l, `${timing.LANE_ATTEMPTS} attempts`); // successes count too
+      if (!bucket.holds(2)) return spend(l, BUCKET_SHORT);
+      if (carriesWork()) {
+        // the route answers: tried once the channel is quiet
+        l.running = false;
+        idle(l);
+        moveDue = true;
+        return;
+      }
+    } else if (l.name === 'direct' && !bucket.holds(2)) {
+      const wait = bucket.until(1);
+      if (wait > 0) {
+        once('tokens', `lane direct: waiting ${wait} ms for the listener’s next token`);
+        backOff(l, wait);
+        l.tokenless = true;
+        return resume(l);
+      }
+      attempt.last = true;
+    }
+    l.count += 1;
     l.attempt = attempt;
     l.kept = null;
     void laneConnect(l.name, target, attempt).then(
       (result) => laneDone(l, attempt, result),
-      (error: unknown) => laneDone(l, attempt, { failed: errorWords(error) }),
+      (error: unknown) => laneDone(l, attempt, { failed: errorWords(error), reached: true }),
     );
   }
 
@@ -1280,22 +1440,25 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     const { signal } = attempt.controller;
     const generation = trustGeneration;
     const signedIn = deps.session.current();
-    if (signedIn === null) return { failed: 'signed out' };
+    if (signedIn === null) return SIGNED_OUT;
     const trust = await trustOf(signedIn, generation);
     attempt.trust = trust;
-    if (signal.aborted) return { failed: 'aborted' };
+    let reached = false;
+    if (signal.aborted) return { failed: 'aborted', reached };
     // the dial function throws once the signal fired, at the first dial and at each catch-up redial
     const dialling = dialCounter(which);
-    const options = { timeoutMs: timing.WINDOW_HANDSHAKE_MS };
-    const failed = (error: unknown): LaneResult => ({ failed: signal.aborted ? 'aborted' : error instanceof ChannelError ? verdict(which, error) : errorWords(error) });
+    const options = attempt.last ? {} : { timeoutMs: timing.WINDOW_HANDSHAKE_MS };
+    const failed = (error: unknown): LaneResult => ({ failed: signal.aborted ? 'aborted' : error instanceof ChannelError ? verdict(which, error) : errorWords(error), reached: reached || wasAnswered(error) });
     if (which === 'direct') {
-      // every dial, a catch-up's redials included, under `holds(2)`, a token taken once its socket opens
+      // every dial, a catch-up's redials included, takes a token once its socket opens; a loss can need the last one, so
+      // only an attempt with no other left (`last`) takes it
       const dial = async (): Promise<ByteDuplex> => {
         if (signal.aborted) throw new Error('aborted');
-        if (!bucket.holds(2)) throw new Error(`the direct bucket: ${BUCKET_SHORT}`);
+        if (!bucket.holds(attempt.last ? 1 : 2)) throw new Error(`the direct bucket: ${attempt.last ? 'no token is left' : BUCKET_SHORT}`);
         dialling();
         const carrier = await abortable(dialDirect(target.dial, timing.DIRECT_DIAL_MS, signal), signal, (late) => late.close('aborted'));
         bucket.take();
+        reached = true;
         return sealedOnly(closedOnAbort(signal, carrier));
       };
       try {
@@ -1304,13 +1467,18 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
         return failed(error);
       }
     }
-    if (signedIn.hub === null) return { failed: 'no hub' };
+    if (signedIn.hub === null) return { failed: 'no hub', reached: true };
+    // The socket a lost channel left open, tried once: its channel may have ended alone. It says nothing of the hub now, so
+    // an attempt that fails on it reached no one.
+    const left = relay;
+    relay = null;
     let socket: RelaySocket;
     try {
-      socket = await relayWithin(signedIn.hub, signal);
+      socket = left ?? (await relayWithin(signedIn.hub, signal));
     } catch (error) {
-      return { failed: `no relay (${errorWords(error)})` };
+      return { failed: `no relay (${errorWords(error)})`, reached: wasAnswered(error) };
     }
+    reached = left === null;
     // the attempt's own socket until its adoption: closed at its abort or its failure
     socket.onClose(() => {
       if (relay === socket) relay = null;
@@ -1360,9 +1528,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     l.attempt = null;
     if ('channel' in result && result.trust.generation !== trustGeneration) {
       discard(result); // begun under an older trust generation: a failure (row 3)
-      return laneFailed(l, 'a trust generation that moved');
+      return laneFailed(l, attempt, 'a trust generation that moved', true);
     }
-    if (!('channel' in result)) return laneFailed(l, result.failed);
+    if (!('channel' in result)) return laneFailed(l, attempt, result.failed, result.reached);
     if (l.name === 'direct') {
       if (current === null) {
         // row 5: the relay's attempt aborted, both lanes stop
@@ -1372,7 +1540,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       } else if (current.carrier === 'relay') {
         // row 7: today's switch
         stopLanes();
-        switchToDirect(result);
+        moveTo(result);
       } else discard(result);
     } else if (current === null) {
       // row 6: the relay lane stops, its socket the link's; the direct lane goes on
@@ -1386,35 +1554,53 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     settleDrain();
   }
 
-  /** Row 3: the count rises and the lane backs off, waiting again at once; past the floor or the window, no backoff. */
-  function laneFailed(l: Lane, reason: string): void {
+  /**
+   * Row 3: the lane waits, on its targets at once and on its delay: LANE_RETRY_MS after an attempt that reached no one,
+   * which counts for nothing while the link has no channel, else its backoff. Past the floor or the window, no delay.
+   */
+  function laneFailed(l: Lane, attempt: InFlight, reason: string, reached: boolean): void {
     if (state === 'connecting') {
       state = 'down';
       notify();
     }
-    if (phase !== 'lanes' || !l.running || l.spent || !reach.windowOpen() || l.count >= timing.LANE_ATTEMPTS) {
+    const free = !reached && current === null;
+    if (free) l.count = Math.max(0, l.count - 1);
+    if (phase === 'lanes' && l.running && reach.windowOpen() && l.count >= timing.LANE_ATTEMPTS && !l.spent) spend(l, `${timing.LANE_ATTEMPTS} attempts`);
+    if (phase !== 'lanes' || !l.running || done(l) || !reach.windowOpen()) {
       failedLine(l.name, reason, null);
-      if (phase === 'lanes' && l.count >= timing.LANE_ATTEMPTS) spend(l, `${timing.LANE_ATTEMPTS} attempts`);
-      else if (phase === 'lanes' && !reach.windowOpen()) windowClosed();
+      if (phase === 'lanes' && !reach.windowOpen()) windowClosed();
       return settleDrain();
     }
-    const delay = jittered(timing.LANE_BACKOFF_MS[Math.min(l.count - 1, timing.LANE_BACKOFF_MS.length - 1)]);
+    if (attempt.last && floorDue) {
+      failedLine(l.name, reason, null);
+      return floor(FLOOR_TIME);
+    }
+    const delay = jittered(free ? timing.LANE_RETRY_MS : timing.LANE_BACKOFF_MS[Math.min(l.count - 1, timing.LANE_BACKOFF_MS.length - 1)]);
     failedLine(l.name, reason, delay);
-    l.backoff = setTimeout(() => {
-      l.backoff = null;
-      const kept = l.kept;
-      l.kept = null;
-      if (!reach.windowOpen()) return windowClosed();
-      if (kept !== null && seeking(l)) attemptOn(l, kept); // row 2: at the backoff's end, and not later
-    }, delay);
+    backOff(l, delay);
     resume(l);
   }
 
-  /** Row 4. When both are spent with no channel, the floor's time is now. */
+  /** The lane starts nothing for `delay`; a target that answers meanwhile is attempted at its end, and not later (row 2). */
+  function backOff(l: Lane, delay: number): void {
+    l.backoff = clear(l.backoff);
+    l.kept = null;
+    l.backoff = setTimeout(() => {
+      l.backoff = null;
+      l.tokenless = false;
+      const kept = l.kept;
+      l.kept = null;
+      if (!reach.windowOpen()) return windowClosed();
+      if (kept !== null && seeking(l)) attemptOn(l, kept);
+      else if (floorDue) floor(FLOOR_TIME);
+    }, delay);
+  }
+
+  /** Row 4. When both are spent with no channel, the floor's time is now; with one, it goes on (`done`). */
   function spend(l: Lane, why: string): void {
     if (l.spent) return;
     l.spent = true;
-    idle(l);
+    if (done(l)) idle(l);
     log(`lane ${l.name}: spent (${why})`);
     if (phase === 'lanes' && current === null && lanes.direct.spent && lanes.relay.spent) floor('both lanes spent');
   }
@@ -1422,12 +1608,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /** Row 12: past the floor, a lane's first answer on a link with no channel returns it to the lanes, today's attempt aborted. */
   function returnToLanes(l: Lane, target: LaneTarget): void {
     if (current !== null || state === 'closed' || state === 'refused' || held) return;
-    if (l.name === 'direct' && !bucket.holds(2)) return spend(l, BUCKET_SHORT);
+    if (l.name === 'direct' && !bucket.holds()) return spend(l, 'the bucket holds no token'); // today's attempt has it, or waits as this would
     const after = now() - (floorAt ?? now());
     abortToday();
     closeRelay();
     log(`lanes again: ${hostPortOf(target.probe)} answered, ${after} ms after the floor`);
-    enterLanes({ lane: l, target }); // the other lane's attempt in flight, if any, untouched
+    enterLanes({ answering: { lane: l, target } }); // the other lane's attempt in flight, if any, untouched
   }
 
   /** The floor's timer: WINDOW_FLOOR_MS in the lanes with no channel (row 8). */
@@ -1436,19 +1622,24 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     floorFrom = now();
     floorTimer = setTimeout(() => {
       floorTimer = null;
-      floor(`${WINDOW_FLOOR_MS / 1_000} s without a channel`);
+      // RW4: today's attempts dial the hub too, one route after the other: a hub that hangs would hold what the direct
+      // lane is still owed, its attempt on the last token or the token it waits for
+      if (lanes.direct.running && (lanes.direct.attempt?.last === true || lanes.direct.tokenless)) floorDue = true;
+      else floor(FLOOR_TIME);
     }, WINDOW_FLOOR_MS);
   }
 
-  /** Row 8: a lane that has had an answer starts no attempt; one that has had none goes on waiting; nothing is aborted. */
+  const FLOOR_TIME = `${WINDOW_FLOOR_MS / 1_000} s without a channel`;
+  /** Row 8: a lane that has had an answer, or is spent, starts no attempt; any other goes on waiting; nothing is aborted. */
   function floor(why: string): void {
     if (phase !== 'lanes') return;
     floorTimer = clear(floorTimer);
+    floorDue = false;
     floorAt = now();
     floorWhy = why;
     phase = 'draining';
     for (const l of bothLanes()) {
-      if (hadAnswer[l.name]) idle(l);
+      if (hadAnswer[l.name] || l.spent) idle(l);
       else resume(l);
     }
     settleDrain();
@@ -1492,6 +1683,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     wait?.abort();
     l.backoff = clear(l.backoff);
     l.kept = null;
+    l.tokenless = false;
   }
 
   function stopLanes(): void {
@@ -1545,6 +1737,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
    * today's attempt and a recheck in flight are aborted too; with none open they keep today's handling.
    */
   function leaveLanes(): void {
+    dropReady();
+    quietTimer = clear(quietTimer);
+    moveDue = false;
     const windowed = phase !== 'today' || reach.windowOpen();
     for (const l of bothLanes()) abortLane(l);
     if (windowed) {
@@ -1571,7 +1766,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       const attemptRetired = attempting && (attemptTrust === null || retired(attemptTrust, next));
       // P5 O15 M2b §F: a lane's attempt is judged as today's is, and one so retired fails when it completes (row 3)
       const laneRetired = bothLanes().some((l) => l.attempt !== null && !l.attempt.recheck && (l.attempt.trust === null || retired(l.attempt.trust, next)));
-      if (!channelRetired && !attemptRetired && !laneRetired) return;
+      const readyRetired = ready !== null && retired(ready.trust, next);
+      if (!channelRetired && !attemptRetired && !laneRetired && !readyRetired) return;
       trustGeneration += 1;
       log('the org session retired a key this link was authenticated against, or changed this device: authenticating again');
       if (channelRetired && current !== null) current.channel.close('closed');
@@ -1619,6 +1815,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if ((tagged || ANSWERS_BYTES.has(pending.name)) && !peerLists({ peerCapabilities }, 'rl2.bytes')) {
       calls.delete(pending.id);
       clearTimeout(pending.timer);
+      eased();
       return pending.resolve({ ok: false, error: { code: 'not-offered', message: `${pending.name}: machine ${name} carries no bytes (it lists no rl2.bytes)` } });
     }
     if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
@@ -1629,6 +1826,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if (pending === undefined) return;
     calls.delete(message.id);
     clearTimeout(pending.timer);
+    eased();
     const fellBack = pending.fellBack ? { fellBack: true as const } : {};
     // P5 O7 M5a: a peer that lists `rl2.bytes` answers in the tagged form, read back before the link's codec check
     const output = message.ok && peerLists({ peerCapabilities }, 'rl2.bytes') ? fromWire(message.output) : message.ok ? message.output : undefined;
@@ -1673,6 +1871,15 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       channelListeners.add(listener);
       return () => void channelListeners.delete(listener);
     },
+    keepChannel() {
+      if (current === null) return () => {};
+      const of = keeps; // the current channel's own set
+      const mine = Symbol('kept');
+      of.add(mine);
+      return () => {
+        if (of.delete(mine) && of === keeps) eased();
+      };
+    },
     onProbed(listener) {
       probedListeners.add(listener);
       return () => void probedListeners.delete(listener);
@@ -1708,6 +1915,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           resolve,
           timer: setTimeout(() => {
             calls.delete(id);
+            eased();
             const answering = current !== null && pending.sentOn === current.serial;
             resolve({ ok: false, error: answering ? { code: 'timeout', message: `${callName}: machine ${name} did not answer within ${timeoutMs / 1000} s` } : { code: 'offline', message: `${callName}: machine ${name} was not reachable within ${timeoutMs / 1000} s` } });
           }, timeoutMs),
@@ -1765,6 +1973,6 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       notify();
     },
   };
-  queueMicrotask(begin); // after the manager has subscribed, so it hears even a first attempt that fails at once
+  queueMicrotask(() => race('launch')); // after the manager has subscribed, so it hears even a first attempt that fails at once
   return link;
 }

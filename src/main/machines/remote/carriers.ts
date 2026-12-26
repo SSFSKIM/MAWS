@@ -94,10 +94,15 @@ class DialFailed extends Error {
   constructor(
     message: string,
     readonly words: string,
+    /** The listener answered the upgrade, with a refusal. */
+    readonly answered = false,
   ) {
     super(message);
   }
 }
+
+/** Whether an open that failed had been answered by the far side: the hub's refusal, or the listener's (a race's, any one's). */
+export const wasAnswered = (error: unknown): boolean => error instanceof RelayUpgradeError || (error instanceof DialFailed && error.answered);
 
 /**
  * Why one dial failed, naming no address: these lines are shared (the 12-03 mini swap). Only known words pass: a
@@ -133,7 +138,7 @@ export function dialDirect(url: string, timeoutMs: number, signal?: AbortSignal)
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       socket.terminate();
-      reject(new DialFailed(`${url} answered ${response.statusCode}`, `answered ${response.statusCode}`));
+      reject(new DialFailed(`${url} answered ${response.statusCode}`, `answered ${response.statusCode}`, true));
     });
     socket.once('error', (error) => {
       clearTimeout(timer);
@@ -165,13 +170,15 @@ export function raceDirect(addresses: readonly string[], timeoutMs: number, dial
   return new Promise((resolve, reject) => {
     let settled = false;
     let failed = 0;
+    let answered = false;
     if (addresses.length === 0) return reject(new Error('no direct address'));
     const why: Array<string | null> = addresses.map(() => null);
+    const refuse = (message: string) => reject(new DialFailed(message, message, answered));
     const dialled = () => `(${addresses.length} dialled: ${why.map((words) => words ?? 'timed out').join(', ')})`;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      reject(new Error(`no direct address opened within ${timeoutMs} ms ${dialled()}`));
+      refuse(`no direct address opened within ${timeoutMs} ms ${dialled()}`);
     }, timeoutMs);
     addresses.forEach((url, i) => {
       dial(url, timeoutMs).then(
@@ -185,10 +192,11 @@ export function raceDirect(addresses: readonly string[], timeoutMs: number, dial
           failed += 1;
           if (settled) return;
           why[i] = dialWords(error);
+          answered ||= wasAnswered(error);
           if (failed < addresses.length) return;
           settled = true;
           clearTimeout(timer);
-          reject(new Error(`no direct address opened ${dialled()}`));
+          refuse(`no direct address opened ${dialled()}`);
         },
       );
     });

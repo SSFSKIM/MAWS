@@ -85,6 +85,8 @@ export interface StreamTableDeps {
   send(message: DeviceMessage): boolean;
   current(): boolean;
   peerCapabilities(): readonly string[] | null;
+  /** A stream ended (link.ts: a move by choice waits for the last one). */
+  eased?(): void;
   log(line: string): void;
 }
 
@@ -121,6 +123,16 @@ export class StreamTable {
     return this.#entries.size;
   }
 
+  /** Whether a stream is on the current channel, whose end would end it. */
+  get busy(): boolean {
+    return [...this.#entries.values()].some((entry) => entry.state !== 'waiting');
+  }
+
+  #drop(entry: Entry): void {
+    this.#entries.delete(entry.id);
+    this.#deps.eased?.();
+  }
+
   /** `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
   open(request: StreamRequest, sink: StreamSink, ended: 'removed' | 'closed' | null): RemoteStream {
     const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
@@ -145,7 +157,7 @@ export class StreamTable {
       },
       close: (reason = 'closed') => {
         if (this.#entries.get(id) !== entry) return;
-        this.#entries.delete(id);
+        this.#drop(entry);
         if (entry.state !== 'waiting') this.#deps.send({ t: 'streamClose', id, reason });
       },
       queued: () => entry.queued,
@@ -199,14 +211,14 @@ export class StreamTable {
         return this.#flush(entry);
       }
       case 'streamRefused':
-        this.#entries.delete(entry.id);
+        this.#drop(entry);
         return entry.sink.closed(message.reason);
       case 'streamData': {
         if (entry.state !== 'opened') return;
         const bytes = fromBase64url(message.data);
         if (bytes.byteLength > entry.inbound) {
           this.#deps.log(`a stream's endpoint sent ${bytes.byteLength} bytes past the ${entry.inbound} of credit outstanding: closed`);
-          this.#entries.delete(entry.id);
+          this.#drop(entry);
           this.#deps.send({ t: 'streamClose', id: entry.id, reason: 'malformed' });
           return entry.sink.closed('malformed');
         }
@@ -219,7 +231,7 @@ export class StreamTable {
         this.#flush(entry);
         return entry.sink.credit(message.bytes);
       case 'streamClose':
-        this.#entries.delete(entry.id);
+        this.#drop(entry);
         return entry.sink.closed(message.reason);
       default:
         return;

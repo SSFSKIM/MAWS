@@ -13,7 +13,10 @@ export interface RemoteTiming {
   RECORD_FETCH_MS: number;
   /** How long `up` survives a lost channel while an attempt runs. */
   UP_GRACE_MS: number;
-  /** The delays before each attempt after a loss, the last repeated; each jittered by `BACKOFF_JITTER`. */
+  /**
+   * Today's delays before each attempt after a loss, the last repeated; each jittered by `BACKOFF_JITTER`. An attempt that
+   * reached neither the machine nor the hub doesn't move along them: the next comes after the second step, steadily.
+   */
   BACKOFF_MS: readonly number[];
   BACKOFF_JITTER: number;
   /** Past this since the loss, attempts come every `SLOW_RETRY_MS` (the endpoint keeps a dropped channel's interest this long). */
@@ -42,10 +45,19 @@ export interface RemoteTiming {
   WINDOW_OPEN_MS: number;
   /** Each handshake message of a lane's attempt (today's keeps connectChannel's 10 s). */
   WINDOW_HANDSHAKE_MS: number;
-  /** A lane's delay after each failed attempt, the last repeated; each jittered by `BACKOFF_JITTER`. */
+  /** A lane's delay after an attempt that reached neither the machine nor the hub: it cost them nothing, so the pace is the route's. */
+  LANE_RETRY_MS: number;
+  /** A lane's delay after each attempt that was answered and failed, the last repeated; each jittered by `BACKOFF_JITTER`. */
   LANE_BACKOFF_MS: readonly number[];
-  /** A lane's attempts from one entry of the link into the lanes to the next. */
+  /**
+   * A lane's attempts that reached the far side, from one entry of the link into the lanes to the next. Past them it goes on
+   * at the last backoff while the other lane still seeks; with both past them the serial fallback starts at once.
+   */
   LANE_ATTEMPTS: number;
+  /** A relay channel is moved to the direct route only once nothing has been under way on it for this long: a read's next page or an upload's next part follows at once. */
+  MOVE_QUIET_MS: number;
+  /** How long a direct channel that is ready waits for that; past it, it is let go and the route tried again later. Under the endpoint's own silence check. */
+  MOVE_HOLD_MS: number;
   /** A failed attempt's line, written once per reason, is written again past this while the link stays down (the 12-03 mini swap). */
   FAILED_LINE_AGAIN_MS: number;
 }
@@ -76,8 +88,11 @@ export const REMOTE_TIMING: RemoteTiming = {
   CREDIT_BATCH_MS: 250,
   WINDOW_OPEN_MS: 2_000,
   WINDOW_HANDSHAKE_MS: 2_000,
+  LANE_RETRY_MS: 100,
   LANE_BACKOFF_MS: [100, 250, 500, 1_000, 2_000],
   LANE_ATTEMPTS: 6,
+  MOVE_QUIET_MS: 250,
+  MOVE_HOLD_MS: 2_000,
   FAILED_LINE_AGAIN_MS: 600_000,
 };
 
@@ -104,6 +119,12 @@ export class TokenBucket {
   holds(tokens = 1): boolean {
     this.#refill();
     return this.#tokens >= tokens;
+  }
+
+  /** How long until `tokens` whole tokens are there: 0 when they are, at most what a timer takes. */
+  until(tokens = 1): number {
+    if (this.holds(tokens)) return 0;
+    return Math.min(2 ** 31 - 1, Math.ceil(((tokens - this.#tokens) * 60_000) / this.limit.perMinute));
   }
 
   take(): boolean {
