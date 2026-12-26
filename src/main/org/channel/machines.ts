@@ -8,7 +8,7 @@
 //   - to an endpoint that listed `rl2.channel`, one `channel` feed for the project (`{feed: 'channel', project}`): its
 //     opening's snapshot (the newest page the member views), then each new entry as an `ev {entry}`; older pages are
 //     read with `channel.history` from the snapshot's oldest. A feed ended `behind` opens again at once, one ended
-//     `unavailable` after a backoff (FEED_BACKOFF_MS), any other end not again on that channel.
+//     `unavailable` after a backoff (FEED_BACKOFF_MS) or on the next channel, any other end not again on that channel.
 //   - to an older endpoint (Decision Log "M7b's channel feed" 3) the feed is never asked: `channel.history` is read once
 //     at open, with no live updates (`read`). One that answers that `not-offered` too is `unavailable`, and the tab greys it.
 // - A machine's `id`s are its own (another machine's are opaque cursors), compared only within it: each entry is held
@@ -34,18 +34,12 @@ import * as z from 'zod';
 import { HISTORY_LIMIT_MAX, HostEntrySchema, type HostEntry } from '@shared/ipc/schema/channel';
 import type { ChannelHost, ChannelMachine } from '@shared/ipc/schema/org';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
-import type { LinkState } from '../../machines/manager';
 import type { RemoteLink, Subscription } from '../../machines/remote/link';
+import { ownerOf, type Retry } from '../../machines/remote/owner';
 import { privateFiles, type OrgFiles } from '../files';
 import type { OrgSession } from '../session';
 import { orgTiming, type OrgTiming } from '../timing';
 
-/** What the channel reads of an RL2 link. */
-export type ChannelLink = Pick<RemoteLink, 'machine' | 'name' | 'peerCapabilities' | 'call' | 'subscribe'> & {
-  state(): LinkState;
-  onState(listener: (state: LinkState) => void): () => void;
-  onCaps(listener: () => void): () => void;
-};
 /** This Mac's spine's answer to `channel.history`, as main's own route gives it. */
 export type LocalAnswer = { ok: true; value: unknown } | { ok: false; code: string };
 
@@ -67,7 +61,7 @@ export interface ChannelMachinesDeps {
   /** O7's RL2 roster (`Machines.onRemote`) and its links (`Machines.remote`). */
   roster(): readonly MachineRef[];
   onRoster(listener: () => void): () => void;
-  link(ref: MachineRef): ChannelLink | null;
+  link(ref: MachineRef): RemoteLink | null;
   store: MachinesStore;
   /** The org session's commit queue. */
   commit<T>(body: () => Promise<T>): Promise<T>;
@@ -104,10 +98,12 @@ type Held = { entry: HostEntry; host: ChannelHost; bytes: number; order: number 
 /** `next` and `low`: the places a later entry and an older page's entry take, above and below every entry held. */
 type Hold = { name: string; asOf: string | null; entries: Map<string, Held>; reading: Set<string> | null; next: number; low: number };
 type MachineState = ChannelMachine['state'];
-type Source = { state: MachineState; timer: ReturnType<typeof setTimeout> | null; backoff: number; stop(): void };
+type Source = { state: MachineState; stop(): void };
 type Remote = Source & {
-  link: ChannelLink;
+  link: RemoteLink;
   sub: Subscription | null;
+  /** What is asked again after a failure: its feed, or an older peer's one read. */
+  again: Retry;
   live: boolean;
   /** An older peer's one read at open is done. */
   readOnce: boolean;
@@ -322,28 +318,18 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
       }
     }
 
-    function retry(source: Source, run: () => void): void {
-      const delay = backoffs[Math.min(source.backoff, backoffs.length - 1)];
-      source.backoff += 1;
-      source.timer = setTimeout(() => {
-        source.timer = null;
-        run();
-      }, delay);
-      (source.timer as { unref?: () => void }).unref?.();
-    }
-
     // ---- this Mac ----
 
     function startLocal(): void {
       const at = epoch;
       holdOf(deps.local, deps.localName);
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let tries = 0;
       const source: Source = {
         state: 'offline',
-        timer: null,
-        backoff: 0,
         stop() {
-          if (source.timer !== null) clearTimeout(source.timer);
-          source.timer = null;
+          if (timer !== null) clearTimeout(timer);
+          timer = null;
           off();
           const hold = holds.get(deps.local);
           if (source.state === 'live' && hold !== undefined) hold.asOf = nowIso();
@@ -366,14 +352,14 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
         if (result === 'stopped' || !alive()) return;
         if (result === 'done') {
           source.state = 'live';
-          source.backoff = 0;
           holds.get(deps.local)!.asOf = nowIso();
         } else if (result.failed === 'unknown_command' || result.failed === 'not-offered') {
           source.state = 'unavailable';
           log(`this Mac’s spine has no channel.history (${result.failed})`);
         } else {
           log(`this Mac’s entries didn’t read (${result.failed}); read again`);
-          retry(source, () => void read());
+          timer = setTimeout(() => void read(), backoffs[Math.min(tries++, backoffs.length - 1)]);
+          (timer as { unref?: () => void }).unref?.();
         }
         changed();
       };
@@ -382,29 +368,27 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
 
     // ---- the roster's machines ----
 
-    async function historyPage(link: ChannelLink, before: string | undefined, limit: number): Promise<Page | Failed> {
+    async function historyPage(link: RemoteLink, before: string | undefined, limit: number): Promise<Page | Failed> {
       const answer = await link.call('channel.history', { project, ...(before === undefined ? {} : { before }), limit }).catch((error: unknown) => ({ ok: false as const, error: { code: (error as Error).message } }));
       if (!answer.ok) return { failed: answer.error.code };
       return pageOf(answer.output, link.name) ?? { failed: 'malformed' };
     }
 
-    function attach(ref: MachineRef, link: ChannelLink): void {
+    function attach(ref: MachineRef, link: RemoteLink): void {
       const at = epoch;
       const hold = holdOf(ref, link.name);
       const remote: Remote = {
         link,
         state: 'offline',
-        timer: null,
-        backoff: 0,
         sub: null,
+        again: ownerOf(link).retry({ backoffMs: [backoffs[0], backoffs[backoffs.length - 1]] }),
         live: false,
         readOnce: false,
         reading: false,
         feedRefusedOn: null,
         refusedOn: null,
         stop() {
-          if (remote.timer !== null) clearTimeout(remote.timer);
-          remote.timer = null;
+          remote.again.stop();
           const sub = remote.sub;
           remote.sub = null;
           sub?.close();
@@ -431,7 +415,7 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
         if (result === 'stopped' || !alive()) return;
         if (result === 'done') {
           remote.readOnce = true;
-          remote.backoff = 0;
+          remote.again.reset();
           remote.state = link.state() === 'up' ? 'read' : 'offline';
           hold.asOf = nowIso();
         } else if (result.failed === 'not-offered') {
@@ -440,7 +424,7 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
           log(`${link.name} offers no channel.history: its entries are unavailable`);
         } else {
           log(`${link.name}’s entries didn’t read (${result.failed}); read again`);
-          retry(remote, ensure);
+          remote.again.later(ensure);
         }
         changed();
       };
@@ -451,7 +435,7 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
           { feed: 'channel', project },
           {
             subbed: () => {
-              if (mine()) remote.backoff = 0;
+              if (mine()) remote.again.reset();
             },
             snapshot: (_at, value) => {
               if (!mine()) return;
@@ -483,12 +467,8 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
               remote.sub = null;
               notLive();
               changed();
-              if (reason === 'behind') {
-                remote.timer = setTimeout(() => {
-                  remote.timer = null;
-                  ensure();
-                }, 0);
-              } else if (reason === 'unavailable') retry(remote, ensure);
+              if (reason === 'behind') remote.again.after(0, ensure);
+              else if (reason === 'unavailable') remote.again.later(ensure);
               else if (reason === 'not-offered') {
                 remote.feedRefusedOn = link.peerCapabilities(); // a peer without the feed on this channel: its history instead
                 ensure();
@@ -504,7 +484,7 @@ export function createChannelMachines(deps: ChannelMachinesDeps): ChannelMachine
 
       /** The feed, or an older peer's one read, if the link is up and its channel hasn't refused them. */
       function ensure(): void {
-        if (!alive() || remote.timer !== null) return;
+        if (!alive() || remote.again.waiting) return;
         const peers = link.peerCapabilities();
         if (link.state() !== 'up' || peers === null || peers === remote.refusedOn) return;
         if (peers.includes('rl2.feeds') && peers.includes('rl2.channel') && peers !== remote.feedRefusedOn) {

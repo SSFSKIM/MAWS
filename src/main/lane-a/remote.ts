@@ -13,9 +13,10 @@
 //   `missing` subscription after the first, an `omitted` message (the subscription is opened afresh), or a fresh
 //   subscription after the endpoint ended one is a reset: `{reset: true}`, then that snapshot. An `ended` is retried with
 //   backoff from 1 s doubling to 5 s, announced as `paused` until the fresh snapshot, then `resumed`; only the link's own
-//   close ends the watch (`{ended}`). The page's end (`clientGone`) ends its watches. RW4: while the session's main view
-//   stays without its fresh snapshot for `lapseMs` after such an `ended`, the state's link reason says so and no control
-//   acts, though the link is up: the machine's sminos may be restarting, and what is drawn is not known to be current.
+//   close ends the watch (`{ended}`). The page's end (`clientGone`) ends its watches. The view's state and what waits to be asked
+//   again are the machine's owner's (RW4, ../machines/remote/owner.ts): told as `remote.view`, from the session's oldest
+//   watch. While the machine doesn't vouch for that view though the link is up (its sminos restarting ends every
+//   subscription), the state's link reason says so at once and no control acts: what is drawn is not known to be current.
 //   So the backoff's bound is also how long a session that is back stays closed here, in every window that shows it.
 // - A subagent's own transcript (2026-11-06, the remote drill-in): a `laneA.watch` naming `agentId` is a watch of that
 //   transcript, its own subscription naming the agent (`rl2.agent-scope`; the endpoint holds an upstream of the agent's
@@ -63,10 +64,14 @@ import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADeli
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
 import { modeOf } from '@shared/lane-a/mode';
+import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
+import type { LinkState } from '../machines/manager';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
+import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
+import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
 
@@ -83,7 +88,6 @@ export interface RemoteLaneATiming {
   readMs: number; // a read's answer, and a rows, diff or output request's hold on its kind
   hydrateEveryMs: number; // `read status` at a main-loop step-end, at most this often
   backoffMs: readonly [number, number]; // a fresh subscription after `ended`: from, doubling to
-  lapseMs: number; // a view ended by its machine is said to be so after this without its fresh snapshot (the link's own grace)
   deadlineSlackMs: number; // a background request's window, less this, is the terminal's
 }
 
@@ -94,13 +98,13 @@ export const REMOTE_LANE_A_TIMING: RemoteLaneATiming = {
   readMs: 10_000,
   hydrateEveryMs: 10_000,
   backoffMs: [1000, 5000],
-  lapseMs: 2000,
   deadlineSlackMs: 200,
 };
 
 export interface RemoteLaneADeps {
   local: MachineRef; // this app's machine: the writer of the keys `deliveries` names its sends by
-  emit<N extends LaneAEvent>(machine: MachineRef, name: N, payload: EventPayload<N>): void; // emitFrom
+  emit<N extends LaneAEvent | 'remote.view'>(machine: MachineRef, name: N, payload: EventPayload<N>): void; // emitFrom
+  shown?(machine: MachineRef, session: string): boolean; // RW4: whether a window shows the session now: it goes first
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
   log(line: string): void;
@@ -108,6 +112,8 @@ export interface RemoteLaneADeps {
 
 export interface RemoteLaneA {
   dispatch(link: RemoteLink, name: LaneACommand, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
+  /** RW4: the windows' tabs, or the roster, moved: a session whose access was taken away is asked for again when it comes on screen. */
+  refresh(): void;
   stop(): void;
 }
 
@@ -121,16 +127,16 @@ export function routeLaneA(base: RemoteDispatch, remote: (machine: MachineRef) =
 
 type Watch = {
   id: string;
+  client: string; // the window it is for
   agentId: string | null; // a subagent's own transcript; null for the session's main one
   fold: RemoteFold;
   sub: Subscription | null;
   token: object; // the current subscription's: a callback of an earlier one is ignored
   started: boolean; // a snapshot came: a later `snapshot` or `missing` start is a reset
   paused: string | null; // the pause last told, by its reason; null while not paused
-  backoffMs: number;
-  retry: ReturnType<typeof setTimeout> | null;
-  lapse: ReturnType<typeof setTimeout> | null; // running from the machine's `ended` to the next snapshot
-  lapsed: boolean; // it ran out: the state says the session's updates stopped
+  view: View; // RW4: whether what it drew is known to be the machine's now
+  retry: Retry;
+  said: string; // the last `remote.view` sent of it
   offGone: () => void;
   requests: Map<string, { busy: boolean; waiting: Array<() => void>; timer: ReturnType<typeof setTimeout> | null }>;
   reads: Map<string, (answer: ReadOutput) => void>;
@@ -157,6 +163,11 @@ const OP_OF: Record<string, string> = { send: 'deliver', interrupt: 'interrupt',
 const record = (value: unknown): Fields | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : null);
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
 const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
+/** RW4: a session's view once this person's access to it was taken away. */
+const REVOKED: RemoteView = { state: 'unknown', reason: 'removed', missing: [], verifies: false };
+/** `asked`: the subscription that asks whether it is given back, while one is out. `shown`: a window showed it at the last look. */
+type Gone = { asked: Subscription | null; shown: boolean };
+const REVOKED_WORDS = (machine: string) => `${machine} no longer lets you open this session`;
 const NOT_OPEN = 'the session isn’t open here: open it to drive it';
 export const STOP_TASK_GAP = 'a background shell on another machine is stopped there: stopping one from here isn’t offered';
 export const MEDIA_GAP = 'attachments to a session on another machine wait for uploads across machines';
@@ -169,7 +180,8 @@ export const ACCEPTED_IS_LOCAL = 'laneA.accepted is the session machine’s own 
 export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   const timing: RemoteLaneATiming = { ...REMOTE_LANE_A_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
-  const machines = new Map<MachineRef, { link: RemoteLink; sessions: Map<string, Session>; off: Array<() => void> }>();
+  // `gone`: the sessions this person's access to was taken away, which a window is told until it is given back
+  const machines = new Map<MachineRef, { link: RemoteLink; sessions: Map<string, Session>; gone: Map<string, Gone>; off: Array<() => void> }>();
   let sendSeq = 0;
   let readSeq = 0;
   const writer = `remote/${deps.local}`;
@@ -185,14 +197,53 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (held !== undefined) {
       for (const off of held.off) off();
       for (const s of [...held.sessions.values()]) for (const w of [...s.watches.values()]) endWatch(s, w, 'closed');
+      for (const id of [...held.gone.keys()]) back(held.link, held.gone, id); // the new link's answers say it, if it is so still
     }
     const sessions = new Map<string, Session>();
+    const gone = new Map<string, Gone>();
     // The link's state and the device's caps are in every watched session's state.
     const linkChanged = () => {
       for (const s of [...sessions.values()]) if (s.watches.size > 0) changed(s);
     };
-    machines.set(link.machine, { link, sessions, off: [link.onState(linkChanged), link.onCaps(linkChanged)] });
+    const linkUp = (state: LinkState) => void (state === 'up' && [...gone.keys()].forEach((id) => askAgain(link, gone, id)));
+    machines.set(link.machine, { link, sessions, gone, off: [link.onState(linkChanged), link.onState(linkUp), link.onCaps(linkChanged)] });
     return sessions;
+  }
+
+  /**
+   * RW4: the machine no longer lets this person open the session (or ended this Mac's access whole): nothing of it is
+   * kept, and nothing asks again by itself. The windows are told before their watches end, so none opens another.
+   */
+  function revoked(s: Session): void {
+    const held = machines.get(s.machine);
+    if (held?.link !== s.link || s.link.ended() === 'closed') return;
+    held.gone.set(s.id, { asked: null, shown: deps.shown?.(s.machine, s.id) === true });
+    s.status = null;
+    deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, view: REVOKED });
+    for (const w of [...s.watches.values()]) endWatch(s, w, 'removed');
+  }
+
+  /**
+   * Whether the machine lets the person open the session again: a subscription let go at its answer, at the link's return
+   * and when the session comes on screen. The windows go on saying what they say until it does.
+   */
+  function askAgain(link: RemoteLink, gone: Map<string, Gone>, id: string): void {
+    const entry = gone.get(id);
+    if (entry === undefined || entry.asked !== null) return;
+    const nothing = () => {};
+    entry.asked = link.subscribe(
+      { session: { lane: 'A', id }, view: 'full', cursor: null },
+      { subbed: () => void (gone.get(id) === entry && back(link, gone, id)), snapshot: nothing, event: nothing, paused: nothing, resumed: nothing, ended: () => void (entry.asked = null) },
+    );
+  }
+
+  /** The session's windows may open it as any other. */
+  function back(link: RemoteLink, gone: Map<string, Gone>, id: string): void {
+    const asked = gone.get(id)?.asked;
+    gone.delete(id);
+    asked?.close();
+    ownerOf(link).unbar(id);
+    deps.emit(link.machine, 'remote.view', { appSessionId: id as AppSessionId, view: null });
   }
 
   /** A session nobody watches and with nothing out is let go; one with a send or an act still out is held for a reopen. */
@@ -212,17 +263,42 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return s;
   }
 
-  // the session's oldest watch of its main transcript: a subagent's carries none of the session's state
-  const primary = (s: Session): Watch | null => [...s.watches.values()].find((w) => w.agentId === null) ?? null;
+  /**
+   * The watch of its main transcript (a subagent's carries none of the session's state) that the session's state and
+   * controls stand by, in every window: RW4, the oldest one its machine still vouches for, else the oldest.
+   */
+  const primary = (s: Session): Watch | null => {
+    const mains = [...s.watches.values()].filter((w) => w.agentId === null);
+    return mains.find((w) => w.started && !isStopped(w.view.state())) ?? mains[0] ?? null;
+  };
 
   function stateOf(s: Session): LaneAState | null {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.lapsed), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
+  /**
+   * RW4: each window draws its own watch's transcript, so each is told that one's view, by the watch's id: one window's
+   * says nothing of another's, which opened later or lost its subscription alone.
+   */
+  function sayViews(s: Session): void {
+    for (const w of s.watches.values()) {
+      if (w.agentId !== null) continue;
+      const view = w.view.state();
+      const text = JSON.stringify(view);
+      if (text === w.said) continue;
+      w.said = text;
+      deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, watch: w.id, view });
+    }
+  }
+
+  /** The watch `client` answers a request from: its own. */
+  const ownOf = (s: Session, client: string): Watch => [...s.watches.values()].find((w) => w.agentId === null && w.client === client) ?? primary(s)!;
+
   function changed(s: Session): void {
+    sayViews(s);
     const state = stateOf(s);
     // UC-1: an entry the state no longer names (settled, or the bridge no longer live) is gone for good
     if (state !== null) s.accepted = new Set(state.accepted);
@@ -275,7 +351,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Watches -----------------------------------------------------------------------------------------------------------
 
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
-    const w: Watch = { id: randomUUID(), agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, backoffMs: timing.backoffMs[0], retry: null, lapse: null, lapsed: false, offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
+    const owner = ownerOf(s.link);
+    const first = () => deps.shown?.(s.machine, s.id) === true;
+    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
@@ -287,7 +365,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const token = {};
     w.token = token;
     const mine = () => w.token === token && !w.ended;
-    w.sub = s.link.subscribe(
+    w.sub = w.view.subscribe(
       { session: { lane: 'A', id: s.id }, view: 'full', cursor: null, ...(w.agentId !== null && { agentId: w.agentId }) },
       {
         subbed(mode) {
@@ -303,8 +381,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           if (!mine()) return;
           const first = !w.started;
           w.started = true;
-          caughtUp(w);
-          w.backoffMs = timing.backoffMs[0];
+          w.retry.reset();
           const message = value as PlaneMessage;
           if (w.agentId === null) w.fold.message(message);
           if (primary(s) === w) s.accepted.clear(); // UC-1: a reset; the requests restated after it wait again
@@ -342,6 +419,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           if (!mine()) return;
           w.sub = null;
           if (reason === 'closed') return endWatch(s, w, reason); // the link closed for good
+          if (w.view.state().reason === 'removed') return revoked(s);
           if (reason === 'not-offered') return endWatch(s, w, reason); // a subagent's, on an endpoint without rl2.agent-scope
           // The endpoint collapses every sminos end to `unavailable`: a fresh subscription, with backoff. A pause is told
           // again when its reason changes (board #525: a `grade` after the link's own pause is the page's to hear).
@@ -349,23 +427,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
             w.paused = reason;
             emitPlane(s, { watch: w.id, paused: reason });
           }
-          if (w.started && w.agentId === null) w.lapse ??= setTimeout(() => ((w.lapsed = true), changed(s)), timing.lapseMs);
-          const delay = w.backoffMs;
-          w.backoffMs = Math.min(w.backoffMs * 2, timing.backoffMs[1]);
-          w.retry = setTimeout(() => {
-            w.retry = null;
-            if (!w.ended) subscribe(s, w);
-          }, delay);
+          if (w.agentId === null) changed(s);
+          w.retry.later(() => subscribe(s, w));
         },
       },
     );
-  }
-
-  /** The view is its session's again, or gone: nothing of it is said to have stopped. */
-  function caughtUp(w: Watch): void {
-    if (w.lapse !== null) clearTimeout(w.lapse);
-    w.lapse = null;
-    w.lapsed = false;
   }
 
   /** A discontinuity: what the watch drew no longer follows; its next snapshot starts it again. */
@@ -385,15 +451,16 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (w.ended) return;
     w.ended = true;
     w.token = {};
+    w.view.close();
     w.sub?.close();
     w.sub = null;
-    if (w.retry !== null) clearTimeout(w.retry);
-    caughtUp(w);
+    w.retry.stop();
     w.offGone();
     for (const kind of [...w.requests.keys()]) release(w, kind);
     for (const resolve of [...w.reads.values()]) resolve({ ok: false, code: 'failed', message: 'the view of the session ended' });
     w.reads.clear();
     if (reason !== null) emitPlane(s, { watch: w.id, ended: reason });
+    if (w.said !== '') deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, watch: w.id, view: null });
     s.watches.delete(w.id);
     if (s.watches.size === 0) {
       if (s.last !== '' && s.last !== 'null') deps.emit(s.machine, 'laneA.changed', { appSessionId: s.id as AppSessionId, state: null });
@@ -470,6 +537,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         release(w, kind);
         return callError(result.error, s.link.name);
       }
+      if (w.ended) return { ok: false, code: 'failed', message: 'the view of the session ended' };
       return { ok: true, result: result.output };
     }
     if (w.sub === null) return { ok: false, code: 'failed', message: 'the view of the session is reconnecting' };
@@ -576,13 +644,16 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
-  async function answer(s: Session | null, request: string, given: RequestAnswer): Promise<LaneAAnswerOutput> {
+  async function answer(s: Session | null, request: string, given: RequestAnswer, client: string): Promise<LaneAAnswerOutput> {
     const live = liveFor(s, null);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code: r.code, message: r.message };
     }
-    const fold = primary(live.s)!.fold;
+    const own = ownOf(live.s, client);
+    const closed = answersClosed(own.view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
+    if (closed !== null) return { outcome: 'refused', code: 'offline', message: closed };
+    const { fold } = own;
     const raised = fold.raised(request);
     if (raised === null) {
       const settled = fold.settledOf(request);
@@ -640,6 +711,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     // UX wave U1a: a session machine's endpoint tells its own spine, inside its daemon; it never crosses a link
     if (name === 'laneA.accepted') throw new Error(ACCEPTED_IS_LOCAL);
     const id = String(input.appSessionId);
+    machineOf(link); // a link made again: what the last one's end left is settled first
+    if (name === 'laneA.watch' && machines.get(link.machine)?.gone.has(id) === true) {
+      deps.emit(link.machine, 'remote.view', { appSessionId: id as AppSessionId, view: REVOKED }); // RW4: a page that hears it only now (a reload, a second window)
+      throw new Error(REVOKED_WORDS(link.name));
+    }
     const s = sessionOf(link, id, name === 'laneA.watch');
     switch (name) {
       case 'laneA.state':
@@ -667,7 +743,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.interrupt':
         return control(s, 'interrupt');
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer);
+        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client.id);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':
@@ -697,9 +773,23 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         return { ok: false, error: ipcError('internal', (error as Error).message) };
       }
     },
+    refresh() {
+      for (const [machine, { link, gone }] of machines) {
+        for (const [id, entry] of [...gone]) {
+          if (link.ended() === 'closed') {
+            back(link, gone, id); // the machine left the roster: its next link says anew
+            continue;
+          }
+          const on = deps.shown?.(machine, id) === true;
+          if (on && !entry.shown && link.state() === 'up') askAgain(link, gone, id);
+          entry.shown = on;
+        }
+      }
+    },
     stop() {
-      for (const { sessions, off } of [...machines.values()]) {
+      for (const { sessions, gone, off } of [...machines.values()]) {
         for (const unsubscribe of off) unsubscribe();
+        for (const { asked } of gone.values()) asked?.close();
         for (const s of [...sessions.values()]) for (const w of [...s.watches.values()]) endWatch(s, w, 'closed');
       }
       machines.clear();

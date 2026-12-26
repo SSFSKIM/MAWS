@@ -1768,7 +1768,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
     for (let turn = 1; turn <= PLACE_TURNS; turn += 1) journal.turn(longReply(turn));
     journal.turn(WHILE_DOWN_REPLY);
     journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
-    const { scene, b, page, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session' }, held);
+    const { scene, b, page, app, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session' }, held);
     // B's history, written on B before A reads it again
     for (let turn = 2; turn <= PLACE_TURNS; turn += 1) {
       await sendOnB(`Write long reply ${turn}.`);
@@ -1821,6 +1821,13 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await expect.poll(turnOver, { timeout: 60_000, message: `B's turn ends at the Stop\n${mainSaid(page)}` }).toBe(true);
       await expect(primaryOf(page), 'A reads the turn’s end: the composer offers Stop no more').not.toHaveText(/^Stop/, { timeout: 30_000 });
       await expect(toastsOf(page), 'and says nothing failed').not.toContainText('Not stopped');
+    });
+
+    await test.step('RW4: A’s access removed in the org: what A read of B’s session is gone, and the tab says why', async () => {
+      await scene.org.revokeClient();
+      await expect(main(page).locator('[data-link-words="middle"][data-link-phase="removed"]'), `the words in the pane's place\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(main(page).locator('[data-transcript-scroller]')).toHaveCount(0);
+      expect(await invoke(page, 'session.get', { appSessionId: app }, b.ref).then(() => 'answered', () => 'refused'), 'nor does main give any of it out').toBe('refused');
     });
   } finally {
     await held.a?.cleanup();

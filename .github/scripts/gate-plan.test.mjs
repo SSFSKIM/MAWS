@@ -826,7 +826,7 @@ test('direct preserves never-hosted, no-hosted, Linux, live and final-ref exclus
   assert.ok(JSON.parse(live.e2e).every((entry) => !entry.hosted));
   const cases = [
     { HEAD_MESSAGE: 'Gates: e2e:document\nRunner: macos\nLane: no-hosted' },
-    { HEAD_MESSAGE: 'Gates: e2e:library\nRunner: linux\nLane: hosted' },
+    { HEAD_MESSAGE: 'Gates: e2e:library\nRunner: linux\nLane: hosted', LINUX_E2E: 'library' },
     ...FINAL_LABELS.map((label) => ({ HEAD_MESSAGE: 'Gates: e2e:document,e2e:cross-build\nRunner: macos\nLane: hosted', GITHUB_REF: `refs/heads/ci/${label}-test` })),
   ];
   for (const env of cases) assert.ok(JSON.parse(plan({ ...lists, ...env }).outputs.e2e).every((entry) => !entry.hosted), JSON.stringify(env));

@@ -58,6 +58,8 @@ export interface RemoteTiming {
   MOVE_QUIET_MS: number;
   /** How long a direct channel that is ready waits for that; past it, it is let go and the route tried again later. Under the endpoint's own silence check. */
   MOVE_HOLD_MS: number;
+  /** RW4: the longest what is not on screen waits for what is, at a channel's start (subs.ts). */
+  BACKGROUND_WAIT_MS: number;
   /** A failed attempt's line, written once per reason, is written again past this while the link stays down (the 12-03 mini swap). */
   FAILED_LINE_AGAIN_MS: number;
 }
@@ -93,6 +95,7 @@ export const REMOTE_TIMING: RemoteTiming = {
   LANE_ATTEMPTS: 6,
   MOVE_QUIET_MS: 250,
   MOVE_HOLD_MS: 2_000,
+  BACKGROUND_WAIT_MS: 1_000,
   FAILED_LINE_AGAIN_MS: 600_000,
 };
 

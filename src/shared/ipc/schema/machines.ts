@@ -20,6 +20,9 @@ export const MachineStateSchema = z.strictObject({
   // verdict holding an RL2 link down (the machine removed this device). Main-to-renderer only; nothing draws them yet.
   carrier: z.enum(['socket', 'direct', 'relay']).optional(),
   refusal: z.string().optional(),
+  // RW4: the machine last answered this Mac in a major version of the protocol it doesn't speak, on every route that
+  // answered, since a channel to it last stood. It said so before it proved who it is, so nothing but words rests on it.
+  incompatible: z.boolean().optional(),
   // 2026-11-06 (the New chat's machine first): while an RL2 link is up, this device's member's machine rights there (its
   // `caps`; absent until they are known) and what the machine's endpoint listed in its handshake (its `h2`), which the
   // machine menu reads (who may start a session there; `rl2.spawn-home`, a chat in its home). Main-to-renderer only.

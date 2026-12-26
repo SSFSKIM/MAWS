@@ -341,3 +341,37 @@ describe('a lane A subscription of one subagent’s transcript', () => {
     expect(await subscribe(b, 'main', { lane: 'A', id: 'la-1' }, { cursor: { epoch: main.sub as string, seq: 0 } })).toMatchObject({ mode: 'replay', epoch: main.sub, seq: 0 });
   });
 });
+
+describe('a lane A subscription’s ready mark (RW4), to a device that listed it', () => {
+  const marks = { capabilities: ['rl2.ready-mark'] };
+
+  it('ends the opening after the snapshot and the requests waiting, ends a resume after its replay, and says it was the service that went', async () => {
+    const f = await startEndpoint(org, started);
+    const s = await sminos(f);
+    s.send({ t: 'pending', project: PROJECT, raised: [RAISED] });
+    const a = await openRemote(f, org.a1, org.A, marks);
+    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'A', id: 'la-1' }, cursor: null, credit: 4 * 1024 * 1024 });
+    await waitFor(a, (m) => m.t === 'subbed', 'the answer');
+    await sleep(30);
+    // Answered, sminos's snapshot held back: not current.
+    expect(of(a, 's1').map((m) => m.t)).toEqual(['subbed']);
+    const up = await serve(s);
+    await waitFor(a, (m) => m.t === 'ready', 'the mark');
+    expect(of(a, 's1').map((m) => m.t)).toEqual(['subbed', 'snap', 'ev', 'ready']);
+    expect(of(a, 's1').at(-1)).toMatchObject({ epoch: up.sub, seq: 1 });
+    drop(a);
+    s.send(counter()(up.sub as string, 'row', { row: { uuid: 'b0' } }));
+    await sleep(30);
+    for (const [cursor, sent] of [[1, ['subbed', 'ev', 'ready']], [2, ['subbed', 'ready']]] as const) {
+      const b = await openRemote(f, org.a1, org.A, marks);
+      await subscribe(b, 's1', { lane: 'A', id: 'la-1' }, { cursor: { epoch: up.sub as string, seq: cursor } });
+      await waitFor(b, (m) => m.t === 'ready' && m.seq === 2, 'the mark after the replay');
+      expect(of(b, 's1').map((m) => m.t)).toEqual(sent);
+      if (cursor === 1) drop(b);
+      else {
+        s.close();
+        await waitFor(b, (m) => m.t === 'ended' && m.reason === 'unavailable' && m.why === 'service', 'ended by the service');
+      }
+    }
+  });
+});

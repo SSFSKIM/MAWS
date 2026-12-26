@@ -60,6 +60,8 @@ import { openCard } from '../shell/floating'; // UX wave U1b
 import { WAITING } from '../request-card/copy'; // the word cut, N113
 import { Tip } from '../ui/tip'; // the word cut, N113
 import { STANDING_COPY, useTabStanding } from '../sessions/thread-standing'; // Peers M3
+import { useAccessGone } from '../lane-b/access'; // RW4
+import { LinkMiddleWords } from '../lane-b/link-status'; // RW4
 
 type PaneIndex = 0 | 1;
 
@@ -68,7 +70,19 @@ export function ComposerColumn({ children }: { children: ReactNode }) {
   return <div className="thread-column flex flex-col gap-3">{children}</div>;
 }
 
-export function SessionPane({ appSessionId, paneIndex, compact = false }: { appSessionId: AppSessionId; paneIndex: PaneIndex; compact?: boolean }) {
+interface SessionPaneProps {
+  appSessionId: AppSessionId;
+  paneIndex: PaneIndex;
+  compact?: boolean;
+}
+
+/** The session's pane, wherever it is drawn (a tab, the floating card, the bar, a side chat); RW4: why there is none, once access to it was taken away. */
+export function SessionPane(props: SessionPaneProps) {
+  const gone = useAccessGone(props.appSessionId);
+  return gone === null ? <OpenPane {...props} /> : <LinkMiddleWords phase="removed" words={gone} />;
+}
+
+function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps) {
   const record = useSessions((s) => s.records.get(appSessionId));
   const remote = useRemoteLaneA(appSessionId); // P5 O9 M9
   const remoteB = useIsRemoteLaneB(appSessionId); // P5 O7 M2

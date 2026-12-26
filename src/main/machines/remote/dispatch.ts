@@ -52,6 +52,13 @@ function voidAsUndefined(name: CommandName, output: unknown): unknown {
 
 type Caller = { readonly name: string; readonly budgets?: CommandBudgets; call(name: string, input: unknown, options?: CallOptions): Promise<CallResult> };
 
+/** RW4: `link` for the reads of one view: at a channel, one resent there included, those on screen (`first`) go before the rest. */
+export const inTurn = (link: Caller, first: () => boolean): Caller => ({
+  name: link.name,
+  ...(link.budgets !== undefined && { budgets: link.budgets }),
+  call: (name, input, options) => link.call(name, input, { ...options, first }),
+});
+
 /** A result, and whether the link sent the input for a peer lacking a capability (`lacking`, fix wave 2). */
 export type LinkResult = CommandResult<CommandName> & { fellBack?: true };
 

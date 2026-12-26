@@ -46,6 +46,21 @@ describe('attention snapshot and changes in both orders', () => {
   });
 });
 
+// RW4: access to a session taken away takes what waits there; what the person wrote for it stays theirs
+it('lets go of a closed session’s requests and keeps what the person wrote for them, until its list says again what waits', () => {
+  const store = createAttentionStore();
+  store.getState().applySnapshot([older, item('s2', 'permission', '2026-09-28T09:00:00Z')], M);
+  store.getState().setTextDraft(older.id, 'no, because');
+  store.getState().forgetSessions((id) => id === S);
+  store.getState().applyChanged({ appSessionId: 's2' as AppSessionId, items: [] }, M);
+  expect([store.getState().bySession.has(S), store.getState().textDrafts.get(older.id)]).toEqual([false, 'no, because']);
+  store.getState().applyChanged({ appSessionId: S, items: [older] }, M);
+  expect(store.getState().textDrafts.has(older.id)).toBe(true);
+  store.getState().forgetSessions((id) => id === S);
+  store.getState().applyChanged({ appSessionId: S, items: [{ ...older, createdAt: newer.createdAt }] }, M);
+  expect(store.getState().textDrafts.size, 'another request under its id').toBe(0);
+});
+
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6 "The feed"; M6b's `remote.attention`): another
 // machine's feed, its snapshot replacing that machine's partition whole, greyed from its link's `down` until its next
 // snapshot, `up` or not; a greyed partition's rows are drawn (`selectGreyedNeedsYou`) and never counted.

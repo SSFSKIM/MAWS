@@ -74,6 +74,7 @@ import { installOrgPageFixture } from './org/page-fixture'; // P5 O8 M4a Task 8:
 import { installChannelFixture } from './org/channel-fixture'; // P5 O8 M7a Task 3: a harness build's only
 import { installRegistryFixture } from './org/registry-fixture'; // the project registry's M11: a harness build's only
 import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
+import { shownSessions } from './lane-b/remote-interest'; // RW4
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
 import { ArtifactMachines } from './artifacts/machines'; // P5 O7 M5a
 import { dialDirect } from './machines/remote/carriers'; // P5 O7 M2: the dev session's directMap in front of it
@@ -515,9 +516,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O9 M9: `laneA.*` for a machine O7's link reaches is remote lane A's (src/main/lane-a/remote.ts), over that link;
   // every other command for another machine, and `laneA.*` for a socket-linked profile, goes to the manager. It writes
   // no file, so it runs in a run that doesn't hold spine.lock too.
-  const remoteLaneA = createRemoteLaneA({ local, emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  const remoteLaneA = createRemoteLaneA({ local, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
+  const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
+  layout.onChange(() => remoteLaneA.refresh()); // RW4
   // P5 O7 M2: lane B's acts, and the reads the pane makes that no offer row carries, for a machine O7's link reaches are
   // remote lane B's (src/main/lane-b/remote.ts), around lane A's; its subscriptions follow the tabs of that machine's
   // sessions. It writes no file either.
@@ -716,6 +719,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {
     roster = refs;
+    remoteLaneA.refresh(); // RW4
     for (const listener of [...rosterListeners]) listener();
   });
   const home = app.getPath('home');
