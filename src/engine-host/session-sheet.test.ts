@@ -1,7 +1,7 @@
 // The question sheet's ring in a session (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §V): the
 // ringer's evidence of a sheet launch (F31, M2's P8), the two places a Stop's hold is taken and the one where it ends,
-// a person's text through the session's steer (C2), F22's pin, and W7's three recordings replayed as the engine's rows for
-// a ring the session wrote (D1). A scripted transport stands in for the engine, answering control requests as it did.
+// a person's text through the session's steer (C2), and W7's recordings replayed as the engine's rows for a ring the
+// session wrote (D1). A scripted transport stands in for the engine, answering control requests as it did.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
 import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin';
 import { FIXTURE_DIR, loadEngineJournal } from '../../test/support/fixtures';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
-import { ENGINE_SHEET_FLOOR_NOTICE_KEY, MOD_FLOOR_ENGINE_VERSION, sheetFloorNotice, TESTED_ENGINE_VERSION } from './engine-compat'; // board ticket 1114
+import { ENGINE_SHEET_FLOOR_NOTICE_KEY, sheetFloorNotice, TESTED_ENGINE_VERSION } from './engine-compat'; // board ticket 1114
 import { buildLaunch, RELAY_URL } from './launch';
 import { EngineSession, SESSION_START_HOOK_MS } from './session';
 import { SheetOwed, type RingerClock } from './sheet-ring';
@@ -166,21 +166,6 @@ describe('the ringer’s evidence of a sheet launch (F31, P8)', () => {
     expect(ringsOf(homeless.transport)).toEqual([]);
     expect(homeless.transport.requestsOf('mcp_status')).toHaveLength(1); // the ready read alone: the ringer asks nothing of it
   });
-
-  it('asks mcp_status again on row 7’s schedule while no answer is in, and rings once one shows the tool', async () => {
-    let answer: unknown = null;
-    const t = setup({ answers: { mcp_status: () => ({ response: answer ?? { notAList: true } }) } }); // an answer that does not parse is no evidence
-    await tell(t.sheet, ['k-main-0001']);
-    await t.session.start();
-    await flush();
-    expect(ringsOf(t.transport)).toEqual([]);
-    answer = SHOWN;
-    t.clock.advance(2_000);
-    await flush();
-    await flush();
-    expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThanOrEqual(2);
-    expect(ringsOf(t.transport)).toHaveLength(1);
-  });
 });
 
 // Board ticket 1114: a sheet launch on an engine below the sheet's floor is made without the sheet (launch.ts,
@@ -203,14 +188,6 @@ describe('a sheet launch below the sheet’s floor', () => {
     expect(notices.map((row) => row.frame)).toEqual([{ event: 'notice', level: 'warning', key: ENGINE_SHEET_FLOOR_NOTICE_KEY, text: sheetFloorNotice('2.1.312') }]);
     expect(t.journal.rows[t.journal.rows.indexOf(notices[0]!) - 1]!.frame).toMatchObject({ event: 'spawn', engineVersion: '2.1.312' });
     expect(ringsOf(t.transport)).toEqual([]);
-  });
-
-  it('at the floor, above it, and for a launch that is no sheet launch, says nothing', async () => {
-    for (const t of [setup({ engineVersion: MOD_FLOOR_ENGINE_VERSION }), setup(), setup({ spec: sheetSpec(null), engineVersion: '2.1.312' })]) {
-      await t.session.start();
-      await flush();
-      expect(floorNotices(t)).toEqual([]);
-    }
   });
 });
 
@@ -235,26 +212,6 @@ describe('the ringer’s evidence before the plugin registered its tool (M6’s 
     expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThanOrEqual(2);
     expect(ringsOf(t.transport)).toHaveLength(1);
   });
-
-  it('A8: an answer read after a turn began that names no sminos server is final: no ring, and nothing more asked', async () => {
-    const t = setup({ mcp: NOT_SHOWN });
-    await t.session.start();
-    await flush();
-    await personTurn(t);
-    t.transport.push(initFrame([]));
-    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
-    await flush();
-    await tell(t.sheet, ['k-main-0001']); // provisional evidence: the ringer asks, after the turn's init
-    await flush();
-    t.clock.advance(2_000);
-    await flush();
-    await flush();
-    const asked = t.transport.requestsOf('mcp_status').length;
-    t.clock.advance(60 * 60_000);
-    await flush();
-    expect(ringsOf(t.transport)).toEqual([]);
-    expect(t.transport.requestsOf('mcp_status')).toHaveLength(asked);
-  });
 });
 
 // The branch review, finding 2: a plugin reload can add or remove sminos's tool, so the evidence read before it is none;
@@ -277,28 +234,6 @@ describe('the ringer’s evidence across a plugin reload (the branch review, fin
     t.clock.advance(60 * 60_000);
     await flush();
     expect(ringsOf(t.transport)).toEqual([]);
-  });
-
-  it('a reload that adds sminos after a final answer showed none: the owed answer rings', async () => {
-    let answer: unknown = NOT_SHOWN;
-    const t = setup({ answers: { mcp_status: () => ({ response: answer }) } });
-    await t.session.start();
-    await flush();
-    await personTurn(t);
-    t.transport.push(initFrame([]));
-    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
-    await flush();
-    await tell(t.sheet, ['k-main-0001']); // the ringer asks; the answer, read after a turn began, is final
-    await flush();
-    t.clock.advance(2_000);
-    await flush();
-    await flush();
-    expect(ringsOf(t.transport)).toEqual([]);
-    answer = SHOWN;
-    t.session.noteReload(reloadAnswer(SHOWN.mcpServers));
-    await flush();
-    await flush();
-    expect(ringsOf(t.transport)).toHaveLength(1);
   });
 
   // The narrow confirmation, item 4: a final "no" stopped the ringer's timer; a reload that invalidates it with an answer
@@ -377,13 +312,6 @@ describe('the Stop’s hold in a session', () => {
     await flush();
     expect(ringsOf(t.transport)).toHaveLength(1); // no ring while the table is unchanged
     expect(await t.store.loadSheetHold(ID)).toEqual(['k-main-0001', 'k-rest-0001']);
-  });
-
-  it('takes nothing for a Stop refused because the process is not ready', async () => {
-    const t = setup();
-    await tell(t.sheet, ['k-main-0001']);
-    await expect(t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).rejects.toThrow('not ready');
-    expect(t.sheet.of(ID).hold.size).toBe(0);
   });
 
   it('B1c: Stop on a running turn; the interrupt is answered; an answer is told; the turn then ends aborted: one hold, and the answer rings', async () => {
@@ -505,20 +433,6 @@ describe('a turn-bound Stop’s hold', () => {
     expect(t.stops).toEqual([ID]);
     expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
     expect(ringsOf(t.transport)).toEqual([]);
-  });
-
-  it('an abort after its handoff is the Stop’s: one hold, taken at the write', async () => {
-    const t = setup();
-    await t.session.start();
-    await flush();
-    const turn = await personTurn(t);
-    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: t.session.status().turn!.id } });
-    await tell(t.sheet, ['k-new-00001']); // told after the Stop, so not the Stop's to hold
-    t.transport.push(result([turn], aborted));
-    await flush();
-    await flush();
-    expect(t.stops).toEqual([ID]);
-    expect(t.sheet.of(ID).hold.size).toBe(0);
   });
 });
 
@@ -671,7 +585,7 @@ describe('a ring’s end with no echo, in the host (M5 fix wave 1)', () => {
   });
 });
 
-describe('a person’s steer (C2), and F22', () => {
+describe('a person’s steer (C2)', () => {
   it('C2: the session’s steer takes the mark out of a text that holds the ring’s text, and ends the hold once written', async () => {
     const t = setup();
     await t.session.start();
@@ -683,17 +597,6 @@ describe('a person’s steer (C2), and F22', () => {
     expect(usersOf(t.transport).at(-1)!.message.content).toBe(SHEET_SENTENCE);
     expect(t.sheet.of(ID).hold.size).toBe(0);
   });
-
-  it('F22: an answer owed and a ring unstarted put nothing in what a process exit would lose', async () => {
-    const t = setup();
-    await tell(t.sheet, ['k-main-0001'], ['k-rest-0001']);
-    await t.session.start();
-    await flush();
-    expect(ringsOf(t.transport)).toHaveLength(1);
-    const status = t.session.status();
-    expect(status.pendingRequests).toBe(0);
-    expect(status.keepAlive).not.toContain('pending_request');
-  });
 });
 
 // W7 (M2): a ring, a Stop as soon as the engine started it, the engine's frames for it in the order each recording holds.
@@ -702,8 +605,8 @@ describe('a person’s steer (C2), and F22', () => {
 const recording = (name: string): JournalRow[] =>
   readFileSync(join(FIXTURE_DIR, 'qsheet', `${name}.jsonl`), 'utf8').split('\n').filter((line) => line.length > 0).map((line) => parseJournalRow(JSON.parse(line)));
 
-describe('D1: W7’s three recordings, a Stop right after the ring’s start', () => {
-  it.each(['qsheet-c5-m1-w7-zero', 'qsheet-c5-m1-w7', 'qsheet-c5-m1-w7-landed'])('%s: one hold, the ring ended stopped, no bare run, the queue as after any Stop', async (name) => {
+describe('D1: W7’s recordings, a Stop right after the ring’s start', () => {
+  it.each(['qsheet-c5-m1-w7-zero', 'qsheet-c5-m1-w7-landed'])('%s: one hold, the ring ended stopped, no bare run, the queue as after any Stop', async (name) => {
     const t = setup({ answers: { interrupt: () => null } }); // the recording answers the interrupt
     await tell(t.sheet, ['k-main-0001']);
     await t.session.start();

@@ -35,14 +35,12 @@ export interface HarnessOptions {
   stopWaitMs?: number;
   launchGate?: SessionServiceDeps['launchGate']; // C12: main's launch gate
   userDefaults?: SessionServiceDeps['userDefaults']; // W3: the user's settings.json as main reads it
-  seedIndex?: (path: string) => void; // writes the index file before the app opens it (an older build's history)
   browserBackend?: SessionServiceDeps['browserBackend']; // E13: the session's cua socket
   ownerChannel?: (index: Index) => NonNullable<SessionServiceDeps['ownerChannel']>; // P2-C: the to-human lane's launch decision over the index
   exitWaitMs?: number; // P2-A: how long an acquisition waits out a process still exiting
   takeOver?: SessionServiceDeps['takeOver']; // P2-A: the take-over's seams (`claude stop`, the registry wait)
   readModel?: SessionReadModel; // P2-A M3: main's read model, fed by the index source and the service's acquisition memory (its digests carry availability)
   port?: SessionServiceDeps['port']; // P5 O1 M3: the client port's reveal (default: revealed)
-  env?: Record<string, string>; // P5 O7 M9: more of the engine's environment (e.g. CLAUDE_CODE_CUSTOM_OAUTH_URL)
   aboveCeiling?: SessionServiceDeps['aboveCeiling']; // the UX wave (U9, M2): the machine's ceiling for a fork from another machine
   // ticket 851, M3: the spine root's owner of its prestarts (absent: none); the link is the fake host's and the cua
   // socket's lookup `browserBackend` unless given
@@ -85,14 +83,13 @@ export class SessionHarness {
     mkdirSync(this.userData, { recursive: true });
     mkdirSync(this.home, { recursive: true });
     mkdirSync(this.work, { recursive: true });
-    opts.seedIndex?.(join(this.userData, 'index.sqlite'));
     this.index = new Index(join(this.userData, 'index.sqlite'));
     this.host = new FakeEngineHost();
     this.boot();
   }
 
   get env(): NodeJS.ProcessEnv {
-    return { PATH: process.env.PATH, HOME: this.home, CLAUDE_CONFIG_DIR: this.trust.configHome, ...this.opts.env };
+    return { PATH: process.env.PATH, HOME: this.home, CLAUDE_CONFIG_DIR: this.trust.configHome };
   }
 
   private boot(): void {

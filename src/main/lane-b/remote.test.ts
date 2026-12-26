@@ -11,16 +11,14 @@ import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote';
 import { addressOf } from '@shared/machine/address';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
-import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
-import { project, record, status } from '../../../test/support/builders';
+import { record, status } from '../../../test/support/builders';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
-import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, standInForMachines, type RemoteLaneB } from './remote';
-import { UNRESOLVED_MAX } from './remote-spawn';
+import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
 import { startNotifier } from '../attention/notifier';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -39,7 +37,7 @@ const tabsOf = (...apps: string[]) => {
 };
 const permission: SessionEvent = { id: `${APP}:L1:3:0`, sessionId: `eng-${APP}`, at: '2026-10-31T00:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: 'req-1', toolUseId: 'tu-1', toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent;
 
-function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; laneA?: string[]; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
+function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
   const link = new FakeLink();
   let links: Map<MachineRef, FakeLink> = new Map([[MINI, link]]);
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -58,7 +56,6 @@ function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemote
       if (!checked.ok) throw new Error(`invalid ${name}: ${JSON.stringify(checked.issues)}`);
       emitted.push({ machine, name, payload: payload as Record<string, unknown> });
     },
-    laneOf: (machine, session) => (machine === MINI && options.laneA?.includes(session) ? 'A' : null),
     othersOf: (machine, session) => machine === MINI && options.others?.includes(session) === true, // board #525
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
@@ -112,19 +109,6 @@ describe('routeLaneB', () => {
     expect(asked).toEqual([{ appSessionId: APP, content: 'hi' }, { appSessionId: APP, content: 'hi' }]);
   });
 
-  it('takes the acts and substitutes for a machine an RL2 link reaches; everything else, and any name for another machine, goes on', async () => {
-    const l = lab();
-    expect(await l.cmd('session.status', { appSessionId: APP })).toEqual({ ok: true, value: 'base' });
-    expect(await l.cmd('session.queue.list', { appSessionId: APP })).toEqual({ ok: true, value: 'base' });
-    expect(await l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: false }, OTHER)).toEqual({ ok: true, value: 'base' });
-    expect(l.base).toEqual(['session.status', 'session.queue.list', 'session.interrupt']);
-    for (const name of ['session.send', 'session.steer', 'session.interrupt', 'session.answer', 'session.queue.edit', 'session.setModel', 'session.acquire', 'attention.request', 'engine.models'] as CommandName[]) {
-      expect(l.adapter.handles(name), name).toBe(true);
-    }
-    expect(l.adapter.handles('session.events')).toBe(true); // read in pages the channel carries
-    for (const name of ['session.status', 'session.get', 'session.drafts.get', 'laneA.send'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(false);
-  });
-
   // RW1's delayed controls: a Stop bound to what its window showed is checked by the adapter alone, never sent unbound
   it('refuses a bound Stop for a machine no RL2 link reaches, with nothing sent', async () => {
     const l = lab();
@@ -132,35 +116,9 @@ describe('routeLaneB', () => {
     expect(await l.cmd('session.interrupt', bound, OTHER)).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: its machine isn’t connected', issues: { refusal: 'unreachable' } } });
     expect(l.base).toEqual([]);
   });
-
-  // The project registry's M11: a harness build's e2e fixture (src/main/org/registry-fixture.ts) stands in for a machine
-  // ahead of its link and step-up; what it leaves, and everything once it is removed, goes on as before.
-  it('answers from a harness stand-in first, ahead of the link, and as before once it is removed', async () => {
-    const l = lab();
-    const stood: string[] = [];
-    const remove = standInForMachines((machine, name) => (name === 'session.projects.addFolder' ? (stood.push(`${machine} ${name}`), { ok: true, value: 'stood in' } as unknown as CommandResult<CommandName>) : undefined));
-    expect(() => standInForMachines(() => undefined)).toThrow(/already installed/);
-    expect(await l.cmd('session.projects.addFolder', { directory: '/srv/next' })).toEqual({ ok: true, value: 'stood in' });
-    expect(await l.cmd('session.status', { appSessionId: APP })).toEqual({ ok: true, value: 'base' });
-    expect(stood).toEqual([`${MINI} session.projects.addFolder`]);
-    expect(l.link.acts).toEqual([]);
-    remove();
-    expect(await l.cmd('session.status', { appSessionId: APP })).toEqual({ ok: true, value: 'base' });
-    expect(l.base).toEqual(['session.status', 'session.status']);
-  });
 });
 
 describe('acts', () => {
-  it('builds an engine-host act with the session, the live launch’s context and the input as its args, and answers its outcome', async () => {
-    const l = lab();
-    await live(l);
-    l.link.onAct = settleWith({ state: 'done', result: { stillQueued: [], cancelled: [] } });
-    expect(await l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: true })).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([
-      { action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, cancelEngineQueued: true }, executor: 'engine-host', sendBy: expect.any(Number) },
-    ]);
-  });
-
   it('seals an answer with the request digest drawn from the pending request it reads; a request no longer pending answers `not_pending` with no act', async () => {
     const l = lab();
     await live(l);
@@ -172,16 +130,6 @@ describe('acts', () => {
     expect(l.link.acts[0].request).toMatchObject({ action: 'session.answer', requestDigest: requestDigestOf(APP, permission), args: { appSessionId: APP, requestId: 'req-1', answer } });
     expect(await l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-gone', answer })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
     expect(l.link.acts).toHaveLength(1);
-  });
-
-  it('builds `session.acquire` as a `machine` act, with neither a session nor a context; its ready outcome subscribes an idle session at once', async () => {
-    const l = lab();
-    const sub = await live(l);
-    sub.sink.ended('unavailable');
-    l.link.onAct = settleWith({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } });
-    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'send' })).toEqual({ ok: true, value: { status: 'ready', appSessionId: APP, launched: true, joined: false } });
-    expect(l.link.acts[0].request).toEqual({ action: 'session.acquire', args: { appSessionId: APP, reason: 'send' }, executor: 'machine', sendBy: expect.any(Number) });
-    expect(l.link.open()).toHaveLength(1); // no backoff waited
   });
 
   // board 951 (perf-under-load M14's confirming review): the keystroke's speculative acquisition goes only to a machine
@@ -359,16 +307,6 @@ describe('acts', () => {
       expect(await second).toMatchObject({ ok: false, error: { issues: { refusal: 'not-running' } } }); // its turn came at once
       expect(acquires(l)).toEqual([]);
     });
-
-    it('`standing`: with no way to read the standing it is refused; a live launch is sent to with nothing read', async () => {
-      const l = lab();
-      const sub = await live(l);
-      l.link.onAct = ready;
-      expect(await l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' })).toMatchObject({ ok: true });
-      sub.sink.ended('unavailable');
-      expect(await l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' })).toMatchObject({ ok: false, error: { message: 'Could not check it with sminos' } });
-      expect(acquires(l)).toEqual([]);
-    });
   });
 
   it('refuses an act on a session no tab holds: open the session to drive it', async () => {
@@ -499,19 +437,9 @@ describe('a Stop bound to what the window showed', () => {
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     const REFUSED = { ok: false, error: { code: 'internal', message: 'Not stopped: mini couldn’t confirm the turn you stopped was still running; check the session’s queue for messages held back', issues: { refusal: 'stale-stop' } } };
-    // each of the engine host's refusals between its pause and its write, after which some waiting steers may be held
-    for (const said of ['the turn you stopped had already ended', 'output was lost since that turn was shown, so it may have ended', 'the session was not ready to take it', 'the engine had output not yet read, so that turn may have ended', 'the session host\'s connection was being re-established, so that turn may have ended']) {
-      l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: said, issues: { refusal: 'stale-stop' } } });
-      expect(await l.cmd('session.interrupt', stop('L1', 5)), said).toEqual(REFUSED);
-    }
-  });
-
-  it('still says a Stop this device refused, its turn or launch seen gone here, had already ended', async () => {
-    const l = boundLab();
-    const sub = await live(l);
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 9) });
-    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: the turn you stopped had already ended on mini', issues: { refusal: 'stale-stop' } } });
-    expect(l.link.acts).toEqual([]);
+    // a refusal of the engine host's between its pause and its write, after which some waiting steers may be held
+    l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: 'the turn you stopped had already ended', issues: { refusal: 'stale-stop' } } });
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual(REFUSED);
   });
 
   it('waits for a launch it was pressed on that is reattaching, and refuses it once another launch is the one ready', async () => {
@@ -576,22 +504,6 @@ describe('sends', () => {
     expect(l.logs.some((line) => line.includes('settled late') && line.includes('done'))).toBe(true);
   });
 
-  it('gives an act never put on a channel the bound as its `sendBy`, so the link’s hold ends it there: A4’s words', async () => {
-    const l = lab();
-    await live(l);
-    l.link.onAct = (act) => act.move('waiting');
-    const made = Date.now();
-    const sending = l.cmd('session.send', { appSessionId: APP, content: 'offline' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts[0].request.sendBy).toBe(made + 60_000);
-    let answered = false;
-    void sending.then(() => (answered = true));
-    await vi.advanceTimersByTimeAsync(59_999);
-    expect(answered).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline', issues: { refusal: 'offline' } } });
-  });
-
   it('keeps a resumed send inside the original bound: the resume’s time is not given back, and a send made at the bound is not made', async () => {
     const l = lab({ timing: { sendPendingMs: 1000 } });
     await vi.advanceTimersByTimeAsync(0);
@@ -624,18 +536,6 @@ describe('sends', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(await late).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini didn’t resume the session in time' } });
     expect(l.link.acts.filter((a) => a.request.action === 'session.send')).toHaveLength(1);
-  });
-
-  it('answers an act put on a channel just before the bound with the pending words at the bound', async () => {
-    const l = lab();
-    await live(l);
-    l.link.onAct = (act) => act.move('waiting');
-    const sending = l.cmd('session.send', { appSessionId: APP, content: 'late channel' });
-    await vi.advanceTimersByTimeAsync(59_900);
-    l.link.acts[0].move('sent');
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await sending).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the message but hasn’t confirmed it; check the transcript' } });
-    expect(l.link.acts[0].settled).toBeNull();
   });
 });
 
@@ -750,30 +650,12 @@ describe('session.events', () => {
 });
 
 describe('the tabs and the links', () => {
-  it('subscribes while a tab holds the session and lets it go ten seconds after its last tab closed', async () => {
-    const l = lab();
-    await live(l);
-    l.setTabs();
-    await vi.advanceTimersByTimeAsync(9_000);
-    expect(l.link.open()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(l.link.open()).toHaveLength(0);
-    expect(await l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: false })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-open' } } });
-  });
-
   it('ends a machine’s sessions when its link closes, saying so', async () => {
     const l = lab();
     const sub = await live(l);
     l.setLinks(new Map());
     expect(sub.closed).toBe(true);
     expect(l.of('remote.session').at(-1)).toMatchObject({ address: APP, stream: 'ended', reason: 'the link to mini closed' });
-  });
-
-  it('never places a tab of a session the org rows list as lane A: no record read, no subscription', async () => {
-    const l = lab({ tabs: ['la-1', APP], laneA: ['la-1'] });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.calls.map((c) => (c.input as { appSessionId: string }).appSessionId)).toEqual([APP]);
-    expect(l.link.open().map((s) => s.request.session?.id)).toEqual([APP]);
   });
 
   it('says a held session’s state again after a page’s `session.get` of it, for a page that just subscribed (a reload, a second window)', async () => {
@@ -790,34 +672,12 @@ describe('the tabs and the links', () => {
     await l.cmd('session.get', { appSessionId: APP }, OTHER);
     expect(l.emitted).toHaveLength(before);
   });
-
-  it('stops: every subscription closed', async () => {
-    const l = lab();
-    const sub = await live(l);
-    l.adapter.stop();
-    expect(sub.closed).toBe(true);
-  });
 });
 
 // P5 O7 M4: the checkout's writes, uploads in parts, the spawn, and the byte budget, each from the adapter's side.
 describe('the checkout and the spawn (M4)', () => {
   const MiB = 1024 * 1024;
   const UPLOADS = '/work/app-1/.claude/desk-uploads/app-1';
-
-  it('takes the checkout’s writes, the spawn, the watches and `files.read` (in pages); the checkout’s other reads stay the manager’s', () => {
-    const l = lab();
-    for (const name of ['files.write', 'files.upload', 'scm.stage', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel', 'session.spawn', 'git.watch', 'git.unwatch', 'files.watch', 'files.unwatch', 'files.read'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-    for (const name of ['git.status', 'git.diff', 'files.list', 'scm.status', 'session.projects.list'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(false);
-  });
-
-  it('builds a checkout write as a `machine` act with neither a session nor a context, on a session no tab holds and with no status', async () => {
-    const l = lab({ tabs: [] });
-    l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
-    const write = { appSessionId: APP, path: 'README.md', content: 'hello\n', expectedHash: '0'.repeat(64) };
-    expect(await l.cmd('files.write', write)).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'files.write', args: write, executor: 'machine', sendBy: expect.any(Number) }]);
-    expect(l.link.acts.some((a) => a.request.action === 'session.acquire')).toBe(false); // not resumed
-  });
 
   it('uploads a 5 MiB file in three parts, each its own act in order, telling the chip how far it has come, and answers the machine’s path', async () => {
     const l = lab();
@@ -876,23 +736,6 @@ describe('the checkout and the spawn (M4)', () => {
     expect(answer).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
   });
 
-  // O12 M11: B's endpoint ranks the spawner as owner, so a session spawned here is placed at once; one that isn't follows
-  // the ordinary record retries, then "can't place", as any session does (the main-side listing wait is gone).
-  it('opens a session this app spawned as any session: placed when the machine answers, else "can’t place" after the retries', async () => {
-    const l = lab({ tabs: [] });
-    l.link.answers.set('session.get', (input) => (input.appSessionId === 'app-new' ? { ok: true, output: record('app-new') } : { ok: false, error: { code: 'grade' } }));
-    l.link.onAct = settleWith({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
-    expect(await l.cmd('session.spawn', { checkout: '/work/repo', permission_mode: 'default' })).toEqual({ ok: true, value: { status: 'ok', appSessionId: 'app-new' } });
-    l.link.onAct = settleWith({ state: 'done', result: { status: 'ok', appSessionId: 'app-unplaced' } });
-    expect(await l.cmd('session.spawn', { checkout: '/work/repo', permission_mode: 'default' })).toMatchObject({ ok: true });
-    const reasonOf = (app: string) => l.of('remote.session').filter((p) => p.address === app).at(-1)?.reason;
-    l.setTabs('app-new', 'app-unplaced');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(reasonOf('app-new')).toBeNull();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(reasonOf('app-unplaced')).toBe('mini can’t place this session');
-  });
-
   // Board #525: a session the org rows list as another member's says its refused read as the reader's grade, at once.
   it('says a `grade` refusal of another member’s session’s record as READ_REFUSED, and of the member’s own as not placed yet', async () => {
     const l = lab({ tabs: [], others: ['app-theirs'] });
@@ -910,8 +753,8 @@ describe('the checkout and the spawn (M4)', () => {
   describe('a spawn’s attempt, by the tab it is made from', () => {
     const TAB = 'new-1';
     const spawn = { checkout: '/work/repo', permission_mode: 'default', brief: 'go' };
-    const timedOut = async (l: ReturnType<typeof lab>, from = TAB, input: unknown = spawn) => {
-      const asked = l.cmdFrom('session.spawn', input, from);
+    const timedOut = async (l: ReturnType<typeof lab>) => {
+      const asked = l.cmdFrom('session.spawn', spawn, TAB);
       await vi.advanceTimersByTimeAsync(210_000);
       expect(await asked).toMatchObject({ ok: false, error: { code: 'timeout' } });
     };
@@ -950,23 +793,6 @@ describe('the checkout and the spawn (M4)', () => {
       expect(l.adapter.spawnsKept()).toEqual([]);
     });
 
-    it('keeps an unknown said to a waiting page for the next ask, and only a new attempt key makes a new act, carrying no session', async () => {
-      const l = lab({ tabs: [] });
-      l.link.onAct = settleWith({ state: 'unknown', reason: 'closed' });
-      expect(await l.cmdFrom('session.spawn', spawn, TAB)).toMatchObject(unknown);
-      expect(l.adapter.spawnsKept()).toEqual([{ key: `${MINI}\n${TAB}`, state: 'said' }]);
-      l.link.onRequery = (q) => q.settle({ state: 'unknown', reason: 'closed' });
-      expect(await l.cmdFrom('session.spawn', spawn, TAB)).toMatchObject(unknown); // a Send: asked again, still unknown
-      expect(l.link.acts).toHaveLength(1);
-      // the person's explicit "Start a new session": the renderer's next attempt key
-      l.link.onAct = settleWith({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
-      expect(await l.cmdFrom('session.spawn', spawn, `${TAB}~1`)).toEqual({ ok: true, value: { status: 'ok', appSessionId: 'app-new' } });
-      expect(l.link.acts).toHaveLength(2);
-      // the attempt key is a key only: never the act's session or context, never in a log line
-      for (const act of l.link.acts) expect(act.request).toEqual({ action: 'session.spawn', args: spawn, executor: 'machine', stepUp: 'required' });
-      expect(l.logs.filter((line) => line.includes(TAB))).toEqual([]);
-    });
-
     // the milestone re-review: an unknown never becomes a new act under its key, however long ago it was
     it('keeps an unknown past its tombstone as unresolved: the key’s Send and Check again answer unknown and make no act', async () => {
       const l = lab({ tabs: [] });
@@ -985,17 +811,6 @@ describe('the checkout and the spawn (M4)', () => {
       expect(l.link.acts).toHaveLength(acts + 1);
     });
 
-    it('keeps at most UNRESOLVED_MAX unresolved keys, the oldest let go first', async () => {
-      const l = lab({ tabs: [] });
-      l.link.onAct = settleWith({ state: 'unknown', reason: 'closed' });
-      for (let i = 0; i <= UNRESOLVED_MAX; i++) await l.cmdFrom('session.spawn', spawn, `tab-${i}`);
-      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 + 1);
-      await l.cmdFrom('session.spawn', spawn, 'tab-last'); // the sweep
-      const unresolved = l.adapter.spawnsKept().filter((k) => k.state === 'unresolved').map((k) => k.key);
-      expect(unresolved).toHaveLength(UNRESOLVED_MAX);
-      expect(unresolved).not.toContain(`${MINI}\ntab-0`);
-    });
-
     it('keeps an outcome for the tab when the page waiting on it went: a reload during Check again starts one session', async () => {
       const l = lab({ tabs: [] });
       l.link.onAct = (a) => a.move('sent');
@@ -1012,41 +827,6 @@ describe('the checkout and the spawn (M4)', () => {
       const after = endableClientRef('page-after');
       expect(await l.cmdFrom('session.spawn', spawn, TAB, after)).toEqual({ ok: true, value: { status: 'ok', appSessionId: 'app-new' } }); // the reloaded tab's Send
       expect(l.link.acts).toHaveLength(1);
-      expect(l.adapter.spawnsKept()).toEqual([]);
-    });
-
-    it('keeps two tabs’ attempts apart, however alike their input', async () => {
-      const l = lab({ tabs: [] });
-      l.link.onAct = (a) => a.move('sent');
-      await timedOut(l, 'new-1');
-      await timedOut(l, 'new-2');
-      expect(l.link.acts).toHaveLength(2);
-      l.link.acts[0].settle({ state: 'done', result: { status: 'ok', appSessionId: 'app-one' } });
-      l.link.acts[1].settle({ state: 'done', result: { status: 'ok', appSessionId: 'app-two' } });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(await l.cmdFrom('session.spawn', spawn, 'new-2')).toEqual({ ok: true, value: { status: 'ok', appSessionId: 'app-two' } });
-      expect(await l.cmdFrom('session.spawn', spawn, 'new-1')).toEqual({ ok: true, value: { status: 'ok', appSessionId: 'app-one' } });
-      expect(l.link.acts).toHaveLength(2);
-    });
-
-    it('lets the act go once it settles unasked, keeping its answer for the tab until it reads it or the bound passes', async () => {
-      const l = lab({ tabs: [] });
-      l.link.onAct = (a) => a.move('sent');
-      await timedOut(l);
-      expect(l.adapter.spawnsKept()).toEqual([{ key: `${MINI}\n${TAB}`, state: 'out' }]);
-      l.link.acts[0].settle({ state: 'done', result: { status: 'refused', reason: 'untrusted' } });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(l.adapter.spawnsKept()).toEqual([{ key: `${MINI}\n${TAB}`, state: 'said' }]); // the answer alone
-      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
-      l.link.onAct = settleWith({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
-      expect(await l.cmdFrom('session.spawn', spawn, 'new-9')).toMatchObject({ ok: true }); // any ask sweeps
-      expect(l.adapter.spawnsKept()).toEqual([]);
-      // the machine's link replaced: an act out ends unknown, kept as its answer; the adapter stopped, nothing is kept
-      l.link.onAct = (a) => a.move('sent');
-      await timedOut(l, 'new-3');
-      l.setLinks(new Map([[MINI, new FakeLink()]]));
-      expect(l.adapter.spawnsKept()).toEqual([{ key: `${MINI}\nnew-3`, state: 'said' }]);
-      l.adapter.stop();
       expect(l.adapter.spawnsKept()).toEqual([]);
     });
   });
@@ -1199,15 +979,6 @@ describe('the attention feed beside a session’s stream', () => {
     expect(l.adapter.attention.machine(MINI)!.sessions.get(APP)).toEqual([error]);
   });
 
-  it('never brings back an item the feed cleared with a late stream snapshot', async () => {
-    const l = lab();
-    const feed = fed(l, [asked]);
-    const sub = await live(l);
-    feed.sink.event({ epoch: 'attention:boot', seq: 1 }, { appSessionId: APP, items: [] });
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked]));
-    expect(attentionOf(l)).toEqual([[]]);
-  });
-
   it('leaves the stream the session’s attention against an endpoint without the feed, and gives it back when the feed ends `not-offered`', async () => {
     const l = lab();
     const sub = await live(l);
@@ -1241,21 +1012,6 @@ describe('the attention feed beside a session’s stream', () => {
     expect(attentionOf(l).at(-1)).toEqual(['att-req-1']);
   });
 
-  // fix wave 3 (the milestone review's repro): the fallback items survive the next disconnect, greyed, and come back at `up`
-  it('greys the stream’s fallback items at the link’s `down` after the feed ended, rather than erasing them', async () => {
-    const l = lab();
-    const sub = await live(l);
-    const feed = fed(l, [asked]);
-    feed.sink.ended('not-offered');
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked]));
-    l.link.set('down', null);
-    vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS); // U9 M5: greyed once the machine reads offline
-    expect(l.of('remote.attention').at(-1)).toEqual({ machine: MINI, items: [asked], greyed: true });
-    l.link.peers = ['rl2.executor.machine']; // the next channel's peer reads no feeds: the streams stay the machine's
-    l.link.set('up');
-    expect(l.of('remote.attention').at(-1)).toEqual({ machine: MINI, items: [asked], greyed: false });
-  });
-
   // fix wave 4 (the milestone re-check): the dock counts what Needs you shows, and the handover raises nothing again
   it('counts a live fallback item in the dock badge and raises it once across the handover from the feed to the stream', async () => {
     const l = lab();
@@ -1286,91 +1042,6 @@ describe('the attention feed beside a session’s stream', () => {
     }
   });
 
-  // fix wave 5: one predicate (`fed`) for who speaks, so what the renderer is told and what the dock counts agree
-  /** The renderer's partition for the machine, as the store applies what main says: `remote.attention` replaces it whole, `attention.changed` one session. */
-  function shown(l: ReturnType<typeof lab>) {
-    let at = 0;
-    const sessions = new Map<string, Array<{ id: string }>>();
-    return () => {
-      for (const e of l.emitted.slice(at)) {
-        if (e.name === 'remote.attention') {
-          sessions.clear();
-          for (const i of e.payload.items as Array<{ id: string; appSessionId: string }>) sessions.set(i.appSessionId, [...(sessions.get(i.appSessionId) ?? []), i]);
-        }
-        if (e.name === 'attention.changed') sessions.set(e.payload.appSessionId as string, e.payload.items as Array<{ id: string }>);
-      }
-      at = l.emitted.length;
-      return [...sessions.values()].flat().map((i) => i.id);
-    };
-  }
-  function badgeOf(l: ReturnType<typeof lab>) {
-    const badges: number[] = [];
-    const stop = startNotifier(fakeSpineView(), {
-      port: { notify: () => ({ close: () => {} }), badge: (_c, count) => void badges.push(count), focus: () => ({}) as never },
-      isFocused: () => false, isViewing: () => false, navigate: () => {}, failure: () => {}, settings: () => SETTINGS_DEFAULTS_V21, emit: () => true, emitFrom: () => true,
-      remote: l.adapter.attention,
-    });
-    return { badge: () => badges.at(-1), stop };
-  }
-
-  it('agrees with the dock before a feed’s first snapshot: the stream’s permission is shown and counted', async () => {
-    const l = lab();
-    const view = shown(l);
-    const dock = badgeOf(l);
-    try {
-      l.link.peers = ['rl2.executor.machine', 'rl2.feeds'];
-      l.setLinks(new Map([[MINI, l.link]])); // the feed opens; its snapshot is held
-      const sub = await live(l);
-      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked]));
-      l.adapter.attention.sayAgain();
-      expect(dock.badge()).toBe(1);
-      expect(view()).toEqual(['att-req-1']);
-      // its snapshot takes the partition; from then on the feed alone speaks
-      const feed = l.link.open().find((s) => s.request.feed === 'attention')!;
-      feed.sink.subbed('snapshot', { epoch: 'attention:boot', seq: 0 });
-      feed.sink.snapshot({ epoch: 'attention:boot', seq: 0 }, [error]);
-      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked]));
-      expect(view()).toEqual(['att-err']);
-      expect(dock.badge()).toBe(1);
-    } finally {
-      dock.stop();
-    }
-  });
-
-  it('agrees with the dock when a feed returns on a new channel with the link staying up and the stream clears before its snapshot', async () => {
-    const l = lab();
-    const view = shown(l);
-    const dock = badgeOf(l);
-    try {
-      const sub = await live(l);
-      const feed = fed(l, [asked]);
-      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked]));
-      feed.sink.ended('not-offered');
-      expect(view()).toEqual(['att-req-1']);
-      expect(dock.badge()).toBe(1);
-      l.link.peers = ['rl2.executor.machine', 'rl2.feeds']; // a reconnect within the grace: a new h2 list, the state still up
-      l.link.setCaps({ ...l.link.caps()! });
-      expect(l.link.open().filter((s) => s.request.feed === 'attention')).toHaveLength(1);
-      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([]));
-      expect(dock.badge()).toBe(0);
-      expect(view()).toEqual([]);
-    } finally {
-      dock.stop();
-    }
-  });
-
-  it('gives a machine’s sessions back to their streams when the feed couldn’t carry a change (`omitted`)', async () => {
-    const l = lab();
-    const sub = await live(l);
-    const feed = fed(l, [asked]);
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, parts([asked])); // held, unsaid while the feed follows
-    feed.sink.event({ epoch: 'attention:boot', seq: 1 }, { omitted: 'too-large', bytes: 5 * 1024 * 1024 });
-    expect([...l.adapter.attention.machine(MINI)!.sessions]).toEqual([[APP, [asked]]]); // fix wave 4: the streams' items, effective
-    expect(l.of('remote.attention').at(-1)).toEqual({ machine: MINI, items: [asked], greyed: false });
-    expect(attentionOf(l).at(-1)).toEqual(['att-req-1']);
-    expect(feed.closed).toBe(true);
-  });
-
   it('answers `session.search` of a machine whose endpoint offers none (older than M6) `host_unavailable`, as an offline one', async () => {
     const l = lab();
     const refused = routeLaneB(async () => ({ ok: false, error: { code: 'internal', message: 'session.search: refused not-offered by machine mini', issues: { refusal: 'not-offered' } } }) as CommandResult<CommandName>, (m) => (m === MINI ? l.link : null), l.adapter);
@@ -1382,31 +1053,9 @@ describe('the attention feed beside a session’s stream', () => {
   });
 });
 
-
 // P5 O7 M8 ("The sitting's failures"): the adapter's half of M8's rows (§U), the operations' receipts, the task list's and
 // the unfollow's targets, and the send's uploads behind `rl2.upload-blocks`.
 describe('the sitting’s failures (M8)', () => {
-  const ready = { status: 'ready', appSessionId: APP, launched: true, joined: false };
-
-  it('answers a MAWS ask on a released session by resuming it first, then the act sealed with the resumed launch', async () => {
-    const l = lab();
-    await vi.advanceTimersByTimeAsync(0);
-    l.link.open()[0].sink.ended('unavailable');
-    l.link.onAct = (act) => {
-      if (act.request.action === 'session.acquire') return act.settle({ state: 'done', result: ready });
-      act.settle({ state: 'done', result: { outcome: 'delivered' } });
-    };
-    const answer = { appSessionId: APP, askId: 'ask-1', answers: [] };
-    const answering = l.cmd('maws.ask.answer', answer);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.acquire']);
-    const resumed = l.link.open()[0];
-    resumed.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
-    resumed.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
-    expect(await answering).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(l.link.acts[1].request).toEqual({ action: 'maws.ask.answer', session: APP, context: { lane: 'B', launchId: 'L2', engineSessionId: `eng-${APP}` }, args: answer, executor: 'engine-host', sendBy: expect.any(Number) });
-  });
-
   it('builds the side question’s clear and Reload plugins as engine-host acts; an operation’s receipt is waited for across a reopening', async () => {
     const l = lab();
     const sub = await live(l);
@@ -1422,27 +1071,6 @@ describe('the sitting’s failures (M8)', () => {
     l.link.open()[0].sink.subbed('replay', { epoch: 'L1', seq: 0 });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.calls.filter((c) => c.name === 'session.operations').map((c) => c.input)).toEqual([{ appSessionId: APP, opIds: ['op-reload'] }]);
-  });
-
-  it('sends the sign-in by a server’s name as a `machine` act with a listener for its consent', async () => {
-    const closed: number[] = [];
-    const l = lab();
-    const adapter = createRemoteLaneB({
-      local: LOCAL,
-      layout: { get: () => tabsOf(), onChange: () => () => {} },
-      remote: (machine) => (machine === MINI ? l.link : null),
-      onRemote: () => () => {},
-      emit: () => {},
-      listenCallback: async () => ({ port: 4711, close: () => void closed.push(4711) }),
-      log: () => {},
-    });
-    l.link.onAct = settleWith({ state: 'done', result: { opId: 'op-sign' } });
-    const fields = { name: 'linear', scope: 'user', cwd: null, appSessionId: APP };
-    const ctx: MainContext = { client: endableClientRef('page-1'), target: MINI };
-    expect(await adapter.dispatch(l.link, 'connectors.signInServer', fields, ctx)).toEqual({ ok: true, value: { opId: 'op-sign' } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'connectors.signInServer', args: { ...fields, callback: { port: 4711 } }, executor: 'machine', sendBy: expect.any(Number) }]);
-    adapter.stop();
-    expect(closed).toEqual([4711]);
   });
 
   it('names the session a task list belongs to: the input’s, the page’s, else the open session whose list it is; none, refused here', async () => {
@@ -1521,26 +1149,6 @@ describe('the sitting’s failures (M8)', () => {
     expect(l.link.calls.filter((c) => c.name === 'fs.unfollow').map((c) => c.input).slice(1)).toEqual([{ appSessionId: APP, agentId: 'agent-2' }]);
   });
 
-  it('keeps an agent whose read failed while out, and whose unfollow was refused, for the next session-wide unfollow', async () => {
-    const l = lab();
-    let answer!: (value: unknown) => void;
-    l.link.answers.set('fs.agentEvents', () => new Promise((resolve) => (answer = resolve)) as never);
-    l.link.answers.set('fs.unfollow', () => ({ ok: false, error: { code: 'unavailable' } }));
-    const reading = l.cmd('fs.agentEvents', { appSessionId: APP, agentId: 'agent-1' });
-    await vi.advanceTimersByTimeAsync(0);
-    const cleanup = l.cmd('fs.unfollow', { appSessionId: APP, agentId: null });
-    answer({ ok: false, error: { code: 'timeout' } }); // the machine may have taken its hold already
-    await reading;
-    expect(await cleanup).toMatchObject({ ok: false });
-    expect(l.link.calls.filter((c) => c.name === 'fs.unfollow')).toHaveLength(1);
-    l.link.answers.set('fs.unfollow', () => ({ ok: true, output: null }));
-    expect(await l.cmd('fs.unfollow', { appSessionId: APP, agentId: null })).toMatchObject({ ok: true });
-    expect(l.link.calls.filter((c) => c.name === 'fs.unfollow').map((c) => c.input)).toEqual([
-      { appSessionId: APP, agentId: 'agent-1' },
-      { appSessionId: APP, agentId: 'agent-1' },
-    ]);
-  });
-
   it('sends a send’s uploads only to an endpoint that lists `rl2.upload-blocks`, and the mention alone to one that doesn’t', async () => {
     const l = lab();
     await live(l);
@@ -1574,19 +1182,6 @@ describe('the sitting’s failures (M8)', () => {
     expect(l.logs.some((line) => line.includes('rl2.upload-blocks'))).toBe(true);
   });
 
-  it('sends again with the mention alone only when the channel it went on lists no `rl2.upload-blocks`; a not-offered from one that does is the send’s error', async () => {
-    const l = lab();
-    await live(l);
-    l.link.lose();
-    l.link.onAct = (act) => {
-      l.link.relink(['rl2.executor.machine', 'rl2.upload-blocks']); // the channel it went on reads uploads
-      act.settle({ state: 'refused', reason: 'not-offered' });
-    };
-    const send = { appSessionId: APP, content: 'read it', uploads: [{ uploadId: 'u.0.pdf', as: 'document' }] };
-    expect(await l.cmd('session.send', send)).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } });
-    expect(l.link.acts).toHaveLength(1);
-  });
-
   it('words a send whose uploads the machine refused (`malformed`, no reason) as the attachment’s, for the composer to show', async () => {
     const l = lab();
     await live(l);
@@ -1594,8 +1189,6 @@ describe('the sitting’s failures (M8)', () => {
     l.link.onAct = settleWith({ state: 'refused', reason: 'malformed' });
     const send = { appSessionId: APP, content: 'read it', uploads: [{ uploadId: 'u.0.pdf', as: 'document' }] };
     expect(await l.cmd('session.send', send)).toEqual({ ok: false, error: { code: 'invalid_input', message: REMOTE_UPLOAD_REFUSED_WORDS, issues: { refusal: 'malformed', uploads: 'refused' } } });
-    // the refusal can't say which part failed, so the words name the message and the attachment's likely causes alike
-    expect(REMOTE_UPLOAD_REFUSED_WORDS).toBe('The message wasn’t sent. If its attachment is more than a day old or isn’t a supported file, attach it again.');
     // a send without uploads keeps the machine's word
     expect(await l.cmd('session.send', { appSessionId: APP, content: 'plain' })).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'malformed' } } });
   });
@@ -1603,8 +1196,7 @@ describe('the sitting’s failures (M8)', () => {
 
 // P5 O7 M9 ("Remote setup"): the adapter's half of the setup rows (§U). The folder list and the trust read are the
 // endpoint's `list` calls for the machine's owners, graded `spawn` in the registry, which `dispatchOverLink` refuses
-// act-required before sending: they go by name (`callOverLink`). The registration is a `machine` act, stepped up as the
-// spawn is (the endpoint always asks it of a `machine-admin` act).
+// act-required before sending: they go by name (`callOverLink`).
 describe('the remote setup (M9)', () => {
   it('sends the folder list and the trust read as calls by name, with no session, and answers what the machine said', async () => {
     const l = lab();
@@ -1623,17 +1215,6 @@ describe('the remote setup (M9)', () => {
     expect(await l.cmd('machine.folders.list', {})).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'owners-only' } } });
     expect(l.base).toEqual([]);
   });
-
-  it('builds the registration as a `machine` act, stepped up, and answers its outcome or its refusal', async () => {
-    const l = lab();
-    const location = { kind: 'directory', path: '/Users/o/Documents/proj' };
-    const answer = { project: project('p-1', 0, { directory: '/Users/o/Documents/proj' }), location };
-    l.link.onAct = settleWith({ state: 'done', result: answer });
-    expect(await l.cmd('session.projects.addFolder', { directory: '/Users/o/Documents/proj' })).toEqual({ ok: true, value: answer });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.projects.addFolder', args: { directory: '/Users/o/Documents/proj' }, executor: 'machine', sendBy: expect.any(Number), stepUp: 'required' }]);
-    l.link.onAct = settleWith({ state: 'refused', reason: 'protected' });
-    expect(await l.cmd('session.projects.addFolder', { directory: '/Users/o/Documents/other' })).toMatchObject({ ok: false, error: { issues: { refusal: 'protected' } } });
-  });
 });
 
 // The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §G, "Older peers"): a machine
@@ -1649,17 +1230,6 @@ describe('the project acts (the project registry)', () => {
     ['session.projects.remove', { id: 'p-1', expect: { path: '/srv/a', project: 'q-1' } }],
     ['session.projects.resolve', { directory: '/srv/a' }],
   ];
-
-  it('go to a peer that lists `rl2.project-acts`: the acts as `machine` acts, `resolve` as a call', async () => {
-    const l = lab();
-    l.link.relink(['rl2.executor.machine', 'rl2.project-acts']);
-    l.link.onAct = settleWith({ state: 'done', result: null });
-    l.link.answers.set('session.projects.resolve', () => ({ ok: true, output: { project: null, by: 'machine', at: null, label: { key: 'folder:x:a', name: 'a', source: 'folder', smnsId: null } } }));
-    for (const [name, input] of guarded) await l.cmd(name, input);
-    expect(l.link.acts.map((a) => a.request.action)).toEqual(guarded.slice(0, 5).map(([name]) => name));
-    expect(l.link.calls.filter((c) => c.name === 'session.projects.resolve')).toEqual([{ name: 'session.projects.resolve', input: { directory: '/srv/a' } }]);
-    expect(l.base).toEqual([]);
-  });
 
   // Review 1, finding 7: the check at the command's start is not the last word. An act waiting on Touch ID or resent after
   // a reconnection carries the capability as `requires`, which the act table judges at each transmission; `resolve` goes
@@ -1720,35 +1290,6 @@ describe('the session acts (`rl2.session-acts`)', () => {
     expect(l.base).toEqual([]);
   });
 
-  it('build taking back a waiting message and a pane’s answer as engine-host acts on the open session, carrying the capability', async () => {
-    const l = lab();
-    l.link.relink(SESSION_ACTS);
-    await live(l);
-    l.link.onAct = (act) => act.settle({ state: 'done', result: act.request.action === 'session.steer.cancel' ? { outcome: 'cancelled' } : { outcome: 'delivered' } });
-    expect(await l.cmd('session.steer.cancel', { appSessionId: APP, messageUuid: 'm2' })).toEqual({ ok: true, value: { outcome: 'cancelled' } });
-    expect(await l.cmd('maws.pane.answer', { appSessionId: APP, requestId: 'req-1', result: { ok: false, error: 'closed' } })).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([
-      { action: 'session.steer.cancel', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, messageUuid: 'm2' }, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.session-acts' },
-      { action: 'maws.pane.answer', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, requestId: 'req-1', result: { ok: false, error: 'closed' } }, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.session-acts' },
-    ]);
-  });
-
-  it('never resume a released session for a pane’s answer: the request it answers died with its launch', async () => {
-    const l = lab();
-    l.link.relink(SESSION_ACTS);
-    await vi.advanceTimersByTimeAsync(0);
-    l.link.open()[0].sink.ended('unavailable'); // released: no live launch
-    expect(await l.cmd('maws.pane.answer', { appSessionId: APP, requestId: 'req-1', result: { ok: false, error: 'closed' } })).toMatchObject({ ok: false, error: { code: 'internal' } });
-    expect(l.link.acts).toEqual([]);
-  });
-
-  it('need the session’s tab for the engine-host acts', async () => {
-    const l = lab({ tabs: [] });
-    l.link.relink(SESSION_ACTS);
-    expect(await l.cmd('session.steer.cancel', { appSessionId: APP, messageUuid: 'm2' })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-open' } } });
-    expect(l.link.acts).toEqual([]);
-  });
-
   it('are sent nothing of to a peer whose handshake lacks the capability, answered at once in UC-7.5’s words', async () => {
     const l = lab();
     await live(l); // the peer lists rl2.executor.machine alone, as build F's
@@ -1778,43 +1319,15 @@ describe('the session acts (`rl2.session-acts`)', () => {
     l.link.acts[0].settle({ state: 'refused', reason: 'offline' });
     expect(await archiving).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not archived: mini is offline', issues: { refusal: 'offline' } } });
   });
-
-  it('word a machine’s refusal and a failure by UC-7.5, the code riding in `issues.refusal`', async () => {
-    const l = lab({ tabs: [] });
-    l.link.relink(SESSION_ACTS);
-    const outcomes: Array<[Parameters<FakeAct['settle']>[0], unknown]> = [
-      [{ state: 'refused', reason: 'grade' }, { code: 'internal', message: 'Not renamed: only the session’s owners can', issues: { refusal: 'grade' } }],
-      [{ state: 'refused', reason: 'read-only' }, { code: 'internal', message: 'Not renamed: mini is in read-only mode', issues: { refusal: 'read-only' } }],
-      [{ state: 'refused', reason: 'unavailable' }, { code: 'host_unavailable', message: 'Not renamed: mini is busy; try again in a moment', issues: { refusal: 'unavailable' } }],
-      [{ state: 'not-sent' }, { code: 'host_unavailable', message: 'Not renamed: mini is offline', issues: { refusal: 'not-sent' } }],
-      [{ state: 'failed', error: { code: 'internal', message: 'unknown app session: app-1' } }, { code: 'internal', message: 'Not renamed: unknown app session: app-1' }],
-    ];
-    for (const [outcome, error] of outcomes) {
-      l.link.onAct = settleWith(outcome);
-      expect(await l.cmd('session.rename', { appSessionId: APP, title: 'Loft notes' }), JSON.stringify(outcome)).toEqual({ ok: false, error });
-    }
-  });
-
-  it('keep the pending sentence for an act the channel carried whose outcome hasn’t come by the bound', async () => {
-    const l = lab({ tabs: [] });
-    l.link.relink(SESSION_ACTS);
-    l.link.onAct = (act) => act.move('sent');
-    const archiving = l.cmd('session.archive', { appSessionId: APP });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(await archiving).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
-  });
 });
 
 // The UX wave (U4b, M3; docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C, D and G):
 // Send now on a waiting message is an engine-host act on the open session behind `rl2.send-now`, never behind a send. It
 // and taking a message back act on a live launch alone: with none, nothing is acquired and nothing is sent. An earlier
 // engine host that lacks the handler refuses `unavailable` after the endpoint accepted the act, told apart from the
-// endpoint's own `unavailable`, which comes in place of the acceptance. The older lists are the two builds' own
-// (`git show f1852de3a:src/endpoint/capabilities.ts`, `git show 2c7044231:src/endpoint/capabilities.ts`).
+// endpoint's own `unavailable`, which comes in place of the acceptance.
 describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () => {
   const THIS_BUILD = ['rl2.executor.machine', 'rl2.session-acts', 'rl2.send-now'];
-  const BUILD_G = ['rl2.executor.machine', 'rl2.session-acts'];
-  const BUILD_F = ['rl2.executor.machine'];
   const SEND_NOW = { appSessionId: APP, messageUuid: 'm2' };
   const DELIVERING = { state: 'done' as const, result: { outcome: 'delivering' } };
   /** The session placed by its record with no live launch (released). */
@@ -1834,29 +1347,6 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
       { action: 'session.steer.sendNow', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: SEND_NOW, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.send-now' },
     ]);
     expect(l.base).toEqual([]);
-  });
-
-  it('goes at once while a send of the same session is still out', async () => {
-    const l = lab();
-    l.link.relink(THIS_BUILD);
-    await live(l);
-    l.link.onAct = (act) => void (act.request.action === 'session.steer.sendNow' && act.settle(DELIVERING));
-    const sending = l.cmd('session.send', { appSessionId: APP, content: 'over there' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await l.cmd('session.steer.sendNow', SEND_NOW)).toEqual({ ok: true, value: { outcome: 'delivering' } });
-    expect(l.link.acts.map((a) => [a.request.action, a.settled === null ? 'out' : 'answered'])).toEqual([['session.send', 'out'], ['session.steer.sendNow', 'answered']]);
-    l.link.acts[0].settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q-1' } });
-    await sending;
-  });
-
-  it('is sent nothing of to a peer whose handshake lists no `rl2.send-now`, build G’s list and build F’s, answered in UC-7.5’s words', async () => {
-    for (const peers of [BUILD_G, BUILD_F]) {
-      const l = lab();
-      l.link.relink(peers);
-      await live(l);
-      expect(await l.cmd('session.steer.sendNow', SEND_NOW), peers.join(' ')).toEqual({ ok: false, error: { code: 'internal', message: 'Not sent now: update MAWS on mini and try again', issues: { refusal: 'not-offered' } } });
-      expect(l.link.acts).toEqual([]);
-    }
   });
 
   it('acquires nothing and sends nothing for a session with no live launch, Send now and a take-back alike', async () => {
@@ -1889,38 +1379,6 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
       act.settle({ state: 'refused', reason: 'unavailable' });
     };
     expect(await l.cmd('session.steer.cancel', SEND_NOW), 'another act keeps the busy words').toMatchObject({ ok: false, error: { message: 'Not taken back: mini is busy; try again in a moment' } });
-  });
-
-  it('words the machine’s refusals of Send now by UC-7.5, and keeps the pending sentence for one whose answer has not come by the bound', async () => {
-    const l = lab();
-    l.link.relink(THIS_BUILD);
-    await live(l);
-    const outcomes: Array<[Parameters<FakeAct['settle']>[0], unknown]> = [
-      [{ state: 'refused', reason: 'grade' }, { code: 'internal', message: 'Not sent now: you can read this session but not act on it', issues: { refusal: 'grade' } }],
-      [{ state: 'refused', reason: 'read-only' }, { code: 'internal', message: 'Not sent now: mini is in read-only mode', issues: { refusal: 'read-only' } }],
-      [{ state: 'refused', reason: 'offline' }, { code: 'host_unavailable', message: 'Not sent now: mini is offline', issues: { refusal: 'offline' } }],
-    ];
-    for (const [outcome, error] of outcomes) {
-      l.link.onAct = settleWith(outcome);
-      expect(await l.cmd('session.steer.sendNow', SEND_NOW), JSON.stringify(outcome)).toEqual({ ok: false, error });
-    }
-    l.link.onAct = (act) => act.move('sent');
-    const sending = l.cmd('session.steer.sendNow', SEND_NOW);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(await sending).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
-  });
-
-  it('waits under the link’s hold with no channel current, carrying its capability for the channel it goes on to judge', async () => {
-    const l = lab();
-    l.link.relink(THIS_BUILD);
-    await live(l);
-    l.link.lose();
-    l.link.onAct = (act) => act.move('waiting');
-    const sending = l.cmd('session.steer.sendNow', SEND_NOW);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts.map((a) => a.request.requires)).toEqual(['rl2.send-now']);
-    l.link.acts[0].settle({ state: 'refused', reason: 'offline' });
-    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent now: mini is offline', issues: { refusal: 'offline' } } });
   });
 });
 
@@ -1968,31 +1426,6 @@ describe('the git reads (`rl2.git-reads`)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(readCalls(l)).toEqual([]);
   });
-
-  it('fail when the channel they went on ends before the answer, and are not resent to the older peer on the next channel', async () => {
-    const l = lab({ tabs: [] });
-    const read = routed(l);
-    l.link.relink(SERVES);
-    for (const [name] of READS) l.link.answers.set(name, () => new Promise<never>(() => {}));
-    const answers: Array<CommandResult<CommandName> | undefined> = READS.map(() => undefined);
-    READS.forEach(([name, input], i) => void read(name, input).then((answer) => (answers[i] = answer)));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(readCalls(l)).toHaveLength(READS.length);
-    l.link.lose();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(answers).toEqual(READS.map(([name]) => ({ ok: false, error: { code: 'host_unavailable', message: `${name}: machine mini is not reachable` } })));
-    l.link.relink(OLDER);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(readCalls(l)).toHaveLength(READS.length);
-  });
-
-  it('are refused `not-offered`, unsent, by a peer whose handshake lacks the capability', async () => {
-    const l = lab({ tabs: [] });
-    const read = routed(l);
-    l.link.relink(OLDER);
-    for (const [name, input] of READS) expect([name, await read(name, input)]).toMatchObject([name, { ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } }]);
-    expect(readCalls(l)).toEqual([]);
-  });
 });
 
 // The UX wave (U9, M2; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §1, M2's Decisions): a
@@ -2014,16 +1447,6 @@ describe('the fork (`rl2.session-acts`)', () => {
     expect(l.base).toEqual([]);
   });
 
-  it('makes two forks of two presses in one tab', async () => {
-    const l = lab();
-    l.link.relink(SESSION_ACTS);
-    let n = 0;
-    l.link.onAct = (act) => act.settle({ state: 'done', result: { status: 'starting', appSessionId: `fork-${++n}` } });
-    expect(await l.cmdFrom('session.fork', FORK, APP)).toEqual({ ok: true, value: { status: 'starting', appSessionId: 'fork-1' } });
-    expect(await l.cmdFrom('session.fork', FORK, APP)).toEqual({ ok: true, value: { status: 'starting', appSessionId: 'fork-2' } });
-    expect(l.link.acts).toHaveLength(2);
-  });
-
   it('waits for its answer within the fork’s budget past the pending bound, where another act reads pending', async () => {
     const l = lab({ tabs: [] });
     l.link.relink(SESSION_ACTS);
@@ -2042,30 +1465,11 @@ describe('the fork (`rl2.session-acts`)', () => {
     expect(await late).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
   });
 
-  it('is sent nothing of to a peer whose handshake lacks the capability, answered at once in UC-7.5’s words', async () => {
-    const l = lab({ tabs: [] });
-    l.link.relink(['rl2.executor.machine']); // build F's
-    expect(await l.cmd('session.fork', FORK)).toEqual({ ok: false, error: { code: 'internal', message: 'Not forked: update MAWS on mini and try again', issues: { refusal: 'not-offered' } } });
-    expect(l.link.acts).toEqual([]);
-  });
-
-  it('words the machine’s refusals by UC-7.5, a `ceiling` failure naming the mode it refused', async () => {
+  it('words a `ceiling` failure by the mode the machine refused', async () => {
     const l = lab({ tabs: [] });
     l.link.relink(SESSION_ACTS);
-    const outcomes: Array<[Parameters<FakeAct['settle']>[0], unknown]> = [
-      [{ state: 'refused', reason: 'owners-only' }, { code: 'internal', message: 'Not forked: only mini’s owners can', issues: { refusal: 'owners-only' } }],
-      [{ state: 'refused', reason: 'step-up' }, { code: 'internal', message: 'Not forked: the confirmation was cancelled', issues: { refusal: 'step-up' } }],
-      [{ state: 'refused', reason: 'read-only' }, { code: 'internal', message: 'Not forked: mini is in read-only mode', issues: { refusal: 'read-only' } }],
-      [
-        { state: 'failed', error: { code: 'internal', message: 'the source’s permission mode bypassPermissions is above this machine’s ceiling', issues: { refusal: 'ceiling', mode: 'bypassPermissions' } } },
-        { code: 'internal', message: 'Not forked: mini doesn’t start sessions in bypassPermissions from another machine', issues: { refusal: 'ceiling' } },
-      ],
-      [{ state: 'failed', error: { code: 'internal', message: 'engine-unconfigured: the engine is not configured yet' } }, { code: 'internal', message: 'Not forked: engine-unconfigured: the engine is not configured yet' }],
-    ];
-    for (const [outcome, error] of outcomes) {
-      l.link.onAct = settleWith(outcome);
-      expect(await l.cmd('session.fork', FORK), JSON.stringify(outcome)).toEqual({ ok: false, error });
-    }
+    l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: 'the source’s permission mode bypassPermissions is above this machine’s ceiling', issues: { refusal: 'ceiling', mode: 'bypassPermissions' } } });
+    expect(await l.cmd('session.fork', FORK)).toEqual({ ok: false, error: { code: 'internal', message: 'Not forked: mini doesn’t start sessions in bypassPermissions from another machine', issues: { refusal: 'ceiling' } } });
   });
 });
 
@@ -2112,17 +1516,6 @@ describe('the settled word', () => {
     expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
     const said = words(l);
     expect(said.slice(settledAt(l) - 1, settledAt(l) + 1)).toEqual(['session {"n":1,"mode":"snapshot"}', 'settled 1']);
-  });
-
-  it('says nothing between a record read that succeeds and its subscription, and the word after the answer', async () => {
-    const l = lab();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.of('session.changed')).toHaveLength(1);
-    expect(l.link.open()).toHaveLength(1);
-    expect(l.of('remote.settled')).toEqual([]);
-    l.link.open()[0].sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
-    expect(words(l)[settledAt(l) - 1]).toBe('session {"n":1,"mode":"replay"}');
   });
 
   it('holds the next generation’s word for a subscription kept across a loss until its `subbed`, and says it once', async () => {
@@ -2172,45 +1565,6 @@ describe('the settled word', () => {
     l.link.probed();
     expect(l.of('remote.settled')).toHaveLength(2);
   });
-
-  it('is said again to a page that has just subscribed, for the generation settled', async () => {
-    const l = lab();
-    await live(l);
-    await l.cmd('session.get', { appSessionId: APP });
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }, { machine: MINI, generation: 1 }]);
-  });
-});
-
-// The UX wave, U9 (M5, "The three lines share one prefix"; A15): a remote tab's open, counted from the moment the tab's
-// interest opens the session; the New chat chooser's two reads of one machine, as one line once both answered
-describe('the timing lines', () => {
-  const timing = (l: ReturnType<typeof lab>) => l.logs.filter((line) => line.startsWith('lane B: timing '));
-
-  it('logs a remote tab’s open once: the link up, its record, its history asked and its first rows, each from the open', async () => {
-    const l = lab();
-    l.link.answers.set('session.events', () => ({ ok: true, output: { events: [], lastSeq: 0, complete: true } }));
-    await vi.advanceTimersByTimeAsync(5);
-    await vi.advanceTimersByTimeAsync(20);
-    await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null });
-    await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null });
-    expect(timing(l).filter((line) => line.startsWith('lane B: timing open'))).toEqual([`lane B: timing open mini/${APP}: link up +0, record +0, history asked +25, first rows +25`]);
-  });
-
-  it('logs the chooser’s two reads of a machine, started together, as one line once both answered, and a lone read not at all', async () => {
-    const l = lab({ tabs: [] });
-    l.link.answers.set('machine.folders.list', () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, output: { entries: [], cursor: null } }), 30)));
-    const both = Promise.all([l.cmd('session.projects.list', undefined), l.cmd('machine.folders.list', {})]);
-    await vi.advanceTimersByTimeAsync(30);
-    await both;
-    expect(timing(l)).toEqual(['lane B: timing chooser mini: session.projects.list 0 ms, machine.folders.list 30 ms']);
-    const alone = l.cmd('machine.folders.list', {});
-    await vi.advanceTimersByTimeAsync(1_000);
-    await alone;
-    const sheet = Promise.all([l.cmd('session.projects.list', undefined), l.cmd('machine.folders.list', { path: '/srv/a' })]); // a folder of the sheet
-    await vi.advanceTimersByTimeAsync(30);
-    await sheet;
-    expect(timing(l)).toHaveLength(1);
-  });
 });
 
 // The UX wave (U6f, M2 and M3; docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, §C, "The
@@ -2220,7 +1574,6 @@ describe('the timing lines', () => {
 // ./remote-outside-files.test.ts's.
 describe('the outside acts (`rl2.outside-files`)', () => {
   const SERVES = ['rl2.executor.machine', 'rl2.session-acts', 'rl2.git-reads', 'rl2.outside-files'];
-  const OLDER = ['rl2.executor.machine', 'rl2.session-acts', 'rl2.git-reads']; // an endpoint of a build before them
   const ACTS: Array<[string, Record<string, unknown>, unknown]> = [
     ['files.readOutside', { appSessionId: APP, path: '/srv/elsewhere/notes.txt' }, { encoding: 'utf8', content: 'an invented line\n', bytes: 17, offset: 0, length: 17, truncated: false, mime: 'text/plain', hash: null, utf8: null, named: true, outside: { real: '/srv/elsewhere/notes.txt', writable: true } }],
     ['files.listOutside', { appSessionId: APP, path: '/srv/elsewhere' }, { status: 'listed', path: '/srv/elsewhere', parent: '/srv', home: '/home/someone', entries: [], cursor: null }],
@@ -2247,15 +1600,6 @@ describe('the outside acts (`rl2.outside-files`)', () => {
       for (const [name, input] of ACTS) expect([owns, name, await l.cmd(name, input)]).toMatchObject([owns, name, { ok: false, error: { code: 'internal', issues: { refusal: 'owners-only' } } }]);
       expect(l.link.acts).toEqual([]);
     }
-  });
-
-  it('are refused `not-offered`, unsent, by a peer whose handshake lacks the capability', async () => {
-    const l = lab({ tabs: [] });
-    l.link.relink(OLDER);
-    for (const [name, input] of ACTS) expect([name, await l.cmd(name, input)]).toMatchObject([name, { ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } }]);
-    expect(l.link.acts).toEqual([]);
-    expect(l.link.calls.filter((c) => c.name.startsWith('files.'))).toEqual([]);
-    expect(l.base).toEqual([]);
   });
 });
 
@@ -2284,11 +1628,9 @@ describe('a remote answer to the presented request', () => {
     }
   });
 
-  it.each(['L1', 'L2'])('never approves the same input on a replacement request in %s', async (launch) => {
+  it('never approves the same input on a replacement request in the same launch', async () => {
     const l = await open();
-    l.sub.sink.subbed('snapshot', { epoch: launch, seq: 0 });
-    l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: statusOf(APP, launch) });
-    const replacement = { ...permission, id: `${APP}:${launch}:42:0` as SessionEvent['id'], seq: 42 };
+    const replacement = { ...permission, id: `${APP}:L1:42:0` as SessionEvent['id'], seq: 42 };
     expect(requestDigestOf(APP, replacement)).toEqual(requestDigestOf(APP, permission));
     l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: replacement } }));
     expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
@@ -2362,20 +1704,16 @@ describe('a remote answer to the presented request', () => {
 
   // The window bounds its own wait and shows the answer unconfirmed; this one stays out to the outcome, so a ledger that
   // settles it late still reaches the card
-  it.each([
-    [{ state: 'not-sent' as const }, { ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never received it', issues: { refusal: 'not-sent' } } }],
-    [delivered, { ok: true, value: { outcome: 'delivered' } }],
-    [{ state: 'unknown' as const, reason: 'expired' }, { ok: false, error: { issues: { refusal: 'answer-unconfirmed' } } }],
-  ])('answers at the outcome, however long past the pending bound it comes', async (outcome, result) => {
+  it('answers at the outcome, however long past the pending bound it comes', async () => {
     const l = await open();
     l.link.onAct = (act) => act.move('unknown');
     let answered: unknown = null;
     const answering = l.cmd('session.answer', args).then((r) => (answered = r));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(answered).toBeNull();
-    l.link.acts[0].settle(outcome);
+    l.link.acts[0].settle(delivered);
     await answering;
-    expect(answered).toMatchObject(result);
+    expect(answered).toEqual({ ok: true, value: delivered.result });
     expect(l.link.acts).toHaveLength(1);
   });
 

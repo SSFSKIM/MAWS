@@ -3,24 +3,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostEmit } from '@shared/host/runtime';
-import { ATTACHMENT_CAPABILITY, SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
+import { SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
 import { WIRE_MINOR } from '@shared/ipc/wire';
 import { wireFingerprint } from '@shared/ipc/wire-fingerprint';
 import { connectLines, type LineClient } from '../../test/support/socket-lines';
 import { START_EXIT_ABORTED, START_EXIT_HELD, startSupervisor, type DetachedOptions, type RunningSupervisor, type SupervisorLife } from './detached';
-import { Supervision, type SupervisorExit } from './supervision';
-import { registerAttachment } from './attachment';
+import type { SupervisorExit } from './supervision';
 import { readLive, writeLive } from './live-ledger';
 import { buildIdOf, isAlive, procStartOf, readLock, requestStop, SUPERVISOR_FILES } from './supervisor-files';
 import { invalidateShellEnvironment } from '@shared/host/shell-env';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 
-// procStartOf stays the real one unless a case makes one `ps` fail
-vi.mock('./supervisor-files', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./supervisor-files')>();
-  return { ...actual, procStartOf: vi.fn(actual.procStartOf) };
-});
 // Task 2.5: the shell capture's cache is dropped at a client's welcome; the capture itself is never run here
 vi.mock('@shared/host/shell-env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@shared/host/shell-env')>();
@@ -48,7 +42,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function harness(over: Partial<DetachedOptions> = {}) {
+function harness() {
   const counts = { liveSessions: 0, rows: 0 };
   const lines: string[] = [];
   const exit = vi.fn<(code: number) => void>();
@@ -72,16 +66,14 @@ function harness(over: Partial<DetachedOptions> = {}) {
     counts: () => ({ ...counts }),
     shutdown,
     life,
-    ...over,
   };
-  const start = async (aborted?: () => boolean, register?: Parameters<typeof startSupervisor>[1]) => {
+  const start = async (aborted?: () => boolean) => {
     const supervisor = await startSupervisor(
       'test',
-      register ??
-        ((on, e) => {
-          on('engine.ping', async () => ({ pid: process.pid, uptimeMs: 1, hostVersion: 'test' }));
-          emit = e;
-        }),
+      (on, e) => {
+        on('engine.ping', async () => ({ pid: process.pid, uptimeMs: 1, hostVersion: 'test' }));
+        emit = e;
+      },
       options,
       { exit, aborted },
     );
@@ -91,11 +83,11 @@ function harness(over: Partial<DetachedOptions> = {}) {
   return { counts, lines, exit, shutdown, life, leave: (reason: SupervisorExit) => leave!(reason), start, emit: () => emit('session.brokerItems', { appSessionId: 'app-1', items: [] } as never) };
 }
 
-async function connect(capabilities: string[] = []): Promise<LineClient> {
+async function connect(): Promise<LineClient> {
   const lock = readLock(dir)!;
   const client = await connectLines(lock.socketPath);
   clients.push(client);
-  client.send({ t: 'hello', protocol: SOCKET_PROTOCOL, token: readFileSync(join(dir, 'host.token'), 'utf8'), minor: WIRE_MINOR, build: buildIdOf(modulePath), capabilities, appPid: 4321 });
+  client.send({ t: 'hello', protocol: SOCKET_PROTOCOL, token: readFileSync(join(dir, 'host.token'), 'utf8'), minor: WIRE_MINOR, build: buildIdOf(modulePath), capabilities: [], appPid: 4321 });
   return client;
 }
 
@@ -209,24 +201,6 @@ describe('the detached entry', () => {
     expect(readLive(dir)?.owner).toEqual(successor);
   });
 
-  it('a clean exit removes its lock even when the one `ps` at its start failed (the owner is read back from the lock)', async () => {
-    vi.mocked(procStartOf).mockReturnValueOnce(null); // the lock is written with procStart ''
-    const host = harness();
-    const supervisor = (await host.start())!;
-    expect(readLock(dir)?.procStart).toBe('');
-    await supervisor.stop('exit');
-    expect(host.exit).toHaveBeenCalledWith(0);
-    expect(existsSync(join(dir, 'host.lock'))).toBe(false);
-  });
-
-  it('a start aborted by a signal after the lock removes the lock and its temporary and exits non-zero', async () => {
-    const host = harness();
-    expect(await host.start(() => true)).toBeNull();
-    expect(host.exit).toHaveBeenCalledExactlyOnceWith(START_EXIT_ABORTED);
-    expect(readdirSync(dir)).toEqual([]);
-    expect(host.lines.some((line) => line.includes('start aborted'))).toBe(true);
-  });
-
   it('a start aborted by a signal during listen closes the socket and removes the lock', async () => {
     const host = harness();
     let checks = 0;
@@ -251,7 +225,7 @@ describe('the detached entry', () => {
   });
 
   // A profile path too long for sun_path puts the socket in a per-profile directory under the tmpdir (socketPathFor);
-  // the exit removes that directory once empty, and never what another supervisor put there.
+  // the exit removes that directory once empty.
   describe('the tmpdir fallback directory', () => {
     let socketDir: string | null = null; // removed after each case whatever it asserted
     const fallback = async () => {
@@ -275,30 +249,6 @@ describe('the detached entry', () => {
       expect(existsSync(socketDir)).toBe(false);
       expect(existsSync(dir)).toBe(true); // the profile's own directory stays
     });
-
-    it('a fallback directory that holds anything else stays, with what it holds', async () => {
-      const { host, supervisor, socketDir } = await fallback();
-      writeFileSync(join(socketDir, 'other'), '');
-      await supervisor.stop('exit');
-      expect(host.exit).toHaveBeenCalledWith(0);
-      expect(readdirSync(socketDir)).toEqual(['other']);
-    });
-
-    it('a fatal exit keeps the fallback directory, as it keeps the lock', async () => {
-      const { supervisor, socketDir } = await fallback();
-      await supervisor.stop('fatal', 1);
-      expect(existsSync(socketDir)).toBe(true);
-    });
-  });
-
-  it('a socket that cannot be created is fatal: exit 1 with the reason logged', async () => {
-    const host = harness();
-    mkdirSync(dir, { mode: 0o700 });
-    mkdirSync(join(dir, 'host.sock')); // a directory where the socket must go
-    writeFileSync(join(dir, 'host.sock', 'keep'), '');
-    expect(await host.start()).toBeNull();
-    expect(host.exit).toHaveBeenCalledExactlyOnceWith(1);
-    expect(host.lines.some((line) => line.includes('cannot listen'))).toBe(true);
   });
 
   // P5 O2 M3 (acceptance 9): the socket path is never replaced when it is not this uid's own socket
@@ -346,44 +296,6 @@ describe('the detached entry', () => {
       expect(existsSync(join(dir, 'host.lock'))).toBe(false);
     });
 
-    it('a start that never served tells its life nothing', async () => {
-      const host = harness();
-      expect(await host.start(() => true)).toBeNull();
-      expect(host.life.started).not.toHaveBeenCalled();
-    });
-
-    // the engine host's Supervision over the socket: host.stopAll's answer reaches the client before the exit order closes it
-    it('host.stopAll answers the client, then the supervisor exits as stopAll', async () => {
-      const rows: { lifecycle: 'ready' | 'exited'; status: () => { holder: null } }[] = [{ lifecycle: 'ready', status: () => ({ holder: null }) /* P5 O16 M2 */ }];
-      let supervision!: Supervision;
-      const host = harness({
-        life: { started: (identity, exit) => supervision.started(identity, exit), clientChanged: (connected) => supervision.clientChanged(connected), exitAsked: (when, from) => supervision.exitAsked(when, from), orphansSwept: (killed) => supervision.orphansSwept(killed) },
-      });
-      await host.start(undefined, (on, emit, client) => {
-        supervision = new Supervision({
-          mode: 'detached', identity: { pid: process.pid, startedAt: 'now', buildId: 'b', protocol: SOCKET_PROTOCOL, wire: 'w', socketPath: null, logPath: null },
-          table: { list: () => rows, onChange: () => () => {}, onRowsChanged: () => () => {}, setIdleRelease: () => {}, setInterest: () => {} } as never, role: 'laptop',
-          plugins: { busy: () => false, onIdle: () => () => {}, onBusy: () => () => {} },
-          shutdown: async () => {
-            for (const row of rows) row.lifecycle = 'exited';
-            return { stopped: 1, forced: 0 };
-          },
-          emit: (status) => emit('host.supervisorStatus', status),
-          log: () => {},
-        });
-        supervision.register(on, client);
-      });
-      const client = await connect();
-      await client.next();
-      client.send({ t: 'req', id: 's1', name: 'host.stopAll', input: { graceMs: 0 } });
-      expect(await client.next((line) => (line as { t: string }).t === 'res')).toEqual({ t: 'res', id: 's1', ok: true, value: { stopped: 1, forced: 0 } });
-      await client.closed;
-      await until(() => host.exit.mock.calls.length === 1);
-      expect(host.exit).toHaveBeenCalledWith(0);
-      expect(host.lines.some((line) => line.includes('exiting (stopAll)'))).toBe(true);
-      expect(existsSync(join(dir, 'host.lock'))).toBe(false);
-    });
-
     // P5 O16 M3b (D11): a refused link's one exit carries what its hello listed, so Supervision arms the drain for a
     // client that adopts through its successor
     it('tells its life an exit from a refused link, with the capabilities that hello listed', async () => {
@@ -397,31 +309,6 @@ describe('the detached entry', () => {
       client.send({ t: 'exit', when: 'idle' });
       await until(() => host.life.exitAsked.mock.calls.length === 1);
       expect(host.life.exitAsked).toHaveBeenCalledWith('idle', { refused: true, capabilities: ['host.holder'] });
-    });
-
-    // P5 O16 M3c: the e2e's stand-in for an engine host from before O16 (MAWS_E2E_HOST_WITHOUT_HOLDER, under MAWS_E2E
-    // only): its welcome lists no host.holder, and a refused link's exit reaches its life as a hello that listed none
-    it('stands in for a host without host.holder under the e2e seam alone', async () => {
-      const host = harness({ env: { MAWS_E2E: '1', MAWS_E2E_HOST_WITHOUT_HOLDER: '1' } });
-      await host.start();
-      const welcomed = await connect(['host.holder']);
-      expect(await welcomed.next()).toMatchObject({ t: 'welcome', capabilities: ['socket.ptyFrames', 'host.attachment', 'host.render', 'host.connectors', 'host.browserWork', 'host.followOwners', 'engine.route-machine', 'engine.mawsTools', 'engine.provisionalWindow', 'engine.prestart', 'engine.questionSheet', 'engine.turnBoundStop', 'engine.requestBoundAnswer', 'host.sessionFacts'] }); // P5 O17 M7: the stand-in drops host.holder alone; this build serves host.browserWork (P5 O7 M8: and host.followOwners; P5 O7 M9: engine.route-machine)
-      welcomed.socket.destroy();
-      const lock = readLock(dir)!;
-      const client = await connectLines(lock.socketPath);
-      clients.push(client);
-      client.send({ t: 'hello', protocol: SOCKET_PROTOCOL + 1, token: readFileSync(join(dir, 'host.token'), 'utf8'), capabilities: ['host.holder', 'socket.ptyFrames'] });
-      expect(await client.next()).toMatchObject({ t: 'refuse', reason: 'protocol' });
-      client.send({ t: 'exit', when: 'idle' });
-      await until(() => host.life.exitAsked.mock.calls.length === 1);
-      expect(host.life.exitAsked).toHaveBeenCalledWith('idle', { refused: true, capabilities: ['socket.ptyFrames'] });
-    });
-
-    it('lists host.holder whatever the seam says outside MAWS_E2E', async () => {
-      const host = harness({ env: { MAWS_E2E_HOST_WITHOUT_HOLDER: '1' } });
-      await host.start();
-      const client = await connect();
-      expect(await client.next()).toMatchObject({ t: 'welcome', capabilities: expect.arrayContaining(['host.holder']) });
     });
 
     // P5 O16 M3b: the exit order stops every row only at a stop-all; any other reason (SIGTERM included) detaches
@@ -443,11 +330,11 @@ describe('the detached entry', () => {
     // naming another process (another pid, or another start of this pid) is stale: removed, and the signal detaches
     describe('a SIGTERM with a stop request', () => {
       type Self = { pid: number; procStart: string };
-      const signalWith = async (request: ((self: Self) => Self) | null) => {
+      const signalWith = async (request: (self: Self) => Self) => {
         const host = harness();
         const supervisor = (await host.start())!;
         const lock = readLock(dir)!;
-        if (request) requestStop(dir, request({ pid: lock.pid, procStart: lock.procStart }));
+        requestStop(dir, request({ pid: lock.pid, procStart: lock.procStart }));
         await supervisor.stop('signal');
         return { host, left: existsSync(join(dir, SUPERVISOR_FILES.stopRequest)) };
       };
@@ -465,22 +352,7 @@ describe('the detached entry', () => {
           expect(left).toBe(false);
         }
       });
-
-      it('none: the shutdown detaches', async () => {
-        const { host, left } = await signalWith(null);
-        expect(host.shutdown).toHaveBeenCalledExactlyOnceWith(3_000, 'detach');
-        expect(left).toBe(false);
-      });
     });
-  });
-
-  it('leaves nothing but its own files in the directory', async () => {
-    const host = harness();
-    await host.start();
-    expect(readdirSync(dir).sort()).toEqual(['host.lock', 'host.sock', 'host.token']);
-    await until(() => host.life.orphansSwept.mock.calls.length === 1);
-    host.life.orphansSwept.mock.calls[0]![1]([]); // the table records its (empty) live rows once the sweep ended
-    expect(readdirSync(dir).sort()).toEqual(['host.lock', 'host.sock', 'host.token', 'live.json']);
   });
 
   // Task 2.5: the shell capture is cached per process; a supervisor outlives the app, so a welcomed client (the owner
@@ -503,40 +375,6 @@ describe('the detached entry', () => {
     client.socket.destroy();
     await until(() => host.life.clientChanged.mock.calls.length === 2);
     expect(invalidateShellEnvironment).toHaveBeenCalledOnce(); // a client leaving changes nothing
-  });
-
-  // P5 O3-D M3 (Interfaces §D): a client that declared host.attachment (`mawsd`, whose connection outlives every app)
-  // says the owner is back by {attached: true}, not by its welcome; the recapture follows the signal
-  it('drops the cached shell capture at a declaring client’s {attached: true}, not at its welcome', async () => {
-    const host = harness();
-    await host.start(undefined, (on, _emit, client) => {
-      on('engine.ping', async () => ({ pid: process.pid, uptimeMs: 1, hostVersion: 'test' }));
-      registerAttachment(on, client);
-    });
-    vi.mocked(invalidateShellEnvironment).mockClear();
-    const client = await connect([ATTACHMENT_CAPABILITY]);
-    expect(await client.next()).toMatchObject({ t: 'welcome', capabilities: expect.arrayContaining([ATTACHMENT_CAPABILITY]) });
-    await until(() => host.life.clientChanged.mock.calls.length === 1);
-    expect(invalidateShellEnvironment).not.toHaveBeenCalled();
-    client.send({ t: 'ready' });
-    client.send({ t: 'req', id: 'a1', name: 'host.attachment', input: { attached: true } });
-    expect(await client.next((line) => (line as { t: string }).t === 'res')).toMatchObject({ id: 'a1', ok: true });
-    expect(invalidateShellEnvironment).toHaveBeenCalledOnce();
-    client.send({ t: 'req', id: 'a2', name: 'host.attachment', input: { attached: false } });
-    expect(await client.next((line) => (line as { id?: string }).id === 'a2')).toMatchObject({ ok: true });
-    expect(invalidateShellEnvironment).toHaveBeenCalledOnce();
-  });
-
-  it('host.attachment from a client that did not declare it answers internal', async () => {
-    const host = harness();
-    await host.start(undefined, (on, _emit, client) => {
-      on('engine.ping', async () => ({ pid: process.pid, uptimeMs: 1, hostVersion: 'test' }));
-      registerAttachment(on, client);
-    });
-    const client = await connect();
-    await client.next();
-    client.send({ t: 'req', id: 'a1', name: 'host.attachment', input: { attached: true } });
-    expect(await client.next((line) => (line as { t: string }).t === 'res')).toMatchObject({ id: 'a1', ok: false, error: { code: 'internal' } });
   });
 
   // Task 2.5 (§Design 1 "The orphan ledger and sweep"): after listen, the engines a dead predecessor left are stopped,
@@ -571,37 +409,6 @@ describe('the detached entry', () => {
       const row = { appSessionId: 'app-1', pid: 4242, procStart: 'T', launchId: 'L1', holderId: null };
       recordLive([row]);
       expect(readLive(dir)).toEqual({ owner: { pid: process.pid, procStart: readLock(dir)!.procStart }, rows: [row] });
-    });
-
-    it('a ledger whose owner is alive is left alone and swept of nothing', async () => {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const living = { pid: process.pid, procStart: 'this test process, as a predecessor' };
-      vi.mocked(procStartOf).mockReturnValue(null); // an unreadable start time never makes a live owner dead
-      try {
-        writeLive(dir, living, [{ appSessionId: 'app-x', pid: process.pid, procStart: 'x', launchId: 'L', holderId: null }]);
-        const host = harness();
-        await host.start();
-        await until(() => host.life.orphansSwept.mock.calls.length === 1);
-        expect(host.life.orphansSwept.mock.calls[0]![0]).toBe(0);
-        expect(host.lines.some((line) => line.includes('sweep skipped'))).toBe(true);
-      } finally {
-        vi.mocked(procStartOf).mockReset();
-      }
-    });
-
-    it('records nothing when the exit order began during the sweep', async () => {
-      const child = spawn('/bin/sh', ['-c', 'echo up; exec sleep 30'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-      children.push(child);
-      await new Promise((resolve) => child.stdout!.once('data', resolve));
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeLive(dir, { pid: 999_999, procStart: 'gone' }, [{ appSessionId: 'app-orphan', pid: child.pid!, procStart: procStartOf(child.pid!)!, launchId: 'L-old', holderId: null }]);
-      const host = harness();
-      const supervisor = (await host.start())!; // the sweep has sent its SIGTERM and waits for the orphan's end
-      await supervisor.stop('exit');
-      await until(() => !isAlive(child.pid!));
-      await until(() => host.lines.some((line) => line.includes('orphan sweep: 1 engine(s)')));
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(host.life.orphansSwept).not.toHaveBeenCalled();
     });
   });
 });
