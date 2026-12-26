@@ -101,7 +101,7 @@ describe('admit: §L’s table, row by row', () => {
   });
 
   it('POST …/put and …/uploads: the Host, exactly the page’s Origin, then the credential', () => {
-    for (const target of [`/api/sheets/${SESSION}/put`, `/api/sheets/${SESSION}/uploads`, '/api/asks', '/api/messages/read', '/api/messages/open', '/api/messages/file', `/api/tasks/files/${'ab'.repeat(32)}/play`]) {
+    for (const target of [`/api/sheets/${SESSION}/put`, `/api/sheets/${SESSION}/uploads`, '/api/asks', '/api/messages/read', '/api/messages/reply', '/api/messages/open', '/api/messages/file', `/api/tasks/files/${'ab'.repeat(32)}/play`]) {
       const route = routeOf('POST', target);
       expect(admit(ask('POST', target, [host(), origin(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });
       for (const headers of FOREIGN_HOSTS) expect(status(admit(ask('POST', target, [...headers, origin(), bearer()]), PORT))).toBe(421);

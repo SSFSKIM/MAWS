@@ -39,7 +39,9 @@ The words on it are plain and few. When nothing waits and nothing is unread it s
 
 ## Not in it
 
-No reply to a message (its session's name opens the session), no search, no change to the web page, no change to the Overview or to what Needs attention holds.
+No search, no change to the web page, no change to the Overview or to what Needs attention holds.
+
+Since 2026-12-26 a message is answered here as on the Messages page (`2026-12-24-messages-page-design.md`, "Replying").
 
 ## Left to execution
 

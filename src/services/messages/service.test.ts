@@ -9,6 +9,7 @@ import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import { coversOf, isAway, placeInputOf, placeOf } from '@shared/triage/place';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
+import type { SendOutcome } from '../peers/send';
 import { createMessagesService, type MessagesService } from './service';
 
 const NOW = Date.parse('2026-12-24T12:00:00.000Z');
@@ -19,15 +20,17 @@ let dir: ReturnType<typeof tempDir>;
 let index: Index;
 let service: MessagesService;
 let show: ReturnType<typeof vi.fn<(id: AppSessionId) => void>>;
+let send: ReturnType<typeof vi.fn<(session: string, text: string) => Promise<SendOutcome>>>;
 let seq: number;
 
 const open = () => {
   index = new Index(join(dir.path, 'index.sqlite'));
-  service = createMessagesService({ index, show, now: () => NOW });
+  service = createMessagesService({ index, show, send, now: () => NOW });
 };
 beforeEach(() => {
   dir = tempDir('maws-messages-');
   show = vi.fn();
+  send = vi.fn(async () => ({ outcome: 'pending' as const, words: 'sent to helper', id: 'ab12cd34' }));
   seq = 0;
   open();
 });
@@ -258,4 +261,63 @@ it('opens a file only where the message itself links it, by its bytes’ kind, a
   expect((await asked(id, file('photo.txt')))[1]).toBe('image/png');
   expect(await asked(id, file('folder'))).toBe('folder');
   for (const [message, path] of [[id, file('gone')], [id, file('secret')], [id, `${file('folder')}/../secret`], [other, file('page.html')], ['999', file('page.html')]] as const) expect(await asked(message, path), path).toBe('gone');
+});
+
+const KEY = '5eed0000-0000-4000-8000-0000000000f1';
+
+it('sends a reply with the message it answers, and reads that message alone once the session’s transcript holds it', async () => {
+  const told = words(['toolu_0', -30], ['toolu_1', -20], ['toolu_2', -10]);
+  const id = session(1, told);
+  const [a, b, c] = [said(1, -30), said(1, -20, { text: '**The import is done.**\n\nMore below.' }), said(1, -10)];
+  service.read({ project: P, ids: [a] });
+  await service.reply({ message: b, key: KEY, text: 'Ship it.\n' });
+  expect(send).toHaveBeenCalledExactlyOnceWith(sessionIdFor(1), expect.stringMatching(/^Reply to your message of \d{4}-\d\d-\d\d \d\d:\d\d:\n> The import is done\.\n\nShip it\.$/));
+  // the reply is the session's newest prompt now, and what it had said before is settled there
+  session(1, { promptAt: at(0), repliedAfter: at(-120) });
+  expect(page().map((message) => message.id)).toEqual([c]);
+  expect(unreadInApp(id)).toBeNull();
+  index.close();
+  open();
+  service.read({ project: P, ids: [c] }); // which lets no earlier mark go
+  expect(unread()).toBe(0);
+  expect(page(false).find((message) => message.id === b)!.replies).toEqual([{ key: KEY, at: at(0), text: 'Ship it.', state: 'sent', why: null }]);
+  const next = said(1, -5);
+  expect(page().map((message) => message.id)).toEqual([next]);
+  session(1, { promptAt: at(1), repliedAfter: null }); // a reading that did not reach the prompt before the reply
+  expect(page().map((message) => message.id)).toEqual([next]);
+  session(1, { promptAt: at(1) }); // typed in the session itself: that reads all before it
+  expect(unread()).toBe(0);
+});
+
+it('sends one press once, and one that was refused not at all', async () => {
+  session(1);
+  const message = said(1, -10);
+  send.mockResolvedValueOnce({ outcome: 'refused', words: 'x: helper has ended (it stopped and was not reopened); nothing was recorded for it', id: null });
+  expect(await service.reply({ message, key: KEY, text: 'Go on' })).toEqual({ ok: false, why: 'This session has ended.' });
+  expect(page(false)[0]!.replies).toBeUndefined();
+  expect(unread()).toBe(1);
+  let arrive: (outcome: SendOutcome) => void = () => {};
+  send.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+  const [first, again] = [service.reply({ message, key: KEY, text: 'Go on' }), service.reply({ message, key: KEY, text: 'Go on' })];
+  arrive({ outcome: 'unknown', words: '', id: null });
+  expect(await first).toMatchObject({ ok: true, reply: { state: 'unsure' } });
+  expect(await again).toEqual(await first);
+  expect(await service.reply({ message, key: KEY, text: 'Go on' })).toEqual(await first);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps an answered message read when the reply starts a session that had been silent for days', async () => {
+  const DAYS = 24 * 60;
+  session(1, { promptAt: at(-6 * DAYS) }, at(-4 * DAYS));
+  const message = said(1, -4 * DAYS);
+  await service.reply({ message, key: KEY, text: 'Go on' });
+  session(1, { promptAt: at(0), repliedAfter: at(-6 * DAYS) }, at(0));
+  expect(unread()).toBe(0);
+});
+
+it('answers no question that still waits', async () => {
+  session(1);
+  const question = said(1, -10, { kind: 'question', call: 'toolu_q' });
+  expect(await service.reply({ message: question, key: KEY, text: 'The second' })).toMatchObject({ ok: false });
+  expect(send).not.toHaveBeenCalled();
 });

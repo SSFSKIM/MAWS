@@ -612,6 +612,7 @@
   "messages.list",
   "messages.overview",
   "messages.read",
+  "messages.reply",
   "mods.list",
   "mods.setFoldSummaries",
   "peers.dirty",

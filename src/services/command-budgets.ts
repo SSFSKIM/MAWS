@@ -173,6 +173,7 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   // receipt finds the transcript and reads at most 16 MiB of it
   'peers.send': PEERS_TIMING.sendMs + 15_000,
   'peers.seen': 20_000,
+  'messages.reply': PEERS_TIMING.sendMs + 15_000, // the same send
   // B7 (§32): a file not found where sminos keeps it runs `sminos task file` once, whose bound is on its silence, after a
   // wait for room of the same length; a large one that prints for longer is `timeout` to the app. A staging's commit
   // runs `sminos task stage`, an act's

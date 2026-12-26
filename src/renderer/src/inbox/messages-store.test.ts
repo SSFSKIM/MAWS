@@ -1,8 +1,8 @@
 // The window's messages: what stays where it is while it is read, and what becomes of a mark that did not arrive.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FiledMessage, MessagesList, InboxPlace, MessagesMark } from '@shared/messages/model';
+import type { FiledMessage, MessageReply, MessagesList, InboxPlace, MessagesMark } from '@shared/messages/model';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { connectInboxMessages, EVERY_MS, MARK_AFTER_MS, openMessages, readAllMessages, SOON_MS, unreadIn, useInboxMessages, type MessageList } from './messages-store';
+import { connectInboxMessages, EVERY_MS, inboxReplies, MARK_AFTER_MS, openMessages, readAllMessages, SOON_MS, unreadIn, useInboxMessages, type MessageList } from './messages-store';
 
 const at = (n: number) => new Date(Date.parse('2026-12-25T10:00:00.000Z') + n * 60_000).toISOString();
 const PAGE = 3; // the messages one answer holds here
@@ -41,6 +41,7 @@ beforeEach(async () => {
       const all = told.filter((one) => (projects === null || projects.includes(one.project)) && one.unread === (of === 'unread') && (before === null || one.id < Number(before))).sort((a, b) => b.id - a.id);
       return { messages: all.slice(0, PAGE).map(message), more: all.length > PAGE };
     },
+    'messages.reply': ({ key, text }: MessageReply) => ({ ok: true, reply: { key, text, at: at(9), state: 'sent', why: null } }),
     'messages.read': (mark: MessagesMark) => {
       marks.push(mark);
       for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : mark.projects.some(({ id, through }) => id === one.project && at(one.id) <= through)) one.unread = false;
@@ -73,6 +74,16 @@ describe('the list', () => {
     await pass(SOON_MS);
     expect(drawn()).toEqual([['5*', '4', '3'], ['2', '1']]);
     expect(unreadIn(useInboxMessages.getState().projects)).toBe(1);
+  });
+
+  it('shows a reply under its message, read, and the box gone', async () => {
+    inboxReplies.begin('3');
+    inboxReplies.write('3', 'Go on');
+    inboxReplies.send('3');
+    await pass(0);
+    expect(inboxReplies.draft('3')).toBeNull();
+    expect(drawn()).toEqual([['4*', '3'], ['2', '1']]);
+    expect(list.getState().unread![1]!.replies).toMatchObject([{ text: 'Go on', state: 'sent' }]);
   });
 
   it('goes on to the older ones, unread first', async () => {
