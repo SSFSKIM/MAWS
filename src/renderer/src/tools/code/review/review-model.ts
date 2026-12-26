@@ -364,7 +364,7 @@ export const viewedSignature = (file: Pick<ReviewFile, 'kind' | 'header'>, hunks
 export function latestTurnWithFiles(rows: readonly Row[]): TurnId | null {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if (row.kind === 'divider' && (row.files?.length ?? 0) > 0) return row.turnId;
+    if (row.kind === 'divider' && ((row.files?.length ?? 0) > 0 || row.partial?.edits === true /* RW5: Review reads it whole */)) return row.turnId;
   }
   return null;
 }

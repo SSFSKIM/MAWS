@@ -2,7 +2,7 @@
 // words are the call's own (the description or title the model gave, in the past once it is done; the file; the
 // question), then why it failed, then facts read from its result. Nothing here reads a store or a clock.
 import { isWebFetch } from '@shared/engine/web-fetch';
-import { baseName, hostOf, plural } from './copy';
+import { baseName, hostOf, plural, sizeCopy } from './copy';
 import { machinesNow } from './listing';
 import { nameOf } from './message';
 import { parseAddress } from './sminos';
@@ -264,6 +264,7 @@ export function factsOf(cell: Cell, longMs: number = LONG_STEP_MS): Fact[] {
   if (cell.status === 'running' || cell.status === 'denied' || cell.status === 'stopped' || cell.moved === true) return [];
   const facts: Fact[] = [];
   const { outcome } = cell;
+  if (cell.large !== undefined) facts.push({ text: sizeCopy(cell.large.length) }); // RW5
   if (outcome?.none !== undefined) facts.push({ text: outcome.none });
   if (outcome?.ended !== undefined) facts.push({ text: outcome.ended });
   if (outcome?.tests !== undefined && outcome.tests.failed === 0) facts.push(testsFact(outcome.tests));

@@ -25,7 +25,7 @@ import { useHosts } from '../../stores/hosts';
 import { toast } from '../../stores/notices';
 import { useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
+import { factRowsOf, useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 import { isBusy } from '../submit/submit-state';
 import { HOST_UPDATING, useHostHasThisWire } from './host-wire';
@@ -61,7 +61,7 @@ function readOfEntry(entry: TranscriptEntry | undefined): Read {
     },
     // the ask's capsule stays in view when its turn folds, so its row is among the entry's rows (UX wave U4b, decision 2)
     questions: (call: string) => {
-      for (const row of entry.rows) if (row.kind === 'ask' && row.askId === call) return row.questions;
+      for (const row of factRowsOf(entry) ?? []) if (row.kind === 'ask' && row.askId === call) return row.questions; // RW5: an ask above the first row drawn too
       return null;
     },
   };

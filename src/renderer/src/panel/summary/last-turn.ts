@@ -11,6 +11,7 @@ import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { markFreeText, previewLine } from '@shared/owner/preview';
 import { plainLine } from '@shared/owner/plain-line';
 import { stripAnsi } from '@shared/wire/ansi';
+import { isUnread } from '../../transcript/model/cut'; // RW5
 import { expandedTurnRows, turnRows } from '../../transcript/model/derive';
 import { rowId } from '../../transcript/model/keys';
 import type { TranscriptState, TurnState } from '../../transcript/model/reduce';
@@ -47,7 +48,7 @@ export interface SaidAndDone {
 const NOTHING: SaidAndDone = { turn: null, said: null, asked: null };
 const SAID_MAX = 600;
 
-const memo = new WeakMap<TranscriptState['memo'], { order: TranscriptState['order']; last: number; value: SaidAndDone }>();
+const memo = new WeakMap<TranscriptState['memo'], { order: TranscriptState['order']; last: number; cut: TranscriptState['cut'] /* RW5: an earlier turn's words can come whole */; value: SaidAndDone }>();
 
 export function saidAndDone(state: TranscriptState | undefined): SaidAndDone {
   if (state === undefined || state.order.length === 0) return NOTHING;
@@ -55,10 +56,10 @@ export function saidAndDone(state: TranscriptState | undefined): SaidAndDone {
   if (id === null) return NOTHING;
   const turn = state.turns.get(id)!;
   const kept = memo.get(state.memo);
-  if (kept !== undefined && kept.order === state.order && kept.last === turn.version && kept.value.turn?.turnId === id) return kept.value;
+  if (kept !== undefined && kept.order === state.order && kept.last === turn.version && kept.cut === state.cut && kept.value.turn?.turnId === id) return kept.value;
   const next: SaidAndDone = { turn: lastTurnOf(state, turn), said: lastSaid(state), asked: lastAsked(state) };
   const value = kept !== undefined && JSON.stringify(kept.value) === JSON.stringify(next) ? kept.value : next; // a change that says nothing new draws nothing
-  memo.set(state.memo, { order: state.order, last: turn.version, value });
+  memo.set(state.memo, { order: state.order, last: turn.version, cut: state.cut, value });
   return value;
 }
 
@@ -141,6 +142,9 @@ function lastSaid(state: TranscriptState): Said | null {
   return commentary;
 }
 
+// RW5: the words of an event held light end where they were cut
+const asHeld = (event: SessionEvent, text: string): string => (isUnread(event) ? `${text}…` : text);
+
 // A subagent's message that came while no turn ran, by the turn it stands after: the newest there
 function betweenTurns(state: TranscriptState): Map<TurnId, Said> {
   const said = new Map<TurnId, Said>();
@@ -155,7 +159,7 @@ function betweenTurns(state: TranscriptState): Map<TurnId, Said> {
 function relayedIn(event: SessionEvent, turnId: TurnId): Said | null {
   const message = relayedMessageOf(event);
   const text = message === null ? null : plainWords(message.text);
-  return text === null ? null : { text, at: event.at, toPerson: true, row: rowId.relayed(event.id), turnId };
+  return text === null ? null : { text: asHeld(event, text), at: event.at, toPerson: true, row: rowId.relayed(event.id), turnId };
 }
 
 function messageIn(turn: TurnState): Said | null {
@@ -176,7 +180,7 @@ function messageIn(turn: TurnState): Said | null {
     if (event.kind === 'tool.use') {
       const message = messageOfCall(event, results.get(event.toolUseId));
       const text = message?.state === 'sent' ? plainWords(message.text) : null;
-      if (text !== null) return relayed ?? { text, at: event.at, toPerson: true, row: rowId.toHuman(event.toolUseId), turnId: turn.id };
+      if (text !== null) return relayed ?? { text: asHeld(event, text), at: event.at, toPerson: true, row: rowId.toHuman(event.toolUseId), turnId: turn.id };
     }
   }
   return null;
@@ -188,7 +192,7 @@ function textIn(turn: TurnState): Said | null {
     if (event.kind !== 'assistant.block.complete') continue;
     const finished = finishedTextOf(event);
     const text = finished === null ? null : plainWords(markFreeText(finished.text));
-    if (text !== null) return { text, at: event.at, toPerson: false, row: rowId.text(event.apiMessageId, event.blockIndex), turnId: turn.id };
+    if (text !== null) return { text: asHeld(event, text), at: event.at, toPerson: false, row: rowId.text(event.apiMessageId, event.blockIndex), turnId: turn.id };
   }
   return null;
 }

@@ -4,6 +4,7 @@
 // side log read for one launch is never published under another. The parts themselves are proved end to end at the
 // endpoint (test/endpoint/subscriptions-b.test.ts).
 import { describe, expect, it, vi } from 'vitest';
+import { FakeEngineHost } from '../../../test/mawsd/fake-engine-host';
 import { BACKLOG_BYTES, SessionStreams, type StreamRead, type StreamSink } from './stream-catchup';
 
 const APP = 'app-1';
@@ -107,6 +108,26 @@ describe('a panels stream’s side log read', () => {
     s.sides[0]({ ok: true, value: { exchanges: [{ id: 'old-exchange' }] } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(s.snaps.filter((x) => 'side' in x.values)).toEqual([]);
+  });
+});
+
+// One journal row yields several events, and a live batch may cut it.
+describe('a stream whose link drops between two events of one row', () => {
+  it('sends the row’s other events once the link is back, each event once', async () => {
+    const host = new FakeEngineHost();
+    host.add(APP);
+    const first = host.row(APP, 1); // read from the journal at the opening
+    const sent: string[] = [];
+    const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap() {}, ev: (_at, event) => void sent.push(event.id), paused() {}, resumed() {}, end() {} };
+    const streams = new SessionStreams({ available: true, log() {}, read: async (name, input) => host.answer(name, input) });
+    streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start' }, sink);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const cut = host.row(APP, 3, { live: false });
+    streams.liveEvent('session.eventBatch', { appSessionId: APP, events: cut.slice(0, 1) }); // the rest went with the link
+    streams.relinked();
+    const all = [...first, ...cut].map((event) => event.id);
+    await vi.waitFor(() => expect(sent).toHaveLength(all.length));
+    expect(sent).toEqual(all);
   });
 });
 

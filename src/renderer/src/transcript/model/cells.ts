@@ -3,7 +3,8 @@
 // while walking a turn's events and folds the cells into groups.
 import type { SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, SessionEvent } from '@shared/graph/events';
-import type { TaskId, ToolUseId } from '@shared/graph/ids';
+import type { EventId, TaskId, ToolUseId } from '@shared/graph/ids';
+import { headLength } from './cut'; // RW5
 import { MAWS_SERVER_NAME, ShowPaneResultSchema } from '@shared/maws/tools'; // E1
 import { ArtifactScreenshotResultSchema } from '@shared/maws/tools'; // E2
 import * as z from 'zod'; // P3-A
@@ -385,13 +386,13 @@ function errorOf(rec: ToolRecord): string | undefined {
 
 // Tool rows (spec 2026-12-23): what a call's result says, read once per result event, since a turn derives all of its
 // calls again on every change.
-const readings = new WeakMap<Event<'tool.result'>, Reading>();
+const readings = new WeakMap<Event<'tool.result'>, { use: Event<'tool.use'>; reading: Reading }>(); // of the call too, whose command can come whole after its result (RW5)
 function readingOf(rec: ToolRecord): Reading {
   const { result, use } = rec;
   if (result === null || result.denial !== null) return {};
-  let reading = readings.get(result);
-  if (reading === undefined) readings.set(result, (reading = readResult(use, result)));
-  return reading;
+  let known = readings.get(result);
+  if (known?.use !== use) readings.set(result, (known = { use, reading: readResult(use, result) }));
+  return known.reading;
 }
 const ISSUE = /^[A-Z][A-Z0-9]*-\d+$/;
 function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Reading {
@@ -566,6 +567,24 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
     background: result !== null && recordedStatus === 'running', // UX wave U2 (decision 20)
     ...(ran && Object.keys(outcome).length > 0 && { outcome }), ...(away && { away: true as const }),
   };
+}
+
+/**
+ * RW5: a call the state holds a head of (cut.ts), its input or its result being too large to have come whole: what is
+ * worked out from the cut words, and could be wrong, is not on the cell.
+ */
+export function headCell(cell: Cell, rec: ToolRecord, heads: ReadonlySet<EventId> | undefined): Cell {
+  const events = [rec.use, rec.result].filter((event) => event !== null && heads?.has(event.id) === true) as SessionEvent[];
+  if (events.length === 0) return cell;
+  const { detail } = cell;
+  const large: Cell = {
+    ...cell, large: { events: events.map((event) => event.id), length: events.reduce((sum, event) => sum + headLength(event), 0) },
+    detail: detail.kind === 'edit' ? { ...detail, hunks: [], added: 0, removed: 0 } : detail.kind === 'image' ? { ...detail, images: [] } : detail,
+  };
+  delete large.outcome;
+  delete large.error; // read from its text, whose end can say another thing; that the engine called it a failure stands
+  delete large.blocked; // a grant names the whole call
+  return large;
 }
 
 // Consecutive read cells merge into one: every path, the first cell's id under the `cell:reads:` prefix.
