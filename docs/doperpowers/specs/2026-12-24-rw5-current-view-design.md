@@ -87,6 +87,7 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 
 - 2026-12-26: approved; the mechanism replaced after the second review and a check over real journals.
 - 2026-12-26: delivery 1 built ([report](2026-12-24-rw5-light-report.md)). The largest launch here (47.8 MB) opens with 1.0 MB, 183 KB compressed; one of 13 MB, nearly all plugin requests, with 33 KB compressed; launches of 0.3 to 1.7 MB with 15 to 77 KB. The two turns whose closing time differed in the study were opened by an answer to MAWS's own question: cut, it was read as the person's message. No dropped piece was involved.
+- 2026-12-27: delivery 2 built, switched off ([report](2026-12-24-rw5-reader-report.md), with what each reader of the transcript does). Rows are drawn from the last event whose content has not come on, and only a call or its result stands as a cut row; a message too large for a page is read by itself. The ready mark moves to delivery 3, with the subscription that sends it: over today's read, the end of the first read is what it was.
 
 ## Open questions
 
