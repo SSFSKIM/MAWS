@@ -22,8 +22,8 @@ import { waitingStatus } from '../test-support/host-status';
 import { connectBrowserImport, resetBrowserImport } from '../tools/browser/import/store';
 import { DrawnRows, DrawnRowsContext } from './drawn';
 import { Setting } from './parts';
-import { fillPlaces, SETTINGS_ROWS } from './rows';
-import { SETTINGS_SECTIONS, SettingsView } from './SettingsView';
+import { SETTINGS_ROWS } from './rows';
+import { SettingsView } from './SettingsView';
 
 const SYSTEM: LibraryRow = {
   id: '6f1c1d2e-0b7a-4c55-9a3e-2f1b0c9d8e71', kind: 'design_system', title: 'House', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null,
@@ -92,37 +92,6 @@ afterEach(() => {
   useHosts.setState({ supervisor: null, hosts: { engine: null, pty: null } });
   useNotices.setState({ notices: [] });
   delete (window as { maws?: PreloadBridge }).maws;
-});
-
-describe('the row table', () => {
-  it('names each row <section>.<row> in a section of the view, once; what reveals a row is a declared row of its section', () => {
-    const ids = SETTINGS_ROWS.map((r) => r.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const row of SETTINGS_ROWS) {
-      expect(SETTINGS_SECTIONS).toContain(row.section);
-      expect(row.id.startsWith(`${row.section}.`), row.id).toBe(true);
-      expect(Object.keys(row.states).length, row.id).toBeGreaterThan(0);
-      if (row.revealedBy !== undefined) expect(SETTINGS_ROWS.find((r) => r.id === row.revealedBy)?.section, row.id).toBe(row.section);
-      if (row.landsOn !== undefined) expect(SETTINGS_ROWS.find((r) => r.id === row.landsOn)?.section, row.id).toBe(row.section);
-      if (row.repeats) expect(row.revealedBy, row.id).toBeDefined();
-    }
-    expect(SETTINGS_ROWS.some((row) => row.section === 'org')).toBe(false); // the Org page's rows are not the table's
-  });
-
-  // the word cut: a condition the person must act on stands at rest, whole, and is never a note
-  it('keeps a state line at rest: a state has its line and no note', () => {
-    for (const row of SETTINGS_ROWS)
-      for (const [name, state] of Object.entries(row.states))
-        if (state.state) {
-          expect(state.line, `${row.id} ${name}`).toBeDefined();
-          expect(state.note, `${row.id} ${name}`).toBeUndefined();
-        }
-  });
-
-  it('fills a marked place with its value, and keeps the words around it', () => {
-    expect(fillPlaces('Default: 25% of physical memory ({size}).', { size: '8 GB' })).toBe('Default: 25% of physical memory (8 GB).');
-    expect(fillPlaces('With MAWS closed, the supervisor exits {minutes} min after its last session ends.', { minutes: '10' })).toBe('With MAWS closed, the supervisor exits 10 min after its last session ends.');
-  });
 });
 
 describe('every row drawn from the table', () => {

@@ -42,7 +42,7 @@ type Unresolved = { machine: MachineRef; state: 'unresolved' }; // an unknown pa
 type Attempt = Out | Said | Unresolved;
 
 /** How many unresolved keys are kept, the oldest let go first. */
-export const UNRESOLVED_MAX = 256;
+const UNRESOLVED_MAX = 256;
 
 export interface SpawnAttemptsDeps {
   now(): number;

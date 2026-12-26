@@ -29,7 +29,6 @@ import { Tip } from '../ui/tip';
 // ticket 815: a tip, not the system tooltip).
 const POINTER_ONLY = { deny: 'Click to deny', approve: 'Click to approve' } as const;
 
-export const HEADINGS = ATTENTION_HEADINGS; // the one table C7's card reads too
 const TONE: Record<AttentionTone, string> = { warning: 'text-warning', info: 'text-info', danger: 'text-danger', accent: 'text-accent' /* P2-C */ };
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'LS']);

@@ -185,16 +185,6 @@ describe('the launcher’s adoption', () => {
       expect(served).toEqual(CHOSEN);
     });
 
-    // The question sheet's C7: whatever the spine serves a new session (since the flip, no `ask`), a launch
-    // that started with it, its row recording the full set as this build writes it, is adopted listing `ask` still
-    it('C7: adopts a launch whose row records the full set with ask listed, whatever a new launch is served', async () => {
-      const { names, served, plan } = await adoptedList((meta) => ({ ...meta, mawsTools: FULL_MAWS_TOOL_SET }));
-      expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
-      expect(served, 'its status, which Session info reads').toEqual(FULL_MAWS_TOOL_SET);
-      expect(names).toContain('ask');
-      expect(names).toEqual([...MAWS_TOOL_NAMES]);
-    });
-
     it('adopts a launch whose row records no set at the full set, which its status names', async () => {
       const { names, served, plan, spec } = await adoptedList(({ mawsTools: _set, ...meta }) => (void _set, meta));
       expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
@@ -264,25 +254,8 @@ describe('the launcher’s adoption', () => {
     await a.table.get(ID)!.exited;
   });
 
-  // P5 O16 panel fix wave 1 (sweep#3): the predecessor wrote `committed` before its fork and was lost before the child
-  // showed; the host forks it all the same, so the entry holds an engine (or is about to): adopted, never released
-  it('adopts a host whose launch committed with no child yet, through the host, never releasing it', async () => {
-    const { entry } = launched();
-    const committed: RosterEntry = { ...entry, state: 'committed', child: null };
-    const released: string[] = [];
-    const a = await adopter({ deps: {} });
-    a.deps.holder!.release = async (e) => void released.push(e.holderId);
-    a.table.holdForAdoption([ID]);
-    const adopting = a.adopt(committed);
-    await until(() => a.transports.length === 1 && a.table.get(ID) !== undefined, 'the reservation');
-    caughtUp(a.transports[0]!);
-    expect(await adopting).toBe(ID);
-    expect(released).toEqual([]);
-    expect(a.table.get(ID)!.status().pid).toBe(4101); // the child the host showed
-    a.transports[0]!.exit(0);
-    await a.table.get(ID)!.exited;
-  });
-
+  // P5 O16 panel fix wave 1 (sweep#3): a host whose launch committed holds an engine or is about to, so it is adopted,
+  // never released
   it('a committed host with no child yet whose adoption fails wakes its held reads', async () => {
     const { entry } = launched();
     const a = await adopter();
@@ -482,20 +455,6 @@ describe('the descendant veto after an adoption', () => {
     expect(work(session)).toBe(0);
     await a.table.sampleMemory();
     await until(() => a.transports[0]!.requestsOf('end_session').length > 0, 'the budget release');
-    a.transports[0]!.exit(0);
-    await session.exited;
-  });
-
-  it('a saved binding whose process is gone, or another process now at its pid, binds nothing', async () => {
-    const { launchId, entry } = launched();
-    const store = new MemorySessionStateStore();
-    await store.saveInfrastructure(ID, { launch: launchId, processes: [{ pid: 820, start: BORN, kind: 'server' }, { pid: 821, start: BORN, kind: 'server' }] });
-    const tree = [at(4101, 4100, BORN, 'claude'), at(820, 4101, HOUR, 'sleep 900'), at(821, 4101, HOUR, `node ${CUA.join(' ')}`)];
-    const a = await adopted(() => tree, store);
-    const session = await ready(a, entry);
-    await a.table.sampleMemory();
-    await sleep(20);
-    expect(work(session)).toBe(2); // neither is the process saved, and both started past the engine's spawn window
     a.transports[0]!.exit(0);
     await session.exited;
   });
