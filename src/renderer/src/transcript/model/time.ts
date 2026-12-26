@@ -61,3 +61,13 @@ export function separatorLabel(at: string): string {
   else day = dateTimeFormat({ year: 'numeric', month: 'short', day: 'numeric', timeZone }).format(instant);
   return `${day} ${time}`;
 }
+
+/** When something was, in running words: "14:02" today, else "yesterday 14:02", "Monday 14:02". */
+export function whenWords(at: string): string {
+  const label = separatorLabel(at);
+  const { day } = dateFormats();
+  if (label.startsWith(`${day(0)} `)) return label.slice(day(0).length + 1);
+  return label.startsWith(day(1)) ? label[0]!.toLowerCase() + label.slice(1) : label;
+}
+/** Whether it was today, by the same reading. */
+export const wasToday = (at: string): boolean => separatorLabel(at).startsWith(`${dateFormats().day(0)} `);

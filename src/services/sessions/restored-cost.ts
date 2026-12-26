@@ -6,6 +6,7 @@
 // for at most `bound` bytes, stopping at the first whole record found.
 import { open as openFile, type FileHandle } from 'node:fs/promises';
 import type { OpenFile } from '@shared/fs/read-tail';
+import { scanBack } from './scan-back';
 
 export const RESTORED_COST_SCAN_BYTES = 16 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
@@ -25,21 +26,9 @@ export async function readRestoredCost(path: string, sessionId: string, open: Op
   try {
     const { size } = await handle.stat();
     const floor = Math.max(0, size - bound);
-    let end = size;
-    let head = Buffer.alloc(0); // the start of a line whose beginning lies before `end`, carried to the next read
-    while (end > floor) {
-      const start = Math.max(floor, end - chunk);
-      const read = Buffer.alloc(end - start);
-      const { bytesRead } = await handle.read(read, 0, read.length, start);
-      const buffer = Buffer.concat([read.subarray(0, bytesRead), head]);
-      // whole lines only: what precedes the buffer's first newline may begin further back (unless the file starts here)
-      const newline = buffer.indexOf(NEWLINE);
-      const from = start === 0 ? 0 : newline === -1 ? buffer.length : newline + 1;
-      const found = lastCostState(buffer, from, sessionId);
-      if (found !== null) return found;
-      head = buffer.subarray(0, from);
-      end = start;
-    }
+    let found = null as number | null;
+    await scanBack(handle, { size, floor, floorStarts: floor === 0, chunk }, (buffer, from) => (found = lastCostState(buffer, from, sessionId)) !== null);
+    if (found !== null) return found;
     return floor === 0 ? 0 : null;
   } finally {
     await handle.close();

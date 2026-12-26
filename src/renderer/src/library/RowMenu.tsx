@@ -15,7 +15,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { DANGER, FIELD, PRIMARY, SECONDARY } from '../sessions/ui';
-import { deleteArtifact, duplicateArtifact, moveArtifactToSpace, openArtifactTab, renameArtifact, setArtifactPinned } from './actions';
+import { deleteArtifact, duplicateArtifact, moveArtifactToSpace, renameArtifact, setArtifactPinned, useOpenArtifact } from './actions';
 import { DIALOG_COPY as D, ROW_COPY as R } from './copy';
 import { exportArtifact, saveArtifactCopy, savesCopy, useExportFormats } from './export';
 import { SEND_TO_COPY, SERVICE } from '../delivery/copy'; // P4-B5
@@ -39,11 +39,12 @@ const reportFailure = async (pending: Promise<{ ok: true } | { ok: false; error:
 // P5 O7 M5a: a row of another machine's library moves between that machine's Spaces (the act goes there); a new Space
 // would be this Mac's, so it is not offered there.
 function RowMenuItems({ M, row, machine }: { M: Menu; row: LibraryRow; machine: MachineRef }) {
+  const openArtifact = useOpenArtifact();
   const spaces = useLibrarySpaces(machine).value ?? [];
   const ref: ArtifactRef = { id: row.id, machine, title: row.title };
   return (
     <>
-      <M.Item className={MENU_ITEM} onSelect={() => openArtifactTab(row.id, undefined, machine)}>
+      <M.Item className={MENU_ITEM} onSelect={() => openArtifact(row.id, machine)}>
         {R.open}
       </M.Item>
       <M.Item className={MENU_ITEM} onSelect={() => void reportFailure(setArtifactPinned(row.id, machine, !row.pinned))}>
@@ -238,6 +239,7 @@ export function DeleteSheet({ dialog }: SheetOf<'delete'>) {
 export function InUseSheet({ dialog }: SheetOf<'inUse'>) {
   const { artifact, artifactIds } = dialog;
   const machine = artifact.machine;
+  const openArtifact = useOpenArtifact();
   const close = () => closeLibraryDialog(dialog);
   const [titles, setTitles] = useState<Map<string, string> | null>(null);
   useEffect(() => {
@@ -264,7 +266,7 @@ export function InUseSheet({ dialog }: SheetOf<'inUse'>) {
                   type="button"
                   onClick={() => {
                     close();
-                    openArtifactTab(artifactId, undefined, dialog.artifact.machine);
+                    openArtifact(artifactId, dialog.artifact.machine);
                   }}
                   className="w-full truncate rounded-sm px-2 py-1 text-left text-ui text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2"
                 >

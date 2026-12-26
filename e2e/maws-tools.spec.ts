@@ -897,8 +897,8 @@ test('show_pane: the Terminal opens in the panel, the retired artifact pane and 
       ['artifact', null, TOOL_ERRORS.artifactPaneRetired],
     ]);
 
-    // the cells: what opened, and why nothing did twice. Read on the cells' own labels: the turn's line says what the
-    // turn did in its rows' words (UX wave U2, O-15, and the word cut's T1: `<duration> · Loaded 1 tool, opened Terminal, …`)
+    // the cells: what opened, and why nothing did twice. Read on the cells' own labels: the turn's
+    // line names what failed too, in the cells' words
     await unfoldWork(s.pane);
     const cell = (text: RegExp) => s.pane.locator('.transcript-cell-label').filter({ hasText: text });
     await expect(cell(/^Opened Terminal$/)).toBeVisible();

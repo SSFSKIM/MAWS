@@ -31,7 +31,7 @@ import { PAGE } from './copy';
 import { DISCOVER } from './discover/copy';
 import { DiscoverToolbar } from './discover/DiscoverToolbar';
 import { NewSkill } from './NewSkill';
-import { useCustomizePage, type CustomizeShow } from './page';
+import { useCustomizePage, useCustomizePageHere, type CustomizeShow } from './page';
 import { usePlace } from './place';
 import { ToolsLine } from './ToolsLine';
 
@@ -104,7 +104,8 @@ function Tools({ view, show }: { view: PageView; show: CustomizeShow }) {
 function MineTools({ show, addCustom }: { show: CustomizeShow; addCustom: ReactNode }) {
   const { openDialog } = usePlace();
   const text = useCustomizePage((s) => s.search);
-  const search = (label: string) => ({ label, value: text, onChange: (next: string) => useCustomizePage.setState({ search: next }) });
+  const here = useCustomizePageHere();
+  const search = (label: string) => ({ label, value: text, onChange: (next: string) => here.setState({ search: next }) });
   switch (show) {
     case 'all':
       return (

@@ -26,6 +26,7 @@ import { remarkLiteralHtml } from './sanitize';
 import { code, math } from './plugins';
 import { remarkParseCache } from './parse-cache';
 import { holdBackTable } from './streaming';
+import { MESSAGE_PICTURES, MessagePictures, rehypeMessagePictures } from './pictures';
 import { rehypeTaskMentions, TASK_MENTION, TaskMention, useTaskMentions } from './task-mentions';
 
 // Every `mermaid` fence renders through MermaidFence: code until the mermaid module has loaded and its fence has
@@ -52,6 +53,7 @@ export interface MarkdownProps {
   html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
   cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
   diagrams?: boolean; // false: a closed `mermaid` fence is drawn as code and mermaid is never loaded for it (S19); default on
+  pictures?: boolean; // the text is a message to the person: the local pictures each block links are drawn under it (./pictures.tsx)
   fences?: 'code'; // every fence drawn as code, a `mermaid` one among them, never as a diagram; the transcript passes none
 }
 
@@ -64,9 +66,12 @@ const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
 // Under `TaskMentions` (the assistant's words), the last stage finds the task numbers and one component draws them
 const MENTIONING_REHYPE = [...STREAMDOWN_OPTIONS.rehypePlugins, rehypeTaskMentions];
-const MENTIONING_COMPONENTS = { ...STREAMDOWN_OPTIONS.components, [TASK_MENTION]: TaskMention };
+const COMPONENTS = { ...STREAMDOWN_OPTIONS.components, [MESSAGE_PICTURES]: MessagePictures };
+const MENTIONING_COMPONENTS = { ...COMPONENTS, [TASK_MENTION]: TaskMention };
+const PICTURING_REHYPE = [...STREAMDOWN_OPTIONS.rehypePlugins, rehypeMessagePictures];
+const PICTURING_MENTIONING_REHYPE = [...PICTURING_REHYPE, rehypeTaskMentions];
 
-export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, diagrams = true, fences }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, diagrams = true, fences, pictures = false }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const mentions = useTaskMentions();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
@@ -78,11 +83,11 @@ export function Markdown({ markdown: text, live, decorate, link, image, html, ca
     return decorate ? [decorate.source, ...base] : base;
   }, [decorate, html, kept]);
   const rehypePlugins = useMemo(() => {
-    if (!decorate) return mentions ? MENTIONING_REHYPE : STREAMDOWN_OPTIONS.rehypePlugins;
-    return [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate, ...(mentions ? [rehypeTaskMentions] : [])];
-  }, [decorate, mentions]);
+    if (!decorate) return pictures ? (mentions ? PICTURING_MENTIONING_REHYPE : PICTURING_REHYPE) : mentions ? MENTIONING_REHYPE : STREAMDOWN_OPTIONS.rehypePlugins;
+    return [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate, ...(pictures ? [rehypeMessagePictures] : []), ...(mentions ? [rehypeTaskMentions] : [])];
+  }, [decorate, mentions, pictures]);
   const components = useMemo(() => {
-    const base = mentions ? MENTIONING_COMPONENTS : STREAMDOWN_OPTIONS.components;
+    const base = mentions ? MENTIONING_COMPONENTS : COMPONENTS;
     return link || image ? { ...base, ...(link && { a: link }), ...(image && { img: image }) } : base;
   }, [link, image, mentions]);
   // Streamdown's own memo compares `plugins` by identity and not the remark or rehype stages: a caller that reads HTML of

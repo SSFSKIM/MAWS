@@ -1,13 +1,12 @@
 // UX wave U1b M5 (the U1b document, Interfaces §D "The jump button", §E `WaitingCard` and `showWaiting`; decision 19;
 // acceptance 6, 7 and 10): finding what waits. The card column's card lists the session's waiting requests and each line
-// goes to its request; the jump button reads "Needs you" while a request is out of view and goes to the oldest
-// of them; a notification's open and ⇧⌘J go to a request once the session is in front; a request asked for before its
+// goes to its request; a notification's open and ⇧⌘J go to a request once the session is in front; a request asked for before its
 // transcript mounts is shown at the mount; a closed floating card's compact composer says how many wait. Every way goes
 // through the transcript's one operation, so the request chosen is the one an answer then carries (asserted on the
 // answer sent). Over the real transcript slot, the card's registered renderer, the attention store and the key
 // dispatcher. Every question, command and id is invented.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
@@ -33,7 +32,6 @@ import { useSessions } from '../stores/sessions';
 import { preloadOf } from '../test-support/preload-of';
 import { resetShellStores } from '../test-support/shell-stores';
 import { Transcript, TranscriptSlot, useTranscriptStore } from '../transcript';
-import { useWaitingView } from '../transcript/view/waiting-view';
 import { builder, request, tool } from '../transcript/model/test-events';
 import { connectRequestCard } from './index';
 import { itemFor, type RequestEvent } from './test-requests';
@@ -175,7 +173,9 @@ describe('the card column’s card, Waiting for you', () => {
     expect(lines[1].querySelector('[aria-hidden]')!.textContent).toBe('◐');
     expect(lines[1].querySelector('[aria-hidden]')!.className).toContain('text-warning');
     expect(lines[1].textContent).toContain('Bash: make check');
-    expect(lines[1].textContent).toContain('waiting ');
+    expect(lines[1].textContent, 'the heading says that it waits: the age alone').not.toContain('waiting');
+    expect(lines[1].lastElementChild!.textContent).toMatch(/^(now|\d+[mhdwy]|\d+mo)$/);
+    expect(lines[1].querySelector('[data-waiting-title]')!.className).toContain('line-clamp-2');
     expect(lines[1].textContent).not.toContain('from ');
     expect(lines[2].textContent).toContain('from A subagent');
     expect(lines.map((line) => line.title)).toEqual(['Which colour?', 'Bash: make check', 'Bash: make lint']);
@@ -245,11 +245,9 @@ describe('a sheet question in Waiting for you', () => {
     expect(lines[0]!.textContent).toContain('Sentence of q4?');
     expect(lines[0]!.textContent).not.toContain('from ');
     expect(lines[1]!.textContent).toContain('from reviewer');
-    expect(lines[1]!.textContent).toContain('waiting ');
-    // "from <agent>" is whole or not at all: never cut, and always in the line's name and its tip (board ticket 815: a tip
-    // keyboard focus opens, where the line wrapped the asker out of sight; no system title)
-    const from = lines[1]!.querySelector<HTMLElement>('[data-waiting-from]')!;
-    expect([from.textContent, from.className.includes('truncate'), from.className.includes('whitespace-nowrap')]).toEqual(['from reviewer', false, true]);
+    // the asker has a line of its own under the question, and is in the line's name and its tip (board ticket 815: a tip
+    // keyboard focus opens; no system title)
+    expect(lines[1]!.querySelector('[data-waiting-from]')!.textContent).toBe('from reviewer');
     expect(lines[1]!.hasAttribute('title')).toBe(false);
     expect(within(card()!).getByRole('button', { name: /Sentence of q7\? from reviewer/ })).toBe(lines[1]);
     act(() => lines[1]!.focus());
@@ -350,7 +348,7 @@ describe('a task in Waiting for you', () => {
     expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, taskItem('t7', 0).id]); // oldest first: the scene's prompt is older
     const mark = all[1]!.querySelector('[aria-hidden]')!;
     expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
-    expect(all[1]!.textContent).toMatch(/^□Title of t7waiting /);
+    expect(all[1]!.textContent).toMatch(/^□Title of t7 (now|\d)/);
   });
 
   // The branch review of B3a: the count holds the session's tasks with its requests, so it is named by both
@@ -411,7 +409,8 @@ describe('a task in Waiting for you', () => {
     render(<WaitingCard appSessionId={APP} />);
     const line = cardLine(theirs.id);
     expect(line.tagName).not.toBe('BUTTON');
-    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    expect(line.textContent).toMatch(/^□Title of t7 (now|\d)/);
+    expect(within(card()!).queryAllByRole('button'), 'no Done through this machine’s door').toEqual([]);
     fireEvent.click(line);
     expect(boards).toEqual([]);
   });
@@ -425,7 +424,7 @@ describe('a task in Waiting for you', () => {
     render(<WaitingCard appSessionId={APP} />);
     const line = cardLine(ours.id);
     expect(line.tagName).not.toBe('BUTTON');
-    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    expect(line.textContent).toMatch(/^□Title of t7 (now|\d)/);
   });
 });
 
@@ -706,155 +705,33 @@ describe('a way to a request from outside its transcript', () => {
   });
 });
 
-// happy-dom never fires an `IntersectionObserver`: these cases stand one in for the transcript's own, the one rooted at
-// its scroll element, and report which tracked elements intersect it.
+// The owner took the "Needs you" pill out on 2026-12-23: a waiting request never changes the jump button.
 describe('the jump button', () => {
-  const observers = new Set<{ root: Element | null; callback: IntersectionObserverCallback; targets: Set<Element> }>();
-  const real = globalThis.IntersectionObserver;
-  beforeEach(() => {
-    observers.clear();
-    globalThis.IntersectionObserver = class {
-      private readonly watch: { root: Element | null; callback: IntersectionObserverCallback; targets: Set<Element> };
-      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-        this.watch = { root: (options?.root as Element | undefined) ?? null, callback, targets: new Set() };
-        observers.add(this.watch);
-      }
-      observe(target: Element) {
-        this.watch.targets.add(target);
-      }
-      unobserve(target: Element) {
-        this.watch.targets.delete(target);
-      }
-      disconnect() {
-        observers.delete(this.watch);
-      }
-      takeRecords = () => [];
-    } as unknown as typeof IntersectionObserver;
-  });
-  afterEach(() => {
-    globalThis.IntersectionObserver = real;
-  });
   const scroller = () => document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-  const rooted = () => [...observers].filter((watch) => watch.root !== null && watch.root === scroller());
-  const see = (visible: (element: Element) => boolean) =>
-    act(() => {
-      for (const watch of rooted()) {
-        const entries = [...watch.targets].map((target) => ({ target, isIntersecting: visible(target), intersectionRatio: visible(target) ? 1 : 0 }) as unknown as IntersectionObserverEntry);
-        if (entries.length > 0) watch.callback(entries, watch as unknown as IntersectionObserver);
-      }
-    });
-  const atEnd = (element: Element) => element.matches('[data-request-end]');
-  const inRow = (element: Element) => element.matches('[data-waiting-form]');
   const jump = () => document.querySelector<HTMLButtonElement>('.transcript-jump');
-  const PILL = 'Needs your input. Scroll to the request';
 
-  it('state by state: nothing while following with every request in view; the pill while one is out of view, following or not; the round button once nothing is', async () => {
-    const { prompt } = scene();
-    await mount([prompt]);
+  it('is absent for a reader at the end and the round button for one who left it, whatever waits', async () => {
+    const { question, prompt } = scene();
+    await mount([question, prompt]);
     await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    expect(rooted()).toHaveLength(1);
-    see(atEnd);
+    await waitFor(() => expect(questionRow().querySelector('[data-waiting-form]')).not.toBeNull());
     expect(jump()).toBeNull();
-    see(() => false); // the reader at the end, the end card scrolled out of the scroller
-    await waitFor(() => expect(jump()?.dataset.state).toBe('input'));
-    expect(jump()!.getAttribute('aria-label')).toBe(PILL);
-    expect(jump()!.hasAttribute('title')).toBe(false); // the word cut (N110): its name keeps the sentence, no tooltip
-    expect(jump()!.textContent).toBe('◐Needs you'); // N109: the sidebar's words
     fireEvent.wheel(scroller(), { deltaY: -100 }); // the reader turns back: no longer following
-    expect(jump()?.dataset.state).toBe('input');
-    see(atEnd);
     await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
-    expect(jump()!.dataset.state).not.toBe('input'); // the round button's state is its tip's (board ticket 815: a named glyph)
-    see(() => false);
-    await waitFor(() => expect(jump()?.dataset.state).toBe('input'));
-    list([]); // answered: the button is the round one again
-    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
+    expect(jump()!.textContent).toBe('');
+    list([]);
+    expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest');
   });
 
-  it('an element tracked again for the same request within one commit is the only one observed', async () => {
-    const { prompt } = scene();
-    act(() => useAttention.getState().applySnapshot([prompt], TEST_MACHINE));
-    const made: HTMLElement[] = [];
-    function Retrack() {
-      const { track } = useWaitingView();
-      useLayoutEffect(() => {
-        const [old, next] = [document.createElement('div'), document.createElement('div')];
-        made.push(old, next);
-        track(prompt.id, old);
-        track(prompt.id, null);
-        track(prompt.id, next);
-      }, [track]);
-      return null;
-    }
-    const source = { key: APP, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) };
-    render(<section data-pane={0}><Transcript source={source} variant="session" renderRequest={() => <Retrack />} /></section>);
-    await waitFor(() => expect(made).toHaveLength(2));
-    await act(() => Promise.resolve());
-    const [watch] = rooted();
-    expect(watch.targets.has(made[1])).toBe(true);
-    expect(watch.targets.has(made[0])).toBe(false);
-  });
-
-  it('a desk transcript’s key names no MAWS session: no observer, nothing placed', async () => {
+  it('a desk transcript’s key names no MAWS session: nothing placed', async () => {
     const { prompt } = scene();
     // the session a desk key's prefix would be misread as, given a waiting request
     act(() => useAttention.getState().applySnapshot([{ ...prompt, appSessionId: 'desk' as AppSessionId }], TEST_MACHINE));
     const source = { key: 'desk:proj:sess-1', subscribe: () => () => {}, snapshot: () => Promise.resolve(events) };
     render(<Transcript source={source} variant="session" renderRequest={() => <div data-desk-slot="" />} />);
     await waitFor(() => expect(document.querySelector('[data-kind="question"]')).not.toBeNull());
-    expect([...observers].filter((watch) => watch.root !== null)).toEqual([]);
     expect(document.querySelector('[data-row-id="request-end"]')).toBeNull();
     expect(document.querySelector('[data-desk-slot]')).toBeNull();
     expect(jump()).toBeNull();
-  });
-
-  it('a question in its row above a reader at the end raises the pill though the reader follows; the pill goes to the oldest out of view, by row and by the end', async () => {
-    const WaitingCard = await waitingCard();
-    const { question, prompt, second } = scene();
-    await mount([question, prompt, second], <WaitingCard appSessionId={APP} />);
-    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    await waitFor(() => expect(questionRow().querySelector('[data-waiting-form]')).not.toBeNull());
-    see(atEnd);
-    await waitFor(() => expect(jump()?.dataset.state).toBe('input'));
-    fireEvent.click(jump()!);
-    await waitFor(() => expect(document.activeElement).toBe(questionRow()));
-
-    fireEvent.click(cardLine(second.id)); // the younger prompt open at the end
-    await waitFor(() => expect(openPrompt()).toContain('make lint'));
-    see(inRow); // the question in view, the end out of it
-    await waitFor(() => expect(jump()?.dataset.state).toBe('input'));
-    fireEvent.click(jump()!);
-    await waitFor(() => expect(openPrompt()).toContain('make check')); // the oldest out of view is the older prompt
-    await waitFor(() => expect(keyboardRow()).toBe('request-end'));
-    see(() => true);
-    await waitFor(() => expect(jump()).toBeNull());
-  });
-
-  // The question sheet's C3 M4 (the look's L4, the owner's answer): an open sheet question does not raise the pill
-  it('with a prompt and a sheet question waiting the pill is the prompt’s; with sheet questions alone it is the plain arrow', async () => {
-    const { prompt } = scene();
-    const view = await mount([prompt, sheetItem('q4', 0)]);
-    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    see(() => false);
-    await waitFor(() => expect(jump()?.dataset.state).toBe('input'));
-    fireEvent.click(jump()!);
-    await waitFor(() => expect(keyboardRow()).toBe('request-end'));
-    view.unmount();
-    list([sheetItem('q4', 0)]);
-    await mount([sheetItem('q4', 0)]);
-    fireEvent.wheel(scroller(), { deltaY: -100 });
-    see(() => false);
-    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
-    expect(jump()!.dataset.state).not.toBe('input'); // the plain arrow: its state its tip's (board ticket 815: a named glyph)
-  });
-
-  // The Task Board's B3 M3 (§19, Q12): a task is placed nowhere in a transcript, so it raises no pill
-  it('with a task alone waiting the pill is the plain arrow', async () => {
-    scene();
-    await mount([taskItem('t7', 0)]);
-    fireEvent.wheel(scroller(), { deltaY: -100 });
-    see(() => false);
-    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
-    expect(jump()!.dataset.state).not.toBe('input');
   });
 });

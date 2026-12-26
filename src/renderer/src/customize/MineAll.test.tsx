@@ -5,7 +5,7 @@
 // and one failed read hides nothing else; the empty state is decided by plugins, skills and connectors alone. Every name
 // here is invented.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandName, EventName, PreloadBridge } from '@shared/ipc/schema';
 import type { ConnectorSignInChanged } from '@shared/ipc/schema/connectors';
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
@@ -24,6 +24,7 @@ import { CONNECTORS } from './connectors/copy';
 import { heard, resetSignIns } from './connectors/sign-in';
 import { useCustomizeProject } from './open';
 import { useCustomizePage } from './page';
+import { accessibleText } from '../test-support/accessible-text';
 import { showing } from '../test-support/spaces';
 
 const A = at('project-quay' as ProjectId);
@@ -219,6 +220,26 @@ describe('My items, All', () => {
     expect(screen.queryByText(CONNECTORS.noLive)).toBeNull();
     for (const name of ['Filter', 'Sort by', 'Add']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.queryByText('Inventory coverage')).toBeNull(); // the word cut (G205, N135)
+  });
+
+  it('narrow, a row is one column: the name, its badges and kind, then the switch or action; the facts under it, then a path, read whole', async () => {
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 420, 600));
+    try {
+      mountCustomize({ view: 'mine', show: 'all' });
+      await drawn();
+      const row = (selector: string) => {
+        const [line, ...under] = [...list().querySelector(`${selector} [data-narrow-row]`)!.children].filter((element) => accessibleText(element) !== '');
+        const end = line!.lastElementChild!.querySelector('button');
+        return [accessibleText(line!), end?.getAttribute('aria-label') ?? null, ...under.map(accessibleText)];
+      };
+      expect(row('[data-plugin-row="buoy-log@harbour-market"]')).toEqual(['Buoy logPlugin', 'Enable Buoy log', '1.0.0']);
+      expect(row('[data-mod-row]')).toEqual(['To-humanBuilt inMod', expect.stringContaining('To-human'), 'Version 1']);
+      expect(row('[data-skill-row="tide-tables"]')).toEqual(['tide-tablesSkill', null]);
+      expect(row('[data-connector="harbour-radio"]')).toEqual(['harbour-radioConnectorRemove', 'Remove harbour-radio', expect.stringMatching(/stdio/), `${QUAY}/.mcp.json`]);
+      expect(list().querySelector('[data-connector="tides"] [data-row-facts]')!.textContent, 'what a sign-in waits for, among the facts').toContain('Open a session, then sign in');
+    } finally {
+      box.mockRestore();
+    }
   });
 
   it('a plugin’s menu opens its sheet from All and its line reads on the row, with Reload again; a connector’s line offers none', async () => {

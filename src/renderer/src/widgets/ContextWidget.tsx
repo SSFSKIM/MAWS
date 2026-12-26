@@ -4,7 +4,10 @@
 import * as z from 'zod';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GetContextUsageResponse } from '@shared/wire/control';
+import { useSessionControls } from '../session/controls/controls-for';
+import { FRESHNESS } from '../sessions/observed';
 import { openComposerWidget } from '../stores/composer';
+import { useLaneAContext } from '../stores/lane-a';
 import { COMPACT, CONTEXT, SHARED, WIDGET_TITLE } from './copy';
 import { Group, KeyValues, num, TextButton } from './parts';
 import { useEngineRead } from './read';
@@ -87,7 +90,12 @@ function ContextBody({ view }: { view: ContextView }) {
 }
 
 export function ContextWidget({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
-  const read = useEngineRead('session.getContextUsage', { appSessionId, detail: 'full' });
+  // a terminal session driven through its bridge: the engine's reading the bridge carried, renewed after each turn
+  const controls = useSessionControls(appSessionId);
+  const driven = controls !== null && controls.turn() !== null;
+  const reading = useLaneAContext(appSessionId)?.answer ?? undefined;
+  const engine = useEngineRead('session.getContextUsage', { appSessionId, detail: 'full' }, { enabled: !driven });
+  const read = driven ? { state: 'ready' as const, data: reading, error: null, readAt: null } : engine;
   // Compact… hands over to the compact widget over the same composer (C11's seam in C7's composer store)
   const compact = () => {
     close();
@@ -95,6 +103,7 @@ export function ContextWidget({ appSessionId, close }: { appSessionId: AppSessio
   };
   return (
     <WidgetFrame appSessionId={appSessionId} title={WIDGET_TITLE.context} command="context" state={read.state} error={read.error} readAt={read.readAt} close={close}>
+      {driven && !read.data && <p className="m-0 text-fg-muted">{FRESHNESS.notObserved}</p>}
       {read.data && (
         <>
           <ContextBody view={present(read.data)} />

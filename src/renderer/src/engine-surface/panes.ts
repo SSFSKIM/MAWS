@@ -6,7 +6,8 @@
 // tab gets one (selected only when it is the pane the engine shows and its session is on screen), a tab whose pane left
 // the roster closes without asking the engine, and a standing focus request selects and focuses its pane's tab.
 // Session tabs, Binding 3 (the owner, 2026-12-22): a pane's tab does not go with its session's process. With no engine
-// there it rests where it is, and goes when an engine awake a moment (`PANES_BACK_MS`) does not have the pane, or when the person closes it.
+// there it rests where it is. An engine awake a moment (`PANES_BACK_MS`) that does not have the pane is asked to draw it all
+// the same (held-panes.ts): the tab stays where its mod does, and goes where it does not, or when the person closes it.
 import type { PaneRoster } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -20,7 +21,8 @@ import { mainInView, sessionOfSpace, sideInView, spaceKeys, toolRefs } from '../
 import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
-import { siteKey } from './registry';
+import { siteKey, type SiteAddress } from './registry';
+import { heldPane, holdPane, letGo, letGoAll, useHeldPanes } from './held-panes';
 import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
 
@@ -49,13 +51,14 @@ function nameTabs(appSessionId: AppSessionId): void {
   const panes = usePaneRosters.getState().rosters.get(appSessionId)?.panes ?? [];
   const named = paneTabs(appSessionId).flatMap(({ id }) => {
     const kept = paneOf(id);
-    const pane = panes.find((entry) => entry.id === kept?.id) ?? kept;
-    return pane === null ? [] : [{ id, pane, title: pane.title || pane.id }];
+    const open = panes.find((entry) => entry.id === kept?.id);
+    const pane = open ?? kept;
+    return pane === null ? [] : [{ id, pane, title: pane.title || pane.id, dialog: open?.closeOnEscape ?? heldBy(id)?.dialog === true }];
   });
   const short = shortNames(named.map(({ title }) => title));
-  named.forEach(({ id, pane, title }, index) => {
+  named.forEach(({ id, pane, title, dialog }, index) => {
     setName(id, { title, by: pane.plugin, short: short[index]! });
-    if (keptTitle(id) !== title) useLayout.getState().setPanelParams(id, { pane: { plugin: pane.plugin, id: pane.id, title } });
+    if (keptTitle(id) !== title || (heldBy(id)?.dialog === true) !== dialog) useLayout.getState().setPanelParams(id, { pane: { plugin: pane.plugin, id: pane.id, title, ...(dialog && { dialog }) } });
   });
 }
 const nameAll = () => spaceKeys(useLayout.getState()).forEach((key) => { const session = sessionOfSpace(key); if (session !== null) nameTabs(session); });
@@ -69,6 +72,8 @@ function addPane(appSessionId: AppSessionId, { plugin, id }: PaneName, opts: { a
   useLayout.getState().setPanelParams(tab, { pane });
   return { tab, returned: back?.front ?? null };
 }
+
+const addressOf = (appSessionId: AppSessionId, instanceId: string): SiteAddress => ({ appSessionId, component: 'Pane', instanceId });
 
 // Selects the pane's tab, adding it when it has none. `asked`: a mod asked, not the person (UX wave U7b, Interfaces §F).
 export function openPaneTab(appSessionId: AppSessionId, paneId: string, asked?: 'agent'): void {
@@ -120,12 +125,19 @@ function reconcile(appSessionId: AppSessionId): void {
     // a tab whose pane is there stays where it is, a restored one too (the window reloaded, its engine running on)
     if (pane !== null && open.has(pane.id) && !kept.has(pane.id)) {
       kept.add(pane.id);
+      letGo(addressOf(appSessionId, pane.id));
       continue;
     }
-    // The engine has no such pane. One it never named since it started was at rest: it may only not be open yet, and if
-    // the mod opens it later it takes this tab's place.
+    // The engine has no such pane. One it never named since it started was at rest: it may only not be open yet, or be one
+    // its mod draws unopened; if the mod opens it later it takes this tab's place.
     const rested = pane !== null && !kept.has(pane.id) && !named.has(pane.id);
-    if (rested && (!awake || stillOpening(appSessionId) || useWaking.getState().has(siteKey({ appSessionId, component: 'Pane', instanceId: pane.id })))) continue;
+    if (rested) {
+      const address = addressOf(appSessionId, pane.id);
+      if (!awake || stillOpening(appSessionId) || useWaking.getState().has(siteKey(address))) continue;
+      if (remoteUnavailableOf(appSessionId, 'session.ui.render') === null) holdPane(panesClient(), address, pane.title ?? pane.id);
+      if (![undefined, 'gone'].includes(heldPane(address))) continue;
+    }
+    if (pane !== null && !kept.has(pane.id)) letGo(addressOf(appSessionId, pane.id));
     if (state) markDropped(state, rested);
     else if (pane !== null) rememberPlace(appSessionId, pane, tab.id, rested); // never shown in this run, so nothing asks it
     if (shownSession() === appSessionId) void requestCloseTab(tab.id); // the keyboard, if it was in there, goes where a close puts it
@@ -182,6 +194,7 @@ function setRoster(appSessionId: AppSessionId, roster: PaneRoster | null): void 
     shownSeen.delete(appSessionId);
     said.delete(appSessionId);
     forgetWait(appSessionId);
+    letGoAll(appSessionId);
   }
   reconcile(appSessionId);
 }
@@ -248,8 +261,13 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
   const offWaking = useWaking.subscribe(() => {
     for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });
+  const offHeld = useHeldPanes.subscribe((held, before) => {
+    if ([...held].some(([key, state]) => state === 'gone' && before.get(key) !== 'gone')) for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
+  });
   return () => {
     disposed = true;
+    offHeld();
+    letGoAll(null);
     offWaking();
     offPlaces();
     offSessions();

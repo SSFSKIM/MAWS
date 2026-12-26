@@ -8,6 +8,7 @@
 // profile: this Mac alone, no org, no terminal, nothing waiting. A command it does not answer is refused (`internal`),
 // as main refuses a command no handler takes, and counted in `unanswered`, which the gate holds empty.
 import { Profiler, type ComponentType, type ReactNode } from 'react';
+import { ARTIFACT_KINDS } from '../../src/shared/artifacts/entity';
 import type { SessionEvent } from '../../src/shared/graph/events';
 import type { ApiMessageId, AppSessionId, MessageUuid, ProjectId, SessionId, ToolUseId } from '../../src/shared/graph/ids';
 import type { SessionRecord } from '../../src/shared/graph/session';
@@ -349,6 +350,8 @@ export function sceneMain(root: string): SceneMain {
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),
     'layout.ground': () => ({}),
+    'layout.readDrawings': () => ({ text: null }),
+    'layout.keepDrawings': () => undefined,
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
     'attention.onScreen': () => undefined, // perf-under-load M12
@@ -359,6 +362,7 @@ export function sceneMain(root: string): SceneMain {
     'browser.tabs.list': () => ({ tabs: [], selected: {} }),
     'browser.import.list': () => ({ profiles: [], fileBroken: false, running: null }),
     'laneA.list': () => ({ states: [] }),
+    'messages.overview': () => ({ projects: [] }),
     'triage.list': () => ({ entries: [] }),
     'triage.folders': () => ({ gone: [] }),
     'ssh.add.status': () => null,
@@ -393,6 +397,10 @@ export function sceneMain(root: string): SceneMain {
     'files.unwatch': () => undefined,
     'fs.subagents': () => ({ agents: [] }),
     'fs.workflows': () => ({ runs: [] }),
+    // the session cards': what it made and what it started
+    'library.list': () => ({ rows: [], counts: Object.fromEntries(ARTIFACT_KINDS.map((kind) => [kind, 0])) }),
+    'peers.watch': () => undefined,
+    'peers.list': () => ({ ok: true, revision: 1, readAt: T0, spawner: null, spawned: [] }),
     'ownerChannel.state': ({ appSessionId }: { appSessionId: string }) => ({ appSessionId, lane: { on: false, override: 'inherit', applied: null, pending: null, mismatch: null }, marks: [] }),
   };
   const engineAnswers = new Set<string>(WIDGET_BACKEND_COMMANDS);

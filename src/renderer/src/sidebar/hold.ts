@@ -4,7 +4,8 @@
 // stood when the person came in: the keyboard's focus can stay in the list for hours while rows arrive in it, and the
 // pointer that then comes to one of them must find it where it is. What the person does themselves moves at once. A
 // session that comes to need them is not kept from them: under the keyboard alone it is listed at once, since nothing is
-// under a pointer to move, and under the pointer the list's heading counts it and says that it is new.
+// under a pointer to move, and under the pointer the list's heading counts it and says that it is new. Only lists already
+// on screen are held: opening a project, or going to the other view, shows its lists as the sessions stand then.
 import { useMemo, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Listing } from '../triage/places';
@@ -61,16 +62,18 @@ export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer,
   return { settled: settle(was, { of, gone, acts: now.acts }), unlisted };
 }
 
-/** The places as the lists arrange them: `of`, held while `holding`. */
-export function useHeldPlaces(of: Of, holding: boolean, { pointer, focused, own }: Holding): { arranged: Of; unlisted: number } {
+/** The places as the lists arrange them: `of`, held while `holding` and `shown`, which lists are on screen, stays the same. */
+export function useHeldPlaces(of: Of, holding: boolean, shown: string, { pointer, focused, own }: Holding): { arranged: Of; unlisted: number } {
   const entries = useTriage((s) => s.entries);
   const acting = useTriage((s) => s.acting);
   const [settled, setSettled] = useState<Settled>({ of, gone: NONE, acts: { entries, acting } });
+  const [drawn, setDrawn] = useState(shown);
   const held = useMemo((): Held => {
     const acts = { entries, acting };
-    return holding ? heldPlaces(settled, { of, acts }, { pointer, focused, own }) : { settled: settle(settled, { of, gone: NONE, acts }), unlisted: 0 };
-  }, [holding, settled, of, entries, acting, pointer, focused, own]);
+    return holding && drawn === shown ? heldPlaces(settled, { of, acts }, { pointer, focused, own }) : { settled: settle(settled, { of, gone: NONE, acts }), unlisted: 0 };
+  }, [holding, drawn, shown, settled, of, entries, acting, pointer, focused, own]);
   if (held.settled !== settled) setSettled(held.settled);
+  if (drawn !== shown) setDrawn(shown);
   return { arranged: held.settled.of, unlisted: held.unlisted };
 }
 

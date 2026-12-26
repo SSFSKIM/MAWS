@@ -12,7 +12,7 @@ import { loadUxwaveJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
 import { dividerCopy } from './copy';
 import { rowsOf, withAllExpanded } from './derive';
-import { drawsAsRun, heldByPermission, runLine, runSegments, THOUGHT_LINE_MS } from './groups';
+import { aloneInRun, heldByPermission, runLine, runSegments, THOUGHT_LINE_MS } from './groups';
 import { rowId } from './keys';
 import { applyEvents, createState } from './reduce';
 import type { Cell, Row } from './rows';
@@ -112,6 +112,57 @@ describe('where a thought goes, and the run’s id', () => {
   });
 });
 
+// Engine 2.1.28x on, a terminal's thinking (`thinkingDisplay: "updates"`): one message holds the thought with its time and no
+// text, then its summary, written in some 35 ms as a thinking block of its own. Drawn apart, the summary read "Thought".
+describe('a thought written as two blocks, its time and then its summary, is one', () => {
+  const thoughts = (rows: Row[]) => work(rows).flatMap((row) => (row.kind === 'thinking' ? [{ id: row.id, uuid: row.messageUuid, text: row.text, live: row.live, durationMs: row.durationMs, recordedMs: row.recordedMs }] : []));
+
+  it('alone, and after a run of one call: the summary’s row, with the whole time', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, '', 14_000);
+    thought(b, 'm1', 1, 'Read the parser first.', 35);
+    command(b, 't1', 'm1', 2);
+    thought(b, 'm2', 0, '', 4_000);
+    thought(b, 'm2', 1, 'It passes.', 12);
+    b.text('m2', 2, 'Done.');
+    b.end(['u1']);
+    expect(thoughts(drawn(b.events))).toEqual([
+      { id: rowId.think(api('m1'), 1), uuid: uuid('m1-u1'), text: 'Read the parser first.', live: false, durationMs: 14_035, recordedMs: 14_035 },
+      { id: rowId.think(api('m2'), 1), uuid: uuid('m2-u1'), text: 'It passes.', live: false, durationMs: 4_012, recordedMs: 4_012 },
+    ]);
+  });
+
+  it('while the summary streams the thought counts on from the time it had, in a run too', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, '', 14_000);
+    streams(b, 'm1', 1, 'Read the');
+    const started = Date.parse(b.events.at(-1)!.at);
+    const [row] = work(drawn(b.events));
+    expect(row).toMatchObject({ kind: 'thinking', id: rowId.think(api('m1'), 1), live: true, at: new Date(started - 14_000).toISOString() });
+    expect(work(drawn(b.events))).toHaveLength(1);
+  });
+
+  it('two thoughts with text of their own stay two, each with its own time; one with no time known has none', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, 'First.', 2_000);
+    thought(b, 'm1', 1, 'Second.', 7);
+    thought(b, 'm1', 2, '', 3_000);
+    b.text('m1', 3, 'Done.');
+    b.end(['u1']);
+    expect(thoughts(drawn(b.events)).map(({ text, durationMs }) => [text, durationMs])).toEqual([['First.', 2_000], ['Second.', 7], ['', 3_000]]);
+    const old = builder();
+    old.turn('u1');
+    thought(old, 'm1', 0, '');
+    thought(old, 'm1', 1, 'Read it.');
+    old.text('m1', 2, 'Done.');
+    old.end(['u1']);
+    expect(thoughts(drawn(old.events)).map(({ text, durationMs }) => [text, durationMs])).toEqual([['Read it.', null]]);
+  });
+});
+
 // obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's lone `js` call): a computer-use `js` call
 // and a failed call are steps of their run, so the calls between two texts read as one run; a denied or auto-denied
 // call still stands alone, for the person may have to act on it; and a failed call alone in its run keeps its own line.
@@ -141,7 +192,8 @@ describe('which calls join a run', () => {
     b.end(['u1']);
     const rows = drawn(b.events);
     expect(shape(rows)).toEqual(['assistant_text', 'run t1,j1,j2,t2,j3', 'assistant_text', 'call t3', 'assistant_text']);
-    expect(runs(rows)[0].summary).toBe('Ran 2 commands (1 failed), used computer use 3 times (2 failed)');
+    expect(runs(rows)[0].summary).toBe('Ran make t1, run make t2 failed with no output · 3 failed · 5 steps');
+    expect(runs(rows)[0].failure).toBe('cell:t2'); // the red words go to their call
   });
 
   it('a denied or auto-denied call still stands alone between the run’s calls', () => {
@@ -160,7 +212,7 @@ describe('which calls join a run', () => {
     expect(shape(drawn(b.events))).toEqual(['call j1', 'call t1', 'call j2', 'call t2', 'run j3,t3', 'assistant_text']);
   });
 
-  it('a failed call alone in its run keeps its own line, with its error mark', () => {
+  it('a failed call alone in its run keeps its own line, its reason beside it', () => {
     const b = builder();
     b.turn('u1');
     b.text('m0', 0, 'Trying the page.');
@@ -169,7 +221,8 @@ describe('which calls join a run', () => {
     b.end(['u1']);
     const row = drawn(b.events).find((candidate): candidate is Extract<Row, { kind: 'cell' }> => candidate.kind === 'cell')!;
     expect(row.status).toBe('error');
-    expect(drawsAsRun(row)).toBe(false);
+    expect(row.error).toBe('no such element');
+    expect(aloneInRun(row)).toBe(true); // and its open state is still its run's
   });
 });
 
@@ -211,7 +264,7 @@ describe('runSegments: an opened run’s blocks and thought lines', () => {
     const live = runOf((b) => { command(b, 't1'); command(b, 't2'); thought(b, 'm3', 0, 'Settled.', 2_000); streams(b, 'm3', 1, 'Still going'); }, true);
     expect(live.state).toBe('active');
     expect(segmentsOf(live.cells, true)).toEqual(['calls t1,t2', 'thought 2000 "Settled." live']);
-    expect(runSegments(live.cells, true).at(-1)).toMatchObject({ kind: 'thought', id: 'cell:think:m3:0', live: { block: 'm3:1', at: live.cells.at(-1)!.startedAt } });
+    expect(runSegments(live.cells, true).at(-1)).toMatchObject({ kind: 'thought', id: 'cell:think:m3:0', live: { block: 'm3:1', at: new Date(Date.parse(live.cells.at(-1)!.startedAt) - 2_000).toISOString() } }); // it counts on from the settled two seconds
     expect(segmentsOf(live.cells, false), 'the same cells in a run that is not active').toEqual(['calls t1,t2']);
   });
 });
@@ -278,9 +331,9 @@ describe('heldByPermission', () => {
 
 // The chain merge with the composer landing (U4a, decision 33): a call the engine moved to the background, so a message
 // sent now could be read, is a call of its run like any other. It is in the background (decision 20), so it never takes
-// the run's line; it is a step whose outcome waits while it runs, so the caption marks nothing for it, and once its
-// process exits it is a stopped step. Opened, its row reads the model's moved label. The turn's line is U4a's verb with
-// U2a's caption after it.
+// the run's line; it is a step whose outcome waits while it runs, and once its
+// process exits it is a stopped step. The run's line and its row read the model's moved label. The turn's line is U4a's
+// verb.
 describe('a call the engine moved, in its run', () => {
   const A_BASH = 'toolu_01UK719ATPuRjLtWeTEn9rZ1'; // u4p1-a-seeded-1: `node wait.cjs a1 40`, moved at 45
   const MOVED = /^Moved `node wait\.cjs w1 40` to the background after [\dhms ]+$/;
@@ -296,34 +349,34 @@ describe('a call the engine moved, in its run', () => {
     return b;
   };
 
-  it('u4p1-a-seeded-1 at the move (45), its turn still open: the run of one holds the moved call, in the background and running, and its line is the caption', () => {
+  it('u4p1-a-seeded-1 at the move (45), its turn still open: the run of one holds the moved call, in the background and running, and its line says it was moved', () => {
     const [run] = runs(drawn(journalToEvents(loadUxwaveJournal('u4p1-a-seeded-1').filter((row) => row.seq <= 45))));
     expect(run.cells.map((cell) => cell.toolUseId)).toEqual([A_BASH]);
     expect(run.cells[0]).toMatchObject({ moved: true, status: 'running', background: true });
     expect(run.cells[0].label).toMatch(/^Moved `node wait\.cjs a1 40` to the background after [\dhms ]+$/);
     expect(runLine(run.cells, new Map(), false)).toEqual({ kind: 'caption' });
-    expect(run.summary).toBe('Ran a command');
+    expect(run.summary).toMatch(/^Moved node wait\.cjs a1 40 to the background after [\dhms ]+$/);
   });
 
-  it('a run of two whose turn a message sent now ended: the moved call runs on with no mark in the caption, its row reads its moved label, and the turn reads “Ended for your message after …” and what it did', () => {
+  it('a run of two whose turn a message sent now ended: the moved call runs on with no mark on the run’s line, its row reads its moved label, and the turn reads “Ended for your message after …”', () => {
     const rows = drawn(movedInRun().events);
     const [run] = runs(rows);
     expect(run.cells.map((cell) => cell.toolUseId)).toEqual(['r1', 't1']);
     expect(run.cells[1]).toMatchObject({ moved: true, status: 'running', background: true });
     expect(run.cells[1].label).toMatch(MOVED);
     expect(runLine(run.cells, new Map(), false)).toEqual({ kind: 'caption' });
-    expect(run.summary).toBe('Read plan.md, ran a command');
-    expect(lineOf(rows)).toEqual([expect.stringMatching(/^Ended for your message after [\dhms ]+ · Read plan.md, ran a command$/)]);
+    expect(run.summary).toMatch(/^Moved node wait\.cjs w1 40 to the background after [\dhms ]+, read plan\.md$/);
+    expect(lineOf(rows)).toEqual([expect.stringMatching(/^Ended for your message after [\dhms ]+$/)]);
   });
 
-  it('once its process exits before its task’s end: the moved call is a stopped step under the same words, on the run’s line and the turn’s', () => {
+  it('once its process exits before its task’s end: the moved call is a stopped step under the same words, said last on the run’s line, and no failure of the turn', () => {
     const b = movedInRun();
     b.emit('process.exited', { code: null, signal: null, reason: 'unknown', lostAttentionCount: 0, budget: null }, { atMs: Date.parse(b.events.at(-1)!.at) });
     const rows = drawn(b.events.map((event) => (event.kind === 'process.exited' ? { ...event, seq: null } : event)));
     const [run] = runs(rows);
     expect(run.cells[1]).toMatchObject({ moved: true, status: 'stopped', background: false });
     expect(run.cells[1].label).toMatch(MOVED);
-    expect(run.summary).toBe('Read plan.md, ran a command (1 stopped)');
-    expect(lineOf(rows)).toEqual([expect.stringMatching(/^Ended for your message after [\dhms ]+ · Read plan.md, ran a command \(1 stopped\)$/)]);
+    expect(run.summary).toMatch(/^Read plan\.md, moved node wait\.cjs w1 40 to the background after [\dhms ]+$/);
+    expect(lineOf(rows)).toEqual([expect.stringMatching(/^Ended for your message after [\dhms ]+$/)]);
   });
 });

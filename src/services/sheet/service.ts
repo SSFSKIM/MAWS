@@ -15,6 +15,7 @@
 // to the record it has a role on; its caches, `sheet.changed` and the attention item stay keyed by the storage session
 // (X5). A summary's app session is its keeper's, else its storage session's. A session the record names a predecessor is
 // `readStatus`'s fourth answer, which a launch reads to give it no proof of the sheet.
+import type { ShellSource } from '@shared/host/shell-env';
 import { join } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
@@ -46,7 +47,7 @@ type Facts = Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>;
 
 export interface SheetServiceDeps {
   home: Promise<string>; // sminosHome(deps.env, shellEnv), as lane A's driver gets it
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Env;
   configHome: Promise<string>; // the engine's config home, read under the login shell's environment
   sessionOf(engineSessionId: string): { appSessionId: AppSessionId; title: string | null; live: boolean } | null; // from the index
@@ -436,16 +437,34 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   // its probe bounded by `probeMs` (less when a put has less left).
   function locate(probeMs = timing.probeMs): Promise<Located> {
     locating ??= (async () => {
-      const located = await locateSminos({ env: deps.env, shell: await deps.shell, configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
+      const located = await locateSminos({ env: deps.env, shell: await deps.shell.read(), shellAnswered: deps.shell.answered(), configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
       const was = doorState;
       doorState = located.ok ? { known: true, available: true } : { known: true, available: false, reason: located.detail };
       if (!sameDoor(was, doorState)) announceDoor(was);
+      if (!located.ok && located.reason === 'no-answer' && again === null && !stopped) {
+        again = setTimeout(() => {
+          again = null;
+          lookAgain();
+        }, timing.doorAgainMs);
+        again.unref();
+      }
       return located;
     })().finally(() => {
       locating = null;
     });
     return locating;
   }
+
+  // A door that gave no answer (a busy Mac, or one looked for without the shell's own PATH) is looked for again by itself:
+  // a read would do it, but a window that was told of no door asks for none. After the location under way, which began
+  // with what was known then.
+  let again: NodeJS.Timeout | null = null;
+  function lookAgain(): void {
+    void (locating ?? Promise.resolve())
+      .then(() => (!stopped && home !== null && doorState.known && !doorState.available ? locate() : null))
+      .catch(() => {});
+  }
+  const offShell = deps.shell.onAnswer(lookAgain);
 
   // A location within what is left of a put's budget: null when the budget ran out first (a location already under way,
   // a read's, is not waited on past it).
@@ -762,6 +781,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
 
     stop() {
       stopped = true;
+      offShell();
+      if (again !== null) clearTimeout(again);
       presses.stop();
       offSessions();
       watcher?.close();

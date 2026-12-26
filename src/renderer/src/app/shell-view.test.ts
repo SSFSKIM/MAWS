@@ -53,13 +53,14 @@ describe('cardColumnNow across the panes of a split', () => {
     expect(column({ ...EMPTY_STRIP, panes: [{ tabs: [sessionTab(A), sessionTab(B)], activeTabId: sessionTab(B).id }] })).toMatchObject({ session: null, placed: false, shown: false });
   });
 
-  it('two documents: no column', () => {
+  // The right sidebar (Binding 1): the cards are the shown space's, whatever tab of it is in front
+  it('documents in front of the space’s own chat: its cards still', () => {
     const other: TabRef = { id: 'channel:p', kind: 'channel', project: 'p', pinned: false };
-    expect(column(split(document, other, 0))).toMatchObject({ session: null, speaks: false, placed: false, shown: false });
+    expect(column({ ...split(document, other, 0), panes: [{ tabs: [sessionTab(A), document], activeTabId: document.id }, { tabs: [other], activeTabId: other.id }] })).toEqual(SPEAKS_OF(A));
   });
 
-  it('a single pane is as before: its own tab decides', () => {
-    expect(column(single(sessionTab(A)))).toEqual(SPEAKS_OF(A));
+  it('documents with no session’s space shown: no cards', () => {
     expect(column(single(document))).toMatchObject({ session: null, placed: false, shown: false });
+    expect(column(single(sessionTab(A)))).toEqual(SPEAKS_OF(A));
   });
 });

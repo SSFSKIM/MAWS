@@ -15,6 +15,7 @@
 // replays, lane A, the prompt history's commands, the worktree and session services, the owner channel, the sweep,
 // yield, side threads, the configure and defaults relays, the retired custody's removal); the read model, the inert index source,
 // observed facts and the library still answer, and the view says why the spine cannot be read.
+import type { ShellSource } from '@shared/host/shell-env';
 import { channel as diagnosticChannel } from 'node:diagnostics_channel';
 import { readFile, realpath, rm } from 'node:fs/promises';
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: the release ends still owed
@@ -90,7 +91,8 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
-import { createMessagesService, type MessagesService } from './messages/service';
+import { startMessages } from './messages/register';
+import type { MessagesService } from './messages/service';
 import { startTriage } from './triage/service'; // the attention sidebar
 import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
@@ -112,6 +114,7 @@ import { registerObservedFacts } from './sessions/observed';
 import { readRecentTurns } from './sessions/recent-turns';
 import { ReplaySeam } from './sessions/replay-seam';
 import { readRestoredCost } from './sessions/restored-cost';
+import { contextWindowOf } from '../engine-host/context-window';
 import { SessionService } from './sessions/service';
 import { prestartSwitchedOn } from './sessions/prestart'; // ticket 851, M3
 import { engineHostSettled, registerSessionServiceHandlers } from './sessions/service-register';
@@ -158,7 +161,7 @@ export interface SpineData {
   readonly paths: { client: string; machine: string };
   // P5 O7 M9: the engine's environment the machine route's legacy route is resolved under, told by startSpine (its
   // deps' login-shell capture); until then, setting the machine route as the default is refused
-  bindEngineEnv?(env: Promise<Record<string, string>>): void;
+  bindEngineEnv?(shell: ShellSource): void;
   readonly systemRoot?: string; // P5 O7 M9: the tests' seam, the root the machine's managed settings are read beneath
 }
 
@@ -178,13 +181,14 @@ export async function openSpineData(profile: string, { build, lock: given, syste
   // P5 O7 M9: choosing `machine` writes, as the legacy field an older build here reads, the legacy route of the machine's
   // base URL resolved with no project (the user and managed settings, the global config, the engine's environment);
   // an uncertain resolution keeps the field as it is
-  let engineEnv: Promise<Record<string, string>> | null = null;
+  let shell: ShellSource | null = null;
   const legacyOfMachine = async (): Promise<LegacyRoute> => {
-    if (engineEnv === null) throw new Error('The machine route is not set as the default yet: the engine’s environment is still being read.');
-    return legacyOfResolution(await machineBaseUrl({ env: await engineEnv, systemRoot }, { cwd: null }), machineSettings.state().gateway.defaultRoute);
+    if (shell === null) throw new Error('The machine route is not set as the default yet: the engine’s environment is still being read.');
+    const login = shell;
+    return legacyOfResolution(await machineBaseUrl({ env: await login.read(), shellAnswered: () => login.answered(), systemRoot }, { cwd: null }), machineSettings.state().gateway.defaultRoute);
   };
   const machineSettings = startMachineSettings(paths.machine, { refused: lock.refused ?? split?.machineRefused ?? null, unsplit: split?.unsplit, legacyOfMachine });
-  return { lock, refused: lock.refused, machineSettings, paths, bindEngineEnv: (env) => void (engineEnv = env), ...(systemRoot !== undefined && { systemRoot }) };
+  return { lock, refused: lock.refused, machineSettings, paths, bindEngineEnv: (given) => void (shell = given), ...(systemRoot !== undefined && { systemRoot }) };
 }
 
 // P5 O3-D M2: `replay`, a host adapter that replays what it held while the spine loaded (mawsd's; sessions/index.ts).
@@ -206,7 +210,7 @@ export interface SpineDeps {
   // attached apps told (mawsd's front); none when absent
   appBundles?: () => readonly string[];
   trash(path: string): Promise<void>; // the OS trash; the root applies the e2e seam (trashFor) itself
-  engineEnv: Promise<Record<string, string>>; // the login-shell capture (captureShellEnvironment), as it types it
+  shell: ShellSource; // the login shell's environment, this process's one owner of it (LoginShell)
   env: NodeJS.ProcessEnv;
   packaged: boolean;
   appPath: string; // the app's code (Electron's app.getAppPath()): replay fixtures' checkout
@@ -292,9 +296,15 @@ export interface SpineRoot {
 const ASKS_KNOWN_MS = 15_000; // the open questions are told by then, whatever a bridge still owes
 
 export function startSpine(deps: SpineDeps): SpineRoot {
-  const { profile, data, hosts, engineEnv } = deps;
+  const { profile, data, hosts } = deps;
+  // The login shell's environment (@shared/host/shell-env). What runs a command or reads a file asks at each use
+  // (`engineEnv()`), so it has the shell's own answer as soon as there is one. What is kept for this root's life comes from
+  // `lastingEnv`: the sminos home and the engine's config folder, which watches, readers and MAWS's own files there are
+  // opened under, and the board's switches. Were one of those wrong, the daemon starts over (LoginShell.onMoved).
+  const engineEnv = () => deps.shell.read();
+  const lastingEnv = deps.shell.lasting();
   const machineSettings = data.machineSettings;
-  data.bindEngineEnv?.(engineEnv); // P5 O7 M9: the machine route's legacy route resolves under the engine's environment
+  data.bindEngineEnv?.(deps.shell); // P5 O7 M9: the machine route's legacy route resolves under the engine's environment
   const spineRuns = data.refused === null;
   const parts: Part[] = []; // in today's shutdown order (D21), each stopped whatever an earlier one threw
   const releasers: Part[] = []; // the Task Board's B3 M4 (HR4): the parts told when a release begins, each whatever an earlier one threw
@@ -355,7 +365,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // renderer starts empty). Each session the index holds for a terminal or a `--bg` job is probed for its sminos bridge,
   // under the sminos home from the process's environment, else the login shell's.
   if (attention) {
-    const laneAHome = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
+    const laneAHome = lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const laneA = createLaneADriver({
       watchContext: !deps.packaged && deps.env.MAWS_E2E === '1' ? diagnosticChannel('maws.lane-a.watch') : undefined,
       machine: deps.machine,
@@ -367,7 +377,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         const record = index.sessions.get(appId);
         if (record?.engineSessionId !== engineSessionId) return null; // another transcript now: the driver follows the record
         // board 940: the transcript the record describes, the old session's until a continuation's successor writes one
-        return index.sessions.summaryOf(appId)?.transcriptPath || transcriptPathOf(await engineEnv, record.directory, index.sessions.describedSessionOf(appId) ?? record.engineSessionId);
+        return index.sessions.summaryOf(appId)?.transcriptPath || transcriptPathOf(await engineEnv(), record.directory, index.sessions.describedSessionOf(appId) ?? record.engineSessionId);
       },
       // UX wave U8d M2: and its subagents, from the engine host's listing of their sidecars and its change
       subagents: async (appSessionId) => {
@@ -442,12 +452,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let sheetLaunches: SessionServiceDeps['sheet'];
   let sheetBindings: SheetBindings | undefined; // the question sheet's C6.1
   if (attention) {
-    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
+    const home = lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createSheetService({
       home,
-      shell: engineEnv,
+      shell: deps.shell,
       env: deps.env,
-      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      configHome: lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
       sessionOf: (engineSessionId) => {
         const record = index.unavailable === null ? index.sessions.getByEngineId(engineSessionId as SessionId) : null;
         return record === null ? null : { appSessionId: record.appId, title: record.title.text, live: record.holder.kind !== 'none' };
@@ -492,20 +502,20 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
   if (spineRuns) {
-    const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
+    const home = lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const service = createTaskBoardService({
       home,
-      shell: engineEnv,
+      shell: deps.shell,
       env: deps.env,
-      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      configHome: lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
       copies: join(profile, TASK_BOARD_COPIES), // B7 M2: the nameless copies of files and uploads, under the daemon's own profile
       wakes: () => (boardWaker === null ? null : boardWaker.running()), // B3 M4 (Q7): a read carries `wakesMaws` once a waker is started
     });
     // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q3): the wire over
     // the service, and the watch of the store's stamp, which runs a timer and a command only once B2's switch, asked
     // once here, says the board is on; off, it answers `{ on: false }` and the other commands answer what the service does
-    boardIsOn = boardOn(deps.env, () => engineEnv);
-    const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state) });
+    boardIsOn = boardOn(deps.env, () => lastingEnv);
+    const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state), onShellAnswer: (listener) => deps.shell.onAnswer(listener) });
     boardWatch = watch;
     // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, from the watch's snapshot and the
     // closed tasks a window read, so it runs nothing; the session's record as the index holds it, none while it is not read
@@ -541,10 +551,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let peers: PeersListingService | undefined;
   if (spineRuns) {
     const inputs = {
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
-      shell: engineEnv,
+      home: lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: deps.shell,
       env: deps.env,
-      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      configHome: lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
       log: (line: string) => console.warn(line),
     };
     const service = createPeersListingService(inputs);
@@ -562,10 +572,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let channels: ChannelsService | undefined;
   if (spineRuns) {
     const service = createChannelsService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
-      shell: engineEnv,
+      home: lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: deps.shell,
       env: deps.env,
-      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      configHome: lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
       log: (line) => console.warn(line),
     });
     parts.push(['channels', () => service.stop()]);
@@ -577,10 +587,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let words: WordsService | undefined;
   if (spineRuns) {
     const service = createWordsService({
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
-      shell: engineEnv,
+      home: lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: deps.shell,
       env: deps.env,
-      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      configHome: lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
       log: (line) => console.warn(line),
     });
     parts.push(['words', () => service.stop()]);
@@ -596,7 +606,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     restoredCost: async ({ appId, directory, engineSessionId }) => {
       if (engineSessionId === null) return null;
       const known = index.unavailable === null ? index.sessions.summaryOf(appId)?.transcriptPath : null;
-      return readRestoredCost(known || (await transcriptPathOf(await engineEnv, directory, engineSessionId)), engineSessionId);
+      return readRestoredCost(known || (await transcriptPathOf(await engineEnv(), directory, engineSessionId)), engineSessionId);
     },
     // E3: a parent's side-thread rows, re-synthesised from the index (none while the index is unavailable)
     appEventsExtra: (appSessionId) => {
@@ -632,7 +642,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // C7: the prompt history (MAWS's own file; the terminal's read only) and the resume chooser's preview, under the
   // engine's environment (its config directory, where it writes a session's transcript). D24: they answer the machine's
   // engine configuration and the machine's files.
-  const engineConfigDir = engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home));
+  const engineConfigDir = lastingEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home));
   const userDefaults = async () => readUserEngineDefaults(await engineConfigDir);
   // P2-D: the resume chooser's preview read, from the transcript path the index keeps, else where the engine writes a
   // launched session's transcript (the stub source intercepts it in launch mode scenario)
@@ -640,7 +650,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const id = appSessionId as AppSessionId;
     const record = index.unavailable === null ? index.sessions.get(id) : null;
     const known = record ? index.sessions.summaryOf(id)?.transcriptPath : null;
-    const path = known || (record?.engineSessionId ? await transcriptPathOf(await engineEnv, record.directory, record.engineSessionId) : null);
+    const path = known || (record?.engineSessionId ? await transcriptPathOf(await engineEnv(), record.directory, record.engineSessionId) : null);
     return readRecentTurns(path, limit);
   });
   // a session's record from the read model (both launch modes), else the index; none for an unstarted session
@@ -700,7 +710,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const releaseEndsFile = join(profile, 'release-ends.json');
     const releaseEnder = startReleaseEnder({
       locate: async ({ cwd }) => {
-        const shell = await engineEnv;
+        const shell = await engineEnv();
         return locateReleaseCli({ env: deps.env, shell, configHome: claudeConfigDir(shell, shell.HOME || deps.home), cwd });
       },
       kept: {
@@ -727,7 +737,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       bootstraps: new BootstrapNotes(join(sessionsDir, 'bootstraps')),
       userData: profile,
       chatFolders: chatFoldersParent({ profile, env: deps.env, home: deps.home, platform: process.platform }),
-      env: engineEnv,
+      shellAnswered: () => deps.shell.answered(),
+      env: lastingEnv, // and each answer of the shell after it (setEnvironment, below)
       emit: bus.emit,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash
       port: deps.clientPort, // session.revealPath
@@ -755,11 +766,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;
     settling.push(service.work);
+    parts.push(['shell environment', deps.shell.onAnswer(() => void engineEnv().then((env) => service.setEnvironment(env)))]);
     // The question sheet's C5 (M4, §W): the teller, where the sheet service and the session service both are. It tells
     // the engine host what each session's sheet shows owed, and starts a session with no process that MAWS ran last; it
     // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
     // a session's transcript, as the teller and the board's waker read who wrote it last (currentTranscriptOf)
-    const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => transcriptOfRecord(index.sessions, appSessionId, await engineEnv);
+    const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => transcriptOfRecord(index.sessions, appSessionId, await engineEnv());
     if (sheet !== undefined && index.unavailable === null) {
       const teller = startSheetTeller({
         sheet,
@@ -800,7 +812,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       const waking = new Work();
       settling.push(waking);
       let released = false; // a release began, or the root stopped, before the switches answered
-      void Promise.all([boardIsOn, wakeOn(deps.env, () => engineEnv)]).then(([on, wake]) => {
+      void Promise.all([boardIsOn, wakeOn(deps.env, () => lastingEnv)]).then(([on, wake]) => {
         if (!on || !wake || released) return;
         boardWaker = startBoardWaker({
           board,
@@ -835,7 +847,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       settling.push(holding);
       const heldTakenFile = join(profile, HELD_TAKEN_FILE);
       const heldReader = startHeldReader({
-        home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null), // a test runner's refusal of the real home: nothing watched
+        home: lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null), // a test runner's refusal of the real home: nothing watched
         sessions: {
           byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
           onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
@@ -893,7 +905,15 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     service.start().catch((error: unknown) => console.error('[sessions] the session service failed to start:', error));
     parts.push(['session service', () => (unintercept(), service.dispose())]); // P5 O3-D M2: a startup still waiting resumes into nothing
   }
-  registerObservedFacts(hosts.dispatch, bus); // P2-A (X17): the engine host's observed facts, beside session.digests
+  // P2-A (X17): the engine host's observed facts, beside session.digests, and what the session's transcript says of itself
+  registerObservedFacts(hosts.dispatch, bus, {
+    pathOf: async (appSessionId) => (index.unavailable === null ? transcriptOfRecord(index.sessions, appSessionId, await engineEnv()) : null),
+    windowOf: async (appSessionId, model) => {
+      const cwd = index.sessions.get(appSessionId)?.directory || null;
+      return contextWindowOf(model, { env: await engineEnv(), cwd, systemRoot: data.systemRoot });
+    },
+    cost: (appSessionId, totalUsd) => sessions.model.recordedCost(appSessionId, totalUsd),
+  });
   // W7: a live MAWS process yields when a terminal or job that resumed its session starts writing into it; E3: each
   // live turn end of a side thread summarises it in its parent's transcript. Neither in a run refused the spine.
   if (spineRuns) {
@@ -1005,7 +1025,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     parts.push(['file links', unfollow]);
   }
   const checkouts = startCheckouts({
-    view: spineView.view, bus, clientPort: deps.clientPort, engineEnv, env: deps.env, uploadRoots,
+    view: spineView.view, bus, clientPort: deps.clientPort, shell: deps.shell, env: deps.env, uploadRoots,
     ...(taskTexts !== null && { namedTexts: [taskTexts] }), // the Task Board's B7c: where the transcript names a path by no counted form
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
     // reads the session's transcript: the path the index keeps when it is the record's engine session's file (not the
@@ -1014,7 +1034,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     transcript: async (appId) => {
       if (spineView.view.unavailable() !== null) return null;
       if (!index.sessions.get(appId)?.engineSessionId) return null;
-      return transcriptOfRecord(index.sessions, appId, await engineEnv);
+      return transcriptOfRecord(index.sessions, appId, await engineEnv());
     },
     // board 940: a subagent's follow drawn before the engine moved the conversation names the id it had then
     chain: async (appId) => {
@@ -1083,10 +1103,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // P5 O7 M5c (Interfaces §O): `delivery.send` here, its export the library's Export as this root's bus answers it (the
   // render seam on mawsd's front, main's export service on the embedded root), under the e2e's hold on the export phase
   const exportArtifact = exportHeldFor((input: CommandInput<'artifacts.export'>, context: HandlerContext) => bus.invoke('artifacts.export', input, context), deps.env);
-  const delivery = startDelivery({ bus, hosts, connectors: connectors.delivery, shellEnv: () => engineEnv, port: deps.clientPort, artifactsRoot: join(profile, 'artifacts'), exportArtifact });
+  const delivery = startDelivery({ bus, hosts, connectors: connectors.delivery, shellEnv: engineEnv, shellAnswered: () => deps.shell.answered(), port: deps.clientPort, artifactsRoot: join(profile, 'artifacts'), exportArtifact });
   parts.splice(parts.length - 1, 0, ['connectors', () => connectors.stop()], ['connector sign-in', () => signIn.stop()], ['delivery', () => delivery.stop()]);
   settling.push(connectors, signIn);
 
+  const messages = startMessages({ index, register: bus.register, emit: bus.emit });
   const root = allSettling(settling);
   return {
     view: spineView.view,
@@ -1099,7 +1120,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
-    ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('attention.showAsked', { appSessionId }) }) }),
+    ...(messages === null ? {} : { messages }),
     ...(asks === undefined ? {} : { asks }),
     ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1

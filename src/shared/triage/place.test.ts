@@ -229,13 +229,19 @@ describe('the input of a session’s readers', () => {
   });
 
   it('reads what it does not know as something to look at', () => {
-    const maybe = { v: 2, promptAt: null, presentAt: null, addressed: null, error: null, unsure: null, script: false, errorUnsure: t(-100) } as PersonFacts;
-    expect(listed(sources({ person: maybe, lastSeen: { at: null } }, { activeAt: NOW - 100 * HOUR }))).toMatchObject({ place: 'attention', why: 'error' });
-    expect(listed(sources({ person: maybe, lastSeen: { at: t(-1) } }, { activeAt: NOW - 100 * HOUR })).quiet).toBe(true);
     expect(listed(sources({ person: undefined, unread: true })).place).toBe('attention');
     expect(listed(sources({ person: undefined })).place).toBe('working');
     expect(listed(sources({ person: person({ promptAt: null, unsure: t(-2) }) })).place).toBe('attention');
     expect(listed(sources({ person: person({ promptAt: null, unsure: t(-2) }), lastSeen: { at: t(-1) } })).place).toBe('working');
+  });
+
+  it('raises no session that other sessions drive for being longer than the reader looks, nor one that works on after an error', () => {
+    const long = person({ promptAt: null, unsure: t(-40), cut: true });
+    expect(listed(sources({ person: long, lastSeen: { at: null } }, { running: true })).place).toBe('working');
+    expect(listed(sources({ person: long, lastSeen: { at: null } }, { running: false })).place).toBe('working');
+    const failed = person({ error: { uuid: 'e' as never, at: t(-2) } });
+    expect(listed(sources({ person: failed }, { running: true })).place).toBe('working');
+    expect(listed(sources({ person: failed }, { running: false }))).toMatchObject({ place: 'attention', why: 'error' });
   });
 
   it('takes a command typed at the terminal for a look', () => {

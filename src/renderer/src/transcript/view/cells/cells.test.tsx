@@ -7,7 +7,7 @@ import { loadJournal, loadUxwaveJournal } from '../../../../../../test/support/f
 import { reviewsOf } from '../../../tools/session-info/lane';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
-import { drawsAsRun, runOfOne } from '../../model/groups';
+import { aloneInRun, runOfOne } from '../../model/groups';
 import { cellId } from '../../model/keys';
 import type { Cell, Row } from '../../model/rows';
 import { BASH_RESULT, builder, tool, type Builder } from '../../model/test-events';
@@ -24,7 +24,7 @@ afterEach(cleanup);
 
 // Board ticket 852: a run of one opens straight to its call's detail, so a call that draws as one is read where its own
 // line is drawn, in its run opened
-const asCallRow = (row: Row): Row => (row.kind === 'cell' && drawsAsRun(row) ? { ...runOfOne(row), expanded: true } : row);
+const asCallRow = (row: Row): Row => (row.kind === 'cell' && aloneInRun(row) ? { ...runOfOne(row), expanded: true } : row);
 const rowHolding = (rows: Row[], id: string) => asCallRow(rows.find((row) => row.id === id || (row.kind === 'group' && row.cells.some((cell) => cell.id === id)))!);
 
 // One closed turn from `build`, every turn and group expanded and the named cell's detail open; renders the row that
@@ -85,7 +85,7 @@ describe('the shell row', () => {
     expect(await lineOf({ command: 'cd /repo && pnpm test --watch' }, 'none')).toMatchObject({ code: 'pnpm test…' });
     expect((await lineOf({ command: 'pnpm test' }, 'none')).label.textContent).toBe('Running pnpm test');
     expect((await lineOf({ command: 'pnpm test' }, 'done')).label.textContent).toBe('Ran pnpm test');
-    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Failed make build Exit code 2');
+    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Run make build no rule to make target');
   });
 
   it('where the rule refuses the command: the verb and `a command`, with no code', async () => {
@@ -94,8 +94,8 @@ describe('the shell row', () => {
       expect([label.textContent, code]).toEqual([words, null]);
     }
     const failed = await lineOf({ command: 'export TOKEN=abc' }, 'error');
-    expect(failed.label.querySelector('.transcript-cell-reason')?.textContent).toBe('Exit code 2');
-    expect(failed.label.textContent).toBe('Failed to run a command Exit code 2');
+    expect(failed.label.querySelector('.transcript-reason')?.textContent).toBe('no rule to make target');
+    expect(failed.label.textContent).toBe('Run a command no rule to make target');
   });
 });
 
@@ -157,7 +157,7 @@ describe('shell detail', () => {
       b.toolUse('t1', 'Bash', { command: 'make' });
       b.result('t1', `Exit code 2\n${big}`, { isError: true });
     }, 'cell:t1');
-    expect(cell.textContent).toContain('✕ Exit code 2');
+    expect(cell.querySelector('.transcript-shell-heading > .transcript-shell-exit')?.textContent).toBe('exit 2'); // beside the command
     const output = cell.querySelector('pre')!.textContent!;
     expect(output).not.toContain('MIDDLE');
     expect(output).toMatch(/\d+ KB omitted/);
@@ -204,7 +204,7 @@ describe('read detail', () => {
 });
 
 describe('mcp detail', () => {
-  it('renders text blocks as markdown, and Raw shows the JSON', async () => {
+  it('shows its fields and its text as markdown, and the data as sent only once asked for', async () => {
     const { cell } = await expandedCell((b) => {
       b.toolUse('t1', 'mcp__docs__search', { query: 'virtual' });
       b.result('t1', [{ type: 'text', text: 'Found **two** pages' }]);
@@ -212,14 +212,13 @@ describe('mcp detail', () => {
       b.result('t2', 'a', { structured: BASH_RESULT('a') });
     }, 'cell:t1');
     expect(cell.querySelector('[data-streamdown="strong"]')?.textContent).toBe('two');
-    // the word cut (T31): the line above names the server and the tool, so the detail's heading holds only Raw
-    expect(cell.querySelector('.transcript-detail-heading')?.textContent).toBe('Raw');
-    const raw = within(cell).getByRole('button', { name: 'Raw' });
-    expect(raw.getAttribute('aria-pressed')).toBe('false');
+    expect(cell.querySelector('.transcript-field')?.textContent).toBe('Queryvirtual');
+    expect(cell.textContent).not.toContain('"query"');
+    const raw = within(cell).getByRole('button', { name: 'Raw data' });
+    expect(raw.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(raw);
-    expect(raw.getAttribute('aria-pressed')).toBe('true');
-    expect(cell.querySelector('pre')?.textContent).toContain('"query": "virtual"');
-    expect(cell.querySelector('[data-streamdown="strong"]')).toBeNull();
+    expect(raw.getAttribute('aria-expanded')).toBe('true');
+    expect(cell.querySelector('.transcript-raw pre')?.textContent).toContain('"query": "virtual"');
   });
 });
 

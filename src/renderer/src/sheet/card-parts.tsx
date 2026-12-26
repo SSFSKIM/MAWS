@@ -12,7 +12,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
 import { SheetFilesProvider, useCardFiles } from './files';
 import type { SheetHost } from './host';
-import { CloseIcon } from './icons';
+import { CloseIcon, QuestionMark } from './icons';
 import { fileKeyOf, filesKeyOf } from './placed-ink';
 import { ReferenceView } from './ReferenceView';
 import { SealedFrame, useFrameTheme } from '../sealed-frame';
@@ -27,6 +27,24 @@ export const fromOf = (asker: SheetAsker): string | null => (asker === 'main' ? 
 
 /** The card itself, within the `@container` its breakpoint is read from. */
 export const CARD = 'flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg';
+
+/** A small act beside a card's main one. */
+export const QUIET = 'rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
+
+/** An inline card's head: the question first, with what the surface says of it at the end of its line, and what there is
+ * to say of it under it. Its header is a short name for the question, which stands whole right here. */
+export function InlineHead({ question, aside, under }: { question: string; aside?: ReactNode; under?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <QuestionMark className="mt-0.5 size-4 flex-none text-warning" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
+        <p className="m-0 max-w-full min-w-0 flex-[1_1_18rem] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{question}</p>
+        {aside}
+        {under && <div className="flex basis-full flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-fg-muted">{under}</div>}
+      </div>
+    </div>
+  );
+}
 
 /** A card's head and its question. */
 export function CardTitle({ head, question }: { head: ReactNode; question: string }) {

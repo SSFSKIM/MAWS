@@ -357,7 +357,7 @@ it('shows configured servers without inventing connection state or offering a se
   await screen.findByText('notion');
   expect(screen.getByText(/Connection state and tools are unavailable/)).toBeTruthy();
   expect(screen.queryByRole('switch')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Load now' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Start the session to read this' })).toBeNull();
   await waitFor(() => expect(backend.calls.some((call) => call.command === 'customization.inventory')).toBe(true));
   expect(backend.calls.filter((call) => call.command.startsWith('session.'))).toEqual([]);
 });

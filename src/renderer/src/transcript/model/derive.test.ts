@@ -103,11 +103,11 @@ describe('group state machine', () => {
     const g = group(list);
     expect(g.id).toBe(rowId.group('cell:t1' as never));
     expect(g.cells.map((cell) => cell.id)).toEqual(['cell:t1', 'cell:t2', 'cell:t3']);
-    expect(g.summary).toBe('Ran 2 commands, searched code'); // UX wave U2 (O-29): Desktop's caption, its kinds in the order they first occurred
+    expect(g.summary).toBe('Ran pnpm test, ran pnpm lint · 3 steps'); // tool rows: its calls' own words, the checks before the search, then how many there were
     expect(g.state).toBe('completed');
     expect(g.cells[0].classification.startsGroup).toBe(true);
     expect(g.cells[1].classification.startsGroup).toBe(false);
-    expect(find(list, 'divider')).toMatchObject({ toolCalls: 3, state: 'completed', caption: 'Ran 2 commands, searched code' });
+    expect(find(list, 'divider')).toMatchObject({ toolCalls: 3, state: 'completed', parts: ['ran 2 commands', 'searched code'] });
   });
 
   it('flushes the group on a standalone row and starts a new one after it', () => {
@@ -207,9 +207,9 @@ describe('group state machine', () => {
     expect(find(list, 'cell').detail).toMatchObject({ kind: 'shell', command: 'git log', stdout: '2299dcc seed', exitCode: 0 });
   });
 
-  // UX wave U2 (O-29, decision 10): a bookkeeping call is an ordinary step of its run, a part of its caption, and a call
+  // UX wave U2 (O-29, decision 10): a bookkeeping call is an ordinary step of its run and a call
   // of its own: one alone unwraps as any run of one does
-  it('a bookkeeping call is a step of its run and a part of its caption; alone it is the call’s row', () => {
+  it('a bookkeeping call is a step of its run, said after the work; alone it is the call’s row', () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('t1', 'TodoWrite', { todos: [] });
@@ -221,7 +221,7 @@ describe('group state machine', () => {
     expect(kinds(list)).toEqual(['time', 'user', 'group', 'divider']);
     const g = group(list);
     expect(g.cells.map((c) => c.id)).toEqual(['cell:t1', 'cell:t2']);
-    expect(g.summary).toBe('Updated todos, ran a command');
+    expect(g.summary).toBe('Ran a command, updated its steps');
     const alone = builder();
     alone.turn('u1');
     alone.toolUse('t1', 'EnterPlanMode', {});
@@ -230,14 +230,14 @@ describe('group state machine', () => {
     expect(kinds(rows(alone.events))).toEqual(['time', 'user', 'cell', 'divider']);
   });
 
-  it('an active group never unwraps and carries its caption so far', () => {
+  it('an active group never unwraps, and with nothing done yet says what it tries', () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('t1', 'Bash', { command: 'pnpm test' });
     b.emit('tool.progress', { toolUseId: tool('t1'), toolName: 'Bash', elapsedSeconds: 3, taskId: null, heartbeat: true });
     const list = rows(b.events);
     expect(kinds(list)).toEqual(['time', 'user', 'group', 'divider']);
-    expect(group(list)).toMatchObject({ state: 'active', summary: 'Ran a command' });
+    expect(group(list)).toMatchObject({ state: 'active', summary: 'Run pnpm test' }); // the view's line reads the running call itself
     expect(group(list)).not.toHaveProperty('activeLabel');
     expect(group(list).cells[0].status).toBe('running');
     expect(find(list, 'divider')).toMatchObject({ state: 'working' });
@@ -397,9 +397,9 @@ describe('completed divider changed-file counts', () => {
       { path: '/p/b.ts', change: 'update', added: 1, removed: 2, cellId: 'cell:t3' },
     ]);
     const g = group(list);
-    expect(g.summary).toBe('Edited 2 files, created a file');
+    expect(g.summary).toBe('Edited a.ts and b.ts, created new.ts');
     expect(g.counts).toEqual({ added: 5, removed: 3 }); // UX wave U2: the run's finished edits
-    expect(divider).toMatchObject({ caption: 'Edited 2 files, created a file', counts: { added: 5, removed: 3 } });
+    expect(divider).toMatchObject({ parts: ['edited 2 files', 'created a file'], counts: { added: 5, removed: 3 } });
     expect(g.cells[0]).toMatchObject({ label: 'Edited /p/a.ts +2 −1' });
     expect(g.cells[0].detail).toMatchObject({ kind: 'edit', hunks: [hunk], added: 2, removed: 1 });
     expect(g.cells[1]).toMatchObject({ label: 'Created /p/new.ts +2 −0' });
@@ -918,7 +918,7 @@ describe('cross-session rows (E7)', () => {
     b.end(['u1']);
     const list = rows(b.events);
     expect(list.filter((row) => row.kind === 'user').map((row) => row.kind === 'user' && row.text)).toEqual(['prompt u1', 'a peer text in no envelope']);
-    expect(messages(list).map((row) => row.text)).toEqual(['@repo-b: hello from B']);
+    expect(messages(list).map((row) => row.text)).toEqual(['repo-b: hello from B']);
   });
 
   // P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, §J): the owners sminos's frame names for the
@@ -962,11 +962,11 @@ describe('cross-session rows (E7)', () => {
     b.end(['u2']);
     const outbound = messages(rows(b.events)).slice(1);
     expect(outbound.map((row) => [row.direction, row.text, row.peer?.recipient, row.peer?.result, row.peer?.resultText, row.peer?.summary, row.peer?.toolUseId])).toEqual([
-      ['between', '@repo-b: reply', { name: 'repo-b', address: B }, 'sent', null, 'Answer B', 's1'],
-      ['between', '@nobody: hi', { name: null, address: 'nobody' }, 'failed', "No agent named 'nobody' is reachable.", null, 's2'],
-      ['between', '@peer-c: x', { name: null, address: 'peer-c' }, 'failed', 'InputValidationError: bad', null, 's3'],
-      ['between', '@peer-d: waiting', { name: null, address: 'peer-d' }, 'unanswered', null, null, 's4'], // its turn ended with no result (scale-review C scalpel-1#1)
-      ['between', '@2: unnamed', { name: null, address: 'uds:/tmp/cc-socks/2.sock' }, 'unanswered', null, null, 's5'],
+      ['between', 'repo-b: reply', { name: 'repo-b', address: B }, 'sent', null, 'Answer B', 's1'],
+      ['between', 'nobody: hi', { name: null, address: 'nobody' }, 'failed', "No agent named 'nobody' is reachable.", null, 's2'],
+      ['between', 'peer-c: x', { name: null, address: 'peer-c' }, 'failed', 'InputValidationError: bad', null, 's3'],
+      ['between', 'peer-d: waiting', { name: null, address: 'peer-d' }, 'unanswered', null, null, 's4'], // its turn ended with no result (scale-review C scalpel-1#1)
+      ['between', '2: unnamed', { name: null, address: 'uds:/tmp/cc-socks/2.sock' }, 'unanswered', null, null, 's5'],
     ]);
     expect(outbound[0]!.peer).toMatchObject({ sender: null, body: 'reply\nmore', preview: 'reply', replyTo: null });
     const folded = messages(rowsOf(reduce(b.events)));
@@ -1038,8 +1038,8 @@ describe('cross-session rows (E7)', () => {
     it('reads a SendMessage to it between without a lookup, and to_child named by the lookup with one, by id or name; so does its message back', () => {
       const bare = messages(rows(unknownAgent().events));
       expect(bare.map((row) => [row.direction, row.text])).toEqual([
-        ['between', '@a912e224: by id'],
-        ['between', '@surveyor: by name'],
+        ['between', 'a912e224: by id'],
+        ['between', 'surveyor: by name'],
         ['from_child', 'a912e224: a note back'],
       ]);
       const named = messages(rowsOf(withAllExpanded(withAgents(reduce(unknownAgent().events), LOOKUP))));
@@ -1115,7 +1115,7 @@ describe('the turn’s line (O-15; decision 9)', () => {
     return dividerCopy({ ...d, durationMs: d.summary.durationMs ?? 0 });
   };
 
-  it('a running turn carries no caption and its finished edits’ counts: an edit in flight adds nothing, a call in the background holds nothing back', () => {
+  it('a running turn has its finished edits’ counts and no parts yet: an edit in flight adds nothing, a call in the background holds nothing back', () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('t1', 'Edit', { file_path: '/w/a.ts', old_string: 'x', new_string: 'y' });
@@ -1126,16 +1126,16 @@ describe('the turn’s line (O-15; decision 9)', () => {
     b.toolUse('t3', 'Edit', { file_path: '/w/b.ts', old_string: 'p', new_string: 'q' });
     const list = rowsOf(reduce(b.events));
     const divider = find(list, 'divider');
-    expect(divider).toMatchObject({ state: 'working', caption: '', parts: [], counts: { added: 3, removed: 1 } });
+    expect(divider).toMatchObject({ state: 'working', parts: [], counts: { added: 3, removed: 1 } });
     expect(group(list).cells.map((cell) => [cell.toolUseId, cell.status, cell.background])).toEqual([['t1', 'done', false], ['t2', 'running', true], ['t3', 'running', false]]);
     b.result('t3', 'ok', { structured: { filePath: '/w/b.ts', ...PATCH(2, 2) } });
     b.end(['u1'], { durationMs: 72_000 });
     const after = rowsOf(reduce(b.events));
-    expect(find(after, 'divider')).toMatchObject({ state: 'completed', caption: 'Edited 2 files, ran a command', parts: ['edited 2 files', 'ran a command'], counts: { added: 5, removed: 3 } });
-    expect(line(after)).toBe('1m 12s · Edited 2 files, ran a command +5 −3');
+    expect(find(after, 'divider')).toMatchObject({ state: 'completed', parts: ['edited 2 files', 'ran a command'], counts: { added: 5, removed: 3 } });
+    expect(line(after)).toBe('1m 12s · 2 files +5 −3');
   });
 
-  it('a stopped turn keeps its verb and gains the caption; denied and auto-denied counts follow it', () => {
+  it('a stopped turn keeps its verb, the denied and auto-denied counts after it', () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('t1', 'Bash', { command: 'rm -rf build' });
@@ -1146,11 +1146,11 @@ describe('the turn’s line (O-15; decision 9)', () => {
     b.end(['u1'], { isError: true, result: 'error_during_execution', terminalReason: 'aborted_tools', durationMs: 9_000 });
     const list = rows(b.events);
     // the refused calls stand alone and are no part; the call the Stop left unfinished is the turn's one step
-    expect(find(list, 'divider')).toMatchObject({ state: 'stopped', caption: 'Searched code (1 stopped)', denied: 1, autoDenied: 1 });
-    expect(line(list)).toBe('You stopped after 9s · Searched code (1 stopped) · 1 denied · 1 auto-denied');
+    expect(find(list, 'divider')).toMatchObject({ state: 'stopped', parts: ['searched code (1 stopped)'], denied: 1, autoDenied: 1 });
+    expect(line(list)).toBe('You stopped after 9s · 1 denied · 1 auto-denied');
   });
 
-  it('an engine’s turn with one answer and no work has no line; with one call it reads `Continued · …` and the call', () => {
+  it('an engine’s turn with one answer and no work has no line; with one call it reads `Continued · …`', () => {
     const b = builder();
     b.emit('turn.started', { userMessageUuid: null, origin: 'engine' });
     b.text('m1', 0, 'All quiet.');
@@ -1163,7 +1163,7 @@ describe('the turn’s line (O-15; decision 9)', () => {
     b.end([], { origin: 'task-notification' });
     const list = rows(b.events);
     expect(list.filter((row) => row.kind === 'divider')).toHaveLength(1);
-    expect(line(list)).toBe('Continued · 1s · Ran a command');
+    expect(line(list)).toBe('Continued · 1s');
   });
 });
 
@@ -1276,7 +1276,7 @@ describe('the line of a turn an answer opened', () => {
     expect(kinds(list)).toEqual(['assistant_text', 'divider']);
     const line = find(list, 'divider');
     expect(line.opener).toMatchObject({ class: 'answer' });
-    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toBe('1s · Ran a command');
+    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toBe('1s');
   });
 });
 

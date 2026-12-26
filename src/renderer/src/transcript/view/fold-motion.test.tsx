@@ -5,7 +5,7 @@
 // Layout is stubbed (`test-support/motion-layout.ts`). Every text is invented.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../stores/transcript';
 import { advance, closing, opening, restoreMotionLayout, stubMotionLayout, type MotionStart } from '../../test-support/motion-layout';
 import { mirrorRows } from '../../owner/view/mirror';
@@ -51,6 +51,10 @@ it('a bounded preview, a long message’s Show more, opens from its bound over 3
 
 // The rows a fold adds to the list or takes from it: each mounts through the motion, as a turn's work area does.
 describe('a fold whose body is rows of the list', () => {
+  // The rows that mount within 300 ms of the press grow in, a window read off the real clock: held still here, or a slow
+  // machine mounts them after it.
+  beforeEach(() => void vi.spyOn(performance, 'now').mockReturnValue(1000));
+
   // A list of rows through `RowView`, as `Transcript` draws them, with one motion for the mount.
   function List({ storeKey, rows }: { storeKey: string; rows: readonly Row[] }) {
     const [motion] = useState(() => new WorkMotion());

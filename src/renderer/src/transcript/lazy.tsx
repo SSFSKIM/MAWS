@@ -5,6 +5,9 @@
 // loaded a component shows nothing. A module the entry reaches imports Markdown from here, never from view/markdown: a
 // static import there moves it into the entry, and Vite's build says so ("dynamically imported by … but also
 // statically imported by …"). The list comes through view/transcript-view.ts.
+// Evaluated before the chunks below start to load: the view's graph reaches it too (Error.tsx, through the action
+// table), and a suite's module runner would hand that load the store half made (the cycle the note at the end tells of)
+import '../stores/layout';
 import { lazy, Suspense, useState, type ComponentType } from 'react';
 import type { MarkdownProps } from './view/markdown/Markdown';
 import type { TranscriptProps } from './view/Transcript';

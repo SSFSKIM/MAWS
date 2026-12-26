@@ -142,6 +142,23 @@ describe('live thinking label', () => {
     expect(shimmer().dataset.warmth).toBe('1');
   });
 
+  // Chromium tells of an end again when a finished animation's start is moved past now
+  it('sweeps every four seconds: an end told twice moves the next sweep once', async () => {
+    const store = await storeWith(streaming().b.events);
+    renderRow(rowOf(store.rows(), 'thinking'), { storeKey: store.key });
+    const sweep = { startTime: 1_000, playState: 'finished' };
+    shimmer().getAnimations = () => [sweep as unknown as Animation];
+    Object.defineProperty(document, 'timeline', { configurable: true, value: { currentTime: 2_600 } });
+    try {
+      fireEvent.animationEnd(shimmer());
+      sweep.playState = 'running';
+      fireEvent.animationEnd(shimmer());
+      expect(sweep.startTime).toBe(5_000);
+    } finally {
+      delete (document as { timeline?: unknown }).timeline;
+    }
+  });
+
   it('without a live process follows the events, not the clock', async () => {
     const { b, delta } = streaming();
     const store = await storeWith(b.events);
@@ -177,7 +194,7 @@ describe('live thinking label', () => {
   });
 
   // UX wave U2 (O-29): an active run of one is one line; with no thought streaming it has no live label
-  it('an active run whose call is done and with no thought streaming reads its caption, without a live label', async () => {
+  it('an active run whose call is done and with no thought streaming reads what was done, without a live label', async () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('t1', 'Bash', { command: 'ls' });
@@ -187,8 +204,8 @@ describe('live thinking label', () => {
     expect(group.state).toBe('active');
     expect(rowOf(store.rows(), 'divider').state).toBe('working');
     renderRow(group, { storeKey: store.key });
-    expect(screen.getByRole('button', { name: 'Ran a command', expanded: false })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Ran ls' })).toBeNull(); // folded: the call's row is not mounted
+    expect(screen.getByRole('button', { name: 'Ran ls', expanded: false }).classList.contains('transcript-run-line')).toBe(true);
+    expect(document.querySelector('[data-cell-id]')).toBeNull(); // folded: the call's row is not mounted
     expect(shimmer()).toBeNull();
   });
 });
@@ -221,9 +238,9 @@ describe('group and cell disclosure', () => {
     const view = renderRow(group, { storeKey: store.key });
     expect(view.container.querySelector('[data-cell-count]')?.getAttribute('data-cell-count')).toBe('2');
     expect(view.container.querySelectorAll('[data-cell-id]')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Ran 2 commands', expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ran ls\s*, ran pwd$/, expanded: false }));
     view.rerenderRow(rowOf(store.rows(), 'group'));
-    expect(screen.getByRole('button', { name: 'Ran 2 commands', expanded: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Ran ls\s*, ran pwd$/, expanded: true })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /^Ran (ls|pwd)$/, expanded: false }).map((button) => button.textContent)).toEqual(['Ran ls', 'Ran pwd']);
     const cells = view.container.querySelectorAll('[data-cell-id]');
     expect(Array.from(cells, (cell) => cell.getAttribute('data-cell-id'))).toEqual(['cell:t1', 'cell:t2']);

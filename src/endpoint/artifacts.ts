@@ -26,7 +26,8 @@
 // before credit can let it go.
 import type { ClientRef } from '@shared/ipc/client';
 import type { SessionTarget } from './sources';
-import { placeArtifact, type PlacedSession, type Placing, type Resolved } from './targets';
+import type { SessionRanks } from './authorize';
+import { placeArtifact, type PlacedSession, type Placement, type Placing, type Resolved } from './targets';
 
 /** How many artifacts' placements one channel keeps. */
 export const ARTIFACT_RANKS_KEPT = 256;
@@ -42,6 +43,14 @@ export function holdsArtifact<S = PlacedSession>(artifact: { readonly sessions: 
   if (ownsMachine) return true;
   return !artifact.orphan && artifact.sessions.some(holds);
 }
+
+/**
+ * 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md, Binding 4): a session a stored artifact is
+ * linked to, ranked on the record sminos holds of its engine session, whichever lane holds it (at most one does): a
+ * terminal session's links count as those of one MAWS runs.
+ */
+export const holdsLinked = (ranks: Pick<SessionRanks, 'holds'>, placement: Placement, grade: Parameters<SessionRanks['holds']>[1]): boolean =>
+  ranks.holds(placement, grade) || (placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, grade));
 
 /** A placement read through the cache, and whether its entry still stands (nothing dropped it since). */
 export type CachedPlacement = { resolved: Resolved; current(): boolean };

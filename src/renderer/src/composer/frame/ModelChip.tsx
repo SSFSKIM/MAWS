@@ -6,6 +6,7 @@ import { Popover } from 'radix-ui';
 import { Tip } from '../../ui/tip';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { useMachineModels } from '../../stores/lane-a';
 import { closeChipWidget, requestChipWidget, useComposerStore } from '../../stores/composer';
 import { SELECTOR } from '../../widgets/copy';
 import { slashWidget, useRegisteredWidgets } from '../mentions/widgets';
@@ -13,7 +14,7 @@ import type { ModelBinding } from './bindings';
 import { CHIP } from './chip-style';
 import { useDraftShown } from './draft-shown';
 
-// The tooltip: the row's whole display name and the alias ("Opus 5.5 (1M context) · opus"), once where they are one.
+// The tooltip: the row's whole display name and the alias ("GLM 5.3 (OpenRouter) · glm-5.3"), once where they are one.
 const tooltipOf = ({ name }: ModelBinding): string => (name === null ? 'Model and effort' : name.alias === null || name.alias === name.display ? name.display : `${name.display} · ${name.alias}`);
 
 const chipWidget = (name: string) => {
@@ -23,6 +24,7 @@ const chipWidget = (name: string) => {
 
 export function ModelChip({ appSessionId, binding, onOpen, onClosed }: { appSessionId: AppSessionId; binding: ModelBinding; onOpen?(): void; onClosed?(): void }) {
   useRegisteredWidgets(); // the chip opens once C11's registrations land
+  useMachineModels(appSessionId); // a terminal session's names are its machine's
   const open = useComposerStore((s) => s.chipWidgets.get(appSessionId) ?? null);
   const nonce = open?.nonce ?? null;
   // an open menu reads the engine's models (the composer's `onOpen`), however it was opened

@@ -2808,7 +2808,7 @@ test('(destinations, both ways) the peer leaves Settings and Customize as tabs, 
 //   (side column, to the peer)    this build opens Review, keeps two terminals for every session and selects the
 //                                 second with no session shown, opens an artifact beside the session, drags the
 //                                 narrow width to exactly 380, moves Review below, drags the bar, resets the wide width,
-//                                 hides the column and folds Environment; its relaunch shows the hidden column, then both
+//                                 hides the column and opens the Environment card; its relaunch shows the hidden column, then both
 //                                 groups on one click, and hides it again; the peer draws its cards, then on a click its
 //                                 surface at its automatic width, its sidebar and tab in front as left, the artifact's
 //                                 record, says nothing of an invalid value, and writes its two surfaces; with no session
@@ -2954,7 +2954,7 @@ test('(side column, from the peer) two surfaces the peer stacked open as two gro
         const { added } = sideOf(s, address);
         return [(added['panelTools.groups'] as { version?: number } | undefined)?.version, added['panelTools.widths'], added['cards.open']];
       }, { timeout: 20_000, message: 'the first read wrote the three keys' })
-      .toEqual([1, { version: 1, wide: dragged, narrow: null }, { version: 1, open: ['environment'] }]);
+      .toEqual([1, { version: 1, wide: dragged, narrow: null }, { version: 1, open: [] }]);
     // the session: Files above and Review below in view, the pinned terminal in the strip, no Session info tab, at the
     // peer's width
     await showSession(run.page, id, session);
@@ -2999,7 +2999,7 @@ test('(side column, from the peer) two surfaces the peer stacked open as two gro
   });
 });
 
-test('(side column, to the peer) two groups, a hidden column, a folded card and the two widths this build stored are drawn by the peer as its cards and then its surfaces, kept through its own write, and are here again as they were left, the widths too', async () => {
+test('(side column, to the peer) two groups, a hidden column, an opened card and the two widths this build stored are drawn by the peer as its cards and then its surfaces, kept through its own write, and are here again as they were left, the widths too', async () => {
   const { here, peer } = builds();
   test.skip(storesGroups(peer), storesGroupsWhy(peer));
   await withScratch('xb-side-to', async (s) => {
@@ -3079,32 +3079,32 @@ test('(side column, to the peer) two groups, a hidden column, a folded card and 
         return [side.added['panelTools.widths'], side.width, side.inView, side.lower?.tabs, side.lower !== null && side.lower.share !== 0.5, artifactTab !== undefined && artifactTab in side.params];
       }, { timeout: 20_000, message: `${here.label} wrote the widths, the two tabs in view, the lower group and the artifact's params` })
       .toEqual([{ version: 1, wide: null, narrow: F_AUTOMATIC_WIDTH }, F_AUTOMATIC_WIDTH, ['artifacts', 'review'], ['review'], true, true]);
-    // the column hidden (the cards show), Environment folded
+    // the column hidden (the cards show), the Environment card opened
     await sideColumn(run.page).getByRole('button', { name: 'Hide side column', exact: true }).click();
     await expect(sessionCards(run.page), 'the cards in the hidden column’s place').toBeVisible();
     await expect(sideGroup(run.page, 'upper')).toHaveCount(0);
     const environment = sessionCard(run.page, 'Environment').getByRole('button', { name: /^Environment/ });
-    await expect(environment, 'Environment open by default').toHaveAttribute('aria-expanded', 'true');
+    await expect(environment, 'Environment folded by default').toHaveAttribute('aria-expanded', 'false');
     await environment.click();
-    await expect(environment).toHaveAttribute('aria-expanded', 'false');
+    await expect(environment).toHaveAttribute('aria-expanded', 'true');
     await expect
       .poll(() => {
         const side = sideOf(s, address);
         return [side.inView, side.lower?.tabs, side.added['cards.open']];
       }, { timeout: 20_000, message: `${here.label} wrote the hidden column and the fold` })
-      .toEqual([[], ['review'], { version: 1, open: [] }]);
+      .toEqual([[], ['review'], { version: 1, open: ['environment'] }]);
     expect(run.maws.consoleErrors()).toEqual([]);
     await s.quit(run);
-    said.push(`  ${here.label}: the artifact and the terminal above, Review below, the bar at ${share} %, narrow 380, wide automatic (${wide}), the column hidden, Environment folded`);
+    said.push(`  ${here.label}: the artifact and the terminal above, Review below, the bar at ${share} %, narrow 380, wide automatic (${wide}), the column hidden, Environment open`);
 
-    // this build again: the hidden column (the cards, Environment folded); one click on Review shows both groups with
+    // this build again: the hidden column (the cards, Environment open); one click on Review shows both groups with
     // their tabs as left and the bar where it was; hidden again
     const relaunch = await s.launch();
     await s.ready(relaunch.page);
     await showSession(relaunch.page, id, session);
     await expect(sessionCards(relaunch.page), 'the column still hidden').toBeVisible({ timeout: 20_000 });
     await expect(sideGroup(relaunch.page, 'upper')).toHaveCount(0);
-    await expect(sessionCard(relaunch.page, 'Environment').getByRole('button', { name: /^Environment/ }), 'Environment still folded').toHaveAttribute('aria-expanded', 'false');
+    await expect(sessionCard(relaunch.page, 'Environment').getByRole('button', { name: /^Environment/ }), 'Environment still open').toHaveAttribute('aria-expanded', 'true');
     await chooseTool(relaunch.page, 'Review');
     await expect(sideGroup(relaunch.page, 'upper'), 'the artifact above').toHaveAttribute('aria-label', 'Artifacts', { timeout: 20_000 });
     await expect(sideGroup(relaunch.page, 'lower'), 'Review below').toHaveAttribute('aria-label', 'Review');
@@ -5945,7 +5945,7 @@ async function startCommentParent(page: Page, repo: string): Promise<AppSessionI
   const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
   value(await invoke(page, 'session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } }));
   value(await invoke(page, 'session.start', { appSessionId: id, message: { content: U5B_FIRST_PROMPT, display: U5B_FIRST_PROMPT }, options: {} }));
-  await expect(page.locator('[data-region="main"]').getByText(U5B_FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-region="main"] [data-transcript-scroller]').getByText(U5B_FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => (await statusOf(page, id)).turn, { timeout: 20_000 }).toBeNull();
   return id;
 }
@@ -6394,7 +6394,7 @@ test('(to-human, from the peer) a lane-on session the peer started and kept is d
     await showSession(second.page, id, `session:${await addressed(second.page, id)}`);
     const main = second.page.locator('[data-region="main"]');
     await expect(main.getByText(TO_HUMAN_ROWS.said, { exact: true }), 'the message').toBeVisible({ timeout: 20_000 });
-    await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the work’s record line').toHaveText('› working record');
+    await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the work’s record line').toHaveText(/^› /);
     await expect(main.locator('[data-view-switch]'), 'the switch above the composer').toHaveText('to-human view · full transcript ›');
     await expect(main.getByRole('group', { name: 'Session view', exact: true }), 'no bar').toHaveCount(0);
     await expect(main.locator('[data-owner-bar]')).toHaveCount(0);
@@ -6458,7 +6458,7 @@ test('(to-human, to the peer) a session this build launched at 9, with new summa
       await expect(peerBar(theirs.page), `${peer.label} draws its bar`).toBeVisible({ timeout: 20_000 });
       await expect(peerRecordRow(theirs.page).first(), `${peer.label} draws its record row`).toContainText('Working record');
     } else {
-      await expect(recordLine(theirs.page), `${peer.label} draws MAWS's mirror: the record line`).toHaveText('› working record', { timeout: 20_000 });
+      await expect(recordLine(theirs.page), `${peer.label} draws MAWS's mirror: the record line`).toHaveText(/^› /, { timeout: 20_000 });
       await expect(peerBar(theirs.page), `${peer.label} draws no bar`).toHaveCount(0);
     }
     await startResume(theirs, peer, id);
@@ -6540,7 +6540,7 @@ test('(to-human, on the peer’s daemon) this build’s window on the peer’s u
       await showSession(run.page, id, `session:${await addressed(run.page, id)}`);
       const main = run.page.locator('[data-region="main"]');
       await expect(main.getByText(TO_HUMAN_ROWS.said, { exact: true }), 'the message').toBeVisible({ timeout: 20_000 });
-      await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the mirror’s record line').toHaveText('› working record');
+      await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the mirror’s record line').toHaveText(/^› /);
       await expect(main.locator('[data-view-switch]'), 'the mirror’s switch').toHaveText('to-human view · full transcript ›');
       await expect(main.getByRole('group', { name: 'Session view', exact: true }), 'no bar').toHaveCount(0);
       expect(run.output().split('\n').filter((l) => MAIN_REFUSES.test(l)), `${here.label}'s main refuses nothing`).toEqual([]);

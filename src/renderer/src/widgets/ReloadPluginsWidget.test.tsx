@@ -82,12 +82,12 @@ describe('/reload-plugins', () => {
     useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]), records: new Map([[ID, record(ID)]]) });
     act(() => void backend.emitStatus(BARE, { process: 'exited' })); // the backend's engine and the store alike
     mount();
-    expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy(); // the word cut (P519): Load now alone
+    expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy(); // the word cut (P519): Load now alone
     expect(screen.queryByText(/not running/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reload plugins' })).toBeNull();
     expect(reloads()).toEqual([]);
     expect(backend.calls.filter((c) => c.command === 'session.acquire')).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Load now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to read this' }));
     await waitFor(() => expect(reloads()).toHaveLength(1));
     expect(backend.calls.filter((c) => c.command === 'session.acquire').map((c) => c.input)).toEqual([{ appSessionId: BARE, reason: 'read' }]);
     offStatus();

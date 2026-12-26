@@ -18,6 +18,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { validateBrowserUrl } from '@shared/browser/url';
 import { ipc } from '../../ipc/client';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
+import { Standing } from '../../ui/standing';
 import { BROWSER_COPY } from './copy';
 import { openForward, type ForwardTarget } from './forward';
 import { BrowserIcon } from './icons';
@@ -66,7 +67,7 @@ export class BrowserHandle {
 
 function BrowserBody({ ctx }: { state: BrowserHandle; ctx: PanelToolContext }) {
   if (ctx.appSessionId === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{BROWSER_COPY.noSession}</p>;
+    return <Standing state={{ kind: 'nothing', title: BROWSER_COPY.noSession }} />;
   }
   return <BrowserView key={ctx.appSessionId} appSessionId={ctx.appSessionId} surface="panel" visible={ctx.visible} />; // P5 O17 M10: visible
 }

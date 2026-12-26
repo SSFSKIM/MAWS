@@ -43,8 +43,8 @@ import type {
 } from '@shared/ipc/schema/scm';
 import { coversHome } from '@shared/machine/machine-home';
 import type { SpineView } from '@shared/spine/view';
-import { workingFolder } from '@shared/sessions/working-folder';
-import { admittedFolder } from '../files/allowlist';
+import { managedWorktree, workingFolder } from '@shared/sessions/working-folder';
+import { admittedFolder, goneCheckout } from '../files/allowlist';
 import { FILES_REFUSAL } from '../files/service';
 import { defaultRemote as defaultRemoteOf, remoteHeadBranch } from '../git/default-base';
 import type { MutateRun } from '../git/mutate';
@@ -85,6 +85,7 @@ export interface ScmServiceDeps {
   mutate: MutateRun;
   refresh(directory: string): void; // GitService.refresh: the watcher re-reads the root after a mutation
   captured: () => Promise<Record<string, string>>; // the login-shell capture (the roots' engineEnv): the trust reader's env and both runners' base
+  shellAnswered?(): boolean; // whether `captured` is the shell's own answer yet; absent, it is
   env: NodeJS.ProcessEnv; // MAWS_GIT, MAWS_GH only
   emit(event: ScmRemoteOutput): void;
   spawn?: SpawnFn; // the remote runner's and gh reads' seam for tests
@@ -259,21 +260,22 @@ export class ScmService {
   // The current branch's PR and its checks. Without an answer to ask for (untrusted, not a repository, detached, no
   // remote, gh missing or signed out) `pr` is null and `error` names the refusal; a failure to ask is gh's reason. An
   // answer is kept 60 s per checkout and branch, a failure is not, nor one a run of the checkout ended under; `refresh`
-  // asks gh again and probes gh itself again.
+  // asks gh again and probes gh itself again. A checkout that is gone is asked about by the branch recorded for it, from
+  // a checkout of its repository that is left (`pullPlace`): never about the branch that one is on.
   async prState({ appSessionId, refresh }: ScmPrStateInput, guard?: FolderGuard): Promise<ScmPrState> {
-    const { checkout } = await this.capture(appSessionId, guard);
-    const [trusted, gh] = await Promise.all([this.trust(checkout).then((trust) => trust.trusted), this.gh(refresh)]);
+    const { checkout, left } = await this.pullPlace(appSessionId, guard);
+    const [trusted, gh] = await Promise.all([checkout !== null && this.trust(checkout).then((trust) => trust.trusted), this.gh(refresh)]);
     const answer = (branch: string | null, error: string | null, pr: ScmPrState['pr'] = null): ScmPrState =>
       ({ checkedAt: new Date(this.now()).toISOString(), branch, gh, pr, error });
+    if (checkout === null) return answer(null, 'not_repository');
     if (!trusted) return answer(null, 'untrusted');
-    let status: GitStatus;
+    let branch: string | null;
     try {
-      status = await this.deps.status(checkout);
+      branch = left === null ? (await this.deps.status(checkout)).branch : left.branch;
     } catch (error) {
       if (error instanceof NotARepositoryError) return answer(null, 'not_repository');
       throw error;
     }
-    const branch = status.branch;
     if (branch === null) return answer(null, 'detached');
     if ((await this.remoteNames(checkout, await this.pushReader())).length === 0) return answer(branch, 'no_remote');
     if (gh.state === 'missing') return answer(branch, 'gh_missing');
@@ -348,6 +350,18 @@ export class ScmService {
     return this.captureOf(this.recordOf(appSessionId), guard);
   }
 
+  // Where a session's pull request is asked about: its working folder; and once that is gone (2026-12-23, the working
+  // folder's plan, Decision Log 26), the folder it is filed in, or the checkout the engine made its worktree in, with the
+  // branch the record keeps for the one that is gone. The disk is asked too: the record learns it at the session's next row.
+  private async pullPlace(appSessionId: AppSessionId, guard?: FolderGuard): Promise<{ checkout: string | null; left: { branch: string | null } | null }> {
+    const record = this.recordOf(appSessionId);
+    const gone = await goneCheckout(record);
+    if (gone === null) return { checkout: (await this.captureOf(record, guard)).checkout, left: null };
+    const checkout = gone.runsIn ?? managedWorktree(gone.path)?.main ?? null; // null: nowhere left to ask from
+    if (checkout !== null) await guard?.(checkout);
+    return { checkout, left: { branch: gone.branch } };
+  }
+
   // The record a request reads once; an act takes it at its call (`admitted`), a read inside `capture`.
   private recordOf(appSessionId: AppSessionId): SessionRecord {
     const record = this.deps.view.record(appSessionId);
@@ -408,13 +422,16 @@ export class ScmService {
     if (!refresh && kept !== null && this.now() - kept.at < GH_PROBE_KEPT_MS) return kept.value;
     const value = (async (): Promise<ScmGhState> => {
       const captured = await this.deps.captured();
+      // a gh not had without the shell's own answer proves nothing: its PATH may hold one, its variables the sign-in
+      const unsure: ScmGhState | null = this.deps.shellAnswered?.() === false ? { state: 'missing', unsure: 'shell' } : null;
       const path = await ghProgram(childEnvironment(captured, 'remote'), this.deps.env);
-      if (path === null) return { state: 'missing' };
+      if (path === null) return unsure ?? { state: 'missing' };
       const [version, auth] = await Promise.all([
         this.collect(path, ['--version'], GH_PROBE_CWD, captured),
         this.collect(path, ['auth', 'status', '--active'], GH_PROBE_CWD, captured),
       ]);
-      return readGhProbe(path, version, auth);
+      const read = readGhProbe(path, version, auth);
+      return read.state === 'ready' ? read : (unsure ?? read);
     })();
     const probe = { at: this.now(), value };
     this.ghProbe = probe;

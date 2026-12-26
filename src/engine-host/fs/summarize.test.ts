@@ -158,6 +158,18 @@ describe('head and tail summary', () => {
   });
 
   // W11 (I1): an empty first text block titled the session blank; the block with words is the prompt
+  it('a prompt a plugin submitted is not the person’s: the session is titled by what the person wrote after it, and by nothing while they wrote nothing', () => {
+    const framed = 'The tracker plugin sent a message:\nItem 7 changed state.\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.';
+    const byPlugin = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', origin: { kind: 'plugin', name: 'tracker' }, promptSource: 'system', pluginPrompt: { name: 'tracker', text: 'Item 7 changed state.' }, message: { role: 'user', content: framed } });
+    const lastPrompt = line({ type: 'last-prompt', lastPrompt: framed.replaceAll('\n', ' '), sessionId: 'S' });
+    const titled = (text: string) => {
+      const bytes = Buffer.from(text, 'utf8');
+      return summarize(bytes, bytes, { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p').firstPrompt;
+    };
+    expect(titled(byPlugin + lastPrompt + line({ type: 'user', uuid: 'u2', parentUuid: 'u1', message: { role: 'user', content: 'Close item 8 too' } }))).toBe('Close item 8 too');
+    expect(titled(byPlugin + lastPrompt)).toBeNull();
+  });
+
   it('an empty text block is no prompt: the first block with words is, else the next user record', () => {
     const text =
       line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', message: { role: 'user', content: [{ type: 'text', text: '' }, { type: 'text', text: 'Fix the drag handle' }] } }) +

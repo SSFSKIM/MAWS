@@ -7,12 +7,57 @@ import type { ToolUseId } from '../graph/ids';
 import { waitsOnAnswer } from './kinds';
 import { isSheetItem } from './sheet-item';
 import { isBoardItem } from './board-item';
+import { questionSentence } from '../sheet/words';
 
 const at = (item: AttentionItem) => Date.parse(item.createdAt);
 
-/** A session's waiting requests, oldest first (`createdAt`, then id): its items for which `waitsOnAnswer` holds. */
+const inOrder = (a: AttentionItem, b: AttentionItem) => at(a) - at(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+const aged = new WeakMap<AttentionItem, AttentionItem>(); // an item with an older one's age, the same object while neither changes
+function withAge(item: AttentionItem, other: AttentionItem): AttentionItem {
+  if (at(other) >= at(item)) return item;
+  const held = aged.get(item);
+  if (held?.createdAt === other.createdAt) return held;
+  const older = { ...item, createdAt: other.createdAt };
+  aged.set(item, older);
+  return older;
+}
+
+/**
+ * One question of a session once. A question asked without waiting reaches this list by up to three ways: its place on
+ * the session's sheet, its request over the terminal's bridge, and the dialog the terminal opens for it when the person
+ * presses answer there. Listed beside each other they are one question asked twice, so the one that is open to be answered
+ * stands for all of them, the dialog before the request before the sheet, with the age of the oldest: a request's time is
+ * when this app first saw it, not when it was asked.
+ *
+ * The same question is: on the sheet and over the bridge, one call and one sentence (a call may ask several, and each keeps
+ * its line but the one the request names); a dialog and a request, one asker and the first question word for word. Two that
+ * differ in any of it both stay.
+ */
+export function askedOnce(items: readonly AttentionItem[]): AttentionItem[] {
+  const asked = (item: AttentionItem) => item.kind === 'async_input' && !isSheetItem(item.id) && !isBoardItem(item.id);
+  if (!items.some(asked)) return [...items];
+  const list = new Map(items.map((item) => [item.id, item]));
+  const join = (kept: AttentionItem, dropped: AttentionItem) => {
+    list.set(kept.id, withAge(list.get(kept.id)!, list.get(dropped.id)!));
+    list.delete(dropped.id);
+  };
+  const opened = new Set<string>(); // a dialog answers one request: another of the same words waits beside it
+  for (const request of items.filter(asked).sort(inOrder)) {
+    const sentence = questionSentence(request.summary);
+    const listed = items.find((item) => isSheetItem(item.id) && item.appSessionId === request.appSessionId && item.request.toolUseId !== null && item.request.toolUseId === request.request.toolUseId && item.summary === sentence);
+    if (listed !== undefined && list.has(listed.id)) join(request, listed);
+    const dialog = items.find((item) => item.kind === 'question' && !opened.has(item.id) && item.appSessionId === request.appSessionId && item.request.agentId === request.request.agentId && item.summary === request.summary);
+    if (dialog === undefined) continue;
+    opened.add(dialog.id);
+    join(dialog, request);
+  }
+  return [...list.values()];
+}
+
+/** A session's waiting requests, oldest first (`createdAt`, then id): its items for which `waitsOnAnswer` holds, each question once. */
 export function waitingRequests(items: readonly AttentionItem[]): AttentionItem[] {
-  return items.filter(waitsOnAnswer).sort((a, b) => at(a) - at(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return askedOnce(items.filter(waitsOnAnswer)).sort(inOrder);
 }
 
 /** The kinds answered in a form in the call's row: `question`, `plan`, `async_input`. Every other kind of the list is a card at the end. */
@@ -39,10 +84,13 @@ export interface Placed { item: AttentionItem; place: 'row' | 'end' }
  * `agent`: null for a session's own transcript, which lists every request of the session; an agent's id for that
  * agent's transcript, which lists only the requests whose `request.agentId` is the id.
  * A form-kind request is at `row` when `drawn` has its call, else at `end`; every other kind is at `end`. A sheet
- * question's item and a board item are not placed.
+ * question's item and a board item are not placed. A transcript draws a question at its call and the dialog opened for it at
+ * the end, each where it is, so nothing is joined here (`askedOnce`).
  */
 export function placeWaiting(items: readonly AttentionItem[], drawn: ReadonlySet<ToolUseId>, agent: string | null): Placed[] {
-  return waitingRequests(items)
+  return items
+    .filter(waitsOnAnswer)
+    .sort(inOrder)
     .filter((item) => !isSheetItem(item.id) && !isBoardItem(item.id) && (agent === null || item.request.agentId === agent))
     .map((item) => ({ item, place: FORM_KINDS.has(item.kind) && item.request.toolUseId !== null && drawn.has(item.request.toolUseId) ? 'row' : 'end' }));
 }

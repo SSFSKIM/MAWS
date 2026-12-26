@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPeersSender, type PeersSender } from './send';
 import { atLeast, PEERS_SEND_FLOOR } from './version';
+import { knownShell } from '../../../test/support/known-shell';
 
 /** The real sminos to run, or why there is none here. */
 function realSminos(): { command: string; scripts: string } | { why: string } {
@@ -70,7 +71,7 @@ function sender(): PeersSender {
   if (!('command' in found)) throw new Error(reason);
   return createPeersSender({
     home: Promise.resolve(env.SMINOS_HOME!),
-    shell: Promise.resolve(env),
+    shell: knownShell(env),
     env: { MAWS_SMINOS_CLI: found.command },
     configHome: Promise.resolve(join(root, 'h', '.claude')),
     locate: { underTest: true },

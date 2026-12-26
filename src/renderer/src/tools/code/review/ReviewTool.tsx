@@ -8,13 +8,17 @@ import { ReviewIcon } from '../../../ui/workspace-icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
+import { useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
+import { Standing } from '../../../ui/standing';
 import { REVIEW_COPY } from '../copy';
 import type { ReviewParams } from './review-model';
 import { useReview } from './review-store';
 import { ReviewShell } from './ReviewShell';
 import { ReviewSummary } from './ReviewSummary';
 import { applyRequest, createReviewUi, forSession, type ReviewUi } from './view-state';
+import { goneNow, useShownFolder } from '../../../sessions/gone-folder';
+import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
 import { workingFolder } from '@shared/sessions/working-folder';
 
 export const REVIEW_TOOL_ID = 'review';
@@ -25,7 +29,8 @@ export interface ReviewState {
 
 // `params` is undefined for a tab restored from layout.json (X5); a request is applied against the shown session.
 function createState({ appSessionId, session, params }: PanelToolInit<ReviewParams>): ReviewState {
-  return { ui: createReviewUi({ session: appSessionId, directory: (session && workingFolder(session).path) || null, params: params ?? null }) };
+  const directory = session && goneNow(session) === null ? workingFolder(session).path : null;
+  return { ui: createReviewUi({ session: appSessionId, directory: directory || null, params: params ?? null }) };
 }
 
 // Re-targeting (X5): a receipt's `{ scope: 'turn', turnId, path }`, C11's `{}` or `{ scope, path }`. Applied by the
@@ -39,11 +44,12 @@ export { ReviewIcon };
 function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext }) {
   const { ui } = state;
   const shown = ctx.appSessionId;
-  const directory = (ctx.session && workingFolder(ctx.session).path) || null; // '' is a session with no folder: no checkout
+  const { directory, gone, offered } = useShownFolder(ctx.session); // none once it is gone, until the person takes another
   // A pinned tool shown for another session starts over there, and so does a session whose working folder changed (UX
   // wave U8c-2: the agent moved); an open() waiting is applied after that. Until then nothing renders, so no read is made
   // for the old scope and nothing chosen in the old folder is applied to the new one; the same session in the same folder
   // keeps its shell mounted while an open() re-targets it (the shell decides no default while the request waits).
+  const standing = useSessionStanding(shown, ctx.session, REVIEW_COPY.standing); // why there is no folder to review
   const synced = useStore(ui, (s) => s.session === shown && s.directory === directory);
   const requested = useStore(ui, (s) => s.request !== null);
   useEffect(() => {
@@ -54,11 +60,15 @@ function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext 
     if (Object.keys(next).length > 0) ui.setState(next);
   }, [ui, shown, directory, synced, requested]);
 
-  if (shown === null || directory === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{REVIEW_COPY.noSession}</p>;
-  }
+  if (standing !== null) return <Standing state={standing} />;
+  if (shown !== null && gone !== null && directory === null) return <GoneNotice appSessionId={shown} gone={gone} />;
+  if (shown === null || directory === null) return null; // unreachable: no folder always has a standing
   if (!synced) return null;
-  return <ReviewShell key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} ui={ui} hostId={ctx.editorHost.tabId} hostMode="panel" chips focusRequest={ctx.focusRequest} visible={ctx.visible} />;
+  return (
+    <OfferedFolder appSessionId={shown} offered={offered}>
+      <ReviewShell key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} ui={ui} hostId={ctx.editorHost.tabId} hostMode="panel" chips focusRequest={ctx.focusRequest} visible={ctx.visible} />
+    </OfferedFolder>
+  );
 }
 
 export const reviewTool: PanelTool<ReviewState, ReviewParams> = {

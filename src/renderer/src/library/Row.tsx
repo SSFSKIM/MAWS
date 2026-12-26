@@ -12,11 +12,11 @@ import { PinIcon } from '../app/IconButton';
 import { useNow } from '../app/use-now';
 import { useLayout } from '../stores/layout';
 import { Tip } from '../ui/tip';
-import { openArtifactTab } from './actions';
+import { useOpenArtifact } from './actions';
 import { KIND_LABELS, ROW_COPY } from './copy';
 import { KindIcon } from './icons';
 import { RowContextMenu, RowMenu } from './RowMenu';
-import { setLibraryView, showSpace } from './view';
+import { useSetLibraryView, useShowSpace } from './view';
 import { SEND_TO_COPY } from '../delivery/copy'; // P4-B5
 import { latestReceipt, useDelivery } from '../delivery/store'; // P4-B5
 import type { MachineRef } from '@shared/machine/ref';
@@ -123,6 +123,9 @@ function Receipt({ artifactId, machine, now, tabIndex }: { artifactId: string; m
 
 export function Row({ row, machine, stop, menuOpen, onMenuOpen, onFocus, onFocusWithin, onKeyDown }: RowProps) {
   const now = useNow();
+  const openArtifact = useOpenArtifact();
+  const showSpace = useShowSpace();
+  const setLibraryView = useSetLibraryView();
   const by = actorDisplay(row.lastEditor, row.lastEditorTitle).name;
   const tabIndex = stop ? 0 : -1; // the row's own controls are reachable by Tab from the list's stop row only
   return (
@@ -142,7 +145,7 @@ export function Row({ row, machine, stop, menuOpen, onMenuOpen, onFocus, onFocus
         onKeyDown={onKeyDown}
         onClick={(event) => {
           if (onControl(event)) return;
-          openArtifactTab(row.id, undefined, machine);
+          openArtifact(row.id, machine);
         }}
         className="group grid cursor-default grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-2 outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 @2xl:grid-cols-[2rem_minmax(0,1fr)_auto_auto]"
       >

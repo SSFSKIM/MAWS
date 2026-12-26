@@ -14,9 +14,12 @@ import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { connectInboxMessages } from './inbox/messages-store';
+import { connectInboxWaiting } from './inbox/waiting';
 import { connectOtherMacs } from './task-board-app/other-macs'; // the hosted store's H8
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { windowBoardTasks } from './task-board-app/session-tasks';
+import { connectLanded } from './known/landed-feed';
 import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
@@ -59,6 +62,7 @@ import { adoptTerminals, terminalTool } from './tools/terminal';
 import { ComposerAppKeys, connectComposer, connectInlineEdit, WidgetDialogHost } from './composer';
 import { connectRequestCard } from './request-card';
 import { connectStatusLine } from './statusline';
+import { newSessionOn, openKnownSession } from './known';
 import { DEFAULT_ACTIONS, registerTranscriptActions } from './transcript';
 import { setHostActions, turnFileLinks } from './transcript/view/context'; // P3-F wave S (F14 review 2); UX wave U6b-4b
 // C7 end
@@ -119,6 +123,8 @@ import { registerTranscriptActions as registerMawsTranscriptActions } from './tr
 import { registerScmTool } from './tools/scm';
 // E6 end
 import { pullTool } from './pulls/PullTool';
+import { pageTools } from './pages/PageTab';
+import { connectPageActions } from './pages/ways';
 // E3 start
 import { CommentComposerHost } from './side/CommentComposer';
 import { connectSide, registerSidePane } from './side/register';
@@ -207,7 +213,9 @@ export function App() {
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
-  useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
+  useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Inbox and its board
+  useEffect(() => connectInboxWaiting(), []); // the Inbox: what waits, and what was said, for its row and its page
+  useEffect(() => connectInboxMessages(ipc), []);
   useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
   useEffect(() => connectSheetRefusals(), []); // H8: an answer to another Mac's question that was not applied, told once
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards
@@ -294,6 +302,7 @@ export function App() {
   useEffect(() => registerPeersTool(), []); // Peers M2 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): after Agents
   useEffect(() => connectThreadStanding(), []); // Peers M3 (§9): the command client asks where a thread Peers showed stands before starting it
   useEffect(() => registerTranscriptActions(agentTranscriptActions), []);
+  useEffect(() => registerTranscriptActions({ known: { open: openKnownSession, newSessionOn } }), []); // the sessions and machines a row names
   useEffect(() => connectAgentWorkEvents(), []);
   useEffect(() => {
     if (import.meta.env.DEV) window.__maws_agents = agentsDevSurface();
@@ -336,6 +345,7 @@ export function App() {
     registerPanelTool(askSheetTool);
   }, []);
   useEffect(() => connectAsks(), []);
+  useEffect(() => connectLanded(), []); // tool rows: how a pull request or a task a row names stands now
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
   // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {
@@ -352,6 +362,8 @@ export function App() {
   }, []);
   // E6 end
   useEffect(() => void registerPanelTool(pullTool), []); // a pull request as a tab of a session's space
+  useEffect(() => pageTools.forEach((tool) => void registerPanelTool(tool)), []); // the sidebar's pages as tabs
+  useEffect(() => connectPageActions(), []);
   // E3 start: side threads (E3 execution document, M3): the Side pane, registered once and never unregistered (C8a's
   // rule above); the comment composer in E5's seam and the transcript's summary-row Open
   useEffect(() => {

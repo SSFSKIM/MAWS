@@ -33,7 +33,7 @@ export const THEME: Readonly<Record<string, Meaning>> = {
   userMessageBackground: 'bg-active', userMessageBackgroundHover: 'bg-hover', composerSidebarBackground: 'rail',
   bashMessageBackgroundColor: 'bg-hover', memoryBackgroundColor: 'bg-hover', selectionBg: 'term-selection', clawd_background: 'bg',
   rate_limit_fill: 'info', rate_limit_empty: 'bg-active', briefLabelYou: 'info', briefLabelClaude: 'accent', clawd_body: 'accent',
-  claudeBlue_FOR_SYSTEM_SPINNER: 'info', professionalBlue: 'author-6', chromeYellow: 'author-2',
+  claudeBlue_FOR_SYSTEM_SPINNER: 'compaction', professionalBlue: 'author-6', chromeYellow: 'author-2',
   red_FOR_SUBAGENTS_ONLY: 'author-1', orange_FOR_SUBAGENTS_ONLY: 'accent', yellow_FOR_SUBAGENTS_ONLY: 'author-2', green_FOR_SUBAGENTS_ONLY: 'author-4',
   cyan_FOR_SUBAGENTS_ONLY: 'author-5', blue_FOR_SUBAGENTS_ONLY: 'author-6', purple_FOR_SUBAGENTS_ONLY: 'author-7', pink_FOR_SUBAGENTS_ONLY: 'author-8',
   rainbow_red: 'author-1', rainbow_orange: 'accent', rainbow_yellow: 'author-2', rainbow_green: 'author-4', rainbow_blue: 'author-6', rainbow_indigo: 'author-7', rainbow_violet: 'author-8',

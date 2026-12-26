@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPeersListingService, type PeersListingService } from './service';
 import { PEERS_SMINOS_FLOOR } from './version';
+import { knownShell } from '../../../test/support/known-shell';
 
 let root: string;
 let plugin: string;
@@ -54,7 +55,7 @@ const heard = () =>
 function make(named: string | null = command): PeersListingService {
   service = createPeersListingService({
     home: Promise.resolve(join(root, 'sminos')),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', PEERS_KNOBS: join(root, 'knobs.json'), PEERS_HEARD: join(root, 'heard.jsonl'), CLAUDE_CODE_SESSION_ID: '6d000000-0000-4000-8000-0000000000ee' }),
+    shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', PEERS_KNOBS: join(root, 'knobs.json'), PEERS_HEARD: join(root, 'heard.jsonl'), CLAUDE_CODE_SESSION_ID: '6d000000-0000-4000-8000-0000000000ee' }),
     env: named === null ? {} : { MAWS_SMINOS_CLI: named },
     configHome: Promise.resolve(join(root, 'claude')),
     locate: { underTest: true },

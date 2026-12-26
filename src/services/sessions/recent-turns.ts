@@ -8,6 +8,7 @@ import type { ContentBlock, SessionEvent } from '@shared/graph/events';
 import type { SessionId } from '@shared/graph/ids';
 import { RECENT_TURN_ANSWER_MAX, RECENT_TURN_PROMPT_MAX, type RecentTurn, type RecentTurns } from '@shared/ipc/schema/session';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
+import { relayedMessageOf } from '@shared/owner/relayed';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { withoutLinkedReads } from '@shared/maws/linked-read'; // P4-A3
 import { formTextInPlace } from '@shared/engine/form-in-place'; // ticket 733a
@@ -139,6 +140,10 @@ export function recentTurnsOf(text: string, limit: number, cut: boolean): Recent
         messages.delete(event.toolUseId);
         if (event.isError) message.turn.toolCalls += 1; // refused: the engine's tool row, as the transcript draws it
         else if (message.line !== null) message.turn.answer = { text: message.line, at: message.at };
+      } else if (event.kind === 'subagent.message') {
+        const relayed = relayedMessageOf(event);
+        const line = relayed === null ? null : messageLine(relayed.text, RECENT_TURN_ANSWER_MAX);
+        if (line !== null) current().turn.answer = { text: line, at: event.at };
       } else if (event.kind === 'turn.ended') {
         closeMessages();
       }

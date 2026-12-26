@@ -51,7 +51,7 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
   const ids = events.flatMap((e) => (e.kind === 'tool.use' && rejected.some((r) => r.toolUseId === e.toolUseId) ? [e.toolUseId as string] : [])); // in call order
   const runsOf = (rows: Row[]) => rows.filter((row): row is Extract<Row, { kind: 'group' }> => row.kind === 'group' && row.cells.some((cell) => ids.includes(cell.toolUseId ?? '')));
 
-  it('one run of four: before the Stop active; from the first rejected result on one group row with one key, its caption counting the stopped calls', () => {
+  it('one run of four: before the Stop active; from the first rejected result on one group row with one key, its line naming the first two stopped', () => {
     const first = events.indexOf(rejected[0]!);
     const before = runsOf(drawn(events.slice(0, first)));
     expect(before.map((run) => [run.state, run.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.toolUseId)])).toEqual([['active', ids]]);
@@ -63,7 +63,7 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
       expect(runs[0]!.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.toolUseId), `prefix ${n}`).toEqual(ids);
       expect(rows.some((row) => row.kind === 'cell' && ids.includes(row.toolUseId ?? '')), `no cell row at prefix ${n}`).toBe(false);
       const stopped = events.slice(0, n).filter((e) => rejected.includes(e as never)).length;
-      expect(runs[0]!.summary, `prefix ${n}`).toBe(`Ran 4 commands (${stopped} stopped)`);
+      expect(runs[0]!.summary, `prefix ${n}`).toBe(`Stopped: Count 1${stopped > 1 ? ', stopped: Count 2' : ''} · 4 steps`);
     }
   });
 });

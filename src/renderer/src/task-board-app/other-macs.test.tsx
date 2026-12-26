@@ -3,7 +3,7 @@
 // the test answers, the page over it and this Mac's own board, and the row beside it. Every press's fate here is of the
 // shapes the hub's contract admits (`isPressFate`); a press waiting, handed and
 // applied from a real hub and door is test/endpoint/store-app.local.test.ts's.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isPressFate, type PressFate, type StoreRead } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -17,6 +17,8 @@ import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../test/support/machine';
+import { InboxRow } from '../inbox/InboxRow';
+import { connectInboxWaiting } from '../inbox/waiting';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
@@ -31,7 +33,6 @@ import { appTaskBoardHost } from './host';
 import { connectOtherMacs, otherMacs, useOtherMacs } from './other-macs';
 import { otherMacHost } from './other-macs-host';
 import { TaskBoardPage } from './TaskBoardPage';
-import { TasksRow } from './TasksRow';
 
 const hosted = vi.hoisted(() => ({ host: null as TaskBoardHost | null }));
 vi.mock('./host', async (importOriginal) => ({ ...(await importOriginal<typeof import('./host')>()), windowTaskBoardHost: () => hosted.host! }));
@@ -84,6 +85,7 @@ beforeEach(() => {
   visibility = [];
   hosted.host = appTaskBoardHost(fake.client);
   offs = [
+    connectInboxWaiting(TEST_MACHINE),
     connectTaskBoard(fake.client, { visible: () => true, watchVisibility: () => () => {} }),
     connectOtherMacs(fake.client, { visible: () => !hidden, watchVisibility: (listener) => (visibility.push(listener), () => {}) }),
   ];
@@ -99,7 +101,7 @@ function Page() {
   const destination = useLayout((s) => s.destination);
   return (
     <>
-      <TasksRow />
+      <InboxRow />
       {destination?.kind === 'taskBoard' ? <TaskBoardPage task={destination.task} machine={destination.machine} /> : null}
     </>
   );
@@ -128,7 +130,7 @@ const press = (name: string) => within(card()!).getByRole('button', { name }) as
 const has = (name: string) => within(card()!).queryByRole('button', { name }) !== null;
 const card = () => document.querySelector('[data-task-card]') as HTMLElement | null;
 const field = () => within(card()!).getByRole('textbox') as HTMLTextAreaElement;
-const count = () => document.querySelector('[data-tasks-count]')?.textContent?.replace(/^\D*(\d+).*$/, '$1') ?? null;
+const counted = (n: string, why?: string) => waitFor(() => expect(document.querySelector('[data-inbox-waiting]')?.textContent, why).toBe(n));
 const headLines = () => [...document.querySelectorAll('[data-task-hub], [data-task-part]')].map((line) => line.textContent);
 const told = () => fake.invoked('org.store.told');
 const toasts = () => useNotices.getState().notices.map((notice) => notice.text);
@@ -159,7 +161,7 @@ describe('one list of every Mac’s tasks (section 3)', () => {
     expect(rows()).toEqual(expect.arrayContaining(['macbook/t7', 'mini/t7', 'mini/t5']));
     expect(row('t7').querySelector('[data-task-mac]')!.textContent).toContain('mini');
     expect(row('t7', TEST_MACHINE).querySelector('[data-task-mac]')!.textContent).toContain('macbook');
-    expect(count(), 'this Mac’s one blocking and the mini’s one').toBe('2');
+    await counted('3', 'this Mac’s one and the mini’s two');
     act(() => fireEvent.click(row('t7').querySelector('button')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7', machine: MINI });
     expect(card()!.textContent).toContain('Approve version 2.4');
@@ -183,17 +185,16 @@ describe('one list of every Mac’s tasks (section 3)', () => {
     await opened(both({ loading: true }));
     expect(headLines()).toEqual([W.loadingPart('mini')]);
     expect(rows()).toEqual(['macbook/t7']);
-    expect(count()).toBe('1');
+    await counted('1');
     await changed({ machines: [mini()] });
     expect(headLines()).toEqual([]);
     expect(rows()).toContain('mini/t7');
-    expect(count()).toBe('2');
+    await counted('3');
   });
 
-  it('counts a stub with a notice among the blocking, and the row stands where this Mac’s own board is off', async () => {
+  it('counts a stub with a notice where this Mac’s own board is off', async () => {
     await opened(heldOf([mini()], { [MINI]: [readOf(RENEW), stubOf('t8', 'A long one', true)] }), { state: { on: false } });
-    expect(count()).toBe('1');
-    expect(document.querySelector('[data-tasks-count="warning"]')).not.toBeNull();
+    await counted('2');
     expect(rows(), 'the one part’s rows, with no Mac to tell apart').toEqual(['mini/t5']);
     expect(document.querySelector('[data-task-row] [data-task-mac]')).toBeNull();
     expect(screen.queryByText(TASKS.off)).toBeNull();
@@ -232,7 +233,7 @@ describe('8: with nothing of another Mac’s, the page and the row are as before
     expect(rows()).toEqual(['-/t7']);
     expect(document.querySelector('[data-task-view="machine"]')).toBeNull();
     expect(document.querySelector('[data-task-row] [data-task-mac]')).toBeNull();
-    expect(count()).toBe('1');
+    await counted('1');
   });
 });
 
@@ -250,26 +251,26 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     const acts = card()!.querySelector('[data-task-acts]')!;
     expect([...acts.querySelectorAll('[data-task-press], textarea')].map((part) => part.tagName), 'what was sent stands above the field').toEqual(['DIV', 'TEXTAREA']);
     expect(row('t7').querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
-    expect(count()).toBe('1');
+    await counted('2');
     act(() => fireEvent.click(press('Take back')));
     expect(fake.invoked('org.store.cancel')).toEqual([{ machine: MINI, press: PRESS }]);
   });
 
   it.each([
-    ['handed to its Mac', { state: 'handed' } as const, 'Sent · mini has it', '1'],
-    ['applied, the copy not updated', APPLIED, 'Applied on mini · updating', '1'],
-  ])('%s: its words on the row and the card, and out of the counts', async (_what, standing, words, counted) => {
+    ['handed to its Mac', { state: 'handed' } as const, 'Sent · mini has it'],
+    ['applied, the copy not updated', APPLIED, 'Applied on mini · updating'],
+  ])('%s: its words on the row and the card, and out of the counts', async (_what, standing, words) => {
     await opened(both({ presses: [pressAt(standing)] }), { at: { task: 't7', machine: MINI } });
     expect(card()!.querySelector('[data-task-press-standing]')!.textContent).toBe(words);
     expect(has('Take back')).toBe(false);
     expect(row('t7').getAttribute('data-task-waiting')).toBe('');
-    expect(count()).toBe(counted);
+    await counted('2');
   });
 
   it('arrival not known: the sentence and Send again, in the counts', async () => {
     await opened(both({ presses: [pressAt({ state: 'unknown' })] }), { at: { task: 't7', machine: MINI } });
     expect(card()!.textContent).toContain('The connection dropped, so it is not known whether this was sent. Sending again is safe.');
-    expect(count()).toBe('2');
+    await counted('3');
     act(() => fireEvent.click(press(W.sendAgain)));
     expect(fake.invoked('org.store.again')).toEqual([{ press: PRESS }]);
   });
@@ -281,7 +282,7 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     expect(field().value).toBe('Reads well.');
     expect(row('t7').querySelector('[data-task-flag]')!.textContent).toBe('Not applied');
     expect(row('t7').textContent, 'a row that says so claims nothing of its session').not.toContain('running');
-    expect(count()).toBe('2');
+    await counted('3');
     expect(told()).toEqual([{ press: PRESS }]);
     expect(toasts()).toEqual([]);
   });
@@ -354,7 +355,7 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     await answer('org.store.press', { sent: 'no', message: 'too many waiting', press: PRESS });
     expect(card()!.textContent).toContain('Not sent: too many waiting');
     expect(told()).toEqual([{ press: PRESS }]);
-    expect(count()).toBe('2');
+    await counted('3');
   });
 
   it('one refused at once after its card was left is not told by the window, and the notice main’s word brings gives no second note', async () => {
@@ -440,7 +441,7 @@ describe('a refusal is told once (section 4)', () => {
     expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null, overviewOpen: false });
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
     act(go);
-    act(() => fireEvent.click(document.querySelector('[data-tasks-row]')!));
+    act(() => fireEvent.click(document.querySelector('[data-inbox-row]')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
     expect(rows()).toContain('mini/t7');
   });
@@ -517,7 +518,7 @@ describe('a refusal is told once (section 4)', () => {
     chooseMini();
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('mini answered, and this version cannot read the answer.');
     expect(field().value).toBe('Reads well.');
-    expect(count()).toBe('2');
+    await counted('3');
   });
 
   it('an act told by another window before this one opened leaves nothing here, whatever its receipt reads as', async () => {
@@ -573,7 +574,7 @@ describe('an act taken back (section 4)', () => {
     expect(field().value).toBe('Reads well.');
     expect(told()).toEqual([{ press: PRESS }]);
     expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
-    expect(count()).toBe('2');
+    await counted('3');
     act(() => void fireEvent.change(field(), { target: { value: '' } }));
     await changed({ machines: [mini()], untold: [] });
     expect(field().value, 'once').toBe('');
@@ -654,7 +655,7 @@ describe('asleep, hub down, old (section 5)', () => {
     expect(row('t5').querySelector('[data-task-state]')).toBeNull();
     expect(row('t7', TEST_MACHINE).querySelector('[data-task-state]')).not.toBeNull();
     expect(press('Done').disabled).toBe(false);
-    expect(count(), 'its tasks count while it is asleep').toBe('2');
+    await counted('3', 'its tasks count while it is asleep');
   });
 
   it('a link lost for less than a minute is not offline; nor is a Mac awake with nothing to say for hours', async () => {
@@ -703,7 +704,7 @@ describe('asleep, hub down, old (section 5)', () => {
     expect(field().value).toBe('soon');
     expect(field().disabled).toBe(false);
     expect(row('t5').querySelector('[data-task-state]')).toBeNull();
-    expect(count(), 'the copy still counts, less what waits').toBe('1');
+    await counted('2', 'the copy still counts, less what waits');
     chooseMini();
     expect(press('Take back').disabled).toBe(true);
     act(() => openTaskBoard('t7'));
@@ -734,7 +735,7 @@ describe('asleep, hub down, old (section 5)', () => {
   it('a Mac not heard from for thirty days, and one whose tasks were switched off, say so and count nothing', async () => {
     await opened(heldOf([mini({}, { silent: true }), machineOf(LOFT, 'loft', { on: false })], {}), { machines: roster({ state: 'down', since: ago(60 * MIN) }) });
     expect(headLines()).toEqual([W.partGone('mini'), W.partOff('loft')]);
-    expect(count()).toBe('1');
+    await counted('1');
   });
 });
 

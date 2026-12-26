@@ -78,6 +78,7 @@
 // per-open log line names too.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, SessionId } from '@shared/graph/ids';
+import { PLUGIN_STYLE } from '@shared/owner/contract';
 import { AgentMetaSchema, TranscriptRecordSchema } from '@shared/wire/transcript';
 import type { Job, JsonObject, McpServer, SessionBodies, StatusRead, SubagentMeta, Usage } from 'desk-hub/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -207,6 +208,12 @@ const modelOf = (row: JsonObject): string | null => {
   return typeof model === 'string' && model !== '' && model !== '<synthetic>' ? model : null;
 };
 
+/** The output style the engine records with each prompt it reads, while one other than the default is on. */
+const styleOf = (row: JsonObject): string | null => {
+  const attachment = row.type === 'attachment' ? (row.attachment as JsonObject | undefined) : undefined;
+  return attachment?.type === 'output_style' && typeof attachment.style === 'string' ? attachment.style : null;
+};
+
 /** Each tool call a response row makes, told to the latency hook with the row's time: the anchor of a request it raises. */
 function noteCalls(row: JsonObject, latency: PlaneTranscriptHooks['latency']): void {
   if (latency === undefined || row.type !== 'assistant') return;
@@ -308,6 +315,10 @@ class RowsSource implements TranscriptSource {
     if (exit !== null) events.push(exit); // X-168: after the rows it ends
     this.ctx = ctx;
     return events;
+  }
+
+  olderMessage(): boolean {
+    return this.owner.olderMessage();
   }
 
   /** X-168: the exit supplied once the snapshot is in; before it, the snapshot holds it. */
@@ -881,6 +892,17 @@ export class PlaneTranscript {
   private setModel(model: string): void {
     this.state.setState({ model });
     this.noteModel?.(model);
+  }
+
+  /**
+   * Whether the rows older than the held ones are taken to hold a message to the person: the plane says nothing of them,
+   * but the engine records the style it runs under every turn, and a session under the to-human style whose newest rows
+   * hold no message sent its messages before them.
+   */
+  olderMessage(): boolean {
+    if (!this.state.getState().more) return false;
+    const style = this.rows.findLast((row) => styleOf(row) !== null);
+    return style !== undefined && styleOf(style) === PLUGIN_STYLE;
   }
 
   /** A snapshot's or a page's marks: each of its rows off the chain when it names it, on it otherwise. */

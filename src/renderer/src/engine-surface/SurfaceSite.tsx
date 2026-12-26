@@ -14,6 +14,7 @@ import { scroll as sendScroll, type Site } from './actions';
 import { dropClients } from './client-instance';
 import { useSiteFocus } from './focus';
 import { WAKE_COPY } from './copy';
+import { letGo, useHeldPanes } from './held-panes';
 import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAddress, type SiteAnswer } from './registry';
 import { useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
@@ -60,12 +61,13 @@ function DrawnSite({ address, answer, own, frame, shown, client }: { address: Si
   const { appSessionId, component, instanceId } = address;
   const drawn = drawnTree(answer);
   const resting = useSurfaceAnswers((s) => drawn !== null && s.resting.get(siteKey(address)) === drawn);
+  const held = useHeldPanes((s) => s.has(siteKey(address)));
   const kept = useMemo(() => (drawn !== null && shown ? shown(drawn) : (drawn?.tree ?? null)), [drawn, shown]);
   if (drawn === null) return <>{own}</>;
   if (kept === null) return null;
   const site: Site = { ...address, client };
   const tree = <SurfaceTree tree={kept} site={site} engine={own} />;
-  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }} resting={resting}>{tree}</ScrollingSite> : tree;
+  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }} silent={resting || held}>{tree}</ScrollingSite> : tree;
   return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>
     {frame ? frame(body, drawn) : body}
     {resting && <Resting address={address} />}
@@ -86,6 +88,7 @@ export function closeRestingPane(appSessionId: AppSessionId, paneId: string): vo
   dropWaiting((other) => siteKey(other) === siteKey(address));
   dropClients((other) => siteKey(other) === siteKey(address));
   forgetResting(address);
+  letGo(address);
 }
 
 const lineHeight = (element: HTMLElement): number => {
@@ -117,10 +120,10 @@ function moveTo(container: HTMLElement, top: number, placed: { current: number |
   container.scrollTop = top;
   placed.current = container.scrollTop; // as clamped
 }
-
-function ScrollingSite({ site, resting, children }: { site: Site & { component: ScrollSite }; resting: boolean; children: ReactNode }) {
+// `silent`: no engine has the site to be told of it: the session rests, or no mod has opened the pane (held-panes.ts).
+function ScrollingSite({ site, silent, children }: { site: Site & { component: ScrollSite }; silent: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSiteFocus(ref, site, resting);
+  useSiteFocus(ref, site, silent);
   const content = useRef<HTMLDivElement>(null); // the drawn tree at its own height, so any growth of it resizes something
   const movement = useRef(0); // each move of the window (the person's, a layout change, a plugin's): an older reply is stale
   const lastOffset = useRef(0); // the window's first row as the engine last heard or set it
@@ -132,11 +135,11 @@ function ScrollingSite({ site, resting, children }: { site: Site & { component: 
   useLayoutEffect(() => { reportLayout.current?.(); });
   const siteRef = useRef(site);
   useLayoutEffect(() => void (siteRef.current = site));
-  const restingRef = useRef(resting);
+  const silentRef = useRef(silent);
   useLayoutEffect(() => {
-    if (restingRef.current !== resting) reported.current = ''; // the next engine has heard no layout
-    restingRef.current = resting;
-  }, [resting]);
+    if (silentRef.current !== silent) reported.current = ''; // the next engine has heard no layout
+    silentRef.current = silent;
+  }, [silent]);
 
   const applyScroll = (container: HTMLElement, generation: number, answer: Awaited<ReturnType<typeof sendScroll>>) => {
     if (!answer || generation !== movement.current || ref.current !== container) return;
@@ -156,7 +159,7 @@ function ScrollingSite({ site, resting, children }: { site: Site & { component: 
     if (!container || !drawn || typeof ResizeObserver === 'undefined') return;
     const onResize = () => {
       if (following.current) moveTo(container, container.scrollHeight, placed);
-      if (restingRef.current) return;
+      if (silentRef.current) return;
       const { offset, bodyRows, contentRows, keyed } = geometry(container);
       setSiteGeometry(siteRef.current, { contentRows, keyed });
       const key = JSON.stringify([offset, bodyRows, contentRows, keyed]);

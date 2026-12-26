@@ -91,10 +91,17 @@ export interface OneBoardProps {
   // what the surface keeps under one pairing, moved on when it lets that go (the page's store's `pairing()`): an answer
   // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
   pairing?(): number;
+  left?: LeftStore; // as `BoardPartsProps.left`
+  wideFrom?: number; // as `BoardPartsProps.wideFrom`
   // never given: it tells the union's two members apart, so a mount of one board, which names no `parts`, types its
   // callbacks (`onChoose`, `hrefOf`) as this member's without an annotation of its own
   parts?: never;
 }
+
+/** How the list was left: the tab picked, with the chosen task it was picked with, and the search. */
+export interface ListLeft { picked: { tab: BoardTab; chosen: string | null } | null; search: string }
+/** Where a surface that takes the board away and draws it again keeps that; none: each mount starts anew. */
+export interface LeftStore { getState(): ListLeft; setState(left: ListLeft): void }
 
 /** The board's props: one board, or several machines' parts (H7's S12). */
 export type TaskBoardProps = OneBoardProps | BoardPartsProps;
@@ -112,8 +119,10 @@ const isStore = (host: TaskBoardHost | StoreBoardHost): host is StoreBoardHost =
 // One machine's board as the board works with it: a mount of one board is one part with no machine
 type Part = Omit<BoardPart, 'machine' | 'trouble' | 'closedTrouble' | 'unread'> & { machine: StoreMachine | null; trouble: 'unavailable' | 'failed' | null; closedTrouble: 'unavailable' | 'failed' | null; unread: number };
 
+const holdsAny = ({ board, closed, stubs }: Part): boolean => (board?.ok === true && board.board.tasks.length > 0) || (closed?.ok === true && closed.board.tasks.length > 0) || stubs.length > 0;
+
 // The board's own width, measured where it lays out; wide until measured
-function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
+function useWide(from: number): [RefObject<HTMLDivElement | null>, boolean] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -126,7 +135,7 @@ function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width === null || width >= BOARD_WIDE_PX];
+  return [ref, width === null || width >= from];
 }
 
 function useNow(): number {
@@ -166,13 +175,15 @@ export function TaskBoard(props: TaskBoardProps) {
   };
   const idOf = (key: string) => refOfKey(key).task;
 
-  const [ref, wide] = useWide();
+  const [ref, wide] = useWide(props.wideFrom ?? BOARD_WIDE_PX);
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
   // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen
   // under
-  const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
-  const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<ListLeft['picked']>(() => props.left?.getState().picked ?? null);
+  const [search, setSearch] = useState(() => props.left?.getState().search ?? '');
+  const { left } = props;
+  useEffect(() => left?.setState({ picked, search }), [left, picked, search]);
   // the seenSeq a viewing began from, by task key, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
@@ -617,7 +628,8 @@ export function TaskBoard(props: TaskBoardProps) {
       {(wide || chosen === null) && <div className={wide ? 'flex min-h-0 w-[340px] flex-none flex-col border-r border-border' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{list}</div>}
       {(wide || chosen !== null) && (
         <div className={wide ? 'flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-3'}>
-          <div className={wide ? 'w-full max-w-[640px] self-start' : 'min-w-0'}>{cardView()}</div>
+          {chosen === null && parts.some(holdsAny) && <p className="m-auto text-fg-muted">{W.choose}</p>}
+          <div className={chosen === null ? 'hidden' : wide ? 'w-full max-w-[640px] self-start' : 'min-w-0'}>{cardView()}</div>
         </div>
       )}
     </div>

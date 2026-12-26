@@ -25,56 +25,58 @@ function deniedTurn(close = true) {
 }
 
 describe('divider row', () => {
-  it('reads the completed copy with the turn’s caption, and a denied count linking to the denied cell', async () => {
+  it('reads the completed copy, its time alone, and a denied count linking to the denied cell', async () => {
     const store = await storeWith(deniedTurn().events);
     const divider = rowOf(store.rows(), 'divider');
     const jumpTo = vi.spyOn(useTranscriptStore.getState(), 'jumpTo');
     renderRow(divider, { storeKey: store.key });
     expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
-    const toggle = screen.getByRole('button', { name: /^2m 14s · Ran a command/ }); // UX wave U2 (O-15): the denied call is no part; the word cut (T1): no "Worked for"
+    const toggle = screen.getByRole('button', { name: '2m 14s' }); // no words of the run above it (Tool rows, binding 10); the word cut (T1): no "Worked for"
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('link', { name: '1 denied' }));
     expect(jumpTo).toHaveBeenCalledWith(store.key, cellId.tool(tool('t1')), { turnId: divider.turnId });
     jumpTo.mockRestore();
   });
 
-  // The word cut (T2): a caption folded to `+N` sets the turn's lines apart, so the count is not read as one of them
-  it('sets a folded caption’s count apart from the turn’s lines', async () => {
+  // Tool rows (spec 2026-12-23, bindings 3 and 10): what came of the turn: its files with their lines, its tests, the
+  // pull request it opened, and what still fails, whose press goes to the call
+  it('says the files, the tests, the pull request and what still fails, and not what the rows above it said', async () => {
     const b = builder();
     b.turn('u1');
-    b.toolUse('e1', 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b\nc\nd\ne' });
+    b.toolUse('e1', 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' });
     b.result('e1', 'done');
-    for (const [id, command] of [['c1', 'ls'], ['c2', 'pwd']]) {
-      b.toolUse(id, 'Bash', { command });
-      b.result(id, 'ok', { structured: BASH_RESULT('ok') });
-    }
-    b.toolUse('g1', 'Grep', { pattern: 'TODO' });
-    b.result('g1', 'a.ts:1: match');
-    b.toolUse('w1', 'WebSearch', { query: 'x' });
-    b.result('w1', 'found');
-    b.tick(3_000);
+    b.toolUse('v1', 'Bash', { command: 'pnpm vitest run', description: 'Run the tests' });
+    b.result('v1', ' Tests  12 passed (12)', { structured: BASH_RESULT(' Tests  12 passed (12)') });
+    b.toolUse('p1', 'Bash', { command: 'gh pr create --title "Shorter table" --body x', description: 'Open the pull request' });
+    b.result('p1', 'https://github.com/acme/table/pull/31', { structured: BASH_RESULT('https://github.com/acme/table/pull/31') });
+    b.toolUse('s1', 'Bash', { command: './sign.sh', description: 'Sign the build' });
+    b.result('s1', 'Exit code 1\nerror: the certificate has expired', { isError: true });
     b.end(['u1']);
     const store = await storeWith(b.events);
-    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    const line = screen.getByRole('button', { name: /^\d+s · /, expanded: false });
-    expect(line.textContent).toMatch(/^\d+s · Edited a\.ts, ran 2 commands, \+2 · \+\d+( −\d+)?$/);
-    expect(line.querySelector('.transcript-counts')?.textContent).toMatch(/^\+\d+/);
-    expect(line.querySelector('.transcript-counts-apart')).not.toBeNull();
+    const divider = rowOf(store.rows(), 'divider');
+    const jumpTo = vi.spyOn(useTranscriptStore.getState(), 'jumpTo');
+    const { container, actions } = renderRow(divider, { storeKey: store.key });
+    expect(container.querySelector('.transcript-turn-caption')?.textContent).toBe('1s · 1 file +1 −1 · 12 tests passed');
+    fireEvent.click(screen.getByRole('button', { name: '#31' }));
+    expect(actions.openExternal).toHaveBeenCalledWith('https://github.com/acme/table/pull/31', store.key, { external: false });
+    const failure = screen.getByRole('button', { name: 'signing the build failed', description: 'the certificate has expired' });
+    fireEvent.click(failure);
+    expect(jumpTo).toHaveBeenCalledWith(store.key, cellId.tool(tool('s1')), { turnId: divider.turnId });
+    jumpTo.mockRestore();
   });
 
-  // fix round 1: the fold is the caption's data, so a file whose name ends like a count keeps its lines beside it
-  it('keeps the lines beside a caption that only ends like a fold', async () => {
+  it('says nothing of a failure a later call of the turn repaired', async () => {
     const b = builder();
     b.turn('u1');
-    b.toolUse('e1', 'Edit', { file_path: '/p/notes, +6', old_string: 'a', new_string: 'b\nc' });
-    b.result('e1', 'done');
-    b.tick(3_000);
+    b.toolUse('v1', 'Bash', { command: 'pnpm vitest run', description: 'Run the tests' });
+    b.result('v1', 'Exit code 1\n Tests  2 failed | 10 passed (12)', { isError: true });
+    b.toolUse('v2', 'Bash', { command: 'pnpm vitest run', description: 'Run the tests' });
+    b.result('v2', ' Tests  12 passed (12)', { structured: BASH_RESULT(' Tests  12 passed (12)') });
     b.end(['u1']);
     const store = await storeWith(b.events);
-    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    const line = screen.getByRole('button', { name: /^\d+s · /, expanded: false });
-    expect(line.textContent).toMatch(/^\d+s · Edited notes, \+6 \+\d+( −\d+)?$/);
-    expect(line.querySelector('.transcript-counts-apart')).toBeNull();
+    const { container } = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
+    expect(container.querySelector('.transcript-turn-caption')?.textContent).toBe('1s · 12 tests passed');
+    expect(container.querySelector('.transcript-divider-failure')).toBeNull();
   });
 
   it('toggles the work area: its rows join and leave the list, and aria-controls names the work area’s rows while open', async () => {
@@ -259,7 +261,7 @@ describe('divider row', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('distinguishes the direct edit count when Review also includes a child edit', async () => {
+  it('counts a child’s edit with the turn’s files, as Review does', async () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('e1', 'Edit', { file_path: '/p/main.ts', old_string: 'a', new_string: 'b' });
@@ -273,7 +275,7 @@ describe('divider row', () => {
     b.end(['u1']);
     const store = await storeWith(b.events);
     const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    expect(screen.getByRole('button', { name: /direct edits.*\+1 −1/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: '1s · 2 files +2 −2' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Review child.ts' }));
     expect(view.actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:u1', '/p/child.ts', store.key);
   });

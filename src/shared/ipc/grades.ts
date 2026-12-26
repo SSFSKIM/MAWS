@@ -33,6 +33,7 @@ import { grades as sheet } from './grades/sheet'; // the question sheet's C3 M2
 import { grades as taskBoard } from './grades/task-board'; // the Task Board's B3 M1
 import { grades as peers } from './grades/peers'; // the Peers spec's M1
 import { grades as triage } from './grades/triage'; // the attention sidebar
+import { grades as messages } from './grades/messages'; // the Inbox
 import { grades as pulls } from './grades/pulls'; // pull requests
 import { grades as machineSettings } from './grades/machine-settings'; // P5 O3-D
 import { grades as clientPort } from './grades/client-port'; // P5 O3-D
@@ -98,6 +99,7 @@ const NAMESPACE_GRADES = {
   peers, // the Peers spec's M1
   triage, // the attention sidebar
   pulls, // pull requests
+  messages, // the Inbox
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
 
 const isSpec = (declared: NamespaceGrades<string>): declared is GradeSpec =>

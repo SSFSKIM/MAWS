@@ -92,6 +92,8 @@ function classOf(row: Row, context: Context): ViewClass {
     case 'assistant_text': return textClass(row, context.live);
     // `isRead` (605) for the message tool, drawn by `spanRows`; a call that sent nothing (`isUnsent`, 623) is a `cell`.
     case 'to_human': return 'stays';
+    // `RELAYED` and `REPLY` (to-human 0.16.2): a subagent's message to the person and their reply, `marked`.
+    case 'relayed': return 'stays';
     // `recordRow` (1187) at `ToolGroup`, `ToolUse` and `ToolResult`.
     case 'group': return 'folds';
     case 'cell': return 'folds';
@@ -170,11 +172,11 @@ const isSpawnFailure = (row: Extract<Row, { kind: 'agent_message' }>) =>
 
 /**
  * Whether the rows hold a message to the person: a row that stays or is mixed and is an assistant text or a message
- * tool's call, a live text with an open mark included (the mod's `isFolding`, 1512, once `hasSeenMark` is set).
+ * tool's call or a subagent's message to them, a live text with an open mark included (the mod's `isFolding`, 1512, once `hasSeenMark` is set).
  */
 export function holdsMessage(rows: readonly Row[], liveMarked?: string): boolean {
   const live = liveSet(liveMarked);
-  return rows.some((row) => row.kind === 'to_human' || (row.kind === 'assistant_text' && textClass(row, live) !== 'folds'));
+  return rows.some((row) => row.kind === 'to_human' || (row.kind === 'relayed' && row.direction === 'from') || (row.kind === 'assistant_text' && textClass(row, live) !== 'folds'));
 }
 
 /**

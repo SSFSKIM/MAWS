@@ -31,7 +31,7 @@ import { seedTranscript, SIDE_FOLLOW_UP, SIDE_FOLLOW_UP_ROWS, SIDE_QUESTION, SID
 import type { AppSessionId } from '@shared/graph/ids'; // P2-E1
 import { frameAt, headerAction, importSeeded, mcpCalls, mcpResultOf, metaEvents, ofKind, pageUrlOf, resultText, seedArtifact } from './support/maws-tools'; // P2-E1; P3-L M6b; P3-F (case 12's evidence)
 import { newChatIn, openProject, sidebarOf, sidebarRow } from './support/sidebar';
-import { hideSurfaces, mainTabById, mountedTabs, openSurface, sessionCards, sideColumn, sideTab, surface, surfaceRow } from './support/shell';
+import { cardHeading, hideSurfaces, mainTabById, mountedTabs, openSurface, sessionCard, sessionCards, sideColumn, sideTab, surface, surfaceRow } from './support/shell';
 import { expectNewChatInFront } from './support/screen-reader-only';
 // Ticket 733a (its document, Design 3): the ids of the pasted segments a sent text holds, in order. A form composed for
 // the main conversation carries the session's own (`pastedTagId` of its engine id), a thread's first message, composed
@@ -181,7 +181,7 @@ async function startParent(page: Page, repo: ScratchRepo): Promise<string> {
   const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
   value(await invoke(page, 'session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } }));
   value(await invoke(page, 'session.start', { appSessionId: id, message: { content: FIRST_PROMPT, display: FIRST_PROMPT }, options: {} }));
-  await expect(mainRegion(page).getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
+  await expect(mainRegion(page).locator('[data-transcript-scroller]').getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).turn, { timeout: 10_000 }).toBeNull();
   return id;
 }
@@ -517,7 +517,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await thread.getByRole('button', { name: 'Open as tab' }).click();
     const tab = mainTabById(page, `session:${await addressed(page, child)}`);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-    await expect(mainRegion(page).getByText(CHILD_REPLY)).toBeVisible();
+    await expect(mainRegion(page).locator('[data-transcript-scroller]').getByText(CHILD_REPLY)).toBeVisible();
     await expect(mainTabById(page, `session:${await addressed(page, parent)}`), 'the parent’s chat in the same row').toHaveAttribute('aria-selected', 'false');
     // the word cut (P424): the pane draws Go to tab alone, the sentence its tooltip and description
     await expect(thread.getByRole('button', { name: 'Go to tab' })).toBeVisible();
@@ -582,7 +582,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(sent.priority, 'a send, not a steer').toBeUndefined();
     expect(sent.message!.content).toEqual([{ type: 'text', text: anchoredMessage({ anchor: fileAnchor(repo, 3), text: COMMENT, destination: 'main', screenshot: false }) }]);
     await showSession(page, parent);
-    await expect(main.getByText(replies.sheet)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.sheet)).toBeVisible({ timeout: 20_000 });
     const bubble = (text: string) => main.locator('[data-bubble]').filter({ hasText: text });
     await expect(bubble(COMMENT).locator('[data-chip="anchor"]')).toHaveText('app.ts:3');
     await expect(main.getByText('Comment on "app.ts:3"', { exact: false }), 'the lead line is not drawn').toHaveCount(0);
@@ -592,7 +592,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     // sent, with the image first
     const idleComment = 'The total in the header looks stale.';
     expect(value(await invoke(page, 'side.sendToMain', { appSessionId: parent as never, anchor: fileAnchor(repo, 5), text: idleComment, screenshot }))).toMatchObject({ disposition: 'sent' });
-    await expect(main.getByText(replies.idle)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.idle)).toBeVisible({ timeout: 20_000 });
     await expect(bubble(idleComment).locator('[data-chip="anchor"]')).toHaveText('app.ts:5');
     await expect(bubble(idleComment).locator('img.transcript-attachment-image')).toBeVisible();
     expect((writtenUsers(maws, parent)[2]!.frame.message!.content as { type: string }[]).map((b) => b.type)).toEqual(['image', 'text']);
@@ -615,7 +615,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(steer.priority).toBe('next');
     expect(steer.message!.content).toEqual([{ type: 'text', text: anchoredMessage({ anchor: fileAnchor(repo, 7), text: steerComment, destination: 'main', screenshot: false }) }]);
     await showSession(page, parent);
-    await expect(main.getByText(replies.steered)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.steered)).toBeVisible({ timeout: 20_000 });
     await expect(bubble(steerComment).locator('[data-chip="anchor"]')).toHaveText('app.ts:7');
     // drawn at its delivery position: after the slow prompt's tool call, before the turn's reply
     const order = await main.evaluate((root, texts) => {
@@ -630,7 +630,8 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
   // UX wave U4b (docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, M4; Acceptance 4 and 5; O-20,
   // A18): with the card column shown for the session, its side chat card stands at the column's foot, at its bottom
   // right, and nothing lies over the pane's corner; with the column off it is over the corner again, the same card; the
-  // cards above it keep their boxes, and with the card closed the column draws as it did before /btw was asked.
+  // cards above it keep their boxes, and with the card closed the column draws as it did before /btw was asked. A side
+  // surface that leaves the column its place (this window's narrow ones) leaves the card at its foot.
   test('5. /btw: the side question goes to the engine beside the conversation and answers in the session’s side chat card at the card column’s foot, with history; nothing reaches the main transcript; Continue as a side thread forks one', async () => {
     test.setTimeout(120_000);
     let appPath = ''; // UX wave U6b-4b: the file the second answer links, inside the session's folder
@@ -648,12 +649,16 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     const foot = column.locator('[data-btw-card="foot"]');
     const corner = main.locator('[data-btw-card="corner"]');
 
-    // the column as it is drawn before any /btw: the cards' list and each card, by box
+    // the column as it is drawn before any /btw: the cards' list and each card, by box, once they hold what they read (the
+    // conversation's last words in Now, the branch in Environment's heading)
     await expect(column, 'the card column is drawn for the session at this window’s width').toBeVisible();
+    const cardsRead = async (message: string) => {
+      await expect(sessionCard(page, 'Now').locator('[data-part="said"]'), message).toContainText(FIRST_REPLY);
+      await expect(cardHeading(sessionCard(page, 'Environment')), message).toHaveText(/^This Mac · \S/);
+    };
+    await cardsRead('the cards hold what they read');
     const before = await columnBoxes(page);
     expect(before.cards.length, 'the session’s cards').toBeGreaterThan(0);
-    const firstCardText = () => column.locator('div[aria-label="Session cards"] > section').first().innerText();
-    const firstCardBefore = await firstCardText();
     console.log(`[side foot] the cards before /btw: ${JSON.stringify(await columnCardsText(page))}`);
 
     // the palette lists it
@@ -716,9 +721,8 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(foot.getByRole('separator', { name: 'Resize side chat height' })).toHaveCount(1);
     await expect(foot.getByRole('separator', { name: 'Resize side chat width' })).toHaveCount(0);
     // Turned on again, the column is mounted anew, and the git store keeps nothing of a checkout its last holder let go
-    // (`stores/git.ts`), so the first card draws without its branch and change rows until git answers. The boxes are
-    // compared once the card holds what it held; the comparison itself stays one reading.
-    await expect.poll(firstCardText, { message: 'the first card holds what it held before the column was turned off' }).toBe(firstCardBefore);
+    // (`stores/git.ts`). The boxes are compared once the cards hold what they held; the comparison itself stays one reading.
+    await cardsRead('the cards hold what they held before the column was turned off');
     await expectAtFoot(page, before);
 
     // folded, the chip is the column's; opened again, the card
@@ -743,8 +747,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect.poll(() => columnBoxes(page), { message: 'the cards’ list and each card where they were before /btw' }).toEqual(before);
 
     // opened again by a bare /btw, with its two exchanges; Continue as thread: a fork whose first prompt lists the
-    // exchanges, shown in the Side pane, the column gone with the side surface open, and the card, where still open, at the
-    // pane's corner
+    // exchanges, shown in the Side pane; beside it the cards' column keeps its place, and the card, where still open, its foot
     await composer.click();
     await page.keyboard.type('/btw');
     await expect(commands.locator('[role="option"][aria-selected="true"]')).toContainText('/btw');
@@ -761,9 +764,8 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(thread.getByText(PROMOTED_REPLY)).toBeVisible({ timeout: 20_000 });
     await expect(thread.locator('header')).toContainText('Side question');
     await expect(thread.locator('[data-side-question]')).toHaveText(SIDE_QUESTION);
-    await expect(column, 'a side surface open: no card column').toBeHidden();
-    await expect(main.locator('[data-btw-card="foot"], [data-btw-chip="foot"]')).toHaveCount(0);
-    await expect(main.locator('[data-btw-card]:not([data-btw-card="corner"])'), 'a card still open is the pane’s, at its corner').toHaveCount(0);
+    await expect(column, 'the Side pane leaves the cards their column').toBeVisible();
+    await expect(main.locator('[data-btw-card="corner"], [data-btw-chip="corner"]'), 'a card still open is the column’s, at its foot').toHaveCount(0);
     const record = value(await invoke(page, 'session.get', { appSessionId: promoted as never }));
     expect(record?.lineage).toEqual({ kind: 'side-thread', parentAppSessionId: parent, parentEngineSessionId: PARENT, openedBy: 'btw' });
     expect(spawnRow(maws, promoted).args).toContain('--fork-session');
@@ -787,7 +789,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
 
     // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, §G; L6, R4): the second answer's path is a
     // path link, and a click opens the file beside the chat of the session the card belongs to. The card is opened again by
-    // a bare /btw, wherever it stands now (at the pane's corner, a side surface being open).
+    // a bare /btw, wherever it stands now; the file, a wide surface, then takes the cards' column its place.
     await composer.click();
     await page.keyboard.type('/btw');
     await expect(commands.locator('[role="option"][aria-selected="true"]')).toContainText('/btw');
@@ -1251,7 +1253,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(quotedComment(removed, OLD_TOTAL_LINE, COMMENT_REMOVED, tag)).toBe(`Before the change:\n\n\n<pasted_content id="${tag}">\n\`${OLD_TOTAL_LINE}\`\n</pasted_content id="${tag}">\n\n${COMMENT_REMOVED}`);
     // the transcript: one message, two chips, the two quoted lines as code, the removed one under its caption
     const main = mainRegion(page);
-    await expect(main.getByText(REVIEW_REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(REVIEW_REPLY)).toBeVisible({ timeout: 20_000 });
     const bubble = main.locator('[data-bubble]').filter({ hasText: COMMENT_REMOVED });
     await expect(bubble, 'one message').toHaveCount(1);
     await expect(bubble).toContainText(COMMENT_ADDED);

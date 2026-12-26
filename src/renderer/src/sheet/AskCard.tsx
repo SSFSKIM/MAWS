@@ -4,9 +4,9 @@
 // whole. What stands in it is the surface's (`draft`, `standing`), so any surface that lists such a question can draw it.
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { answersOf, asSheetQuestion, type AskDraft, type OpenAsk } from '@shared/sheet/asks';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { CardButton } from '../request-card/controls';
-import { CARD, OptionPreviews, OptionText, QueuedAnswer, ROW, ROW_PRESS, useCardSource, type OptionHover } from './card-parts';
+import { CARD, InlineHead, OptionPreviews, OptionText, QueuedAnswer, QUIET, ROW, ROW_PRESS, useCardSource, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
 
@@ -25,12 +25,14 @@ export interface AskCardProps {
   draft: AskDraft;
   standing: AskStanding;
   host: Host;
+  density?: 'full' | 'inline'; // inline: under its question alone, in a box of the surface's own (the Inbox)
+  aside?: ReactNode; // inline: what the surface says of it beside its first question
   onDraft(draft: AskDraft): void;
   onSend(): void;
   onDismiss(): void;
 }
 
-export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss }: AskCardProps) {
+export function AskCard({ ask, draft, standing, host, density = 'full', aside, onDraft, onSend, onDismiss }: AskCardProps) {
   const answers = answersOf(ask, draft);
   const written = answers.some((answer) => answer !== null);
   const busy = standing.is === 'sending';
@@ -40,14 +42,18 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
     gone: written ? `${W.gone} ${W.goneAnswer}` : W.gone,
     refused: standing.is === 'refused' ? SHEET_WORDS.notSentNote(standing.why) : null,
   }[standing.is];
+  const inline = density === 'inline';
+  const marks = (
+    <>
+      <span className="shrink-0 rounded-full border border-border-strong px-1.5">{W.mark}</span>
+      {ask.subagent !== null && <span className="shrink-0">{W.subagent}</span>}
+      {ask.waits && !ended && <span className="min-w-0">{W.waits}</span>}
+    </>
+  );
   return (
     <article data-ask={ask.id} data-ask-standing={standing.is} className="@container min-w-0 rounded-md">
-      <div className={`${CARD} ${ended ? 'text-fg-muted' : ''}`}>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-fg-muted">
-          <span className="shrink-0 rounded-full border border-border-strong px-1.5">{W.mark}</span>
-          {ask.subagent !== null && <span className="shrink-0">{W.subagent}</span>}
-          {ask.waits && !ended && <span className="min-w-0">{W.waits}</span>}
-        </div>
+      <div className={`${inline ? 'flex min-w-0 flex-col gap-3 text-ui text-fg' : CARD} ${ended ? 'text-fg-muted' : ''}`}>
+        {!inline && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-fg-muted">{marks}</div>}
         {ask.questions.map((question, i) => (
           <AskQuestion
             key={i}
@@ -59,6 +65,7 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
             dismissed={standing.is === 'dismissed'}
             busy={busy}
             host={host}
+            head={inline ? <InlineHead question={question.question} aside={i === 0 ? aside : undefined} under={i === 0 ? marks : undefined} /> : undefined}
             onPart={(part) => onDraft(ask.questions.map((_, j) => (j === i ? part : (draft[j] ?? { picks: [], text: '' }))))}
           />
         ))}
@@ -69,11 +76,16 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
         )}
         {!ended && (
           <div className="flex items-center justify-end gap-2">
-            {!ask.waits && (
-              <CardButton disabled={busy} onClick={onDismiss} className="mr-auto">
-                {SHEET_WORDS.dismiss}
-              </CardButton>
-            )}
+            {!ask.waits &&
+              (inline ? (
+                <button type="button" disabled={busy} onClick={onDismiss} className={`mr-auto shrink-0 ${QUIET}`}>
+                  {SHEET_WORDS.dismiss}
+                </button>
+              ) : (
+                <CardButton disabled={busy} onClick={onDismiss} className="mr-auto">
+                  {SHEET_WORDS.dismiss}
+                </CardButton>
+              ))}
             <CardButton tone="primary" disabled={busy || !written} onClick={onSend}>
               {W.send}
             </CardButton>
@@ -86,7 +98,7 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
 
 type Part = AskDraft[number];
 
-function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, onPart }: { ask: OpenAsk; at: number; part: Part; answer: string | null; ended: boolean; dismissed: boolean; busy: boolean; host: Host; onPart(part: Part): void }) {
+function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, head, onPart }: { ask: OpenAsk; at: number; part: Part; answer: string | null; ended: boolean; dismissed: boolean; busy: boolean; host: Host; head?: ReactNode; onPart(part: Part): void }) {
   const question = useMemo(() => asSheetQuestion(ask, at), [ask, at]);
   // the scope of files is the ask's own: nothing an ask names is a file of the session's sheet
   const { markdown, scoped } = useCardSource({ session: ask.id, question, host });
@@ -111,10 +123,12 @@ function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, onPa
     );
   return scoped(
     <div data-ask-question={at + 1} className={`flex min-w-0 flex-col gap-3 ${at > 0 ? 'border-t border-border pt-3' : ''}`}>
-      <div className="flex min-w-0 flex-col gap-1">
-        {question.header && <span className="min-w-0 truncate text-ui-sm text-fg-muted">{question.header}</span>}
-        <p className="m-0 font-medium whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{question.question}</p>
-      </div>
+      {head ?? (
+        <div className="flex min-w-0 flex-col gap-1">
+          {question.header && <span className="min-w-0 truncate text-ui-sm text-fg-muted">{question.header}</span>}
+          <p className="m-0 font-medium whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{question.question}</p>
+        </div>
+      )}
       {ended ? (
         <QueuedAnswer picks={[]} text={dismissed ? SHEET_WORDS.dismissed : (answer ?? W.skipped)} />
       ) : (
@@ -128,7 +142,7 @@ function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, onPa
             aria-label={W.answerName(question.header || question.question)}
             placeholder={SHEET_WORDS.placeholder}
             value={text}
-            rows={2}
+            rows={head === undefined ? 2 : 1}
             maxLength={20_000} // the sheet's own bound
             disabled={busy}
             onChange={(event) => onPart({ picks, text: event.target.value })}
