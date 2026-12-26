@@ -498,14 +498,49 @@ export interface ProbeLine {
   gauges: Record<string, number>;
   mem: { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   loop: { p50: number; p99: number; max: number };
+  statuses?: StatusSent[]; // the engine host's alone, and only on a line whose period sent one
+}
+
+// A status the engine host sent, as its line says it (src/engine-host/load-counts.ts `countStatusOut`): the fields that
+// moved since the session's last one, and the two memory figures it carries, before and after.
+export interface StatusSent {
+  session: string;
+  at: number;
+  moved: string[];
+  rssKiB: [number | null, number | null]; // the engine's own process
+  treeRssKiB: [number | null, number | null]; // with its children
+}
+
+// Design §5's rule for a memory sample: published once the tree has moved by this fraction of the last figure published.
+// The scene's own copy, not the product's constant, so a product that publishes at less is seen to.
+const MEMORY_STEP = 0.02;
+
+/**
+ * Whether a status of an idle session was owed to it: nothing moved in it but the memory figure, by the rule's fraction or
+ * more, and it was the engine's own process that moved, not what runs under it (an idle engine has no children, so a
+ * tree that moved otherwise is something MAWS put there). An engine's size moves with nothing said to it: its garbage is
+ * collected, or the machine, short of memory, compresses its pages and gives them back.
+ */
+export function owedStatus({ moved, rssKiB, treeRssKiB }: StatusSent): boolean {
+  const [before, after] = treeRssKiB;
+  if (moved.length !== 1 || moved[0] !== 'memory' || before === null || after === null || rssKiB[0] === null || rssKiB[1] === null) return false;
+  return Math.abs(after - before) >= before * MEMORY_STEP && before - rssKiB[0] === after - rssKiB[1];
+}
+
+/** A status in one line: the fields it moved, its memory figures when it moved those, and whether it was owed. */
+export function statusLine(status: StatusSent): string {
+  const [before, after] = status.treeRssKiB;
+  const memory = !status.moved.includes('memory') ? '' : ` (${before ?? 'unread'} to ${after ?? 'unread'} KiB${before && after !== null ? `, ${after < before ? '' : '+'}${(((after - before) / before) * 100).toFixed(1)}%` : ''})`;
+  return `${status.session} moved ${status.moved.join(', ') || 'nothing'}${memory}: ${owedStatus(status) ? 'owed, the engine’s own memory by the 2% rule' : 'not owed'}`;
 }
 
 /**
  * What each role counted between `from` and `to`, as `<role>:<counter>`: per process run, from its last line at or
  * before `from` (from zero when the run began inside) to its last line at or before `to`; `seconds`, the span the
- * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it.
+ * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it. `statuses`: the
+ * statuses on the same lines the counts are read from.
  */
-export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; bytes: Record<string, number>; seconds: number } {
+export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; bytes: Record<string, number>; seconds: number; statuses: StatusSent[] } {
   const runs = new Map<string, ProbeLine[]>();
   for (const line of lines) {
     const key = `${line.role}\u0000${line.pid}\u0000${line.run}`;
@@ -513,6 +548,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
   }
   const counters: Record<string, number> = {};
   const bytes: Record<string, number> = {};
+  const statuses: StatusSent[] = [];
   let span = 0;
   for (const own of runs.values()) {
     own.sort((x, y) => x.at - y.at);
@@ -520,6 +556,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
     if (!end || end.at <= from) continue;
     const start = own.filter((l) => l.at <= from).at(-1);
     span = Math.max(span, end.at - (start?.at ?? from));
+    for (const line of own) if (line.at <= end.at && (start === undefined || line.at > start.at)) statuses.push(...(line.statuses ?? []));
     for (const [name, { n, bytes: b }] of Object.entries(end.counters)) {
       const key = `${end.role}:${name}`;
       const moved = n - (start?.counters[name]?.n ?? 0);
@@ -527,7 +564,7 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
       if (b !== null) bytes[key] = (bytes[key] ?? 0) + b - (start?.counters[name]?.bytes ?? 0);
     }
   }
-  return { counters, bytes, seconds: span / 1_000 };
+  return { counters, bytes, seconds: span / 1_000, statuses };
 }
 
 // The roles whose probe every counted reading depends on: the hops H1 to H3, the statuses, the spawns and listings.
@@ -586,6 +623,7 @@ const counterName = (qualified: string) => qualified.slice(qualified.indexOf(':'
 export function countReadings(input: {
   counters: Record<string, number>;
   bytes: Record<string, number>; // what the counters carried, as probeDelta keys them
+  statuses?: readonly StatusSent[]; // the statuses the counters counted (probeDelta); absent, none of them is known to be owed
   renderer: Record<string, number> | null; // null: the build has no page probe
   gauges?: Record<string, number> | null; // the page probe's gauges at the window's end edge; null or absent: not read
   seconds: number;
@@ -594,7 +632,7 @@ export function countReadings(input: {
   gaps: readonly string[]; // probeGaps: a role missing here leaves every reading unknown
   roots: number;
 }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
-  const { counters, bytes, renderer, gauges = null, seconds, sessions, idle, gaps, roots } = input;
+  const { counters, bytes, statuses = [], renderer, gauges = null, seconds, sessions, idle, gaps, roots } = input;
   const metrics: Record<string, Metric> = {};
   const perSecond = (n: number) => round(n / seconds);
   const perMinute = (n: number) => round((n * 60) / seconds);
@@ -639,8 +677,12 @@ export function countReadings(input: {
   const unshownDeltas = (step: string) => sessions.unshown.reduce((sum, s) => sum + counted(`ipc.deltas.${step}#${s}`), 0);
   const deltasRead = renderer !== null && sessions.unshown.length > 0 && sessions.unshown.every((s) => counted(`ipc.deltas.prescan#${s}`) > 0);
   const arrived = counted('ipc.in.session.eventBatch');
+  const sent = idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0);
+  const owed = statuses.filter((status) => idle.includes(status.session) && owedStatus(status)).length;
   const readings: Record<string, number | null> = {
-    'status.out.unchanged': idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
+    // every status of an idle session but those owed to it (owedStatus), which are counted beside it
+    'status.out.unchanged': sent - owed,
+    'status.out.memory': owed,
     'h1.unshown-share': share(...batches.h1),
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
@@ -719,13 +761,20 @@ const FIRST_READ = '037356305';
 // Landing 2's counted run on a macOS lane: the first to read M3's H4 counts and M7's holds gauges, each at its target,
 // and the one where `status.out.unchanged` reached its target.
 const LANDING2_READ = '8a2b626b1';
+// The load-counts repair's first run: the first to record what each idle status moved (DL-68).
+const OWED_READ = '0bc5402e3';
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
 // no head has produced it. Shares and rates are per minute or per cent as countReadings states.
 const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
-  // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
+  // Acceptance 3: no status for a session whose state did not change, in `idle` (M10). Those owed to an engine whose own
+  // memory moved are out of it (owedStatus, DL-68), so it reads the same on a loaded machine as on a quiet one
   'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
+  // the owed ones, at half the samples: ten idle sessions, sampled every 10 s for a minute, are 60. An engine at rest moves
+  // and settles, and a machine short of memory has reached 25; figures that swing by the step at most samples are the
+  // product's (two sources that disagree, engines it keeps waking), and each such status is owed when judged alone
+  'status.out.memory': { window: 'idle', target: 30, max: 30, since: OWED_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
   'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
   // H1 to H3 are reported, not bounded (LOAD_COUNT_REPORTED)

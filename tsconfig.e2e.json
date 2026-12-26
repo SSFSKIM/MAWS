@@ -56,6 +56,15 @@
     "src/engine-host/rpc.ts",
     "src/engine-host/engine-compat.ts",
     "src/engine-host/fs/paths.ts",
+    "src/engine-host/fs/discovery.ts", // the profile-sized fixture (test/support/spine-fixture.ts) reads its transcripts by it; to surface-wire.ts, its graph
+    "src/engine-host/fs/backfill.ts",
+    "src/engine-host/fs/person-facts.ts",
+    "src/engine-host/fs/sidecars.ts",
+    "src/engine-host/fs/summarize.ts",
+    "src/engine-host/fs/watcher.ts",
+    "src/engine-host/normalizer-support.ts",
+    "src/engine-host/normalizer-system.ts",
+    "src/engine-host/surface-wire.ts",
     "src/engine-host/journal.ts",
     "src/engine-host/launch.ts",
     "src/engine-host/engine-env.ts", // launch.ts’s environment rule

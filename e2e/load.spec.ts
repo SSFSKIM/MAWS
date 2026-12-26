@@ -25,7 +25,8 @@
 //                     takes.
 //
 // Output (test-results/load/): samples.jsonl, summary.json (the contract of Interfaces §B), counts.json (the counted
-// readings by window, for the commit that records a ceiling), diag/*.json. `node scripts/load-compare.mjs
+// readings by window, for the commit that records a ceiling, and the statuses each window's idle sessions were sent, with
+// what moved in each), kept/ (the counted launches' probe lines, load-keep.ts), diag/*.json. `node scripts/load-compare.mjs
 // test-results/load/summary.json` prints the table; this spec prints it too. Heap snapshots and CPU profiles are reduced
 // to summaries in this process and deleted before anything is uploaded (DL-12).
 //
@@ -41,7 +42,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, waitsForQuiet, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, statusLine, testMinutes, waitsForQuiet, type Arm, type LoadSummary, type StatusSent } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { keepSceneLines } from './support/load-keep';
@@ -86,6 +87,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const arms: Arm[] = [];
   const host: LoadSummary['host'] = [];
   const counts: Record<string, Record<string, number | null>>[] = [];
+  const statuses: Record<string, StatusSent[]>[] = [];
   let shadow: ShadowReading | null = null;
   try {
     if (pinned !== null) {
@@ -106,6 +108,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
+      statuses.push(result.statuses);
     }
     // the transcript index's shadow (its spec, Design §9): a launch of its own after the counted windows, so nothing
     // counted above ran with the check's second answer
@@ -122,6 +125,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     await pages.close();
     removeCheckout(checkout);
     if (productRoot !== null) removeProduct(productRoot);
+    if (counted) keepSceneLines(root, out); // a miss, or a launch that ended early, is read from its probe lines
     rmSync(root, { recursive: true, force: true });
   }
 
@@ -133,7 +137,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     baseline: 'pending' in LOAD_BASELINE ? null : { commit: LOAD_BASELINE.commit, spreads },
   };
   writeFileSync(join(out, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-  writeFileSync(join(out, 'counts.json'), `${JSON.stringify({ driver, readings: counts }, null, 2)}\n`);
+  writeFileSync(join(out, 'counts.json'), `${JSON.stringify({ driver, readings: counts, statuses }, null, 2)}\n`);
   for (const line of lines(summary)) console.log(line);
 
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);
@@ -170,6 +174,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     console.log(`load-counts: shadow eventFollow ${JSON.stringify(eventFollow)}`);
     expect.soft('error' in eventFollow ? eventFollow.error : null, "IX-31's step opened the disk session and recorded its event follow's first read").toBeNull();
     if (!('error' in eventFollow)) expect.soft(eventFollow.median.clickToFollowingMs, "IX-31's open was timed in the page, from its click to its following").not.toBeNull();
+    for (const status of statuses[0]!.idle ?? []) console.log(`load-counts: a status in idle: ${statusLine(status)}`);
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
