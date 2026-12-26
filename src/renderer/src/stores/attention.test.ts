@@ -9,7 +9,7 @@ import { ev } from '../../../../test/support/events';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetShellStores } from '../test-support/shell-stores';
-import { ANSWER_CONFIRM_MS, ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
+import { ANSWER_CONFIRM_MS, ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, questionOutcome, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectQuestion, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
 
 const M = TEST_MACHINE; // the store reads no machine from ids, so the one-machine cases keep bare ids
 
@@ -268,36 +268,8 @@ describe('the originating request of an item, fetched once', () => {
   });
 });
 
-// W4: the question stepper's draft lives beside the request until the item is no longer open.
-describe('a question card’s draft', () => {
-  it('is kept while its item waits and dropped once it is answered, retires or leaves (UC-1)', () => {
-    const store = createAttentionStore();
-    store.getState().applySnapshot([older, newer], M);
-    const draft = { step: 1, reached: 1, selected: { q: ['Red'] }, other: {} };
-    store.getState().setDraft(newer.id, draft);
-    store.getState().setDraft(older.id, draft);
-    store.getState().applyChanged({ appSessionId: S, items: [older, newer] }, M);
-    expect(store.getState().drafts.get(newer.id)).toBe(draft);
-    store.getState().applyChanged({ appSessionId: S, items: [older, { ...newer, state: 'retired' }] }, M);
-    expect(store.getState().drafts.has(newer.id)).toBe(false);
-    expect(store.getState().drafts.get(older.id)).toBe(draft);
-    store.getState().beginSnapshot(M);
-    store.getState().applySnapshot([], M);
-    expect(store.getState().drafts.size).toBe(0);
-  });
-});
-
-// UC-1 (A17): the session's list every in-session surface reads holds what waits, and a form's draft goes at the answer.
+// UC-1 (A17): the session's list every in-session surface reads holds what waits.
 describe('an answered request in the store', () => {
-  it('is not in the session’s list, and its question’s draft is dropped', () => {
-    const store = createAttentionStore();
-    store.getState().applySnapshot([older, newer], M);
-    store.getState().setDraft(newer.id, { step: 1, reached: 1, selected: { q: ['Red'] }, other: {} });
-    store.getState().applyChanged({ appSessionId: S, items: [older, { ...newer, state: 'delivered' }] }, M);
-    expect(selectPendingOf(store.getState(), S)).toEqual([older]);
-    expect(store.getState().drafts.has(newer.id)).toBe(false);
-  });
-
   it('is in neither the waiting calls nor the waiting agents, each the same object until the session’s list changes', () => {
     const store = createAttentionStore();
     const call = item('s1', 'permission', '2026-09-28T09:00:00Z', { id: 'att-call' as never, request: { requestId: 'req-c' as never, toolUseId: 'toolu_c' as never, taskId: 'task-c' as never, agentId: 'agent-c' as never } });
@@ -325,12 +297,12 @@ describe('a mirrored session of another machine', () => {
     const store = createAttentionStore();
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [fed], greyed: false });
     store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
-    store.getState().setDraft(asked.id, draft);
+    store.getState().setDraft(asked, draft);
     const list = store.getState().bySession.get(T);
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
     expect(store.getState().bySession.get(T)).toBe(list);
     expect(store.getState().bySession.has(fed.appSessionId)).toBe(false);
-    expect(store.getState().drafts.get(asked.id)).toBe(draft);
+    expect(selectQuestion(store.getState(), asked)?.draft).toBe(draft);
   });
 
   it('stands through the machine’s listed snapshot, written at once while that snapshot is outstanding', () => {
@@ -338,19 +310,18 @@ describe('a mirrored session of another machine', () => {
     store.getState().beginSnapshot(OTHER_MACHINE);
     store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
     expect(store.getState().bySession.get(T)).toEqual([asked]);
-    store.getState().setDraft(asked.id, draft);
+    store.getState().setDraft(asked, draft);
     store.getState().applySnapshot([], OTHER_MACHINE);
     expect(store.getState().bySession.get(T)).toEqual([asked]);
-    expect(store.getState().drafts.get(asked.id)).toBe(draft);
+    expect(selectQuestion(store.getState(), asked)?.draft).toBe(draft);
   });
 
-  it('is the machine’s again once the mirror empties it: the next snapshot removes it, and its draft went at the empty write', () => {
+  it('is the machine’s again once the mirror empties it: the next snapshot removes it', () => {
     const store = createAttentionStore();
     store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
-    store.getState().setDraft(asked.id, draft);
+    store.getState().setDraft(asked, draft);
     store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE);
     expect(store.getState().bySession.get(T)).toEqual([]);
-    expect(store.getState().drafts.has(asked.id)).toBe(false);
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
     expect(store.getState().bySession.has(T)).toBe(false);
   });
@@ -378,10 +349,10 @@ describe('a mirrored session of another machine', () => {
       store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
       store.getState().applyRemote({ machine: OTHER_MACHINE, items: [q1], greyed: false });
       expect(store.getState().bySession.get(T)).toEqual([asked, q1]);
-      store.getState().setDraft(asked.id, draft);
+      store.getState().setDraft(asked, draft);
       store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
       expect(store.getState().bySession.get(T)).toEqual([asked]);
-      expect(store.getState().drafts.get(asked.id)).toBe(draft);
+      expect(selectQuestion(store.getState(), asked)?.draft).toBe(draft);
       store.getState().applyChanged({ appSessionId: T, items: [q1] }, OTHER_MACHINE);
       store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE);
       expect(store.getState().bySession.get(T)).toEqual([q1]);
@@ -575,6 +546,48 @@ describe('a card’s delivery', () => {
     expect(await Promise.all([first, second])).toEqual(['delivered', 'delivered']);
     expect(await store.getState().deliver(asked, DENY)).toBe('delivered'); // sent: one answer per request
     expect(sent).toHaveLength(1);
+  });
+
+  it('keeps the first Send busy across a gap in the list; a second caller joins it', async () => {
+    connect();
+    const store = listed(asked);
+    const first = store.getState().deliver(asked, ANSWERS);
+    store.getState().applySnapshot([], M);
+    store.getState().applySnapshot([{ ...asked }], M);
+    expect(store.getState().deliveries.get(asked.id)?.phase).toBe('answering');
+    const joined = store.getState().deliver(asked, DENY);
+    expect(sent).toHaveLength(1);
+    outcome('delivered');
+    await Promise.all([first, joined]);
+    expect(store.getState().deliveries.get(asked.id)?.phase).toBe('sent');
+    expect(selectQuestion(store.getState(), asked)?.attempt?.answer).toEqual(ANSWERS);
+  });
+
+  it('a last edit on the old card and its late answer both belong to the old call, even at the same time and id', async () => {
+    connect();
+    const next = { ...asked, request: { ...asked.request, toolUseId: 'toolu_new' as never } };
+    const store = listed(asked);
+    const old = store.getState().deliver(asked, ANSWERS);
+    store.getState().applySnapshot([next], M);
+    const draft = (text: string) => ({ step: 0, reached: 0, selected: {}, other: { 'Which file?': text } });
+    store.getState().setDraft(next, draft('new'));
+    store.getState().setDraft(asked, draft('last edit'));
+    outcome('delivered');
+    await old;
+    expect(selectQuestion(store.getState(), next)).toEqual({ draft: draft('new') });
+    expect(selectQuestion(store.getState(), asked)).toMatchObject({ draft: draft('last edit'), attempt: { answer: ANSWERS, status: { phase: 'sent' } } });
+  });
+
+  it('a refused dismissal cannot settle an earlier answer that may have arrived', async () => {
+    connect();
+    const store = listed(asked);
+    const send = store.getState().deliver(asked, ANSWERS);
+    sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'No reply', issues: { unknown: 'timeout' } } });
+    await send;
+    const retry = store.getState().deliver(asked, DENY);
+    outcome('write_failed', 1);
+    await retry;
+    expect(questionOutcome(selectQuestion(store.getState(), asked))).toEqual({ phase: 'unsure', answer: ANSWERS });
   });
 
   it('a failed write keeps its answer and its detail, and the next call sends again', async () => {

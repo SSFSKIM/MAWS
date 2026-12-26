@@ -12,8 +12,11 @@
 //   drops, sleep and a carrier switch). `paused` and `resumed` pass through and are no discontinuity. A `snapshot` or
 //   `missing` subscription after the first, an `omitted` message (the subscription is opened afresh), or a fresh
 //   subscription after the endpoint ended one is a reset: `{reset: true}`, then that snapshot. An `ended` is retried with
-//   backoff from 1 s doubling to 30 s, announced as `paused` until the fresh snapshot, then `resumed`; only the link's own
-//   close ends the watch (`{ended}`). The page's end (`clientGone`) ends its watches.
+//   backoff from 1 s doubling to 5 s, announced as `paused` until the fresh snapshot, then `resumed`; only the link's own
+//   close ends the watch (`{ended}`). The page's end (`clientGone`) ends its watches. RW4: while the session's main view
+//   stays without its fresh snapshot for `lapseMs` after such an `ended`, the state's link reason says so and no control
+//   acts, though the link is up: the machine's sminos may be restarting, and what is drawn is not known to be current.
+//   So the backoff's bound is also how long a session that is back stays closed here, in every window that shows it.
 // - A subagent's own transcript (2026-11-06, the remote drill-in): a `laneA.watch` naming `agentId` is a watch of that
 //   transcript, its own subscription naming the agent (`rl2.agent-scope`; the endpoint holds an upstream of the agent's
 //   own in sminos), under the same view rules; it carries that transcript alone, so the session's state, its reads and
@@ -80,6 +83,7 @@ export interface RemoteLaneATiming {
   readMs: number; // a read's answer, and a rows, diff or output request's hold on its kind
   hydrateEveryMs: number; // `read status` at a main-loop step-end, at most this often
   backoffMs: readonly [number, number]; // a fresh subscription after `ended`: from, doubling to
+  lapseMs: number; // a view ended by its machine is said to be so after this without its fresh snapshot (the link's own grace)
   deadlineSlackMs: number; // a background request's window, less this, is the terminal's
 }
 
@@ -89,7 +93,8 @@ export const REMOTE_LANE_A_TIMING: RemoteLaneATiming = {
   sendQueueMax: 8,
   readMs: 10_000,
   hydrateEveryMs: 10_000,
-  backoffMs: [1000, 30_000],
+  backoffMs: [1000, 5000],
+  lapseMs: 2000,
   deadlineSlackMs: 200,
 };
 
@@ -124,6 +129,8 @@ type Watch = {
   paused: string | null; // the pause last told, by its reason; null while not paused
   backoffMs: number;
   retry: ReturnType<typeof setTimeout> | null;
+  lapse: ReturnType<typeof setTimeout> | null; // running from the machine's `ended` to the next snapshot
+  lapsed: boolean; // it ran out: the state says the session's updates stopped
   offGone: () => void;
   requests: Map<string, { busy: boolean; waiting: Array<() => void>; timer: ReturnType<typeof setTimeout> | null }>;
   reads: Map<string, (answer: ReadOutput) => void>;
@@ -212,7 +219,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.lapsed), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
   function changed(s: Session): void {
@@ -268,7 +275,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Watches -----------------------------------------------------------------------------------------------------------
 
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
-    const w: Watch = { id: randomUUID(), agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, backoffMs: timing.backoffMs[0], retry: null, offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
+    const w: Watch = { id: randomUUID(), agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, backoffMs: timing.backoffMs[0], retry: null, lapse: null, lapsed: false, offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
@@ -296,6 +303,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           if (!mine()) return;
           const first = !w.started;
           w.started = true;
+          caughtUp(w);
           w.backoffMs = timing.backoffMs[0];
           const message = value as PlaneMessage;
           if (w.agentId === null) w.fold.message(message);
@@ -341,6 +349,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
             w.paused = reason;
             emitPlane(s, { watch: w.id, paused: reason });
           }
+          if (w.started && w.agentId === null) w.lapse ??= setTimeout(() => ((w.lapsed = true), changed(s)), timing.lapseMs);
           const delay = w.backoffMs;
           w.backoffMs = Math.min(w.backoffMs * 2, timing.backoffMs[1]);
           w.retry = setTimeout(() => {
@@ -350,6 +359,13 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         },
       },
     );
+  }
+
+  /** The view is its session's again, or gone: nothing of it is said to have stopped. */
+  function caughtUp(w: Watch): void {
+    if (w.lapse !== null) clearTimeout(w.lapse);
+    w.lapse = null;
+    w.lapsed = false;
   }
 
   /** A discontinuity: what the watch drew no longer follows; its next snapshot starts it again. */
@@ -372,6 +388,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     w.sub?.close();
     w.sub = null;
     if (w.retry !== null) clearTimeout(w.retry);
+    caughtUp(w);
     w.offGone();
     for (const kind of [...w.requests.keys()]) release(w, kind);
     for (const resolve of [...w.reads.values()]) resolve({ ok: false, code: 'failed', message: 'the view of the session ended' });

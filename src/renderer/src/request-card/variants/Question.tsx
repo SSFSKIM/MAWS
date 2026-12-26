@@ -28,7 +28,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { Question } from '@shared/graph/events';
 import { AttentionSymbol } from '../../ui/AttentionSymbol';
-import { useAttention } from '../../stores/attention';
+import { selectQuestion, useAttention } from '../../stores/attention';
 import { normalizeQuestionSelections, questionAnswers, questionValue, toAnswer } from '../answers';
 import { CardButton, Controls, Muted, TONE_CLASS } from '../controls';
 import { CARD_WORDS } from '../copy';
@@ -198,9 +198,9 @@ export interface QuestionHostProps {
 export function QuestionBody({ item, request, placement, busy, submit, bindKeys, capability = carried, dismiss, doubleClick = false, header }: VariantProps<'question.requested'> & QuestionHostProps) {
   const { questions } = request;
   const count = questions.length;
-  const storedDraft = useAttention((s) => s.drafts.get(item.id)) ?? EMPTY_DRAFT;
+  const storedDraft = useAttention((s) => selectQuestion(s, item)?.draft) ?? EMPTY_DRAFT;
   const draft = { ...storedDraft, ...normalizeQuestionSelections(questions, storedDraft) };
-  const save = (next: QuestionDraft) => useAttention.getState().setDraft(item.id, next);
+  const save = (next: QuestionDraft) => useAttention.getState().setDraft(item, next);
   const step = Math.min(draft.step, count - 1);
   const question = questions[step];
   const last = step === count - 1;

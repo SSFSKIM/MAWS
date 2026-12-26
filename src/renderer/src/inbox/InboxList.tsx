@@ -59,7 +59,7 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
   const macsRead = useOtherMacs(othersRead);
   const known = asked && (kind === 'questions' || ((tasksRead || noTasks) && macsRead));
   const above = useMemo(() => {
-    const asking = items.flatMap(({ item }) => (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null) ? [item] : []));
+    const asking = items.flatMap(({ item, settled }) => (!settled && (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null)) ? [item] : []));
     // a question on a sheet by its session; any other by its words too, since the message names no request
     return (session: AppSessionId, { open, text }: FiledMessage): string | null =>
       asking.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : open === 'session' && text.includes(item.asks!.questions[0]!.question)))?.id ?? null;
