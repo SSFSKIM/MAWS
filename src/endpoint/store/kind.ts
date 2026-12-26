@@ -40,7 +40,7 @@ export type PressTarget =
   | { of: 'machine' } // an owner of the machine
   | { of: 'sheet'; session: string } // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
   | { of: 'channel'; thread: string; session: string; machine?: true } // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
-  | { of: 'converse'; session: string }; // one who may converse with the session, by converse-standing.ts (H5's MS11)
+  | { of: 'converse'; session: string; machine?: true }; // one who may converse with the session (with `machine`, an owner of the machine too), by converse-standing.ts (H5's MS11)
 export type KindAdmit =
   | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
   | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }
@@ -79,7 +79,8 @@ export type StoreKind = {
    * the stamp is the same again: a record whose owners widened and narrowed back between the stamp and the check passes
    * that check, and only the kind can see the moment between. Where a
    * ruling lets the stamp leave a change out (Fleet View's paced state), a read may show that change; never one of
-   * whether a record is sent, or to whom.
+   * whether a record is sent, or to whom. A record given is never changed after: the same object given again is taken as
+   * the same record (./list.ts).
    */
   read(): Promise<KindRead | null>;
   /** The title and the state a record too large for the hub is shown by. */

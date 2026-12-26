@@ -124,6 +124,9 @@ export const spokeAt = (person: SessionRecord['person'], known: number): number 
 /** The person's last act on the session as a whole: they looked at it, prompted it, or were at its terminal. */
 export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, known: number): number => Math.max(ms(lastSeen.at), spokeAt(person, known));
 
+/** A session the person put away, by archiving it or by its three days of silence (`movedAt`, its last sign). */
+export const putAway = ({ archived, pinned }: Pick<Read, 'archived' | 'pinned'>, movedAt: number, now: number): boolean => archived || (!pinned && movedAt + QUIET_MS <= now);
+
 /**
  * Which of what a session told the person they have not read: said since they last met it, and not read on the page. A
  * session they put away has none, by archiving it or by its three days of silence (`movedAt`, its last sign), as in the app.
@@ -133,7 +136,7 @@ export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, k
  * transcript has not been read that far, the message counts: unread once too often rather than never seen.
  */
 export function unreadOf(record: Read, movedAt: number, now: number, known = Number.NEGATIVE_INFINITY): (told: Told) => boolean {
-  if (record.archived || (!record.pinned && movedAt + QUIET_MS <= now)) return () => false;
+  if (putAway(record, movedAt, now)) return () => false;
   const met = metAt(record, known);
   const read = new Set(record.readAhead);
   const words = new Map(record.person?.words?.map(({ id, at }) => [id, ms(at)]));

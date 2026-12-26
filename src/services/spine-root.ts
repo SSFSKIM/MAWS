@@ -1108,7 +1108,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   parts.splice(parts.length - 1, 0, ['connectors', () => connectors.stop()], ['connector sign-in', () => signIn.stop()], ['delivery', () => delivery.stop()]);
   settling.push(connectors, signIn);
 
-  const messages = startMessages({ index, register: bus.register, emit: bus.emit, sender });
+  const messages = startMessages({ index, register: bus.register, emit: bus.emit, onEmitted: bus.onEmitted, sender });
   const root = allSettling(settling);
   return {
     view: spineView.view,

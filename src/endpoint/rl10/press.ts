@@ -4,10 +4,11 @@
 //
 // This module reads the frame, held to the pinned set's `schema/ask.schema.json` (a frame out of shape is said once and
 // not answered); decodes the proof (`pressOfProof`); and reads whether what it decoded is a reply press whose line names
-// the ask's `key`, `session` and `text` (`replyPressError`, which press-check.ts may not import). Whether the member may
+// the ask's `key`, `session` and `text` (`replyPressError` and `inboxActOf`, which press-check.ts may not import). Whether the member may
 // is press-check.ts's `judgeHeld`, the one judge, which uses that reading only after the press's org, machine and
 // signature were judged. The answer is leave and nothing else: no store call, no record of answers, no fate.
 import { isPress } from 'org-protocol';
+import { inboxActOf } from '@shared/inbox-store/press';
 import { pressOfProof, REPLY_PATTERNS, REPLY_TEXT_MAX, replyLineOf } from '@shared/message-store/reply';
 import { judgeHeld, type HeldWord, type PressCheckContext } from '../press-check';
 
@@ -64,7 +65,8 @@ export function decidePress(frame: Record<string, unknown>, check: PressCheckCon
   }
   const { session, reply } = frame;
   const press = pressOfProof(reply.proof);
-  const line = isPress(press) ? replyLineOf(press) : null;
+  const act = isPress(press) ? inboxActOf(press) : null; // the hosted Messages page's, whose replies are the machine's owners' alone
+  const line = act?.act === 'reply' ? act.line : isPress(press) ? replyLineOf(press) : null;
   const fits = line !== null && line.key === reply.key && line.session === session && line.text === reply.text;
-  return judgeHeld({ session, key: reply.key, text: reply.text, recorded: reply.at, press, fits }, check);
+  return judgeHeld({ session, key: reply.key, text: reply.text, recorded: reply.at, press, fits, ...(act !== null && { machine: true }) }, check);
 }

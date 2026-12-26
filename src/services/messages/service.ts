@@ -6,19 +6,23 @@
 // A reply goes to the session as the person's own words, through sminos, whatever runs the session or does not; it reads
 // the message it answers and no other ("Replying").
 import { createHash } from 'node:crypto';
+import type { StoreRecord } from 'org-protocol';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
 import { clickTarget, linkPaths } from '@shared/files/named';
+import type { DoorReply } from '@shared/inbox-store/source';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage, type ToldReply } from '@shared/messages/model';
-import { replyWords } from '@shared/messages/reply-words';
+import { PAGE, putAway, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage, type ToldReply } from '@shared/messages/model';
+import { ownWords, replyWords } from '@shared/messages/reply-words';
+import { QUIET_MS } from '@shared/triage/place';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 import { machineHome } from '@shared/machine/machine-home';
 import type { SendOutcome } from '../peers/send';
 import { findFile, type FileTrouble, type FoundFile } from './file';
+import { createInboxRecords, inboxNow, nameOf, type InboxEntry } from './inbox';
 import type { KeptReply } from './replies';
 
 export interface MessagesService {
@@ -33,6 +37,21 @@ export interface MessagesService {
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
   // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
   file(message: string, path: string): Promise<{ ok: true; file: FoundFile } | { ok: false; why: FileTrouble }>;
+  inbox: MessagesInbox;
+}
+
+/** The hosted page's side (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md): messages go by name there, from the journal's `src`, since its numbers start again with a new index. */
+export interface MessagesInbox {
+  /** What the page shows, by a mark that moves with it, and when time alone may next move it. */
+  now(): { mark: string; until: number };
+  /** The same moment as the store's records. `replyWords` false: the person's replies without their words. */
+  read(asked: { replyWords: boolean }): { mark: string; until: number; records: StoreRecord[] };
+  /** The person saw these. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. */
+  saw(names: readonly string[]): void;
+  /** Tells of what may move `now`: `soon` for a message, an answer, a mark or a reply. */
+  onMoved(listener: (soon: boolean) => void): () => void;
+  /** Keeps a reply under its message as one sent from here is kept, once a key, and marks the message read. */
+  replied(reply: DoorReply): void;
 }
 
 export interface MessagesDeps {
@@ -40,13 +59,15 @@ export interface MessagesDeps {
   show(appSessionId: AppSessionId): void;
   marked?(): void; // messages were marked read, or answered
   send?(session: string, text: string): Promise<SendOutcome>; // to an engine session of this Mac, as the person
+  onMoved?: MessagesInbox['onMoved'];
   now?(): number;
 }
 
 // The Messages page asks one project at a time, and its answers do not name it
 const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void project, message);
 
-interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; place: string }
+// `owed`: unread but for the session's having been put away
+interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; place: string }
 const FOLDER = 'folder:';
 
 // What an answer names its question by: the sheet's own question, else the call that asked, else where lane B read it; null
@@ -80,7 +101,7 @@ const WORDS = {
 const RELEASED = /^MAWS stopped the session\b/; // to save memory: words held for it start it again (../sessions/held-reader.ts)
 const whyRefused = (words: string): string => (ENDED.test(words) ? WORDS.ended : / is not live \(/.test(words) ? WORDS.notRunning : words);
 
-export function createMessagesService({ index, show, marked, send, now = Date.now }: MessagesDeps): MessagesService {
+export function createMessagesService({ index, show, marked, send, onMoved, now = Date.now }: MessagesDeps): MessagesService {
   let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
   let journal: { key: string; told: ToldEntry[] } | null = null;
   const going = new Map<string, Promise<MessageReplied>>(); // the replies on their way, by key
@@ -98,7 +119,8 @@ export function createMessagesService({ index, show, marked, send, now = Date.no
   }
 
   function count(told: readonly ToldEntry[], at: number) {
-    const answered = new Set(told.flatMap((entry) => (entry.kind === 'answered' ? [questionOf(entry)] : [])));
+    const answered = new Map<string | null, number>(); // each question's first answer
+    for (const entry of told) if (entry.kind === 'answered' && !answered.has(questionOf(entry))) answered.set(questionOf(entry), entry.id);
     const sessions = recordsBy();
     const replied = new Set(index.replies.all().flatMap(({ message, state }) => (state === 'sending' ? [] : [message]))); // answered, so read, wherever the session stands
     const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
@@ -108,15 +130,18 @@ export function createMessagesService({ index, show, marked, send, now = Date.no
     }
     const known = new Set(index.projects.list({ includeHidden: true }).flatMap((project) => project.org?.smnsId ?? []));
     const placeOf = (entry: ToldEntry, record: SessionRecord | null) => (known.has(entry.project) || record === null || record.projectId === null ? entry.project : `${FOLDER}${record.projectId}`);
-    const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at, readTo(record))]));
+    const rules = new Map([...moved].map(([record, movedAt]) => [record, { away: putAway(record, movedAt, at), owed: unreadOf({ ...record, archived: false, pinned: true }, movedAt, at, readTo(record)) }]));
     const entries = told.flatMap<Counted>((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
-      if (record === null) return [{ entry, record, unread: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
+      if (record === null) return [{ entry, record, unread: false, owed: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
-      return [{ entry, record, place: placeOf(entry, record), unread: !replied.has(keyOf(entry)) && rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
+      const { away, owed: rule } = rules.get(record)!;
+      const owed = !replied.has(keyOf(entry)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) });
+      return [{ entry, record, place: placeOf(entry, record), unread: owed && !away, owed }];
     });
-    return { told, entries };
+    const turns = Math.min(...entries.flatMap(({ record, unread }) => (unread && !record!.pinned ? [moved.get(record!)! + QUIET_MS] : [])));
+    return { told, entries, answered, turns };
   }
 
   // What is known of when the person had the session in front of them from the replies to it, which its transcript may not say
@@ -230,6 +255,101 @@ export function createMessagesService({ index, show, marked, send, now = Date.no
     };
   }
 
+  // What the person read: `rule` picks a message's word on whether it still was unread
+  function markRead(entries: readonly Counted[], wanted: (counted: Counted) => boolean, rule: 'unread' | 'owed'): void {
+    const read = new Map<SessionRecord, string[]>();
+    for (const each of entries) {
+      const { entry, record } = each;
+      if (each[rule] && record !== null && wanted(each)) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+    }
+    if (read.size === 0) return;
+    const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
+    const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread
+    for (const each of entries) {
+      const { entry, record } = each;
+      if (record === null || !read.has(record)) continue;
+      const key = keyOf(entry);
+      if (entry.at > spokeAt(record.person, readTo(record))) since.get(record)!.add(key).add(wordOf(key));
+      if (each[rule] && !read.get(record)!.includes(key)) rest.get(record)!.add(wordOf(key));
+    }
+    // The app knows a reply whole: it is read there once each message in it is
+    for (const [record, keys] of read) keys.push(...keys.map(wordOf).filter((word) => !rest.get(record)!.has(word)));
+    index.transaction(() => {
+      for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
+    });
+    marked?.();
+  }
+
+  // ---- the hosted page (./inbox.ts) --------------------------------------------------------------------------------------
+
+  function inboxEntries() {
+    const { entries, answered, turns } = counted();
+    const replies = repliesBy();
+    const named = names(new Map(entries.map(({ entry, record }) => [entry.project, record])));
+    const told = entries.map(({ entry, record, unread }): InboxEntry => {
+      const question = entry.kind === 'question' ? questionOf(entry) : null;
+      const sheet = sheetOfSrc(entry.src);
+      const answer = question === null ? null : (answered.get(question) ?? null);
+      return {
+        id: entry.id,
+        name: nameOf(entry.src),
+        project: { id: entry.project, name: named.get(entry.project) ?? null },
+        said: entry.engineSessionId ?? entry.appSessionId ?? '-',
+        session: { id: record?.engineSessionId ?? entry.engineSessionId, title: record?.title.text ?? '' },
+        kind: entry.kind === 'question' ? 'question' : 'message',
+        at: entry.at,
+        unread,
+        answer,
+        open: entry.kind !== 'question' || answer !== null ? null : sheet === null ? { in: 'session' } : { in: 'sheet', sheet: sheet.engineSessionId },
+        replies: replies(entry, record),
+      };
+    });
+    return inboxNow({ entries: told, turns }, now());
+  }
+
+  const recordsOf = createInboxRecords((group) => {
+    const answers = new Map(index.channel.spoken(group.flatMap(({ answer }) => answer ?? [])).map((entry) => [entry.id, entry.text]));
+    const answerOf = new Map(group.map(({ id, answer }) => [id, answer === null ? undefined : answers.get(answer)]));
+    return new Map(index.channel.spoken(group.map(({ id }) => id)).map((entry) => {
+      const answer = answerOf.get(entry.id);
+      return [entry.id, { text: entry.text, choices: entry.choices, answer: answer === undefined ? null : answerText(answer, entry.text) }];
+    }));
+  });
+
+  /** The entries these names are of; none for one no longer kept. */
+  function namedEntries(names: readonly string[]): Set<number> {
+    const wanted = new Set(names);
+    return new Set(index.channel.origins(now()).flatMap(({ src, id }) => (wanted.has(nameOf(src)) ? [id] : [])));
+  }
+
+  const inbox: MessagesInbox = {
+    onMoved: (listener) => onMoved?.(listener) ?? (() => {}),
+    now() {
+      const { mark, until } = inboxEntries();
+      return { mark, until };
+    },
+    read({ replyWords }) {
+      const { entries, mark, until } = inboxEntries();
+      return { mark, until, records: recordsOf(entries, replyWords) };
+    },
+    saw(names) {
+      const seen = namedEntries(names);
+      markRead(counted().entries, ({ entry }) => seen.has(entry.id), 'owed');
+    },
+    replied({ key, message, session, text, state, why }) {
+      const [id] = namedEntries([message]);
+      const { entries } = counted();
+      const found = entries.find(({ entry }) => entry.id === id);
+      if (found === undefined) return;
+      const { entry, record } = found;
+      const readBefore = record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record)));
+      markRead(entries, (each) => each === found, 'owed');
+      if (index.replies.has(key)) return;
+      index.replies.add({ key, message: keyOf(entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
+      marked?.();
+    },
+  };
+
   async function sent({ key, message, text }: MessageReply): Promise<MessageReplied> {
     const entry = index.channel.spoken([Number(message)])[0];
     if (entry === undefined || entry.kind === 'answered') return { ok: false, why: WORDS.gone };
@@ -254,6 +374,8 @@ export function createMessagesService({ index, show, marked, send, now = Date.no
   }
 
   const service: MessagesService = {
+    inbox,
+
     overview: () => overviewBy(({ entry }) => entry.project),
     filed: () => ({ projects: overviewBy(({ place }) => place).projects.map((project) => ({ ...project, folder: project.id.startsWith(FOLDER) ? (project.id.slice(FOLDER.length) as ProjectId) : null })) }),
 
@@ -288,27 +410,7 @@ export function createMessagesService({ index, show, marked, send, now = Date.no
       const until = 'through' in mark ? Date.parse(mark.through) : 0;
       const wanted = ({ entry, place }: Counted): boolean =>
         through !== null ? entry.at <= (through.get(place) ?? Number.NEGATIVE_INFINITY) : (!('project' in mark) || entry.project === mark.project) && (named === null ? entry.at <= until : named.has(entry.id));
-      const { entries } = counted();
-      const read = new Map<SessionRecord, string[]>();
-      for (const each of entries) {
-        const { entry, record, unread } = each;
-        if (unread && record !== null && wanted(each)) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
-      }
-      if (read.size === 0) return;
-      const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
-      const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread
-      for (const { entry, record, unread } of entries) {
-        if (record === null || !read.has(record)) continue;
-        const key = keyOf(entry);
-        if (entry.at > spokeAt(record.person, readTo(record))) since.get(record)!.add(key).add(wordOf(key));
-        if (unread && !read.get(record)!.includes(key)) rest.get(record)!.add(wordOf(key));
-      }
-      // The app knows a reply whole: it is read there once each message in it is
-      for (const [record, keys] of read) keys.push(...keys.map(wordOf).filter((word) => !rest.get(record)!.has(word)));
-      index.transaction(() => {
-        for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
-      });
-      marked?.();
+      markRead(counted().entries, wanted, 'unread');
     },
 
     reply(asked) {
