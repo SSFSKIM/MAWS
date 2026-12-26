@@ -8,8 +8,7 @@
 // fourteen characters long. `raiseQuestion` makes an asynchronous call a waiting request of the transcript's session as
 // the bridge raises it: the lane A record read by the shared `laneAEntryOf` (an `async_input` item named by the call, and
 // the request view the card reads), its view put in the attention store's request cache and its item in the session's
-// list (`applyChanged`), the order lane A's own mirror writes them in, so the real card draws its form in the call's row;
-// `lowerQuestion` takes it out of the list again, as main's feed does once a request no longer waits.
+// list (`applyChanged`), the order lane A's own mirror writes them in, so the real card draws its form in the call's row.
 import type { Question, SessionEvent } from '@shared/graph/events';
 import type { ApiMessageId, AppSessionId, AttentionId, EventId, MessageUuid, RequestId, SessionId, ToolUseId } from '@shared/graph/ids';
 import { laneAEntryOf } from '@shared/lane-a/attention-entry';
@@ -28,7 +27,7 @@ const USAGE = { inputTokens: 1200, outputTokens: 800, cacheReadInputTokens: 30_0
 const options = (...labels: string[]) => labels.map((label) => ({ label, description: null, preview: null }));
 // The ask mod's asynchronous call, and the result it returns at once (sminos 1.47.0; `transcript/model/ask-mod.ts` reads
 // it as no answer yet).
-export const ASK_MOD_TOOL = 'mcp__sminos__AskUserQuestion';
+const ASK_MOD_TOOL = 'mcp__sminos__AskUserQuestion';
 const ASYNC_RESULT = 'Your questions are waiting for the human; this call does not wait for them. Their answer will reach you in a later message that quotes each question. Go on with work that does not depend on it.';
 interface Asked {
   call: string;
@@ -135,10 +134,4 @@ export function raiseQuestion(appSessionId: AppSessionId, call: ToolUseId, quest
   const store = useAttention.getState();
   store.applyChanged({ appSessionId, items: [...(store.bySession.get(appSessionId) ?? []), item] }, ipc.localMachine);
   return item.id;
-}
-
-/** The item `id` no longer waits: it leaves `appSessionId`'s list, as main's feed would say. */
-export function lowerQuestion(appSessionId: AppSessionId, id: AttentionId): void {
-  const store = useAttention.getState();
-  store.applyChanged({ appSessionId, items: (store.bySession.get(appSessionId) ?? []).filter((item) => item.id !== id) }, ipc.localMachine);
 }

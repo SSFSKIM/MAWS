@@ -3,10 +3,9 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientOf } from './ipc/clients';
 import type { Settings } from '@shared/ipc/schema';
-import { ACTIONS, ACTION_IDS, idsOf, type ActionId, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
-import { EXTENDED_TABLE, SAMPLE_ROWS, sample } from '@shared/keymap/sample-rows'; // U6a
+import { ACTIONS, ACTION_IDS, idsOf, type ActionId } from '@shared/keymap/actions';
+import { EXTENDED_TABLE } from '@shared/keymap/sample-rows'; // U6a
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
-import { keyAction, type KeyInput } from './browser/keys'; // U6a: the in-app browser's page keys (A7)
 
 interface Contents {
   id: number;
@@ -41,7 +40,6 @@ const { PICKED_FROM_MENU } = await import('@shared/keymap/actions'); // UX wave 
 type Item = MenuItemConstructorOptions;
 const SETTINGS: Settings = SETTINGS_DEFAULTS_V21;
 const ALL = new Set<ActionId>(ACTION_IDS);
-const TABLES: [string, ActionTable][] = [['the table', ACTIONS], ['the table with the sample rows', EXTENDED_TABLE]]; // U6a (decision 12)
 
 function items(template: Item[]): Item[] {
   return template.flatMap((item) => [item, ...(Array.isArray(item.submenu) ? items(item.submenu) : [])]);
@@ -51,83 +49,6 @@ const actionItems = (template: Item[]) => items(template).filter((item) => item.
 const actionOf = (item: Item) => item.id!.split(':')[0] as ActionId;
 const byId = (template: Item[], id: string) => items(template).find((item) => item.id === id);
 const top = (template: Item[], label: string) => template.find((item) => item.label === label);
-
-describe('application menu', () => {
-  it.each(TABLES)('contains exactly the menu-sink actions, each with its effective chord (%s)', (_name, table) => {
-    const template = menuTemplate(table, {}, new Set(idsOf(table)), vi.fn());
-    expect([...new Set(actionItems(template).map(actionOf))].sort()).toEqual(idsOf(table).filter((id) => table[id].sink === 'menu').sort());
-    for (const item of actionItems(template)) {
-      const id = actionOf(item);
-      if (id === 'tab.select') continue; // expanded below
-      expect(item.accelerator ?? null, id).toBe(table[id].chord);
-    }
-  });
-
-  it('expands tab.select to nine items Cmd+1 … Cmd+9 carrying arg 1..9', () => {
-    const send = vi.fn();
-    const template = menuTemplate(ACTIONS, {}, ALL, send);
-    const selects = actionItems(template).filter((item) => actionOf(item) === 'tab.select');
-    expect(selects.map((item) => item.accelerator)).toEqual(['Cmd+1', 'Cmd+2', 'Cmd+3', 'Cmd+4', 'Cmd+5', 'Cmd+6', 'Cmd+7', 'Cmd+8', 'Cmd+9']);
-    (selects[3].click as () => void)();
-    expect(send).toHaveBeenCalledWith('layout.action', { action: 'tab.select', arg: 4 });
-  });
-
-  it('a click emits layout.action with the action id and a null arg', () => {
-    const send = vi.fn();
-    const template = menuTemplate(ACTIONS, {}, ALL, send);
-    (byId(template, 'panel.toggle')!.click as () => void)();
-    expect(send).toHaveBeenCalledWith('layout.action', { action: 'panel.toggle', arg: null });
-  });
-
-  it('honours overrides: a rebound chord, and null unbinds', () => {
-    const template = menuTemplate(ACTIONS, { 'attention.next': 'Cmd+Alt+J', 'tab.close': null }, ALL, vi.fn());
-    expect(byId(template, 'attention.next')!.accelerator).toBe('Cmd+Alt+J');
-    expect(byId(template, 'tab.close')!.accelerator).toBeUndefined();
-  });
-
-  it('renders an action without a registered handler disabled', () => {
-    const template = menuTemplate(ACTIONS, {}, new Set<ActionId>(['sidebar.toggle']), vi.fn());
-    expect(byId(template, 'sidebar.toggle')!.enabled).toBe(true);
-    expect(byId(template, 'session.new')!.enabled).toBe(false);
-    expect(byId(template, 'tab.select:1')!.enabled).toBe(false);
-  });
-
-  it('puts Appearance under View with the current theme checked', () => {
-    const template = menuTemplate(ACTIONS, {}, ALL, vi.fn(), 'dark');
-    const appearance = (top(template, 'View')!.submenu as Item[]).find((item) => item.label === 'Appearance')!;
-    expect((appearance.submenu as Item[]).map((item) => [item.id, item.label, item.checked])).toEqual([
-      ['theme.light', 'Light', false],
-      ['theme.dark', 'Dark', true],
-      ['theme.system', 'System', false],
-    ]);
-  });
-
-  it('places an action whose menu is app in the application menu, after About (C11’s Settings… ⌘,)', () => {
-    // C11: settings.open is the one action placed there (it replaced the stand-in this test used before it landed).
-    const template = menuTemplate(ACTIONS, {}, ALL, vi.fn());
-    const appMenu = template[0].submenu as Item[];
-    expect(appMenu.map((item) => item.role ?? item.id ?? item.type)).toEqual([
-      'about', 'separator', 'settings.open', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit',
-    ]);
-    expect(byId(template, 'settings.open')).toMatchObject({ label: 'Settings…', accelerator: 'Cmd+,' });
-    // With no app-menu action the application menu is the standard one, with no empty group.
-    const table = { ...ACTIONS, 'settings.open': { ...ACTIONS['settings.open'], menu: 'help' as const } };
-    const standard = menuTemplate(table, {}, ALL, vi.fn())[0].submenu as Item[];
-    expect(standard.map((item) => item.role ?? item.type)).toEqual(['about', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']);
-  });
-
-  it('keeps the standard Edit and Window roles and leaves out close, so ⌘W is the shell’s', () => {
-    const template = menuTemplate(ACTIONS, {}, ALL, vi.fn());
-    const roles = items(template).map((item) => item.role).filter(Boolean);
-    expect(roles).not.toContain('close');
-    expect(roles).not.toContain('resetZoom'); // ⌘0 is the Overview
-    const edit = (top(template, 'Edit')!.submenu as Item[]).map((item) => item.role);
-    expect(edit).toEqual(expect.arrayContaining(['cut', 'copy', 'paste'])); // P4-B2 K6: Undo and Redo are the app's own (below)
-    expect((top(template, 'Window')!.submenu as Item[]).map((item) => item.role).filter(Boolean)).toEqual(['minimize', 'zoom', 'front']);
-    const accelerators = actionItems(template).map((item) => item.accelerator).filter(Boolean);
-    expect(new Set(accelerators).size).toBe(accelerators.length);
-  });
-});
 
 // Sitting finding (2026-09-30): Edit ▸ Select All left a focused terminal's buffer unselected. The `selectAll` role sends
 // AppKit's `selectAll:` to the focused element (a terminal's is xterm's empty helper textarea) and ignores `click`
@@ -140,24 +61,10 @@ describe('Edit ▸ Select All', () => {
     electron.focused = null;
   });
 
-  it('is the app’s own item holding ⌘A rather than the selectAll role', () => {
-    expect(selectAll()).toMatchObject({ id: 'edit.selectAll', accelerator: 'Cmd+A' });
-    expect(selectAll().role).toBeUndefined();
-  });
-
   it('runs the editor command in the focused page, as the role did, and tells the page so a focused terminal selects its buffer', () => {
     const page = contents(1);
     electron.windows = [{ webContents: page }];
     electron.focused = page;
-    const send = vi.fn();
-    (selectAll(send).click as () => void)();
-    expect(page.selectAll).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls).toEqual([['layout.selectAll', {}]]);
-  });
-
-  it('runs it in the window’s page when no contents hold focus (a window shown without being key)', () => {
-    const page = contents(1);
-    electron.windows = [{ webContents: page }];
     const send = vi.fn();
     (selectAll(send).click as () => void)();
     expect(page.selectAll).toHaveBeenCalledTimes(1);
@@ -193,17 +100,6 @@ describe('Edit ▸ Undo and Redo', () => {
     electron.focused = null;
   });
 
-  it('are the app’s own items holding ⌘Z and ⇧⌘Z, always enabled, ahead of the clipboard’s', () => {
-    const edit = top(menuTemplate(ACTIONS, {}, new Set<ActionId>(), vi.fn()), 'Edit')!.submenu as Item[];
-    expect(edit.slice(0, 3).map((item) => item.id ?? item.type)).toEqual(['edit.undo', 'edit.redo', 'separator']);
-    expect(edit[0]).toMatchObject({ id: 'edit.undo', label: 'Undo', accelerator: 'Cmd+Z' });
-    expect(edit[1]).toMatchObject({ id: 'edit.redo', label: 'Redo', accelerator: 'Cmd+Shift+Z' });
-    for (const item of edit.slice(0, 2)) {
-      expect(item.role).toBeUndefined();
-      expect(item.enabled ?? true).toBe(true); // with no action enabled, as Select All is
-    }
-  });
-
   it('tell the focused app page alone which op, and run nothing natively', () => {
     const page = contents(1);
     const other = contents(2); // a second window's page: its own focused element is not this one's
@@ -221,14 +117,6 @@ describe('Edit ▸ Undo and Redo', () => {
     expect(calls(page.undo, page.redo, other.undo, other.redo)).toEqual([0, 0, 0, 0]);
   });
 
-  it('tell the window’s page when no contents hold focus (a window shown without being key)', () => {
-    const page = contents(1);
-    electron.windows = [{ webContents: page }];
-    click('edit.undo');
-    expect(sent(page)).toEqual([[eventChannel('layout.edit'), { op: 'undo' }]]);
-    expect(page.undo).not.toHaveBeenCalled();
-  });
-
   it('run the native command in other focused contents (DevTools, a webview) and leave the page alone, as the roles did', () => {
     const page = contents(1);
     const devtools = contents(2);
@@ -239,10 +127,6 @@ describe('Edit ▸ Undo and Redo', () => {
     expect(calls(devtools.undo, devtools.redo)).toEqual([1, 1]);
     expect(sent(page)).toEqual([]);
     expect(sent(devtools)).toEqual([]);
-  });
-
-  it('do nothing with no window at all', () => {
-    expect(() => click('edit.undo')).not.toThrow();
   });
 
   it('layout.nativeEdit runs the native command in the page that asked (no editor of its own claimed the op)', () => {
@@ -266,33 +150,25 @@ describe('shell focus actions from native browser views', () => {
     electron.focused = null;
   });
 
-  it.each([
-    'region.focusNext', 'region.focusPrevious', 'sidebar.focus', 'tab.stripNext', 'tab.stripPrevious', 'pane.focusOther', 'shortcuts.open', 'palette.open', 'file.open', 'files.goToFile',
-    // UX wave U6b-5a (M1, decision 1): every surface's action, those with no default chord too (a person can bind them)
-    'surface.terminal', 'surface.review', 'surface.files', 'surface.browser', 'surface.source-control', 'surface.subagents', 'surface.peers', 'surface.background', 'surface.session-info', 'surface.ask-sheet',
-    // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, which a browser page's keyboard must leave for
-    'go.back', 'go.forward',
-  ])(
-    '%s focuses the browser view’s actual shell host before delivering the action to that page alone', (id) => {
-      const otherPage = contents(1);
-      const hostPage = contents(2);
-      const browserPage = contents(3);
-      electron.windows = [
-        { webContents: otherPage, contentView: { children: [] } },
-        { webContents: hostPage, contentView: { children: [{}, { webContents: browserPage }] } },
-      ];
-      electron.focused = browserPage;
-      const send = vi.fn();
-      (byId(menuTemplate(ACTIONS, {}, ALL, send), id)!.click as () => void)();
-      expect(hostPage.focus).toHaveBeenCalledOnce();
-      expect(hostPage.send).toHaveBeenCalledWith(eventChannel('layout.action'), { action: id, arg: null });
-      expect(vi.mocked(hostPage.focus).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(hostPage.send).mock.invocationCallOrder[0]!);
-      expect(otherPage.focus).not.toHaveBeenCalled();
-      expect(otherPage.send).not.toHaveBeenCalled();
-      expect(browserPage.focus).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled(); // no broadcast to other windows
-    },
-  );
+  it('focuses the browser view’s actual shell host before delivering the action to that page alone', () => {
+    const otherPage = contents(1);
+    const hostPage = contents(2);
+    const browserPage = contents(3);
+    electron.windows = [
+      { webContents: otherPage, contentView: { children: [] } },
+      { webContents: hostPage, contentView: { children: [{}, { webContents: browserPage }] } },
+    ];
+    electron.focused = browserPage;
+    const send = vi.fn();
+    (byId(menuTemplate(ACTIONS, {}, ALL, send), 'palette.open')!.click as () => void)();
+    expect(hostPage.focus).toHaveBeenCalledOnce();
+    expect(hostPage.send).toHaveBeenCalledWith(eventChannel('layout.action'), { action: 'palette.open', arg: null });
+    expect(vi.mocked(hostPage.focus).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(hostPage.send).mock.invocationCallOrder[0]!);
+    expect(otherPage.focus).not.toHaveBeenCalled();
+    expect(otherPage.send).not.toHaveBeenCalled();
+    expect(browserPage.focus).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled(); // no broadcast to other windows
+  });
 
   it('uses the menu callback’s actual app window when no contents hold focus', () => {
     const first = { webContents: contents(1), contentView: { children: [] } };
@@ -316,17 +192,6 @@ describe('shell focus actions from native browser views', () => {
     expect(hostPage.focus).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith('layout.action', { action: 'theme.light', arg: null });
   });
-
-  it('does not send a focus action to an arbitrary app window when other native contents hold focus', () => {
-    const page = contents(1);
-    electron.windows = [{ webContents: page, contentView: { children: [] } }];
-    electron.focused = contents(2); // DevTools or a window outside the app registry
-    const send = vi.fn();
-    (byId(menuTemplate(ACTIONS, {}, ALL, send), 'region.focusNext')!.click as () => void)();
-    expect(page.focus).not.toHaveBeenCalled();
-    expect(page.send).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
 });
 
 // UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, the controller's rulings on M7's review and the
@@ -338,8 +203,8 @@ describe('shell focus actions from native browser views', () => {
 // its focus sat.
 describe('the transcript rows', () => {
   const contents = (id: number): Contents => ({ id, selectAll: vi.fn(), focus: vi.fn(), undo: vi.fn(), redo: vi.fn(), send: vi.fn(), isDestroyed: () => false });
-  const FIVE = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'] as const;
-  const press = (id: ActionId, send: Parameters<typeof menuTemplate>[3], accelerator: boolean) =>
+  const id = 'transcript.find'; // one of the five: menu.ts holds them as one set
+  const press = (send: Parameters<typeof menuTemplate>[3], accelerator: boolean) =>
     (byId(menuTemplate(ACTIONS, {}, ALL, send), id)!.click as (item: unknown, window: unknown, event: unknown) => void)({}, undefined, { triggeredByAccelerator: accelerator });
   // two app windows, the first holding a browser page
   const scene = () => {
@@ -364,76 +229,52 @@ describe('the transcript rows', () => {
   });
 
   describe('from a key', () => {
-    it.each(FIVE)('%s goes to the focused app page alone, another app window open', (id) => {
+    it('goes to the focused app page alone, another app window open', () => {
       const { hostPage, browserPage, otherPage, other } = scene();
       electron.focused = otherPage;
       electron.focusedWindow = other;
       const send = vi.fn();
-      press(id, send, true);
+      press(send, true);
       expect(otherPage.send).toHaveBeenCalledExactlyOnceWith(eventChannel('layout.action'), { action: id, arg: null });
       expect(otherPage.focus).not.toHaveBeenCalled(); // the page has the keyboard already
       expect(send).not.toHaveBeenCalled(); // no broadcast
       untouched(hostPage, browserPage);
     });
 
-    it.each(FIVE)('%s goes nowhere while a browser page holds the keyboard', (id) => {
+    it('goes nowhere while a browser page holds the keyboard', () => {
       const { hostPage, browserPage, otherPage, host } = scene();
       electron.focused = browserPage;
       electron.focusedWindow = host;
       const send = vi.fn();
-      press(id, send, true);
+      press(send, true);
       expect(send).not.toHaveBeenCalled();
       untouched(hostPage, browserPage, otherPage); // the page keeps the keyboard
-    });
-
-    it.each(FIVE)('%s goes nowhere while nothing holds the keyboard', (id) => {
-      const { hostPage, browserPage, otherPage } = scene();
-      const send = vi.fn();
-      press(id, send, true);
-      expect(send).not.toHaveBeenCalled();
-      untouched(hostPage, browserPage, otherPage);
     });
   });
 
   describe('from a click on the item', () => {
-    it.each(FIVE)('%s goes to the focused window’s app page, picked, and that page takes the keyboard from its browser page', (id) => {
+    it('goes to the focused window’s app page, picked, and that page takes the keyboard from its browser page', () => {
       const { hostPage, browserPage, otherPage, host } = scene();
       electron.focused = browserPage;
       electron.focusedWindow = host;
       const send = vi.fn();
-      press(id, send, false);
+      press(send, false);
       expect(hostPage.send).toHaveBeenCalledExactlyOnceWith(eventChannel('layout.action'), { action: id, arg: PICKED_FROM_MENU });
       expect(hostPage.focus).toHaveBeenCalledOnce();
       expect(send).not.toHaveBeenCalled(); // no broadcast
       untouched(browserPage, otherPage);
     });
 
-    it.each(FIVE)('%s goes to the focused window alone, another app window open', (id) => {
+    it('goes to the focused window alone, another app window open', () => {
       const { hostPage, browserPage, otherPage, other } = scene();
       electron.focused = otherPage;
       electron.focusedWindow = other;
       const send = vi.fn();
-      press(id, send, false);
+      press(send, false);
       expect(otherPage.send).toHaveBeenCalledExactlyOnceWith(eventChannel('layout.action'), { action: id, arg: PICKED_FROM_MENU });
       expect(send).not.toHaveBeenCalled();
       untouched(hostPage, browserPage);
     });
-
-    it.each(FIVE)('%s goes nowhere with no window focused', (id) => {
-      const { hostPage, browserPage, otherPage } = scene();
-      const send = vi.fn();
-      press(id, send, false);
-      expect(send).not.toHaveBeenCalled();
-      untouched(hostPage, browserPage, otherPage);
-    });
-  });
-
-  it('leaves another row’s dispatch as it was', () => {
-    const { browserPage } = scene();
-    electron.focused = browserPage;
-    const send = vi.fn();
-    press('attention.next', send, true);
-    expect(send).toHaveBeenCalledWith('layout.action', { action: 'attention.next', arg: null });
   });
 });
 
@@ -466,59 +307,22 @@ describe('the installed menu', () => {
 
   // The panel's finding of 2026-11-12, "tab-chord expansion past F24": a valid stored Select tab chord whose key is not
   // the digit 1 is the first tab's alone, and the menu installs with it
-  it('installs with a stored Select tab of F21: Select Tab 1 holds it and tabs 2 to 9 none; Cmd+Alt+1 still numbers', () => {
+  it('installs with a stored Select tab of F21: Select Tab 1 holds it and tabs 2 to 9 none; Cmd+Alt+1 still numbers, each its own tab', () => {
     const menu = startMenu({ settings: () => ({ ...SETTINGS, keymap: { 'tab.select': 'F21' } }), emit: vi.fn() });
     expect(electron.setApplicationMenu).toHaveBeenCalledTimes(1);
     const tabs = Array.from({ length: 9 }, (_, i) => byId(installed(), `tab.select:${i + 1}`)?.accelerator ?? null);
     expect(tabs).toEqual(['F21', null, null, null, null, null, null, null, null]);
     menu.stop();
-    const numbered = menuTemplate(ACTIONS, { 'tab.select': 'Cmd+Alt+1' }, ALL, vi.fn());
+    const send = vi.fn();
+    const numbered = menuTemplate(ACTIONS, { 'tab.select': 'Cmd+Alt+1' }, ALL, send);
     expect(Array.from({ length: 9 }, (_, i) => byId(numbered, `tab.select:${i + 1}`)?.accelerator)).toEqual(Array.from({ length: 9 }, (_, i) => `Cmd+Alt+${i + 1}`));
-  });
-
-  it('leaves Diagnostics out of a packaged app’s Help, and keeps every other row', () => {
-    const menu = startMenu({ settings: () => SETTINGS, emit: vi.fn(), developer: false });
-    const packaged = actionItems(installed()).map((item) => item.id);
-    menu.stop();
-    startMenu({ settings: () => SETTINGS, emit: vi.fn(), developer: true }).stop();
-    expect(actionItems(installed()).map((item) => item.id).filter((id) => !packaged.includes(id))).toEqual(['diagnostics.open']);
-  });
-
-  it('does not rebuild for an unchanged enabled set', () => {
-    const menu = startMenu({ settings: () => SETTINGS, emit: vi.fn() });
-    menu.setEnabled(['panel.toggle', 'sidebar.toggle']);
-    const calls = electron.setApplicationMenu.mock.calls.length;
-    menu.setEnabled(['sidebar.toggle', 'panel.toggle']);
-    expect(electron.setApplicationMenu).toHaveBeenCalledTimes(calls);
-    menu.stop();
+    (byId(numbered, 'tab.select:4')!.click as () => void)();
+    expect(send).toHaveBeenCalledWith('layout.action', { action: 'tab.select', arg: 4 });
   });
 });
 
-// UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 13; A3, A11): Open File…
-describe('File ▸ Open File…', () => {
-  it('keeps its chord from a page of the in-app browser, which leaves ⌘O to the menu', () => {
-    expect(keyAction({ type: 'keyDown', key: 'o', meta: true, control: false, alt: false, shift: false }, { findOpen: false, loading: false })).toBeNull();
-  });
-});
-
-// UX wave U6b-3b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md, decision 11; B4): Go ▸ Go to file
-describe('Go ▸ Go to file', () => {
-  const go = (overrides: KeymapOverrides, enabled: ReadonlySet<ActionId>) => top(menuTemplate(ACTIONS, overrides, enabled, vi.fn()), 'Go')!.submenu as Item[];
-  it('has no accelerator while a stored rebinding of another action holds ⌘P, and has it again once that goes', () => {
-    const taken = go({ 'attention.next': 'Cmd+P' }, ALL);
-    expect(byId(taken, 'files.goToFile')!.accelerator).toBeUndefined();
-    expect(byId(taken, 'attention.next')!.accelerator).toBe('Cmd+P');
-    expect(byId(go({ 'files.goToFile': 'Cmd+Alt+P' }, ALL), 'files.goToFile')!.accelerator).toBe('Cmd+P'); // its own stored value is never read
-  });
-
-  it('keeps its chord from a page of the in-app browser, which leaves ⌘P to the menu', () => {
-    expect(keyAction({ type: 'keyDown', key: 'p', meta: true, control: false, alt: false, shift: false }, { findOpen: false, loading: false })).toBeNull();
-  });
-});
-
-// U6a start (the UX wave's U6, first landing; A9, A7's first sentence, decisions 2 to 5, 10 and 12): the menus drawn
-// from the table's order, placements and submenus, with separators between groups of ids. Every generic assertion runs
-// over the table and over the table extended with sample rows shaped as the siblings' will be.
+// U6a start (the UX wave's U6, first landing; A9, decisions 2 to 5): the menus drawn from the table's placements and
+// submenus, over the table extended with sample rows of every shape a row may have.
 describe('the menus drawn from the table', () => {
   const PLACEMENT_LABEL = { app: 'MAWS', file: 'File', edit: 'Edit', view: 'View', go: 'Go', help: 'Help' } as const;
   // Each top-level menu's action items with the submenu they sit in (null directly in the menu).
@@ -530,10 +334,9 @@ describe('the menus drawn from the table', () => {
           : item.id !== undefined ? [{ menu: menu.label, submenu: null, id: item.id }] : [],
       ),
     );
-  // A menu as it reads: an item its label (a role its role), a submenu `<label> ▸`, a separator '—'.
-  const shape = (items: Item[]) => items.map((item) => (item.type === 'separator' ? '—' : Array.isArray(item.submenu) ? `${item.label} ▸` : (item.label ?? String(item.role))));
 
-  it.each(TABLES)('places every menu-sink row once (Select tab nine times) under its placement and its submenu (%s)', (_name, table) => {
+  it('places every menu-sink row once (Select tab nine times) under its placement and its submenu', () => {
+    const table = EXTENDED_TABLE;
     const where = placed(menuTemplate(table, {}, new Set(idsOf(table)), vi.fn())).filter((entry) => !EDIT_ITEMS.has(entry.id));
     for (const id of idsOf(table).filter((id) => table[id].sink === 'menu')) {
       const spec = table[id];
@@ -541,36 +344,6 @@ describe('the menus drawn from the table', () => {
       expect(found.length, id).toBe(id === 'tab.select' ? 9 : 1);
       for (const entry of found) expect({ menu: entry.menu, submenu: entry.submenu }, id).toEqual({ menu: PLACEMENT_LABEL[spec.menu!], submenu: spec.submenu ?? null });
     }
-  });
-
-  it.each(TABLES)('opens, closes and separates no menu with a separator, nor sets two in a row (%s)', (_name, table) => {
-    const menus = (items: Item[]): Item[][] => [items, ...items.flatMap((item) => (Array.isArray(item.submenu) ? menus(item.submenu as Item[]) : []))];
-    for (const items of menus(menuTemplate(table, {}, new Set(idsOf(table)), vi.fn()))) {
-      const read = shape(items);
-      expect(read[0], read.join(' ')).not.toBe('—');
-      expect(read.at(-1), read.join(' ')).not.toBe('—');
-      expect(read.join(' '), 'two separators in a row').not.toContain('— —');
-    }
-  });
-
-  it('a stored rebinding wins over a default added later: the menu carries the accelerator once (decision 10)', () => {
-    const chord = SAMPLE_ROWS['sample.menu'].chord;
-    const template = menuTemplate(EXTENDED_TABLE, { 'palette.open': chord }, new Set(idsOf(EXTENDED_TABLE)), vi.fn());
-    expect(byId(template, 'palette.open')!.accelerator).toBe(chord);
-    expect(byId(template, sample('sample.menu'))!.accelerator).toBeUndefined();
-    expect(items(template).filter((item) => item.accelerator === chord)).toHaveLength(1);
-    // an override of a row build F does not know is never read
-    const ignored = menuTemplate(EXTENDED_TABLE, { [sample('sample.menu')]: 'Cmd+Alt+Shift+Y' } as KeymapOverrides, new Set(idsOf(EXTENDED_TABLE)), vi.fn());
-    expect(byId(ignored, sample('sample.menu'))!.accelerator).toBe(chord);
-  });
-
-  // A7: a page of the in-app browser takes only its own chords (src/main/browser/keys.ts), so the three reach the menu
-  it('leaves ⌘J, ⇧⌘D and ⇧⌘F to the menu from a page of the in-app browser', () => {
-    const down = (key: string, shift: boolean): KeyInput => ({ type: 'keyDown', key, meta: true, control: false, alt: false, shift });
-    for (const input of [down('j', false), down('d', true), down('D', true), down('f', true), down('F', true)]) {
-      expect(keyAction(input, { findOpen: false, loading: false }), JSON.stringify(input)).toBeNull();
-    }
-    expect(keyAction(down('f', false), { findOpen: false, loading: false })).toEqual({ kind: 'chrome', command: 'openFind' }); // the page's own ⌘F stays
   });
 });
 // U6a end

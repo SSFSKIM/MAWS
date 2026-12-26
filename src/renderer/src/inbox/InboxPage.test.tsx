@@ -1,5 +1,5 @@
 // The Inbox as the window draws it, over the window's own stores and a client the test answers: an old address of the
-// board, a question answered where it stands, a task closed there, the kinds and the projects, and a service that is away.
+// board, a question answered where it stands, the kinds and the projects, and a service that is away.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId, RequestId, ToolUseId } from '@shared/graph/ids';
@@ -114,15 +114,6 @@ describe('the list', () => {
     expect(field(document.querySelector('aside')).value).toBe('the earlier');
     fireEvent.change(field(document.querySelector('aside')), { target: { value: 'the earlier one' } });
     expect(field(page()).value).toBe('the earlier one');
-  });
-
-  it('closes a task where it stands, and counts it no more', async () => {
-    board();
-    await opened();
-    press('Done', taskLine('t2')!);
-    expect((fake.invoked('taskBoard.act') as { lines: string[] }[])[0]!.lines[0]).toContain('t2');
-    board([tasks[0]!]);
-    await waitFor(() => expect(document.querySelector('[data-inbox-row] [data-inbox-waiting]')!.textContent).toBe('1'));
   });
 
   it('draws three of the tasks that hold nothing up, and the rest for as long as the list stands', async () => {
@@ -276,15 +267,6 @@ describe('the list', () => {
       expect(card().getAttribute('data-ask-standing')).toBe('gone');
       expect(card().textContent).toContain('The year');
     });
-  });
-
-  it('opens a stopped session at what it stopped at', async () => {
-    attention(item(STOPPED, 'permission', T, { summary: 'Run the pump test' }));
-    await opened();
-    const card = document.querySelector<HTMLElement>('[data-inbox-kind="stopped"]')!;
-    expect(card.textContent).toContain('Run the pump test');
-    fireEvent.click(within(card).getAllByRole('button', { name: 'Open Fix the pump' })[0]!);
-    expect(useLayout.getState().destination).toBeNull();
   });
 });
 

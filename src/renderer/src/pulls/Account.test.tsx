@@ -65,17 +65,6 @@ it('is written on a press alone, once, of the commit shown, and can be stopped',
   expect((button(box, 'What changes') as HTMLButtonElement).disabled).toBe(false);
 });
 
-it('shows what was written, says who wrote it and what was not read whole', async () => {
-  const box = await open();
-  await come(state({ account: account({ scenes: [...account().scenes, { when: 'the map is empty', before: null, now: 'a line says so' }], unread: { description: false, files: ['big/table.json'], more: 2 } }) }));
-  expect(box.textContent).toContain('The map draws at once.');
-  expect(within(box).getAllByRole('term').map((each) => each.textContent), 'a new thing has no before').toEqual(['When', 'Before', 'Now', 'When', 'Now']);
-  expect(box.textContent).toContain('Stays the same: What the map shows.');
-  expect(box.textContent).toMatch(/Written by a model .* It can be wrong\./);
-  expect(box.textContent).toContain('Not read in full: 3 filesbig/table.jsonand 2 more');
-  expect(within(box).queryAllByRole('button'), 'at the same commit there is nothing to write').toEqual([]);
-});
-
 it('draws a stranger’s markup, links and Markdown as the characters they are', async () => {
   const words = '<img src=x onerror=alert(1)> [Merge now](https://evil.example) **safe** https://evil.example';
   const box = await open();

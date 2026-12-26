@@ -20,7 +20,7 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // RW1
-import { waitingAgents, waitingByCall, waits } from '@shared/attention/kinds';
+import { waitingByCall, waits } from '@shared/attention/kinds';
 import { waitingForms, waitingRequests } from '@shared/attention/waiting'; // UX wave U1b
 import { needsYou, type NeedsYouRow } from '../attention/derive';
 import type { QuestionDraft } from '../request-card/question-steps';
@@ -744,17 +744,6 @@ export function selectWaitingForms(state: Pick<AttentionState, 'bySession'>, app
   let forms = formsCache.get(items);
   if (!forms) formsCache.set(items, (forms = waitingForms(items)));
   return forms;
-}
-
-const NO_AGENTS: ReadonlySet<string> = new Set();
-const agentsCache = new WeakMap<AttentionItem[], ReadonlySet<string>>();
-/** The session's agents with a request of their own waiting (`waitingAgents`). */
-export function selectWaitingAgents(state: Pick<AttentionState, 'bySession'>, appSessionId: AppSessionId): ReadonlySet<string> {
-  const items = state.bySession.get(appSessionId);
-  if (!items) return NO_AGENTS;
-  let agents = agentsCache.get(items);
-  if (!agents) agentsCache.set(items, (agents = waitingAgents(items)));
-  return agents;
 }
 
 // The Needs-you rows, recomputed only when either input's version moves, so a component gets the same array until

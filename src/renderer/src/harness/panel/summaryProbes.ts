@@ -1,11 +1,11 @@
 // The `#panel` harness's summary seams (C8a execution document, M2; Interfaces *Harness API*): the fake sessions'
-// records, statuses and digests patched in place, and C6's fixtures played as a session's transcript. A loaded fixture
+// records and statuses patched in place, and C6's fixtures played as a session's transcript. A loaded fixture
 // is a `HarnessSession` (C6's harness player) whose source is attached under the fake session's id as well, so the
 // summary reads `entries[id]` exactly as the product reads what the session tab hydrated.
 import type { SessionEvent } from '@shared/graph/events';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
-import type { TranscriptSource, TurnId } from '../../transcript';
+import type { TranscriptSource } from '../../transcript';
 import { loadFixture } from '../fixtures';
 import { HarnessSession } from '../player';
 import type { PanelHarnessApi } from './api';
@@ -17,8 +17,7 @@ const loaded = new Map<string, HarnessSession>();
 const sessionSources = new WeakMap<HarnessSession, TranscriptSource>();
 export const sessionSourceOf = (session: HarnessSession): TranscriptSource | null => sessionSources.get(session) ?? null;
 
-// The transcript loaded into a fake session (the `child` tool reads its first child agent), and a listener told after
-// each load has released its history.
+// The transcript loaded into a fake session, and a listener told after each load has released its history.
 export const loadedSession = (appSessionId: string): HarnessSession | null => loaded.get(appSessionId) ?? null;
 const loadListeners = new Set<(appSessionId: string) => void>();
 export function onTranscriptLoaded(listener: (appSessionId: string) => void): () => void {
@@ -52,7 +51,7 @@ function settled(key: string): Promise<void> {
   });
 }
 
-export const summaryProbes: Pick<PanelHarnessApi, 'setSession' | 'setStatus' | 'setDigest' | 'loadTranscript' | 'transcript'> = {
+export const summaryProbes: Pick<PanelHarnessApi, 'setSession' | 'setStatus' | 'loadTranscript' | 'transcript'> = {
   setSession(id, patch) {
     useSessions.setState((s) => {
       const record = s.records.get(fakeId(id));
@@ -67,14 +66,6 @@ export const summaryProbes: Pick<PanelHarnessApi, 'setSession' | 'setStatus' | '
       if (status) engine.set(fakeId(id), status);
       else engine.delete(fakeId(id));
       return { engine };
-    });
-  },
-
-  setDigest(id, patch) {
-    useSessions.setState((s) => {
-      const digest = s.digests.get(fakeId(id));
-      if (!digest) return {};
-      return { digests: new Map(s.digests).set(fakeId(id), { ...digest, ...patch, revision: digest.revision + 1 }), digestsVersion: s.digestsVersion + 1 };
     });
   },
 
@@ -104,15 +95,7 @@ export const summaryProbes: Pick<PanelHarnessApi, 'setSession' | 'setStatus' | '
 
   transcript(id) {
     const key = fakeId(id);
-    const store = useTranscriptStore.getState;
     return {
-      expandAll: () => store().expandAll(key),
-      collapseAll() {
-        const state = store().entries[key]?.state;
-        if (!state) return;
-        const open = (turn: TurnId) => state.ui.expandedTurns.has(turn) || (state.turns.get(turn)?.state === 'open' && !state.ui.collapsedTurns.has(turn));
-        for (const turn of state.order) if (open(turn)) store().toggleTurn(key, turn);
-      },
       release(n) {
         const session = loaded.get(key);
         if (!session) return 0;

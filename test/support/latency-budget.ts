@@ -18,7 +18,7 @@ import { cpus, loadavg } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export const QUIET_LOAD_PER_CORE = 1;
-export const LOADED_CEILING = 5;
+const LOADED_CEILING = 5;
 
 export interface MachineLoad {
   load: number; // the one-minute load average
@@ -61,7 +61,7 @@ export interface BudgetVerdict {
 }
 
 // Where a bound is loosened, the machine that makes it so ("at load 74.3 on 10 cores"); null where it holds as named.
-export function loosenedOn(machine: MachineLoad, beside: string | null = null): string | null {
+function loosenedOn(machine: MachineLoad, beside: string | null = null): string | null {
   if (!machine.shared && !machine.guest && beside === null && machine.load < machine.cores * QUIET_LOAD_PER_CORE) return null;
   const load = Math.round(machine.load * 10) / 10;
   return `${machine.shared ? 'on a shared desktop (CI_KIT_SHARED_DESKTOP=1), ' : ''}${machine.guest ? 'in a VM guest (CI_KIT_VM_GUEST=1), ' : ''}${beside === null ? '' : `${beside}, `}at load ${load} on ${machine.cores} cores`;

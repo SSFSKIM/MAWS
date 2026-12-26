@@ -6,7 +6,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { workingFolder } from '@shared/sessions/working-folder';
 import { project, record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { connectPanelEvents } from '../ipc/events';
@@ -21,7 +20,7 @@ import { resetPanelStores, TestHost } from '../test-support/panel';
 import { A, DIR, prOf, prStateOf, scmMain, scmStatusOf, statusOf } from '../test-support/scm';
 import { useBranchReads } from '../tools/code/review/branch-read';
 import { registerScmTool, SCM_TOOL_ID } from '../tools/scm';
-import { goneNow, isFolderMissing, offerOf, placeWords, useGoneFolders } from './gone-folder';
+import { goneNow, isFolderMissing, offerOf, useGoneFolders } from './gone-folder';
 
 const ID = at(A);
 const P = at('project-a' as ProjectId);
@@ -68,10 +67,6 @@ describe('what may be offered', () => {
   it('reads git’s own words for a folder that is not there, and no other failure', () => {
     expect(isFolderMissing(MISSING)).toBe(true);
     for (const other of [null, 'not a git repository', 'git unavailable: git: ENOENT', `git rev-parse failed: cannot change to '${W}': Permission denied`]) expect(isFolderMissing(other), `${other}`).toBe(false);
-  });
-
-  it('marks the branch where one line is all there is', () => {
-    expect([placeWords(byIndex()), placeWords(alive()), placeWords(byIndex({ agentFolder: { checkout: '/gone', cwd: '', branch: null, linked: false } }))]).toEqual(['feat/x · worktree removed', 'feat/x', 'folder gone']);
   });
 });
 
@@ -148,16 +143,5 @@ describe('the Environment card', () => {
     show(byIndex({ updatedAt: '2026-12-23T08:00:00.000Z' }));
     await waitFor(() => expect(screen.queryByTestId('card-gone')).toBeNull());
     expect(card().textContent).toContain('⎇ feat/x');
-  });
-
-  it('says of a folder with nothing left to offer that it is gone, by its path', async () => {
-    const path = '/elsewhere/gone';
-    show(record(ID, { projectId: null, directory: path, worktree: null, branch: null, agentFolder: { checkout: path, cwd: '', branch: null, linked: false } }));
-    expect(workingFolder(useSessions.getState().records.get(ID)!).path).toBe(path);
-    await mount();
-    expect(card().textContent).toContain('This folder is no longer there');
-    expect(card().textContent).toContain(path);
-    expect(card().textContent).toContain('a message can’t start it again');
-    expect(screen.queryByRole('button', { name: /main checkout/ })).toBeNull();
   });
 });

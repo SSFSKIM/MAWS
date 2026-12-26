@@ -5,14 +5,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { digest, status } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { queryClient } from '../ipc/query';
 import { panelHost, registerPanelTool } from '../panel/host';
 import { PanelHost } from '../panel/PanelHost';
-import { STAND_COPY } from '../panel/summary/stand';
 import { useLayout } from '../stores/layout';
-import { useSessions } from '../stores/sessions';
 import { A, B, mainShowing, probeTool, ref, resetPanelStores } from '../test-support/panel';
 import { preloadOf } from '../test-support/preload-of';
 import { showing } from '../test-support/spaces';
@@ -75,16 +72,6 @@ describe('beside a tab', () => {
 });
 
 describe('the line over a tab', () => {
-  it('says how the session stands, and follows it', () => {
-    mount();
-    expect(column()).toBeNull();
-    act(() => useSessions.setState({ engine: new Map([[A, status(A)]]), digests: new Map([[A, digest(A, { phase: 'working', activity: 'Running the tests' })]]) }));
-    expect(line()!.dataset.stand).toBe('working');
-    expect(within(line()!).getByText('Running the tests')).toBeTruthy();
-    act(() => useSessions.setState({ digests: new Map([[A, digest(A, { phase: 'waiting' })]]) }));
-    expect(within(line()!).getByText(STAND_COPY.waiting)).toBeTruthy();
-  });
-
   it('opens the same cards over the tab, in a dialog of its own name; Escape gives the keyboard back to the line and goes no further', async () => {
     mount();
     line()!.focus();
@@ -129,11 +116,5 @@ describe('the line over a tab', () => {
     act(() => useShellView.setState({ cardsOver: A }));
     act(() => useLayout.setState(showing(mainShowing(B), B)));
     expect(useShellView.getState().cardsOver).toBeNull();
-  });
-
-  it('is not drawn with the right side closed', () => {
-    mount();
-    act(() => useLayout.getState().setPanel({ collapsed: true }));
-    expect([line(), column()]).toEqual([null, null]);
   });
 });

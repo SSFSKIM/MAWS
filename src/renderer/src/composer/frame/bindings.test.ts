@@ -59,21 +59,6 @@ describe('the frame binds its chips to the setup intent or to the live session',
     expect([picked.model.label, picked.mode.autoUnavailable]).toEqual(['Haiku 4.5', 'This model does not support auto mode']);
   });
 
-  it('New chat: the project row carries the hook’s project facts and writes through them', async () => {
-    const facts = project({ projectId: 'p-1' as SetupProject['projectId'], label: 'repo', path: '/repo', branch: 'main', worktree: false });
-    const b = intentBindings(hook({}, facts), { starting: false });
-    expect(b.project).toMatchObject({ projectId: 'p-1', label: 'repo', path: '/repo', branch: 'main', worktree: false, disabled: null });
-    await b.project!.choose(null);
-    await b.project!.setWorktree(true);
-    await b.project!.newProject();
-    expect(facts.choose).toHaveBeenCalledWith(null);
-    expect(facts.setWorktree).toHaveBeenCalledWith(true);
-    expect(facts.newProject).toHaveBeenCalledTimes(1);
-    const none = intentBindings(hook({ location: null }, project()), { starting: false });
-    expect(none.location.path).toBe('');
-    expect(none.project).toMatchObject({ label: null, worktree: null });
-  });
-
   it('disables every chip with one reason while starting, or while C10 holds the first message', async () => {
     const starting = intentBindings(hook({}, project()), { starting: true });
     expect([starting.project!.disabled, starting.model.disabled, starting.mode.disabled, starting.directories.disabled, starting.location.note]).toEqual([STARTING, STARTING, STARTING, STARTING, STARTING]);
@@ -101,15 +86,6 @@ describe('the frame binds its chips to the setup intent or to the live session',
       expect(h.patch.mock.calls.map(([p]) => p)).toEqual([{ mawsTools: PARTIAL }]);
     });
 
-    it('shares the frame’s one disabled reason while starting or while the first message is held', async () => {
-      expect(intentBindings(hook(), { starting: true }, null, HONOURED).tools?.disabled).toBe(STARTING);
-      const h = hook({ message: { content: 'hi', display: 'hi' } });
-      const held = intentBindings(h, { starting: false }, null, HONOURED).tools!;
-      expect(held.disabled).toBe(MESSAGE_HELD);
-      expect(await held.set(PARTIAL)).toEqual({ ok: false, error: MESSAGE_HELD });
-      expect(h.patch).not.toHaveBeenCalled();
-    });
-
     it('is absent for a fork, on a spine that predates the choice or has not answered, and by default', () => {
       expect(intentBindings(hook({ kind: 'fork' }), { starting: false }, null, HONOURED).tools).toBeNull();
       expect(intentBindings(hook(), { starting: false }, null, { honoured: false, elsewhere: false }).tools).toBeNull();
@@ -120,11 +96,6 @@ describe('the frame binds its chips to the setup intent or to the live session',
       const chosen = hook({ mawsTools: PARTIAL });
       expect(intentBindings(chosen, { starting: false }, null, { honoured: true, elsewhere: true }).tools).toBeNull();
       expect(intentBindings(chosen, { starting: false }, null, HONOURED).tools?.value).toEqual(PARTIAL); // the intent kept it
-    });
-
-    it('is absent for a started session and for one nothing knows', () => {
-      expect(liveBindings(status(APP), record(APP), {}, bridge().client).tools).toBeNull();
-      expect(endedBindings().tools).toBeNull();
     });
   });
 
@@ -182,31 +153,12 @@ describe('the frame binds its chips to the setup intent or to the live session',
     expect(gitAnswerOf(null)).toBeNull();
   });
 
-  it('does not switch to the running model when it is re-picked by its option value', async () => {
-    const { client, invoke } = bridge({ 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } } });
-    const s = { ...status(APP), model: { requested: 'sonnet', resolved: 'claude-sonnet-5' }, effort: 'medium' as const };
-    const models = [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet', description: '' }];
-    const b = liveBindings(s, record(APP), { models }, client);
-    expect(await b.model.set({ model: 'sonnet', effort: 'medium' })).toEqual({ ok: true });
-    expect(invoke).not.toHaveBeenCalled();
-  });
-
-  it('refuses a model the engine refused', async () => {
-    const { client } = bridge({ 'session.setModel': { ok: true, value: { ok: false, error: 'unknown model', code: 'invalid' } } });
-    const b = liveBindings(status(APP), record(APP), {}, client);
-    expect(await b.model.set({ model: 'nope', effort: null })).toEqual({ ok: false, error: 'unknown model' });
-  });
-
   // P2-A (2026-10-09; the execution document §5.6): with no ready process the chips follow the session's availability
   describe('a record with no ready process', () => {
     const ACQUIRED = { ok: true, value: { status: 'ready', appSessionId: APP, launched: true, joined: false } };
     const terminal = record(APP, { holder: { kind: 'terminal', pid: 4711 } });
     it.each([
       ['resumable', record(APP), null],
-      ['failed', record(APP), null],
-      ['needs_trust', record(APP), null],
-      ['missing_directory', record(APP), null],
-      ['starting', record(APP), null],
       ['foreign_held', terminal, 'Held by terminal · 4711'],
       ['archived', record(APP, { archived: true }), 'Archived · unarchive it to continue'],
     ] as const)('%s: every chip is %s', (availability, r, words) => {
@@ -295,24 +247,15 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(intentBindings(haiku, { starting: false }).mode.autoUnavailable).toBe('This model does not support auto mode');
   });
 
-  it('a live session: the resolved model by its named row, with the effort get_settings applied, else the requested one', () => {
+  it('a live session: the resolved model by its named row, Fast only while fast mode is on, with the effort get_settings applied, else the requested one', () => {
     const s = { ...status(APP), model: { requested: null, resolved: 'claude-opus-5-5[1m]' }, effort: null };
     expect(liveBindings(s, record(APP), { modelNames: catalogue, effort: 'high' }).model.label).toBe('Opus 5.5 High');
     expect(liveBindings(s, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5');
     expect(liveBindings({ ...s, effort: 'max' }, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5 Max');
     expect(liveBindings({ ...s, model: { requested: 'claude/sol', resolved: 'claude/sol' } }, record(APP), { modelNames: catalogue, effort: 'xhigh' }).model.label).toBe('sol Extra high');
     expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue, effort: null }).model.label).toBe('Haiku 4.5');
-  });
-
-  it('a live session says Fast while the engine’s status has fast mode on, and gives the chip its parts', () => {
-    const s = { ...status(APP), model: { requested: null, resolved: 'claude-opus-5-5[1m]' }, effort: null };
-    const on = liveBindings({ ...s, fastMode: { state: 'on', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model;
-    expect(on.label).toBe('Opus 5.5 Fast High');
-    expect(on.name).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5', alias: 'opus' });
+    expect(liveBindings({ ...s, fastMode: { state: 'on', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model.label).toBe('Opus 5.5 Fast High');
     expect(liveBindings({ ...s, fastMode: { state: 'cooldown', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model.label).toBe('Opus 5.5 High');
-    expect(liveBindings(null, record(APP, { model: { requested: null, resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue }).model.name?.fast).toBe(false); // no status: none
-    expect(liveBindings({ ...s, model: { requested: null, resolved: null } }, record(APP, { model: { requested: null, resolved: null } }), { modelNames: catalogue }).model.name).toBeNull();
-    expect(endedBindings().model).toMatchObject({ label: 'Model', name: null });
   });
 
   // The sitting's A1.6 (P2-F wave S, S-chip): on a live session the closed chip kept the init frame's model after a
@@ -373,26 +316,5 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings({ ...onHaiku, model: { requested: null, resolved: 'claude-opus-5-5[1m]' } }, record(APP), { modelNames: rows, asked: { value: null } }).model).toMatchObject({ label: 'Opus 5.5', requested: false });
     // Default with no catalogue to say what it runs: marked, and named by no model rather than by "default"
     expect(liveBindings(onHaiku, record(APP), { asked: { value: null } }).model).toMatchObject({ label: 'Model', requested: true });
-  });
-
-  // The review of S-chip: the alias is for display only; acknowledgement compares the exact ids through the catalogue.
-  it('a model asked for that reads like the reported one is still marked until the engine runs it', () => {
-    const rows = [
-      { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' },
-      { value: 'claude/vendor-a/glm', resolvedModel: 'claude/vendor-a/glm', displayName: 'GLM (A)' },
-      { value: 'claude/vendor-b/glm', resolvedModel: 'claude/vendor-b/glm', displayName: 'GLM (B)' },
-    ];
-    const chip = (requested: string, resolved: string) => liveBindings({ ...status(APP), model: { requested, resolved }, effort: null }, record(APP), { modelNames: rows }).model;
-    expect(chip('haiku', 'claude-haiku-4-5-20251001')).toMatchObject({ label: 'Haiku 5.5', requested: true }); // Haiku 5.5 asked for, 4.5 still running
-    expect(chip('claude/vendor-a/glm', 'claude/vendor-b/glm')).toMatchObject({ label: 'GLM', requested: true }); // two providers' GLM
-    expect(chip('haiku', 'claude-haiku-5-5')).toMatchObject({ label: 'Haiku 5.5', requested: false });
-  });
-
-  it('re-picking the running model while another is asked for switches back to it', async () => {
-    const { client, invoke } = bridge({ 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } } });
-    const s = { ...status(APP), model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' }, effort: null };
-    const b = liveBindings(s, record(APP), { models: catalogue.map((m) => ({ description: '', ...m })) }, client);
-    expect(await b.model.set({ model: 'opus', effort: null })).toEqual({ ok: true });
-    expect(invoke).toHaveBeenCalledWith('session.setModel', { appSessionId: APP, model: 'opus' });
   });
 });

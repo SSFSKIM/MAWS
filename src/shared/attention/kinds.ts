@@ -43,14 +43,3 @@ export function waitingByCall(items: readonly AttentionItem[]): ReadonlyMap<Tool
   }
   return byCall;
 }
-
-/** The agents with a request of their own waiting: every agent id, and every id of a background task that runs an agent, named by such a request. */
-export function waitingAgents(items: readonly AttentionItem[]): ReadonlySet<string> {
-  const agents = new Set<string>();
-  for (const item of items) {
-    if (!waitsOnAnswer(item)) continue;
-    if (item.request.agentId !== null) agents.add(item.request.agentId);
-    if (item.request.taskId !== null) agents.add(item.request.taskId);
-  }
-  return agents;
-}

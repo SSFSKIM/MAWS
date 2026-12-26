@@ -13,9 +13,7 @@ import { ipc } from '../../ipc/client';
 import { useTerminals } from '../../stores/terminals';
 import { terminals, type TerminalId } from '../../terminal/registry';
 import { counterText, countersOf, ping, tap, useSamples, wasPausedSeen } from './debug-tap';
-import { createTerminalsApi } from './terminals-api';
-
-export type { TerminalsHarnessApi } from './terminals-api';
+import { terminalsApi } from './terminals-api';
 
 // The registry pane's terminals belong to a session of their own, so a reload re-adopts exactly them.
 export const REGISTRY_SESSION = addressOf(ipc.localMachine, 'probe-registry' as AppSessionId); // P5 O6 M2: the local machine's
@@ -42,15 +40,10 @@ function ready(): Promise<TerminalId[]> {
   return adoption;
 }
 
-export const terminalsApi = createTerminalsApi({
-  ready,
-  open,
-  select,
-  async close(id) {
-    await terminals.close(id);
-    if (useSelection.getState().selected === id) select(terminals.list()[0]?.id ?? null);
-  },
-});
+async function close(id: TerminalId): Promise<void> {
+  await terminals.close(id);
+  if (useSelection.getState().selected === id) select(terminals.list()[0]?.id ?? null);
+}
 
 export function RegistryPane() {
   const infos = useTerminals((s) => s.terminals);
@@ -99,7 +92,7 @@ export function RegistryPane() {
         >
           new terminal
         </button>
-        <button type="button" onClick={() => current && void terminalsApi.close(current.id)} disabled={!current} className={button}>
+        <button type="button" onClick={() => current && void close(current.id)} disabled={!current} className={button}>
           close
         </button>
         <button type="button" onClick={() => current && terminalsApi.simulateContextLoss(current.id)} disabled={!current} className={button}>

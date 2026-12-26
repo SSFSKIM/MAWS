@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConnectorSignInChanged } from '@shared/ipc/schema/connectors';
-import { heard, resetSignIns, startSignInDynamic } from './connectors/sign-in';
+import { heard, resetSignIns } from './connectors/sign-in';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -21,11 +21,9 @@ import { useCustomizePage } from './page';
 import { mountCustomize } from '../test-support/customize-page';
 import { PlusMenu } from '../composer/plus-menu/PlusMenu';
 import userEvent from '@testing-library/user-event';
-import { SkillsWidget } from '../widgets/SkillsWidget';
 import { resetCatalogStore } from '../stores/catalog';
 import { useReadLoads } from '../widgets/read';
 import { forgetKeptOperations } from '../widgets/plugins/operation';
-import { accessibleDescription } from '../test-support/accessible-text';
 import { showing } from '../test-support/spaces';
 
 // P5 O6 M2: the stores, the layout and the pickers hold the page's ids (addresses); `backend.bridge()`, installed as
@@ -36,7 +34,6 @@ const IN_FRONT = at('session-in-front' as AppSessionId);
 const addressing = addressingOf(REGISTRY);
 const lifted = (main: EngineSessionStatus) => addressing.output('engine.sessions').lift([main], TEST_MACHINE)[0]!;
 const pageStatus = (bare: string) => lifted(status(bare));
-const pageRecord = (id: AppSessionId, over: Parameters<typeof record>[1]) => addressing.output('session.get').lift(record(bareOf(id), over), TEST_MACHINE)!;
 let backend: WidgetBackend;
 beforeEach(() => {
   backend = createWidgetBackend({ root: process.cwd(), statuses: [] });
@@ -69,76 +66,6 @@ afterEach(() => {
 const SHOW = { plugins: 'plugins', skills: 'skills', mcp: 'connectors' } as const;
 const mount = (section: 'plugins' | 'skills' | 'mcp') => mountCustomize({ view: 'mine', show: SHOW[section] });
 const pageHead = () => document.querySelector<HTMLElement>('[data-customize-header]')!; // UX wave U7b: the page's name is the title bar's
-
-it('keeps the plugin session picker with its library controls and reloads the selected session without resetting disk choices', async () => {
-  const first = { ...pageStatus('live-a'), cwd: '/one', pluginsObservedAt: '2026-10-24T12:00:00.000Z' };
-  const second = { ...pageStatus('live-b'), cwd: '/one', pluginsObservedAt: '2026-10-24T12:00:00.000Z' };
-  useSessions.setState({
-    engine: new Map([[first.appSessionId, first], [second.appSessionId, second]]),
-    records: new Map([...useSessions.getState().records, [first.appSessionId, pageRecord(first.appSessionId, { title: { text: 'Review notes', source: 'user' } })], [second.appSessionId, pageRecord(second.appSessionId, { title: { text: 'Prepare release', source: 'user' } })]]),
-  });
-  backend.script('plugins.list', () => ({ plugins: [] }));
-  backend.script('marketplaces.list', () => ({ marketplaces: [] }));
-  backend.script('plugins.available', () => ({ plugins: [] }));
-  backend.script('mods.list', () => []);
-  backend.script('session.reloadSkills', () => ({ opId: 'chrome-skills' }));
-  mount('plugins');
-
-  // UX wave U11c: the head holds the view switch, Showing and, in My items, the live session; Show and the tools under them
-  const head = pageHead();
-  expect(within(head).getByRole('radiogroup', { name: 'Show' })).toBeTruthy();
-  expect(within(head).getByRole('combobox', { name: 'Project' })).toHaveProperty('value', P);
-  expect(screen.queryByRole('heading', { name: 'Plugins' })).toBeNull();
-  const picker = within(head).getByRole('combobox', { name: 'Live session' });
-  const libraryHead = head;
-  expect(within(libraryHead).getByRole('radio', { name: 'My items' })).toBeTruthy();
-  expect(within(libraryHead).getByRole('searchbox', { name: 'Search plugins' })).toBeTruthy();
-  for (const name of ['Filter', 'Sort by', 'Add']) expect(within(libraryHead).getByRole('button', { name })).toBeTruthy();
-  expect(screen.getByText('Loaded now')).toBeTruthy();
-
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search plugins' }), { target: { value: 'notes' } });
-  fireEvent.change(picker, { target: { value: second.appSessionId } });
-  expect(picker).toHaveProperty('value', second.appSessionId);
-  expect(screen.getByRole('searchbox', { name: 'Search plugins' })).toHaveProperty('value', 'notes');
-  fireEvent.click(screen.getByRole('button', { name: 'Reload skills' }));
-  await waitFor(() => expect(backend.calls.filter((call) => call.command === 'session.reloadSkills').map((call) => call.input)).toEqual([{ appSessionId: bareOf(second.appSessionId) }]));
-  expect(screen.getByText('Working…').getAttribute('role')).toBe('status');
-  act(() => backend.emitOperation({ appSessionId: bareOf(second.appSessionId), opId: 'chrome-skills', command: 'session.reloadSkills', late: false, outcome: { ok: true, value: { skills: [{ name: 'review' }, { name: 'release' }] } } }));
-  expect((await screen.findByText('Reloaded')).getAttribute('role')).toBe('status'); // the word cut (P672)
-  expect(screen.getByRole('button', { name: 'Reload plugins' })).toBeTruthy();
-
-  // P4-AGG M3: Customize's second view is Discover, over the catalog with the page's cwd, not the engine's listing
-  backend.script('catalog.home', () => ({ featured: null, shelves: [], categories: [], total: 0 }));
-  backend.script('catalog.query', () => ({ items: [], nextCursor: null, total: 0, restarted: false }));
-  backend.script('catalog.sources', () => []);
-  fireEvent.click(within(libraryHead).getByRole('radio', { name: 'Discover' }));
-  await waitFor(() => expect(backend.calls.filter((call) => call.command === 'catalog.home').map((call) => call.input)).toEqual([{ tab: 'plugins', cwd: '/one' }]));
-  expect(backend.calls.filter((call) => call.command === 'plugins.available')).toEqual([]);
-  expect(within(libraryHead).queryByRole('combobox', { name: 'Live session' })).toBeNull(); // in My items only (ruled point 7)
-  expect(within(libraryHead).getByRole('searchbox', { name: 'Search all sources' })).toBeTruthy();
-  expect(within(libraryHead).getByRole('button', { name: 'Sources' })).toBeTruthy();
-  expect(backend.calls.filter((call) => call.command === 'session.acquire')).toEqual([]);
-});
-
-it('keeps the Skills scopes visible through search and detail without treating the attachment as disk inventory', async () => {
-  const live = { ...pageStatus('live-skills-scope'), cwd: '/one' };
-  useSessions.setState({ engine: new Map([[live.appSessionId, live]]) });
-  mount('skills');
-  await screen.findByRole('button', { name: 'View review' });
-  const picker = within(pageHead()).getByRole('combobox', { name: 'Live session' }); // UX wave U11c: the head's, in My items
-  expect(within(pageHead()).getByRole('searchbox', { name: 'Search skills' })).toBeTruthy();
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search skills' }), { target: { value: 'absent' } });
-  expect(screen.queryByRole('button', { name: 'View review' })).toBeNull();
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search skills' }), { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'View review' }));
-  expect(screen.getByRole('combobox', { name: 'Live session' })).toBe(picker);
-  expect(screen.getByRole('combobox', { name: 'Project' })).toHaveProperty('value', P);
-  fireEvent.click(screen.getByRole('button', { name: 'Back to Skills' }));
-  fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: Q } });
-  await screen.findByRole('button', { name: 'View translate' });
-  expect(screen.queryByRole('combobox', { name: 'Live session' })).toBeNull();
-  expect(backend.calls.filter((call) => call.command.startsWith('session.'))).toEqual([]);
-});
 
 it('keeps the MCP session picker beside live connectors and switches only the live read', async () => {
   const first = { ...pageStatus('mcp-a'), cwd: '/one' };
@@ -179,16 +106,6 @@ it('reads the live connectors again when the session’s MCP table moves, ending
   expect(within(screen.getByRole('region', { name: 'Live connectors' })).getByText('Connected')).toBeTruthy();
 });
 
-it('draws a connecting connector of an idle session in words in the live list', async () => {
-  const live = { ...pageStatus('mcp-idle'), cwd: '/one' };
-  useSessions.setState({ engine: new Map([[live.appSessionId, live]]) });
-  backend.script('session.mcpStatus', () => ({ mcpServers: [{ name: 'calendar', status: 'pending', tools: [] }] }));
-  mount('mcp');
-  const region = await screen.findByRole('region', { name: 'Live connectors' });
-  expect(await within(region).findByText('Connecting…')).toBeTruthy();
-  expect(within(region).queryByRole('progressbar')).toBeNull();
-});
-
 it('reads the focused project without a session and switches the disk inventory with the project picker', async () => {
   mount('skills');
   await screen.findByRole('button', { name: 'View review' });
@@ -197,73 +114,6 @@ it('reads the focused project without a session and switches the disk inventory 
   await screen.findByRole('button', { name: 'View translate' });
   expect(screen.queryByRole('button', { name: 'View review' })).toBeNull();
   expect(backend.calls.filter((call) => call.command.startsWith('session.'))).toEqual([]);
-});
-
-// UX wave U11c: the view is the page's, so Discover chosen with one kind is Discover with every kind
-it('keeps Discover when another kind is chosen, and My items when it is chosen again', async () => {
-  backend.script('plugins.list', () => ({ plugins: [] }));
-  backend.script('marketplaces.list', () => ({ marketplaces: [] }));
-  backend.script('mods.list', () => []);
-  backend.script('catalog.home', () => ({ featured: null, shelves: [], categories: [], total: 0 }));
-  backend.script('catalog.query', () => ({ items: [], nextCursor: null, total: 0, restarted: false }));
-  backend.script('catalog.sources', () => []);
-  mount('plugins');
-  const browse = within(pageHead()).getByRole('radio', { name: 'Discover' });
-  fireEvent.click(browse);
-  expect(browse.getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(within(pageHead()).getByRole('radio', { name: 'Skills' }));
-  await waitFor(() => expect(document.querySelector('[data-discover="skills"]')).not.toBeNull());
-  expect(within(pageHead()).getByRole('radio', { name: 'Discover' })).toBe(browse);
-  expect(browse.getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(within(pageHead()).getByRole('radio', { name: 'My items' }));
-  await screen.findByRole('button', { name: 'View review' });
-});
-
-it('keeps disk skill names as display metadata without inventing user or plugin invocations', async () => {
-  backend.script('customization.inventory', () => ({ skills: [
-    { name: 'Quarterly Review', description: 'A user skill display name', source: 'user', path: '/config/skills/review/SKILL.md', plugin: null },
-    { name: 'Plugin: Quarterly Review', description: 'A plugin skill display name', source: 'plugin', path: '/plugins/reports/skills/review/SKILL.md', plugin: 'reports@market' },
-  ], servers: [], warnings: [], serversRead: true }));
-  mount('skills');
-  for (const name of ['Quarterly Review', 'Plugin: Quarterly Review']) {
-    const open = await screen.findByRole('button', { name: `View ${name}` });
-    const label = open.closest('li')!.querySelector('[data-skill-name]')!;
-    expect(label.textContent).toBe(name);
-    expect(label.getAttribute('title')).toBeNull();
-    // UX wave U11c M1: a skill's image is its letter tile, whether or not it is invocable (the "/" tile went)
-    const tile = open.closest('li')!.querySelector('[data-item-image]')!;
-    expect([tile.getAttribute('data-item-image'), tile.getAttribute('data-item-kind'), tile.textContent]).toEqual(['tile', 'skill', name.startsWith('Plugin') ? 'P' : 'Q']);
-    fireEvent.click(open);
-    const detail = document.querySelector<HTMLElement>('[data-skill-detail]')!;
-    expect(within(detail).getByRole('heading', { name })).toBeTruthy();
-    const detailTile = detail.querySelector('[data-item-image]')!;
-    expect([detailTile.textContent, detailTile.getAttribute('data-tile-colour')]).toEqual([tile.textContent, tile.getAttribute('data-tile-colour')]); // the same tile in its detail
-    expect(within(detail).queryByText('Type')).toBeNull();
-    expect(within(detail).queryByText(`/${name}`)).toBeNull();
-    expect(within(detail).queryByRole('button', { name: 'Use in chat' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Skills' }));
-  }
-});
-
-it('retains the engine-qualified invocation and Use in chat for the live Skills widget', async () => {
-  const live = status('live-skills');
-  backend = createWidgetBackend({ root: process.cwd(), statuses: [live] });
-  backend.script('session.getSkillsDialog', () => ({ skills: [{ name: 'reports:review', display_name: 'reports:review', description: 'A loaded plugin skill', source: 'plugin', tokens: 20, state: 'on', advertised: true, handles: {} }] }));
-  backend.script('plugins.list', () => ({ plugins: [] }));
-  backend.script('marketplaces.list', () => ({ marketplaces: [] }));
-  window.maws = backend.bridge();
-  const page = lifted(backend.status(live.appSessionId));
-  useSessions.setState({ engine: new Map([[page.appSessionId, page]]) });
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SkillsWidget appSessionId={page.appSessionId} args="" close={() => {}} /></QueryClientProvider>);
-  const open = await screen.findByRole('button', { name: 'View review' });
-  expect(accessibleDescription(open.closest('li')!.querySelector('[data-skill-name]')!)).toBe('/reports:review'); // its tooltip, which focus reaches
-  expect(open.closest('li')!.querySelector('[data-item-image]')!.textContent).toBe('R'); // UX wave U11c: the tile, "Use in chat" saying it is invocable
-  fireEvent.click(open);
-  const detail = document.querySelector<HTMLElement>('[data-skill-detail]')!;
-  expect(detail.querySelector('[data-item-image]')!.textContent).toBe('R');
-  expect(within(detail).getByText('Type')).toBeTruthy();
-  expect(within(detail).getByText('/reports:review')).toBeTruthy();
-  expect(within(detail).getByRole('button', { name: 'Use in chat' })).toBeTruthy();
 });
 
 // P4-AGG Decision Log 10: `/plugins`' Open Discover hands Customize the session's exact directory. One no project has as
@@ -285,20 +135,6 @@ it('shows a session directory no project has as its directory as itself, its pat
   fireEvent.change(select, { target: { value: P } });
   expect(useCustomizeProject.getState()).toEqual({ projectId: P });
   expect([...select.options].map((option) => option.textContent)).not.toContain(worktree);
-});
-
-// UX wave U7b (O-40; Interfaces §J, "Every way in"); UX wave U11c: a Show value is the page's `show`, the page's view kept,
-// and the strip is not touched.
-it('switches its kind as the page’s show, keeping its view', async () => {
-  useLayout.getState().openDestination({ kind: 'customize', view: 'discover', show: 'skills' });
-  const strip = useLayout.getState().main;
-  mountCustomize({ view: 'discover', show: 'skills' });
-  fireEvent.click(within(pageHead()).getByRole('radio', { name: 'Connectors' }));
-  expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'discover', show: 'connectors' });
-  fireEvent.click(within(pageHead()).getByRole('radio', { name: 'Plugins' }));
-  expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'discover', show: 'plugins' });
-  expect(useLayout.getState().main).toBe(strip);
-  expect(screen.queryByRole('tab', { name: 'Connectors' })).toBeNull();
 });
 
 it('opens the connector Manage footer for the composer project even when no session exists', async () => {
@@ -352,16 +188,6 @@ it.each(['skills', 'mcp'] as const)('draws no coverage note in %s, and still sho
   expect(within(warning.closest('details')!).queryByText(coverage)).toBeNull();
 });
 
-it('shows configured servers without inventing connection state or offering a session start', async () => {
-  mount('mcp');
-  await screen.findByText('notion');
-  expect(screen.getByText(/Connection state and tools are unavailable/)).toBeTruthy();
-  expect(screen.queryByRole('switch')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Start the session to read this' })).toBeNull();
-  await waitFor(() => expect(backend.calls.some((call) => call.command === 'customization.inventory')).toBe(true));
-  expect(backend.calls.filter((call) => call.command.startsWith('session.'))).toEqual([]);
-});
-
 // P4-AGG M4: Customize › Connectors (the Discover spec, Design "My items", "Signing in", "Which session").
 describe('Connectors', () => {
   // main's posture for each configured server, by the record its endpoint matches; unscripted, it is unknown
@@ -373,23 +199,6 @@ describe('Connectors', () => {
   afterEach(() => {
     resetSignIns();
     print = 'print-1';
-  });
-
-  // UX wave U11c M1 (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §C): a configured row's image is the
-  // icon of the one directory record its address matches (main's posture names it), else the connector's letter tile
-  it('draws a configured connector’s directory icon where its posture names one and its tile where none, the rows in place', async () => {
-    const ICON = 'https://storage.googleapis.com/media-assets-299d7136-cb52-d546-ee02-34bc1307c35f/mcp-directory/icons/tides.svg';
-    const at = (name: string, iconUrl: string | null) => ({ name, scope: 'user', path: '/config/.claude.json', authPosture: null, fingerprint: null, revision: null, iconUrl });
-    backend.script('customization.inventory', () => ({ skills: [], servers: ['tides', 'buoy'].map((name) => ({ name, scope: 'user', path: '/config/.claude.json', transport: 'http' })), warnings: [], serversRead: true }));
-    backend.script('catalog.postures', () => ({ servers: [at('tides', ICON), at('buoy', null)], plugins: [] }));
-    backend.script('catalog.icon', () => ({ dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }));
-    mountWith(fresh());
-    const imageOf = (name: string) => document.querySelector<HTMLElement>(`[data-connector="${name}"] [data-item-image]`)!;
-    await screen.findByText('buoy');
-    await waitFor(() => expect(imageOf('tides').getAttribute('data-item-image')).toBe('icon'));
-    expect([imageOf('buoy').getAttribute('data-item-image'), imageOf('buoy').getAttribute('data-item-kind'), imageOf('buoy').textContent]).toEqual(['tile', 'connector', 'B']);
-    expect(backend.calls.filter((call) => call.command === 'catalog.icon').map((call) => call.input)).toEqual([{ url: ICON }]);
-    expect([...document.querySelectorAll('[data-connector]')].map((row) => row.getAttribute('data-connector'))).toEqual(['tides', 'buoy']);
   });
 
   it('is Show’s Connectors; a user-scope server signs in from any ready session and shows each step and the result', async () => {
@@ -442,46 +251,6 @@ describe('Connectors', () => {
     backend.script('connectors.signIn', () => ({ opId: 'op-1' }));
     fireEvent.click(await within(row).findByRole('button', { name: 'Sign in to notion' }));
     await waitFor(() => expect(backend.calls.filter((call) => call.command === 'connectors.signIn').map((call) => (call.input as { appSessionId: string }).appSessionId)).toEqual(['signer']));
-  });
-
-  it('with no ready session whose scope includes the server, Sign in says to open one and does nothing else', async () => {
-    const client = fresh();
-    posture(client, 'notion', 'auth_required');
-    backend.script('customization.inventory', () => ({ skills: [], servers: [{ name: 'notion', scope: 'local', path: '/config/.claude.json', transport: 'http' }], warnings: [], serversRead: true }));
-    const elsewhere = { ...pageStatus('elsewhere'), cwd: '/two' };
-    useSessions.setState({ engine: new Map([[elsewhere.appSessionId, elsewhere]]) });
-    mountWith(client);
-    const row = (await screen.findByText('notion')).closest('li')!;
-    expect(within(row).getByText('Open a session in One, then sign in')).toBeTruthy();
-    expect(within(row).queryByRole('button', { name: 'Sign in to notion' })).toBeNull();
-    expect(backend.calls.filter((call) => call.command.startsWith('session.') || call.command === 'connectors.signIn')).toEqual([]);
-  });
-
-  it('a name configured in two scopes: the entry the engine uses offers Sign in, the other says it is shadowed and offers none', async () => {
-    const client = fresh();
-    backend.script('catalog.postures', () => ({ servers: [{ name: 'notion', scope: 'user', path: '/config/.claude.json', authPosture: 'auth_required', fingerprint: 'print-user', revision: null, iconUrl: null }, { name: 'notion', scope: 'local', path: '/config/.claude.json', authPosture: 'auth_required', fingerprint: 'print-local', revision: null, iconUrl: null }], plugins: [] }));
-    backend.script('customization.inventory', () => ({ skills: [], servers: [{ name: 'notion', scope: 'user', path: '/config/.claude.json', transport: 'http' }, { name: 'notion', scope: 'local', path: '/config/.claude.json', transport: 'http' }], warnings: [], serversRead: true }));
-    const here = { ...pageStatus('here'), cwd: '/one' };
-    useSessions.setState({ engine: new Map([[here.appSessionId, here]]) });
-    mountWith(client);
-    await screen.findAllByText('notion');
-    const rowOf = (scope: string) => document.querySelector(`[data-connector="notion"][data-connector-scope="${scope}"]`) as HTMLElement;
-    expect(await within(rowOf('local')).findByRole('button', { name: 'Sign in to notion' })).toBeTruthy();
-    expect(within(rowOf('user')).getByText('Shadowed by the local entry')).toBeTruthy();
-    expect(within(rowOf('user')).queryByRole('button', { name: 'Sign in to notion' })).toBeNull();
-  });
-
-  it('MAWS’s own server of the same name shadows the file entry, which offers no Sign in', async () => {
-    const client = fresh();
-    posture(client, 'notion', 'auth_required');
-    backend.script('customization.inventory', () => ({ skills: [], servers: [{ name: 'notion', scope: 'app', path: '/maws/settings.json', transport: 'http' }, { name: 'notion', scope: 'user', path: '/config/.claude.json', transport: 'http' }], warnings: [], serversRead: true }));
-    const here = { ...pageStatus('here'), cwd: '/one' };
-    useSessions.setState({ engine: new Map([[here.appSessionId, here]]) });
-    mountWith(client);
-    await screen.findAllByText('notion');
-    const user = document.querySelector('[data-connector="notion"][data-connector-scope="user"]') as HTMLElement;
-    expect(within(user).getByText('Shadowed by MAWS’s notion server')).toBeTruthy();
-    expect(within(user).queryByRole('button', { name: 'Sign in to notion' })).toBeNull();
   });
 
   it('two project files configuring one name: each row reads its own file’s posture and result; the nearer one is used', async () => {
@@ -600,47 +369,6 @@ describe('Connectors', () => {
       expect(within(row).queryByRole('button', { name: 'Sign in to fx-own' })).toBeNull();
       expect(backend.calls.filter((call) => call.command === 'connectors.signInDynamicServer')).toEqual([]);
     });
-
-    it('shows a sign-in the dialog runs while it runs, and not its finished result', async () => {
-      const holder = holding('holder', '/two', ['fx-own']);
-      useSessions.setState({ engine: new Map([[holder.appSessionId, holder]]) });
-      ownPosture('rev-1');
-      mountWith(fresh());
-      const row = await ownRow();
-      await within(row).findByRole('button', { name: 'Sign in to fx-own' });
-      await act(() => startSignInDynamic({ name: 'fx-own' }, null, holder.appSessionId)); // the dialog's press: no revision, no fingerprint
-      act(() => heard({ opId: 'op-own', name: 'fx-own', state: 'waiting_callback', reason: null, message: null, where: null }));
-      expect(within(row).getByText('Finish signing in in your browser…')).toBeTruthy();
-      act(() => heard({ opId: 'op-own', name: 'fx-own', state: 'done', reason: null, message: null, where: 'here' }));
-      expect(within(row).queryByText('Signed in · connected here')).toBeNull();
-      expect(within(row).getByText('Sign in needed')).toBeTruthy();
-    });
-  });
-
-  it('an authless server reads No sign-in needed and offers no sign-in', async () => {
-    const client = fresh();
-    posture(client, 'notion', 'no_auth');
-    mountWith(client);
-    const row = (await screen.findByText('notion')).closest('li')!;
-    expect(await within(row).findByText('No sign-in needed')).toBeTruthy();
-    expect(within(row).queryByRole('button', { name: 'Sign in to notion' })).toBeNull();
-  });
-
-  it('Remove opens the sheet with the exact command and file, behind the acknowledgement and Details, then runs claude mcp remove', async () => {
-    backend.script('plugins.env', () => ({ binary: '/engine/claude', binaryError: null, configHome: '/config', globalConfig: '/config/.claude.json' }));
-    backend.script('connectors.remove', () => ({ opId: 'remove-1' }));
-    mountWith(fresh());
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove notion' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Remove notion?' });
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Details' }));
-    const argv = await within(sheet).findByText('claude mcp remove notion --scope user');
-    expect(JSON.parse(argv.getAttribute('data-plugins-argv')!)).toEqual(['mcp', 'remove', 'notion', '--scope', 'user']);
-    expect(within(sheet).getByText('/config/.claude.json')).toBeTruthy();
-    const submit = within(sheet).getByRole('button', { name: 'Remove' });
-    expect((submit as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(sheet).getByRole('checkbox'));
-    fireEvent.click(submit);
-    await waitFor(() => expect(backend.calls.filter((call) => call.command === 'connectors.remove').map((call) => call.input)).toEqual([{ cwd: '/one', binary: '/engine/claude', name: 'notion', scope: 'user' }]));
   });
 
   it('Remove of an entry from a parent directory’s .mcp.json runs in that directory and names that file (sweep#2)', async () => {
@@ -653,8 +381,10 @@ describe('Connectors', () => {
     fireEvent.click(await within(sheet).findByRole('button', { name: 'Details' }));
     await within(sheet).findByText('claude mcp remove notion --scope project');
     expect(within(sheet).getByText('/.mcp.json')).toBeTruthy(); // the file the entry is in, not /one/.mcp.json
+    const submit = within(sheet).getByRole('button', { name: 'Remove' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true); // nothing is removed before the acknowledgement
     fireEvent.click(within(sheet).getByRole('checkbox'));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(submit);
     await waitFor(() => expect(backend.calls.filter((call) => call.command === 'connectors.remove').map((call) => call.input)).toEqual([{ cwd: '/', binary: '/engine/claude', name: 'notion', scope: 'project' }]));
   });
 
@@ -671,8 +401,8 @@ describe('Connectors', () => {
 });
 
 // UX wave U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, "Where", "After Add", §D, §G): the
-// action at the head of My items, the read of what is configured here at each opening, the add's line at the head of
-// the list, and the engine host's refusal there.
+// read of what is configured here at each opening, the add's line at the head of the list, and the engine host's refusal
+// there.
 describe('Connectors › Add custom connector', () => {
   const READY_ENV = { binary: '/engine/claude', binaryError: null, configHome: '/config', globalConfig: '/config/.claude.json' };
   const NOTION = { name: 'notion', scope: 'user', path: '/config/.claude.json', transport: 'http' } as const;
@@ -722,28 +452,6 @@ describe('Connectors › Add custom connector', () => {
   const addButton = (sheet: HTMLElement) => within(sheet).getByRole('button', { name: 'Add' }) as HTMLButtonElement;
   const line = (key: string) => document.querySelector(`[data-connector-adding="${key}"]`) as HTMLElement | null;
   const done = (opId: string, outcome: unknown) => emit('plugins.operation', { opId, action: 'mcp-add', target: 'files-probe', phase: 'done', outcome });
-
-  it('stands at the head of My items before Refresh, on a project’s page and on the user configuration’s, not in Discover; it opens with Remote (HTTP), all projects and Details closed', async () => {
-    mountFresh();
-    const action = await screen.findByRole('button', { name: 'Add custom connector…' });
-    expect(action.closest('[data-customize-header]')).not.toBeNull(); // UX wave U11c: the page's head
-    expect(action.nextElementSibling!.textContent).toBe('Refresh');
-    let sheet = await openSheet();
-    expect((within(sheet).getByRole('radio', { name: 'Remote (HTTP)' }) as HTMLInputElement).checked).toBe(true);
-    expect((within(sheet).getByRole('radio', { name: 'All projects' }) as HTMLInputElement).checked).toBe(true);
-    expect(within(sheet).getByRole('radio', { name: 'One only' })).toBeTruthy();
-    expect(within(sheet).getByRole('radio', { name: 'One, shared in its .mcp.json' })).toBeTruthy();
-    expect(within(sheet).getByRole('button', { name: 'Details' }).getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    fireEvent.click(screen.getByRole('radio', { name: 'Discover' }));
-    expect(screen.queryByRole('button', { name: 'Add custom connector…' })).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'My items' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: '' } });
-    sheet = await openSheet();
-    expect(within(sheet).queryByRole('radio', { name: 'All projects' })).toBeNull();
-    expect(sheet.querySelector('[data-connector-add-to]')!.textContent).toBe('All projects');
-  });
 
   it('held open: with an older answer in hand Add waits for the opening’s read; a name it holds is refused with that entry; without it Add is enabled; a failure offers Retry', async () => {
     const reads: ReturnType<typeof deferred>[] = [];

@@ -1,6 +1,6 @@
 // What a code frame is served (the mod client repair's U5): the policy, the names, and each module's imports turned into
 // addresses at the token. That the frame can reach nothing, and that its worker can be ended, the built app shows
-// (e2e/lane-a.spec.ts).
+// (e2e/mod-client.spec.ts).
 import { describe, expect, it } from 'vitest';
 import { fileName, MESSAGE_MAX, POST_MAX, readFromFrame } from './protocol';
 import { CODE_FRAME_NAME, codeFrameFiles, codeFramePolicy } from './serve';

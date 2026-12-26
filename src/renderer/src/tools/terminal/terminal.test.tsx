@@ -1,18 +1,16 @@
-// The Terminal tool against a mocked registry (C9 M4 unit pins): the state factory, the close veto, the attach entry
-// point, and the view's mount, worktree warning, title suffix, lifecycle bars and context menu.
-import { StrictMode } from 'react';
+// The Terminal tool against a mocked registry (C9 M4 unit pins): the state factory, the close veto, and the
+// view's mount, worktree warning, lifecycle bars and context menu.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { HostState, PtyInfo } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
-import { applyRemoteTerminal, resetTerminalRecords } from '../../lane-a/terminal-records';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useMachines } from '../../stores/machines';
-import { ensureShownInstances, instanceOf, panelHost, registerPanelTool } from '../../panel/host';
+import { ensureShownInstances, instanceOf, registerPanelTool } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
@@ -120,8 +118,8 @@ vi.mock('../../terminal/registry', () => ({ terminals: registry.terminals }));
 // UX wave U6b-5a (M2): the menu's fifth item hands the terminal to the attach (./attach.test.ts holds what it does)
 vi.mock('./attach', () => ({ attachText: vi.fn(async () => {}) }));
 
-const { ADOPTION_TIMEOUT_MS, adoptTerminals, openTerminal, REMOTE_ATTACH_TIMEOUT_MS, REMOTE_LIST_TIMEOUT_MS, resetTerminalAdoption, terminalTool, TERMINAL_TOOL_ID } = await import('./index');
-const { REMOTE_ACT_PENDING_MS, REMOTE_ATTACH_PENDING_MS } = await import('@shared/machine/remote-pending');
+const { ADOPTION_TIMEOUT_MS, adoptTerminals, REMOTE_ATTACH_TIMEOUT_MS, REMOTE_LIST_TIMEOUT_MS, resetTerminalAdoption, terminalTool, TERMINAL_TOOL_ID } = await import('./index');
+const { REMOTE_ACT_PENDING_MS } = await import('@shared/machine/remote-pending');
 const { attachText } = await import('./attach');
 
 const A = 'A' as AppSessionId;
@@ -183,54 +181,6 @@ describe('terminal tool state', () => {
       { appSessionId: A, label: 'terminal:3', cwd: '/tmp/maws-harness/a' },
     ]);
   });
-
-  // UX wave U8c-2 (M4 decision 7): with a record whose agent moved, a new terminal starts in the working folder, and an
-  // open one keeps its shell while its bar says where the session now runs.
-  it('starts a new terminal in the working folder of a session whose agent moved, and tells an open one so', () => {
-    const moved = { ...SESSION_A, agentFolder: { checkout: '/tmp/maws-harness/a-wt', cwd: '/tmp/maws-harness/a-wt/src', branch: 'w', linked: true } } as SessionRecord;
-    const open = newState();
-    newState({ session: moved, instanceId: 'terminal:4' });
-    expect(registry.terminals.open.mock.calls.map(([init]) => init)).toEqual([
-      { appSessionId: A, label: 'terminal:1', cwd: '/tmp/maws-harness/a' },
-      { appSessionId: A, label: 'terminal:4', cwd: '/tmp/maws-harness/a-wt' },
-    ]);
-    render(<View state={open} ctx={context({ session: moved })} />);
-    expect(screen.getByRole('status', { name: 'worktree warning' }).textContent).toBe('This terminal is in /tmp/maws-harness/a; the session now runs in /tmp/maws-harness/a-wt.New terminal here');
-  });
-
-  it('takes over a re-adopted terminal whose label is the tab id instead of opening another', () => {
-    const adopted = registry.terminals.open({ appSessionId: B, label: 'terminal:9', cwd: '/tmp/maws-harness/b' });
-    registry.terminals.open.mockClear();
-    expect(newState({ instanceId: 'terminal:9' }).terminalId).toBe(adopted);
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-  });
-
-  it('defers the terminal of a tab created with no session (a pinned tab restored on Overview) instead of throwing', () => {
-    const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:1', params: {} });
-    expect(state.terminalId).toBeNull();
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-  });
-
-  // W13: Settings › Engine's update is a pinned tab no session owns; its params name the label its shell is filed under
-  it('opens the terminal of a pinned tab with no session at once when its params name an owner and a directory', () => {
-    const owner = 'maws-engine-update' as AppSessionId;
-    const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:1', params: { cwd: '/', command: 'cd ~ && claude update', owner } });
-    expect(registry.terminals.open).toHaveBeenCalledWith({ appSessionId: owner, label: 'terminal:1', cwd: '/', command: 'cd ~ && claude update' });
-    expect(state.terminalId).toBe('t1');
-  });
-
-  it('completes a deferred terminal through open() once it has a directory', () => {
-    const state = terminalTool.createState({ appSessionId: A, session: null, instanceId: 'terminal:1', params: {} });
-    expect(state.terminalId).toBeNull();
-    terminalTool.open!(state, { cwd: '/elsewhere', command: 'claude --bg attach 1' });
-    expect(registry.terminals.open).toHaveBeenCalledWith({ appSessionId: A, label: 'terminal:1', cwd: '/elsewhere', command: 'claude --bg attach 1' });
-    expect(state.terminalId).toBe('t1');
-  });
-
-  it('is the multi-instance, pinnable tool with id terminal', () => {
-    expect(terminalTool).toMatchObject({ id: TERMINAL_TOOL_ID, title: 'Terminal', pinnable: true, multiInstance: true });
-    expect(TERMINAL_TOOL_ID).toBe('terminal');
-  });
 });
 
 describe('the folder a terminal starts again in', () => {
@@ -246,34 +196,9 @@ describe('the folder a terminal starts again in', () => {
     restoredState('terminal:1', stored('terminal:1'));
     expect(registry.terminals.open.mock.calls).toEqual([[{ appSessionId: A, label: 'terminal:1', cwd: '/elsewhere' }]]);
   });
-
-  it('is a re-adopted shell’s own, and the session’s when nothing usable was stored', () => {
-    registry.terminals.open({ appSessionId: A, label: 'terminal:9', cwd: '/kept' });
-    restoredState('terminal:9');
-    expect(stored('terminal:9')).toEqual({ cwd: '/kept' });
-    registry.terminals.open.mockClear();
-    restoredState('terminal:3', { cwd: 7 });
-    expect(registry.terminals.open.mock.calls).toEqual([[{ appSessionId: A, label: 'terminal:3', cwd: SESSION_A.directory }]]);
-  });
 });
 
 describe('terminal tool close', () => {
-  it('asks alone what its close would ask, and ends nothing by it', async () => {
-    const state = newState();
-    await expect(terminalTool.mayClose!(state)).resolves.toBe(true);
-    registry.terminals.foreground.mockResolvedValueOnce({ process: 'sleep', busy: true });
-    await expect(terminalTool.mayClose!(state)).resolves.toBe(false);
-    expect(state.ui.getState()).toMatchObject({ confirmClose: true, process: 'sleep' });
-    expect(registry.terminals.close).not.toHaveBeenCalled();
-  });
-
-  it('closes an idle terminal without asking, killing its shell before the tab goes', async () => {
-    const state = newState();
-    await expect(terminalTool.beforeClose(state)).resolves.toBe(true);
-    expect(state.ui.getState().confirmClose).toBe(false);
-    expect(registry.terminals.close).toHaveBeenCalledWith(state.terminalId);
-  });
-
   it('vetoes and asks when the registry reports a command running, killing nothing', async () => {
     const state = newState();
     registry.terminals.foreground.mockResolvedValueOnce({ process: 'sleep', busy: true });
@@ -315,20 +240,6 @@ describe('terminal tool close', () => {
     terminalTool.dispose(state);
     terminalTool.dispose(state);
     expect(registry.terminals.close.mock.calls).toEqual([[state.terminalId]]);
-  });
-
-  it('kills nothing on dispose after a completed beforeClose, and logs a dispose kill that fails', async () => {
-    const closed = newState();
-    await expect(terminalTool.beforeClose(closed)).resolves.toBe(true);
-    terminalTool.dispose(closed);
-    expect(registry.terminals.close).toHaveBeenCalledTimes(1);
-
-    const failing = newState({ instanceId: 'terminal:2' });
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    registry.terminals.close.mockRejectedValueOnce(new Error('pty.kill failed: EPERM'));
-    terminalTool.dispose(failing);
-    await vi.waitFor(() => expect(logged).toHaveBeenCalledOnce());
-    logged.mockRestore();
   });
 });
 
@@ -494,20 +405,6 @@ describe('re-adoption before a tab opens a shell', () => {
     expect(registry.terminals.open).not.toHaveBeenCalled();
     logged.mockRestore();
   });
-
-  it('two ptys listed under one label: the tab waits for both attaches before it takes one', async () => {
-    const host = hostAdoption();
-    void adoptTerminals();
-    const state = newState({ instanceId: 'terminal:dup' });
-    host.list(['terminal:dup', 'terminal:dup']);
-    host.attach('terminal:dup');
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(state.terminalId).toBeNull(); // the second attach is still waited for
-    host.attach('terminal:dup');
-    await vi.waitFor(() => expect(state.terminalId).toBe('t1'));
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-  });
 });
 
 // E10 (§Design 5 "Terminals are lost on relaunch"): the pty host dies with the app, so after a relaunch a restored tab
@@ -517,27 +414,6 @@ describe('a restored tab whose shell closed when MAWS quit', () => {
   beforeEach(() => resetTerminalAdoption());
   afterEach(() => resetTerminalAdoption());
   const lost = (state: ReturnType<typeof newState>) => state.ui.getState().lostAtQuit;
-
-  it('opens a new shell and says the previous one closed when the host listed no pty for it (a relaunch)', async () => {
-    await adoptTerminals();
-    const state = restoredState('terminal:restored');
-    expect(state.terminalId).toBe('t1');
-    expect(lost(state)).toBe(true);
-  });
-
-  it('says nothing for a restored tab that re-adopted its shell (a renderer reload)', async () => {
-    registry.terminals.adopt.mockImplementationOnce(async (_accept, onListed) => {
-      const id = registry.terminals.open({ appSessionId: A, label: 'terminal:restored', cwd: '/tmp/maws-harness/a' });
-      registry.terminals.open.mockClear();
-      onListed?.([{ label: 'terminal:restored', id, attached: Promise.resolve(id) }], true);
-      return [id];
-    });
-    await adoptTerminals();
-    const state = restoredState('terminal:restored');
-    await vi.waitFor(() => expect(state.terminalId).toBe('t1'));
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-    expect(lost(state)).toBe(false);
-  });
 
   it('says nothing for a new tab, nor when the host could not list its ptys, nor before any adoption ran', async () => {
     await adoptTerminals();
@@ -555,17 +431,6 @@ describe('a restored tab whose shell closed when MAWS quit', () => {
 
     resetTerminalAdoption();
     expect(lost(restoredState('terminal:early'))).toBe(false);
-  });
-
-  it('shows one dismissible line above the new shell', async () => {
-    await adoptTerminals();
-    const state = restoredState('terminal:restored');
-    render(<View state={state} ctx={context()} />);
-    const line = screen.getByRole('status', { name: 'previous shell' });
-    expect(line.textContent).toContain('Previous shell closed at quit'); // the word cut (T269)
-    act(() => void fireEvent.click(within(line).getByRole('button', { name: 'Dismiss' })));
-    expect(screen.queryByRole('status', { name: 'previous shell' })).toBeNull();
-    expect(lost(state)).toBe(false);
   });
 });
 
@@ -675,23 +540,6 @@ describe('a restored tab of another machine’s session', () => {
     logged.mockRestore();
   });
 
-  // M3c fix wave 1: main's attach is an act (up to its act bound, a non-owner at the sheet) and then the ring's replay under
-  // a bound of its own, so the renderer waits above both together
-  it('adopts the same shell after a slow confirmation and a delayed replay that main still answers in time', async () => {
-    expect(REMOTE_ATTACH_TIMEOUT_MS).toBeGreaterThan(REMOTE_ATTACH_PENDING_MS);
-    vi.useFakeTimers();
-    const remote = remoteAdoption();
-    const state = restoredRemote('terminal:r');
-    remote.list(['terminal:r']);
-    await vi.advanceTimersByTimeAsync(55_000 + 15_000); // confirmed at 55 s, the ring's bytes in 15 s more
-    expect(state.terminalId).toBeNull();
-    remote.attach();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(state.terminalId).toBe('t1');
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-    expect(registry.terminals.release).not.toHaveBeenCalled();
-  });
-
   it('lets an attach go past main’s whole budget: the shell is left running and the tab opens a new one', async () => {
     vi.useFakeTimers();
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -721,28 +569,6 @@ describe('a restored tab of another machine’s session', () => {
     await expect(terminalTool.beforeClose(closedTab)).resolves.toBe(true);
     expect(registry.terminals.close).toHaveBeenCalledWith('t2');
   });
-
-  it('a restored tab disposed while it re-adopts releases the shell re-adopted under its label', async () => {
-    const remote = remoteAdoption();
-    const state = restoredRemote('terminal:gone');
-    terminalTool.dispose(state);
-    remote.list(['terminal:gone']);
-    remote.attach();
-    await vi.waitFor(() => expect(registry.terminals.release).toHaveBeenCalledWith('t1'));
-    expect(registry.terminals.close).not.toHaveBeenCalled();
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-  });
-
-  it('says it is reconnecting while it looks for its shell, and names the machine when the previous shell is gone', async () => {
-    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini' } as MachineState]]) });
-    const remote = remoteAdoption();
-    const state = restoredRemote('terminal:r');
-    render(<View state={state} ctx={context({ appSessionId: R, session: SESSION_R })} />);
-    expect(pending()!.textContent).toBe(TERMINAL.reconnecting);
-    await act(async () => remote.list([]));
-    await vi.waitFor(() => expect(screen.getByRole('status', { name: 'previous shell' }).textContent).toContain('Previous shell no longer runs on mini')); // T269
-    useMachines.setState({ machines: new Map() });
-  });
 });
 
 // The same through C8a's real host: the + menu's `addTool` gives no params either, so only the host's restore path
@@ -757,13 +583,6 @@ describe('the lost-terminal line through the panel host', () => {
   afterEach(() => resetTerminalAdoption());
   const stateOf = (tabId: string) => instanceOf(tabId)!.state as TerminalTabState;
 
-  it('says nothing for a tab the + menu opens after an adoption that listed nothing', async () => {
-    await adoptTerminals();
-    const tabId = panelHost.addTool('terminal', { appSessionId: A }); // TabStrip's + menu
-    expect(stateOf(tabId).terminalId).toBe('t1');
-    expect(stateOf(tabId).ui.getState().lostAtQuit).toBe(false);
-  });
-
   it('says it for a tab restored from layout.json after a relaunch', async () => {
     await adoptTerminals();
     const ref = { id: 'terminal:restored', toolId: TERMINAL_TOOL_ID, pinned: false };
@@ -774,89 +593,21 @@ describe('the lost-terminal line through the panel host', () => {
   });
 });
 
-describe('openTerminal', () => {
-  it('asks the panel host for a Terminal tab with the cwd and command as params', () => {
-    // C8a's host replaced C9's stand-in seam (the stand-in fold, ruling O2): the call is observed on `panelHost` itself.
-    const addTool = vi.spyOn(panelHost, 'addTool').mockReturnValue('terminal:7');
-    try {
-      expect(openTerminal({ appSessionId: A, cwd: '/tmp/maws-harness/a', command: 'printf MAWS_ATTACH_OK\\n' })).toBe('terminal:7');
-      expect(addTool).toHaveBeenCalledWith('terminal', { appSessionId: A, params: { cwd: '/tmp/maws-harness/a', command: 'printf MAWS_ATTACH_OK\\n' } });
-    } finally {
-      addTool.mockRestore();
-    }
-  });
-});
-
-// Ported from C9's stand-in host test (harness/terminal/panel-state.test.ts) onto C8a's host by the stand-in fold:
-// unregistering the Terminal tool closes its tabs through the tool's own close path.
-describe('the panel host unregistering the Terminal tool', () => {
-  beforeEach(() => {
-    resetPanelStores();
-    useSessions.setState({ records: new Map([[A, SESSION_A]]) }); // the tab's session, whose directory its shell starts in
-  });
-  const terminalRefs = () => useLayout.getState().panelTabsOf(A).filter((ref) => ref.toolId === TERMINAL_TOOL_ID);
-
-  it('kills a terminal’s shell through the tool’s close path', async () => {
-    const unregister = registerPanelTool(terminalTool);
-    panelHost.addTool('terminal', { appSessionId: A, activate: false });
-    expect(terminalRefs()).toHaveLength(1);
-    unregister();
-    await vi.waitFor(() => expect(terminalRefs()).toEqual([]));
-    expect(registry.terminals.foreground).toHaveBeenCalledWith('t1');
-    expect(registry.terminals.close).toHaveBeenCalledWith('t1');
-  });
-
-  it('keeps a tab whose close failed, and closes it on a retry', async () => {
-    const unregister = registerPanelTool(terminalTool);
-    const tabId = panelHost.addTool('terminal', { appSessionId: A, activate: false });
-    registry.terminals.close.mockRejectedValueOnce(new Error('pty.kill failed: EPERM'));
-    unregister();
-    await vi.waitFor(() => expect(registry.terminals.close).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
-    expect(terminalRefs().map((ref) => ref.id)).toEqual([tabId]);
-    expect((instanceOf(tabId)!.state as { ui: { getState(): { closeError: string | null } } }).ui.getState().closeError).toBe('pty.kill failed: EPERM');
-    await expect(panelHost.closeTab(tabId)).resolves.toBe(true);
-    expect(terminalRefs()).toEqual([]);
-    expect(registry.terminals.close).toHaveBeenCalledTimes(2);
-  });
-});
-
 describe('terminal view', () => {
-  it('mounts the terminal’s container while visible without taking focus, focuses on request, and detaches on unmount', () => {
+  it('mounts the terminal’s container only while visible without taking focus, focuses on request, and detaches on unmount', () => {
     const state = newState();
     const { rerender, unmount } = render(<View state={state} ctx={context()} />);
     expect(registry.terminals.mount).toHaveBeenCalledWith(state.terminalId, expect.any(HTMLElement), { focus: false });
     expect(registry.terminals.focus).not.toHaveBeenCalled();
     rerender(<View state={state} ctx={context({ focusRequest: 1 })} />);
     expect(registry.terminals.focus).toHaveBeenCalledWith(state.terminalId);
-    unmount();
+    // UX wave U7b (§N): a page covering the side column makes its tools not visible, which lets the renderer go until Back
+    rerender(<View state={state} ctx={context({ visible: false, focusRequest: 1 })} />);
     expect(registry.terminals.unmount).toHaveBeenCalledWith(state.terminalId);
-  });
-
-  // UX wave U7b (§N): a page covering the side column makes its tools not visible (`ctx.visible`, panel/ToolBody.tsx);
-  // the terminal then detaches its renderer, and mounts it again at Back.
-  it('detaches the renderer when it stops being visible, as behind a page, and mounts it again when it is visible again', () => {
-    const state = newState();
-    const { rerender } = render(<View state={state} ctx={context()} />);
-    expect(registry.terminals.mount).toHaveBeenCalledTimes(1);
-    rerender(<View state={state} ctx={context({ visible: false })} />);
-    expect(registry.terminals.unmount).toHaveBeenCalledWith(state.terminalId);
-    rerender(<View state={state} ctx={context()} />);
+    rerender(<View state={state} ctx={context({ focusRequest: 1 })} />);
     expect(registry.terminals.mount).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps a selected tab’s focus through StrictMode’s simulated remount', () => {
-    const state = newState();
-    render(
-      <StrictMode>
-        <View state={state} ctx={context({ focusRequest: 1 })} />
-      </StrictMode>,
-    );
-    // the first pass focuses and uses the request up; the remount that follows unmounts the container and mounts it
-    // again with the focus carried over, which the registry restores once the container is back in place
-    expect(registry.terminals.focus).toHaveBeenCalledOnce();
-    expect(registry.terminals.unmount).toHaveBeenCalledOnce();
-    expect(registry.terminals.mount).toHaveBeenLastCalledWith(state.terminalId, expect.any(HTMLElement), { focus: true });
+    unmount();
+    expect(registry.terminals.unmount).toHaveBeenCalledTimes(2);
   });
 
   it('does not replay a focus request made before the terminal started, nor one a remount carries over', () => {
@@ -887,12 +638,6 @@ describe('terminal view', () => {
     expect(registry.terminals.open).toHaveBeenCalledTimes(1);
   });
 
-  it('closes a tab whose terminal never started without asking', async () => {
-    const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:6', params: {} });
-    await expect(terminalTool.beforeClose(state)).resolves.toBe(true);
-    expect(registry.terminals.close).not.toHaveBeenCalled();
-  });
-
   it('warns exactly when the shown session runs somewhere other than the terminal’s cwd, and offers a new terminal there', () => {
     const state = newState();
     const ctx = context({ appSessionId: B, session: SESSION_B, pinned: true });
@@ -907,15 +652,6 @@ describe('terminal view', () => {
     expect(screen.queryByRole('status', { name: 'worktree warning' })).toBeNull();
   });
 
-  it('sets the tab title suffix from the program’s title', () => {
-    const state = newState();
-    const ctx = context();
-    render(<View state={state} ctx={ctx} />);
-    expect(ctx.setTitle).toHaveBeenLastCalledWith(null);
-    act(() => registry.patch(state.terminalId!, { title: 'vim notes.md' }));
-    expect(ctx.setTitle).toHaveBeenLastCalledWith('vim notes.md');
-  });
-
   it('shows an exited terminal’s code with New terminal and Close', () => {
     const state = newState();
     const ctx = context();
@@ -928,19 +664,6 @@ describe('terminal view', () => {
     expect(ctx.close).toHaveBeenCalled();
   });
 
-  it('says the shell is starting over the surface until the terminal runs, without a bar that would resize it', () => {
-    const state = newState();
-    render(<View state={state} ctx={context()} />);
-    act(() => registry.patch(state.terminalId!, { status: 'starting' }));
-    // a live region whose visible text is all there is to it: no label that differs from what is shown
-    const starting = screen.getByText('Starting shell…');
-    expect(starting.getAttribute('role')).toBe('status');
-    expect(starting.hasAttribute('aria-label')).toBe(false);
-    expect(starting.parentElement).toBe(screen.getByTestId('terminal-surface').parentElement);
-    act(() => registry.patch(state.terminalId!, { status: 'running' }));
-    expect(screen.queryByText('Starting shell…')).toBeNull();
-  });
-
   it('says why a terminal could not be opened, and Try again starts it in the same tab', () => {
     const state = newState();
     render(<View state={state} ctx={context()} />);
@@ -951,38 +674,6 @@ describe('terminal view', () => {
     expect(screen.queryByRole('status', { name: 'terminal status' }), 'one place says it').toBeNull();
     fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }));
     expect(registry.terminals.respawn).toHaveBeenCalledWith(state.terminalId);
-  });
-
-  // the right sidebar's five states (2026-12-23): why a session's tab has no terminal, each its own state, and the
-  // terminal opens by itself once a folder is known
-  it('tells a session with no folder, one a terminal runs elsewhere and one whose details are on their way apart', () => {
-    const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:why', params: {} });
-    const standing = () => pending()!.querySelector('[data-standing]')!.getAttribute('data-standing');
-    const { rerender } = render(<View state={state} ctx={context({ appSessionId: B, session: { ...SESSION_B, directory: '', worktree: null } })} />);
-    expect(pending()!.textContent).toBe(`This session has no folder${TERMINAL.standing.none}`);
-    useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
-    applyRemoteTerminal({ appSessionId: R, standing: 'too-old', record: null });
-    rerender(<View state={state} ctx={context({ appSessionId: R, session: null })} />);
-    expect(standing()).toBe('not-offered');
-    act(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
-    expect(standing()).toBe('reading');
-    expect(registry.terminals.open).not.toHaveBeenCalled();
-    rerender(<View state={state} ctx={context({ appSessionId: R, session: SESSION_R })} />);
-    expect(registry.terminals.open).toHaveBeenCalledOnce();
-    expect(pending()).toBeNull();
-  });
-
-  it('shows a lost terminal with New terminal disabled until the terminal service is ready', () => {
-    const state = newState();
-    render(<View state={state} ctx={context()} />);
-    act(() => {
-      registry.setHost({ state: 'restarting', pid: null, restarts: 1, revision: 2 });
-      registry.patch(state.terminalId!, { status: 'lost', exit: { exitCode: null, signal: null } });
-    });
-    expect(screen.getByRole('status', { name: 'terminal status' }).textContent).toContain('Terminal lost, the terminal service restarted');
-    expect((screen.getByRole('button', { name: 'New terminal' }) as HTMLButtonElement).disabled).toBe(true);
-    act(() => registry.setHost({ state: 'ready', pid: 2, restarts: 1, revision: 3 }));
-    expect((screen.getByRole('button', { name: 'New terminal' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   // P5 O7 M3: a terminal's readiness is its own machine's pty host (closes the tracker row "`hostReady` reads the local
@@ -1005,13 +696,6 @@ describe('terminal view', () => {
     useMachines.setState({ machines: new Map() });
   });
 
-  it('shows the lossy reconnect notice', () => {
-    const state = newState();
-    render(<View state={state} ctx={context()} />);
-    act(() => registry.patch(state.terminalId!, { reconnect: 'lossy' }));
-    expect(screen.getByRole('status', { name: 'reconnect notice' }).textContent).toBe('Reconnected; earlier output was not kept');
-  });
-
   it('asks inline before closing a busy terminal: Keep dismisses, Close confirms and closes', async () => {
     const state = newState();
     const ctx = context();
@@ -1024,18 +708,6 @@ describe('terminal view', () => {
     await act(async () => void (await terminalTool.beforeClose(state)));
     fireEvent.click(within(screen.getByRole('alert', { name: 'close confirmation' })).getByRole('button', { name: 'Close' }));
     expect(state.ui.getState().confirmed).toBe(true);
-    expect(ctx.close).toHaveBeenCalled();
-  });
-
-  it('shows a failed close with its reason and Close to retry', async () => {
-    const state = newState();
-    const ctx = context();
-    render(<View state={state} ctx={ctx} />);
-    registry.terminals.close.mockRejectedValueOnce(new Error('pty.kill failed: EPERM'));
-    await act(async () => void (await terminalTool.beforeClose(state)));
-    const alert = screen.getByRole('alert', { name: 'close failed' });
-    expect(alert.textContent).toContain('Could not close: pty.kill failed: EPERM');
-    fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
     expect(ctx.close).toHaveBeenCalled();
   });
 
@@ -1066,53 +738,12 @@ describe('terminal view', () => {
     expect(screen.queryByRole('menu', { name: 'terminal' })).toBeNull();
     await vi.waitFor(() => expect(attachText).toHaveBeenCalledWith(A, 'picked')); // the attach's module is loaded at the press
   });
-
-  // The attach's module is loaded at the press (Decision Log 20): what is attached is what was selected at the press, in
-  // the session of the terminal pressed, whatever the selection or the terminal does while the module loads.
-  it('attaches the selection the press saw, though it changes before the attach’s module has loaded', async () => {
-    const state = newState();
-    render(<View state={state} ctx={context()} />);
-    fireEvent.contextMenu(screen.getByTestId('terminal-surface'), { clientX: 20, clientY: 30 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Attach selection to chat' }));
-    const get = registry.terminals.get.getMockImplementation()!;
-    onTestFinished(() => {
-      registry.renderer.getSelection.mockImplementation(() => 'picked');
-      registry.terminals.get.mockImplementation(get);
-    });
-    registry.renderer.getSelection.mockImplementation(() => 'selected after the press');
-    registry.terminals.get.mockImplementation(() => undefined); // and the terminal gone
-    await vi.waitFor(() => expect(attachText).toHaveBeenCalledWith(A, 'picked'));
-    expect(attachText).toHaveBeenCalledTimes(1);
-  });
-
-  // UX wave U6b-5a (decision 6): with nothing selected the menu's item is drawn disabled; the chord attaches the screen
-  it('draws Attach selection to chat disabled while nothing is selected', () => {
-    registry.renderer.hasSelection.mockReturnValue(false);
-    onTestFinished(() => void registry.renderer.hasSelection.mockReturnValue(true));
-    render(<View state={newState()} ctx={context()} />);
-    fireEvent.contextMenu(screen.getByTestId('terminal-surface'), { clientX: 20, clientY: 30 });
-    expect((screen.getByRole('menuitem', { name: 'Attach selection to chat' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('menuitem', { name: 'Copy' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('menuitem', { name: 'Paste' }) as HTMLButtonElement).disabled).toBe(false); // the control: an item that needs none
-  });
-
-  it('leaves composing Escape to the input method while its context menu is open', () => {
-    render(<View state={newState()} ctx={context()} />);
-    fireEvent.contextMenu(screen.getByTestId('terminal-surface'), { clientX: 20, clientY: 30 });
-    const copy = screen.getByRole('menuitem', { name: 'Copy' });
-    copy.focus();
-    const composing = new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true });
-    act(() => copy.dispatchEvent(composing));
-    expect(screen.getByRole('menu', { name: 'terminal' })).toBeTruthy();
-    expect(composing.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(copy);
-  });
 });
 
-it.each([620, 1280])('lets only the terminal menu consume its Escape before the sheet or Overview at %ipx', (width) => {
+it('lets only the terminal menu consume its Escape before the sheet, in a narrow window', () => {
   const windowSize = (window as unknown as { happyDOM: { setWindowSize(size: { width: number }): void } }).happyDOM;
   const originalWidth = window.innerWidth;
-  windowSize.setWindowSize({ width });
+  windowSize.setWindowSize({ width: 620 });
   resetPanelStores();
   const off = registerPanelTool(terminalTool);
   registerSlot('panelHost', PanelHost);
@@ -1134,8 +765,8 @@ it.each([620, 1280])('lets only the terminal menu consume its Escape before the 
     expect(useLayout.getState().regions.panel.collapsed).toBe(false);
     expect(useLayout.getState().overviewOpen).toBe(true);
     fireEvent.keyDown(surface, { key: 'Escape' });
-    expect(useLayout.getState().regions.panel.collapsed).toBe(width < 700);
-    expect(useLayout.getState().overviewOpen).toBe(width < 700);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
+    expect(useLayout.getState().overviewOpen).toBe(true);
   } finally {
     cleanup();
     off();

@@ -14,8 +14,9 @@ import { oracleFollow } from '../../../test/support/oracle-follow';
 import { Follow, messageOf, QuietFollow, type FollowOptions, type HistoryRequest, SEAM_READING } from './follow';
 import { decodeCheckpoint, type CheckpointResult, type FoldCheckpoint } from './fold-checkpoint';
 
+// The probes' transcripts are the sweep's alone: 8 MB more, in shapes MAPPING_INPUTS below cuts at every line
 const transcripts: [string, () => Buffer][] = [
-  ...[...new Set([...RECORDED, ...SYNTHETIC, ...PROBE_SAMPLE])].map((file): [string, () => Buffer] => [basename(file), () => readFileSync(file)]),
+  ...[...new Set([...RECORDED, ...SYNTHETIC, ...(SWEEP ? PROBE_SAMPLE : [])])].map((file): [string, () => Buffer] => [basename(file), () => readFileSync(file)]),
   ['a cron before the window, compaction and rewind', () => LONG],
   ['a short user message with a lone surrogate', () => joinLines([userRow('u1', null, 1, 'a\ud800b'), userRow('u2', 'u1', 2, 'c\udfffd')])],
   ['a fork and rejoin', () => joinLines([
