@@ -12,7 +12,7 @@
 // re-read is how a later click retries a session that could not be placed); `close` once, after the linger, or at once
 // when the machine stops being reached over RL2 (`refresh`, after its link closed).
 import { storedMainSchema } from '@shared/ipc/schema/layout';
-import { bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LayoutFileStore } from '../layout/store';
 
@@ -37,6 +37,37 @@ export function remoteSessionsInTabs(mainTabs: unknown, local: MachineRef): Map<
   return held;
 }
 
+/**
+ * RW4: whether a window draws the session now, which its machine's owner asks for first (../machines/remote/owner.ts): the
+ * session whose space is shown (its pane may stand behind a file, or in the floating card) and the panes' active tabs.
+ */
+export function shownSessions(layout: Pick<LayoutFileStore, 'get'>, local: MachineRef): (machine: MachineRef, session: string) => boolean {
+  let read: readonly unknown[] = [];
+  let shown: ReadonlySet<string> = new Set();
+  return (machine, session) => {
+    const now = [layout.get('main.tabs'), layout.get('spaces')];
+    if (now[0] !== read[0] || now[1] !== read[1]) {
+      read = now;
+      shown = shownIn(now[0], now[1], local);
+    }
+    return shown.has(addressOf(machine, session));
+  };
+}
+
+function shownIn(mainTabs: unknown, spaces: unknown, local: MachineRef): ReadonlySet<string> {
+  const shown = new Set<string>();
+  const space = (spaces as { shown?: unknown } | null)?.shown;
+  if (typeof space === 'string') shown.add(space);
+  const parsed = storedMainSchema(local).safeParse(mainTabs);
+  if (!parsed.success) return shown;
+  const main = parsed.data;
+  for (const pane of (main.version === 3 ? main.sets[main.current] : main)?.panes ?? []) {
+    const tab = pane.tabs.find((held) => held.id === pane.activeTabId);
+    if (tab?.kind === 'session' || tab?.kind === 'agent') shown.add(tab.appSessionId);
+  }
+  return shown;
+}
+
 export interface RemoteInterestDeps {
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
   local: MachineRef;
@@ -47,6 +78,8 @@ export interface RemoteInterestDeps {
   lingerMs: number;
   open(machine: MachineRef, app: string): void;
   close(machine: MachineRef, app: string): void;
+  /** RW4: its last tab closed; `close` follows after the linger, unless one opens again. */
+  left?(machine: MachineRef, app: string): void;
 }
 
 export interface RemoteInterest {
@@ -84,6 +117,7 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
         held.delete(key);
         deps.close(entry.machine, entry.app);
       } else if (entry.linger === null) {
+        deps.left?.(entry.machine, entry.app);
         entry.linger = setTimeout(() => {
           if (held.get(key) !== entry) return;
           held.delete(key);

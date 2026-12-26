@@ -226,10 +226,10 @@ Full session control and review from mobile or web is later, not this delivery; 
 | RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200, #1206, #1214 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`, paired preflight `8b22e58b6`; the four correctness fixes `feee3830e` (#1214); hardware and route coverage outstanding |
 | RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925), [#929](https://github.com/SSFSKIM/doperpowers/pull/929), [#981](https://github.com/SSFSKIM/doperpowers/pull/981) | verification open | Terminal producer `fd3bc71e9`, peer producer `c26fb9d61`; tab-switch reader `1f92076c2`; two-host evidence outstanding |
 | RW3 | spike | `ba79c0ff8` | harness #1256; [findings](../ledgers/2026-12-26-rw3-small-baseline.md) | landed | The small baseline, complete: 389 of 400 runs measured, none failed. Reconnecting after a short drop is the longest wait, then opening |
-| RW4 | spec | `db554a48a` | [study](../ledgers/2026-12-24-rw4-open-study.md); fixes #1261, #1263, #1279, #1281; [spec](2026-12-24-rw4-remote-runtime-design.md) | in progress | The fixes and delivery 1, the reconnect (#1296), are on master: after a 2 s drop, 0.3–0.5 s to act again, under 1 s at the 95th percentile. Delivery 2, one owner above the link, is next |
-| RW5 | spec | — | [spec](2026-12-24-rw5-current-view-design.md) | in progress | RW4. The spec is approved (owner, 2026-12-26) for local and remote sessions; its delivery 1, the host's light form, is being built and does not wait for RW4 |
-| RW6 | spec | — | — | not-dispatched | RW4 + X4 context |
-| RW7 | direct | — | — | not-dispatched | RW4 |
+| RW4 | spec | `db554a48a` | [study](../ledgers/2026-12-24-rw4-open-study.md); fixes #1261, #1263, #1279, #1281; [spec](2026-12-24-rw4-remote-runtime-design.md): #1296, #1302, #1304 | landed | After a 2 s drop a person can act again within 0.7 s at the 95th percentile (hosted Macs). Every view says whether it is current (`rl2.ready-mark`), access removed takes its content, and one owner retries. Measured on one Mac; two Macs at RW8 |
+| RW5 | spec | `906a605382` | [spec](2026-12-24-rw5-current-view-design.md): #1300, #1306 | in progress | The host's light form and the reader are on master, switched off. Delivery 3, one opening, turns them on |
+| RW6 | spec | — | [study](../ledgers/2026-12-27-rw6-operations-study.md); [draft spec](2026-12-27-rw6-operations-design.md) | not-dispatched | The draft awaits the owner. It also holds X4's identity and eligibility half |
+| RW7 | direct | `01a05019c2` | branch `rw7-bulk` | in progress | |
 | RW8 | direct | — | — | not-dispatched | RW5–7 |
 | RW9 | decomposing | — | — | not-dispatched | RW8 |
 | RW10 | decomposing | — | — | not-dispatched | RW8 |

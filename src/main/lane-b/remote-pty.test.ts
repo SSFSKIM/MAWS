@@ -59,6 +59,19 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     expect(await answer).toMatchObject({ ok: true, value: { replayFrom: 0, nextOffset: 5 } });
   });
 
+  it('opens a stream refused for now again at once on the next channel, however far its backoff had gone', async () => {
+    const l = lab();
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    for (const wait of RETRY) {
+      l.last().sink.closed('unavailable');
+      await vi.advanceTimersByTimeAsync(wait);
+    }
+    const streams = l.link.streams.length;
+    l.last().sink.closed('unavailable');
+    l.link.relink();
+    expect(l.link.streams).toHaveLength(streams + 1);
+  });
+
   it('sends the latest geometry again on every stream, so a resize lost with its channel is not lost', async () => {
     const l = lab();
     await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });

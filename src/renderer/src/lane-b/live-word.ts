@@ -8,6 +8,7 @@
 // tab's row returns to the listing's word. A session with no listing entry yet has nothing to carry it until one comes.
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
+import { isStopped } from '@shared/machine/view-words';
 import { ipc } from '../ipc/client';
 import { allTabs } from '../stores/layout-model';
 import { useLayout } from '../stores/layout';
@@ -19,7 +20,7 @@ import { holdsRemoteStatus, useRemoteLaneB } from './remote-session';
 export function liveWordsNow(): Map<AppSessionId, LiveWord> {
   const words = new Map<AppSessionId, LiveWord>();
   const { machines } = useMachines.getState();
-  const { states } = useRemoteLaneB.getState();
+  const { states, views } = useRemoteLaneB.getState();
   const { engine } = useSessions.getState();
   for (const tab of allTabs(useLayout.getState().main)) {
     if (tab.kind !== 'session' && tab.kind !== 'agent') continue;
@@ -29,6 +30,8 @@ export function liveWordsNow(): Map<AppSessionId, LiveWord> {
     const status = engine.get(id);
     if (state === undefined || !holdsRemoteStatus(state) || status === undefined) continue;
     if (machines.get(machineOf(id))?.state !== 'up') continue;
+    const view = views.get(id);
+    if (view !== undefined && isStopped(view)) continue; // RW4: the machine stopped vouching for the status held
     words.set(id, status.turn != null ? 'running' : 'resting');
   }
   return words;

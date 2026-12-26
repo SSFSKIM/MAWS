@@ -2,6 +2,7 @@
 // in sight and of what is typed in, so that nothing moves under the person's eyes or hands.
 import { createStore, type StoreApi } from 'zustand';
 import { foldAt, stand, type Standing, type WaitingItem } from './model';
+import { accessGone } from '../lane-b/access'; // RW4
 import { useInboxWaiting } from './waiting';
 
 /** What is drawn of the list, and how many tasks stand behind its last line (`foldAt`). */
@@ -25,7 +26,8 @@ export function standingList(wanted: (item: WaitingItem) => boolean): StandingLi
   let whole = false;
   // one that is not drawn has no place to keep, so it is laid anew each time
   const after = (before: readonly Standing[], typing: string | null): Drawn => {
-    const list = stand(before, now(), { seen, typing });
+    const open = before.filter(({ item }) => !('session' in item) || accessGone(item.session) === null); // RW4: nothing of it stays, in sight or not
+    const list = stand(open, now(), { seen, typing });
     const at = whole ? list.length : foldAt(list, new Set(before.map(({ item }) => item.id)));
     return { items: list.slice(0, at), folded: list.length - at };
   };

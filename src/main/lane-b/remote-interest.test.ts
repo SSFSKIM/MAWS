@@ -6,7 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { createRemoteInterest } from './remote-interest';
+import { createRemoteInterest, shownSessions } from './remote-interest';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const MINI = 'MiniMachineRef00000000' as MachineRef;
@@ -29,6 +29,21 @@ function layout(value: unknown) {
   };
   return store;
 }
+
+describe('shownSessions', () => {
+  it('is the shown space’s session and each pane’s active tab, as the layout stands at the ask', () => {
+    const two = (left: string[], right: string[]) => ({ ...tabs(), sets: { [NO_PROJECT]: { panes: [left, right].map((ids) => ({ tabs: ids.map((id) => session(at(MINI, id))), activeTabId: `session:${at(MINI, ids[0]!)}` })), focusedPane: 0, splitRatio: 0.5 } } });
+    const store = layout(two(['a', 'b'], ['c', 'd']));
+    let spaces: unknown = null;
+    const shown = shownSessions({ get: (key: string) => (key === 'spaces' ? spaces : store.get(key)) } as never, LOCAL);
+    const now = () => ['a', 'b', 'c', 'd'].filter((id) => shown(MINI, id));
+    expect(now()).toEqual(['a', 'c']);
+    spaces = { shown: at(MINI, 'd') }; // its pane stands behind a file, or in the floating card
+    store.write(two(['b', 'a'], ['c', 'd']));
+    expect(now()).toEqual(['b', 'c', 'd']);
+    expect(shown(SOCKET, 'b')).toBe(false);
+  });
+});
 
 describe('createRemoteInterest', () => {
   beforeEach(() => vi.useFakeTimers());

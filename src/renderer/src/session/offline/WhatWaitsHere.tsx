@@ -10,7 +10,7 @@ import { waitsOnAnswer } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
 import { machineOf } from '@shared/machine/address';
 import { questionLine } from '@shared/sheet/store';
-import { lastSeen, phaseWords, useMachineMark } from '../../app/machine-mark';
+import { lastSeen, useMachineMark } from '../../app/machine-mark';
 import { useNow } from '../../app/use-now';
 import { TaskLine, useOtherBoard } from '../../attention/other-board';
 import { useTitle } from '../../projects/session-words';
@@ -100,7 +100,7 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
 }
 
 function Head({ appSessionId, sheets }: { appSessionId: AppSessionId; sheets: readonly string[] }) {
-  const { name, phase, since } = useMachineMark(appSessionId);
+  const { name, phase, since, words } = useMachineMark(appSessionId);
   const machine = machineOf(appSessionId);
   const linked = useMachines((s) => (s.machines.get(machine)?.generation ?? 0) > 0); // its link stood in this run, so the roster knows when it went
   const heard = useSyncExternalStore(otherMacs.subscribe, () => otherMacs.machines().find((entry) => entry.ref === machine)?.heard ?? null);
@@ -112,7 +112,7 @@ function Head({ appSessionId, sheets }: { appSessionId: AppSessionId; sheets: re
     <header className="flex min-w-0 flex-col gap-1">
       <h2 className="m-0 text-[16px] leading-[22px] font-semibold text-fg [overflow-wrap:anywhere]">{ownless ? OFFLINE.session(name) : given}</h2>
       <p role="status" data-link-phase={phase} data-link-words="page" className="m-0 text-ui text-fg-muted">
-        {[phaseWords(phase, name), lastSeen(linked ? since : heard, now)].filter(Boolean).join(' · ')}
+        {[words, lastSeen(linked ? since : heard, now)].filter(Boolean).join(' · ')}
       </p>
     </header>
   );

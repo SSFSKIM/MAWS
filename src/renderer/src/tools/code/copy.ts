@@ -234,6 +234,8 @@ export const REVIEW_COPY = {
   refused: (message: string) => `Refused: ${message}`, // a diff tab's path outside the session's directories
   unknownRef: 'unknown ref',
   turnNotLoaded: 'the turn is not loaded · Open the session',
+  turnNotRead: 'the turn didn’t load', // RW5: its content, which a long session brings apart
+  turnTooLarge: 'a change of the turn is too large to load', // RW5
   loading: 'Loading', // the word cut: the quiet spinner's name, where the list, a file's diff or its body is read
 } as const;
 
