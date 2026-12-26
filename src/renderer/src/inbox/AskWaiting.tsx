@@ -7,11 +7,11 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import type { Question } from '@shared/graph/events';
 import { answersOf, type AskDraft, type OpenAsk } from '@shared/sheet/asks';
 import { useRace } from '../lane-a/race';
-import { questionValue } from '../request-card/answers';
+import { questionAnswers, questionValue } from '../request-card/answers';
 import { DENY } from '../request-card/delivery';
 import { EMPTY_DRAFT, type QuestionDraft } from '../request-card/question-steps';
 import { AskCard, SHEET_WORDS, type AskStanding } from '../sheet';
-import { incarnationOf, selectPendingOf, selectQuestion, useAttention } from '../stores/attention';
+import { incarnationOf, questionOutcome, selectPendingOf, selectQuestion, useAttention } from '../stores/attention';
 import { sameValue } from '../stores/same';
 import { useSessions } from '../stores/sessions';
 import { appSheetHost } from '../tools/sheet/host';
@@ -39,7 +39,12 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
   const { terminalOnly } = useRace(asked);
   const held = useSessions((s) => s.records.has(session));
   const host = useMemo(() => appSheetHost(session, undefined, held), [session, held]);
-  const waiting = useAttention((s) => selectPendingOf(s, asked.appSessionId).some((one) => incarnationOf(one) === incarnationOf(asked)));
+  const key = incarnationOf(asked);
+  const waiting = useAttention((s) => selectPendingOf(s, asked.appSessionId).some((one) => incarnationOf(one) === key));
+  const closed = useAttention((s) => {
+    const phase = s.deliveries.get(asked.id)?.phase;
+    return phase === 'not_pending' || phase === 'closed';
+  });
   const ask = useMemo((): OpenAsk => ({ id: asked.id, session: asked.sessionId ?? session, title, subagent: asked.request.agentId, askedAt: asked.createdAt, waits: asked.kind === 'question', questions: [...questions] }), [asked, session, title, questions]);
   const now = record?.draft ?? EMPTY_DRAFT;
   const draft = drawn(questions, now);
@@ -65,28 +70,33 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
 
   // The list can hold this card in place while a dialog stands for the request, or the terminal alone can take
   // it. Keep the original words readable here, never as a draft (or an answer) of the other card.
-  const open = waiting && !settled && !terminalOnly;
-  const attempt = record?.attempt;
-  const status = attempt?.status;
-  if (attempt && status?.phase === 'answering') {
-    return card({ is: 'sending' }, written && !sameValue(reply, attempt.answer) ? INBOX.notSent : undefined);
+  const open = waiting && !settled && !terminalOnly && !closed;
+  // Inbox trims text and orders choices as listed. Chat sends the typed text verbatim and picks in draft
+  // order. Compare with what either would actually send, not with the draft at the time of a Retry.
+  const unsent = (answer: RequestAnswer) => written && !sameValue(reply, answer)
+    && (answer.kind !== 'question' || !sameValue(answer.answers, questionAnswers({ kind: 'question', questions, selected: now.selected, other: now.other })));
+  const outcome = questionOutcome(record);
+  switch (outcome.phase) {
+    case 'answering':
+      return card({ is: 'sending' }, unsent(outcome.answer) ? INBOX.notSent : undefined);
+    case 'sent': {
+      const dismissed = outcome.answer.kind === 'permission' && outcome.answer.decision !== 'allow';
+      if (unsent(outcome.answer)) return card({ is: 'gone' }, dismissed ? INBOX.dismissedDraft : INBOX.answeredDraft);
+      if (!waiting || settled) return line(dismissed ? SHEET_WORDS.dismissed : INBOX.settled.questions);
+      if (dismissed) return card({ is: 'dismissed' });
+      const sent = outcome.answer;
+      return sent.kind === 'question' ? card({ is: 'sent', submitted: questions.map(({ question }) => questionValue(sent.answers, question) ?? null) }) : line(INBOX.settled.stopped);
+    }
+    case 'unsure':
+    case 'unconfirmed': {
+      const retry = open && outcome.phase === 'unsure';
+      const changed = unsent(outcome.answer);
+      const note = outcome.answer.kind === 'permission' ? INBOX.unsureDismissal : INBOX.unsureAnswer;
+      return card({ is: retry ? 'unsure' : changed ? 'gone' : 'closed-unsure' }, changed ? `${note} ${INBOX.notSent}` : note);
+    }
+    default:
+      if (open) return card(outcome.phase === 'failed' ? { is: 'refused', why: outcome.detail ?? INBOX.notTaken } : { is: 'open' });
+      if (written || (record?.attempt && !waiting)) return card({ is: 'gone' }, waiting ? INBOX.notSent : undefined);
+      return line(waiting ? (settled ? '' : null) : INBOX.settled.stopped);
   }
-  if (attempt && status?.phase === 'sent') {
-    const dismissed = attempt.answer.kind !== 'question';
-    if (written && !sameValue(reply, attempt.answer)) return card({ is: 'gone' }, dismissed ? INBOX.dismissedDraft : INBOX.answeredDraft);
-    if (!waiting || settled) return line(dismissed ? SHEET_WORDS.dismissed : INBOX.settled.questions);
-    return card({ is: dismissed ? 'dismissed' : 'sent' });
-  }
-  const uncertain = status?.phase === 'unsure' || status?.phase === 'unconfirmed' ? attempt?.answer : attempt?.earlier;
-  if (uncertain) {
-    const retry = open && status?.phase !== 'unconfirmed' && status?.phase !== 'not_pending';
-    const changed = written && !sameValue(reply, uncertain);
-    const note = uncertain.kind === 'question' ? INBOX.unsureAnswer : INBOX.unsureDismissal;
-    return card({ is: retry ? 'unsure' : changed ? 'gone' : 'closed-unsure' }, changed ? `${note} ${INBOX.notSent}` : note);
-  }
-  if (open && status?.phase !== 'not_pending') {
-    return card(status?.phase === 'failed' ? { is: 'refused', why: status.detail ?? INBOX.notTaken } : { is: 'open' });
-  }
-  if (written || (attempt && !waiting)) return card({ is: 'gone' }, waiting ? INBOX.notSent : undefined);
-  return line(waiting ? (settled ? '' : null) : INBOX.settled.stopped);
 }

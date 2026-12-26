@@ -16,7 +16,8 @@ const W = SHEET_WORDS.ask;
 export type AskStanding =
   | { is: 'open' | 'sending' | 'unsure' }
   | { is: 'refused'; why: string }
-  | { is: 'sent' | 'dismissed' | 'gone' | 'closed-unsure' };
+  | { is: 'sent'; submitted?: readonly (string | null)[] } // the chat may join the same choices in a different order
+  | { is: 'dismissed' | 'gone' | 'closed-unsure' };
 
 type Host = Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file'>;
 
@@ -34,7 +35,7 @@ export interface AskCardProps {
 }
 
 export function AskCard({ ask, draft, standing, host, density = 'full', inlineNote, aside, onDraft, onSend, onDismiss }: AskCardProps) {
-  const answers = answersOf(ask, draft);
+  const answers = (density === 'inline' && standing.is === 'sent' ? standing.submitted : undefined) ?? answersOf(ask, draft);
   const written = answers.some((answer) => answer !== null);
   const busy = standing.is === 'sending';
   const ended = standing.is === 'sent' || standing.is === 'dismissed' || standing.is === 'gone' || standing.is === 'closed-unsure';

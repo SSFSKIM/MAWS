@@ -9,7 +9,7 @@ import { ev } from '../../../../test/support/events';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetShellStores } from '../test-support/shell-stores';
-import { ANSWER_CONFIRM_MS, ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectQuestion, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
+import { ANSWER_CONFIRM_MS, ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, questionOutcome, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectQuestion, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
 
 const M = TEST_MACHINE; // the store reads no machine from ids, so the one-machine cases keep bare ids
 
@@ -576,6 +576,18 @@ describe('a card’s delivery', () => {
     await old;
     expect(selectQuestion(store.getState(), next)).toEqual({ draft: draft('new') });
     expect(selectQuestion(store.getState(), asked)).toMatchObject({ draft: draft('last edit'), attempt: { answer: ANSWERS, status: { phase: 'sent' } } });
+  });
+
+  it('a refused dismissal cannot settle an earlier answer that may have arrived', async () => {
+    connect();
+    const store = listed(asked);
+    const send = store.getState().deliver(asked, ANSWERS);
+    sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'No reply', issues: { unknown: 'timeout' } } });
+    await send;
+    const retry = store.getState().deliver(asked, DENY);
+    outcome('write_failed', 1);
+    await retry;
+    expect(questionOutcome(selectQuestion(store.getState(), asked))).toEqual({ phase: 'unsure', answer: ANSWERS });
   });
 
   it('a failed write keeps its answer and its detail, and the next call sends again', async () => {

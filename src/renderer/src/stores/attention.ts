@@ -199,6 +199,23 @@ export interface QuestionRecord {
 }
 export const selectQuestion = (state: Pick<AttentionState, 'questions'>, item: AttentionItem) => state.questions.get(incarnationOf(item));
 
+/** A refusal concerns only that attempt. It cannot settle an earlier uncertain answer or dismissal. */
+export function questionOutcome(record: QuestionRecord | undefined) {
+  const attempt = record?.attempt;
+  if (!attempt) return { phase: 'open' } as const;
+  const { status, answer, earlier } = attempt;
+  switch (status.phase) {
+    case 'answering':
+    case 'sent':
+    case 'unsure':
+    case 'unconfirmed':
+      return { phase: status.phase, answer } as const;
+    default:
+      if (earlier) return { phase: 'unsure', answer: earlier } as const;
+      return status.phase === 'failed' ? status : ({ phase: 'not_pending' } as const);
+  }
+}
+
 const RECENT_QUESTIONS = 128; // beyond those still waiting or sending, for a card left in sight or a list that comes back
 function bounded(questions: Map<string, QuestionRecord>, bySession: AttentionState['bySession']) {
   if (questions.size <= RECENT_QUESTIONS) return questions;
@@ -258,7 +275,7 @@ function forgetClosedDrafts(state: Pick<AttentionState, 'textDrafts' | 'elicitat
   };
 }
 
-// UX wave U1b (§G "The delivery"): the deliveries of items that no longer wait (answered, retired, gone) go, as drafts do.
+// UX wave U1b (§G "The delivery"): a list entry goes when the item no longer waits.
 function forgetClosedDeliveries(deliveries: AttentionState['deliveries'], bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
   if (deliveries.size === 0) return {};
   const open = new Set([...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id)));
@@ -352,9 +369,8 @@ export function createAttentionStore() {
       bySession.set(id, listOf(p, id, bySession.get(id))!);
       p.sessions.add(id);
     };
-    // Every list write's forgetting: what no longer waits (drafts, deliveries, an unreadable read), and (RW1) what belongs to
-    // an incarnation no longer listed: a replaced item's text, delivery and request read, or a read
-    // in flight, of an incarnation that was replaced or left. A list that says the same incarnation again forgets nothing.
+    // On each list write, drop closed entries and (RW1) reads and forms of a replaced incarnation.
+    // A question keeps its own draft and outcome, not those of whichever item has its id now.
     const forgetting = (bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> => {
       const now = incarnationsOf(bySession);
       const before = incarnationsOf(get().bySession);

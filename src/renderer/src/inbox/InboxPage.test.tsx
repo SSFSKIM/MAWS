@@ -188,6 +188,16 @@ describe('the list', () => {
       expect(words().value).toBe('The year');
     });
 
+    it('recognises the chat’s answer even where the Inbox would trim its words and sort its choices', async () => {
+      for (const name of ['Card', 'Wood']) fireEvent.click(within(card()).getByRole('checkbox', { name }));
+      fireEvent.change(words(), { target: { value: 'The year\n' } });
+      await act(async () => {
+        await useAttention.getState().deliver(ASKED, { kind: 'question', answers: { 'Which crates?': 'Card, Wood', 'What goes on them?': 'The year\n' } });
+      });
+      expect(card().getAttribute('data-ask-standing')).toBe('sent');
+      expect(card().textContent).toContain('Card, Wood');
+    });
+
     it('the chat’s Retry sends the saved answer, not the edit that stays here unsent', async () => {
       answered = { ok: true, value: { outcome: 'write_failed' } };
       press('Send answer');
@@ -203,16 +213,6 @@ describe('the list', () => {
       expect(card().textContent).toContain('The month');
     });
 
-    it('a refused retry cannot say that the first answer never arrived', async () => {
-      answered = { ok: false, error: { code: 'internal', message: LANE_A_WORDS.unknownAnswer, issues: { unknown: 'timeout' } } };
-      press('Send answer');
-      await settle();
-      answered = { ok: true, value: { outcome: 'write_failed' } };
-      press('Send answer');
-      await settle();
-      expect(card().getAttribute('data-ask-standing')).toBe('unsure');
-    });
-
     it('a dismissal too late for an empty card proves neither an answer nor a dismissal', async () => {
       fireEvent.change(words(), { target: { value: '' } });
       answered = { ok: true, value: { outcome: 'not_pending' } };
@@ -220,6 +220,16 @@ describe('the list', () => {
       attention();
       await settle();
       expect(card()?.getAttribute('data-ask-standing')).toBe('gone');
+    });
+
+    it('does not leave a question disabled by a refusal after it comes back', async () => {
+      answered = { ok: true, value: { outcome: 'not_pending' } };
+      press('Send answer');
+      attention();
+      await settle();
+      attention(ASKED);
+      await waitFor(() => expect(card()?.getAttribute('data-ask-standing')).toBe('open'));
+      expect(words().value).toBe('The year');
     });
 
     it('does not say that an answer was not sent which the session may have taken, on a card drawn anew', async () => {
