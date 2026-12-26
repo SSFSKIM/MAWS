@@ -235,6 +235,8 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
     listener.accepted = true;
     listener.channel = listener.link.peerCapabilities();
     if (listener.channel === null) return end(listener, 'the channel that took the act ended');
+    const release = listener.link.keepChannel?.(); // the sign-in ends with this channel: the link doesn't leave it by choice
+    if (release !== undefined) listener.offs.push(release);
     after(listener, SIGN_INS.has(listener.name) ? deps.timing.consentSignInMs : deps.timing.consentConnectMs, 'its time passed');
   }
 

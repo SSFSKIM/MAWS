@@ -73,6 +73,8 @@ type Machine = {
   unoffered: readonly string[] | null;
   /** The report out, if any: they go one at a time. */
   out: Promise<void> | null;
+  /** Lets go of the channel, kept while a page holds a lease on it: its end would end the lease, and the page rebuild. */
+  keep: (() => void) | null;
 };
 
 export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
@@ -84,7 +86,7 @@ export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
     const held = machines.get(link.machine);
     if (held !== undefined && held.link === link) return held;
     if (held !== undefined) clear(held);
-    const machine: Machine = { link, pages: new Map(), taken: null, unsure: null, unoffered: null, out: null };
+    const machine: Machine = { link, pages: new Map(), taken: null, unsure: null, unoffered: null, out: null, keep: null };
     machines.set(link.machine, machine);
     return machine;
   }
@@ -144,6 +146,14 @@ export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
     return false;
   }
 
+  /** The channel kept (link.ts's `keepChannel`) from a page's first lease there, one being opened included, to its last. */
+  function keepLeased(m: Machine): void {
+    const leased = [...m.pages.values()].some((page) => page.leases.size > 0 || page.opening > 0);
+    if (leased) return void (m.keep ??= m.link.keepChannel?.() ?? null);
+    m.keep?.();
+    m.keep = null;
+  }
+
   function follow(m: Machine, client: ClientRef): Page | null {
     const known = m.pages.get(client.id);
     if (known !== undefined) return known;
@@ -184,6 +194,7 @@ export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
   function unfollow(m: Machine, page: Page): void {
     if (m.pages.get(page.client.id) === page) m.pages.delete(page.client.id);
     page.unfollow();
+    keepLeased(m);
   }
 
   function clear(m: Machine): void {
@@ -195,6 +206,7 @@ export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
       const m = machineOf(link);
       const page = stopped ? null : follow(m, client);
       if (page !== null && name === 'connectors.open') page.opening += 1;
+      keepLeased(m);
       const ticket: Ticket = { m, page, on };
       return { ok: !stopped && (await reported(m, on)), ticket };
     },
@@ -212,6 +224,7 @@ export function createRemoteWindows(deps: RemoteWindowsDeps): RemoteWindows {
       } else if (name === 'connectors.close' && leaseId !== null) page.leases.delete(leaseId);
       if (m.pages.get(page.client.id) !== page) return; // let go meanwhile (a relink)
       if (page.leases.size === 0 && page.opening === 0) unfollow(m, page);
+      keepLeased(m);
       changed(m);
     },
     relinked(link) {

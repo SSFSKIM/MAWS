@@ -501,7 +501,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // P5 O7 M1: the org session the RL2 links read; P5 O8 M1: production's sign-in, or O7's development session
     session,
     wake, // P5 O15 M2b: its wake notices reach every link, its unlocks probe them
-    reach,
+    reach: reach.links, // RW4: with a window of the links' own for each launch and loss
     // P5 O7 M2: the development session's directMap, read at each dial (it is set once the session signed in); P5 O7 M7:
     // the relay case before it (MAWS_E2E_REMOTE_CARRIER=relay, MAWS_E2E, unpackaged), every direct dial refused.
     // P5 O15 M2b §F: the window's probes go where the dials go (`directTarget`): through the directMap, and on the relay

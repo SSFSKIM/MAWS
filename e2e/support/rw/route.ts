@@ -14,7 +14,7 @@ type Bench = {
   transitions(ref:string):{carrier:string|null}[];
   machines():{ref:string;name:string;state:string;carrier:string|null}[];
 };
-// The app's own word on its link to one machine; `mark` starts the record of its transitions afresh.
+// The app's own word on its link to one machine, null when it isn't up; `mark` starts the record of its transitions afresh.
 export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:string;name:string},mark=false) {
   return app.evaluate((_electron,{ref,name,mark})=>{
     const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
@@ -23,8 +23,10 @@ export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:strin
     if (machine?.state !== 'up') return null;
     if (mark) bench.mark(ref);
     const transitions = bench.transitions(ref);
+    // an app launched with its route cut, whose first channel nobody saw, is no proof (watch-main.cjs)
+    const watched = (globalThis as {__rwWatched?:Set<string>}).__rwWatched;
     return {carrier:machine.carrier,stable:!transitions.length,
-      switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
+      switched:watched?.has(ref) === false || transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
   },{ref,name,mark});
 }
 

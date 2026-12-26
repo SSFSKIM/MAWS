@@ -117,7 +117,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       const devOrg = scene && route ? scene.devOrgDir(route.direct) : null;
       let responder: MawsLaunch | undefined;
       let clientRoot = initialRoot;
-      const open = async (second=false) => {
+      const open = async (second=false,watched=false) => {
         let requireFirst=join(probes,!scene || offline ? 'local-wire.cjs' : 'watch-main.cjs');
         if (transition) {
           const config={entry:join(clientRoot,'out/main/mawsd.js'),userData:a,preload};
@@ -134,6 +134,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
             MAWS_MACHINE_NAME:second ? 'C' : 'A',
             ...(peerBackground && {MAWS_E2E_REMOTE_CARRIER:'relay'}),
+            ...(watched && {RW_WATCH_LINKS:'1'}), // the restore is judged by the channels it takes from its start
             ...(!second && {SMINOS_HOME:clientHome}),
           },
         });
@@ -178,7 +179,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           await app.app.close();
           closed = true;
           await beforeLaunch?.();
-          app = await open();
+          app = await open(false,cut || !!restored);
           closed = false;
           return app;
         },
@@ -254,12 +255,13 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       await slot.admit?.();
       await n.recalibrate();
       // For the small run, what its route did after the action is read as the paired runner reads it.
-      const subject = slot.witnessed && scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
+      const carried = scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
+      const subject = slot.witnessed ? carried : null;
       const meter = () => ({...route!.traffic,revision:route!.revision});
       let origin:ReturnType<typeof meter>|undefined;
       let final:ReturnType<typeof meter>|undefined;
       let endLink:ReturnType<typeof link>|undefined;
-      if (subject) await expect.poll(async () => (await link(app,subject,true))?.carrier === (route!.direct ? 'direct' : 'relay'),
+      if (carried) await expect.poll(async () => (await link(app,carried,true))?.carrier === (route!.direct ? 'direct' : 'relay'),
         {timeout:60_000,message:'subject carrier before its action'}).toBe(true);
       // All ten barriers are registered before the train is emitted. They
       // share one matching five-ping calibration, not fifty independent pings.
@@ -279,9 +281,9 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
             final = meter();
             endLink = link(app,subject).catch(() => null);
           }
-          if (remote && restored && route && scene) {
+          if (remote && restored && route && carried) {
             const revision = route.revision;
-            confirmed = linkOf(app.page,scene.b.ref).then(restored)
+            confirmed = link(app,carried).then(restored)
               .then(() => route.revision === revision, () => false);
           }
           remaining--;
