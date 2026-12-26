@@ -166,7 +166,10 @@ const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY,
  * it was not received, and refuse it when it came). A session's acts keep their order, large or small; an upload's part
  * is its own flow, and bulk.
  */
-const sendAs = ({ action: { action, session }, opId }: Entry): SendAs => (action === 'files.upload' ? { flow: `act:${opId}`, as: 'bulk' } : { flow: `act:${session ?? ''}`, as: 'live' });
+const sendAs = ({ action, opId }: Entry): SendAs => {
+  if (action === null || action.action === 'files.upload') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
+  return { flow: `act:${action.session ?? ''}`, as: 'live' };
+};
 
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;

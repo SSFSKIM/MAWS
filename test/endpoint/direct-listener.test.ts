@@ -316,7 +316,7 @@ describe('the send buffer, against a device that stops reading', () => {
     const total = 400; // 25 MiB: far past the kernel's buffers and the soft cap
     let produced = 0;
     const window = new StreamWindow(remote, { deadlineMs: 60_000, log: (line) => void f.log.push(line) });
-    window.ready({ next: () => (produced < total ? { message: { t: 'ev', sub: 's', epoch: 'e', seq: ++produced, body }, bytes: body.length } : null) });
+    window.ready({ sendAs: { flow: 'sub:s', as: 'live' }, next: () => (produced < total ? { message: { t: 'ev', sub: 's', epoch: 'e', seq: ++produced, body }, bytes: body.length } : null) });
     // Held: everything the window handed is on the carrier, the carrier is over its soft cap, and nothing drains.
     await until(() => seen.sends === produced && io.buffered >= limits.soft, 'the stream held');
     expect(produced).toBeLessThan(total);

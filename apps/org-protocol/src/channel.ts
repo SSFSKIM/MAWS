@@ -34,6 +34,7 @@ import { canonicalize } from './canonical.ts';
 import { closeQuietly, Inbox, isCount, isObject, SealedChannel, STRICT_UTF8 } from './sealed-channel.ts';
 import { ChannelError } from './sealed-channel.ts';
 export { ChannelError, MESSAGE_MAX_BYTES, PACED_CAPABILITY, PART_CHUNK_BYTES } from './sealed-channel.ts';
+import type { SendClass } from './send-scheduler.ts';
 export type { SendClass } from './send-scheduler.ts';
 import { FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
 import { isPublicKey, isSig, keyId, signBody, signingInput, utf8, verifyInput, type B64, type Sig, type SigningKey } from './keys.ts';
