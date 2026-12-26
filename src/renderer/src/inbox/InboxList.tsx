@@ -20,7 +20,7 @@ import { useOtherMacs } from '../task-board-app/other-macs';
 import { ageOf } from '../task-board/words';
 import { INBOX } from './copy';
 import { FileLink, Teller } from './FileLink';
-import { openMessages, unreadIn, useInboxMessages } from './messages-store';
+import { inboxReplies, openMessages, unreadIn, useInboxMessages } from './messages-store';
 import { countOf, kindOf, type InboxProject, type Kind, type WaitingItem } from './model';
 import { standingList } from './standing';
 import { WaitingCard } from './WaitingCard';
@@ -168,7 +168,8 @@ function Line({ message, whole, now, project, above, onAnswer }: { message: File
       <Message
         message={message}
         whole={whole}
-        time={ageOf(message.at, now)}
+        when={(at) => ageOf(at, now)}
+        replies={inboxReplies}
         openTitle={INBOX.openSession(title || INBOX.session)}
         onOpenSession={() => (id === null ? setUnknown(true) : openSessionTab(id))}
         beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}

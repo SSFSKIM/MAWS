@@ -83,6 +83,31 @@ The transcript's own reducer was given the last 128 KB of a launch, plus the ori
 
 This is a sample, not a rule for what to carry. The later review of the draft named cases these points did not hold, the clearest being an interrupted turn whose end arrives after the next turn started. The draft no longer relies on carried events for what is current.
 
+### Cut by weight
+
+2026-12-26, the same journals, sizes and counts only. Instead of a window, every event is kept, and before the newest 128 KB each string is cut to 256 characters. Plugin requests are left out, and so are a finished block's pieces after its first.
+
+**Size.** The launches over 0.25 MB:
+
+| Launch | Events, plugin requests among them | Events kept | Light form | Compressed |
+|---|---|---|---|---|
+| 47.8 MB | 4,473 (1,320) | 1,334 | 896 KB | 149 KB |
+| 33.5 MB | 67,789 (49,310) | 1,655 | 991 KB | 161 KB |
+| 13.0 MB | 40,563 (40,028) | 186 | 122 KB | 24 KB |
+| 1.7 MB | 450 (64) | 279 | 263 KB | 41 KB |
+| seven of 0.3–1.0 MB | 199–879 | 73–302 | 62–170 KB | 15–30 KB |
+
+These also keep only the latest of each fact that is replaced whole, such as the session's command list.
+
+**What the app's own reader makes of it,** against the whole launch, at 12 points in each launch, 76 of them past 128 KB:
+
+- Turn order, every turn's state, the running turn and the waiting requests: the same at all 76.
+- The agents panel's tasks: the same at all 206 points, with no field different.
+- Rows that lie wholly in the newest part: 421 of 434 the same. The other 13 are mostly calls that began just before the cut, which is why a call and its result are cut together.
+- Older rows differ in their text, and in what is worked out from it: lines added, a call's outcome, how calls are grouped (at 17 of the 76 points), a turn's file counts. So none is drawn as complete before its content is there. Two turns' closing times differed too, not explained yet.
+
+The journals hold few questions, rewinds and interrupted turns, so generated launches have to cover those.
+
 ## Connecting
 
 What RW4's own clauses find in the code today. The launch order, the discarded pause, the record's retry and the history wait were checked line by line; the rest is one read-only pass. Only the discarded pause was reproduced; the rest was not run.

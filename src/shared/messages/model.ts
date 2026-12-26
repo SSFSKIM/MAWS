@@ -23,6 +23,19 @@ export type MessagesProject = z.infer<typeof MessagesProjectSchema>;
 export const MessagesOverviewSchema = z.strictObject({ projects: z.array(MessagesProjectSchema) }); // the last spoken first
 export type MessagesOverview = z.infer<typeof MessagesOverviewSchema>;
 
+// A reply of the person's to a message, sent from where it is listed (the spec's "Replying")
+const ReplyKeySchema = z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+export const ToldReplySchema = z.strictObject({
+  key: ReplyKeySchema, // the press's own: the same one sent again is the same reply
+  at: At,
+  text: z.string(),
+  // `sent`: sminos has it, for a session that runs or is being started. `held`: sminos keeps it until the session runs
+  // again (`why`, in its words). `unsure`: it may not have arrived. One on its way is not listed
+  state: z.enum(['sent', 'held', 'unsure']),
+  why: z.string().nullable(),
+});
+export type ToldReply = z.infer<typeof ToldReplySchema>;
+
 export const ToldMessageSchema = z.strictObject({
   id: z.string().min(1), // the journal's own number
   kind: z.enum(['message', 'question']),
@@ -33,6 +46,7 @@ export const ToldMessageSchema = z.strictObject({
   unread: z.boolean(),
   answer: z.string().nullable(), // a question's, once it has one
   open: z.enum(['sheet', 'session']).nullable(), // where a question still waits: on the session's sheet, or in the session itself
+  replies: z.array(ToldReplySchema).min(1).optional(), // the person's, oldest first; absent with none
 });
 export type ToldMessage = z.infer<typeof ToldMessageSchema>;
 export const MessagesPageSchema = z.strictObject({ messages: z.array(ToldMessageSchema), more: z.boolean() }); // newest first
@@ -61,6 +75,19 @@ export type MessagesMark = z.infer<typeof MessagesMarkSchema>;
 export type FiledMessage = ToldMessage & { project: string }; // the place's id
 export interface MessagesList { messages: FiledMessage[]; more: boolean } // newest first
 
+export const REPLY_MAX = 20_000; // in UTF-16 units: with its quote, under what sminos takes (64 KiB)
+export const MessageReplySchema = z.strictObject({ message: z.string().regex(/^[1-9]\d{0,15}$/), key: ReplyKeySchema, text: z.string().max(REPLY_MAX).refine((text) => text.trim() !== '') });
+export type MessageReply = z.infer<typeof MessageReplySchema>;
+export const MessageRepliedSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), reply: ToldReplySchema }),
+  z.strictObject({ ok: z.literal(false), why: z.string().min(1) }), // nothing was sent, and why, in words for the person
+]);
+export type MessageReplied = z.infer<typeof MessageRepliedSchema>;
+/** What became of a press, as a surface knows it. `unsure`: it left, and no answer came. `unreached`: this time nobody was asked, which says nothing of an earlier press. */
+export type ReplyAnswer = MessageReplied | 'unsure' | { ok: false; why: string; unreached: true };
+/** A question that still waits is answered as one: words beside it would leave it open. */
+export const takesReply = ({ kind, answer }: Pick<ToldMessage, 'kind' | 'answer'>): boolean => kind === 'message' || answer !== null;
+
 export const MessagesOpenSchema = z.strictObject({ session: z.string().min(1).max(200) });
 
 // A file a message links (docs/doperpowers/specs/2026-12-25-page-files-design.md), asked for by the message and the
@@ -86,8 +113,16 @@ export const wordOf = (key: string): string => key.replace(/#\d+$/, '');
 type Read = Pick<SessionRecord, 'archived' | 'pinned' | 'lastSeen' | 'person' | 'readAhead'>;
 export interface Told { key: string; kind: 'message' | 'question'; at: number; answered: boolean }
 
-/** The person's last act on the session: they looked at it, prompted it, or were at its terminal. */
-export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>): number => Math.max(ms(lastSeen.at), ms(person?.promptAt), ms(person?.presentAt));
+/**
+ * When the person last had what the session said in front of them there: at their newest prompt, or at its terminal. A
+ * reply to one message is a prompt that read that message alone, sent from a list where the session's others may stand
+ * unread, so the time before it stands (`repliedAfter`), and no less than what is `known` of it from elsewhere.
+ */
+export const spokeAt = (person: SessionRecord['person'], known: number): number =>
+  Math.max(person?.repliedAfter === undefined ? ms(person?.promptAt) : Math.max(ms(person.repliedAfter), known), ms(person?.presentAt));
+
+/** The person's last act on the session as a whole: they looked at it, prompted it, or were at its terminal. */
+export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, known: number): number => Math.max(ms(lastSeen.at), spokeAt(person, known));
 
 /**
  * Which of what a session told the person they have not read: said since they last met it, and not read on the page. A
@@ -97,9 +132,9 @@ export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>): 
  * One read live in the app can so be stamped after the look, and the transcript's own time (`words`) settles it. Where the
  * transcript has not been read that far, the message counts: unread once too often rather than never seen.
  */
-export function unreadOf(record: Read, movedAt: number, now: number): (told: Told) => boolean {
+export function unreadOf(record: Read, movedAt: number, now: number, known = Number.NEGATIVE_INFINITY): (told: Told) => boolean {
   if (record.archived || (!record.pinned && movedAt + QUIET_MS <= now)) return () => false;
-  const met = metAt(record);
+  const met = metAt(record, known);
   const read = new Set(record.readAhead);
   const words = new Map(record.person?.words?.map(({ id, at }) => [id, ms(at)]));
   return ({ key, kind, at, answered }) => !read.has(key) && !(kind === 'question' && answered) && (words.get(wordOf(key)) ?? at) > met;

@@ -24,6 +24,7 @@ import { SideThreadStore } from './side-threads'; // E3
 import { OwnerChannelStore } from '../owner/store'; // P2-C (2026-10-09)
 import { LibraryStore } from '../library/store'; // P3-L
 import { ChannelJournal } from '../channel/journal'; // P5 O8 M7b
+import { ReplyStore } from '../messages/replies';
 import { TriageStore } from '../triage/store'; // the attention sidebar
 
 const ORG_CONCURRENCY = 4; // the derivations in flight at once, as `warmLinkedWorktrees` keeps its calls
@@ -53,6 +54,7 @@ export class Index {
   readonly ownerChannel: OwnerChannelStore; // P2-C (2026-10-09): the to-human lane's sessions and marks (migration 8)
   readonly library: LibraryStore; // P3-L: the library's rows, links, Spaces and search, derived from the engine host (migration 10)
   readonly channel: ChannelJournal; // P5 O8 M7b: the project channel's to-human entries per org project (ADDED_TABLES)
+  readonly replies: ReplyStore; // the person's replies to messages, sent from where those are listed (ADDED_TABLES)
   readonly triage: TriageStore; // the attention sidebar: what the person did with each session last (ADDED_TABLES)
   readonly statements: Statements; // the project registry: stored statements and the project acts (Interfaces §F, §G)
   private readonly db: Db;
@@ -81,6 +83,7 @@ export class Index {
     this.sideThreads = new SideThreadStore(this.db); // E3
     this.ownerChannel = new OwnerChannelStore(this.db); // P2-C (2026-10-09)
     this.channel = new ChannelJournal(this.db); // P5 O8 M7b
+    this.replies = new ReplyStore(this.db);
     this.triage = new TriageStore(this.db, this.sessions);
     this.library = new LibraryStore(this.db, { sessionTitle: (appSessionId) => this.sessions.get(appSessionId)?.title.text ?? '' }); // P3-L
     this.statements = new Statements(this.projects, options.registry ?? NO_REGISTRY, {

@@ -3,18 +3,23 @@
 // session record's. In process alone: the page server calls it as it calls the task board's.
 //
 // A mark names each message read and never moves the person's look at the session, which may hold words the page does not.
+// A reply goes to the session as the person's own words, through sminos, whatever runs the session or does not; it reads
+// the message it answers and no other ("Replying").
 import { createHash } from 'node:crypto';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
 import { clickTarget, linkPaths } from '@shared/files/named';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
+import { PAGE, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage, type ToldReply } from '@shared/messages/model';
+import { replyWords } from '@shared/messages/reply-words';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 import { machineHome } from '@shared/machine/machine-home';
+import type { SendOutcome } from '../peers/send';
 import { findFile, type FileTrouble, type FoundFile } from './file';
+import type { KeptReply } from './replies';
 
 export interface MessagesService {
   overview(): MessagesOverview;
@@ -23,15 +28,18 @@ export interface MessagesService {
   /** The Inbox's list: of the places named (`InboxPlace.id`; null: all), the unread ones or the read ones, newest first. */
   list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList;
   read(mark: MessagesRead | MessagesMark): void;
+  /** Sends the person's words to the session the message is of. Asked again under one key, it answers what became of the first. */
+  reply(asked: MessageReply): Promise<MessageReplied>;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
   // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
   file(message: string, path: string): Promise<{ ok: true; file: FoundFile } | { ok: false; why: FileTrouble }>;
 }
 
 export interface MessagesDeps {
-  index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'transaction' | 'revision'>;
+  index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'replies' | 'transaction' | 'revision'>;
   show(appSessionId: AppSessionId): void;
-  marked?(): void; // messages were marked read
+  marked?(): void; // messages were marked read, or answered
+  send?(session: string, text: string): Promise<SendOutcome>; // to an engine session of this Mac, as the person
   now?(): number;
 }
 
@@ -60,9 +68,22 @@ function answerText(text: string, question: string): string {
   return text;
 }
 
-export function createMessagesService({ index, show, marked, now = Date.now }: MessagesDeps): MessagesService {
+const ENDED = /\b(?:has ended|was retired|is retired|is vacant|is gone)\b/;
+const WORDS = {
+  gone: 'This message is no longer kept.',
+  waits: 'This question still waits for its answer.',
+  nobody: 'MAWS does not know which session said this.',
+  noWay: 'MAWS cannot reach sessions right now.',
+  ended: 'This session has ended.',
+  notRunning: 'This session is not running, and only opening it starts it.',
+} as const;
+const RELEASED = /^MAWS stopped the session\b/; // to save memory: words held for it start it again (../sessions/held-reader.ts)
+const whyRefused = (words: string): string => (ENDED.test(words) ? WORDS.ended : / is not live \(/.test(words) ? WORDS.notRunning : words);
+
+export function createMessagesService({ index, show, marked, send, now = Date.now }: MessagesDeps): MessagesService {
   let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
   let journal: { key: string; told: ToldEntry[] } | null = null;
+  const going = new Map<string, Promise<MessageReplied>>(); // the replies on their way, by key
 
   // Each entry kept, with its session's record and whether it is unread, read again once the journal or the index moved, and
   // each minute, since time alone puts a silent session away. The index moves with every working session, so an open page
@@ -71,7 +92,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
     const at = now();
     const journalKey = `${index.channel.newest()} ${Math.floor(at / 60_000)}`;
     if (journal?.key !== journalKey) journal = { key: journalKey, told: index.channel.told(at) };
-    const key = `${journalKey} ${index.revision}`;
+    const key = `${journalKey} ${index.revision} ${index.replies.revision}`;
     if (kept?.key !== key) kept = { key, ...count(journal.told, at) };
     return kept;
   }
@@ -79,6 +100,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
   function count(told: readonly ToldEntry[], at: number) {
     const answered = new Set(told.flatMap((entry) => (entry.kind === 'answered' ? [questionOf(entry)] : [])));
     const sessions = recordsBy();
+    const replied = new Set(index.replies.all().flatMap(({ message, state }) => (state === 'sending' ? [] : [message]))); // answered, so read, wherever the session stands
     const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
     for (const entry of told) {
       const record = entry.kind === 'answered' ? null : sessions(entry);
@@ -86,15 +108,32 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
     }
     const known = new Set(index.projects.list({ includeHidden: true }).flatMap((project) => project.org?.smnsId ?? []));
     const placeOf = (entry: ToldEntry, record: SessionRecord | null) => (known.has(entry.project) || record === null || record.projectId === null ? entry.project : `${FOLDER}${record.projectId}`);
-    const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at)]));
+    const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at, readTo(record))]));
     const entries = told.flatMap<Counted>((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
       if (record === null) return [{ entry, record, unread: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
-      return [{ entry, record, place: placeOf(entry, record), unread: rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
+      return [{ entry, record, place: placeOf(entry, record), unread: !replied.has(keyOf(entry)) && rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
     });
     return { told, entries };
+  }
+
+  // What is known of when the person had the session in front of them from the replies to it, which its transcript may not say
+  function readTo({ engineSessionId }: SessionRecord): number {
+    return index.replies.all().reduce((known, reply) => (reply.session === engineSessionId ? Math.max(known, reply.readTo) : known), Number.NEGATIVE_INFINITY);
+  }
+
+  // As a list shows it; null for one on its way. One held was given to the session once that ran again
+  const shown = ({ key, at, text, state, why }: KeptReply, record: SessionRecord | null): ToldReply | null => {
+    if (state === 'sending' && going.has(key)) return null;
+    const now = state === 'sending' ? 'unsure' : state === 'held' && record !== null && (index.sessions.movedAt(record.appId) ?? 0) > at ? 'sent' : state;
+    return { key, at: new Date(at).toISOString(), text, state: now, why: now === 'held' ? why : null };
+  };
+  function repliesBy(): (entry: Pick<ToldEntry, 'src' | 'call'>, record: SessionRecord | null) => ToldReply[] {
+    const by = new Map<string, KeptReply[]>();
+    for (const reply of index.replies.all()) by.set(reply.message, [...(by.get(reply.message) ?? []), reply]);
+    return (entry, record) => (by.get(keyOf(entry)) ?? []).flatMap((reply) => shown(reply, record) ?? []);
   }
 
   // A session goes by its engine id, which follows a `/clear` to the conversation the words were said in
@@ -132,6 +171,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
   function messagesOf(spoken: readonly SpokenEntry[], unread: ReadonlySet<number>): FiledMessage[] {
     if (spoken.length === 0) return [];
     const sessions = recordsBy();
+    const replies = repliesBy();
     const questions = spoken.filter((entry) => entry.kind === 'question');
     const answers = new Map<string, string>();
     for (const project of new Set(questions.map((entry) => entry.project)))
@@ -143,6 +183,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
       const record = sessions(entry);
       const question = entry.kind === 'question' ? questionOf(entry) : null;
       const told = question === null ? undefined : answers.get(question);
+      const replied = replies(entry, record);
       const answer = told === undefined ? null : answerText(told, entry.text);
       return {
         id: String(entry.id),
@@ -155,12 +196,14 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
         unread: unread.has(entry.id),
         answer,
         open: question === null || answer !== null ? null : sheetOfSrc(entry.src) === null ? 'session' : 'sheet',
+        ...(replied.length > 0 && { replies: replied }),
       };
     });
   }
 
   function overviewBy(under: (counted: Counted) => string): MessagesOverview {
     const { told, entries } = counted();
+    const replies = repliesBy();
     const hashes = new Map<string, ReturnType<typeof createHash>>();
     const unread = new Map<string, number>();
     const last = new Map<string, Counted>(); // oldest first: the newest stays
@@ -178,7 +221,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
     for (const each of entries) {
       const { entry, record, unread: owed } = each;
       const id = under(each);
-      say(id, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}`);
+      say(id, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}${replies(entry, record).map(({ key, state }) => ` ${key} ${state}`).join('')}`);
       if (owed) unread.set(id, (unread.get(id) ?? 0) + 1);
     }
     const named = names(new Map([...last].map(([id, { record }]) => [id, record])));
@@ -187,7 +230,30 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
     };
   }
 
-  return {
+  async function sent({ key, message, text }: MessageReply): Promise<MessageReplied> {
+    const entry = index.channel.spoken([Number(message)])[0];
+    if (entry === undefined || entry.kind === 'answered') return { ok: false, why: WORDS.gone };
+    if (!takesReply(messagesOf([entry], new Set())[0]!)) return { ok: false, why: WORDS.waits };
+    const record = recordsBy()(entry);
+    const session = record?.engineSessionId ?? entry.engineSessionId;
+    if (session === null) return { ok: false, why: WORDS.nobody };
+    if (send === undefined) return { ok: false, why: WORDS.noWay };
+    const reply: KeptReply = { key, message: keyOf(entry), session, text: text.trim(), at: now(), state: 'sending', why: null, readTo: record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record))) };
+    index.replies.add(reply);
+    const { outcome, words } = await send(session, replyWords(entry, text)).catch((): SendOutcome => ({ outcome: 'unknown', words: '', id: null }));
+    if (outcome === 'refused') {
+      index.replies.drop(key);
+      return { ok: false, why: whyRefused(words) };
+    }
+    service.read({ ids: [message] });
+    const held = outcome === 'held' && !RELEASED.test(words);
+    const settled = { state: outcome === 'unknown' ? ('unsure' as const) : held ? ('held' as const) : ('sent' as const), why: held ? words : null };
+    index.replies.settle(key, settled);
+    marked?.();
+    return { ok: true, reply: shown({ ...reply, ...settled }, record)! };
+  }
+
+  const service: MessagesService = {
     overview: () => overviewBy(({ entry }) => entry.project),
     filed: () => ({ projects: overviewBy(({ place }) => place).projects.map((project) => ({ ...project, folder: project.id.startsWith(FOLDER) ? (project.id.slice(FOLDER.length) as ProjectId) : null })) }),
 
@@ -234,7 +300,7 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
       for (const { entry, record, unread } of entries) {
         if (record === null || !read.has(record)) continue;
         const key = keyOf(entry);
-        if (!(entry.at <= Date.parse(record.person?.promptAt ?? ''))) since.get(record)!.add(key).add(wordOf(key));
+        if (entry.at > spokeAt(record.person, readTo(record))) since.get(record)!.add(key).add(wordOf(key));
         if (unread && !read.get(record)!.includes(key)) rest.get(record)!.add(wordOf(key));
       }
       // The app knows a reply whole: it is read there once each message in it is
@@ -243,6 +309,16 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
         for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
       });
       marked?.();
+    },
+
+    reply(asked) {
+      const { key } = asked;
+      const kept = index.replies.all().find((reply) => reply.key === key);
+      const known = going.get(key) ?? (kept === undefined ? undefined : Promise.resolve({ ok: true as const, reply: shown(kept, null)! })); // not on its way, so shown
+      if (known !== undefined) return known;
+      const answer = sent(asked).finally(() => going.delete(key));
+      going.set(key, answer);
+      return answer;
     },
 
     open(session) {
@@ -260,4 +336,5 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
       return target.startsWith('/') ? findFile(target) : { ok: false, why: 'gone' };
     },
   };
+  return service;
 }

@@ -22,7 +22,7 @@ import { SheetClosedLineSchema, SheetClosedQuestionSchema, type SheetClosedLine,
 import { AskAnsweredSchema, type AskAnswered, type AskGiven } from '@shared/sheet/asks';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import * as z from 'zod';
-import { MessageFileSchema, MessagesOverviewSchema, MessagesPageSchema, type MessageFile, type MessagesOverview, type MessagesPage, type MessagesRead } from '@shared/messages/model';
+import { MessageFileSchema, MessageRepliedSchema, MessagesOverviewSchema, MessagesPageSchema, type MessageFile, type MessageReply, type ReplyAnswer, type MessagesOverview, type MessagesPage, type MessagesRead } from '@shared/messages/model';
 import { lineText } from '@shared/task-board/lines';
 import { ATTACHED_KINDS, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StageAnswer } from '@shared/attached-files/stage';
@@ -72,6 +72,7 @@ export interface MessagesApi {
   messages(): Promise<MessagesAnswer<MessagesOverview>>;
   project(id: string, asked: { unread: boolean; before: string | null }): Promise<MessagesAnswer<MessagesPage>>;
   read(mark: MessagesRead): Promise<MessagesAnswer<MessagesOverview>>; // what was read, answered with the counts since
+  reply(asked: MessageReply): Promise<ReplyAnswer>; // the same key asked again sends nothing twice
   open(session: string): Promise<boolean>; // MAWS asked to show it; false where its app is not open, or it was not asked
   file(message: string, path: string): Promise<MessageFile>; // a file the message links, `failed` where it was not asked
 }
@@ -110,6 +111,7 @@ export interface BoardApi extends FrameApi {
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
+const REPLY_WAIT_MS = 45_000; // one run of sminos's send, its finding included
 export const UNPAIR_WAIT_MS = 10_000; // an Unpair with no answer by then is not confirmed (the pairing is forgotten already)
 export const ACT_WAIT_MS = 30_000; // an act with no answer by then failed, and is offered again under the same key (P11)
 const FRAME_HOST = 'sealed-frame.localhost'; // the page server's frame host (src/mawsd/sheet-page/headers.ts)
@@ -341,6 +343,17 @@ export function createApi(deps: ApiDeps): Api & BoardApi & AskApi & { inbox: Mes
       messages: () => boardGet('/api/messages', MessagesOverviewSchema),
       project: (id, { unread, before }) => boardGet(`/api/messages/project/${encodeURIComponent(id)}?unread=${unread ? 1 : 0}${before === null ? '' : `&before=${before}`}`, MessagesPageSchema),
       read: (mark) => post('/api/messages/read', mark, MessagesOverviewSchema),
+      async reply(asked) {
+        try {
+          const response = await authorized('/api/messages/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(asked), signal: AbortSignal.timeout(REPLY_WAIT_MS) });
+          if (response === 'unproven' || response.status === 401) return { ok: false, why: SEND.notConnected, unreached: true };
+          if (response.status === 503) return { ok: false, why: SEND.servicesDown, unreached: true };
+          const replied = MessageRepliedSchema.safeParse(response.status === 200 ? await read(response) : null);
+          return replied.success ? replied.data : 'unsure';
+        } catch {
+          return 'unsure';
+        }
+      },
       open: async (session) => {
         const answer = await post('/api/messages/open', { session }, z.strictObject({ opened: z.boolean() }));
         return answer.ok && answer.read.opened;

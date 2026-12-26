@@ -464,4 +464,15 @@ CREATE TABLE IF NOT EXISTS session_triage (session TEXT PRIMARY KEY, state TEXT 
 CREATE TABLE IF NOT EXISTS triage_handovers (id TEXT PRIMARY KEY, at TEXT NOT NULL);
 `,
   },
+  // The person's replies to messages, sent from where those are listed (docs/doperpowers/specs/
+  // 2026-12-24-messages-page-design.md, "Replying"; src/services/messages/replies.ts). `key` is the press's, written before
+  // anything is sent, so one press is one message whatever is asked again; `message` what the message is marked read by;
+  // `read_to` when the person was last known to have had the session itself in front of them.
+  {
+    table: 'message_replies',
+    sql: `
+CREATE TABLE IF NOT EXISTS message_replies (key TEXT PRIMARY KEY, message TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
+  state TEXT NOT NULL, why TEXT, read_to INTEGER NOT NULL);
+`,
+  },
 ];
