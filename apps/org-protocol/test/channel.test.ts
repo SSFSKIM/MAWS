@@ -9,6 +9,7 @@ import {
   ChannelError,
   connectChannel,
   openChannel,
+  packMessage,
   type ByteDuplex,
   type Channel,
   type DeviceIdentity,
@@ -271,6 +272,43 @@ describe('the tamper relay', () => {
       expect(await closing).toBe(reason);
     });
   }
+});
+
+// The peer that packed a message can be another member's machine (RW5): what it inflates to is held to a message's bound
+describe('a packed message', () => {
+  const bomb = async () => {
+    const deflating = new CompressionStream('deflate-raw');
+    const writer = deflating.writable.getWriter();
+    const bytes = new Response(deflating.readable).arrayBuffer();
+    for (let n = 0; n < 64; n += 1) await writer.write(new Uint8Array(1024 * 1024).fill(32)); // 64 MB of blanks, in some 64 KB
+    await writer.close();
+    return { t: 'x', packed: Uint8Array.from([1, ...new Uint8Array(await bytes)]) };
+  };
+
+  it('arrives as it was, in one frame or in parts and in its order; one past the bound, or of no message, ends the channel', async () => {
+    const { accepted, opened } = await connect(duplexPair());
+    if (accepted.status !== 'fulfilled' || opened.status !== 'fulfilled') throw new Error('not opened');
+    const [endpoint, device] = [accepted.value.channel, opened.value];
+    await next(device);
+    const heard: Record<string, unknown>[] = [];
+    device.onMessage((message) => void heard.push(message));
+    const noise = Array.from({ length: 60_000 }, (_, n) => ((n * 2654435761) >>> 0).toString(36)).join(''); // some 400 KB that deflates little
+    const sent = [{ t: 'snap', body: 'word '.repeat(500_000) }, { t: 'snap', body: noise }, { t: 'pong', at: 1 }];
+    await Promise.all([endpoint.send(await packMessage(sent[0]!)), endpoint.send(await packMessage(sent[1]!)), endpoint.send(sent[2]!)]);
+    while (heard.length < 3) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(heard).toEqual(sent);
+
+    const closing = closed(device);
+    await endpoint.send(await bomb());
+    expect(await closing).toBe('too-large');
+    expect(heard).toHaveLength(3);
+
+    const other = await connect(duplexPair());
+    if (other.accepted.status !== 'fulfilled' || other.opened.status !== 'fulfilled') throw new Error('not opened');
+    const ending = closed(other.opened.value);
+    await other.accepted.value.channel.send({ t: 'x', packed: Uint8Array.from([1, 7, 7, 7]) });
+    expect(await ending).toBe('malformed');
+  });
 });
 
 describe('the org view', () => {
