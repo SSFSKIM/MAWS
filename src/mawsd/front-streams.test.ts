@@ -342,8 +342,8 @@ describe('a front client’s session streams', () => {
         back();
       });
     }
-    // the run met each way a window is told
-    for (const way of ['light', 'tails', 'lost', 'histories'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
+    // the run met both ways a window here is told; what it missed on a lost link comes event by event
+    for (const way of ['light', 'histories'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 60_000);
 
   it('restarts a failed catch-up at a status of the stream’s own launch, and only after a failure', async () => {

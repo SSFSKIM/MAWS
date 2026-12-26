@@ -2263,6 +2263,7 @@ describe('ipcSource over a long transcript\'s window', () => {
     const store = useTranscriptStore.getState();
     const source = ipcSourceOver(fake.client, APP);
     const first = store.attach(APP, source);
+    await flush();
     store.detach(APP); // closed and opened again while the first read is on its way
     const second = store.attach(APP, source);
     await vi.waitFor(() => expect(fake.calls).toHaveLength(2));
