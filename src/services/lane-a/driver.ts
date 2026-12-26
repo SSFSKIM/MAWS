@@ -972,6 +972,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       const result = record(body.result);
       return { state: 'done', result: result !== null && id !== undefined && result.id === undefined ? { ...result, id } : (body.result ?? null) };
     }
+    if (body.code === 'unconfirmed') return { state: 'unknown', why: 'gone', ...(id !== undefined && { id }) }; // RW6: it may have run
     const code = typeof body.code === 'string' ? body.code : posted.status === 200 ? 'refused' : posted.status === 400 ? 'bad-args' : `http-${posted.status}`;
     return refused(code, typeof body.error === 'string' ? body.error : `the bridge answered ${posted.status}`);
   }

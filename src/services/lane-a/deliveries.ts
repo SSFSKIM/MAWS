@@ -119,6 +119,7 @@ type Reply = { send: Send; resolve(answer: LaneASendOutput): void; timer: NodeJS
 // a fate the stream names later still settles it.
 const FINAL = new Set<LaneADelivery['state']>(['entered', 'refused', 'unconfirmed']);
 const KNOWN = new Set<LaneADelivery['state']>(['entered', 'refused']);
+const UNCONFIRMED = 'unconfirmed'; // RW6: sminos's code for a failure after which the act may have run all the same (1.146.0)
 const LOST_REASON = 'the bridge’s stream was lost before it said whether this entered';
 const CLOSED_REASON = 'the session left the terminal before its bridge said whether this entered';
 const MOVED_WORDS = 'the session moved to the background (← in the terminal)'; // the bridge's own, when it gave none
@@ -214,6 +215,9 @@ export class DeliveryLane {
       return;
     }
     if (outcome === 'entered') this.settle(send, 'entered', { ...(uuid !== undefined && { uuid }) });
+    else if (outcome === 'refused' && code === UNCONFIRMED) {
+      if (!FINAL.has(send.state)) this.settle(send, 'unconfirmed', { reason: reason ?? LOST_REASON });
+    }
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it', ...(code !== undefined && { code }) });
   }
 
@@ -561,6 +565,7 @@ export class DeliveryLane {
         return;
       }
       const code = typeof body.code === 'string' ? body.code : undefined;
+      if (code === UNCONFIRMED) return this.settle(send, 'unconfirmed', { reason: typeof body.error === 'string' ? body.error : LOST_REASON });
       this.settle(send, 'refused', { reason: typeof body.error === 'string' ? body.error : `the bridge answered ${posted.status}`, ...(code !== undefined && { code }) });
       return;
     }

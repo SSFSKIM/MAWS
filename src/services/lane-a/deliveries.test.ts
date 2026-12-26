@@ -126,6 +126,12 @@ describe('the delivery lane', () => {
     await other.send('two');
     other.fate({ writer: 'maws/ref', seq: 1 }, 'refused', undefined, 'the prompt was dropped');
     expect(other.entries()[0]).toMatchObject({ state: 'refused', reason: 'the prompt was dropped' });
+    // RW6: refused `unconfirmed`, the bridge can't say that it didn't enter
+    const { lane: unsure } = laneWith(async () => ({ kind: 'answer', status: 200, body: { ok: true, result: { submitted: true } } }));
+    void unsure.send('three');
+    await new Promise((r) => setTimeout(r, 0));
+    unsure.fate({ writer: 'maws/ref', seq: 1 }, 'refused', undefined, 'the engine failed', 'unconfirmed');
+    expect(unsure.entries()[0].state).toBe('unconfirmed');
     await new Promise((r) => setTimeout(r, 100));
     expect(posts).toBe(3);
   });
