@@ -96,9 +96,14 @@ const standingOf = (state: TranscriptState): unknown[] =>
 // The rows the reader draws of a launch it holds in part, and those of the whole launch they are to equal: the last ones,
 // but for a prompt that waits for its turn and has no text yet, and for the time above the first
 function drawnOf(state: TranscriptState, whole: TranscriptState): { rows: Row[]; of: Row[] } {
+  const opened = (of: TranscriptState) => {
+    const { ui, ...rest } = withAllExpanded(of);
+    return rowsOf({ ...rest, ui: { ...ui, revealedBoundaries: new Set(), version: ui.version + 1 } }).filter((row) => row.kind !== 'time'); // a rewound branch as it stands, closed
+  };
+  const rows = opened(state);
+  const drawn = new Set(rows.map((row) => row.id));
   const untold = new Set([...state.turns.values()].filter((turn) => turn.state === 'open' && !turn.accepted && turn.events.some((event) => state.cut?.unread.has(event.id))).flatMap((turn) => turnRows(whole, turn.id)!.map((row) => row.id)));
-  const rows = rowsOf(withAllExpanded(state)).filter((row) => row.kind !== 'time');
-  const of = rowsOf(withAllExpanded(whole)).filter((row) => row.kind !== 'time' && !untold.has(row.id));
+  const of = opened(whole).filter((row) => drawn.has(row.id) || !untold.has(row.id));
   return { rows, of: of.slice(of.length - rows.length) };
 }
 // Of a row whose drawn form is marked as part of the whole one, what the part tells of it

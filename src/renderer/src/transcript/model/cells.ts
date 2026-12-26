@@ -386,13 +386,13 @@ function errorOf(rec: ToolRecord): string | undefined {
 
 // Tool rows (spec 2026-12-23): what a call's result says, read once per result event, since a turn derives all of its
 // calls again on every change.
-const readings = new WeakMap<Event<'tool.result'>, Reading>();
+const readings = new WeakMap<Event<'tool.result'>, { use: Event<'tool.use'>; reading: Reading }>(); // of the call too, whose command can come whole after its result (RW5)
 function readingOf(rec: ToolRecord): Reading {
   const { result, use } = rec;
   if (result === null || result.denial !== null) return {};
-  let reading = readings.get(result);
-  if (reading === undefined) readings.set(result, (reading = readResult(use, result)));
-  return reading;
+  let known = readings.get(result);
+  if (known?.use !== use) readings.set(result, (known = { use, reading: readResult(use, result) }));
+  return known.reading;
 }
 const ISSUE = /^[A-Z][A-Z0-9]*-\d+$/;
 function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Reading {
