@@ -1051,6 +1051,7 @@ describe('calls', () => {
     const [{ id }] = h.last().of('call') as unknown as Array<{ id: string }>;
     for (let i = 0; i < 3; i++) {
       await advance(9_000);
+      h.last().deliver({ t: 'pong', at: 0 }); // the channel lives
       h.last().part(`call:${id}`);
     }
     await advance(9_000);
