@@ -24,6 +24,7 @@ import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
 import { historyReadsNow, isRemoteLaneB, remoteLaneBStateOf, whenHistoryReads } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss; U9 M5: the settled word
+import { launchPages } from './launch'; // RW5
 import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
 import type { TranscriptSource } from './types';
 
@@ -506,6 +507,10 @@ function remoteAdoptionsEnded(client: MawsBridge, machine: MachineRef, stale: ()
 // writes it; the live stream is not its history any more. When the record turns foreign-live (a terminal or job holds
 // it) after this attachment saw the live form, the source resets, and the hydration reads the transcript from disk,
 // which C3 then answers (src/engine-host/ipc.ts), followed read-only from there.
+// RW5: whether a session's events are asked light, with their content after (launch.ts): one of this Mac's, where the
+// engine host would list ENGINE_OPENING_CAPABILITY. None does yet: an e2e launch that asks for it alone (src/preload/light-opening.ts).
+const opensLight = (client: MawsBridge, appSessionId: AppSessionId): boolean => (globalThis as { __maws_lightOpening?: unknown }).__maws_lightOpening === true && machineOf(appSessionId) === client.localMachine;
+
 const isTurnEvent = (event: SessionEvent) => event.kind === 'turn.started' || event.kind === 'turn.ended'; // P5 O7 M8
 
 function sessionSource(client: MawsBridge, appSessionId: AppSessionId): TranscriptSource {
@@ -604,6 +609,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       for (const listener of [...resets]) listener();
     }),
   );
+  const launch = opensLight(client, appSessionId) ? launchPages(pager, client, appSessionId) : null; // RW5
   // W7: a subscription that has the live form while its record is foreign-live starts over from disk, once.
   const resetIfOverturned = (subscription: Subscription) => {
     if (!subscription.live || !subscription.foreign) return;
@@ -814,7 +820,9 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // next hydration, as one posted after the open does; a history slower than a re-ask's step asks them again below.
         const asked = performance.now();
         const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).catch(() => null);
-        const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
+        const light = launch === null ? null : await launch.open(() => (latest === subscription ? (subscription?.held ?? []).flat() : null)); // RW5: null for a launch with no light form to give, which opens as ever
+        if (subscription?.ended.signal.aborted) return [];
+        const read = light ?? valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
         const early = performance.now() - asked < UNREACHABLE_REASK_MS[0] ? await beside : null;
@@ -854,7 +862,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       return () => resets.delete(listener);
     },
     onRebuild: (listener) => pager.onRebuild(listener),
-    older: pager,
+    older: launch ?? pager,
+    ...(launch !== null && { onContent: (listener: (events: SessionEvent[]) => void) => launch.onContent(listener) }), // RW5
   };
 }
 

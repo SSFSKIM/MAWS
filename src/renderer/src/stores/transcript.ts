@@ -5,17 +5,18 @@
 // no row, and the live row reads its buffer through `liveBuffer`, so a token re-renders one component.
 import { create } from 'zustand';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import { isMessageTool } from '@shared/owner/message-call'; // RW5
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
-import { expandedTurnRows, rowsOf, turnRows } from '../transcript/model/derive';
+import { drawnTurns /* RW5 */, expandedTurnRows, lightFrom /* RW5 */, rowsOf, turnRows } from '../transcript/model/derive';
 import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
-import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi } from '../transcript/model/reduce';
+import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
-import type { TranscriptSource } from '../transcript/source/types';
+import type { TranscriptSource, WholeResult } from '../transcript/source/types';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
 
 export interface JumpRequest {
@@ -167,6 +168,9 @@ export interface TranscriptStore {
   attached(key: string): boolean;
   reachMessage(key: string, target: ReachTarget): Promise<ReachOutcome>;
   stopReach(key: string): void;
+  // RW5: brings the events of a turn, or these, whole where the key holds them light (`model/cut.ts`), for what acts on
+  // them: a copy, an edit, a review, a result opened. `whole` at once where all of them are, as for any other source.
+  bringWhole(key: string, what: TurnId | readonly EventId[]): Promise<WholeResult>;
 }
 
 const NO_ROWS: Row[] = [];
@@ -235,7 +239,12 @@ function copyUi(ui: TranscriptUi, turns: Iterable<TurnId> | 'all'): TranscriptUi
 // (`liveMarkedRowIds`), not by its row's first delta.
 const turnMessages = new WeakMap<Row[], boolean>();
 function holdsStoredMessage(state: TranscriptState): boolean {
+  const drawn = state.cut === null ? null : new Set(drawnTurns(state)); // RW5
   for (const id of state.order) {
+    if (drawn !== null && !drawn.has(id)) {
+      if (holdsUndrawnMessage(state.turns.get(id)!)) return true;
+      continue;
+    }
     const rows = turnRows(state, id);
     if (rows === undefined) continue;
     let holds = turnMessages.get(rows);
@@ -243,6 +252,15 @@ function holdsStoredMessage(state: TranscriptState): boolean {
     if (holds) return true;
   }
   return state.loose.some((event) => relayedMessageOf(event) !== null); // a subagent's, sent while no turn ran
+}
+
+// RW5: the same of a turn whose rows are not drawn, some of its events being light: a message is a call of the message
+// tool, whose name is whole. Its rows are not derived for it, which every write would do to a long launch's every turn.
+const undrawnMessages = new WeakMap<object, boolean>();
+function holdsUndrawnMessage(turn: TurnState): boolean {
+  let holds = undrawnMessages.get(turn);
+  if (holds === undefined) undrawnMessages.set(turn, (holds = turn.events.some((event) => (event.kind === 'tool.use' && isMessageTool(event.toolName)) || (event.kind === 'assistant.block.complete' && event.block.type === 'text' && typeof event.block.text === 'string' && marksOfText(event.block.text).marked))));
+  return holds;
 }
 
 // The guess at a lane turned on, without deriving a turn: a turn whose own events complete a text with a mark, kept per
@@ -356,6 +374,8 @@ interface Attached {
   settled: Promise<void>;
   offReset: (() => void) | null;
   offRebuild: (() => void) | null; // the long-transcript window: the source's rebuild subscription
+  offContent: (() => void) | null; // RW5: the source's content of what the key holds light
+  replace: ((events: SessionEvent[]) => void) | null; // RW5: into the state its latest hydration fills
   // Set while the key is being started over: each hydration builds a fresh state (with this ui, what the reader had
   // opened) and installs it only once its snapshot has applied, so the old rows stay on screen until then, and stay if
   // the snapshot fails (a retry stages afresh).
@@ -377,6 +397,10 @@ export const RETURN_HOLD_MS = 1_000;
 export const RUNNING_HOLD_MS = 200;
 // Drawn rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
 const FILLS_A_PANE = 60;
+// RW5: after the frame that draws what is there, when the page has nothing better to do, or soon
+const whenIdle = (run: () => void): void => {
+  requestAnimationFrame(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 500 }) : setTimeout(run, 0)));
+};
 
 /**
  * Whether the state's rows fill any pane as its view draws them: the store's own, or, while MAWS draws the to-human view,
@@ -391,7 +415,7 @@ function fillsAPane(state: TranscriptState): boolean {
   let held = 0;
   let enough = FILLS_A_PANE; // the store's rows at which the count is (next) taken; the mirror's is over all of them, so not at each turn
   const filled = () => (mirrored ? mirrorRows([...newest].reverse().flat(), state.ui, liveMarkedRowIds(state)).length : held) >= FILLS_A_PANE;
-  for (const id of state.order.toReversed()) {
+  for (const id of drawnTurns(state).toReversed()) {
     const rows = turnRows(state, id) ?? [];
     newest.push(rows);
     held += rows.length;
@@ -433,6 +457,7 @@ export function createTranscriptStore() {
       attached.offRebuild?.();
       attached.offRebuild = null;
       attached.offReset?.();
+      attached.offContent?.(); // RW5
       attached.holding?.();
     };
     // The hydration protocol (source/hydrate.ts) over the key's current state. Resolves either way; a failure is
@@ -457,6 +482,10 @@ export function createTranscriptStore() {
         has: (id) => (staged !== null ? staged.seen.has(id) : (entry(key)?.state.seen.has(id) ?? false)),
       });
       attached.attachment = attachment;
+      attached.replace = (events) => { // RW5
+        if (staged !== null) staged = replaceEvents(staged, events);
+        else put(key, { state: replaceEvents(entry(key)!.state, events) });
+      };
       attached.holding?.(); // the wait of the hydration this one replaces is over
       const current = () => attachments.get(key) === attached && attached.attachment === attachment;
       // Whether the staged state would take rows away that older history the source has not answered yet brings back: it
@@ -465,8 +494,8 @@ export function createTranscriptStore() {
       const reachesLess = (next: TranscriptState): boolean => {
         const drawn = entry(key);
         if (drawn === undefined || drawn.rows.length === 0 || !(attached.source.older?.state.getState().more ?? false)) return false;
-        const oldest = drawn.state.order[0];
-        if (oldest !== undefined && next.order.includes(oldest)) return false;
+        const oldest = drawnTurns(drawn.state)[0];
+        if (oldest !== undefined && drawnTurns(next).includes(oldest)) return false;
         return !fillsAPane({ ...next, ui: drawn.state.ui });
       };
       // Asks for the older page and settles when the wait is over: the page came (its rebuild hydrates the key again and
@@ -511,6 +540,7 @@ export function createTranscriptStore() {
           put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
           if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
         } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
+        readAhead(key, attached); // RW5
       };
       attached.settled = attachment.hydrated.then(
         () => {
@@ -530,6 +560,23 @@ export function createTranscriptStore() {
         },
       );
       return attached.settled;
+    };
+    // RW5: of a key that opened light, what the person will want next: the text of a prompt that waits for its turn, at
+    // once, since the queue shows it and hands it back; and once what is there is painted, the running turn's content.
+    const readAhead = (key: string, attached: Attached) => {
+      const { older } = attached.source;
+      const light = (which: (state: TranscriptState) => readonly TurnId[]) => {
+        const state = entry(key)?.state;
+        return state?.cut ? new Set(which(state).flatMap((id) => lightFrom(state, id, true).filter((event) => state.cut!.unread.has(event)))) : new Set<EventId>();
+      };
+      if (older?.ahead === undefined || older.whole === undefined || !entry(key)?.state.cut) return;
+      const waiting = light((state) => state.order.filter((id) => state.turns.get(id)!.state === 'open' && !state.turns.get(id)!.accepted));
+      if (waiting.size > 0) void older.whole(waiting);
+      whenIdle(() => {
+        if (attachments.get(key) !== attached || entry(key)?.phase !== 'live') return;
+        const running = light((state) => (state.current === null ? [] : [state.current]));
+        if (running.size > 0) older.ahead!(running);
+      });
     };
     // What the source's newest window carried of its older history's cron calls, taken with the history it answered:
     // installed with it, so a staged restart that fails keeps the carry of the history it keeps.
@@ -601,14 +648,29 @@ export function createTranscriptStore() {
         put(key, { state: withUi(current.state, ui), jump: request(visible.row.id) });
         return;
       }
-      const found = visible ?? (options.turnId ? locate(expandedTurnRows(current.state, options.turnId), id) : null) ?? locate(allExpandedRows(current.state), id);
-      if (!found) return;
+      const found = visible ?? (options.turnId && isDrawn(current.state, options.turnId) ? locate(expandedTurnRows(current.state, options.turnId), id) : null) ?? locate(allExpandedRows(current.state), id);
+      if (!found) return bringRow(key, id, options);
       const ui = copyUi(current.state.ui, found.row.turnId === null ? 'all' : touched(found.row.turnId));
       ui.revealed = id; // UX wave U3
       for (const stretch of closed) ui.openStretches!.add(stretch); // UX wave U2b
       if (found.row.turnId !== null && !isExpanded(current.state, found.row.turnId)) expandTurn(ui, found.row.turnId);
       if (found.group) ui.expandedGroups.add(disclosureKeyOf(found.group) ?? found.group.id);
       put(key, { state: withUi(current.state, ui), jump: request(found.row.id) });
+    };
+    const isDrawn = (state: TranscriptState, turn: TurnId) => state.cut === null || drawnTurns(state).includes(turn); // RW5
+    // RW5: a jump to a row that waits for its content: the ids of a light launch's rows are the whole one's, so what is
+    // held says which turn has it. The turn's content and all after it is read, and the jump asked again, unless another
+    // jump was meanwhile.
+    const bringRow = (key: string, id: RowId | CellId, options: JumpOptions) => {
+      const { cut } = entry(key)!.state;
+      if (cut === null || cut.unread.size === 0) return;
+      const { state, jump: before } = entry(key)!;
+      const turn = options.turnId ?? locate(allExpandedRows({ ...state, cut: null }), id)?.row.turnId ?? null;
+      const light = turn === null ? [] : lightFrom(state, turn);
+      if (light.length === 0) return;
+      void get().bringWhole(key, light).then((outcome) => {
+        if (outcome === 'whole' && entry(key)?.jump === before) jump(key, id, options, false);
+      });
     };
     // The keys of the closed stretches whose records hold the row or cell out of sight, while the view is the report, is
     // in force and MAWS draws it; none otherwise. Read over the rows each mounted view composes, since what a view places
@@ -652,7 +714,7 @@ export function createTranscriptStore() {
     const jumpToCell = (key: string, cell: CellId, turnId?: TurnId): boolean => {
       const current = entry(key);
       if (!current) return false;
-      const found = locate(current.rows, cell) ?? (turnId ? locate(expandedTurnRows(current.state, turnId), cell) : null) ?? locate(allExpandedRows(current.state), cell);
+      const found = locate(current.rows, cell) ?? (turnId && isDrawn(current.state, turnId) ? locate(expandedTurnRows(current.state, turnId), cell) : null) ?? locate(allExpandedRows(current.state), cell);
       if (!found) return false;
       jump(key, cell, { align: 'center', ...(turnId && { turnId }) }, false);
       return true;
@@ -695,7 +757,7 @@ export function createTranscriptStore() {
         // there waits for the hydration as the first holder does.
         let settle!: () => void;
         const settled = new Promise<void>((resolve) => (settle = resolve));
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, offContent: null, replace: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
         attachments.set(key, attached);
         if (!kept) {
           const state = fresh(key, options.agentId ?? null, chosen?.ui);
@@ -724,6 +786,7 @@ export function createTranscriptStore() {
           put(key, { phase: 'hydrating', error: null });
           hydrate(key, attached);
         }) ?? null;
+        attached.offContent = source.onContent?.((events) => attachments.get(key) === attached && attached.replace?.(events)) ?? null; // RW5
         attached.starting = false;
         void hydrate(key, attached).then(settle);
         return settled;
@@ -1017,6 +1080,15 @@ export function createTranscriptStore() {
           check(); // what is loaded now: a page the reader asked for may have brought the text while the seek waited for it
         });
         return landed ? end('landed') : end('missing', { anchor, phase: 'missing' });
+      },
+
+      async bringWhole(key, what) {
+        const state = entry(key)?.state;
+        const { cut } = state ?? {};
+        if (state === undefined || !cut) return 'whole';
+        const light = typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id));
+        if (light.length === 0) return 'whole';
+        return (await attachments.get(key)?.source.older?.whole?.(light)) ?? 'failed';
       },
 
       stopReach(key) {

@@ -181,6 +181,15 @@ function runRow(first: CellId, turnId: TurnId | null, cells: Cell[], active: boo
   };
 }
 
+/** RW5: a run whose first calls are not read yet, with those that are (`cells`): its line is the last one's own. */
+export function partialRun(row: RowOf<'group'>, cells: Cell[]): RowOf<'group'> {
+  const last = cells.findLast((cell) => cell.toolName !== 'thinking')!;
+  const words = runWords([last]);
+  const partial: RowOf<'group'> = { ...row, cells, partial: true, summary: runText(words), counts: finishedLines([last]), icon: iconOf(cells) };
+  delete partial.failure;
+  return { ...partial, ...words };
+}
+
 // Board ticket 852: a standalone row whose classification still joins runs is the one call of its run (decision 19, or
 // a call left alone while it runs): one line, whatever its result, whose open state is kept under `runOfOneId`, a key of
 // its turn's (the same call's id can recur in a later turn's run); the run's site keeps the run's own id. Its line is its

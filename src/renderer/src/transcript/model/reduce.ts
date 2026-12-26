@@ -20,6 +20,8 @@ import { emptySheetIndex, noteSheetCall, noteSheetDeliveries, noteSheetResult, t
 import { handbackReport } from '@shared/engine/peer-envelope';
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
+import { isLight } from '@shared/graph/light-event'; // RW5
+import { isHead, isUnread, withCut, type CutEvents } from './cut'; // RW5
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
 
@@ -220,6 +222,7 @@ export interface TranscriptState {
   // along the lineage, append-only, like `index`.
   sideThreads?: Map<AppSessionId, SideThreadOwner>;
   // E3 end
+  cut: CutEvents | null; // RW5: the events held light, as an opening carried them; null for a history that came whole
   agents?: AgentLookup; // the host's agent lookup (withAgents); absent: none supplied
   waits?: AgentWaits; // the host's too (withAgents); absent: no agent waits
 }
@@ -247,6 +250,7 @@ export function createState(sessionId: SessionId | null, agentId: AgentId | null
     index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), ends: new Map(), reports: new Map(), sheet: emptySheetIndex() },
     memo: new Map(),
     lineage: { latest: null },
+    cut: null,
   };
 }
 
@@ -582,9 +586,11 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
   const { state } = batch;
   const running = runningTurn(state);
   let structural = false; // perf-under-load M5a: anything but text added to a block already streaming
+  const light: SessionEvent[] = []; // RW5
   for (const event of events) {
     if (state.seen.has(event.id)) continue;
     state.seen.add(event.id);
+    if (isUnread(event) || isHead(event)) light.push(event);
     const appends = batch.textAppends;
     if (event.parentToolUseId !== null && state.agentId === null) applyChild(batch, event);
     else apply(batch, event);
@@ -594,7 +600,61 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
     batch.rederiveWaiting();
     structural = true;
   }
+  state.cut = withCut(state.cut, light);
   if (!structural) shapes.set(state, shapeOf(previous));
+  return state;
+}
+
+/**
+ * RW5: a new state with each light event it holds that `events` names replaced by the one given, by id: its whole form,
+ * or its head. A light event and its whole make the same state but for the texts cut (src/engine-host/light-launch.test.ts),
+ * so what changes is the event where it stands, and the words the reducer keeps of one: a block's text, how a task ended,
+ * an agent's report. Joins the lineage like `applyEvents`; an event the state does not hold light is passed by.
+ */
+export function replaceEvents(previous: TranscriptState, events: readonly SessionEvent[]): TranscriptState {
+  if (previous.cut === null) return previous;
+  const given = new Map(events.map((event) => [event.id, event]));
+  const batch = new Batch(previous);
+  const { state } = batch;
+  const replaced: { was: SessionEvent; now: SessionEvent }[] = [];
+  // the list with its light events replaced, or null when it holds none of them
+  const within = (list: readonly SessionEvent[]): SessionEvent[] | null => {
+    let out: SessionEvent[] | null = null;
+    list.forEach((was, at) => {
+      const now = isLight(was) ? given.get(was.id) : undefined;
+      if (now === undefined) return;
+      (out ??= [...list])[at] = now;
+      replaced.push({ was, now });
+    });
+    return out;
+  };
+  for (const { id } of [...state.turns.values()]) {
+    const { events: own, children, ended } = state.turns.get(id)!;
+    const from = replaced.length;
+    const list = within(own);
+    const lists = [...children].map(([call, held]) => [call, within(held)] as const).filter(([, held]) => held !== null);
+    if (replaced.length === from) continue;
+    const turn = batch.touch(id);
+    if (list !== null) turn.events = list;
+    for (const [call, held] of lists) turn.children.set(call, held!);
+    if (ended !== null) turn.ended = (given.get(ended.id) as typeof ended | undefined) ?? ended;
+    for (const [key, block] of turn.live) {
+      const whole = block.completeEventId === null ? undefined : given.get(block.completeEventId);
+      if (whole?.kind !== 'assistant.block.complete' || block.blockType === 'tool_use') continue;
+      turn.live.set(key, { ...block, buffer: blockContent(whole.block), ...(block.blockType === 'text' && { sourceText: String(whole.block.text ?? '') }) });
+    }
+    turn.version += 1;
+  }
+  const loose = within(state.loose);
+  if (loose !== null) state.loose = loose;
+  for (const [request, event] of state.pending) if (isLight(event) && given.has(event.id)) batch.pending().set(request, given.get(event.id)!);
+  for (const { was, now } of replaced) {
+    if (was.kind === 'user.message' && now.kind === 'user.message') rejoinEnds(batch, was, now);
+    if (was.kind === 'subagent.message' && now.kind === 'subagent.message' && now.fromAgentId !== null && state.index.reports.get(now.fromAgentId)?.at === now.at) noteReport(batch, now);
+  }
+  const { unread, heads } = previous.cut;
+  const read = (ids: ReadonlySet<EventId>) => new Set([...ids].filter((id) => !given.has(id)));
+  state.cut = withCut({ unread: read(unread), heads: read(heads) }, events.filter((event) => unread.has(event.id) || heads.has(event.id)));
   return state;
 }
 
@@ -1129,6 +1189,23 @@ function joinEnds(batch: Batch, event: Event<'user.message'>): void {
     const owner = (entry.toolUseId === null ? undefined : toolUses.get(entry.toolUseId as ToolUseId)) ?? (entry.taskId === null ? undefined : tasks.get(entry.taskId as TaskId));
     if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
   }
+}
+
+// RW5: an arrival's whole words in the place of its cut ones, in each end that is still the one it told.
+function rejoinEnds(batch: Batch, was: Event<'user.message'>, now: Event<'user.message'>): void {
+  const { ends, toolUses, tasks } = batch.state.index;
+  const whole = carriedOf(now.arrival);
+  carriedOf(was.arrival).forEach((entry, n) => {
+    const to = whole[n];
+    if (entry.class !== 'task' || to?.class !== 'task' || entry.outcome === null) return;
+    for (const key of [entry.taskId, entry.toolUseId]) {
+      const end = key === null ? undefined : ends.get(key);
+      if (key === null || end === undefined || end.at !== was.at || end.summary !== entry.summary || end.detail !== entry.detail) continue;
+      ends.set(key, { ...end, detail: to.detail });
+      const owner = toolUses.get(key as ToolUseId) ?? tasks.get(key as TaskId);
+      if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
+    }
+  });
 }
 
 // Tool rows: an agent's report belongs on the row that started it, whose turn it may have outlived.

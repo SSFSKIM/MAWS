@@ -1,0 +1,35 @@
+// A launch as its opening carries it (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): the older events
+// *light*, their long texts cut to a head (`@shared/graph/light-event`). The state holds them like any other, since what
+// it works out about the present does not change with a cut text, and says here which of them are cut. Two sorts:
+//  - *unread*: its content is on its way. Nothing is drawn from it: the rows begin after the last one (derive.ts), and
+//    what is before it is the source's older pages (source/launch.ts).
+//  - a *head*: a call or a result too large for a page. Its cell is drawn, says how large it is, and fetches the rest
+//    once it is opened.
+// `replaceEvents` (reduce.ts) puts the whole event in a light one's place.
+import type { SessionEvent } from '@shared/graph/events';
+import type { EventId } from '@shared/graph/ids';
+import { isLight, isUndrawn, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+
+export interface CutEvents {
+  unread: ReadonlySet<EventId>;
+  heads: ReadonlySet<EventId>;
+}
+
+type Head = LightEvent & { head: true };
+
+/** The light event as a head: all that a page brings of it. */
+export const asHead = (event: LightEvent): Head => ({ ...event, head: true });
+export const isHead = (event: OpeningEvent): event is Head => 'head' in event;
+/** Whether the event waits for its content; one that lacks only lists no view draws is as good as whole. */
+export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isHead(event) && !isUndrawn(event);
+
+/** How long the texts cut in the event were, in UTF-16 units. */
+export const cutLength = (event: OpeningEvent): number => (isLight(event) ? event.light.reduce((sum, [, length]) => sum + length, 0) : 0);
+
+/** The state's cut events with those `added` told apart in it; the same object when none is cut. */
+export function withCut(cut: CutEvents | null, added: readonly SessionEvent[]): CutEvents | null {
+  const unread = added.filter(isUnread);
+  const heads = added.filter(isHead);
+  if (unread.length === 0 && heads.length === 0) return cut;
+  return { unread: new Set([...(cut?.unread ?? []), ...unread.map((event) => event.id)]), heads: new Set([...(cut?.heads ?? []), ...heads.map((event) => event.id)]) };
+}

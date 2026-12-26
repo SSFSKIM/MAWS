@@ -6,7 +6,7 @@ import { stripAnsi } from '@shared/wire/ansi';
 import type { QueueEntry } from '@shared/engine/session-state-store';
 import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice'; // W13; board tickets 1115 and 1114
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, AppSessionId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
 import { askAnswersFromSteer /* board ticket 711 */, withQuestionIds, type AskCancelReason } from '@shared/maws/ask'; // E1
 import { answerEnvelopeOf } from '@shared/engine/persons-message'; // ticket 704: a steer read as the split reads it
 import { AskRecordedInputSchema, AskResultSchema, type AskAnswer, type AskRecordedInput } from '@shared/maws/tools'; // E1; board ticket 420: read as recorded
@@ -24,11 +24,12 @@ import { hookNotice, type HookRecord } from './hooks';
 import { agentMessageCopy, baseName, boundaryCopy, BRANCH_HISTORY_DETAIL, PLUGIN, processExitCopy, reconnectCopy, retryCopy, subagentSentence } from './copy';
 import { HANDOVER_REINIT_COPY /* P5 O16 M3b */ } from './copy'; // C12
 import { glyphFor } from './glyphs';
-import { aloneInRun, collectCells, disclosureKeyOf, groupItems, runOfOneId, type WorkItem } from './groups';
+import { aloneInRun, collectCells, disclosureKeyOf, groupItems, partialRun, runOfOneId, type WorkItem } from './groups';
 import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome } from './caption'; // UX wave U2
 import { markRepaired } from './repair';
 import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
+import type { CutEvents } from './cut'; // RW5
 import type { AgentWaits, LiveBlock, MemoEntry, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
 import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
@@ -81,19 +82,76 @@ const str = (value: unknown, fallback = ''): string => (typeof value === 'string
 const flatMemo = new WeakMap<TranscriptState['memo'], { keys: unknown[]; rows: Row[]; times: Map<RowId, Row> }>();
 
 export function rowsOf(state: TranscriptState): Row[] {
-  const turnRows = [...state.order, ...(state.hidden?.turns ?? [])].map((id) => rowsOfTurn(state, state.turns.get(id)!));
-  const keys = [state.order, state.loose, state.hidden, state.ui.version, ...turnRows];
+  const edge = edgeOf(state); // RW5
+  const drawn = [...drawnTurns(state), ...(edge === null ? (state.hidden?.turns ?? []) : (state.hidden?.turns ?? []).filter((id) => !holdsUnread(state, id)))];
+  const turnRows = drawn.map((id) => rowsOfTurn(state, state.turns.get(id)!));
+  const keys = [state.order, state.loose, state.hidden, state.ui.version, edge?.loose ?? null, ...turnRows];
   const previous = flatMemo.get(state.memo);
   if (previous && previous.keys.length === keys.length && previous.keys.every((key, i) => key === keys[i])) return previous.rows;
   const times = new Map<RowId, Row>();
-  const rows = flatten(state, previous?.times ?? new Map(), times);
+  const rows = flatten(state, previous?.times ?? new Map(), times, edge);
   flatMemo.set(state.memo, { keys, rows, times });
   return rows;
 }
 
+// RW5: where the rows begin while some of the history is unread (cut.ts): after the last event whose content has not
+// come. `turn` is the place in the order of the turn that holds it, or that it follows, -1 before the first; `loose`, that
+// event where it stands outside any turn, after that one's rows. Null for a history held whole. A prompt that waits for
+// the running turn to end stands after it and does not hide it: it is not drawn until its own text is there.
+interface Edge { turn: number; loose: EventId | null }
+const waits = (turn: TurnState): boolean => turn.state === 'open' && !turn.accepted;
+const holdsUnread = (state: TranscriptState, id: TurnId): boolean => {
+  const turn = state.turns.get(id);
+  return turn !== undefined && turn.events.some((event) => state.cut!.unread.has(event.id));
+};
+const edges = new WeakMap<CutEvents, { order: TurnId[]; loose: SessionEvent[]; hidden: TranscriptState['hidden']; waiting: readonly TurnId[]; edge: Edge | null }>(); // a streaming turn asks at every piece
+function edgeOf(state: TranscriptState): Edge | null {
+  if (state.cut === null || state.cut.unread.size === 0) return null;
+  const known = edges.get(state.cut);
+  if (known !== undefined && known.order === state.order && known.loose === state.loose && known.hidden === state.hidden && known.waiting.every((id) => waits(state.turns.get(id)!))) return known.edge;
+  const { unread } = state.cut;
+  const waiting: TurnId[] = [];
+  const find = (): Edge | null => {
+    // a rewind whose hidden branch is not all read: its row tells what the branch opened with, and shows it
+    const held = (event: SessionEvent) => unread.has(event.id) || (event.kind === 'boundary.rewind' && (state.hidden?.branches.get(rowId.boundary(event.id))?.turns ?? []).some((id) => holdsUnread(state, id)));
+    const after = new Map<TurnId | null, EventId>(); // the last such event placed after each turn
+    for (const event of state.loose) if (held(event)) after.set(state.placement.get(event.id) ?? null, event.id);
+    for (let turn = state.order.length - 1; turn >= -1; turn -= 1) {
+      const id = turn < 0 ? null : state.order[turn]!;
+      const loose = after.get(id);
+      if (loose !== undefined) return { turn, loose };
+      if (id === null || !holdsUnread(state, id)) continue;
+      if (!waits(state.turns.get(id)!)) return { turn, loose: null };
+      waiting.push(id);
+    }
+    return null;
+  };
+  const edge = find();
+  edges.set(state.cut, { order: state.order, loose: state.loose, hidden: state.hidden, waiting, edge });
+  return edge;
+}
+/** RW5: the turns whose rows are drawn, all or their end: those from the one that holds the last unread event on. */
+export function drawnTurns(state: TranscriptState): readonly TurnId[] {
+  const edge = edgeOf(state);
+  return edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
+}
+/** RW5: the events the state holds light from the turn on, whose content brings its rows; the turn's own alone with `alone`, its heads and its child agents' among them. */
+export function lightFrom(state: TranscriptState, id: TurnId, alone = false): EventId[] {
+  const { cut } = state;
+  const at = state.order.indexOf(id);
+  if (cut === null) return [];
+  const lightOf = (events: readonly SessionEvent[], heads: boolean) => events.filter((event) => cut.unread.has(event.id) || (heads && cut.heads.has(event.id))).map((event) => event.id);
+  if (alone || at < 0) {
+    const turn = state.turns.get(id);
+    return turn === undefined ? [] : [turn.events, ...turn.children.values()].flatMap((events) => lightOf(events, alone));
+  }
+  const from = new Set<TurnId | null>(state.order.slice(at));
+  return [...state.order.slice(at), ...(state.hidden?.turns ?? [])].flatMap((turn) => lightOf(state.turns.get(turn)!.events, false)).concat(lightOf(state.loose.filter((event) => from.has(state.placement.get(event.id) ?? null)), false));
+}
+
 // `before` holds the previous flatten's time separators: an unchanged one is reused, so a re-flatten keeps the
 // reference of every row outside the turns that changed.
-function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<RowId, Row>): Row[] {
+function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<RowId, Row>, edge: Edge | null): Row[] {
   const out: Row[] = [];
   let previousAt: string | null = null;
   const looseAfter = new Map<TurnId | null, SessionEvent[]>();
@@ -138,8 +196,13 @@ function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<Row
       }
     }
   };
-  emitLoose(null);
-  for (const id of state.order) {
+  if (edge?.loose != null) { // RW5: what was placed after it alone
+    const placed = edge.turn < 0 ? null : state.order[edge.turn]!;
+    const events = looseAfter.get(placed)!;
+    looseAfter.set(placed, events.slice(events.findIndex((event) => event.id === edge.loose) + 1));
+    emitLoose(placed);
+  } else if (edge === null) emitLoose(null);
+  for (const id of edge === null ? state.order : state.order.slice(edge.turn + (edge.loose === null ? 0 : 1))) {
     const turn = state.turns.get(id)!;
     emit(rowsOfTurn(state, turn), turn.origin, rowId.time(turn.id));
     emitLoose(id);
@@ -596,9 +659,15 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     if (group.refs.length === 1) group.id = rowId.subagent(ref.taskId);
   };
 
+  // RW5: the last event of the turn whose content has not come; of what the walk made up to it nothing is drawn
+  const cutAt = state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+  let unread: { items: number; opening: boolean } | null = null;
+  const passed = () => (unread = { items: items.length, opening: user !== null });
+
   let position = 0; // the event's place in `turn.events`, for `agentsEndedAt`
   for (const [at, event] of turn.events.entries()) {
     position = at;
+    if (cutAt >= 0 && at === cutAt + 1) passed();
     if (headOpen && headRole(event, turn.id) === 'work') headOpen = false;
     switch (event.kind) {
       case 'user.message': {
@@ -969,6 +1038,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     }
   }
 
+  if (cutAt >= 0 && cutAt === turn.events.length - 1) passed();
+  const { items: unreadItems, opening: unreadOpening } = (unread as { items: number; opening: boolean } | null) ?? { items: 0, opening: false };
+  const unreadRows = new Set<string>(); // by row and by cell
+
   // Resolve the placeholders now that every event of the turn has been seen: tool and hook cells, question and plan
   // rows, subagent rows. The retry row updates in place: the last api.retry event's text at the first one's position.
   const retryRow = retry;
@@ -976,7 +1049,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   // UX wave U3 (decision 5): the rows of the arrivals that came before any of the turn's work, by class
   const heads = new Map<(typeof resolved)[number], Arrival['class']>();
   const advisories = new Map<(typeof resolved)[number], ToolUseId>(); // UX wave U1c: each advisory's entry, by the call it names
-  for (const item of items) {
+  for (const [n, item] of items.entries()) {
     const from = resolved.length;
     const arrivalClass = arrivals.get(item);
     switch (item.kind) {
@@ -1048,6 +1121,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       default:
         resolved.push(item);
     }
+    if (n < unreadItems) for (const entry of resolved.slice(from)) for (const id of entry.kind === 'cell' ? [entry.cell.id] : [entry.row.id, `cell:${entry.row.id}`]) unreadRows.add(id);
     if (arrivalClass !== undefined && atHead.has(item)) for (const entry of resolved.slice(from)) heads.set(entry, arrivalClass);
   }
   // tool rows (spec 2026-12-23, binding 3): over the turn's calls whole, whatever runs they fall in
@@ -1173,12 +1247,39 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       parts: parts.map((part) => part.text), counts: finishedLines(cells), outcome: turnOutcome(cells, otherFailures),
     };
   }
-  const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message');
+  const partial = state?.cut != null && cutIn(turn, state.cut); // RW5
+  if (line !== null && partial) line = withoutTotals(line);
+  const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message' && !unreadRows.has(row.id));
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
-  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId]))), readAgents };
+  if (cutAt >= 0) return { rows: afterUnread(rows, unreadRows, unreadOpening ? new Set([user, ...userBeside].map((row) => row?.id)) : new Set()), messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents }; // RW5
+  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents };
 }
+
+const agentIdsOf = (subagents: readonly SubagentGroup[]): string[] => subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId])));
+
+// RW5 start: a turn part of which is held light (cut.ts)
+/** Whether any event of the turn, a child agent's among them, is held light: nothing it adds up is known. */
+const cutIn = (turn: TurnState, cut: CutEvents): boolean => {
+  const held = (event: SessionEvent) => cut.unread.has(event.id) || cut.heads.has(event.id);
+  return turn.events.some(held) || [...turn.children.values()].some((events) => events.some(held));
+};
+
+// The turn's line without what is added up over its events: its words, its time and what the engine measured stand
+const withoutTotals = (line: RowOf<'divider'>): RowOf<'divider'> => ({
+  ...line, partial: true, toolCalls: 0, denied: 0, autoDenied: 0, firstDeniedCell: null, files: [], parts: [], counts: finishedLines([]), outcome: { pulls: [], failed: [] },
+  summary: { ...line.summary, toolCalls: 0, denials: [], autoDenied: 0 },
+});
+
+// The turn's rows from the first one made of whole events alone. A run whose first calls are unread keeps its place and
+// its id with the calls that are read; its line says the last of those and counts nothing.
+function afterUnread(rows: Row[], unread: ReadonlySet<string>, opening: ReadonlySet<string | undefined>): Row[] {
+  const readCells = (row: RowOf<'group'>) => row.cells.filter((cell) => !unread.has(cell.id));
+  const isUnreadRow = (row: Row) => (row.kind === 'group' ? !readCells(row).some((cell) => cell.toolName !== 'thinking') : unread.has(row.id) || opening.has(row.id));
+  return rows.slice(rows.findLastIndex(isUnreadRow) + 1).map((row) => (row.kind === 'group' && row.cells.some((cell) => unread.has(cell.id)) ? partialRun(row, readCells(row)) : row));
+}
+// RW5 end
 
 // What the turn did whatever was disclosed, one entry per tool use from the turn's tool records (so the calls a merged
 // read cell folds together keep their own names; thinking and hooks are no tool uses; child agents' calls live in
