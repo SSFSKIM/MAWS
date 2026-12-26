@@ -199,5 +199,6 @@ export const RowSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...base, kind: z.literal('to_human'), toolUseId: z.string(), text: z.string().min(1), pending: z.boolean() }), // P4-R7
   z.strictObject({ ...base, kind: z.literal('relayed'), direction: z.enum(['from', 'to']), task: z.string(), agent: nullable(SubagentRefSchema), text: z.string().min(1) }),
   z.strictObject({ ...base, kind: z.literal('activity'), activity: z.literal('compacting'), since: z.string() }), // UX wave U3b (decision 17)
+  z.strictObject({ ...base, kind: z.literal('activity'), activity: z.literal('earlier'), failed: nullable(z.string()) }), // RW5
   z.strictObject({ ...base, kind: z.literal('mod_row'), plugin: z.string(), name: z.string(), requestId: z.string() }), // mod client repair, U4
 ]);

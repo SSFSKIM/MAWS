@@ -23,6 +23,7 @@ import { TouchFact } from '../../ui/touch-fact'; // ticket 815
 import { queueOnly, restingRows, withPlacedRows, withQueueTail } from '../model/derive';
 import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
+import { earlierRow, useEarlier } from './earlier'; // RW5
 import { withModRows } from '../model/placed'; // mod client repair, U4
 import { usePlacedRows } from '../../engine-surface/placed'; // mod client repair, U4
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
@@ -1006,7 +1007,10 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     [shown, queued, mirrored, modPlaced, whole, storeKey],
   );
   // UX wave U3b (M4; decisions 16 and 17): while the session compacts, its row at the end, the last projection
-  const rows = useMemo(() => compactingRow(marked, compacting) as Row[], [marked, compacting]);
+  const compacted = useMemo(() => compactingRow(marked, compacting) as Row[], [marked, compacting]);
+  // RW5: and above the first of them, the line of a launch's work that is not read yet
+  const earlier = useEarlier(source);
+  const rows = useMemo(() => (earlier === null || startAt !== undefined ? compacted : (earlierRow(compacted, earlier) as Row[])), [compacted, earlier, startAt]);
   // UX wave U3b (decision 12, Interfaces §C): which drawn answers carry Copy, Fork from here and the time, placed once per
   // change of the list and published to the rows through this mount's store; a rewound branch's rows are skipped, revealed
   // or not (the branch panel's finding 1); in the to-human view, told the rows before its fold, so a closed stretch's head
@@ -1300,7 +1304,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
               {reach.phase === 'loading' ? REACH.stop : REACH.dismiss}
             </button>
           </div>
-        ) : pages.state.olderFailed !== null && (
+        ) : pages.state.olderFailed !== null && pages.state.unread !== true /* RW5: the line above the first row says it */ && (
           // An older page that did not load: asked again here, since a pane too short to scroll has no other way to ask
           // (lane A's bar, RemoteTranscriptSlot.tsx)
           <div role="status" data-testid="older-failed" className="flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">

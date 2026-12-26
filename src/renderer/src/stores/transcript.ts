@@ -168,6 +168,7 @@ export interface TranscriptStore {
   attached(key: string): boolean;
   reachMessage(key: string, target: ReachTarget): Promise<ReachOutcome>;
   stopReach(key: string): void;
+  loadOlder(key: string): void; // RW5: the page before what is loaded, asked again from the line that says it did not come
   // RW5: brings the events of a turn, or these, whole where the key holds them light (`model/cut.ts`), for what acts on
   // them: a copy, an edit, a review, a result opened. `whole` at once where all of them are, as for any other source.
   bringWhole(key: string, what: TurnId | readonly EventId[]): Promise<WholeResult>;
@@ -1081,6 +1082,8 @@ export function createTranscriptStore() {
         });
         return landed ? end('landed') : end('missing', { anchor, phase: 'missing' });
       },
+
+      loadOlder: (key) => attachments.get(key)?.source.older?.loadOlder(),
 
       async bringWhole(key, what) {
         const state = entry(key)?.state;

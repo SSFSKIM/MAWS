@@ -129,7 +129,7 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
 // Calls that followed each other and each gave back pictures share one row (spec 2026-12-23), a thought between two of
 // them being the row's, as a run's is. A picture on its own stays the call's line.
 function withFilms(rows: Row[], turnId: TurnId, ui: TranscriptUi | undefined): Row[] {
-  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null;
+  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null && row.large === undefined /* RW5: its picture is not here */;
   if (rows.filter(isPicture).length < 2) return rows;
   const out: Row[] = [];
   for (let at = 0; at < rows.length; at += 1) {

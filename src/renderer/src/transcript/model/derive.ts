@@ -17,7 +17,7 @@ import { HISTORICAL_BROWSER_TOOL_USE, MAWS_TOOL_USE } from './classify'; // E2, 
 import { isAskModTool } from './classify'; // DC9
 import { askModAnswers } from './ask-mod'; // DC9
 import { showsAutoModeBlock } from './blocked'; // UX wave U1c (Decision Log 46)
-import { cellOf, editCounts, engineRefusalOf, filePathOf, movedToBackground, resultJson, resultText, toolErrorText, turnContextOf, type ToolRecord, type TurnContext } from './cells';
+import { cellOf, editCounts, engineRefusalOf, filePathOf, headCell, movedToBackground, resultJson, resultText, toolErrorText, turnContextOf, type ToolRecord, type TurnContext } from './cells';
 import { firstJsonBlock, jsonObjectOf } from './cells'; // E2, E4c
 import { artifactTitlesOf, type ArtifactTitles } from './cells'; // UX wave U2
 import { hookNotice, type HookRecord } from './hooks';
@@ -1057,7 +1057,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         const rec = tools.get(item.toolUseId)!;
         const end = state?.index.ends.get(item.toolUseId) ?? (rec.backgroundTaskId === null ? undefined : state?.index.ends.get(rec.backgroundTaskId)); // tool rows: heard in a later turn
         if (end !== undefined) Object.assign(rec, { ended: end, backgroundDone: true });
-        resolved.push({ kind: 'cell', cell: cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf) });
+        resolved.push({ kind: 'cell', cell: headCell(cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf), rec, state?.cut?.heads) });
         break;
       }
       case 'hook': {
@@ -1103,7 +1103,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       case 'message': { // P4-R7
         const rec = messageCalls.get(item.toolUseId)!;
         const row = presentationOf(rec.use.toolName) === 'sent' ? sentRow(rec, turn.id, agentOf, context) : toHumanRow(rec, turn.id, context);
-        resolved.push(row !== null ? { kind: 'row', row } : { kind: 'cell', cell: cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf) });
+        resolved.push(row !== null ? { kind: 'row', row } : { kind: 'cell', cell: headCell(cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf), rec, state?.cut?.heads) });
         break;
       }
       case 'subagents': {
@@ -1247,7 +1247,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       parts: parts.map((part) => part.text), counts: finishedLines(cells), outcome: turnOutcome(cells, otherFailures),
     };
   }
-  const partial = state?.cut != null && cutIn(turn, state.cut); // RW5
+  // RW5: a file change or a command too large to have come whole says neither its lines nor what it made
+  const partial = state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')));
   if (line !== null && partial) line = withoutTotals(line);
   const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message' && !unreadRows.has(row.id));
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
@@ -1260,11 +1261,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
 const agentIdsOf = (subagents: readonly SubagentGroup[]): string[] => subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId])));
 
 // RW5 start: a turn part of which is held light (cut.ts)
-/** Whether any event of the turn, a child agent's among them, is held light: nothing it adds up is known. */
-const cutIn = (turn: TurnState, cut: CutEvents): boolean => {
-  const held = (event: SessionEvent) => cut.unread.has(event.id) || cut.heads.has(event.id);
-  return turn.events.some(held) || [...turn.children.values()].some((events) => events.some(held));
-};
+/** Whether the content of any event of the turn, a child agent's among them, is still to come: nothing it adds up is known. */
+const cutIn = (turn: TurnState, { unread }: CutEvents): boolean => unread.size > 0 && [turn.events, ...turn.children.values()].some((events) => events.some((event) => unread.has(event.id)));
 
 // The turn's line without what is added up over its events: its words, its time and what the engine measured stand
 const withoutTotals = (line: RowOf<'divider'>): RowOf<'divider'> => ({
