@@ -38,5 +38,7 @@ describe('the light form of an event', () => {
     const words = 'Hello'.padEnd(3000, ' words');
     const said = (text: string) => `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/a.sock" from-name="reader">\n${text}\n</cross-session-message>\n\nReply with SendMessage.`;
     expect(lightOf(ev('user.message', { content: said(words) }))).toEqual(expect.objectContaining({ content: said(words.slice(0, 1024)) }));
+    const line = `[sminos chat project 1234abcd:7 from ${'a-long-alias-'.repeat(30)}, owned by person → @you]\n`; // a delivery with no envelope
+    expect(lightOf(ev('user.message', { content: line + words }))).toEqual(expect.objectContaining({ content: line + words.slice(0, 1024) }));
   });
 });

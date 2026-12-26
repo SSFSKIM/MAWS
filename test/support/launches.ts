@@ -81,7 +81,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   const prompt = () => {
     row();
     const uuid = message();
-    const content = chance(0.05) ? `<local-command-stdout>${said('Usage', 600)}</local-command-stdout>\nWhy this?\n<local-command-stdout>1</local-command-stdout>` : chance(0.2) ? [{ type: 'text', text: said('Look at this') }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(below(2000)) } }] : said('Please');
+    const content = chance(0.05) ? `<local-command-caveat>${said('Usage', one([50, 600]))}</local-command-caveat>${'\n'.repeat(300)}Why this?\n<local-command-stdout>1</local-command-stdout>` : chance(0.2) ? [{ type: 'text', text: said('Look at this') }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(below(2000)) } }] : said('Please');
     emit('user.message', { messageUuid: uuid, content, isReplay: false, isSynthetic: false, origin: 'human', bash: null });
     waiting.push(uuid);
     if (turn === null || chance(0.5)) begin();

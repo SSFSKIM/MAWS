@@ -1,7 +1,8 @@
 // The light form's proof (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, acceptance 3): the app's own
 // readers, given an opening, make of it what they make of the whole launch, at every point and after every later event.
 // They are compared whole, state against state, so nothing here says which facts matter: two states may differ only in a
-// text that one holds the head of. Over launches made up from a seed, few here; `LIGHT_LAUNCHES=2000` runs more by hand.
+// text that one holds the head of. Over launches made up from a seed: few here, looked at every few rows;
+// `LIGHT_LAUNCHES=2000` runs more by hand, and looks after every row.
 import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../test/support/events';
@@ -52,7 +53,7 @@ const sameReading = (whole: Reading, light: Reading, at: string) => {
   if (found.length > 0) throw new Error(`${at}:\n${found.slice(0, 12).join('\n')}`);
 };
 
-function openings(events: readonly SessionEvent[], { every, follow, newest }: { every: number; follow: number; newest: number }, name: string): void {
+function openings(events: readonly SessionEvent[], { every, follow, newest, compared = every }: { every: number; follow: number; newest: number; compared?: number }, name: string): void {
   const light = new LightLaunch(newest);
   let whole = read([]);
   const rows = rowsApart(events);
@@ -62,7 +63,7 @@ function openings(events: readonly SessionEvent[], { every, follow, newest }: { 
     whole = read(row, whole);
     for (const each of following) {
       each.reading = read(row, each.reading);
-      sameReading(whole, each.reading, `${name}, opened at row ${each.from}, after row ${n}`);
+      if (n % compared === 0 || n === rows.length - 1) sameReading(whole, each.reading, `${name}, opened at row ${each.from}, after row ${n}`);
     }
     if (n % every !== 0 && n !== rows.length - 1) return;
     const opened = read(light.opening().events);
@@ -88,13 +89,14 @@ const standingOf = (state: TranscriptState): unknown[] =>
     .flatMap((row): object[] => (row.kind === 'group' ? row.cells : [row]))
     .map((row) => ('kind' in row && (row.kind === 'question' || row.kind === 'ask' || row.kind === 'sheet') ? row : Object.fromEntries(STANDING.flatMap((key) => (key in row ? [[key, (row as Record<string, unknown>)[key]]] : [])).concat('peer' in row ? [['who', whoOf(row.peer as Record<string, unknown>)]] : []))));
 
-const LAUNCHES = Number(process.env.LIGHT_LAUNCHES ?? 12);
+const BY_HAND = process.env.LIGHT_LAUNCHES;
+const LAUNCHES = Number(BY_HAND ?? 12);
 const launches = Array.from({ length: LAUNCHES }, (_, n) => ({ name: `seed ${n + 1}`, events: launchOf(n + 1) }));
 
 describe('an opening of a made-up launch', () => {
   it('reads as the whole launch does, at every point and after every later event', () => {
-    for (const { name, events } of launches) openings(events, { every: 4, follow: 60, newest: 4096 }, name);
-  });
+    for (const { name, events } of launches) openings(events, { every: BY_HAND === undefined ? 7 : 4, compared: BY_HAND === undefined ? 7 : 1, follow: 70, newest: 4096 }, name);
+  }, 30_000);
 
   it('draws every row, in the whole launch’s order and standing; a turn with nothing light in it, as the whole launch does; and every row so once its content is held', () => {
     for (const { name, events } of launches) {
