@@ -213,7 +213,7 @@ env:
   # transcript keeps its class's 30 for its own job; the entry lifts its guest copy's step from gate-plan.mjs's
   # COPY_STEP_MINUTES, 15, to 30: the group took 14.1 minutes green in a guest copy (run 49414260227, job 152099357019),
   # so one Playwright retry there would end the step at its bound and turn a flake into a timeout red.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=60 transcript=30
+  E2E_MINUTES: probe-smoke=30 probe-open-local=120 probe-open-direct=120 probe-open-relay=120 probe-large-direct=120 probe-large-relay=120 probe-journeys=120 probe-frames=120 probe-memory=120 daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=60 transcript=30
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
