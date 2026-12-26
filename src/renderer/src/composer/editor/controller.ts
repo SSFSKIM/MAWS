@@ -710,7 +710,11 @@ export class EditorController {
       this.editor?.view.focus();
     }
     this.takePrefill();
-    if (!this.takenIn) this.restoring = awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // passed over for the send
+    if (!this.takenIn) {
+      this.nav = { index: null, draft: null }; // a recalled message that was sent and refused is the person's own words now
+      this.publishHistory();
+      this.restoring = awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // passed over for the send
+    }
     drainComposerAttachments(this.inputs.appSessionId); // P3-G: what the queue held while this composer was busy, after a prefill (it adds to the document)
   }
 

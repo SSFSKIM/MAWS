@@ -665,9 +665,10 @@ describe('a stored draft that arrives after the person began', () => {
     expect(store.stored()).toBe('typed');
   });
 
+  const recalling = { ...client, invoke: async (name: string) => (name === 'session.history.list' ? { ok: true, value: { entries: [{ display: 'sent before', at: '2026-10-01T00:00:00.000Z', source: 'maws', sessionId: null, pastedContents: {} }] } } : { ok: false, error: { code: 'internal', message: 'none' } }) } as unknown as MawsBridge;
   it('waits while the box shows an older message in the typed words’ place', async () => {
     const store = slowStore('kept thought');
-    const box = mount(store.port, undefined, { ...client, invoke: async (name: string) => (name === 'session.history.list' ? { ok: true, value: { entries: [{ display: 'sent before', at: '2026-10-01T00:00:00.000Z', source: 'maws', sessionId: null, pastedContents: {} }] } } : { ok: false, error: { code: 'internal', message: 'none' } }) } as unknown as MawsBridge);
+    const box = mount(store.port, undefined, recalling);
     box.type('typed');
     await pause(); // the history is listed
     await box.key('r', { ctrlKey: true, code: 'KeyR' });
@@ -679,6 +680,17 @@ describe('a stored draft that arrives after the person began', () => {
     await pause(DRAFT_REREAD_MS);
     await store.answer();
     expect(box.text()).toBe('kept thought\ntyped');
+  });
+
+  it('is saved with an older message sent again and refused', async () => {
+    const store = slowStore('kept thought');
+    const box = mount(store.port, async () => false, recalling);
+    await pause(); // the history is listed
+    await box.key('ArrowUp');
+    await box.submit();
+    await store.answer();
+    await pause();
+    expect(store.stored()).toBe('kept thought\nsent before');
   });
 });
 
