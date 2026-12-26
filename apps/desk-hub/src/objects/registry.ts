@@ -2029,14 +2029,7 @@ export class Registry extends DurableObject<Env> {
     const machine = request.machine === undefined ? null : { ref: this.records.refOf(request.machine), name: request.machine };
     const rows: PoliciesAnswer['rows'] = {};
     for (const session of [...request.sessions, ...request.snapshots.map((s) => s.session)]) if (!(session in rows)) rows[session] = this.sessionPolicies.policy(session);
-    const before: Snapshot[] = [];
-    const taken = request.snapshots.map((s) => {
-      if (machine === null) return false;
-      if (s.move !== undefined) return this.sessionPolicies.transfer(machine, s, s.move, active!.refs, before.filter((b) => b.session === s.session), request.snapshots);
-      const applied = this.sessionPolicies.apply(machine, s);
-      if (applied) before.push(s);
-      return applied;
-    });
+    const taken = machine === null ? request.snapshots.map(() => false) : this.sessionPolicies.take(machine, request.snapshots, active?.refs ?? new Set());
     const mine: PoliciesAnswer['mine'] = {};
     if (machine !== null) for (const session of Object.keys(rows)) mine[session] = this.sessionPolicies.boundTo(session, machine);
     return ok({ rows, mine, taken });

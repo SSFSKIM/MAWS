@@ -175,12 +175,21 @@ describe('a `moved` that hands nothing over', () => {
     // One whose first private snapshot comes after the move in its own batch.
     const later = newSession();
     expect(reasons(await upload(mA, project, [moved(mA, project, S, 4, mB, 1, undefined, { origin: { spawnerSession: later } }), joined(mA, project, later, 1, [A], 1)]))).toEqual(['not-reachable@4']);
+    // The batch's own snapshot of it counts where that machine may write it, and only there: one refused after the
+    // spawner moved away hides nothing.
+    const gone = newSession();
+    const batch = [moved(mA, project, S, 5, mB, 1, undefined, { origin: { spawnerSession: gone } }), joined(mA, project, gone, 1, [A], 1), moved(mA, project, gone, 2, mB, 1, [A]), state(mA, project, gone, 1, undefined, 9)];
+    expect((await upload(mA, project, batch)).map((r) => ('writer' in r ? `${r.writer}@${r.seq}` : ''))).toEqual([`${batch[0].writer}@5`, `${batch[3].writer}@1`]);
+    const theirs = newSession();
+    expect(await upload(mB, project, [joined(mB, project, theirs, 1)])).toEqual([]);
+    const U = newSession();
+    expect(reasons(await upload(mA, project, [joined(mA, project, U, 1), joined(mA, project, theirs, 1, [A], 9), moved(mA, project, U, 2, mB, 1, undefined, { origin: { spawnerSession: theirs } })]))).toEqual(['not-reachable@1']);
     const T = newSession();
     expect(await upload(mA, project, [joined(mA, project, T, 1, [A, B], 1)])).toEqual([]);
     // A's machine, to an audience of B alone.
     expect(reasons(await upload(mA, project, [moved(mA, project, T, 1, mB, 1, [B])]))).toEqual(['not-reachable@1']);
     expect(await upload(mA, project, [moved(mA, project, T, 2, mB, 1, [A, B])])).toEqual([]);
-    expect(await upload(mA, project, [moved(mA, project, S, 5, mB, 1)])).toEqual([]);
+    expect(await upload(mA, project, [moved(mA, project, S, 6, mB, 1)])).toEqual([]);
     expect(await upload(mB, project, [joined(mB, project, S, 1), joined(mB, project, T, 1, [A, B], 1)])).toEqual([]);
   });
 

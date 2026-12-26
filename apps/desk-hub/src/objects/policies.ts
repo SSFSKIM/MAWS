@@ -124,7 +124,7 @@ export class Policies {
   /** A snapshot `machine` uploaded: taken when the session is bound to it (binding it first when unbound) and it is
    * newer than the policy held. Answers whether it is the machine's to write: the session is its own, or this very
    * snapshot was taken before the machine's own move of it (a batch sent again, see the header), which moves nothing. */
-  apply(machine: Bindable, snapshot: Snapshot): boolean {
+  private apply(machine: Bindable, snapshot: Snapshot): boolean {
     this.bind(snapshot.session, machine);
     if (!this.boundTo(snapshot.session, machine)) return this.takenBeforeMove(machine, snapshot);
     if (newer(snapshot, this.policy(snapshot.session))) {
@@ -140,24 +140,59 @@ export class Policies {
   }
 
   /**
+   * A batch of `machine`'s, in order: each snapshot applied, each `moved` taken where `transfer` takes it. A `moved` that
+   * would reach someone a session it names is kept from is not taken: judged, as the Project judges every other event,
+   * by the policies with the whole batch's snapshots applied, which only applying them tells, so the batch is then taken
+   * again without it. Answers whether each was the machine's to write at its place.
+   */
+  take(machine: Bindable, snapshots: readonly Snapshot[], active: ReadonlySet<string>): boolean[] {
+    const barred = new Set<Snapshot>();
+    for (;;) {
+      const out = { of: null as Snapshot | null };
+      try {
+        return this.storage.transactionSync(() => {
+          const moves: Array<{ snapshot: Snapshot; move: Move }> = [];
+          const taken: boolean[] = [];
+          for (const [i, snapshot] of snapshots.entries()) {
+            const { move, session } = snapshot;
+            if (move === undefined) taken.push(this.apply(machine, snapshot));
+            else if (this.movedBefore(machine, snapshot, move)) taken.push(true);
+            else if (barred.has(snapshot)) taken.push(false);
+            else {
+              const before = snapshots.slice(0, i).filter((s, at) => s.move === undefined && s.session === session && taken[at]);
+              taken.push(this.transfer(machine, snapshot, move, active, before));
+              if (taken[i]) moves.push({ snapshot, move });
+            }
+          }
+          out.of = moves.find(({ snapshot, move }) => !reaches(move.refs, snapshot.audience, (named) => this.policy(named)))?.snapshot ?? null;
+          if (out.of !== null) throw new Error('taken again without it');
+          return taken;
+        });
+      } catch (error) {
+        if (out.of === null) throw error;
+        barred.add(out.of);
+      }
+    }
+  }
+
+  /**
    * A `moved` `machine` uploaded: the session bound to `move.to`, its policy untouched. Taken only when the session is
    * bound to `machine` now (one never bound is no one's to move), `move.to` is another machine among `active`, the refs of
-   * the org's active machines, `home` is above every move's kept, and the event reaches no one a session it names is kept
-   * from, by the policy held and by the newest the batch (`others`) states of it. `before`: the batch's snapshots of the
-   * session taken ahead of it. Answers whether it was taken, now or before.
+   * the org's active machines, and `home` is above every move's kept. `before`: the batch's snapshots of the session taken
+   * ahead of it. Answers whether it was taken.
    */
-  transfer(machine: Bindable, { session, audience, at, body }: Snapshot, move: Move, active: ReadonlySet<string>, before: readonly Snapshot[], others: readonly Snapshot[]): boolean {
-    const again = this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM session_moves WHERE session = ? AND home = ? AND machine = ? AND project = ? AND writer = ? AND seq = ? AND body = ?', session, move.home, keyOf(machine), at.project, at.writer, at.seq, body).one();
-    if (again.n > 0) return true;
+  private transfer(machine: Bindable, { session, at, body }: Snapshot, move: Move, active: ReadonlySet<string>, before: readonly Snapshot[]): boolean {
     if (!this.boundTo(session, machine) || move.to === machine.ref || !active.has(move.to)) return false;
     const { last } = this.sql.exec<{ last: number }>('SELECT coalesce(max(home), 0) AS last FROM session_moves WHERE session = ?', session).one();
     if (move.home <= last) return false;
-    const held = (named: string) => this.policy(named);
-    const stated = (named: string) => others.reduce<Policy | null>((newest, s) => (s.move === undefined && s.session === named && newer(s, newest) ? s : newest), held(named));
-    if (!reaches(move.refs, audience, held) || !reaches(move.refs, audience, stated)) return false;
     this.sql.exec('INSERT INTO session_moves (session, home, machine, target, project, writer, seq, body, before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', session, move.home, keyOf(machine), move.to, at.project, at.writer, at.seq, body, JSON.stringify(before.map(kept)));
     this.sql.exec('UPDATE session_policies SET machine = ? WHERE session = ?', move.to, session);
     return true;
+  }
+
+  /** Whether this very `moved` was taken before (a batch sent again, see the header). */
+  private movedBefore(machine: Bindable, { session, at, body }: Snapshot, move: Move): boolean {
+    return this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM session_moves WHERE session = ? AND home = ? AND machine = ? AND project = ? AND writer = ? AND seq = ? AND body = ?', session, move.home, keyOf(machine), at.project, at.writer, at.seq, body).one().n > 0;
   }
 
   /** Whether a move of the session by `machine` was taken after this very snapshot, in its batch. */
