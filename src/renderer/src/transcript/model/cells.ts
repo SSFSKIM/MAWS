@@ -4,7 +4,7 @@
 import type { SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, SessionEvent } from '@shared/graph/events';
 import type { EventId, TaskId, ToolUseId } from '@shared/graph/ids';
-import { cutLength } from './cut'; // RW5
+import { headLength } from './cut'; // RW5
 import { MAWS_SERVER_NAME, ShowPaneResultSchema } from '@shared/maws/tools'; // E1
 import { ArtifactScreenshotResultSchema } from '@shared/maws/tools'; // E2
 import * as z from 'zod'; // P3-A
@@ -578,7 +578,7 @@ export function headCell(cell: Cell, rec: ToolRecord, heads: ReadonlySet<EventId
   if (events.length === 0) return cell;
   const { detail } = cell;
   const large: Cell = {
-    ...cell, large: { events: events.map((event) => event.id), length: events.reduce((sum, event) => sum + cutLength(event), 0) },
+    ...cell, large: { events: events.map((event) => event.id), length: events.reduce((sum, event) => sum + headLength(event), 0) },
     detail: detail.kind === 'edit' ? { ...detail, hunks: [], added: 0, removed: 0 } : detail.kind === 'image' ? { ...detail, images: [] } : detail,
   };
   delete large.outcome;

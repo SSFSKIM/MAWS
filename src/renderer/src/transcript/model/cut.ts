@@ -26,6 +26,13 @@ export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isH
 /** How long the texts cut in the event were, in UTF-16 units. */
 export const cutLength = (event: OpeningEvent): number => (isLight(event) ? event.light.reduce((sum, [, length]) => sum + length, 0) : 0);
 
+/** How much there is of a head, to say: a result's output stands in it twice, as its text and in its structured form, and is one. */
+export function headLength(event: OpeningEvent): number {
+  const fields = new Map<string, number>();
+  if (isLight(event)) for (const [at, length] of event.light) fields.set(at.split('.')[0]!, (fields.get(at.split('.')[0]!) ?? 0) + length);
+  return Math.max(0, ...fields.values());
+}
+
 /** The state's cut events with those `added` told apart in it; the same object when none is cut. */
 export function withCut(cut: CutEvents | null, added: readonly SessionEvent[]): CutEvents | null {
   const unread = added.filter(isUnread);
