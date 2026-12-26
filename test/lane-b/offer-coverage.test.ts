@@ -46,7 +46,7 @@ afterAll(() => laneB.stop());
 async function laneATakes(name: CommandName): Promise<boolean> {
   let taken = false;
   const done = async () => ({ ok: true, value: undefined }) as CommandResult<CommandName>;
-  const adapter: RemoteLaneA = { dispatch: async () => ((taken = true), done()), stop: () => {} };
+  const adapter: RemoteLaneA = { dispatch: async () => ((taken = true), done()), refresh: () => {}, stop: () => {} };
   await routeLaneA(done, () => ({}) as RemoteLink, adapter)(MACHINE, name, {}, {} as MainContext);
   return taken;
 }

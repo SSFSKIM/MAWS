@@ -629,7 +629,7 @@ describe('session.events', () => {
     expect(reads() - before).toBe(5);
   });
 
-  it('lets a `grade` refusal of history stand at once for a session no tab holds, one whose record was refused as the person’s grade, and one whose stream ended', async () => {
+  it('lets a `grade` refusal of history stand at once for a session no tab holds, one whose record was refused as the person’s grade', async () => {
     const l = lab({ tabs: [], others: ['app-theirs'] });
     l.link.answers.set('session.get', () => ({ ok: false, error: { code: 'grade' } }));
     l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
@@ -638,14 +638,79 @@ describe('session.events', () => {
     await vi.advanceTimersByTimeAsync(0); // its record read refused: board #525's reader's grade, said at once
     expect(await l.cmd('session.events', { appSessionId: 'app-theirs', afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
     expect(l.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(2);
+  });
 
-    // a tab holds it, but its stream ended on the machine's `grade` after it was granted: the refusal is the machine's word
-    const m = lab();
-    const sub = await live(m);
+  // RW4: access taken away while the link stays up
+  it('gives out nothing read of a session once access to it was taken away, an answer on its way included, until it is granted again', async () => {
+    const l = lab();
+    const sub = await live(l);
+    let answer!: (result: CallResult) => void;
+    const late = { ok: true, output: { events: [permission], lastSeq: 3, complete: true } } as const;
+    l.link.answers.set('session.events', () => new Promise((resolve) => (answer = resolve)));
+    const events = () => l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null });
+    const reading = events();
+    await vi.advanceTimersByTimeAsync(0);
     sub.sink.ended('grade');
-    m.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
-    expect(await m.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
-    expect(m.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(1);
+    answer(late);
+    const refused = { ok: false, error: { issues: { refusal: 'removed' } } };
+    expect(await reading).toMatchObject(refused);
+    const asked = l.link.calls.length;
+    expect(await events()).toMatchObject(refused);
+    expect(await l.cmd('session.get', { appSessionId: APP })).toMatchObject(refused);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    l.setTabs(APP, 'app-2'); // a move of other tabs
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.calls.filter((c) => JSON.stringify(c.input).includes(`"${APP}"`)), 'nothing asks again by itself').toHaveLength(asked);
+    l.link.set('down');
+    l.link.set('up'); // the machine is asked once more when it returns
+    const again = await live(l);
+    l.link.answers.set('session.events', () => new Promise((resolve) => (answer = resolve)));
+    const older = events();
+    await vi.advanceTimersByTimeAsync(0);
+    again.sink.ended('grade');
+    l.setTabs('app-2', APP);
+    l.setTabs(APP, 'app-2'); // it comes on screen: asked once more too
+    await live(l);
+    answer(late);
+    expect(await older, 'asked for before access went, though it is back').toMatchObject(refused);
+    l.link.answers.set('session.events', () => late);
+    expect(await events()).toMatchObject({ ok: true });
+    await l.cmd('files.watch', { appSessionId: APP, path: '/work' });
+    l.link.open().find((s) => s.request.session?.id === APP && s.request.feed === undefined)!.sink.ended('grade');
+    const search = routeLaneB(async () => ({ ok: true, value: { hits: [{ appSessionId: APP, snippet: 'words of it' }, { appSessionId: 'app-2', snippet: 'others' }], indexing: false, incomplete: false } }) as unknown as CommandResult<CommandName>, () => l.link, l.adapter);
+    expect(await search(MINI, 'session.search', { query: 'w' }, { client: endableClientRef('page-1'), target: MINI })).toMatchObject({ value: { hits: [{ appSessionId: 'app-2' }] } });
+    const calls = l.link.calls.length;
+    await l.cmd('files.unwatch', { appSessionId: APP, path: '/work' });
+    expect(l.link.calls.length - calls, 'what a page lets go of is still said').toBe(1);
+    l.setTabs('app-2');
+    l.setTabs(APP, 'app-2'); // its tab closed and opened again at once
+    expect(l.link.calls.at(-1)).toMatchObject({ name: 'session.get', input: { appSessionId: APP } });
+  });
+
+  // RW4: a session its machine doesn't run has no stream to say its access went
+  it('lets go of an idle session once its feed, given before, and then its record are refused, and of every one when the machine refuses this Mac', async () => {
+    const l = lab({ tabs: [APP, 'app-2', 'app-3'] });
+    l.link.peers.push('rl2.feeds');
+    await vi.advanceTimersByTimeAsync(0);
+    const subOf = (app: string, feed?: string) => l.link.open().find((s) => s.request.session?.id === app && s.request.feed === feed);
+    for (const app of [APP, 'app-2', 'app-3']) {
+      subOf(app, 'checkout')!.sink.subbed('snapshot', { epoch: 'c', seq: 0 });
+      subOf(app)!.sink.ended('unavailable', 'not-running');
+      await vi.advanceTimersByTimeAsync(0);
+      subOf(app)?.sink.ended('unavailable', 'not-running'); // the one more try the feed's opening made
+    }
+    const view = (app: string) => (l.of('remote.view').filter((said) => said.appSessionId === app).at(-1)!.view as { reason: string }).reason;
+    expect([view(APP), view('app-2')]).toEqual(['not-running', 'not-running']);
+    l.link.answers.set('session.get', (input) => (input.appSessionId === APP ? { ok: false, error: { code: 'grade' } } : { ok: true, output: record(String(input.appSessionId)) }));
+    subOf(APP, 'checkout')!.sink.ended('grade');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view(APP), 'one refusal may be the machine’s restart').toBe('not-running');
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect([view(APP), view('app-2')]).toEqual(['removed', 'not-running']);
+    subOf('app-3', 'checkout')!.sink.ended('removed');
+    expect([view('app-2'), view('app-3')], 'the machine’s plain word needs no second').toEqual(['not-running', 'removed']);
+    l.link.end('removed');
+    expect(view('app-2')).toBe('removed');
   });
 });
 
@@ -884,7 +949,7 @@ describe('the checkout and the spawn (M4)', () => {
     expect(streams()).toHaveLength(2);
   });
 
-  it('falls back to the idle backoff when the next channel’s peer offers no feed, and stays put on `removed` or `grade`', async () => {
+  it('falls back to the idle backoff when the next channel’s peer offers no feed or this one is refused, and stays put on `removed`', async () => {
     const { l, streams, stream, feed } = await idleFollowed();
     stream()!.sink.ended('unavailable');
     await vi.advanceTimersByTimeAsync(60 * 60_000);
@@ -893,13 +958,17 @@ describe('the checkout and the spawn (M4)', () => {
     feed.sink.ended('not-offered');
     await vi.advanceTimersByTimeAsync(1000);
     expect(streams()).toHaveLength(3);
-    for (const reason of ['removed', 'grade']) {
-      const m = await idleFollowed();
-      m.stream()!.sink.ended('unavailable');
-      m.feed.sink.ended(reason);
-      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
-      expect([reason, m.streams()]).toEqual([reason, expect.objectContaining({ length: 2 })]);
-    }
+    const m = await idleFollowed();
+    m.stream()!.sink.ended('unavailable');
+    m.feed.sink.ended('removed');
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(m.streams()).toHaveLength(2);
+    // RW4: `grade` of a feed given before is not believed alone: the machine still gives the record
+    const n = await idleFollowed();
+    n.stream()!.sink.ended('unavailable');
+    n.feed.sink.ended('grade');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(n.streams()).toHaveLength(3);
   });
 
   it('opens the session’s checkout feed beside its stream for a machine whose endpoint lists `rl2.feeds`, and closes it with the stream', async () => {

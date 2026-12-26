@@ -47,6 +47,7 @@ import type { Job } from 'desk-hub/protocol';
 import type { LaneAAgent } from '@shared/lane-a/agents';
 import { forgetLaneAContext, laneAAgentsWatchEnded, laneAJobsWatchEnded, laneARunningModel, noteLaneAAgents, noteLaneAJobs, noteLaneAReading, noteLaneAUsage, useLaneA, type LaneAUsage } from '../stores/lane-a';
 import { learnReaderGrade, readerGradeOf, useReader } from '../sessions/share/reader';
+import { accessGone } from '../lane-b/access';
 import { noteWatch } from '../lane-b/remote-session';
 import { isRemoteLaneA } from './remote-session';
 import { clearCompacting, noteCompacting } from '../stores/compacting'; // UX wave U3b (M4)
@@ -92,6 +93,7 @@ const ops = new Map<AppSessionId, Map<string, SessionMessage[]>>();
 
 const watchable = (appSessionId: AppSessionId): boolean => {
   if (readerGradeOf(appSessionId) === 'list') return false; // board 525: its read was refused at the member's grade
+  if (accessGone(appSessionId) !== null) return false; // RW4: access was taken away; nothing asks until it is back
   const bridge = useLaneA.getState().states.get(appSessionId)?.bridge;
   return bridge === 'live' || bridge === 'starting' || isRemoteLaneA(appSessionId);
 };
@@ -199,6 +201,7 @@ function end(appSessionId: AppSessionId, entry: Entry, reason: string): void {
   entry.watch = null;
   entry.log = null;
   entry.overflowed = false;
+  if (reason === 'removed') ops.delete(appSessionId); // RW4
   if (entry.agentId === null) {
     noteWatch(appSessionId, null); // RW4
     laneAJobsWatchEnded(appSessionId);

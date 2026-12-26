@@ -110,10 +110,11 @@ describe('opening', () => {
     sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf('L1'), queue, pendingItems: [], catalog });
     expect(l.lastState()).toMatchObject({ stream: 'live', reason: null });
-    // once one was granted, a `grade` is the machine's word on the session: it ends, its status gone, and asks no more
+    // once one was granted, a `grade` is the person's access taken away: it ends with nothing kept, and asks no more
     sub.sink.ended('grade');
     expect(l.lastState()).toMatchObject({ stream: 'ended' });
-    expect(l.session.state.status).toBeNull();
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'unknown', reason: 'removed' } });
+    expect([l.session.state.status, l.session.state.record]).toEqual([null, null]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(l.link.subs).toHaveLength(2);
 
@@ -126,7 +127,8 @@ describe('opening', () => {
       await vi.advanceTimersByTimeAsync(step);
     }
     m.link.open()[0].sink.ended('grade');
-    expect(m.lastState()).toMatchObject({ stream: 'ended' });
+    expect(m.lastState()).toMatchObject({ stream: 'ended', reason: 'mini can’t open this session' });
+    expect(m.of('remote.view').at(-1)).toMatchObject({ view: { state: 'unknown', reason: 'access' } });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(m.link.subs).toHaveLength(5);
   });
@@ -454,7 +456,7 @@ describe('the view', () => {
     sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
     sub.sink.paused('service');
     expect(view(l)).toMatchObject({ state: 'last-known', reason: 'service' });
-    expect(l.lastState()).toMatchObject({ reason: 'mini stopped sending this session’s updates', controls: { send: { available: false }, interrupt: { available: false } } });
+    expect(l.lastState()).toMatchObject({ reason: 'mini answers, but the service that runs its sessions doesn’t', controls: { send: { available: false }, interrupt: { available: false } } });
     sub.sink.ended('unavailable', 'service');
     expect(l.session.state.status).not.toBeNull();
     for (let i = 0; i < 6; i++) {

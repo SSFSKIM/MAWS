@@ -76,8 +76,8 @@ export interface RemoteCheckoutDeps {
   following?(machine: MachineRef, app: string): void;
   /** The session's feed ended without reopening, and not as a stop (`removed`, `grade`, `closed`): no record follows. */
   unfollowed?(machine: MachineRef, app: string): void;
-  /** The session's feed ended as a stop (`removed`, `grade`): nothing follows for this member. */
-  stopped?(machine: MachineRef, app: string): void;
+  /** The session's feed ended as a stop (`removed`, `grade`): nothing follows for this member. `granted`: it had been given. */
+  stopped?(machine: MachineRef, app: string, reason: 'removed' | 'grade', granted: boolean): void;
   log(line: string): void;
 }
 
@@ -303,7 +303,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           if (feed.refusal !== reason) deps.log(`lane B: the checkout feed of ${link.name}/${app} ended ${reason}`);
           feed.refusal = reason;
           if (!STOPS.has(reason)) deps.unfollowed?.(link.machine, app);
-          else if (reason !== 'closed') deps.stopped?.(link.machine, app);
+          else if (reason !== 'closed') deps.stopped?.(link.machine, app, reason === 'removed' ? 'removed' : 'grade', feed.opened);
         },
       },
     );

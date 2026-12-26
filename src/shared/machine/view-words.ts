@@ -3,23 +3,31 @@
 // be answered from it. Main closes controls by these and the window draws by them, so both say the same.
 import type { RemoteView } from '../ipc/schema/remote';
 
-/** The machine's word for a session whose stream it ended, or whose service stopped answering, while the link is up. */
-export const stoppedWords = (machine: string): string => `${machine} stopped sending this session’s updates`;
+/** The words for a session whose stream its machine ended, and for one whose machine lost its own service for it, while the link is up. */
+const stoppedWords = (machine: string): string => `${machine} stopped sending this session’s updates`;
+const serviceWords = (machine: string): string => `${machine} answers, but the service that runs its sessions doesn’t`;
+export const cantOpenWords = (machine: string): string => `${machine} can’t open this session`;
 export const catchingUpWords = (machine: string): string => `Catching up with ${machine}…`;
 export const requestsUnreadWords = (machine: string): string => `${machine} couldn’t say what waits for an answer here`;
 
 /** Whether nothing vouches for the view though the link may be up: its actions close with it. */
 export const isStopped = (view: RemoteView): boolean => (view.state === 'last-known' || view.state === 'unknown') && (view.reason === 'service' || view.reason === 'ended');
 
+/** The words of a view its machine stopped vouching for (`isStopped`). */
+export const endedWords = (view: RemoteView, machine: string): string => (view.reason === 'service' ? serviceWords : stoppedWords)(machine);
+
 /** Whether the view is on its way to being current: nothing went wrong, and not yet all of it came. */
 const isOnItsWay = (view: RemoteView): boolean => view.verifies && (view.state === 'catching-up' || (view.state !== 'current' && (view.reason === null || view.reason === 'route')));
 
 /** How long a view may be on its way before its tab says so: most are through sooner, and a line that flashes tells nothing. */
 export const CATCHING_UP_SAID_MS = 1_000;
+/** How long a machine may refuse a session it never opened here before the tab says so: one just started there is refused until it is placed. */
+export const CANT_OPEN_SAID_MS = 8_000;
 
 /** The tab's line for the view while the link is up, and how long the view stands so before it is said; null for none. */
 export function viewLine(view: RemoteView, machine: string): { words: string; afterMs: number } | null {
-  if (isStopped(view)) return { words: stoppedWords(machine), afterMs: 0 };
+  if (isStopped(view)) return { words: endedWords(view, machine), afterMs: 0 };
+  if (view.reason === 'access') return { words: cantOpenWords(machine), afterMs: CANT_OPEN_SAID_MS };
   if (isOnItsWay(view)) return { words: catchingUpWords(machine), afterMs: CATCHING_UP_SAID_MS };
   if (view.state === 'current' && view.missing.includes('pendingItems')) return { words: requestsUnreadWords(machine), afterMs: 0 };
   return null;

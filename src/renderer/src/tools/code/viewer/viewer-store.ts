@@ -245,6 +245,9 @@ export interface ViewerStore {
   // The session the file is read and saved under is removed: `to`, whose space shows the file too, takes it, read again when
   // shown; with none it is `sessionless`. Its document, undo and scroll stay.
   leaveSession(tabId: string, from: AppSessionId, to: AppSessionId | null): void;
+  // RW4: access to these sessions was taken away, as `words` say: what was read of their files goes, but the document of one
+  // with unsaved edits, which is the person's, unless `edits` says that they go too
+  forget(of: (appSessionId: AppSessionId) => boolean, words: string, edits?: boolean): void;
   setSaveError(tabId: string, message: string | null): void;
   saveAll(): Promise<UnsavedFailure[]>; // M5: every dirty tab saved at once; the ones not clean afterwards
   // E5 end
@@ -1457,6 +1460,19 @@ export function createViewerStore(client: MawsBridge) {
         // what a refusal said, and what the session might save, were the session's
         const free = { appSessionId: null, named: false, locked: null, pin: null };
         patch(tabId, { ...standing, ...free, status: 'ready', error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, saveError: null, editable: entry.textEditable && !entry.readOnly });
+      },
+
+      forget(of, words, edits = false) {
+        for (const entry of [...get().entries.values()]) {
+          if (entry.appSessionId === null || !of(entry.appSessionId)) continue;
+          supersede(entry.tabId); // a read on its way lands nowhere
+          if (edits) patch(entry.tabId, { dirty: false, theirs: null, saveError: null });
+          if (edits || !unsaved(entry)) {
+            views.delete(entry.tabId); // the editor's own copy
+            incarnations.set(entry.tabId, ++lastIncarnation); // and one that waits for its folder's watch is not sent
+          }
+          fail(entry.tabId, { code: 'host_unavailable', message: words, issues: { refusal: 'removed' } }, 'open');
+        }
       },
 
       setSaveError(tabId, message) {

@@ -36,6 +36,7 @@ import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable'; // the questi
 import { useSessions } from '../stores/sessions';
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
+import { forgetMachineContent, forgetSessionContent } from '../lane-b/access-forget'; // RW4
 import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
 import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey } from '../stores/org-projects'; // P5 O6 M5; the project registry: successorOf
 import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's last-known title
@@ -259,7 +260,12 @@ export function connectShell(
     // 2026-12-23: the record of a session a terminal holds on another machine, or why there is none
     on('remote.terminal', applyRemoteTerminal),
     // RW4: whether what this window shows of a session on another machine is known to be that machine's now
-    on('remote.view', applyRemoteView),
+    on('remote.view', (word) => {
+      applyRemoteView(word);
+      if (word.watch !== undefined || word.view?.reason !== 'removed') return;
+      flushNow(); // what came before it is not applied after
+      forgetSessionContent(word.appSessionId, stores);
+    }),
     startLiveWords(), // the UX wave, U9 (S-05): a remote row's live word, from its open tab's held status
   ];
 
@@ -384,7 +390,17 @@ export function connectShell(
     }
   };
   const takeRoster = (machines: MachineState[]) => {
-    stores.machines.getState().applyRoster(machines);
+    const before = stores.machines.getState();
+    before.applyRoster(machines);
+    const now = stores.machines.getState();
+    // RW4: a machine that left the roster, or refuses this Mac: what was read of it goes, in every tab
+    const lost = [...before.machines.keys()].filter((ref) => ref !== local && now.left.has(ref));
+    for (const m of machines) if (m.refusal === 'removed' && before.machines.get(m.ref)?.refusal !== 'removed') lost.push(m.ref);
+    if (lost.length > 0) flushNow(); // what came before it is not applied after
+    for (const ref of lost) {
+      forgetMachineContent(ref, stores);
+      if (sheetsListed.delete(ref)) forgetSheets(ref, true);
+    }
     followSheets(machines);
     for (const m of machines) {
       if (m.ref === local) continue;

@@ -78,6 +78,8 @@ export interface RemoteInterestDeps {
   lingerMs: number;
   open(machine: MachineRef, app: string): void;
   close(machine: MachineRef, app: string): void;
+  /** RW4: its last tab closed; `close` follows after the linger, unless one opens again. */
+  left?(machine: MachineRef, app: string): void;
 }
 
 export interface RemoteInterest {
@@ -115,6 +117,7 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
         held.delete(key);
         deps.close(entry.machine, entry.app);
       } else if (entry.linger === null) {
+        deps.left?.(entry.machine, entry.app);
         entry.linger = setTimeout(() => {
           if (held.get(key) !== entry) return;
           held.delete(key);

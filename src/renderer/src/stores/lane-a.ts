@@ -280,6 +280,13 @@ export function applyLaneAState(appSessionId: AppSessionId, state: LaneAState | 
   if (state !== null) readCatalog(appSessionId, state);
 }
 
+// RW4: access to these sessions was taken away (../lane-b/access.ts): what their machine said of them goes; a send still out
+// and an upload are the person's, and stay.
+export function forgetLaneAContent(of: (appSessionId: AppSessionId) => boolean): void {
+  const without = <T,>(map: ReadonlyMap<AppSessionId, T>): ReadonlyMap<AppSessionId, T> => new Map([...map].filter(([id]) => !of(id)));
+  useLaneA.setState((s) => ({ states: without(s.states), catalogs: without(s.catalogs), usage: without(s.usage), readings: without(s.readings), jobs: without(s.jobs), agents: without(s.agents), told: without(s.told) }));
+}
+
 // A machine's whole list: its partition replaced (a session it no longer lists left lane A), others untouched.
 export function applyLaneAList(machine: MachineRef, states: readonly LaneAState[]): void {
   const listed = new Set(states.map((s) => s.appSessionId));

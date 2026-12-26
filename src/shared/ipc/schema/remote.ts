@@ -77,12 +77,13 @@ export type RemoteAnswer = z.infer<typeof RemoteAnswerSchema>;
 // RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md, *One owner above the link*): a session's view as the
 // machine's owner in main holds it (src/main/machines/remote/owner.ts says each state). `reason`: why nothing vouches for
 // it, under `unknown` and `last-known`: the channel went (`route`), the machine's own service for the session did
-// (`service`), the machine runs no such session (`not-running`), this person may not see it (`access`), or its
-// subscription ended for a reason the machine didn't say (`ended`). `missing`: the parts of a current view the machine
+// (`service`), the machine runs no such session (`not-running`), it doesn't let this person see it (`access`), it did and
+// no longer does (`removed`: nothing of the session is kept, here or in a window), or its subscription ended for a reason
+// the machine didn't say (`ended`). `missing`: the parts of a current view the machine
 // couldn't read. `verifies`: the machine is one that says when a view is current; else it stays `unverified`, and its tab
 // looks and acts as before views had a state.
 export const VIEW_STATES = ['unknown', 'last-known', 'catching-up', 'current', 'unverified'] as const;
-export const VIEW_REASONS = ['route', 'service', 'not-running', 'access', 'ended'] as const;
+export const VIEW_REASONS = ['route', 'service', 'not-running', 'access', 'removed', 'ended'] as const;
 export type ViewReason = (typeof VIEW_REASONS)[number];
 export const RemoteViewSchema = z.strictObject({ state: z.enum(VIEW_STATES), reason: z.enum(VIEW_REASONS).nullable(), missing: z.array(z.string()), verifies: z.boolean() });
 export type RemoteView = z.infer<typeof RemoteViewSchema>;

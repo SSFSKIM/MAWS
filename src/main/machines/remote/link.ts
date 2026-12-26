@@ -107,6 +107,11 @@ export interface RemoteLink extends MachineLink {
   /** The permanent verdict holding it `refused`, else null. */
   refusal(): string | null;
   /**
+   * RW4: with no channel, whether the machine's latest answer to a handshake was in a major version of the protocol this
+   * build doesn't speak. It comes before the machine proves who it is, so only words rest on it: the link retries as ever.
+   */
+  incompatible?(): boolean;
+  /**
    * P5 O7 M5c: the machine's client-port requests (`client`, sent only to a device that listed `rl2.client-port`): each
    * goes to the listeners with its `answer`, which sends one `clientAnswer` on the channel that asked and nothing once that
    * channel ended (the endpoint settles its pending requests `noClient` at the channel's end). With no listener the link
@@ -420,6 +425,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let name = deps.machine.name;
   let state: Internal = 'connecting';
   let refusal: string | null = null;
+  let incompatible = false; // RW4: the interface's
   let current: Current | null = null;
   let serial = 0;
   let caps: DeviceCaps | null = null;
@@ -498,7 +504,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   function notify(): void {
     if (current !== null) standing = current.carrier;
     // P5 O7 M3: `close()` is heard too, also when the link was down already: its consumers end what they hold on it (`ended`)
-    const next = `${REPORTED[state]}|${REPORTED[state] === 'up' ? (standing ?? '') : ''}|${refusal ?? ''}${state === 'closed' ? '|closed' : ''}`;
+    const next = `${REPORTED[state]}|${REPORTED[state] === 'up' ? (standing ?? '') : ''}|${refusal ?? ''}${state === 'closed' ? '|closed' : ''}${incompatible && REPORTED[state] !== 'up' ? '|incompatible' : ''}`;
     if (next === reported) return;
     reported = next;
     for (const listener of [...stateListeners]) listener(REPORTED[state]);
@@ -658,6 +664,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   function verdict(carrier: Carrier, error: unknown): string {
     const reason = error instanceof ChannelError ? error.reason : error instanceof Error ? error.message : String(error);
     once(`verdict ${carrier} ${reason}`, `a handshake over the ${carrier} carrier failed: ${reason} (transient; logged once per reason)`);
+    if (current === null) {
+      incompatible = reason === 'protocol';
+      notify();
+    }
     return reason;
   }
 
@@ -763,6 +773,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     });
     const resumed = state === 'reconnecting';
     state = 'up';
+    incompatible = false;
     failures = 0;
     graceTimer = clear(graceTimer);
     retryTimer = clear(retryTimer);
@@ -1905,6 +1916,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     state: () => REPORTED[state],
     carrier: () => (isCurrent() ? current!.carrier : null),
     refusal: () => refusal,
+    incompatible: () => incompatible,
     ended,
     caps: () => caps,
     peerCapabilities,

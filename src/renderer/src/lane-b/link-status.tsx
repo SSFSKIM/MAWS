@@ -10,13 +10,15 @@
 // during an outage; the words in the middle are for a session MAWS runs whose record main has not read in this run.
 //
 // RW4: while the link is up the line is the session's own: what keeps what the tab shows from being its machine's now
-// (`viewLine`, @shared/machine/view-words, of the view main says), or nothing.
+// (`viewLine`, @shared/machine/view-words, of the view main says), or nothing. Where access to the session was taken away
+// (./access.ts) there is no pane at all: its words stand in the middle.
 import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import { viewLine } from '@shared/machine/view-words';
-import { phaseWords, useMachineMark } from '../app/machine-mark';
+import { useMachineMark } from '../app/machine-mark';
 import { useSessions } from '../stores/sessions';
+import { useAccessGone } from './access';
 import { useRemoteView } from './remote-session';
 
 /** Whether the tab has a pane to keep: what it is drawn from is held now, or was at any point of this mount. */
@@ -27,9 +29,13 @@ export function usePaneToKeep(appSessionId: AppSessionId): boolean {
   return held || kept === appSessionId;
 }
 
-/** What the tab of a session says above it: its link's phase, else, once it stands, what keeps its view from being current. */
-export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; machine: string; words: string | null } {
-  const { phase, name: machine } = useMachineMark(appSessionId);
+/**
+ * What the tab of a session says above it: its link's phase, else, once it stands, what keeps its view from being current.
+ * `gone`: why nothing of it is shown any more, said in the pane's place.
+ */
+export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; machine: string; words: string | null; gone: string | null } {
+  const { phase, name: machine, words: link } = useMachineMark(appSessionId);
+  const gone = useAccessGone(appSessionId);
   const view = useRemoteView(appSessionId);
   const line = view === null ? null : viewLine(view, machine);
   const afterMs = line?.afterMs ?? 0;
@@ -43,7 +49,8 @@ export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; mac
       setStood(null);
     };
   }, [wait, afterMs]);
-  return { phase, machine, words: phaseWords(phase, machine) ?? (line === null || (wait !== null && stood !== wait) ? null : line.words) };
+  const said = line === null || (wait !== null && stood !== wait) ? null : line.words;
+  return { phase, machine, words: gone === null ? (link ?? said) : null, gone };
 }
 
 /** The words in one line above the kept pane. */
@@ -55,7 +62,7 @@ export function LinkStatusLine({ phase, words }: { phase: LinkPhase; words: stri
   );
 }
 
-/** The phase's words in the middle of a tab that has never had a pane to keep. */
+/** The words in the middle of a tab that has no pane to keep, or whose access was taken away. */
 export function LinkMiddleWords({ phase, words }: { phase: LinkPhase; words: string }) {
   return (
     <p role="status" data-link-phase={phase} data-link-words="middle" className="m-0 flex h-full items-center justify-center p-6 text-ui text-fg-muted">
