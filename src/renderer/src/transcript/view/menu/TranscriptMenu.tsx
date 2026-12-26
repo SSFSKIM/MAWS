@@ -14,6 +14,7 @@ import { ipc } from '../../../ipc/client';
 import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
 import { answerMarkdownOf } from '../../model/answer-actions';
 import { TRANSCRIPT_MENU as COPY } from '../../model/copy';
+import type { TranscriptState } from '../../model/reduce'; // RW5
 import type { Cell, Row } from '../../model/rows';
 import { copiedUserText } from '../../model/user-text';
 import { useOwnerChannelSurface } from '../../surface/context';
@@ -21,6 +22,7 @@ import { RefusedMenuItem } from '../../../ui/refused-menu-item';
 import { useRowSession, useTranscriptContext, type TranscriptActions } from '../context';
 import { useForkRefusal } from '../rows/AnswerActions';
 import { copyText } from '../rows/parts';
+import { copyWhole } from '../whole'; // RW5
 import { menuInstance, modMenuRows, type ModMenuRow } from './mod-rows';
 import { menuTarget, selectedNow, type MenuTarget, type Selected } from './target';
 
@@ -88,7 +90,9 @@ function useOwnItems({ row, cell: cellId, path, props }: MenuTarget): OwnItem[] 
   const cell = cellOf(row, cellId);
   if (cell?.detail.kind === 'shell') {
     const { command } = cell.detail;
-    if (command) add('copy-command', COPY.copyCommand, () => copyText(command));
+    // RW5: of a command too large to have come whole, the whole one
+    const copied = (state: TranscriptState) => state.turns.get(row.turnId!)?.events.flatMap((event) => (event.kind === 'tool.use' && event.toolUseId === cell.toolUseId ? [String((event.input as { command?: unknown } | null)?.command ?? '')] : []))[0] ?? command;
+    if (command) add('copy-command', COPY.copyCommand, () => (cell.large === undefined ? copyText(command) : copyWhole(storeKey, cell.large.events, copied)));
   }
   const file = path ?? (cell?.paths.length === 1 ? cell.paths[0] : undefined);
   if (file !== undefined) add('copy-path', COPY.copyPath, () => copyText(file));
@@ -99,12 +103,8 @@ function useOwnItems({ row, cell: cellId, path, props }: MenuTarget): OwnItem[] 
   else if (row.kind === 'assistant_text') {
     const answer = answerActions?.get(row.id);
     // an answer's own Copy takes its turn's whole answer; so does the menu's on it
-    const whole = () => {
-      const state = useTranscriptStore.getState().entries[storeKey]?.state;
-      if (answer !== undefined && state !== undefined) return answerMarkdownOf(state, answer.turnId);
-      return liveBuffer(useTranscriptStore.getState().entries[storeKey], row) ?? row.markdown; // a streaming text's words arrive apart from its row
-    };
-    add('copy-message', COPY.copyMessage, () => copyText(whole()));
+    const own = () => copyText(liveBuffer(useTranscriptStore.getState().entries[storeKey], row) ?? row.markdown); // a streaming text's words arrive apart from its row
+    add('copy-message', COPY.copyMessage, () => (answer === undefined ? own() : copyWhole(storeKey, answer.turnId, (state) => answerMarkdownOf(state, answer.turnId))));
   }
   return items;
 }

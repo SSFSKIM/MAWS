@@ -11,7 +11,7 @@ import { Dialog, Popover } from 'radix-ui';
 import { rowId } from '../../model/keys';
 import { Fragment, useState, useSyncExternalStore } from 'react';
 import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
-import { dividerHead, failuresNamed, linesOf, moreFailed, plural, pullWords, testsPassed, turnSummaryCopy } from '../../model/copy';
+import { dividerHead, EARLIER /* RW5 */, failuresNamed, linesOf, moreFailed, plural, pullWords, testsPassed, turnSummaryCopy } from '../../model/copy';
 import { isPersistentRow } from '../../model/derive';
 import { latestPluginLine } from '../../model/plugins';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -19,6 +19,7 @@ import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
 import { NO_ACTIONS, rowElementId, useRowSession, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
+import { useWhole } from '../whole'; // RW5
 import { shortestFileSuffix } from '../../model/told';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
@@ -324,6 +325,7 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
       <Popover.Portal>
         <Popover.Content className="transcript-popover" side="bottom" align="start" sideOffset={6}>
           <SummaryText row={row} durationMs={durationMs} />
+          {row.partial && <PartOfTurn storeKey={storeKey} turnId={row.turnId!} />}
           {review && <button type="button" className="transcript-button" onClick={() => review()}>Review changes</button>}
           {/* ticket 815: greyed for a reason, it keeps the keyboard, its reason its tip and description */}
           {rewind && (row.files?.length ?? 0) > 0 && <UnavailableButton reason={restoreState === 'undone' ? null : (rewind.unavailable ?? null)}>
@@ -371,13 +373,24 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
 
 // UX wave U2 (decision 9): every part of what the turn did is on the row, made in the turn's derivation; the popover
 // derives nothing.
+// RW5: the summary of a turn that is not held whole says no total: the turn is read once somebody asks
+function PartOfTurn({ storeKey, turnId }: { storeKey: string; turnId: TurnId }) {
+  const { state, retry } = useWhole(storeKey, turnId);
+  if (state === 'too_large') return null;
+  return (
+    <p role="status" className="transcript-turn-part">
+      {state === 'failed' ? <>{EARLIER.failed} <button type="button" className="transcript-quiet-button" onClick={retry}>{EARLIER.retry}</button></> : EARLIER.loading}
+    </p>
+  );
+}
+
 function SummaryText({ row, durationMs }: { row: DividerRowData; durationMs: number }) {
   const { summary } = row;
   return (
     <p>
       {turnSummaryCopy({
         state: row.state, cause: row.cause, origin: row.origin, opener: row.opener, durationMs, model: summary.model, parts: row.parts,
-        denied: summary.denials.filter((denial) => denial.disposition !== 'stopped'), safeguard: summary.safeguard, costUsd: summary.costUsd,
+        denied: row.partial ? [] : summary.denials.filter((denial) => denial.disposition !== 'stopped'), safeguard: row.partial ? { reviewed: 0, flagged: 0, notEvaluated: 0 } : summary.safeguard, costUsd: summary.costUsd,
         tokens: tokensOf(summary.usage),
       })}
     </p>

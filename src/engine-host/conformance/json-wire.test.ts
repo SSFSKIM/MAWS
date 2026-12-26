@@ -152,7 +152,7 @@ describe('the engine-host commands survive a JSON wire (E11 W-E)', () => {
     const found = Object.entries(commands)
       .filter(([, spec]) => (spec as { owner: string }).owner === 'engine-host')
       .flatMap(([name, spec]) => [...droppableKeys((spec as { input: z.ZodType }).input, `${name}:in`, []), ...droppableKeys((spec as { output: z.ZodType }).output, `${name}:out`, [])]);
-    const eventKey = (key: string) => /^(session\.events:out\.events\[\]|session\.pendingRequest:out\.event|fs\.agentEvents:out\.events\[\])\|\d+\.(.+)$/.exec(key)?.[2];
+    const eventKey = (key: string) => /^(session\.events:out\.events\[\]|session\.opening:out\.opening\.events\[\]|session\.content:out\.page\.events\[\]|session\.pendingRequest:out\.event|fs\.agentEvents:out\.events\[\])\|\d+\.(.+)$/.exec(key)?.[2];
     // UX wave U2b: session.ui.renderSite answers through the same renderAnswerOf
     expect(found.filter((key) => !EVENT_KEYS.includes(eventKey(key) ?? ''))).toEqual(['session.ui.render:out.tree', 'session.ui.renderSite:out.tree']);
     expect(new Set(found.map(eventKey).filter(Boolean))).toEqual(new Set(EVENT_KEYS));

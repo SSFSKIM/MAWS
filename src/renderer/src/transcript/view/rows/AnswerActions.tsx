@@ -8,13 +8,12 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { formatClock } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
-import { useTranscriptStore } from '../../../stores/transcript';
 import { answerMarkdownOf, type AnswerAction } from '../../model/answer-actions';
 import { UnavailableButton } from '../../../ui/tip';
 import { ANSWER_ACTIONS } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useRowSession, useTranscriptContext, type TranscriptActions } from '../context';
-import { copyText } from './parts';
+import { copyWhole } from '../whole';
 import { CopyIcon, ForkIcon } from './icons';
 
 const NOTHING = () => () => {};
@@ -24,10 +23,7 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   const entry = useSyncExternalStore(answerActions?.subscribe ?? NOTHING, () => answerActions?.get(row.id));
   const session = useRowSession();
   if (entry === undefined) return null;
-  const copy = () => {
-    const state = useTranscriptStore.getState().entries[storeKey]?.state;
-    copyText(state === undefined ? '' : answerMarkdownOf(state, entry.turnId));
-  };
+  const copy = () => copyWhole(storeKey, entry.turnId, (state) => answerMarkdownOf(state, entry.turnId)); // RW5: the turn's first words may still be on their way
   // a subagent's rows are not the session's prompts: a child's transcript forks nothing
   const forkFrom = entry.fork && variant === 'session' && session !== null ? actions.forkFrom : undefined;
   return (

@@ -14,8 +14,8 @@ import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/rendere
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
-import { invoke, launchReady, turnsJournal, value } from './support/c7-replay';
-import { idle, scene, show } from './support/maws-tools'; // UX wave U6b-5b
+import { invoke, launchReady, longLaunchJournal, turnsJournal, value } from './support/c7-replay';
+import { closeScene, idle, launchScene, scene, scratchProject, show } from './support/maws-tools'; // UX wave U6b-5b
 import { zoomTo } from './support/zoom'; // UX wave U6b-5b
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
@@ -1941,4 +1941,98 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
     }
     await zoomTo(s.maws.app, page, 1);
   });
+});
+
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): the one path no unit test walks, the page's own
+// open of a session whose host answers it light (MAWS_E2E_OPENING), with the content reads held, failed and let through
+// where main takes them.
+test('a long session opens at its latest work: what is above says it is loading, or that it did not load, and takes its place without moving what is read; a result too large to come shows its beginning until it is opened', async () => {
+  test.setTimeout(180_000);
+  const TURNS = 14;
+  const scratch = scratchProject({ titles: ['Release checks'], label: 'rw5-reader' });
+  try {
+    const s = await launchScene(scratch, undefined, { MAWS_E2E_OPENING: '1' });
+    try {
+      const { page, pane, maws } = s;
+      const id = s.ids[0]!;
+      const long = longLaunchJournal(scratch.root, 'rw5-long', TURNS, 1_600_000);
+      await launchReady(page, id, long.path, { cwd: s.repo });
+      for (const [n, content] of long.prompts.entries()) {
+        value(await invoke(page, 'session.send', { appSessionId: id, content }));
+        if (n < TURNS) await idle(s, id);
+      }
+
+      type Mode = 'hold' | 'fail' | 'pass';
+      await maws.app.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => Promise<unknown>;
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
+        const read = handlers.get('maws:cmd:session.content');
+        if (read === undefined) throw new Error('main has no handler for session.content');
+        const gate: { mode: Mode; asked: number } = { mode: 'hold', asked: 0 };
+        (globalThis as unknown as { __contentReads: typeof gate }).__contentReads = gate;
+        handlers.set('maws:cmd:session.content', async (...args) => {
+          gate.asked += 1;
+          while (gate.mode === 'hold') await new Promise((resolve) => setTimeout(resolve, 20));
+          if (gate.mode === 'fail') return { ok: false, error: { code: 'internal', message: 'The session’s host did not answer' } };
+          return read(...args);
+        });
+      });
+      const content = (mode: Mode) => maws.app.evaluate((_electron, to) => void ((globalThis as unknown as { __contentReads: { mode: string } }).__contentReads.mode = to), mode);
+      const asked = () => maws.app.evaluate(() => (globalThis as unknown as { __contentReads: { asked: number } }).__contentReads.asked);
+
+      await show(s, id);
+      await expect(pane.getByText(long.prompts.at(-1)!, { exact: true })).toBeVisible();
+      await expect(pane.getByText('Everything passes.', { exact: false })).toBeVisible();
+      const cell = pane.locator(`[data-row-id="cell:${long.largeCall}"]`);
+      const toggle = cell.locator('[data-run-of-one] > .transcript-cell-line');
+      const large = cell.getByTestId('large-result');
+      await expect(toggle).toBeVisible();
+      await toggle.click();
+      await expect(large).toHaveAttribute('data-state', 'loading');
+      await expect(large).toContainText('The beginning of 1.5 MB');
+      await content('fail');
+      await expect(large).toContainText('Couldn’t load the full result');
+
+      // up to the first row drawn: the page asks for what is above it, and that did not come
+      const scroller = pane.locator('[data-transcript-scroller]');
+      const line = pane.getByTestId('earlier-work');
+      const up = async () => {
+        await scroller.hover();
+        await page.mouse.wheel(0, -20_000);
+      };
+      await up();
+      await expect(line).toHaveText(/Earlier work didn’t load/);
+      await content('hold');
+      const before = await asked();
+      await line.getByRole('button', { name: 'Retry' }).click();
+      await expect(line).toHaveText('Loading earlier work');
+      await expect.poll(asked).toBeGreaterThan(before);
+      await expect(pane.getByText(long.prompts[0]!, { exact: true })).toHaveCount(0);
+
+      // it comes, and the words that were under the line have not moved
+      const first = await scroller.evaluate((el) => {
+        const top = el.getBoundingClientRect().top;
+        const row = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id^="text:"]')).find((each) => each.getBoundingClientRect().bottom > top)!;
+        return { id: row.dataset.rowId!, top: row.getBoundingClientRect().top };
+      });
+      await content('pass');
+      await expect(line).toHaveCount(0);
+      await expect.poll(async () => Math.abs((await pane.locator(`[data-row-id="${first.id}"]`).evaluate((el) => el.getBoundingClientRect().top)) - first.top)).toBeLessThanOrEqual(2);
+      await expect(async () => {
+        await up();
+        await expect(pane.getByText(long.prompts[0]!, { exact: true })).toBeVisible({ timeout: 500 });
+      }).toPass();
+
+      await scroller.hover();
+      await page.mouse.wheel(0, 200_000); // the row, still open, reads its result again as it comes back into view
+      await expect(large).toHaveCount(0);
+      await expect(cell).toContainText(long.largeEnd);
+    } catch (error) {
+      await s.maws.cleanup();
+      throw error;
+    }
+    await closeScene(s);
+  } finally {
+    rmSync(scratch.root, { recursive: true, force: true });
+  }
 });

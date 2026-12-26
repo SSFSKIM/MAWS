@@ -14,6 +14,7 @@ import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { useAttention } from '../stores/attention';
 import { useTranscriptStore } from '../transcript';
+import { factRowsOf } from '../stores/transcript'; // RW5
 import { useEndSettling, useWaitingView } from '../transcript/view/waiting-view';
 import { Muted, TONE_CLASS } from './controls';
 import { requesterName } from './requester';
@@ -29,7 +30,7 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
   const view = useWaitingView();
   const settling = useEndSettling();
   const deliveries = useAttention((s) => s.deliveries);
-  const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
+  const rows = useTranscriptStore((s) => factRowsOf(s.entries[appSessionId])); // RW5: who asked may stand above the first row drawn
   const atEnd = view.placed.filter((p) => p.place === 'end' && deliveries.get(p.item.id)?.phase !== 'closed').map((p) => p.item);
   const open = readOnly ? null : (atEnd.find((item) => item.id === view.open) ?? null);
   const others = atEnd.filter((item) => item !== open);
