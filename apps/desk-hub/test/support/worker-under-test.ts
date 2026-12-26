@@ -208,15 +208,16 @@ export class Registry extends DeployedRegistry {
   /** Armed, refused as a Registry on the code before the policy registry (P5 O18), as an unreadable one fails. */
   policies(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'policies') throw new TypeError('The RPC receiver does not implement the method "policies".');
-    // Armed `moved`: the code before a binding could move, which reads a `moved` as a snapshot and says of none whether it was taken.
-    if (this.ctx.storage.kv.get<string>('lacks') === 'moved') return this.withoutMoves(request);
-    return super.policies(request);
+    return super.policies(request).then((answer) => {
+      // Armed `moved`: the code before a binding could move, which says of no snapshot whether it was taken.
+      if (answer.ok && this.ctx.storage.kv.get<string>('lacks') === 'moved') delete answer.value.taken;
+      return answer;
+    });
   }
 
-  private async withoutMoves(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
-    const answer = await super.policies({ ...request, snapshots: request.snapshots.map((snapshot) => ({ ...snapshot, move: undefined })) });
-    if (answer.ok) delete answer.value.taken;
-    return answer;
+  policiesMoved(request: Parameters<DeployedRegistry['policiesMoved']>[0]): ReturnType<DeployedRegistry['policiesMoved']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'moved') throw new TypeError('The RPC receiver does not implement the method "policiesMoved".');
+    return super.policiesMoved(request);
   }
 
   /** Armed `projects`, refused as a Registry on the code before projects records would refuse it. */
@@ -709,6 +710,12 @@ export class Project extends DeployedProject {
     return this.ctx.storage.kv.get<number>('retry-base-ms') ?? super.retryBaseMs();
   }
 
+  /** Armed, refused as a Project on the code before `moved` would refuse it. */
+  takesMoves(): true {
+    if (this.ctx.storage.kv.get<boolean>('lacks-moves') === true) throw new TypeError('The RPC receiver does not implement the method "takesMoves".');
+    return super.takesMoves();
+  }
+
   /** Armed, the next announcements throw: as a reset object's call fails, or as one on older code lacks the method. */
   async stateAdvanced(version: number, members?: string[]): Promise<void> {
     const fault = this.ctx.storage.kv.get<StateFault>('state-fault');
@@ -746,7 +753,8 @@ export class Project extends DeployedProject {
       return Response.json({ remaining: fault.remaining, calls: fault.calls, announced: this.ctx.storage.kv.get<number>('announced') ?? null });
     }
     if (url.pathname === PROJECT_STATE_CACHE_PATH) {
-      const { ahead = 0, hold, readTimeoutMs } = (await request.json()) as { ahead?: number; hold?: boolean; readTimeoutMs?: number };
+      const { ahead = 0, hold, readTimeoutMs, lacksMoves } = (await request.json()) as { ahead?: number; hold?: boolean; readTimeoutMs?: number; lacksMoves?: boolean };
+      if (lacksMoves !== undefined) this.ctx.storage.kv.put('lacks-moves', lacksMoves);
       this.ctx.storage.kv.put('clock-ahead', (this.ctx.storage.kv.get<number>('clock-ahead') ?? 0) + ahead);
       if (readTimeoutMs !== undefined) this.ctx.storage.kv.put('read-timeout-ms', readTimeoutMs);
       if (hold && !this.readHold) {

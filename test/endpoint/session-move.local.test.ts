@@ -80,6 +80,17 @@ class Machine {
     return `${last.writer}:${last.seq}`;
   }
 
+  /** Resolves once the hub's `have` says it took this position: what sminos asks with a `hello` before it stops the session. */
+  taken(at: string): Promise<unknown> {
+    const [writer, seq] = [at.slice(0, at.lastIndexOf(':')), Number(at.slice(at.lastIndexOf(':') + 1))];
+    return until(() => {
+      const have = this.sminos.received.filter((f) => f.t === 'have').at(-1) as { have: Record<string, number>; withheld?: Record<string, Array<number | [number, number]>> } | undefined;
+      if ((have?.have[writer] ?? 0) >= seq) return !(have!.withheld?.[writer] ?? []).some((r) => (typeof r === 'number' ? r === seq : r[0] <= seq && seq <= r[1]));
+      this.sminos.send({ t: 'hello', project: PROJECT, name: 'maws', have: Object.fromEntries(this.#seqs) });
+      return false;
+    }, `the hub taking ${at}`);
+  }
+
   /** The hub's refusal of a position, once it came. */
   refused(at: string): Promise<unknown> {
     return until(() => {
@@ -150,8 +161,9 @@ it('moves a private session there, back and on; each endpoint follows, and nobod
   await until(() => c.knows(S)?.machine === b.ref, 'C following the move');
   expect(await until(() => c.log.get(given), 'the move in C’s log')).toMatchObject({ kind: 'moved', policyRev: 3, audience: mine, to: { machine: 'mac-b', ref: b.ref } });
   expect(c.knows(S)).toMatchObject({ audience: mine, policyRev: 3 });
+  await a.taken(given);
+  expect(a.knows(S)?.machine).toBe(b.ref);
   a.gone(S);
-  await until(() => a.knows(S)?.machine === b.ref, 'A knowing it at B');
   expect(a.knows(S)).toMatchObject({ audience: mine, policyRev: 3, owners: mine });
   expect(a.endpoint.rl10.cache.before(S, Number.MAX_SAFE_INTEGER)).toBeUndefined();
   expect(b.knows(S)).toBeNull();
@@ -170,12 +182,15 @@ it('moves a private session there, back and on; each endpoint follows, and nobod
   expect(await a.refused(await a.write(S, null, { kind: 'state', state: 'idle' }))).toBe('not-reachable');
 
   // Back to A, whose writer goes on, and on to C.
-  await b.write(S, null, moved(a, 2));
+  await b.taken(await b.write(S, null, moved(a, 2)));
   await until(() => a.knows(S) === null && c.knows(S)?.machine === a.ref, 'the session back at A');
   b.gone(S);
   a.member(S, { access: 'listed', policyRev: 4 });
-  await a.write(S, null, { ...rows, home: 2 }, moved(c, 3));
-  a.gone(S);
+  await a.taken(await a.write(S, null, { ...rows, home: 2 }, moved(c, 3)));
+  // Its row left out of a restatement, as one of a sminos that was away while the row went.
+  await a.connect();
+  a.sminos.send({ t: 'restated' });
+  expect(await a.sminos.next((f) => f.t === 'audience' && f.session === S, 'what A is told of it once its row is gone')).toMatchObject({ members: null, policyRev: 4 });
   await until(() => [a, b].every((m) => m.knows(S)?.machine === c.ref) && c.knows(S) === null, 'the session at C');
   c.member(S, { access: 'listed', policyRev: 5 });
   await c.write(S, null, { ...rows, home: 3 });

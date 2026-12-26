@@ -515,9 +515,9 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       await seam('REGISTRY', ORG, REGISTRY_HEAD_FAULT_PATH, { fail });
     },
     /** Moves a project's clock on by `ahead` ms, so the org state it cached ages; holds its reads of the org-state head
-     * (`hold: true`) or releases them (`false`); bounds them by `readTimeoutMs`; answers how many times the project read
+     * (`hold: true`) or releases them (`false`); bounds them by `readTimeoutMs`; `lacksMoves` puts it on the code before `moved`; answers how many times the project read
      * the org-state head (the suites' Worker only). */
-    async stateCache(project: string, change: { ahead?: number; hold?: boolean; readTimeoutMs?: number } = {}): Promise<{ reads: number }> {
+    async stateCache(project: string, change: { ahead?: number; hold?: boolean; readTimeoutMs?: number; lacksMoves?: boolean } = {}): Promise<{ reads: number }> {
       return JSON.parse(await seam('PROJECT', project, PROJECT_STATE_CACHE_PATH, change));
     },
     /** Makes the Registry refuse calls of `method` as one on older code would (null: as deployed). */

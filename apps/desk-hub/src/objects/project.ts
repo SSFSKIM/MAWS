@@ -61,7 +61,7 @@ import { SESSION_WIDE_KINDS, SUBSCRIPTION_KINDS, SUGGESTION_BYTES_MAX, SUGGESTIO
 import type { Sent } from './machine';
 import { HistoryStore } from './history-store';
 import { BATCH_BYTES, bodyHash, eventShapeError, LogStore, resendNonce, sameEvent, type AuditRow, type NewestSnapshot, type Stored } from './log-store';
-import { newer, type PoliciesAnswer, type Policy, type Snapshot } from './policies';
+import { newer, reaches, subset, type PoliciesAnswer, type Policy, type Snapshot } from './policies';
 import type { Result, SummaryReport } from './registry';
 import { RETRY_ATTEMPTS, RETRY_BASE_MS, retryDelay } from './retry';
 import { pendingKey, SessionStore, type Lease, type Route } from './session-store';
@@ -291,6 +291,14 @@ export class Project extends DurableObject<Env> {
   }
 
   // ---- Machines ------------------------------------------------------------------------------------------------
+
+  /**
+   * The probe a machine's RL1 object makes before it hands on a `moved`: this object binds by one (`upload`). One on the
+   * code before lacks the method; a deploy replaces the two objects at different moments.
+   */
+  takesMoves(): true {
+    return true;
+  }
 
   /**
    * The frames a machine posted for this project, in the POST's order, handed over by its `Machine` object in one call
@@ -686,8 +694,8 @@ export class Project extends DurableObject<Env> {
     const batched = new Map<string, LogEvent>();
     const stopped = new Set<string>();
     const snapshots: Snapshot[] = [];
-    // The events that rest on their session's binding, in batch order, each with its place in `snapshots` (a notice: none).
-    const bound: Array<{ event: LogEvent; session: string; item: number | null; moves: boolean }> = [];
+    // The events that rest on their session's binding, in batch order, each with what it is in `snapshots` (a notice: null).
+    const bound: Array<{ event: LogEvent; session: string; item: Snapshot | null; sender: string[] | null }> = [];
     const sessions = new Set<string>();
     let registry = false;
     let owners = false;
@@ -722,12 +730,13 @@ export class Project extends DurableObject<Env> {
       const facts = factsOf(event);
       for (const ref of facts.refs) sessions.add(ref.session);
       if (facts.snapshot !== null) {
-        const move = facts.move === null ? {} : { move: { to: facts.move.to, home: facts.move.home, body: bodyHash(event) } };
-        bound.push({ event, session: facts.snapshot.session, item: snapshots.length, moves: facts.move !== null });
-        snapshots.push({ ...facts.snapshot, at: { project: ctx.project, writer, seq }, ...move });
+        const move = facts.move === null ? {} : { move: { to: facts.move.to, home: facts.move.home, body: bodyHash(event), refs: facts.refs } };
+        const item = { ...facts.snapshot, at: { project: ctx.project, writer, seq }, ...move };
+        bound.push({ event, session: item.session, item, sender: facts.attested });
+        snapshots.push(item);
       }
       if (facts.notice !== null) {
-        bound.push({ event, session: facts.notice, item: null, moves: false });
+        bound.push({ event, session: facts.notice, item: null, sender: null });
         sessions.add(facts.notice);
       }
       registry ||= facts.needsRegistry;
@@ -736,23 +745,29 @@ export class Project extends DurableObject<Env> {
     if (!registry && !owners) return null;
     const held = owners ? await this.machineOwnersOf(ctx.machine) : [];
     if (!registry) return { available: true, rows: {}, after: {}, mine: new Map(), owners: held };
-    const answer = await this.askPolicies({ machine: ctx.machine, snapshots, sessions: [...sessions] });
-    if (answer === null) return { available: false, rows: {}, after: {}, mine: new Map(), owners: held };
-    // A Registry on the code before `moved` took none and answers for none: each is refused until it is replaced.
-    const taken = (item: number, session: string, moves: boolean) => (answer.taken === undefined ? (moves ? null : answer.mine[session]) : answer.taken[item]);
+    const none: Reach = { available: false, rows: {}, after: {}, mine: new Map(), owners: held };
+    // A `moved` the registry takes is one this object stores: its sender is judged before it is asked for (`senderHolds`).
+    const moves = snapshots.some((s) => s.move !== undefined);
+    if (moves && held === null) return none;
+    const barred = new Set(bound.flatMap(({ item, sender }) => (item?.move !== undefined && !senderHolds(sender ?? held, item.audience) ? [item] : [])));
+    const asked = snapshots.filter((s) => !barred.has(s));
+    const answer = await this.askPolicies({ machine: ctx.machine, snapshots: asked, sessions: [...sessions, ...[...barred].map((s) => s.session)] });
+    if (answer === null) return none;
+    // A Registry on the code before `moved` says of no snapshot whether it was taken, and is asked for no `moved`.
+    const taken = new Map(asked.map((s, i) => [s, answer.taken === undefined ? answer.mine[s.session] : answer.taken[i]]));
     const mine: Reach['mine'] = new Map();
     // A notice has no answer of its own: its session was the machine's where a later event of the batch moved it away.
-    for (const [i, { event, session, item, moves }] of bound.entries())
-      mine.set(event, item === null ? answer.mine[session] || bound.slice(i + 1).some((b) => b.session === session && b.moves && taken(b.item!, session, true) === true) : taken(item, session, moves));
-    const policies = snapshots.filter((s, item) => s.move === undefined && taken(item, s.session, false) === true);
-    return { available: true, rows: answer.rows, after: afterBatch(answer.rows, policies), mine, owners: held };
+    for (const [i, { event, session, item }] of bound.entries())
+      mine.set(event, item === null ? answer.mine[session] || bound.slice(i + 1).some((b) => b.session === session && b.item?.move !== undefined && taken.get(b.item) === true) : taken.get(item) === true);
+    return { available: true, rows: answer.rows, after: afterBatch(answer.rows, asked.filter((s) => s.move === undefined && taken.get(s) === true)), mine, owners: held };
   }
 
-  /** The registry's answer for one batch (`Registry.policies`), or null when it can't be had: the batch's events that
-   * need it are refused `state-unavailable`. */
+  /** The registry's answer for one batch (`Registry.policies`; `policiesMoved` for one with a `moved`), or null when it
+   * can't be had: the batch's events that need it are refused `state-unavailable`. */
   protected async askPolicies(request: { machine?: string; snapshots: Snapshot[]; sessions: string[] }): Promise<PoliciesAnswer | null> {
     try {
-      const answer = await this.registry().policies(request);
+      const { machine, snapshots } = request;
+      const answer = machine !== undefined && snapshots.some((s) => s.move !== undefined) ? await this.registry().policiesMoved({ ...request, machine }) : await this.registry().policies(request);
       return answer.ok ? answer.value : null;
     } catch {
       return null;
@@ -2001,10 +2016,9 @@ function humanShapeError(event: unknown): string | null {
 
 /** What an upload's reach check read for its batch (`Project.reachOf`): whether the registry answered, its rows as
  * they stood before the batch (`rows`) and with every snapshot of the batch its machine may write taken (`after`),
- * whether each event that rests on its session's binding was the machine's to write at its place in the batch (`mine`;
- * null, for a `moved` a Registry on older code could not take), and the uploading machine's owners, null when they could
- * not be resolved. */
-type Reach = { available: boolean; rows: Record<string, Policy | null>; after: Record<string, Policy | null>; mine: Map<unknown, boolean | null>; owners: string[] | null };
+ * whether each event that rests on its session's binding was the machine's to write at its place in the batch (`mine`),
+ * and the uploading machine's owners, null when they could not be resolved. */
+type Reach = { available: boolean; rows: Record<string, Policy | null>; after: Record<string, Policy | null>; mine: Map<unknown, boolean>; owners: string[] | null };
 
 /** The registry's rows with a batch's snapshots taken, those the uploading machine might write (its own sessions', or
  * bound by the batch), each where it is newer than the row: what a reference anywhere in the batch is judged against,
@@ -2037,7 +2051,8 @@ function factsOf(event: Record<string, unknown>): Facts {
   return { own, audience, refs, snapshot, move, notice, attested, needsRegistry: refs.length > 0 || snapshot !== null || notice !== null };
 }
 
-const subset = (inner: readonly string[], outer: readonly string[]) => inner.every((m) => outer.includes(m));
+/** Whether an event's senders are all inside its audience; an event for the whole org has no such bound. */
+const senderHolds = (sender: readonly string[] | null, audience: readonly string[] | null) => audience === null || (sender !== null && sender.length > 0 && subset(sender, audience));
 
 /** Why an event's `audience` and its writer disagree (refused `audience`, D6), or null: an event with an audience sits
  * under the stream its digest names, and an event under a stream carries its audience. */
@@ -2068,28 +2083,19 @@ function judge(event: Record<string, unknown>, reach: Reach | null, owners: stri
   const senders = sender ?? [];
   if (f.needsRegistry && (reach === null || !reach.available)) return { kind: 'unavailable' };
   const rows = reach?.after ?? {};
-  const mine = reach?.mine.get(event) ?? null;
+  const mine = reach?.mine.get(event) === true;
   const withhold = { kind: 'withhold' as const, senders };
   if (event.kind === 'unlisted') {
     // Its audience is the members the change withdraws, its sender outside it by construction (D5).
-    if (!isUnlistedNotice(event) || f.refs.length > 0 || f.own === null || event.session !== f.own || streamOf(event.writer as string).digest === null || mine !== true) return withhold;
+    if (!isUnlistedNotice(event) || f.refs.length > 0 || f.own === null || event.session !== f.own || streamOf(event.writer as string).digest === null || !mine) return withhold;
     const row = reach?.rows[f.own] ?? null;
     if (row === null || !(event.policyRev > row.policyRev)) return withhold;
     return row.audience === null || subset(event.audience, row.audience) ? { kind: 'admit' } : withhold;
   }
-  if (event.kind === 'moved' && f.move === null) return withhold;
-  if (f.snapshot !== null && mine !== true) return mine === null ? { kind: 'unavailable' } : withhold;
-  for (const ref of f.refs) {
-    const row = rows[ref.session] ?? null;
-    if (row === null) {
-      if (ref.role === 'addressing') return withhold;
-      continue;
-    }
-    if (row.audience !== null && (f.audience === null || !subset(f.audience, row.audience))) return withhold;
-  }
-  if (f.audience !== null) {
-    if (sender === null) return { kind: 'unavailable' };
-    if (sender.length === 0 || !subset(sender, f.audience)) return withhold;
-  }
-  return { kind: 'admit' };
+  // Judged whole by the registry, which moved the binding by it, and by `reachOf` before that: what was taken is stored.
+  if (event.kind === 'moved') return f.move !== null && mine ? { kind: 'admit' } : withhold;
+  if (f.snapshot !== null && !mine) return withhold;
+  if (!reaches(f.refs, f.audience, (session) => rows[session] ?? null)) return withhold;
+  if (f.audience !== null && sender === null) return { kind: 'unavailable' };
+  return senderHolds(sender, f.audience) ? { kind: 'admit' } : withhold;
 }

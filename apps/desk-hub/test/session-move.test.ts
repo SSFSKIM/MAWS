@@ -165,6 +165,22 @@ describe('a `moved` that hands nothing over', () => {
     expect(await upload(mA, project, [moved(mA, project, S, 14, mB, 3)])).toEqual([]);
   });
 
+  it('is one that would tell a private session it names, or be sent by no one of its audience; its home stays free', async () => {
+    const project = await opened();
+    const { A, B } = o;
+    const [S, spawner] = [newSession(), newSession()];
+    expect(await upload(mA, project, [joined(mA, project, S, 1), joined(mA, project, spawner, 1, [A], 1)])).toEqual([]);
+    // A listed session's `moved` that names its private spawner, as an endpoint that has not heard would attest it.
+    await changesNothing(project, S, mA, moved(mA, project, S, 2, mB, 1, undefined, { origin: { spawnerSession: spawner } }), 3);
+    const T = newSession();
+    expect(await upload(mA, project, [joined(mA, project, T, 1, [A, B], 1)])).toEqual([]);
+    // A's machine, to an audience of B alone.
+    expect(reasons(await upload(mA, project, [moved(mA, project, T, 1, mB, 1, [B])]))).toEqual(['not-reachable@1']);
+    expect(await upload(mA, project, [moved(mA, project, T, 2, mB, 1, [A, B])])).toEqual([]);
+    expect(await upload(mA, project, [moved(mA, project, S, 4, mB, 1)])).toEqual([]);
+    expect(await upload(mB, project, [joined(mB, project, S, 1), joined(mB, project, T, 1, [A, B], 1)])).toEqual([]);
+  });
+
   it('is one of a session the hub never bound; a listing alone binds it', async () => {
     const project = await opened();
     const S = newSession();
@@ -188,37 +204,78 @@ describe('a batch sent again', () => {
     expect(await upload(mC, project, [joined(mC, project, S, 1)])).toEqual([]);
   });
 
+  /** The registry's own call for `events` of `mA`, as the Project makes it: what stands where that one was reset before it stored them. */
+  async function registryOnly(project: string, S: string, ...events: LogEvent[]): Promise<boolean[]> {
+    const snapshots = events.map((e) => {
+      const body = createHash('sha256').update(canonicalize(e)).digest('hex');
+      const move = e.kind === 'moved' ? { move: { to: mB.machine.ref, home: e.home, body, refs: [] } } : {};
+      return { session: S, audience: e.audience ?? null, policyRev: e.policyRev ?? 0, created: e.created ?? e.ts, at: { project, writer: e.writer, seq: e.seq }, ...move };
+    });
+    return (await hub.registryRpc<{ value: { taken: boolean[] } }>('policies', { machine: 'move-a', sessions: [], snapshots })).value.taken;
+  }
+
   it('is stored whole where the registry took it and the project was reset before it stored it, whole or in parts', async () => {
     for (const parts of [1, 2]) {
       const project = await opened();
       const S = newSession();
-      expect(await upload(mA, project, [joined(mA, project, S, 1)])).toEqual([]);
-      const batch = [state(mA, project, S, 2), moved(mA, project, S, 3, mB, 1)];
-      const at = (e: LogEvent) => ({ project, writer: e.writer, seq: e.seq });
-      const policy = { session: S, audience: null, policyRev: 0, created: batch[0].ts };
-      const body = createHash('sha256').update(canonicalize(batch[1])).digest('hex');
-      const answer = await hub.registryRpc<{ value: { taken: boolean[] } }>('policies', { machine: 'move-a', sessions: [], snapshots: [{ ...policy, at: at(batch[0]) }, { ...policy, at: at(batch[1]), move: { to: mB.machine.ref, home: 1, body } }] });
-      expect(answer.value.taken).toEqual([true, true]);
+      const { A, B } = o;
+      expect(await upload(mA, project, [joined(mA, project, S, 1, [A, B], 1)])).toEqual([]);
+      // A snapshot in one stream, the next revision's in another, and the move there.
+      const batch = [state(mA, project, S, 2, [A, B], 1), state(mA, project, S, 1, [A], 2), moved(mA, project, S, 2, mB, 1, [A])];
+      expect(await registryOnly(project, S, ...batch)).toEqual([true, true, true]);
       for (const events of parts === 1 ? [batch] : batch.map((e) => [e])) expect(await upload(mA, project, events)).toEqual([]);
-      expect(lastHave(mA, project)).toMatchObject({ have: { [`move-a/${S}`]: 3 } });
       // The move stands once, and another event at that writer is a foreign one.
-      expect(reasons(await upload(mA, project, [state(mA, project, S, 4)]))).toEqual(['not-reachable@4']);
-      expect(await upload(mB, project, [joined(mB, project, S, 1)])).toEqual([]);
+      expect(reasons(await upload(mA, project, [state(mA, project, S, 3, [A], 2)]))).toEqual(['not-reachable@3']);
+      expect(await upload(mB, project, [joined(mB, project, S, 1, [A], 2)])).toEqual([]);
+      expect(await row(S)).toMatchObject({ audience: [A], policyRev: 2 });
     }
   });
 
-  it('is refused `state-unavailable` while the registry is on the code before `moved`, and taken once it is not', async () => {
+  it('takes no other snapshot at the place of one it took before the move', async () => {
     const project = await opened();
     const S = newSession();
     expect(await upload(mA, project, [joined(mA, project, S, 1)])).toEqual([]);
-    const batch = [state(mA, project, S, 2), moved(mA, project, S, 3, mB, 1)];
+    const [sent, move] = [state(mA, project, S, 2), moved(mA, project, S, 3, mB, 1)];
+    expect(await registryOnly(project, S, sent, move)).toEqual([true, true]);
+    expect(reasons(await upload(mA, project, [state(mA, project, S, 2, undefined, 7), move]))).toEqual(['not-reachable@2']);
+    expect(await upload(mB, project, [joined(mB, project, S, 1)])).toEqual([]);
+  });
+
+  it('is refused `state-unavailable` whole while the registry is on the code before `moved`, which it changes nothing of, and taken once it is not', async () => {
+    const project = await opened();
+    const S = newSession();
+    expect(await upload(mA, project, [joined(mA, project, S, 1)])).toEqual([]);
+    const before = await row(S);
+    const batch = [state(mA, project, S, 2, undefined, 1), moved(mA, project, S, 3, mB, 1, undefined, { policyRev: 5 })];
     await hub.registryLacks('moved');
     try {
-      expect(reasons(await upload(mA, project, batch))).toEqual(['state-unavailable@3']);
+      expect(reasons(await upload(mA, project, batch))).toEqual(['state-unavailable@2']);
+      expect(await row(S)).toEqual(before);
+      // A batch with no `moved` is that code's as it always was.
+      expect(await upload(mA, project, [say(mA, project, newSession(), 1, [S])])).toEqual([]);
     } finally {
       await hub.registryLacks(null);
     }
     expect(await upload(mA, project, batch)).toEqual([]);
     expect(await upload(mB, project, [joined(mB, project, S, 1)])).toEqual([]);
+  });
+
+  it('is not handed to a project on the code before `moved`: the connection ends, and the machine sends it again', async () => {
+    const project = await opened();
+    const S = newSession();
+    const m = await o.org.machine('move-old', { capabilities: AUDIENCE });
+    await m.sync(project);
+    expect(await upload(m, project, [joined(m, project, S, 1)])).toEqual([]);
+    await hub.stateCache(project, { lacksMoves: true });
+    const batch = [moved(m, project, S, 2, mB, 1)];
+    m.send([{ t: 'events', project, events: batch }]);
+    await expect.poll(() => m.endpoint.ends.length).toBe(1);
+    await hub.stateCache(project, { lacksMoves: false });
+    await m.connect();
+    await m.settled(project);
+    expect(lastHave(m, project).have[`move-old/${S}`]).toBe(1);
+    expect(await upload(m, project, batch)).toEqual([]);
+    expect(await upload(mB, project, [joined(mB, project, S, 1)])).toEqual([]);
+    m.close();
   });
 });

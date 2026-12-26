@@ -59,9 +59,10 @@
 //     signed when it hashes to the writer's digest. Provenance references whose session's audience doesn't contain the
 //     event's are written null before signing (the attestation's spawner left out), and the ledger keeps what was
 //     signed, so a resend is byte for byte and the audience frozen. A `moved`, which gives a session to another machine
-//     (docs/doperpowers/plans/2026-12-27-session-transfer.md), gains the `policyRev` a snapshot does, and once signed the
-//     cache is told of it (`#leave`). An upload naming a session the cache hasn't
-//     confirmed while its rebuild is incomplete, or a stream event while the hub's welcome lacks `audience`, is held:
+//     (docs/doperpowers/plans/2026-12-27-session-transfer.md), gains the `policyRev` a snapshot does, and is
+//     kept in the cache until a `have` says whether the hub took it (`#offer`). An upload naming a session the cache hasn't
+//     confirmed while its rebuild is incomplete, a stream event while the hub's welcome lacks `audience`, or a `moved`
+//     while it lacks `moved`, is held:
 //     neither signed nor refused, its position a parked hole released when the cache or the hub can decide it.
 //   - Down: the hub's tombstone of a withheld position goes to sminos as `spent {reason: 'withheld'}` in stream order,
 //     and every verified snapshot of a remote session, and `moved` of one, feeds the policy cache, passed down or not. To an sminos whose
@@ -125,7 +126,7 @@ type Judged =
   | { spent: SpentReason; reason: Rejected['reason']; message: string }
   | { hold: string; read?: string };
 
-const HUB_LACKS_STREAMS = "the hub's welcome advertises no audience streams";
+const HUB_LACKS = "the hub's welcome advertises no audience streams, or no `moved`";
 
 /** How many arriving events the relay holds at most, and how long each, while their verdict waits on the head. */
 export const HOLD_MAX = 1000;
@@ -162,6 +163,8 @@ export type RelayContext = {
   streamsDown?(): boolean;
   /** Whether the hub's RL1 welcome advertised `audience`: only then do stream events go up (D9). Absent: no. */
   hubStreams?(): boolean;
+  /** Whether the hub's RL1 welcome advertised `moved`: only then does a `moved` go up. Absent: no. */
+  hubMoves?(): boolean;
   /** Whether the policy cache's rebuild is incomplete (link.ts): an unconfirmed session's upload is held meanwhile. */
   rebuilding?(): boolean;
   /** A remote session's policy moved in the cache. */
@@ -175,11 +178,13 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const isWriterName = (writer: string) => /^[^/]+\/.+$/.test(writer) && writer.length <= 256 && ![...writer].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
 
 export class LogRelay {
-  readonly #ctx: RelayContext & Required<Pick<RelayContext, 'cache' | 'streamsDown' | 'hubStreams' | 'rebuilding'>>;
+  readonly #ctx: RelayContext & Required<Pick<RelayContext, 'cache' | 'streamsDown' | 'hubStreams' | 'hubMoves' | 'rebuilding'>>;
   /** The projects sminos opened on this connection: their latest hello, and their close on RL1. */
   readonly #projects = new Map<string, { hello: { name: string; have: Record<string, number>; follow?: boolean }; close: () => void }>();
   /** Projects whose first `have` since the RL1 welcome is still to come. */
   readonly #fresh = new Set<string>();
+  /** Each project's latest `have` on this connection: how far the hub holds each writer, and what it withheld. */
+  readonly #haves = new Map<string, { have: Record<string, unknown>; withheld: Record<string, unknown> }>();
   /** Each machine name's newest relayed event time (the org directory's `seen`). */
   readonly #seen = new Map<string, string>();
   /**
@@ -196,13 +201,13 @@ export class LogRelay {
   #retries = 0;
 
   constructor(ctx: RelayContext) {
-    this.#ctx = { cache: new PolicyCache(null, ctx.log), streamsDown: () => false, hubStreams: () => false, rebuilding: () => false, ...ctx };
+    this.#ctx = { cache: new PolicyCache(null, ctx.log), streamsDown: () => false, hubStreams: () => false, hubMoves: () => false, rebuilding: () => false, ...ctx };
     this.#uplink = new Uplink({
       send: (frame) => this.#toHub(frame),
       writable: () => ctx.hub.writable?.() ?? Promise.resolve(),
       toSminos: (frame) => this.#toSminos(frame),
       signed: (project, writer, seq) => ctx.ledger.get(project, writer, seq) !== null,
-      waits: (writer) => this.#streamHeld(writer),
+      waits: (event) => this.#hubLacks(event),
       now: () => ctx.now(),
       log: (line) => ctx.log(line),
       limits: ctx.uplink,
@@ -325,6 +330,7 @@ export class LogRelay {
     for (const { close } of this.#projects.values()) close();
     this.#projects.clear();
     this.#fresh.clear();
+    this.#haves.clear();
     this.#held.clear();
     this.#uplink.ended();
   }
@@ -388,8 +394,8 @@ export class LogRelay {
     const held = this.#ctx.ledger.get(project, writer, seq);
     if (held !== null) {
       if (held.hash === hash) {
-        this.#leave(form, held);
-        return this.#streamHeld(writer) ? { hold: HUB_LACKS_STREAMS } : { event: rebuilt(form, held) };
+        this.#offer(project, e, form, held);
+        return this.#hubLacks(e) ? { hold: HUB_LACKS } : { event: rebuilt(form, held) };
       }
       this.#ctx.log(`endpoint: sminos uploaded another body at ${writer}:${seq} in project ${project}, where the endpoint signed one already: refused (conflict), not signed again`);
       return { reason: 'conflict', message: `${writer}:${seq} was signed with another body` };
@@ -397,7 +403,7 @@ export class LogRelay {
     const judged = await this.#judge(project, e, form, org);
     if ('refuse' in judged) return { reason: judged.reason ?? 'audience', message: judged.refuse };
     if ('hold' in judged) return judged;
-    if (this.#streamHeld(writer)) return { hold: HUB_LACKS_STREAMS };
+    if (this.#hubLacks(e)) return { hold: HUB_LACKS };
     const session = sessionOfWriter(writer);
     const member = session === null ? null : this.#ctx.members.get(session);
     const now = new Date(this.#ctx.now());
@@ -414,17 +420,18 @@ export class LogRelay {
     const signed = await signEvent({ org: org.head.org, project }, body, key.key.privateKey, key.key.pub);
     const mac = await this.#ctx.legacy.mac(project, signed);
     const kept: Signature = { ...signature, sig: signed.sig, ...(mac === null ? {} : { mac }) };
+    this.#offer(project, e, form, kept);
     this.#ctx.ledger.put(project, writer, seq, kept);
-    this.#leave(form, kept);
     return { event: rebuilt(form, kept) };
   }
 
   /**
-   * Whether `writer`'s events wait for the hub (D9): a stream's while the hub's welcome lacks `audience`. Checked at
-   * signing, at a resend of what the ledger signed, and again by the uplink as each upload leaves.
+   * Whether `event` waits for the hub: a stream's (D9) while the hub's welcome lacks `audience`, a `moved` while it lacks
+   * `moved`, which that hub would store and bind nothing by. Checked at signing, at a resend of what the ledger signed,
+   * and again by the uplink as each upload leaves.
    */
-  #streamHeld(writer: string): boolean {
-    return streamOf(writer).digest !== null && !this.#ctx.hubStreams();
+  #hubLacks(event: Record<string, unknown>): boolean {
+    return (streamOf(event.writer as string).digest !== null && !this.#ctx.hubStreams()) || (event.kind === 'moved' && !this.#ctx.hubMoves());
   }
 
   #audiences(org: { head: OrgState; certificates: Certificates; ref: string }): AudienceContext {
@@ -472,16 +479,27 @@ export class LogRelay {
     return { audience, ...(snapshot && member?.policyRev !== undefined ? { policyRev: member.policyRev } : {}), redact: redacted, spawner };
   }
 
-  /**
-   * An own `moved` told to the policy cache once signed, and again when it is sent again (a restart may have come
-   * between): the session is another machine's from here on. `kept`, what the ledger holds of it; null, none.
-   */
-  #leave(form: Record<string, unknown>, kept: Signature | null): void {
+  /** An own `moved` offered to the policy cache, as it is signed, sent again or read back. `kept`, what the ledger holds
+   * of it; null, none. */
+  #offer(project: string, { writer, seq }: { writer: string; seq: number }, form: Record<string, unknown>, kept: Signature | null): void {
     const move = movedOf(form);
     const own = this.#ctx.org()?.ref;
     if (move === null || own === undefined || typeof form.created !== 'string') return;
     const policy = kept === null ? null : { audience: kept.audience ?? null, policyRev: kept.policyRev ?? 0, created: form.created, owners: kept.attest?.owners ?? [] };
-    if (this.#ctx.cache.leave(move.session, { from: own, to: move.to, home: move.home, created: form.created }, policy)) this.#ctx.policyChanged?.(move.session);
+    this.#ctx.cache.offer({ session: move.session, move: { from: own, to: move.to, home: move.home }, policy, project, writer, seq });
+  }
+
+  /** The moves offered in `project`, each settled where the hub's latest `have` covers its place. */
+  #settleMoves(project: string): void {
+    const held = this.#haves.get(project);
+    if (held === undefined) return;
+    const verdict = (writer: string, seq: number) => {
+      if (!((held.have[writer] as number) >= seq)) return null;
+      const ranges = held.withheld[writer];
+      const withheld = Array.isArray(ranges) && ranges.some((r) => (Array.isArray(r) ? r[0] <= seq && seq <= r[1] : r === seq));
+      return withheld ? 'withheld' : 'taken';
+    };
+    for (const session of this.#ctx.cache.answered(project, verdict)) this.#ctx.policyChanged?.(session);
   }
 
   /** An `unlisted` notice (D6): a local session's, under its own namespace, its audience the members its change withdraws. */
@@ -506,6 +524,10 @@ export class LogRelay {
     if (frame.t === 'events') return this.#arrived(frame.project, frame.events);
     // A gap the hub names in what the endpoint signed: a hole, asked for once there is room (uplink.ts).
     if (frame.t === 'resend' && typeof frame.writer === 'string' && isLogSeq(frame.from) && this.#uplink.resend(frame.project, frame.writer, frame.from)) return;
+    if (frame.t === 'have' && isObject(frame.have)) {
+      this.#haves.set(frame.project, { have: frame.have, withheld: isObject(frame.withheld) ? frame.withheld : {} });
+      this.#settleMoves(frame.project); // before sminos reads the same in it
+    }
     this.#toSminos(frame);
     const refusal = frame.t === 'refused' && isObject(frame.refusal) ? frame.refusal : null;
     if (refusal !== null && typeof refusal.writer === 'string' && typeof refusal.reason === 'string') this.#uplink.refused(frame.project, refusal.writer, isLogSeq(refusal.seq) ? refusal.seq : 0, refusal.reason);
@@ -584,9 +606,9 @@ export class LogRelay {
     if (org === null || name === null || this.#own(org.head, org.ref, name)) return;
     const move = movedOf(e);
     if (e.kind === 'moved') {
-      if (move === null || typeof e.created !== 'string') return;
+      if (move === null) return;
       this.#durable();
-      if (this.#ctx.cache.move(session, { from: wrapped.signer.ref, to: move.to, home: move.home, created: e.created }, rebuild)) this.#ctx.policyChanged?.(session);
+      if (this.#ctx.cache.move(session, { from: wrapped.signer.ref, to: move.to, home: move.home }, rebuild)) this.#ctx.policyChanged?.(session);
       return;
     }
     const { digest } = streamOf(e.writer);
@@ -601,7 +623,8 @@ export class LogRelay {
   /**
    * A page of `snapshots?` (D7's rebuild): each stored snapshot verified again here, as an arriving one is, and taken
    * into the cache; sminos carries them and is never their source. What doesn't verify now is left out. This machine's
-   * own `moved`s come as sminos wrote them, its to say, with what the ledger signed at their positions.
+   * own `moved`s come as sminos wrote them, and count once the hub's `have` answers for their places; one the ledger
+   * signed with another body does not.
    */
   async snapshots(project: string, events: unknown): Promise<void> {
     if (!Array.isArray(events)) return;
@@ -613,7 +636,10 @@ export class LogRelay {
       if (name === null) continue;
       if (this.#own(org.head, org.ref, name)) {
         const form = movedOf(raw) === null ? null : uploadForm(raw);
-        if (form !== null && isLogSeq(raw.seq)) this.#leave(form, this.#ctx.ledger.get(project, raw.writer, raw.seq));
+        if (form === null || !isLogSeq(raw.seq)) continue;
+        const at = { writer: raw.writer, seq: raw.seq };
+        const kept = this.#ctx.ledger.get(project, at.writer, at.seq);
+        if (kept === null || kept.hash === hashOf(form)) this.#offer(project, at, form, kept);
         continue;
       }
       if (!isSig(raw.sig)) continue;
@@ -627,6 +653,7 @@ export class LogRelay {
       const owners = await verifiedOwners(signed, org.head, org.certificates, this.#ctx.log);
       this.#feed({ event, signer, ...(owners === undefined ? {} : { owners }) }, true);
     }
+    this.#settleMoves(project);
   }
 
   /** An arriving event kept for a head that can judge it (see the header), within the hold's bounds; false once let go. */
@@ -749,6 +776,15 @@ export class LogRelay {
     const k = machineNameKey(name);
     const held = this.#seen.get(k);
     if (held === undefined || at > held) this.#seen.set(k, at);
+  }
+}
+
+/** `bodyHash`, null for a body no hash can be made of. */
+function hashOf(form: Record<string, unknown>): string | null {
+  try {
+    return bodyHash(form);
+  } catch {
+    return null;
   }
 }
 

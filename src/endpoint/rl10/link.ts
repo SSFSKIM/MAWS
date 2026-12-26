@@ -341,9 +341,12 @@ export class Rl10 {
       cache: this.cache,
       streamsDown: () => this.#streams,
       hubStreams: () => ctx.hub.capabilities?.includes(RL1_CAPABILITIES.audience) === true,
+      hubMoves: () => this.#hubMoves,
       rebuilding: () => this.#rebuild.incomplete,
       policyChanged: (session) => {
-        this.#tellRemote(session);
+        // One that came back is held here again, where its history starts anew.
+        if (this.members.get(session) === null) this.#tellRemote(session);
+        else void this.#recordMoved(session).catch((error: Error) => ctx.log(`endpoint: the audience of session ${session.slice(0, 64)} could not be computed: ${error.message}`));
         this.relay.release();
       },
     });
@@ -407,6 +410,11 @@ export class Rl10 {
   /** Whether sminos's hello on this connection advertised `moved` (the header's session transfer). */
   get #moves(): boolean {
     return this.#sminos.includes(MOVED_CAPABILITY);
+  }
+
+  /** Whether the hub connected now takes `moved`. */
+  get #hubMoves(): boolean {
+    return this.#ctx.hub.capabilities?.includes(RL1_CAPABILITIES.moved) === true;
   }
 
   /** Phase 3: whether the connected sminos daemon advertised `peer-rpc` on this RL10 connection. */
@@ -906,7 +914,7 @@ export class Rl10 {
       // The project registry (§D): `complete` and the locations, to an sminos that reads them
       const locations = this.#locations ? registry.locations : null;
       // The session transfer: whether the hub connected now takes `moved`, to an sminos that moves sessions
-      const hub = this.#moves ? { hub_takes_moved: this.#ctx.hub.capabilities?.includes(RL1_CAPABILITIES.moved) === true } : {};
+      const hub = this.#moves ? { hub_takes_moved: this.#hubMoves } : {};
       const org = this.#locations ? { ...directory, ...hub, complete: registry.complete, ...(locations === null ? {} : { locations }) } : { ...directory, ...hub };
       const told = { revoked: JSON.stringify(revoked), org: JSON.stringify(org) };
       if (always || this.#told?.revoked !== told.revoked) this.send({ t: 'revoked', ...revoked });
@@ -938,9 +946,12 @@ export class Rl10 {
           else this.#tellRemote(frame.session); // one given to another machine: what that machine says of it from here on
         }
         return this.#tellProjects();
-      case 'restated':
+      case 'restated': {
+        const held = this.members.sessions();
         await this.members.restated();
+        for (const session of held) this.#tellRemote(session); // one left out, given to another machine while sminos was away
         return this.#tellProjects();
+      }
       case 'locations-kept':
         return this.#locationsKept(frame);
       case 'pending':
