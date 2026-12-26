@@ -76,8 +76,8 @@ function Sheet({ route }: { route: Extract<Route, { at: 'sheet' }> }) {
   const { sheets, presses } = copiedSheets(copy, route.machine);
   const at = sheetAt(sheets, held, new Set(copy.records(route.machine, 'question').map((read) => read.envelope.id)), route.id);
   if (at.is === 'reading') return null;
-  // A sheet that left with its session: an answer this Mac refused says where it went
-  if (at.is === 'none') return <Note text={presses.map((press) => (press.record === route.id ? movedAway(press.standing) : null)).find((text) => text !== null) ?? SHELL.noSheet} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
+  // A sheet that left with its session: the last answer this Mac refused says where it went
+  if (at.is === 'none') return <Note text={presses.map((press) => (press.record === route.id ? movedAway(press.standing) : null)).findLast((text) => text !== null) ?? SHELL.noSheet} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
   const machine = { ref: held.ref, name: held.name };
   const { sheet } = at;
   const others = <OtherSheets machine={machine.ref} others={otherSheets(sheets, route.id, sheet.session)} />;
