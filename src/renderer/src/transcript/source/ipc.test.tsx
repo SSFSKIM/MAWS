@@ -22,6 +22,7 @@ import { RowView } from '../view/rows/Row';
 import { BACKFILL_WAIT_MS, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
+import { isLight, lightOf, unmarked } from '@shared/graph/light-event'; // RW5
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913
@@ -3171,5 +3172,82 @@ describe('a history read of a session on this Mac that failed for a transport re
     await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
     expect(reads(fake)).toHaveLength(1);
     for (const name of ['session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
+  });
+});
+
+// RW5 (launch.ts): what is drawn of a launch held in part, and that its content comes to equal the whole, is
+// src/engine-host/light-launch.test.ts'; here, its reads through the store: what a failed one and a relaunch leave
+describe('a launch that opens light', () => {
+  const LONG = 'word '.repeat(200);
+  const launch = (name: string) => {
+    const b = builder();
+    b.emit('session.started', { cwd: '/w', engineVersion: '1' } as never);
+    b.turn(`${name}-u1`, LONG);
+    b.text(`${name}-m1`, 0, LONG);
+    b.end([`${name}-u1`]);
+    b.turn(`${name}-u2`, `${name}: go on`);
+    b.text(`${name}-m2`, 0, LONG);
+    b.text(`${name}-m3`, 0, 'Nearly there.');
+    const light = b.events.flatMap((event, at) => {
+      const cut = lightOf(event);
+      return isLight(cut) ? [{ at, event: unmarked(cut), cuts: cut.light.map(([where, length]): [string, number] => [where, length]) }] : [];
+    });
+    const events = b.events.map((event, at) => light.find((one) => one.at === at)?.event ?? event);
+    const opening = { launchId: name, events, light: light.map(({ at, cuts }) => ({ at, cuts })), lastSeq: b.events.length - 1, lightThrough: light.at(-1)!.event.seq };
+    return { whole: b.events, answer: { ok: true, value: { opening } } as never, texts: () => useTranscriptStore.getState().rows(APP).flatMap((row) => (row.kind === 'assistant_text' ? [row.markdown] : [])) };
+  };
+  const drawnWhole = (events: SessionEvent[]) => rowsOf(applyEvents(createState(null, null), events));
+
+  it('draws the last whole rows; a read that failed can be asked again; and a relaunch in the middle of one ends in the new launch', async () => {
+    vi.stubGlobal('__maws_lightOpening', true);
+    onTestFinished(() => vi.unstubAllGlobals());
+    const fake = fakeClient();
+    const last = () => fake.calls.at(-1)!;
+    const store = useTranscriptStore.getState();
+    const source = ipcSourceOver(fake.client, APP);
+    const pages = () => source.older!.state.getState();
+    const [first, second] = [launch('one'), launch('two')];
+
+    const hydrated = store.attach(APP, source);
+    expect(last().name).toBe('session.opening');
+    last().answer(first.answer);
+    await hydrated;
+    expect(first.texts()).toEqual(['Nearly there.']);
+    expect(pages()).toMatchObject({ more: true, unread: true, olderFailed: null });
+
+    await vi.waitFor(() => expect(last().name).toBe('session.content')); // the running turn's, ahead of the reader
+    last().answer({ ok: false, error: { code: 'timeout', message: 'too slow' } } as never);
+    await vi.waitFor(() => expect(pages()).toMatchObject({ loadingOlder: false, olderFailed: null }));
+
+    store.loadOlder(APP);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(3));
+    last().answer({ ok: false, error: { code: 'timeout', message: 'too slow' } } as never);
+    await vi.waitFor(() => expect(pages()).toMatchObject({ loadingOlder: false, unread: true, olderFailed: 'too slow' }));
+    store.loadOlder(APP);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(4));
+    expect(last().input).toMatchObject({ launchId: 'one', after: 1 });
+    last().answer({ ok: true, value: { page: { events: first.whole.slice(2, 8), lastSeq: 7, complete: true } } } as never);
+    await vi.waitFor(() => expect(store.rows(APP)).toEqual(drawnWhole(first.whole)));
+    expect(pages()).toMatchObject({ more: false, olderFailed: null });
+
+    // read again light, it holds what it read of the launch; then its process is another
+    store.detach(APP);
+    const again = store.attach(APP, source);
+    last().answer(first.answer);
+    await again;
+    expect(store.rows(APP)).toEqual(drawnWhole(first.whole));
+    store.detach(APP);
+    const relaunched = store.attach(APP, source);
+    last().answer(second.answer);
+    await relaunched;
+    store.loadOlder(APP);
+    await vi.waitFor(() => expect(last().name).toBe('session.content'));
+    const third = launch('three');
+    last().answer({ ok: true, value: { page: null } } as never);
+    await vi.waitFor(() => expect(last().name).toBe('session.opening'));
+    last().answer(third.answer);
+    await vi.waitFor(() => expect(third.texts()).toEqual(['Nearly there.']));
+    expect(store.rows(APP).every((row) => row.kind !== 'user' || row.text.startsWith('three'))).toBe(true);
+    store.detach(APP);
   });
 });

@@ -7,13 +7,17 @@ import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../test/support/fixtures';
-import { launchOf } from '../../test/support/launches';
+import { launchOf, numbers } from '../../test/support/launches';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
+import type { ContentPage } from '@shared/ipc/schema/session';
 import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../renderer/src/transcript/model/cells';
 import { rowsOf, withAllExpanded } from '../renderer/src/transcript/model/derive';
-import { applyEvents, createState, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
+import type { Row } from '../renderer/src/transcript/model/rows';
+import { applyEvents, createState, replaceEvents, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
+import { LaunchPages } from '../renderer/src/transcript/source/launch';
+import { HistoryPager } from '../renderer/src/transcript/source/older';
 import { LightLaunch, NEWEST_BYTES, type Opening } from './light-launch';
 import { Normalizer } from './normalizer';
 
@@ -45,7 +49,7 @@ function differences(whole: unknown, light: unknown, at = ''): string[] {
 }
 
 const presentOf = ({ state, graph }: Reading) => {
-  const held = Object.fromEntries(Object.entries(state).filter(([key]) => !['memo', 'lineage', 'ui', 'seen'].includes(key))); // what the reader keeps for itself
+  const held = Object.fromEntries(Object.entries(state).filter(([key]) => !['memo', 'lineage', 'ui', 'seen', 'cut'].includes(key))); // what the reader keeps for itself
   return plain({ held, running: runningTurn(state), graph: { ...graph } });
 };
 const sameReading = (whole: Reading, light: Reading, at: string) => {
@@ -85,9 +89,48 @@ const rowsApart = (events: readonly SessionEvent[]): SessionEvent[][] => {
 const STANDING = ['id', 'turnId', 'kind', 'at', 'state', 'status', 'statuses', 'startedAt', 'endedAt', 'cause', 'origin', 'waiting', 'waits', 'exited', 'pending', 'unread', 'steer', 'dropped', 'answer', 'direction', 'flow', 'class', 'away', 'toolCalls', 'denied', 'autoDenied', 'hiddenRows', 'boundaryKind', 'severity', 'scope', 'from', 'to', 'agents', 'told'] as const;
 const whoOf = ({ result, resultText, parties, recipient, sender }: Record<string, unknown>) => ({ result, resultText, parties, recipient, sender });
 const standingOf = (state: TranscriptState): unknown[] =>
-  rowsOf(withAllExpanded(state))
+  rowsOf(withAllExpanded({ ...state, cut: null })) // every row, those a reader does not draw yet too
     .flatMap((row): object[] => (row.kind === 'group' ? row.cells : [row]))
     .map((row) => ('kind' in row && (row.kind === 'question' || row.kind === 'ask' || row.kind === 'sheet') ? row : Object.fromEntries(STANDING.flatMap((key) => (key in row ? [[key, (row as Record<string, unknown>)[key]]] : [])).concat('peer' in row ? [['who', whoOf(row.peer as Record<string, unknown>)]] : []))));
+
+// The rows the reader draws of a launch it holds in part, and those of the whole launch they are to equal: the last ones,
+// but for a prompt that waits for its turn and has no text yet, and for the time above the first
+function drawnOf(state: TranscriptState, whole: TranscriptState): { rows: Row[]; of: Row[] } {
+  const untold = new Set([...state.turns.values()].filter((turn) => turn.state === 'open' && !turn.accepted && turn.events.some((event) => state.cut?.unread.has(event.id))).map((turn) => turn.id));
+  const rows = rowsOf(withAllExpanded(state)).filter((row) => row.kind !== 'time');
+  const of = rowsOf(withAllExpanded(whole)).filter((row) => row.kind !== 'time' && !(row.turnId !== null && untold.has(row.turnId)));
+  return { rows, of: of.slice(of.length - rows.length) };
+}
+// Of a row whose drawn form is marked as part of the whole one, what the part tells of it
+const knownOf = (drawn: readonly Row[]) => {
+  const large = new Set(drawn.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : [])).flatMap((cell) => (cell.large === undefined ? [] : [cell.toolUseId])));
+  const parts = new Map(drawn.flatMap((row) => (row.kind === 'group' && row.partial ? [[row.id, row.cells.length] as const] : [])));
+  const ends = new Set(drawn.flatMap((row) => (row.kind === 'divider' && row.partial ? [row.id] : [])));
+  const cellOf = (cell: object & { toolUseId: unknown; status: unknown }) => (large.has(cell.toolUseId as never) ? { call: cell.toolUseId, status: cell.status } : cell);
+  return (row: Row): unknown => {
+    if (row.kind === 'cell') return cellOf(row);
+    if (row.kind === 'divider' && ends.has(row.id)) return { id: row.id, state: row.state, startedAt: row.startedAt, endedAt: row.endedAt, usage: row.summary.usage };
+    if (row.kind !== 'group') return row;
+    const part = parts.get(row.id);
+    const cells = row.cells.slice(part === undefined ? 0 : row.cells.length - part).map(cellOf);
+    return part === undefined && cells.every((cell) => 'id' in cell) ? { ...row, cells } : { id: row.id, state: row.state, cells };
+  };
+};
+/** As `SessionStream.content` pages: whole rows within the bytes, and a row that alone passes them left out. */
+function pageOf(events: SessionEvent[], through: number, maxBytes: number): ContentPage {
+  const taken: SessionEvent[] = [];
+  let bytes = 0;
+  for (const row of rowsApart(events)) {
+    const size = Buffer.byteLength(JSON.stringify(row));
+    if (bytes + size > maxBytes) {
+      if (taken.length > 0) return { events: taken, lastSeq: taken.at(-1)!.seq!, complete: false };
+      return { events: [], lastSeq: row[0]!.seq!, complete: false, omitted: { events: row.length, bytes: size, seq: row[0]!.seq } };
+    }
+    taken.push(...row);
+    bytes += size;
+  }
+  return { events: taken, lastSeq: taken.at(-1)?.seq ?? through, complete: true };
+}
 
 const BY_HAND = process.env.LIGHT_LAUNCHES;
 const LAUNCHES = Number(BY_HAND ?? 12);
@@ -118,6 +161,61 @@ describe('an opening of a made-up launch', () => {
       expect(rowsOf(withAllExpanded(read(opened.map((event) => content.get(event.id)!)).state)), name).toEqual(rowsOf(withAllExpanded(whole)));
     }
   });
+
+  it('is drawn from its last row still light on, as the whole launch is there, while its content comes in any order between live events; and as the whole launch once it is held', async () => {
+    let partial = 0;
+    let heads = 0;
+    for (const [n, { name, events }] of launches.entries()) {
+      const random = numbers(n + 1);
+      const rows = rowsApart(events);
+      const from = Math.floor(rows.length * (0.3 + 0.6 * random()));
+      const light = new LightLaunch(4096);
+      const pushed: SessionEvent[] = [];
+      const push = (row: SessionEvent[]) => {
+        light.push(row);
+        pushed.push(...row);
+      };
+      rows.slice(0, from).forEach(push);
+      const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), {
+        opening: async () => {
+          const { events: opened, lastSeq, lightThrough } = light.opening();
+          return { launchId: 'l', events: opened.map((event) => (isLight(event) ? unmarked(event) : event)), light: opened.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : [])), lastSeq, lightThrough };
+        },
+        content: async ({ after, through, maxBytes }) => pageOf(pushed.filter((event) => event.seq! > after && event.seq! <= through && light.holds(event)), through, maxBytes),
+      }, 3000);
+      const opened = (await pages.open(() => []))!;
+      let state = applyEvents(createState(null, null), opened.events);
+      pages.onContent((content) => (state = replaceEvents(state, content)));
+      const same = (at: string) => {
+        const { rows: drawn, of } = drawnOf(state, applyEvents(createState(null, null), pushed));
+        partial += drawn.filter((row) => 'partial' in row && row.partial !== undefined).length;
+        heads += drawn.filter((row) => row.kind === 'cell' && row.large !== undefined).length;
+        expect(drawn.map(knownOf(drawn)), `${name}, ${at}`).toEqual(of.map(knownOf(drawn)));
+      };
+      same(`opened at row ${from}`);
+      const reads: Promise<unknown>[] = [];
+      for (let at = from; at < rows.length || pages.state.getState().unread; ) {
+        const act = random();
+        const { cut, order, turns } = state;
+        if (at < rows.length && act < 0.7) {
+          push(rows[at]!);
+          state = applyEvents(state, rows[at]!);
+          at += 1;
+        } else if (act < 0.8) reads.push(Promise.resolve(pages.loadOlder()));
+        else if (act < 0.87) reads.push(pages.whole(turns.get(order[Math.floor(random() * order.length)]!)!.events.map((event) => event.id)));
+        else if (act < 0.94) pages.ahead(new Set([...(cut?.unread ?? [])].filter(() => random() < 0.3)));
+        else await Promise.all(reads.splice(0));
+        for (let turn = random() * 6; turn > 0; turn -= 1) await Promise.resolve();
+        if (random() < 0.15) same(`with ${at} of ${rows.length} rows`);
+      }
+      await Promise.all(reads);
+      expect(await pages.whole([...(state.cut?.heads ?? [])])).toBe('whole');
+      const whole = read(events);
+      expect(rowsOf(withAllExpanded(state)), `${name}, all read`).toEqual(rowsOf(withAllExpanded(whole.state)));
+      sameReading(whole, { state, graph: whole.graph }, `${name}, all read`);
+    }
+    expect([partial, heads].every((count) => count > 0), 'some of them were drawn in part, and some by a head').toBe(true);
+  }, 60_000);
 
   it('holds of the kinds of event all that the made-up launches are to have', () => {
     const kinds = new Set(launches.flatMap(({ events }) => events.map((event) => event.kind)));

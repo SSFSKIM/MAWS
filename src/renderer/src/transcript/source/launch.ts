@@ -52,6 +52,7 @@ export class LaunchPages implements OlderPages {
   constructor(
     private readonly pager: HistoryPager,
     private readonly source: LaunchReads,
+    private readonly step = CONTENT_STEP,
   ) {
     pager.state.subscribe(() => this.tell());
   }
@@ -117,13 +118,13 @@ export class LaunchPages implements OlderPages {
     if (!this.state.getState().loadingOlder) void this.bring(() => this.newest([...this.unread.values()]));
   }
 
-  /** What of `ids` is not whole, ahead of the reader: the newest `CONTENT_STEP` of it, a head that fits in it too. Its failure is not said: nobody asked, and the reader's own step asks again. */
+  /** What of `ids` is not whole, ahead of the reader: the newest step of it, a head that fits in it too. Its failure is not said: nobody asked, and the reader's own step asks again. */
   ahead(ids: ReadonlySet<EventId>): void {
     const of = (events: ReadonlyMap<EventId, LightEvent>) => [...events.values()].filter((event) => ids.has(event.id));
     void this.bring(async () => {
       const unread = of(this.unread);
       await this.newest(unread);
-      let room = CONTENT_STEP - unread.reduce((sum, event) => sum + cutLength(event), 0);
+      let room = this.step - unread.reduce((sum, event) => sum + cutLength(event), 0);
       for (const head of of(this.heads).reverse()) {
         if ((room -= cutLength(head)) < 0) return;
         await this.alone(head);
@@ -203,7 +204,7 @@ export class LaunchPages implements OlderPages {
 
   private newest(events: LightEvent[]): Promise<void> {
     let size = 0;
-    const from = events.findLastIndex((event) => (size += cutLength(event)) >= CONTENT_STEP);
+    const from = events.findLastIndex((event) => (size += cutLength(event)) >= this.step);
     return this.span(events.slice(Math.max(from, 0)));
   }
 
@@ -213,7 +214,7 @@ export class LaunchPages implements OlderPages {
     const seqs = events.map((event) => event.seq!);
     const through = Math.max(...seqs);
     for (let after = Math.min(...seqs) - 1; after < through; ) {
-      const page = await this.page(after, through, CONTENT_STEP);
+      const page = await this.page(after, through, this.step);
       const to = page.complete ? through : page.lastSeq;
       if (to <= after) throw new Error('the session’s host sent no content');
       this.take(page.events);
@@ -305,7 +306,7 @@ export function launchPages(pager: HistoryPager, client: Pick<MawsBridge, 'invok
       return result.ok ? result.value.opening : null;
     },
     async content(range) {
-      const result = await client.invoke('session.content', { appSessionId, ...range });
+      const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
       if (!result.ok) throw new Error(result.error.message);
       return result.value.page;
     },
