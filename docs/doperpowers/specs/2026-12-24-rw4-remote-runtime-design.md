@@ -20,7 +20,7 @@ Launch and any loss start the cached, verified addresses and the relay together,
 
 Today a relay that wins is replaced the moment the direct route answers. That ends byte streams, forwarded connections and calls bound to the channel. With a race at every connection, that would happen just as work starts.
 
-**[proposed as binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. Until then the relay stays, which costs speed and nothing else.
+**[proposed as binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. A quiet terminal, with no bytes either way and no input untaken, may move: after any loss it opens again from its own offsets, so nothing printed or typed is lost. Until then the relay stays, which costs speed and nothing else.
 
 *Weighed:* opening the direct channel beside the relay and letting old work drain. It gets bulk onto the fast route sooner, but two live channels need a rule for every kind of traffic about which one owns it. RW7 may add that with resumable transfers.
 
@@ -68,6 +68,11 @@ Each lands on its own, after `doperpowers:review-code` at `high` and the hosted 
 ## Progress
 
 - 2026-12-26: approved.
+- 2026-12-27: delivery 1, the reconnect, is built on `rw4-reconnect` ([report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests. Delivery 2 is not started.
+
+## Outcomes and retrospective: delivery 1
+
+After a 2 s drop a person can act again within 1 s at the 95th percentile in all eight cells measured, where it was 1.6–2.3 s. The timer was the cause, as the open study had read from the code. Two things were not foreseen. The lanes needed a window of their own, or each loss would have put the hub's feed behind a probe. And a resent act and a terminal's opening output are also work that a move could cut; both reviews were about such cases, not about the race.
 
 ## Open questions
 
