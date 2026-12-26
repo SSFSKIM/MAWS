@@ -31,7 +31,7 @@ export interface RemoteTiming {
   CALL_TIMEOUT_MS: number;
   /** An act is sent only within this of its creation (`FRESH_MS`). */
   ACT_FRESH_MS: number;
-  /** RW6: within this of its making, an act its ledger proves it never got goes once more by itself (acts.ts). */
+  /** RW6: within this of its making, an act its ledger proves it never got goes once more by itself (acts.ts); 0: never, it is said not sent. */
   FOLLOW_MS: number;
   /** No `ack` within this on a live channel: the act is ambiguous, and asked after. */
   ACK_TIMEOUT_MS: number;
@@ -84,7 +84,7 @@ export const REMOTE_TIMING: RemoteTiming = {
   NETWORK_POLL_MS: 2000,
   CALL_TIMEOUT_MS: 10_000,
   ACT_FRESH_MS: 60_000,
-  FOLLOW_MS: 10_000,
+  FOLLOW_MS: 5_000,
   ACK_TIMEOUT_MS: 10_000,
   DONE_QUERY_MS: 60_000,
   QUERY_BACKOFF_MS: [1000, 2000, 4000, 8000, 15_000],

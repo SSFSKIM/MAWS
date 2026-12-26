@@ -161,7 +161,7 @@ describe('after a lost channel', () => {
 
   it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop or an answer', async () => {
     const stop: ActRequest = { action: 'session.interrupt', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', cancelEngineQueued: false } };
-    for (const { h, handle } of [await lost(SEND, { afterMs: 10_001 }), await lost(SEND, { noted: null, said: null }), await lost(stop)]) {
+    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(SEND, { noted: null, said: null }), await lost(stop)]) {
       expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
       expect(h.acts()).toHaveLength(1);
     }
