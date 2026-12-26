@@ -3200,7 +3200,7 @@ describe('a launch that opens light', () => {
 
   it('draws the last whole rows; a read that failed can be asked again; and a relaunch in the middle of one ends in the new launch', async () => {
     vi.stubGlobal('__maws_lightOpening', true);
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => void vi.unstubAllGlobals());
     const fake = fakeClient();
     const last = () => fake.calls.at(-1)!;
     const store = useTranscriptStore.getState();
