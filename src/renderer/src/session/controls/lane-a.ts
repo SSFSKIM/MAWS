@@ -492,8 +492,9 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     async interrupt() {
       const { bridge, launch, turn } = stateNow();
       // main says why a session that is not live takes none; a remote refusal is the whole sentence, as main's are
-      if (bridge === 'live' && !turn.running) return failed(remote === undefined ? NO_TURN() : failureWords('session.interrupt', NO_TURN(remote.machine)), { refusal: 'no-turn' });
-      const presented = { launch, ...(turn.running ? turn.id !== undefined && { turn: turn.id } : { turn: null }) };
+      const none = !turn.running && !turn.unknown;
+      if (bridge === 'live' && none) return failed(remote === undefined ? NO_TURN() : failureWords('session.interrupt', NO_TURN(remote.machine)), { refusal: 'no-turn' });
+      const presented = { launch, ...(none ? { turn: null } : turn.id !== undefined && { turn: turn.id }) };
       const result = await control(client.invoke('laneA.interrupt', { appSessionId, presented }));
       if (result.state === 'done') return { ok: true, value: { stillQueued: [], cancelled: [] } };
       return result.state === 'refused' ? failed(result.message, { refusal: result.code }) : failed(LANE_A_WORDS.unknownStop(remote?.machine ?? 'The terminal'), { unknown: result.why });
