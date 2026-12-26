@@ -17,6 +17,8 @@ import type { UserRow } from '../../composer/edit-prefill';
 import type { MessageUuid } from '@shared/graph/ids';
 import { toast } from '../../stores/notices';
 import { ipcSource, useTranscriptStore } from '../../transcript';
+import { factRowsOf } from '../../stores/transcript'; // RW5
+import { bringRows } from '../../transcript/view/whole'; // RW5
 import { toAnswer } from '../answers';
 import { CardButton, Controls, Muted, pretty } from '../controls';
 import { CARD_WORDS } from '../copy';
@@ -30,13 +32,15 @@ import type { VariantProps } from './types';
 // Board ticket 714: `'none'` where the newest human turn holds no prompt of the person's own (an answer opened it alone).
 async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | null> {
   const read = () => {
-    const rows = useTranscriptStore.getState().rows(appSessionId);
+    const rows = factRowsOf(useTranscriptStore.getState().entries[appSessionId]) ?? []; // RW5: the prompt of a long turn stands above the first row drawn
     const activity = useTranscriptStore.getState().activity(appSessionId);
     return opensWithoutPrompt(rows, activity) ? 'none' : initiatingPrompt(rows, activity);
   };
   await useTranscriptStore.getState().attach(appSessionId, ipcSource(appSessionId));
   try {
-    return read();
+    const prompt = read();
+    if (prompt !== null && prompt !== 'none') await bringRows(appSessionId, prompt.turnId!); // RW5: the edit takes the message's whole text, from its drawn row
+    return prompt;
   } finally {
     useTranscriptStore.getState().detach(appSessionId);
   }
@@ -51,7 +55,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   // Decision Log 52 (3): only rows a holder follows now hide it; a kept entry nobody follows (the overview's and the hover
   // card's hosts attach none) may be older than the session, so the button is offered and the click decides
   // board ticket 714: nor for a turn an answer opened alone, which holds no prompt of the person's to edit
-  const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId)) && (initiatingPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId))?.editable ?? true)));
+  const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId)) && (initiatingPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId))?.editable ?? true)));
   const [notEditable, setNotEditable] = useState(false); // the click found a prompt that cannot be edited in place
   // the click's own read attaches the key, its rows the kept ones until the fresh history is in: the button stands meanwhile
   const offersEdit = (editableShown || capturing) && !notEditable;

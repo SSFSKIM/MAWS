@@ -390,7 +390,7 @@ function SummaryText({ row, durationMs }: { row: DividerRowData; durationMs: num
     <p>
       {turnSummaryCopy({
         state: row.state, cause: row.cause, origin: row.origin, opener: row.opener, durationMs, model: summary.model, parts: row.parts,
-        denied: summary.denials.filter((denial) => denial.disposition !== 'stopped'), safeguard: summary.safeguard, costUsd: summary.costUsd,
+        denied: row.partial ? [] : summary.denials.filter((denial) => denial.disposition !== 'stopped'), safeguard: summary.safeguard, costUsd: summary.costUsd,
         tokens: tokensOf(summary.usage),
       })}
     </p>

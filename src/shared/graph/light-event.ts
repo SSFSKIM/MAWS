@@ -147,15 +147,16 @@ const OWN_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', SHEET_TOOL, '
 export const isOwnTool = (toolName: unknown): boolean => typeof toolName === 'string' && OWN_TOOLS.has(toolName);
 
 // The parts of a call's input that name whom it starts or writes to: a later message's row reads them.
-const NAMES: Readonly<Record<string, readonly string[]>> = { Agent: ['description', 'name'], Task: ['description', 'name'], SendMessage: ['to'], MessageAgent: ['to'], SpawnThread: ['name'] };
+const NAMES: Readonly<Record<string, readonly string[]>> = { Agent: ['description', 'name'], Task: ['description', 'name'], SendMessage: ['to'], MessageAgent: ['to'], SpawnThread: ['name'], SendUserFile: ['files'] /* the paths of what it made, which the summary panel lists */ };
 
 /** How the result of a tool's call is cut; null as any other text is. */
 type Answer =
-  | 'whole' // of a question or a delivery; and of a message, which says who got it in lines that can stand anywhere in it
+  | 'whole' // of a question or a delivery; of a listing of agents, whom the agents panel names from it; and of a message, which says who got it in lines that can stand anywhere in it
   | 'json' // of MAWS's other tools: JSON, from which later rows take what an artifact is called, so it stays JSON
   | null;
 const MESSAGES: ReadonlySet<string> = new Set(['SendMessage', 'MessageAgent', 'SpawnThread']);
-export const answerOf = (toolName: string): Answer => (isOwnTool(toolName) || MESSAGES.has(toolName) ? 'whole' : toolName.startsWith(`mcp__${MAWS_SERVER_NAME}__`) ? 'json' : null);
+const LISTING = 'ListAgents';
+export const answerOf = (toolName: string): Answer => (isOwnTool(toolName) || MESSAGES.has(toolName) || toolName === LISTING ? 'whole' : toolName.startsWith(`mcp__${MAWS_SERVER_NAME}__`) ? 'json' : null);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

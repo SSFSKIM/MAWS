@@ -909,11 +909,16 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   useEffect(() => {
     if (activitySession !== null) void listBrowserActivity(activitySession);
   }, [activitySession]);
-  const queued = useMemo(() => queuedRows(derived, { activity, withdrawn, tail, waiting }), [derived, activity, withdrawn, tail, waiting]);
+  // RW5: a launch whose earlier work is not read yet is drawn from the first whole row on: what the browser did before that
+  // row waits with the rows it stands among
+  const earlier = useEarlier(source);
+  const firstDrawn = earlier === null ? null : (derived[0]?.at ?? null);
+  const drawnActivity = useMemo(() => (firstDrawn === null ? activity : { ...activity, standalone: activity.standalone.filter((entry) => Date.parse(entry.at) >= Date.parse(firstDrawn)) }), [activity, firstDrawn]);
+  const queued = useMemo(() => queuedRows(derived, { activity: drawnActivity, withdrawn, tail, waiting }), [derived, drawnActivity, withdrawn, tail, waiting]);
   // The same composition, handed to the store for its jumps while this view is mounted (read when a jump is asked for)
-  const composition = useRef<Composition>({ atRest, placed, activity, withdrawn, tail, waiting });
+  const composition = useRef<Composition>({ atRest, placed, activity: drawnActivity, withdrawn, tail, waiting });
   useLayoutEffect(() => {
-    composition.current = { atRest, placed, activity, withdrawn, tail, waiting };
+    composition.current = { atRest, placed, activity: drawnActivity, withdrawn, tail, waiting };
   });
   useLayoutEffect(
     () =>
@@ -969,9 +974,11 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     () => (mirrored && summaries !== undefined ? labelsOf(queued, { stored: summaries.stored, running: working, turns: useTranscriptStore.getState().entries[storeKey]?.state.turns }) : undefined),
     [mirrored, summaries, queued, working, storeKey],
   );
+  // RW5: the first stretch of a launch whose earlier work is not read yet may have begun before it: its line says nothing of what it did
+  const partOf = earlier === null ? undefined : queued.find((row) => row.kind !== 'time');
   const merged = useMemo(
-    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), (stretch, last) => labels?.(stretch, last) ?? doneIn(stretch)) : queued),
-    [queued, mirrored, openStretches, storedMarks, tail, labels],
+    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), (stretch, last) => (partOf !== undefined && (stretch.head === partOf || stretch.rows.includes(partOf)) ? undefined : (labels?.(stretch, last) ?? doneIn(stretch)))) : queued),
+    [queued, mirrored, openStretches, storedMarks, tail, labels, partOf],
   );
   // P2-E1: a mount that starts later in the session shows the rows from `startAt`'s index, none while it answers null
   const loaded = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.phase === 'live');
@@ -1009,7 +1016,6 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U3b (M4; decisions 16 and 17): while the session compacts, its row at the end, the last projection
   const compacted = useMemo(() => compactingRow(marked, compacting) as Row[], [marked, compacting]);
   // RW5: and above the first of them, the line of a launch's work that is not read yet
-  const earlier = useEarlier(source);
   const rows = useMemo(() => (earlier === null || startAt !== undefined ? compacted : (earlierRow(compacted, earlier) as Row[])), [compacted, earlier, startAt]);
   // UX wave U3b (decision 12, Interfaces §C): which drawn answers carry Copy, Fork from here and the time, placed once per
   // change of the list and published to the rows through this mount's store; a rewound branch's rows are skipped, revealed

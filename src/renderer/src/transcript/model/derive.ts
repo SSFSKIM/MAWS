@@ -130,6 +130,17 @@ function edgeOf(state: TranscriptState): Edge | null {
   edges.set(state.cut, { order: state.order, loose: state.loose, hidden: state.hidden, waiting, edge });
   return edge;
 }
+/**
+ * RW5: the state's rows as its events tell them, whole or light, for what reads a fact of them (an id, a name, a time, who
+ * asked, what was asked), which a light event never lacks. Its words, counts and outcomes can be cut: no view draws them.
+ */
+const facts = new WeakMap<TranscriptState['memo'], TranscriptState['memo']>();
+export function factRows(state: TranscriptState): Row[] {
+  if (state.cut === null || state.cut.unread.size === 0) return rowsOf(state);
+  let memo = facts.get(state.memo);
+  if (memo === undefined) facts.set(state.memo, (memo = new Map()));
+  return rowsOf({ ...state, cut: null, memo });
+}
 /** RW5: the turns whose rows are drawn, all or their end: those from the one that holds the last unread event on. */
 export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const edge = edgeOf(state);
@@ -1249,7 +1260,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   }
   // RW5: a file change or a command too large to have come whole says neither its lines nor what it made
   const partial = state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')));
-  if (line !== null && partial) line = withoutTotals(line);
+  if (line !== null && partial) line = withoutTotals(line, cells.some((cell) => cell.detail.kind === 'edit' && cell.status === 'done'));
   const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message' && !unreadRows.has(row.id));
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
@@ -1265,9 +1276,8 @@ const agentIdsOf = (subagents: readonly SubagentGroup[]): string[] => subagents.
 const cutIn = (turn: TurnState, { unread }: CutEvents): boolean => unread.size > 0 && [turn.events, ...turn.children.values()].some((events) => events.some((event) => unread.has(event.id)));
 
 // The turn's line without what is added up over its events: its words, its time and what the engine measured stand
-const withoutTotals = (line: RowOf<'divider'>): RowOf<'divider'> => ({
-  ...line, partial: true, toolCalls: 0, denied: 0, autoDenied: 0, firstDeniedCell: null, files: [], parts: [], counts: finishedLines([]), outcome: { pulls: [], failed: [] },
-  summary: { ...line.summary, toolCalls: 0, denials: [], autoDenied: 0 },
+const withoutTotals = (line: RowOf<'divider'>, edits: boolean): RowOf<'divider'> => ({
+  ...line, partial: { edits }, toolCalls: 0, denied: 0, autoDenied: 0, firstDeniedCell: null, files: [], parts: [], counts: finishedLines([]), outcome: { pulls: [], failed: [] },
 });
 
 // The turn's rows from the first one made of whole events alone. A run whose first calls are unread keeps its place and

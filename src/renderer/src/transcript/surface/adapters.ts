@@ -120,7 +120,7 @@ export function callsOfTurn(turn: TurnState): ReadonlySet<ToolUseId> {
 // rewritten call keeps the title its row read
 export interface ToolInput extends RowInput<'ToolUse'> { cell: Cell; record: ToolRecord; context: TurnContext; titles: ArtifactTitles }
 export function toolInputs(cell: Cell, turn: TurnState | undefined, revealed?: RowId | CellId, state?: TranscriptState): ToolInput[] {
-  if (!turn || cell.toolUseId === null || cell.id === revealed) return [];
+  if (!turn || cell.toolUseId === null || cell.id === revealed || cell.large !== undefined /* RW5: a mod is told a call whole or not at all */) return [];
   const records = toolRecords(turn);
   const all = [...records.values()];
   const at = all.findIndex((r) => r.use.toolUseId === cell.toolUseId);
@@ -211,8 +211,9 @@ function bounded(value: unknown, depth = 1): Sized | null {
 // other ask does, for the run as a whole: a run that is the target or holds it asks nothing. `revealed` is not handed to
 // `toolInputs`, since an ask that left the revealed call out would name another first call, and the instance id is
 // made from the first call. The open state sent is the run's own.
-export function groupInput(row: Pick<RowOf<'group'>, 'id' | 'cells' | 'expanded'>, turn: TurnState | undefined, pending: TranscriptState['pending'], revealed?: RowId | CellId): RowInput<'ToolGroup'> | null {
+export function groupInput(row: Pick<RowOf<'group'>, 'id' | 'cells' | 'expanded' | 'partial'>, turn: TurnState | undefined, pending: TranscriptState['pending'], revealed?: RowId | CellId): RowInput<'ToolGroup'> | null {
   if (revealed !== undefined && (row.id === revealed || row.cells.some((cell) => cell.id === revealed))) return null;
+  if (row.partial === true || row.cells.some((cell) => cell.large !== undefined)) return null; // RW5
   const tools = row.cells.flatMap((cell) => toolInputs(cell, turn));
   if (!tools.length) return null;
   const ids = new Set(tools.map((t) => t.instanceId));

@@ -8,7 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { isMessageTool } from '@shared/owner/message-call'; // RW5
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
-import { drawnTurns /* RW5 */, expandedTurnRows, lightFrom /* RW5 */, rowsOf, turnRows } from '../transcript/model/derive';
+import { drawnTurns /* RW5 */, expandedTurnRows, factRows /* RW5 */, lightFrom /* RW5 */, rowsOf, turnRows } from '../transcript/model/derive';
 import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
@@ -199,6 +199,9 @@ export function liveBuffer(entry: TranscriptEntry | undefined, row: Row): string
 export function liveBlockBuffer(entry: TranscriptEntry | undefined, turnId: TurnId, identity: string): string | null {
   return entry?.state.turns.get(turnId)?.live.get(identity)?.buffer ?? null;
 }
+
+/** RW5: the key's rows for what reads a fact of them, those of turns whose content is not here yet among them (`factRows`). */
+export const factRowsOf = (entry: TranscriptEntry | undefined): readonly Row[] | undefined => (entry === undefined ? undefined : entry.state.cut === null ? entry.rows : factRows(entry.state));
 
 // How long a working turn has run: event time up to the latest event, then wall time since it arrived, so a live
 // session and a replay (whose events are old) both tick from what the transcript last heard. With no live process
@@ -568,7 +571,7 @@ export function createTranscriptStore() {
       const { older } = attached.source;
       const light = (which: (state: TranscriptState) => readonly TurnId[]) => {
         const state = entry(key)?.state;
-        return state?.cut ? new Set(which(state).flatMap((id) => lightFrom(state, id, true).filter((event) => state.cut!.unread.has(event)))) : new Set<EventId>();
+        return state?.cut ? new Set(which(state).flatMap((id) => lightFrom(state, id, true))) : new Set<EventId>();
       };
       if (older?.ahead === undefined || older.whole === undefined || !entry(key)?.state.cut) return;
       const waiting = light((state) => state.order.filter((id) => state.turns.get(id)!.state === 'open' && !state.turns.get(id)!.accepted));

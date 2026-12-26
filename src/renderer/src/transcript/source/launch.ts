@@ -117,9 +117,18 @@ export class LaunchPages implements OlderPages {
     if (!this.state.getState().loadingOlder) void this.bring(() => this.newest([...this.unread.values()]));
   }
 
-  /** What of `ids` is not read yet, ahead of the reader: the newest `CONTENT_STEP` of it. Its failure is not said: nobody asked, and the reader's own step asks again. */
+  /** What of `ids` is not whole, ahead of the reader: the newest `CONTENT_STEP` of it, a head that fits in it too. Its failure is not said: nobody asked, and the reader's own step asks again. */
   ahead(ids: ReadonlySet<EventId>): void {
-    void this.bring(() => this.newest([...this.unread.values()].filter((event) => ids.has(event.id))), false);
+    const of = (events: ReadonlyMap<EventId, LightEvent>) => [...events.values()].filter((event) => ids.has(event.id));
+    void this.bring(async () => {
+      const unread = of(this.unread);
+      await this.newest(unread);
+      let room = CONTENT_STEP - unread.reduce((sum, event) => sum + cutLength(event), 0);
+      for (const head of of(this.heads).reverse()) {
+        if ((room -= cutLength(head)) < 0) return;
+        await this.alone(head);
+      }
+    }, false);
   }
 
   async whole(ids: Iterable<EventId>): Promise<WholeResult> {
