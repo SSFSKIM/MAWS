@@ -42,7 +42,7 @@ function differences(whole: unknown, light: unknown, at = ''): string[] {
 }
 
 const presentOf = ({ state, graph }: Reading) => {
-  const { memo: _memo, lineage: _lineage, ui: _ui, seen: _seen, ...held } = state;
+  const held = Object.fromEntries(Object.entries(state).filter(([key]) => !['memo', 'lineage', 'ui', 'seen'].includes(key))); // what the reader keeps for itself
   return plain({ held, running: runningTurn(state), graph: { ...graph } });
 };
 const sameReading = (whole: Reading, light: Reading, at: string) => {

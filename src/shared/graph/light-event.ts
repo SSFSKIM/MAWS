@@ -118,7 +118,7 @@ const RULES: { readonly [K in Exclude<EventKind, LeftOut>]: Fields<K> } = {
   'maws.ask.answered': { askId: 'whole', answers: 'whole' },
   'maws.ask.cancelled': { askId: 'whole' },
   'maws.delivery.file': { deliverables: 'whole', caption: 'whole' },
-  'maws.pane.shown': { pane: 'whole', target: 'whole', error: 'whole' },
+  'maws.pane.shown': { target: 'whole', error: 'whole' },
   'side.thread.opened': { anchor: 'text' },
   'side.thread.summarised': { text: 'text' },
   'peer.message': { from: 'whole', fromSession: 'whole', fromName: 'whole', fromMode: 'whole', fromPlugin: 'whole', hopChain: 'whole', text: 'text' },

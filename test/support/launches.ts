@@ -199,7 +199,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   const call = () => {
     const [name, input, structured] = one([
       ['Bash', { command: said('pnpm test'), description: said('Run', 20) }, { stdout: said('ok'), stderr: '', interrupted: false }],
-      ['Read', { file_path: `/Users/person/${'folder with a long name/'.repeat(below(14))}file.ts` }, { type: 'text', file: { content: said('import') } }],
+      ['Read', { file_path: `/Users/me/${'folder with a long name/'.repeat(below(14))}file.ts` }, { type: 'text', file: { content: said('import') } }],
       ['Edit', { file_path: '/repo/a.ts', old_string: said('old'), new_string: said('new') }, { filePath: '/repo/a.ts', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: Array.from({ length: below(60) }, () => `+${said('line', 10)}`) }] }],
       ['Grep', { pattern: 'x' }, { mode: 'files_with_matches', filenames: Array.from({ length: below(60) }, (_, n) => `src/file-${n}.ts`) }],
       ['mcp__plugin_cua_cua_repl__js', { code: said('await') }, null],
