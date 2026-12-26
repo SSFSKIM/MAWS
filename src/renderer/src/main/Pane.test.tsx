@@ -17,6 +17,7 @@ import { registerSlot, resetSlots } from '../app/slots';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session';
+import { useHubAccess } from '../stores/hub-access';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -78,7 +79,7 @@ function holdAcross(appSessionId: AppSessionId) {
   expect(statusLine()?.dataset.linkPhase).toBe('reconnecting');
   fireEvent.change(kept().draft, { target: { value: 'a draft typed before the outage, and during it' } });
   act(() => vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS));
-  expect(statusLine()?.textContent).toBe('Studio is offline');
+  expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
 
   link('up');
   expect(statusLine(), 'the line goes at up').toBeNull();
@@ -127,7 +128,7 @@ describe('a session tab of another machine through an outage', () => {
     expect(statusLine()?.dataset.linkWords).toBe('middle');
     expect(screen.queryByText('Opening on Studio…')).toBeNull();
     link('down', { generation: 0 }); // the first attempt failed
-    expect(statusLine()?.textContent).toBe('Studio is offline');
+    expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
     link('up');
     expect(statusLine()).toBeNull();
     expect(screen.getByRole('status').textContent, 'the pane, opening the session there').toBe('Opening on Studio…');
@@ -144,6 +145,8 @@ describe('a session tab of another machine through an outage', () => {
     passes(5_000);
     expect(statusLine()).toBeNull();
     says({ state: 'last-known', reason: 'service' });
+    expect(statusLine()?.textContent).toBe('Studio answers, but the service that runs its sessions doesn’t');
+    says({ state: 'last-known', reason: 'ended' });
     expect(statusLine()?.textContent).toBe('Studio stopped sending this session’s updates');
     says({ state: 'catching-up' });
     expect(statusLine()).toBeNull();
@@ -157,5 +160,32 @@ describe('a session tab of another machine through an outage', () => {
     says({ state: 'last-known', reason: 'route' });
     link('down');
     expect(statusLine()?.textContent, 'the link’s own words first').toBe('Reconnecting to Studio…');
+  });
+
+  // RW4: access taken away, by the machine for one session or for this Mac, or here by signing out
+  it('shows nothing of a session once access to it was taken away, only why, and opens it afresh when it is back', () => {
+    useSessions.setState({ listed: new Map([[TERMINAL, { ...remoteRow(OTHER_MACHINE, 'eng-t', { lane: 'A', availability: 'foreign_held' }), appId: TERMINAL }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    link('up');
+    render(<SessionTab tab={tab(TERMINAL)} paneIndex={0} />);
+    const before = kept().draft;
+    const says = (view: RemoteView | null) => act(() => applyRemoteView({ appSessionId: TERMINAL, view }));
+    const only = (words: string) => {
+      expect([statusLine()?.dataset.linkWords, statusLine()?.textContent]).toEqual(['middle', words]);
+      expect(screen.queryByTestId('scroller')).toBeNull();
+    };
+    says({ state: 'unknown', reason: 'removed', missing: [], verifies: true });
+    only('Studio no longer lets you open this session');
+    says(null);
+    expect(statusLine()).toBeNull();
+    expect(kept().draft).not.toBe(before);
+    link('down', { refusal: 'removed' });
+    only('This Mac is no longer allowed on Studio');
+    act(() => useMachines.getState().applyRoster([here]));
+    only('Studio is no longer one of your machines');
+    act(() => useHubAccess.setState({ standing: 'signed-out' }));
+    only('This Mac is signed out. Sign in to open this session');
+    link('up');
+    expect(kept().draft).toBeTruthy();
+    act(() => useHubAccess.setState({ standing: null }));
   });
 });

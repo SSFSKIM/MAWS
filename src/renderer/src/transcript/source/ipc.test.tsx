@@ -2947,7 +2947,7 @@ describe('another machine’s history read that failed for a transport reason (b
     const { fake, hydrated } = await opened('down');
     await hydrated;
     expect(reads(fake), 'no first read for the link to hold').toHaveLength(0);
-    expect(entry(), 'no loading: the phase the pane’s line says').toMatchObject({ phase: 'failed', error: 'mini is offline' });
+    expect(entry(), 'no loading: the phase the pane’s line says').toMatchObject({ phase: 'failed', error: 'mini doesn’t answer' });
     await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
     expect(reads(fake), 'no read on a timer while it is down').toHaveLength(0);
     await roster('up', 2);

@@ -9,6 +9,10 @@
 // (the offline or removed phase), so every reader that greys or words by it reads a machine that connects, or reconnects
 // within the minute an act is held, as not offline; `selectOffline` (stores/machines.ts) keeps "not up", which decides
 // whether a command can go now.
+// RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md, *Reasons a person can act on*): `words`, what the
+// tabs, cards and lists say while the link is not up, which names what is known to keep it down: this Mac's own network,
+// a machine this build can't talk to, the hub's refusal of this Mac. Only what the side that knows said is stated as
+// fact; with nothing known they say what was tried.
 import { useSyncExternalStore } from 'react';
 import { formatAgo } from '@shared/app/date-format';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
@@ -17,6 +21,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
+import { useHubAccess, type HubAccess } from '../stores/hub-access';
 import { useMachines, type MachinesStore } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 
@@ -29,19 +34,34 @@ export interface MachineMark {
   since: string | null; // when its link entered its state, as the roster says; null before the roster names it
   carrier: 'socket' | 'direct' | 'relay' | null; // P5 O7 M2: how main reaches it while up; null for this machine or none said
   refusal: string | null; // P5 O7 M2: the permanent verdict holding an RL2 link down (`removed`: the machine removed this device)
+  words: string | null; // RW4: the phase's words with what is known to keep the link down; null while it is up
 }
 
+/** RW4: what is known, on this side, to keep a machine's link down. */
+export interface LinkWhy {
+  here: boolean; // this Mac has no network
+  incompatible: boolean; // the machine last answered in a protocol this build doesn't speak (MachineState's `incompatible`)
+  hub: HubAccess | null; // the hub's word to this Mac, whose relay is the machine's other route; null for a machine it doesn't carry
+}
+const NOTHING_KNOWN: LinkWhy = { here: false, incompatible: false, hub: null };
+
 /** O-39's words for a phase; null for up. */
-export function phaseWords(phase: LinkPhase, machine: string): string | null {
+export function phaseWords(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): string | null {
+  if (phase === 'up') return null;
+  if (phase !== 'removed') {
+    if (why.here) return 'This Mac is offline';
+    if (why.incompatible) return `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`;
+  }
   switch (phase) {
-    case 'up':
-      return null;
     case 'connecting':
       return `Connecting to ${machine}…`;
     case 'reconnecting':
       return `Reconnecting to ${machine}…`;
     case 'offline':
-      return `${machine} is offline`; // the word cut (W25): the fact, not how it comes back
+      if (why.hub === 'expired') return `${machine} doesn’t answer directly, and this Mac’s hub sign-in has expired. Sign in again in Settings`;
+      if (why.hub === 'denied') return `${machine} doesn’t answer directly, and the hub no longer admits this account`;
+      if (why.hub === 'unreachable') return `Neither ${machine} nor the hub answers`;
+      return `${machine} doesn’t answer`; // what was tried: whether the machine is on, nobody here knows
     case 'removed':
       return removedWords(machine);
   }
@@ -109,6 +129,30 @@ export function useLinkPhase(machine: MachineRef): LinkPhase {
   return useMachines((s) => phaseOf(s.machines.get(machine), now));
 }
 
+const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
+  const entry = state.machines.get(machine);
+  // a machine another profile's socket reaches has no owner (MachineState) and no hub between
+  return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub };
+};
+const online = (heard: () => void): (() => void) => {
+  for (const event of ['online', 'offline']) window.addEventListener(event, heard);
+  return () => {
+    for (const event of ['online', 'offline']) window.removeEventListener(event, heard);
+  };
+};
+
+/** What is said now of the machine's link, outside a render; null while it is up. */
+export const linkWordsNow = (machine: MachineRef, name: string): string | null =>
+  phaseWords(linkPhaseNow(machine), name, whyOf(useMachines.getState(), machine, useHubAccess.getState().access));
+
+/** The same, followed in a render. */
+export function useLinkWords(machine: MachineRef, name: string): string | null {
+  const phase = useLinkPhase(machine);
+  const hub = useHubAccess((s) => s.access);
+  useSyncExternalStore(online, () => navigator.onLine);
+  return useMachines((s) => phaseWords(phase, name, whyOf(s, machine, hub)));
+}
+
 /** `unknownName`: the name to give a machine the roster doesn't hold (P5 O8 M7b: the channel's own for it), else its ref. */
 export function useMachineMark(address: string, unknownName?: string): MachineMark {
   const machine = machineOf(address);
@@ -118,7 +162,8 @@ export function useMachineMark(address: string, unknownName?: string): MachineMa
   const since = useMachines((s) => s.machines.get(machine)?.since ?? null);
   const carrier = useMachines((s) => s.machines.get(machine)?.carrier ?? null);
   const refusal = useMachines((s) => s.machines.get(machine)?.refusal ?? null);
-  return { machine, local: machine === local, name, offline: showsOffline(phase), phase, since, carrier, refusal };
+  const words = useLinkWords(machine, name);
+  return { machine, local: machine === local, name, offline: showsOffline(phase), phase, since, carrier, refusal, words };
 }
 
 // T1 and T2: what a row says in its machine's place: "offline" for an offline machine's, `@<name>` for another

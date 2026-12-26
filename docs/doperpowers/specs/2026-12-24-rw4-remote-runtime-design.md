@@ -70,10 +70,17 @@ Each lands on its own, after `doperpowers:review-code` at `high` and the hosted 
 - 2026-12-26: approved.
 - 2026-12-27: delivery 1, the reconnect, is on master (#1296, [report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests.
 - 2026-12-27: the first half of delivery 2 is built (`rw4-owner`, [report](2026-12-24-rw4-owner-report.md)): the ready mark, the record of each machine, a state for each view, and the retries. Access taken away and the reasons follow in a second pull request.
+- 2026-12-27: the second half is built (`rw4-reasons`, the same report): access taken away, and the reasons. Acceptance 4 to 9 are held by the tests of the owner, the two adapters and the endpoint, and by e2e:remote. RW4 is complete once both are on master.
 
 ## Outcomes and retrospective: delivery 1
 
 After a 2 s drop a person can act again within 1 s at the 95th percentile in all eight cells measured, where it was 1.6–2.3 s. The timer was the cause, as the open study had read from the code. Two things were not foreseen. The lanes needed a window of their own, or each loss would have put the hub's feed behind a probe. And a resent act and a terminal's opening output are also work that a move could cut; both reviews were about such cases, not about the race.
+
+## Outcomes and retrospective: delivery 2
+
+A tab of a session on another machine now says whether what it shows is that machine's present state, and the machine itself says so. One owner in main holds each machine's record and each view's state, and asks again in one order. The app session's wait after a short drop fell by up to a third where it was longest (990 to 637 ms at the 95th percentile).
+
+Two things cost more than the design foresaw. Access taken away has no single place: main could refuse reads at one point, but what a window had already read lives in many stores, and main's own machine-wide feeds go on naming a session after its access is gone. Both reviews of the second half were about that. And a refusal is ambiguous: a machine that is still placing a session, or has just restarted, refuses it in the same words as one that has closed it to the person, so a single `grade` is not believed without a grant before it or several in a row.
 
 ## Open questions
 

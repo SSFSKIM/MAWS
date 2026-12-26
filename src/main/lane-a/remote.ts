@@ -64,7 +64,9 @@ import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADeli
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
 import { modeOf } from '@shared/lane-a/mode';
+import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
+import type { LinkState } from '../machines/manager';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
 import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
@@ -110,6 +112,8 @@ export interface RemoteLaneADeps {
 
 export interface RemoteLaneA {
   dispatch(link: RemoteLink, name: LaneACommand, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
+  /** RW4: the windows' tabs, or the roster, moved: a session whose access was taken away is asked for again when it comes on screen. */
+  refresh(): void;
   stop(): void;
 }
 
@@ -159,6 +163,11 @@ const OP_OF: Record<string, string> = { send: 'deliver', interrupt: 'interrupt',
 const record = (value: unknown): Fields | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : null);
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
 const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
+/** RW4: a session's view once this person's access to it was taken away. */
+const REVOKED: RemoteView = { state: 'unknown', reason: 'removed', missing: [], verifies: false };
+/** `asked`: the subscription that asks whether it is given back, while one is out. `shown`: a window showed it at the last look. */
+type Gone = { asked: Subscription | null; shown: boolean };
+const REVOKED_WORDS = (machine: string) => `${machine} no longer lets you open this session`;
 const NOT_OPEN = 'the session isn’t open here: open it to drive it';
 export const STOP_TASK_GAP = 'a background shell on another machine is stopped there: stopping one from here isn’t offered';
 export const MEDIA_GAP = 'attachments to a session on another machine wait for uploads across machines';
@@ -171,7 +180,8 @@ export const ACCEPTED_IS_LOCAL = 'laneA.accepted is the session machine’s own 
 export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   const timing: RemoteLaneATiming = { ...REMOTE_LANE_A_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
-  const machines = new Map<MachineRef, { link: RemoteLink; sessions: Map<string, Session>; off: Array<() => void> }>();
+  // `gone`: the sessions this person's access to was taken away, which a window is told until it is given back
+  const machines = new Map<MachineRef, { link: RemoteLink; sessions: Map<string, Session>; gone: Map<string, Gone>; off: Array<() => void> }>();
   let sendSeq = 0;
   let readSeq = 0;
   const writer = `remote/${deps.local}`;
@@ -187,14 +197,53 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (held !== undefined) {
       for (const off of held.off) off();
       for (const s of [...held.sessions.values()]) for (const w of [...s.watches.values()]) endWatch(s, w, 'closed');
+      for (const id of [...held.gone.keys()]) back(held.link, held.gone, id); // the new link's answers say it, if it is so still
     }
     const sessions = new Map<string, Session>();
+    const gone = new Map<string, Gone>();
     // The link's state and the device's caps are in every watched session's state.
     const linkChanged = () => {
       for (const s of [...sessions.values()]) if (s.watches.size > 0) changed(s);
     };
-    machines.set(link.machine, { link, sessions, off: [link.onState(linkChanged), link.onCaps(linkChanged)] });
+    const linkUp = (state: LinkState) => void (state === 'up' && [...gone.keys()].forEach((id) => askAgain(link, gone, id)));
+    machines.set(link.machine, { link, sessions, gone, off: [link.onState(linkChanged), link.onState(linkUp), link.onCaps(linkChanged)] });
     return sessions;
+  }
+
+  /**
+   * RW4: the machine no longer lets this person open the session (or ended this Mac's access whole): nothing of it is
+   * kept, and nothing asks again by itself. The windows are told before their watches end, so none opens another.
+   */
+  function revoked(s: Session): void {
+    const held = machines.get(s.machine);
+    if (held?.link !== s.link || s.link.ended() === 'closed') return;
+    held.gone.set(s.id, { asked: null, shown: deps.shown?.(s.machine, s.id) === true });
+    s.status = null;
+    deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, view: REVOKED });
+    for (const w of [...s.watches.values()]) endWatch(s, w, 'removed');
+  }
+
+  /**
+   * Whether the machine lets the person open the session again: a subscription let go at its answer, at the link's return
+   * and when the session comes on screen. The windows go on saying what they say until it does.
+   */
+  function askAgain(link: RemoteLink, gone: Map<string, Gone>, id: string): void {
+    const entry = gone.get(id);
+    if (entry === undefined || entry.asked !== null) return;
+    const nothing = () => {};
+    entry.asked = link.subscribe(
+      { session: { lane: 'A', id }, view: 'full', cursor: null },
+      { subbed: () => void (gone.get(id) === entry && back(link, gone, id)), snapshot: nothing, event: nothing, paused: nothing, resumed: nothing, ended: () => void (entry.asked = null) },
+    );
+  }
+
+  /** The session's windows may open it as any other. */
+  function back(link: RemoteLink, gone: Map<string, Gone>, id: string): void {
+    const asked = gone.get(id)?.asked;
+    gone.delete(id);
+    asked?.close();
+    ownerOf(link).unbar(id);
+    deps.emit(link.machine, 'remote.view', { appSessionId: id as AppSessionId, view: null });
   }
 
   /** A session nobody watches and with nothing out is let go; one with a send or an act still out is held for a reopen. */
@@ -304,7 +353,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
     const owner = ownerOf(s.link);
     const first = () => deps.shown?.(s.machine, s.id) === true;
-    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
+    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
@@ -370,6 +419,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           if (!mine()) return;
           w.sub = null;
           if (reason === 'closed') return endWatch(s, w, reason); // the link closed for good
+          if (w.view.state().reason === 'removed') return revoked(s);
           if (reason === 'not-offered') return endWatch(s, w, reason); // a subagent's, on an endpoint without rl2.agent-scope
           // The endpoint collapses every sminos end to `unavailable`: a fresh subscription, with backoff. A pause is told
           // again when its reason changes (board #525: a `grade` after the link's own pause is the page's to hear).
@@ -487,6 +537,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         release(w, kind);
         return callError(result.error, s.link.name);
       }
+      if (w.ended) return { ok: false, code: 'failed', message: 'the view of the session ended' };
       return { ok: true, result: result.output };
     }
     if (w.sub === null) return { ok: false, code: 'failed', message: 'the view of the session is reconnecting' };
@@ -660,6 +711,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     // UX wave U1a: a session machine's endpoint tells its own spine, inside its daemon; it never crosses a link
     if (name === 'laneA.accepted') throw new Error(ACCEPTED_IS_LOCAL);
     const id = String(input.appSessionId);
+    machineOf(link); // a link made again: what the last one's end left is settled first
+    if (name === 'laneA.watch' && machines.get(link.machine)?.gone.has(id) === true) {
+      deps.emit(link.machine, 'remote.view', { appSessionId: id as AppSessionId, view: REVOKED }); // RW4: a page that hears it only now (a reload, a second window)
+      throw new Error(REVOKED_WORDS(link.name));
+    }
     const s = sessionOf(link, id, name === 'laneA.watch');
     switch (name) {
       case 'laneA.state':
@@ -717,9 +773,23 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         return { ok: false, error: ipcError('internal', (error as Error).message) };
       }
     },
+    refresh() {
+      for (const [machine, { link, gone }] of machines) {
+        for (const [id, entry] of [...gone]) {
+          if (link.ended() === 'closed') {
+            back(link, gone, id); // the machine left the roster: its next link says anew
+            continue;
+          }
+          const on = deps.shown?.(machine, id) === true;
+          if (on && !entry.shown && link.state() === 'up') askAgain(link, gone, id);
+          entry.shown = on;
+        }
+      }
+    },
     stop() {
-      for (const { sessions, off } of [...machines.values()]) {
+      for (const { sessions, gone, off } of [...machines.values()]) {
         for (const unsubscribe of off) unsubscribe();
+        for (const { asked } of gone.values()) asked?.close();
         for (const s of [...sessions.values()]) for (const w of [...s.watches.values()]) endWatch(s, w, 'closed');
       }
       machines.clear();

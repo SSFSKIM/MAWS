@@ -516,6 +516,25 @@ describe('verdicts', () => {
     expect(h.logs.filter((l) => l.includes('unknown-machine'))).toHaveLength(1);
   });
 
+  // RW4: the words of a machine that answers in another major version of the protocol
+  it('says the machine’s latest answer was in a protocol it doesn’t speak while no channel stands, and nothing of it after another verdict or a channel', async () => {
+    const h = await harness();
+    h.net.relay = false;
+    h.verdicts.direct.push('protocol', 'revoked', 'protocol');
+    const said: boolean[] = [];
+    h.link.onState(() => void said.push(h.link.incompatible!()));
+    await settle();
+    expect([h.link.state(), h.link.incompatible!()]).toEqual(['down', true]);
+    await advance(1000);
+    expect(h.link.incompatible!()).toBe(false);
+    await advance(2000);
+    expect(h.link.incompatible!()).toBe(true);
+    h.net.relay = true;
+    await advance(5000);
+    expect([h.link.state(), h.link.incompatible!()]).toEqual(['up', false]);
+    expect(said).toEqual(expect.arrayContaining([true, false]));
+  });
+
   it('refuses on a sealed `close {reason: removed}`, ends everything, and retries only when the session changes or a person probes', async () => {
     const h = await harness();
     await settle();

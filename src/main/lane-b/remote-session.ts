@@ -97,7 +97,7 @@ export interface RemoteSessionState {
   launch: string | null;
   /** Sends waiting behind the one in flight. */
   sends: number;
-  /** Why the stream ended, while it has: `unplaced`, `closed`, `removed`, or the endpoint's reason. */
+  /** Why the stream ended, while it has: `unplaced`, the endpoint's reason, or an end of access (`stop`). */
   ended: string | null;
   /**
    * Board #525: the record read was refused `grade`, its latest answer: the member holds less than View there, or the
@@ -147,6 +147,8 @@ export interface RemoteSessionDeps {
    * across its records, so it only grows; absent, the record counts from 1.
    */
   nextAnswer?(): number;
+  /** RW4: access to the session was taken away, and nothing of it is held here any more: what is held beside it goes too. */
+  revoked?(): void;
   /** RW4: whether a window shows the session now: its subscription and its reads go before the others'. */
   shown?(): boolean;
   log(line: string): void;
@@ -187,9 +189,7 @@ export class RemoteSession {
   #viewSaid = '';
   /** A record said the session runs while the try out was not yet answered: one more try once it ends. */
   #started = false;
-  /** A subscription of this run has had its `subbed`: a `grade` after it ends the stream as any reason does (`#ended`). */
-  #subbedThisRun = false;
-  /** This run's subscriptions refused `grade` with the record had, before any was granted, each subscribed again (`#ended`). */
+  /** The subscriptions refused `grade` in a row with the record had, each subscribed again (`#ended`). */
   #refusedWhileOpening = 0;
   /** The subscription out has had its `subbed`. */
   #answered = false;
@@ -222,7 +222,7 @@ export class RemoteSession {
     this.#deps = deps;
     const first = () => deps.shown?.() === true;
     this.#retry = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
-    this.#view = ownerOf(deps.link).view({ first, changed: () => void (this.#running && this.publish()) });
+    this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()) });
     this.state = { machine: deps.machine, app: deps.app, status: null, record: null, stream: 'opening', launch: null, sends: 0, ended: null };
   }
 
@@ -260,7 +260,6 @@ export class RemoteSession {
     if (this.state.ended === 'removed' && this.link.refusal() !== null) return;
     this.#halt();
     this.#running = true;
-    this.#subbedThisRun = false;
     this.#refusedWhileOpening = 0;
     this.state.stream = 'opening';
     this.state.ended = null;
@@ -270,17 +269,23 @@ export class RemoteSession {
     else this.#subscribe();
   }
 
-  /** Closes the stream; with `ended`, says so as its last state (the link closed), else quietly (the tab let it go). */
-  stop(ended?: string): void {
+  /**
+   * Closes the stream quietly (the tab let it go); with `ended`, as access taken away: by the machine (`removed`, `grade`)
+   * or by this Mac (`closed`: signed out, the machine gone from the roster). Then nothing of the session is kept, whatever
+   * is still on its way is dropped, and the windows are told so. `given`: the machine had given it, though no stream did.
+   */
+  stop(ended?: string, given = false): void {
     this.#running = false;
     this.#halt();
     for (const off of this.#offs.splice(0)) off();
-    if (ended !== undefined) {
-      this.state.stream = 'ended';
-      this.state.ended = ended;
-      this.state.status = null;
-      this.publish(true);
-    }
+    if (ended === undefined) return;
+    this.#view.revoke(given);
+    Object.assign(this.state, { stream: 'ended', ended, status: null, record: null, launch: null });
+    delete this.state.readRefused;
+    this.#lastParts = {};
+    this.#cursor = null;
+    this.publish(true);
+    this.#deps.revoked?.();
   }
 
   /** The session is let go for good (its lane is): nothing is held for it. */
@@ -307,10 +312,33 @@ export class RemoteSession {
     const before = this.state.record;
     this.#records += 1;
     this.state.record = record;
+    this.#named();
     this.#deps.emit(this.state.machine, 'session.changed', { record, cause: 'live', revision: this.#deps.revision() });
     if (record.holder.kind !== 'self' && record.engineSessionId === before?.engineSessionId) return;
     if (this.#sub !== null && !this.#answered) this.#started = true; // a try out, unanswered: kept for its end
     else if (this.state.stream === 'idle' || this.state.stream === 'paused') this.kick();
+  }
+
+  /** RW4: the machine names the session by its engine session too (its question sheet, its terminal): what bars one bars both. */
+  #named(): void {
+    const engine = this.state.record?.engineSessionId;
+    if (engine != null) ownerOf(this.link).alias(engine, this.state.app);
+  }
+
+  /**
+   * RW4: the machine refused the session's checkout feed `grade`, which it had given before. With a stream out, the stream
+   * says whether the person's access is gone; an idle session has none, so its record is asked for, on the record read's
+   * steps (the machine refuses for a moment after its own restart too).
+   */
+  async doubt(attempt = 0): Promise<void> {
+    if (!this.#running || this.#sub !== null || this.state.stream === 'ended') return;
+    const token = this.#token;
+    const answer = await this.link.call('session.get', { appSessionId: this.state.app });
+    if (!this.#running || this.#token !== token || this.#sub !== null) return;
+    if (answer.ok || answer.error.code !== 'grade') return this.unfollowed();
+    const { recordRetryMs } = this.#deps.timing;
+    if (attempt >= recordRetryMs.length) return this.stop('grade', true);
+    this.#retry.after(recordRetryMs[attempt], () => void this.doubt(attempt + 1));
   }
 
   /** The record no longer follows (the feed ended for good, not as a stop): a stream waiting on it tries on the backoff. */
@@ -447,7 +475,9 @@ export class RemoteSession {
     if (answer.ok) {
       const read = link.readCommandOutput('session.get', answer.output);
       if (read.ok && read.value !== null) {
+        ownerOf(this.link).unbar(this.state.app); // RW4: the machine gives it to this person (again)
         this.state.record = read.value as SessionRecord;
+        this.#named();
         this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record, cause: 'live', revision: this.#deps.revision() });
         this.#subscribe();
         this.publish();
@@ -489,7 +519,7 @@ export class RemoteSession {
         this.#started = false;
         this.#answered = true;
         this.#retry.reset();
-        this.#subbedThisRun = true;
+        this.#refusedWhileOpening = 0;
         this.state.launch = at.epoch;
         this.#tellPendingGap();
         // A `missing` stream goes on from what the machine still has of the launch: the hole ends at the first event it
@@ -573,13 +603,13 @@ export class RemoteSession {
     // P5 O7 M8: the machine ended it past its notices' bound; the session runs on, so it is opened again from where
     // it stood, and that opening asks for the completions it missed
     if (reason === 'behind') return this.#behind();
-    // The run's first subscription refused `grade` though the machine gave the record a moment before (the same `view`):
-    // its endpoint holds a session closed to every reader while it can't yet decide on sminos's first record of it
+    // A subscription refused `grade` though the machine gave the record a moment before (the same `view`): its endpoint
+    // holds a session closed to every reader while it can't yet decide on sminos's first record of it
     // (src/endpoint/rl10/members.ts, `#firstSight`), which a session just started there meets. Subscribed again on the
-    // record read's steps, quietly; once they are spent, or after a subscription of the run was granted, it ends as any
-    // reason does.
+    // record read's steps, quietly; once they are spent, or where one had been granted, the person's access is gone.
     const { recordRetryMs } = this.#deps.timing;
-    if (reason === 'grade' && this.state.record !== null && !this.#subbedThisRun && this.#refusedWhileOpening < recordRetryMs.length) {
+    if (reason === 'grade') {
+      if (this.#view.state().reason === 'removed' || this.state.record === null || this.#refusedWhileOpening >= recordRetryMs.length) return this.stop(reason);
       const delay = recordRetryMs[this.#refusedWhileOpening];
       this.#refusedWhileOpening += 1;
       this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: its subscription refused grade with its record had; subscribed again in ${delay} ms`);

@@ -43,8 +43,8 @@ export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
   };
 }
 
-/** The tab's hold, while it is mounted and its session is lane B on another machine. */
-export function useRemoteTranscriptHold(appSessionId: AppSessionId): void {
-  const remote = useIsRemoteLaneB(appSessionId);
+/** The tab's hold, while it is mounted, its session is lane B on another machine and (RW4) `open`: access to it was not taken away. */
+export function useRemoteTranscriptHold(appSessionId: AppSessionId, open = true): void {
+  const remote = useIsRemoteLaneB(appSessionId) && open;
   useEffect(() => (remote ? holdRemoteTranscript(appSessionId) : undefined), [appSessionId, remote]);
 }

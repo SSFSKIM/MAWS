@@ -520,6 +520,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
   const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
+  layout.onChange(() => remoteLaneA.refresh()); // RW4
   // P5 O7 M2: lane B's acts, and the reads the pane makes that no offer row carries, for a machine O7's link reaches are
   // remote lane B's (src/main/lane-b/remote.ts), around lane A's; its subscriptions follow the tabs of that machine's
   // sessions. It writes no file either.
@@ -718,6 +719,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {
     roster = refs;
+    remoteLaneA.refresh(); // RW4
     for (const listener of [...rosterListeners]) listener();
   });
   const home = app.getPath('home');

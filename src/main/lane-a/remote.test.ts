@@ -121,3 +121,44 @@ it('tells each window its own watch’s view, and judges an answer by the window
   expect(link.acts.map((act) => act.request.action), 'the request it shows is the one it answers').toEqual(['sminos.decide']);
   lane.stop();
 });
+
+// RW4: access taken away: the windows are told before their watches end, so none opens another
+it('ends every watch of a session whose access was taken away, and answers no more of it until the machine opens it again, asked when it comes on screen', async () => {
+  const link = new FakeLink();
+  link.peers = ['rl2.ready-mark'];
+  const said: string[] = [];
+  let shown = true;
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, shown: () => shown, emit: (_machine, name, payload) => {
+    const { watch, view, ended } = payload as { watch?: string; view?: { reason: string | null } | null; ended?: string };
+    if (name === 'remote.view' && watch === undefined) said.push(`view ${view?.reason ?? 'none'}`);
+    else if (ended !== undefined) said.push(`ended ${ended}`);
+  } });
+  const window = (id: string) => ({ client: { id, onGone: () => () => {} } }) as never;
+  for (const id of ['w1', 'w2']) await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, window(id));
+  for (const sub of link.open()) sub.sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+  link.open()[0].sink.ended('grade');
+  expect(said).toEqual(['view removed', 'ended removed', 'ended removed']);
+  expect(link.open()).toEqual([]);
+  const refused = async () => !((await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, window('w1'))) as { ok: boolean }).ok;
+  const comesOn = () => {
+    for (const on of [false, true]) {
+      shown = on;
+      lane.refresh();
+    }
+  };
+  lane.refresh();
+  expect([await refused(), link.open()], 'still on screen').toEqual([true, []]);
+  comesOn();
+  link.open()[0].sink.ended('grade');
+  expect([await refused(), said.includes('view none')]).toEqual([true, false]);
+  comesOn();
+  link.open()[0].sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+  expect([said.at(-1), link.open()]).toEqual(['view none', []]);
+  expect(await refused()).toBe(false);
+  link.open()[0].sink.subbed('snapshot', { epoch: 'e', seq: 2 });
+  link.open()[0].sink.ended('grade');
+  link.end('closed'); // the machine left the roster: a link made again says anew
+  lane.refresh();
+  expect(said.slice(-2)).toEqual(['ended removed', 'view none']);
+  lane.stop();
+});
