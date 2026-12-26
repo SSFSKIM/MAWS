@@ -174,7 +174,8 @@ describe('the list', () => {
       attention(); // the request leaves its list with the answer, before the list here is made anew
       expect(card().getAttribute('data-ask-standing')).toMatch(/^sen/);
       await settle();
-      expect(document.querySelector('[data-settled]')!.textContent).toContain('Answered');
+      expect(document.querySelector('[data-settled]')).not.toBeNull();
+      expect(card()).toBeNull();
       expect(sent).toEqual([{ kind: 'question', answers: { 'Which crates?': 'Wood, Card', 'What goes on them?': 'The year' } }]);
     });
 
@@ -187,8 +188,42 @@ describe('the list', () => {
       expect(words().value).toBe('The year');
     });
 
+    it('the chat’s Retry sends the saved answer, not the edit that stays here unsent', async () => {
+      answered = { ok: true, value: { outcome: 'write_failed' } };
+      press('Send answer');
+      await settle();
+      const entry = useAttention.getState().deliveries.get(ASKED.id);
+      if (entry?.phase !== 'failed' || !entry.answer) throw new Error('No retry');
+      fireEvent.change(words(), { target: { value: 'The month' } });
+      answered = { ok: true, value: { outcome: 'delivered' } };
+      await act(async () => { await useAttention.getState().deliver(ASKED, entry.answer!, entry.presented); });
+      attention();
+      await settle();
+      expect(card()?.getAttribute('data-ask-standing')).toBe('gone');
+      expect(card().textContent).toContain('The month');
+    });
+
+    it('a refused retry cannot say that the first answer never arrived', async () => {
+      answered = { ok: false, error: { code: 'internal', message: LANE_A_WORDS.unknownAnswer, issues: { unknown: 'timeout' } } };
+      press('Send answer');
+      await settle();
+      answered = { ok: true, value: { outcome: 'write_failed' } };
+      press('Send answer');
+      await settle();
+      expect(card().getAttribute('data-ask-standing')).toBe('unsure');
+    });
+
+    it('a dismissal too late for an empty card proves neither an answer nor a dismissal', async () => {
+      fireEvent.change(words(), { target: { value: '' } });
+      answered = { ok: true, value: { outcome: 'not_pending' } };
+      press('Dismiss');
+      attention();
+      await settle();
+      expect(card()?.getAttribute('data-ask-standing')).toBe('gone');
+    });
+
     it('does not say that an answer was not sent which the session may have taken, on a card drawn anew', async () => {
-      answered = { ok: false, error: { code: 'internal', message: LANE_A_WORDS.unknownAnswer } } as never;
+      answered = { ok: false, error: { code: 'internal', message: LANE_A_WORDS.unknownAnswer, issues: { unknown: 'timeout' } } };
       press('Send answer');
       await settle();
       press(/^Messages/);
@@ -216,7 +251,10 @@ describe('the list', () => {
       attention(ASKED, dialog);
       const inDialog = () => document.querySelector<HTMLElement>(`[data-ask="${dialog.id}"]`)!;
       await waitFor(() => expect(inDialog()).not.toBeNull());
-      fireEvent.change(within(inDialog()).getByRole('textbox', { name: 'Your answer to Label' }), { target: { value: 'The year' } });
+      expect(document.querySelector('[data-settled]')?.textContent).toContain('The year');
+      const field = within(inDialog()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your answer to Label' });
+      expect(field.value).toBe('');
+      fireEvent.change(field, { target: { value: 'The month' } });
       press('Send answer', inDialog());
       await settle();
       expect(sent).toHaveLength(1);

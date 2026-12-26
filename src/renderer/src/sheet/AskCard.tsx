@@ -26,18 +26,19 @@ export interface AskCardProps {
   standing: AskStanding;
   host: Host;
   density?: 'full' | 'inline'; // inline: under its question alone, in a box of the surface's own (the Inbox)
+  inlineNote?: string; // inline: what is known of a different answer or a card kept in place
   aside?: ReactNode; // inline: what the surface says of it beside its first question
   onDraft(draft: AskDraft): void;
   onSend(): void;
   onDismiss(): void;
 }
 
-export function AskCard({ ask, draft, standing, host, density = 'full', aside, onDraft, onSend, onDismiss }: AskCardProps) {
+export function AskCard({ ask, draft, standing, host, density = 'full', inlineNote, aside, onDraft, onSend, onDismiss }: AskCardProps) {
   const answers = answersOf(ask, draft);
   const written = answers.some((answer) => answer !== null);
   const busy = standing.is === 'sending';
   const ended = standing.is === 'sent' || standing.is === 'dismissed' || standing.is === 'gone' || standing.is === 'closed-unsure';
-  const said = {
+  const said = (density === 'inline' ? inlineNote : undefined) ?? {
     open: null, sending: null, dismissed: null, sent: W.sent, unsure: W.unsure, 'closed-unsure': W.closedUnsure,
     gone: written ? `${W.gone} ${W.goneAnswer}` : W.gone,
     refused: standing.is === 'refused' ? SHEET_WORDS.notSentNote(standing.why) : null,
