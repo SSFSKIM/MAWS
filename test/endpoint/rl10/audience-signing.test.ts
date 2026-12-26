@@ -485,5 +485,13 @@ describe('a `moved` of a session here (docs/doperpowers/plans/2026-12-27-session
     await t.upload([unsigned]);
     await have(t, 2, [1]);
     expect(t.cache.away(L)).toBe(true);
+    expect(t.cache.get(L)).toMatchObject({ machine: MINI }); // with the policy it was signed with
+    // One read back unsigned, and a void signed in its place.
+    const u = await scene();
+    const writer = streamWriter(`host/${S}`, sorted([u.A, u.B]));
+    await u.relay.snapshots(P, [{ ...gives(1), writer, session: S }]);
+    await u.upload([{ ts: ts(), writer, seq: 1, kind: 'void', of: 1, audience: sorted([u.A, u.B]) }]);
+    await u.relay.fromHub({ t: 'have', project: P, have: { [writer]: 1 }, archive: false });
+    expect(u.cache.away(S)).toBe(false);
   });
 });

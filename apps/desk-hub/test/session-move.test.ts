@@ -172,12 +172,15 @@ describe('a `moved` that hands nothing over', () => {
     expect(await upload(mA, project, [joined(mA, project, S, 1), joined(mA, project, spawner, 1, [A], 1)])).toEqual([]);
     // A listed session's `moved` that names its private spawner, as an endpoint that has not heard would attest it.
     await changesNothing(project, S, mA, moved(mA, project, S, 2, mB, 1, undefined, { origin: { spawnerSession: spawner } }), 3);
+    // One whose first private snapshot comes after the move in its own batch.
+    const later = newSession();
+    expect(reasons(await upload(mA, project, [moved(mA, project, S, 4, mB, 1, undefined, { origin: { spawnerSession: later } }), joined(mA, project, later, 1, [A], 1)]))).toEqual(['not-reachable@4']);
     const T = newSession();
     expect(await upload(mA, project, [joined(mA, project, T, 1, [A, B], 1)])).toEqual([]);
     // A's machine, to an audience of B alone.
     expect(reasons(await upload(mA, project, [moved(mA, project, T, 1, mB, 1, [B])]))).toEqual(['not-reachable@1']);
     expect(await upload(mA, project, [moved(mA, project, T, 2, mB, 1, [A, B])])).toEqual([]);
-    expect(await upload(mA, project, [moved(mA, project, S, 4, mB, 1)])).toEqual([]);
+    expect(await upload(mA, project, [moved(mA, project, S, 5, mB, 1)])).toEqual([]);
     expect(await upload(mB, project, [joined(mB, project, S, 1), joined(mB, project, T, 1, [A, B], 1)])).toEqual([]);
   });
 
@@ -208,8 +211,8 @@ describe('a batch sent again', () => {
   async function registryOnly(project: string, S: string, ...events: LogEvent[]): Promise<boolean[]> {
     const snapshots = events.map((e) => {
       const body = createHash('sha256').update(canonicalize(e)).digest('hex');
-      const move = e.kind === 'moved' ? { move: { to: mB.machine.ref, home: e.home, body, refs: [] } } : {};
-      return { session: S, audience: e.audience ?? null, policyRev: e.policyRev ?? 0, created: e.created ?? e.ts, at: { project, writer: e.writer, seq: e.seq }, ...move };
+      const move = e.kind === 'moved' ? { move: { to: mB.machine.ref, home: e.home, refs: [] } } : {};
+      return { session: S, audience: e.audience ?? null, policyRev: e.policyRev ?? 0, created: e.created ?? e.ts, at: { project, writer: e.writer, seq: e.seq }, body, ...move };
     });
     return (await hub.registryRpc<{ value: { taken: boolean[] } }>('policies', { machine: 'move-a', sessions: [], snapshots })).value.taken;
   }
@@ -237,7 +240,8 @@ describe('a batch sent again', () => {
     expect(await upload(mA, project, [joined(mA, project, S, 1)])).toEqual([]);
     const [sent, move] = [state(mA, project, S, 2), moved(mA, project, S, 3, mB, 1)];
     expect(await registryOnly(project, S, sent, move)).toEqual([true, true]);
-    expect(reasons(await upload(mA, project, [state(mA, project, S, 2, undefined, 7), move]))).toEqual(['not-reachable@2']);
+    // The same policy and time, another alias.
+    expect(reasons(await upload(mA, project, [{ ...sent, alias: 'another' }, move]))).toEqual(['not-reachable@2']);
     expect(await upload(mB, project, [joined(mB, project, S, 1)])).toEqual([]);
   });
 

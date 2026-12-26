@@ -72,6 +72,22 @@ describe('a moved session', () => {
     }
   });
 
+  it('read back with one move of a chain missing, is unbound in every order until it comes; first met where it moved to, takes no word of the machine before', () => {
+    for (const order of orders<Told>([snap(C, 6), snap(A, 1), move(A, C, 3), move(A, B, 1)])) {
+      const cache = new PolicyCache(null, () => {});
+      for (const told of order) tell(cache, told, true);
+      expect(cache.get(S)).toBeNull();
+      cache.move(S, move(B, A, 2), true);
+      expect(cache.get(S)?.machine).toBe(C);
+    }
+    for (const rebuild of [true, false]) {
+      const cache = new PolicyCache(null, () => {});
+      cache.take(snap(B, 2, 2));
+      for (const told of [move(X, B, 1), snap(X, 9, 9, null)]) tell(cache, told, rebuild);
+      expect(cache.get(S)).toMatchObject({ machine: B, policyRev: 2, audience: ['m'] });
+    }
+  });
+
   it('is kept across a restart with what is still to be joined', () => {
     const dir = scratch();
     const first = new PolicyCache(() => dir, () => {});
@@ -124,8 +140,8 @@ describe("this machine's own moves", () => {
   /** `told` signed and offered, at a place of its own, and answered by the hub as `verdict` says (null: not yet). */
   function leave(cache: PolicyCache, told: MoveTold, by: typeof policy | null, verdict: 'taken' | 'withheld' | null = 'taken'): string[] {
     const seq = ++seqs;
-    cache.offer({ session: S, move: told, policy: by, project: 'p', writer: `a/${S}`, seq });
-    return cache.answered('p', (_, at) => (at === seq ? verdict : null));
+    cache.offer({ session: S, move: told, policy: by, project: 'p', writer: `a/${S}`, seq, hash: 'h' });
+    return cache.answered('p', (o) => (o.seq === seq ? verdict : null));
   }
 
   it('make a local session a remote one: its history says nothing, what it was given away with holds, and the new machine speaks for it', () => {

@@ -2032,7 +2032,7 @@ export class Registry extends DurableObject<Env> {
     const before: Snapshot[] = [];
     const taken = request.snapshots.map((s) => {
       if (machine === null) return false;
-      if (s.move !== undefined) return this.sessionPolicies.transfer(machine, s, s.move, active!.refs, before.filter((b) => b.session === s.session));
+      if (s.move !== undefined) return this.sessionPolicies.transfer(machine, s, s.move, active!.refs, before.filter((b) => b.session === s.session), request.snapshots);
       const applied = this.sessionPolicies.apply(machine, s);
       if (applied) before.push(s);
       return applied;
