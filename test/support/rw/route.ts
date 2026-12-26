@@ -122,7 +122,6 @@ export class NativeRoute {
   private readonly pipes = new Set<Pick<LoopbackPipe,'cut'|'restore'>>();
   private readonly targets = new Set<string>();
   private generation = 0;
-  private otherCarriers = 0;
   private losing = false;
   private sent = 0;
   private received = 0;
@@ -167,14 +166,17 @@ export class NativeRoute {
   }
 
   // Arm on the disconnected subject, not its matched calibration pair. Exactly
-  // one new selected socket must carry the restore, with no intervening fallback.
+  // one new selected socket must carry the restore, with no channel over the
+  // other route between: `switched` is the link's own word on the channels it
+  // took. A dial of the other route is no switch: a reconnect races both, and
+  // the one that lost carried nothing.
   afterCut(revoked = false) {
-    const {generation,otherCarriers,sent,received} = this;
-    return (link:{state:string;carrier?:string|null} | undefined) => {
-      if (this.otherCarriers !== otherCarriers) throw new Error('subject switched carrier');
+    const {generation,sent,received} = this;
+    return (link:{carrier:string|null;switched:boolean} | null) => {
+      if (link?.switched) throw new Error('subject switched carrier');
       // An authenticated redial is not expected after a signed revocation.
-      if (revoked && link?.state !== 'up' && !link?.carrier) return;
-      if (revoked || link?.state !== 'up' || link.carrier !== (this.direct ? 'direct' : 'relay') ||
+      if (revoked && !link) return;
+      if (revoked || link?.carrier !== (this.direct ? 'direct' : 'relay') ||
           this.generation !== generation+1 || this.sent === sent || this.received === received)
         throw new Error('unverified restored subject carrier');
     };
@@ -303,7 +305,6 @@ export class NativeRoute {
             carrier = !!match && this.targets.has(match[1]);
           }
           if (selected()) this.generation++;
-          else if (carrier) this.otherCarriers++;
           header = null;
         }
         if (selected()) this.sent += length;
