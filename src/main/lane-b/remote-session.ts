@@ -58,13 +58,12 @@
 //   session's status and record are read again (`session.status`, `session.get`) and folded in, so a turn a dropped
 //   `turn.ended` left open closes by the machine's word; a status the stream delivers meanwhile stands over the re-read.
 // - `remote.session` at each change (the link's state and caps included), said once per change.
-// - The UX wave, U9 (M5, "The settled word"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md): one
-//   standing at any moment, read in one synchronous reading (`standing`). Placing from the first record read through
-//   every retry of it (a read in flight, the ladder's timer, the back-off after a transient failure) until the record is
-//   had and its subscription registered in the same step, or the session is given up (the ladder's end, `removed`,
-//   `closed`); awaiting while a subscription is out unanswered, which a kept subscription is again from main's word of a
-//   loss (`lost`) to its next `subbed`; quiet otherwise; none once let go. Each change is told (`standingChanged`) after
-//   what the session said for it, so the machine's round (./remote.ts) speaks after the answer that carried it.
+// - RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md): what the app knows of the session's view, and
+//   every wait before something is asked again, is the machine's owner's (../machines/remote/owner.ts); `remote.view`
+//   tells each move. A machine that says when a view is current also says why it ended one (`why`): `not-running` is the
+//   idle stream above; its service gone, or an end it gave no reason for, leaves the view last known, its status kept and
+//   its controls closed, and is asked again on a backoff of at most STOPPED_RETRY_MS whether or not a record follows. An
+//   older machine's `unavailable` says none of this, and stays the idle stream.
 // - A replay (`replay`): the record, the last of each part and `remote.session` said again, for a page that has just
 //   subscribed (a reload, a second window); what it said before was said to no one listening.
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -76,12 +75,13 @@ import { sanitiseListId } from '@shared/engine/task-list';
 import type { SessionRecord } from '@shared/graph/session';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
-import type { RemoteAnswer, RemoteStreamState } from '@shared/ipc/schema/remote';
+import type { RemoteAnswer, RemoteStreamState, RemoteView } from '@shared/ipc/schema/remote';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { LINK_REGISTRY } from '../machines/link-surface';
 import type { Cursor } from '../../../apps/org-protocol/src/index.ts';
 import type { RemoteLink, Subscription, SubscriptionSink } from '../machines/remote/link';
+import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import { controlsOverlay, remoteLinkView, sessionReason } from './remote-outcomes';
 
 export interface RemoteSessionState {
@@ -133,6 +133,8 @@ export interface RemoteSessionDeps {
    * the stream keeps its items but says none, so neither overwrites the other.
    */
   attentionFed?(): boolean;
+  /** RW4: what that feed's items are worth on this channel (../lane-b/remote-attention.ts's `standing`). */
+  attentionStanding?(): 'streams' | 'current' | 'opening' | 'failed';
   /** Fix wave 4: the stream's items changed (said or not): the machine's effective items may be these. */
   attentionChanged?(): void;
   /**
@@ -145,13 +147,10 @@ export interface RemoteSessionDeps {
    * across its records, so it only grows; absent, the record counts from 1.
    */
   nextAnswer?(): number;
-  /** The UX wave, U9 (M5): the lane's standing may have changed, told after what was said for it. */
-  standingChanged?(): void;
+  /** RW4: whether a window shows the session now: its subscription and its reads go before the others'. */
+  shown?(): boolean;
   log(line: string): void;
 }
-
-/** The UX wave, U9 (M5): a lane's part in its machine's settled word; `null` once let go. */
-export type LaneStanding = 'placing' | 'awaiting' | 'quiet';
 
 const events = codecOf(REGISTRY);
 const link = codecOf(LINK_REGISTRY);
@@ -163,6 +162,8 @@ export const LOST_OPERATION = 'the machine lost this operation’s result; check
 /** m8-3 review (B): a `behind` with no progress since the last backs off from this, doubling to the cap. */
 const BEHIND_FIRST_MS = 250;
 const BEHIND_MAX_MS = 5_000;
+/** RW4: a stream the machine's own trouble ended, with its session placed there, is asked for at least this often. */
+const STOPPED_RETRY_MS = 5_000;
 /** Reopens in a row with no progress before the stream shows the gap and falls back to the idle backoff. */
 const BEHIND_STALLS = 3;
 /** Operations remembered past their completion, so a repeat or a late one for a settled op is told apart. */
@@ -180,20 +181,18 @@ export class RemoteSession {
   /** The position this session's stream stood at, kept across fresh subscriptions. */
   #cursor: Cursor | null = null;
   #pendingGap: string | null = null; // the launch of a `missing` gap not told yet: its place is the next event's
-  #timer: ReturnType<typeof setTimeout> | null = null;
+  /** RW4: what is asked again, one thing at a time: the record's read, or the subscription. */
+  readonly #retry: Retry;
+  readonly #view: View;
+  #viewSaid = '';
   /** A record said the session runs while the try out was not yet answered: one more try once it ends. */
   #started = false;
   /** A subscription of this run has had its `subbed`: a `grade` after it ends the stream as any reason does (`#ended`). */
   #subbedThisRun = false;
   /** This run's subscriptions refused `grade` with the record had, before any was granted, each subscribed again (`#ended`). */
   #refusedWhileOpening = 0;
-  /** One of them is to be subscribed again: the lane awaits its answer, so its machine's round doesn't settle meanwhile. */
-  #resubscribing = false;
   /** The subscription out has had its `subbed`. */
   #answered = false;
-  /** The UX wave, U9 (M5): the subscription out is unanswered: since it was made, or since main's word of a loss. */
-  #awaiting = false;
-  #backoffMs: number;
   #batch: SessionEvent[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | null = null;
   #waiters = new Set<() => void>();
@@ -221,12 +220,38 @@ export class RemoteSession {
 
   constructor(deps: RemoteSessionDeps) {
     this.#deps = deps;
-    this.#backoffMs = deps.timing.idleRetryMs[0];
+    const first = () => deps.shown?.() === true;
+    this.#retry = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
+    this.#view = ownerOf(deps.link).view({ first, changed: () => void (this.#running && this.publish()) });
     this.state = { machine: deps.machine, app: deps.app, status: null, record: null, stream: 'opening', launch: null, sends: 0, ended: null };
   }
 
   get link(): RemoteLink {
     return this.#deps.link;
+  }
+
+  /** Whether the session is followed: opened, and not let go since. */
+  get running(): boolean {
+    return this.#running;
+  }
+
+  /** RW4: the view as it stands. A session its machine doesn't run is drawn whole from its record and transcript: nothing went. */
+  view(): RemoteView {
+    const view = this.#view.state();
+    if (view.state === 'current') return this.#withFeed(view);
+    return this.state.stream === 'idle' && view.reason === 'ended' ? { ...view, reason: 'not-running' } : view;
+  }
+
+  /**
+   * The waiting requests a window draws are the machine's feed's once it was heard: until the feed has caught up on this
+   * channel too, the view isn't through, and while the machine can't give it, nobody knows what waits.
+   */
+  #withFeed(view: RemoteView): RemoteView {
+    const feed = this.#deps.attentionStanding?.() ?? 'streams';
+    if (feed === 'streams') return view;
+    if (feed === 'opening') return { ...view, state: 'catching-up' };
+    const missing = view.missing.filter((part) => part !== 'pendingItems');
+    return { ...view, missing: feed === 'failed' ? [...missing, 'pendingItems'] : missing };
   }
 
   /** Opens the session: its record, then its stream. A running one is left as it is, unless its stream ended (a retry). */
@@ -243,7 +268,6 @@ export class RemoteSession {
     this.publish();
     if (this.state.record === null) void this.#readRecord(0, this.#token);
     else this.#subscribe();
-    this.#deps.standingChanged?.();
   }
 
   /** Closes the stream; with `ended`, says so as its last state (the link closed), else quietly (the tab let it go). */
@@ -257,32 +281,20 @@ export class RemoteSession {
       this.state.status = null;
       this.publish(true);
     }
-    this.#deps.standingChanged?.();
   }
 
-  /**
-   * The UX wave, U9 (M5): the lane's standing now: placing while its record is being had, awaiting while a subscription
-   * is out unanswered, quiet otherwise; null once let go (not running).
-   */
-  standing(): LaneStanding | null {
-    if (!this.#running) return null;
-    if ((this.#sub !== null && this.#awaiting) || this.#resubscribing) return 'awaiting';
-    if (this.state.record === null && this.state.stream !== 'ended') return 'placing';
-    return 'quiet';
-  }
-
-  /** The UX wave, U9 (M5): main's word of the link's loss (`down` after `up`): a subscription kept across it awaits its next answer. */
-  lost(): void {
-    if (!this.#running || this.#sub === null) return;
-    this.#awaiting = true;
+  /** The session is let go for good (its lane is): nothing is held for it. */
+  release(): void {
+    this.stop();
+    this.#view.close();
+    this.#deps.emit(this.state.machine, 'remote.view', { appSessionId: this.state.app as EventPayload<'remote.view'>['appSessionId'], view: null });
   }
 
   /** Subscribes at once if the stream waits to be subscribed again (a resume this app asked for completed). */
   kick(): void {
     if (!this.#running || this.#sub !== null || this.state.record === null || this.state.stream === 'ended') return;
-    if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = null;
-    this.#backoffMs = this.#deps.timing.idleRetryMs[0];
+    this.#retry.stop();
+    this.#retry.reset();
     this.#subscribe();
   }
 
@@ -298,12 +310,12 @@ export class RemoteSession {
     this.#deps.emit(this.state.machine, 'session.changed', { record, cause: 'live', revision: this.#deps.revision() });
     if (record.holder.kind !== 'self' && record.engineSessionId === before?.engineSessionId) return;
     if (this.#sub !== null && !this.#answered) this.#started = true; // a try out, unanswered: kept for its end
-    else if (this.state.stream === 'idle') this.kick();
+    else if (this.state.stream === 'idle' || this.state.stream === 'paused') this.kick();
   }
 
   /** The record no longer follows (the feed ended for good, not as a stop): a stream waiting on it tries on the backoff. */
   unfollowed(): void {
-    if (!this.#running || this.state.stream !== 'idle' || this.#sub !== null || this.#timer !== null) return;
+    if (!this.#running || this.state.stream !== 'idle' || this.#sub !== null || this.#retry.waiting) return;
     this.#later(() => this.#subscribe(), this.#deps.timing.idleProbeMaxMs);
   }
 
@@ -399,25 +411,34 @@ export class RemoteSession {
   /** `remote.session` now, if it changed since it was last said (`force`: said whatever). */
   publish(force = false): void {
     const view = remoteLinkView(this.link);
+    const known = this.view();
     const payload = {
       address: this.state.app,
       link: view,
       stream: this.state.stream,
-      controls: controlsOverlay(this.state, view, this.link.name),
-      reason: sessionReason(this.state, view, this.link.name),
+      controls: controlsOverlay(this.state, view, this.link.name, known),
+      reason: sessionReason(this.state, view, this.link.name, known),
       answer: this.#answer,
     };
+    this.#publishView(known, force);
     const text = JSON.stringify(payload);
     if (!force && text === this.#said) return;
     this.#said = text;
     this.#deps.emit(this.state.machine, 'remote.session', payload as EventPayload<'remote.session'>);
   }
 
+  #publishView(view: RemoteView, force: boolean): void {
+    const text = JSON.stringify(view);
+    if (!force && text === this.#viewSaid) return;
+    this.#viewSaid = text;
+    this.#deps.emit(this.state.machine, 'remote.view', { appSessionId: this.state.app as EventPayload<'remote.view'>['appSessionId'], view });
+  }
+
   // ---- The record ------------------------------------------------------------------------------------------------------
 
   async #readRecord(attempt: number, token: object): Promise<void> {
     const { timing } = this.#deps;
-    const answer = await this.link.call('session.get', { appSessionId: this.state.app });
+    const answer = await this.link.call('session.get', { appSessionId: this.state.app }, { first: () => this.#deps.shown?.() === true });
     if (this.#token !== token || !this.#running) return;
     // board #525: a refusal at the member's grade is said at once; any later answer about the session (never a transient
     // one, which says nothing of it) takes its place
@@ -428,9 +449,8 @@ export class RemoteSession {
       if (read.ok && read.value !== null) {
         this.state.record = read.value as SessionRecord;
         this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record, cause: 'live', revision: this.#deps.revision() });
-        this.#subscribe(); // the hand-over: the record had and its subscription out in one step
+        this.#subscribe();
         this.publish();
-        this.#deps.standingChanged?.();
         return;
       }
       if (!read.ok) this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: session.get answered a record that doesn't read: ${read.error.message}`);
@@ -446,23 +466,17 @@ export class RemoteSession {
       this.state.stream = 'ended';
       this.state.ended = 'unplaced';
       this.publish();
-      this.#deps.standingChanged?.();
       return;
     }
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
-      void this.#readRecord(attempt + 1, token);
-    }, timing.recordRetryMs[attempt]);
+    this.#retry.after(timing.recordRetryMs[attempt], () => void this.#readRecord(attempt + 1, token));
   }
 
   // ---- The stream ------------------------------------------------------------------------------------------------------
 
   #subscribe(): void {
-    this.#resubscribing = false;
     const token = {};
     this.#token = token;
     this.#answered = false;
-    this.#awaiting = true;
     const mine = () => this.#token === token && this.#running;
     let first = true; // this subscription's first `subbed`
     const carried = this.#cursor !== null;
@@ -474,8 +488,7 @@ export class RemoteSession {
         first = false;
         this.#started = false;
         this.#answered = true;
-        this.#awaiting = false;
-        this.#backoffMs = this.#deps.timing.idleRetryMs[0];
+        this.#retry.reset();
         this.#subbedThisRun = true;
         this.state.launch = at.epoch;
         this.#tellPendingGap();
@@ -491,7 +504,6 @@ export class RemoteSession {
         this.#openings += 1;
         this.#askOperations(token);
         if (this.#openings > 1) this.#relist(token);
-        this.#deps.standingChanged?.();
       },
       snapshot: (at, value) => {
         if (!mine()) return;
@@ -535,24 +547,28 @@ export class RemoteSession {
         this.state.stream = 'live';
         this.publish();
       },
-      ended: (reason) => {
+      ready: () => {
+        if (!mine()) return;
+        this.#flush();
+        if (this.state.stream === 'paused') this.state.stream = 'live'; // its service answers again
+        this.publish();
+      },
+      ended: (reason, why) => {
         if (!mine()) return;
         this.#flush();
         this.#tellPendingGap();
         this.#cursor = this.#sub?.cursor() ?? this.#cursor;
         this.#sub = null;
-        this.#awaiting = false;
         this.#token = {}; // m8-3 review: a read made for this subscription (a gap's re-read, an operations ask) is not taken after its end
-        this.#ended(reason);
-        this.#deps.standingChanged?.();
+        this.#ended(reason, why);
       },
     };
-    this.#sub = this.link.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor }, sink);
+    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor }, sink);
     this.#deps.subscribed?.();
   }
 
   /** A subscription's end, its subscription already let go: stopped, opened again, idle or ended as the reason says. */
-  #ended(reason: string): void {
+  #ended(reason: string, why?: string): void {
     if (reason === 'removed' || reason === 'closed') return this.stop(reason);
     // P5 O7 M8: the machine ended it past its notices' bound; the session runs on, so it is opened again from where
     // it stood, and that opening asks for the completions it missed
@@ -560,19 +576,21 @@ export class RemoteSession {
     // The run's first subscription refused `grade` though the machine gave the record a moment before (the same `view`):
     // its endpoint holds a session closed to every reader while it can't yet decide on sminos's first record of it
     // (src/endpoint/rl10/members.ts, `#firstSight`), which a session just started there meets. Subscribed again on the
-    // record read's steps, the lane awaiting meanwhile (nothing is said of it, so its machine's round waits); once they
-    // are spent, or after a subscription of the run was granted, it ends as any reason does.
+    // record read's steps, quietly; once they are spent, or after a subscription of the run was granted, it ends as any
+    // reason does.
     const { recordRetryMs } = this.#deps.timing;
     if (reason === 'grade' && this.state.record !== null && !this.#subbedThisRun && this.#refusedWhileOpening < recordRetryMs.length) {
       const delay = recordRetryMs[this.#refusedWhileOpening];
       this.#refusedWhileOpening += 1;
-      this.#resubscribing = true;
       this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: its subscription refused grade with its record had; subscribed again in ${delay} ms`);
-      this.#timer = setTimeout(() => {
-        this.#timer = null;
-        if (this.#running && this.#sub === null) this.#subscribe();
-      }, delay);
-      return;
+      return this.#retry.after(delay, () => void (this.#running && this.#sub === null && this.#subscribe()));
+    }
+    // RW4: the machine says when it runs no such session (`not-running`): any other end of a placed one is its own
+    // trouble, or one it gave no reason for, so what is drawn stays, no longer vouched for
+    if (reason === 'unavailable' && this.#view.state().verifies && why !== 'not-running') {
+      this.state.stream = 'paused';
+      this.publish();
+      return this.#later(() => this.#subscribe(), STOPPED_RETRY_MS);
     }
     this.state.status = null;
     if (reason !== 'unavailable') {
@@ -707,13 +725,7 @@ export class RemoteSession {
       this.state.stream = 'gap';
       this.publish();
     }
-    this.#timer = setTimeout(
-      () => {
-        this.#timer = null;
-        if (this.#running) this.#subscribe();
-      },
-      stalls >= BEHIND_STALLS ? fallbackMs : Math.min(BEHIND_FIRST_MS * 2 ** (stalls - 1), BEHIND_MAX_MS),
-    );
+    this.#retry.after(stalls >= BEHIND_STALLS ? fallbackMs : Math.min(BEHIND_FIRST_MS * 2 ** (stalls - 1), BEHIND_MAX_MS), () => void (this.#running && this.#subscribe()));
   }
 
   // ---- The panels across a reopening (m8-3's task review) ------------------------------------------------------------
@@ -830,26 +842,18 @@ export class RemoteSession {
 
   /** Runs `again` on the idle backoff, doubling up to `cap`. */
   #later(again: () => void, cap = this.#deps.timing.idleRetryMs[1]): void {
-    const delay = this.#backoffMs;
-    this.#backoffMs = Math.min(this.#backoffMs * 2, cap);
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
-      if (this.#running) again();
-    }, delay);
+    this.#retry.later(() => void (this.#running && again()), cap);
   }
 
   /** Every timer, subscription and wait of the run before. */
   #halt(): void {
     this.#token = {};
-    this.#resubscribing = false;
     this.#started = false;
     this.#pendingGap = null; // the next subscription's opening from the cursor says it again
     if (this.#sub !== null) this.#cursor = this.#sub.cursor() ?? this.#cursor;
     this.#sub?.close();
     this.#sub = null;
-    this.#awaiting = false;
-    if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = null;
+    this.#retry.stop();
     this.#flush();
     for (const waiter of [...this.#waiters]) waiter();
   }

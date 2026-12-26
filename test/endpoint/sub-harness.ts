@@ -358,7 +358,8 @@ export class FakeEngineHost {
     if (name === 'engine.sessions') return ok([...this.sessions.values()].map((x) => this.status(x)));
     if (name === 'engine.prestarts') return ok({ hidden: [] }); // ticket 851: no prestart held hidden, unless a suite says (`reads`)
     if (name === 'engine.pendingItems') return ok({ sessions: [...this.sessions.values()].flatMap((x) => (waitingCount(x.items) > 0 ? [{ appSessionId: x.appSessionId, waiting: waitingCount(x.items) }] : [])) });
-    if (s === undefined) return no('internal');
+    // As the real one refuses a session it runs none of (engine-host/ipc.ts' `unknownSession`).
+    if (s === undefined) return appSessionId === undefined ? no('internal') : { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${appSessionId}` } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));

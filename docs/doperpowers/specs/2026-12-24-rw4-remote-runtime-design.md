@@ -68,7 +68,8 @@ Each lands on its own, after `doperpowers:review-code` at `high` and the hosted 
 ## Progress
 
 - 2026-12-26: approved.
-- 2026-12-27: delivery 1, the reconnect, is on master (#1296, [report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests. Delivery 2 is not started.
+- 2026-12-27: delivery 1, the reconnect, is on master (#1296, [report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests.
+- 2026-12-27: the first half of delivery 2 is built (`rw4-owner`, [report](2026-12-24-rw4-owner-report.md)): the ready mark, the record of each machine, a state for each view, and the retries. Access taken away and the reasons follow in a second pull request.
 
 ## Outcomes and retrospective: delivery 1
 

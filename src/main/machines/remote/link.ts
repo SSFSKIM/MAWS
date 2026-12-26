@@ -82,13 +82,13 @@ import { CARRIER_CLOSED, dialDirect as dialDirectCarrier, isTailnetAddress, open
 import { dispatchOverLink } from './dispatch';
 import type { EndpointRecords } from './endpoint-records';
 import { StreamTable, type RemoteStream, type StreamRequest, type StreamSink } from './streams';
-import { SubTable, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
+import { SubTable, type SubscribeOptions, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
 import { timingOf, TokenBucket, type RemoteTiming } from './timing';
 import { NO_REACH, WINDOW_FLOOR_MS, type Reach, type WindowReason } from '../../net/reach';
 import { WAKE_DROP_MS } from '../../net/wake';
 
 export type { ActHandle, ActOutcome, ActProgress, ActRequest } from './acts';
-export type { Subscription, SubscribeRequest, SubscriptionSink } from './subs';
+export type { SubscribeOptions, Subscription, SubscribeRequest, SubscriptionSink } from './subs';
 export type { RemoteStream, StreamOpened, StreamRequest, StreamSink } from './streams';
 export type { RelaySocket } from './carriers';
 
@@ -152,7 +152,12 @@ export interface RemoteLink extends MachineLink {
   actMany(requests: readonly ActRequest[]): Promise<ActManyResult>;
   /** P5 O7 M4: the machine's ledger asked again about an op settled `unknown` (ActTable.requery): query only, never the act. */
   requery(op: { opId: string; opCreated: string; executor: Executor }): ActHandle;
-  subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription;
+  subscribe(request: SubscribeRequest, sink: SubscriptionSink, options?: SubscribeOptions): Subscription;
+  /**
+   * RW4: when a read may go: at once for what is on screen (`first`), else once that was served on this channel (subs.ts).
+   * Optional, as `peerBuild` is.
+   */
+  turn?(first: boolean): Promise<void>;
   /**
    * P5 O7 M3 (§N): a byte stream under an act sent on this link, on the current channel (or the next, while none is);
    * closed('not-offered') at once when the peer lists no `rl2.streams`, and closed('carrier') with its channel. P5 O7
@@ -217,7 +222,8 @@ export type CallResult = ({ ok: true; output: unknown } | { ok: false; error: { 
  * sent only on the channel current when it was made: with none current it fails `offline` at once, and it fails
  * `offline` at that channel's end, never carried to the next one.
  */
-export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true };
+/** `first` (RW4): a read of a view, and whether that one is on screen: with another first at the channel, one that is not waits its turn (./subs.ts). */
+export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true; first?(): boolean };
 /** P5 O7 M5c: a machine service's request of this device through the client port (`client`; `src/shared/client/port.ts`'s kinds). */
 export type ClientRequest = { id: string; kind: string; request: unknown };
 
@@ -303,7 +309,7 @@ type Lane = {
 type Phase = 'today' | 'lanes' | 'draining' | 'probing';
 const BUCKET_SHORT = 'the bucket holds fewer than two tokens';
 const SIGNED_OUT: Failed = { failed: 'signed out', reached: true };
-type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
+type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; first: CallOptions['first']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
 
 /** P5 O7 M5c: the client port's answer when this device performs nothing (`src/shared/client/port.ts`'s `NO_CLIENT`). */
 const NO_CLIENT_ANSWER = { noClient: true } as const;
@@ -483,7 +489,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
   const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
-  const subs = new SubTable({ send, current: () => current !== null, peerCapabilities, timing, log });
+  const subs = new SubTable({ send, current: () => current !== null, wentOn: () => flushCalls(), peerCapabilities, timing, log });
   const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
   // The carrier a reported `up` stands on: the last current channel's, so a reconnect within the grace over the same
@@ -775,10 +781,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     // P5 O15 M2b §F, the sixth condition: what the acts write is ahead of every `sub` on the channel
     const wrote = acts.onCurrent();
     if (wrote.messages > 0) log(`wrote ${wrote.messages} act message(s), ${wrote.bytes} bytes, ahead of the subscriptions`);
-    subs.onCurrent();
-    streams.onCurrent();
-    flushCalls();
-    channelSaid('current'); // P5 O7 M5c
+    // RW4: what is on screen first; the streams, the calls and what each consumer asks again go before the rest
+    subs.onCurrent(() => {
+      streams.onCurrent();
+      flushCalls();
+      channelSaid('current'); // P5 O7 M5c
+    });
     if (result.carrier === 'direct') {
       closeRelay();
       recheckTimer = clear(recheckTimer);
@@ -814,6 +822,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       case 'snap':
       case 'paused':
       case 'resumed':
+      case 'ready':
       case 'ended':
         return subs.receive(message);
       case 'streamOpened':
@@ -923,6 +932,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     const was = current;
     current = null;
     dropOneChannelCalls();
+    subs.onLost();
     channelSaid('lost');
     settlePings();
     silenceTimer = clear(silenceTimer);
@@ -1142,6 +1152,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     settlePings(old.serial); // the old channel's close is not a loss: its pings are answered nowhere now
     dropProbes(old);
     acts.onLost();
+    subs.onLost();
     channelSaid('lost');
     streams.onLost(); // a stream is its channel's: the old channel's end at the endpoint ends them there too
     log('the direct carrier answers again: switching from the relay');
@@ -1833,6 +1844,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       sendCall(pending);
     }
   }
+  /**
+   * RW4: a call goes with the background when it reads a view that is not on screen, or names a subscription still waiting
+   * its turn, which the machine doesn't know yet.
+   */
+  const waitsItsTurn = ({ input, first }: PendingCall): boolean => (first?.() === false && subs.holding()) || (typeof input === 'object' && input !== null && 'sub' in input && subs.waiting(input.sub));
 
   /**
    * A call on the current channel. A void input goes as null: JSON drops an undefined `input`, and a `call` without one is
@@ -1840,7 +1856,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
    * goes only to a peer that reads it (P5 O7 M4: an older endpoint offers no row that needs it).
    */
   function sendCall(pending: PendingCall): void {
-    if (current === null) return;
+    if (current === null || waitsItsTurn(pending)) return;
     const session = pending.session !== undefined && peerLists({ peerCapabilities }, 'rl2.call-session') ? { session: pending.session } : {};
     const fellBack = pending.lacking !== undefined && peerCapabilities()?.includes(pending.lacking.capability) !== true;
     const input = fellBack ? pending.lacking!.input : pending.input;
@@ -1944,6 +1960,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           session: options.session,
           lacking: options.lacking,
           oneChannel: options.oneChannel === true,
+          first: options.first,
           fellBack: false,
           sentOn: null,
           resolve,
@@ -1961,7 +1978,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     act: (request) => acts.act(request, ended()),
     actMany: (requests) => acts.actMany(requests, ended),
     requery: (op) => acts.requery(op, ended()),
-    subscribe: (request, sink) => subs.subscribe(request, sink, ended()),
+    subscribe: (request, sink, options) => subs.subscribe(request, sink, ended(), options),
+    turn: (first) => (first ? Promise.resolve() : subs.turn()),
     openStream: (request, sink) => streams.open(request, sink, ended()),
     probe,
     wake: (sleptMs) => open('wake', sleptMs),

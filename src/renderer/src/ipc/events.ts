@@ -36,7 +36,7 @@ import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable'; // the questi
 import { useSessions } from '../stores/sessions';
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
-import { applyRemoteSession, applyRemoteSettled, holdsRemoteStatus, keepsRemoteStatus } from '../lane-b/remote-session'; // P5 O7 M2; U9 M5: the settled word
+import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
 import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey } from '../stores/org-projects'; // P5 O6 M5; the project registry: successorOf
 import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's last-known title
 import type { RekeyOf } from '../stores/layout-model';
@@ -258,8 +258,8 @@ export function connectShell(
     }),
     // 2026-12-23: the record of a session a terminal holds on another machine, or why there is none
     on('remote.terminal', applyRemoteTerminal),
-    // the UX wave, U9 (M5): main's word that a machine's generation settled, which a history read there waits for
-    on('remote.settled', applyRemoteSettled),
+    // RW4: whether what this window shows of a session on another machine is known to be that machine's now
+    on('remote.view', applyRemoteView),
     startLiveWords(), // the UX wave, U9 (S-05): a remote row's live word, from its open tab's held status
   ];
 
