@@ -1,6 +1,6 @@
 // The question stepper's state (W4; C7 execution document, Request card, the question card): one question shown at a
 // time, every answer kept until the one reply the wire takes. The draft is held beside the request in the attention
-// store (`drafts`, keyed by the item), not in the card, so a remount or a move between placements (docked, inline, the
+// store (`questions`, keyed by the request’s incarnation), not in the card, so a remount or a move between placements (docked, inline, the
 // Overview card) resumes at the same question with the same picks. Pure.
 import type { Question } from '@shared/graph/events';
 import { questionAnswers, questionValue } from './answers';

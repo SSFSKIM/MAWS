@@ -25,7 +25,7 @@ import type { BoardTask } from '@shared/task-board/model';
 import { awaited, taskKey } from '@shared/task-board/presses';
 import { ipc } from '../ipc/client';
 import { displayTitle, listedTitle } from '../sessions/title';
-import { isGreyed, useAttention, type AttentionState } from '../stores/attention';
+import { incarnationOf, isGreyed, useAttention, type AttentionState } from '../stores/attention';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { useMachines } from '../stores/machines';
 import { sameValue } from '../stores/same';
@@ -36,7 +36,6 @@ import { useOtherMacs, type OtherMacs } from '../task-board-app/other-macs';
 import { sessionOfEngine } from '../task-board-app/host';
 import { askerName } from '../task-board/words';
 import { inputOf, placesStore, type Places } from '../triage/places';
-import { followAsks } from './ask-fates';
 import { INBOX } from './copy';
 import { byWait, filerFor, type Filer, type InboxProject, type OnMac, type StoppedItem, type TaskItem, type WaitingItem } from './model';
 
@@ -188,7 +187,8 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const asked of answerable.filter(isQuestion)) {
       const read = attention.requests.get(asked.id) ?? null;
       const questions = read?.kind === 'question.requested' && read.questions.length > 0 ? read : null;
-      items.push({ ...stopOf(id), ...requestOf(asked), kind: 'ask', id: `ask:${asked.id}`, count: questions?.questions.length ?? 1, more: 0, asked: waiting.find((one) => one.id === asked.id)!, asks: questions });
+      const original = waiting.find((one) => one.id === asked.id)!;
+      items.push({ ...stopOf(id), ...requestOf(asked), kind: 'ask', id: `ask:${incarnationOf(original)}`, count: questions?.questions.length ?? 1, more: 0, asked: original, asks: questions });
     }
     const others = answerable.filter((item) => !isQuestion(item));
     if (others[0] !== undefined) items.push({ ...stopOf(id), ...requestOf(others[0]), more: others.length - 1 });
@@ -246,7 +246,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
   };
   const soon = () => void (timer ??= setTimeout(read, SETTLE_MS));
   const offs = [useAttention, useSessions, useTaskBoard, useOtherMacs, useSheets, useMachines].map((store) => (store as { subscribe(listener: () => void): () => void }).subscribe(soon));
-  offs.push(placesStore.subscribe(soon), followAsks());
+  offs.push(placesStore.subscribe(soon));
   read();
   return () => {
     for (const off of offs) off();

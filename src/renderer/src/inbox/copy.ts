@@ -25,6 +25,11 @@ export const INBOX = {
   inTerminal: 'It asks something in its terminal',
   more: (n: number) => `and ${n} more`,
   moreTasks: (n: number) => `Show ${n} more tasks`, // never one
+  notSent: 'These words were not sent.',
+  answeredDraft: 'The session took an earlier answer. These words were not sent.',
+  dismissedDraft: 'Dismissed. These words were not sent.',
+  unsureAnswer: 'The session may have taken your answer.',
+  unsureDismissal: 'The session may have dismissed the question.',
   notTaken: 'The session did not take it.',
   settled: { questions: 'Answered', stopped: 'Settled', task: 'Closed' },
   answerAbove: 'Answer it above',
