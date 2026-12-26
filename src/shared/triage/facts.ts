@@ -21,7 +21,8 @@ export const PersonFactsSchema = z.strictObject({
   repliedAfter: z.string().nullable().optional(),
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
   addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or the answer that ended a turn of theirs
-  // Every such word since that prompt, oldest first, `addressed` the last of them; absent when there is none. A message goes
+  // Every such word since that prompt, oldest first, `addressed` the last of them; absent when there is none. Where the
+  // prompt was a reply to one message (`repliedAfter`), those since the prompt before such replies. A message goes
   // by the id of the call that sent it, any other by its row's: a message can be read alone, on the Messages page, and the
   // rest are still unread then. The newest WORDS_MAX of them.
   words: z.array(z.strictObject({ id: z.string(), at: z.string() })).min(1).max(200).optional(),

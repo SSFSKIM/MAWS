@@ -9,11 +9,11 @@ it('sends the same words again under the same key, and other words under another
   const sent = vi.fn();
   const desk = createReplyDesk(post, sent);
   desk.begin('7');
-  for (const words of ['Ship it', 'Ship it', 'Ship it now']) {
+  for (const words of ['Ship it', 'Ship it\n', 'Ship it now']) {
     desk.write('7', words);
     desk.send('7');
     await vi.waitFor(() => expect(desk.draft('7')?.sending).toBe(false));
-    if (words === 'Ship it') expect(desk.draft('7')?.trouble).toBe('unsure'); // the first may have arrived, whatever became of the second
+    if (words !== 'Ship it now') expect(desk.draft('7')?.trouble).toBe('unsure'); // the first may have arrived, whatever became of the second
   }
   const keys = post.mock.calls.map(([{ key }]) => key);
   expect(keys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -31,6 +31,7 @@ it('keeps what was written since, when a list shows the reply whose answer was l
   desk.send('7');
   await vi.waitFor(() => expect(desk.draft('7')?.trouble).toBe('unsure'));
   desk.write('7', 'Ship it, and tell me when');
+  expect(desk.draft('7')?.trouble).toBe('changed');
   desk.arrived([{ id: '7', replies: [{ key: post.mock.calls[0]![0].key, at: '', text: 'Ship it', state: 'sent', why: null }] } as unknown as ToldMessage]);
   expect(desk.draft('7')).toMatchObject({ text: 'Ship it, and tell me when', trouble: null });
 });

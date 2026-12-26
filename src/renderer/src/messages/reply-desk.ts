@@ -10,7 +10,8 @@ import type { MessageReply, ReplyAnswer, ToldMessage, ToldReply } from '@shared/
 export interface Draft {
   readonly text: string;
   readonly sending: boolean;
-  readonly trouble: { why: string } | 'unsure' | null; // of the last press: nothing was sent, or it is not known
+  // of the last press: nothing was sent, or it is not known; `changed`: not known, and the words are others now
+  readonly trouble: { why: string } | 'unsure' | 'changed' | null;
 }
 interface Kept extends Draft { readonly pressed: { key: string; text: string; lost: boolean } | null } // `lost`: one of its answers was
 
@@ -27,6 +28,8 @@ export interface ReplyDesk {
 
 /** The message with this reply under it, and read. */
 export const withReply = <M extends ToldMessage>(message: M, reply: ToldReply): M => ({ ...message, unread: false, replies: [...(message.replies ?? []).filter(({ key }) => key !== reply.key), reply] });
+
+const same = (a: string, b: string): boolean => a.trim() === b.trim(); // as they are sent
 
 // A version 4 UUID in lower case. `crypto.randomUUID` is not there on a page served without TLS under a name of its own.
 const newKey = (): string =>
@@ -52,13 +55,15 @@ export function createReplyDesk(post: (asked: MessageReply) => Promise<ReplyAnsw
     begin: (message) => void (!drafts.has(message) && put(message, { text: '', sending: false, trouble: null, pressed: null })),
     write(message, text) {
       const draft = drafts.get(message);
-      if (draft !== undefined && !draft.sending) put(message, { ...draft, text });
+      if (draft === undefined || draft.sending) return;
+      const doubt = draft.pressed?.lost === true ? (same(text, draft.pressed.text) ? 'unsure' : 'changed') : draft.trouble;
+      put(message, { ...draft, text, trouble: doubt });
     },
     cancel: (message) => void (drafts.get(message)?.sending === false && put(message, null)),
     send(message) {
       const draft = drafts.get(message);
       if (draft === undefined || draft.sending || draft.text.trim() === '') return;
-      const pressed = draft.pressed?.text === draft.text ? draft.pressed : { key: newKey(), text: draft.text, lost: false };
+      const pressed = draft.pressed !== null && same(draft.pressed.text, draft.text) ? draft.pressed : { key: newKey(), text: draft.text, lost: false };
       const at = era;
       put(message, { ...draft, sending: true, trouble: null, pressed });
       void post({ message, key: pressed.key, text: pressed.text }).catch((): 'unsure' => 'unsure').then((answer) => {
@@ -76,7 +81,7 @@ export function createReplyDesk(post: (asked: MessageReply) => Promise<ReplyAnsw
       for (const { id, replies } of messages) {
         const draft = drafts.get(id);
         if (draft?.pressed == null || !replies?.some(({ key }) => key === draft.pressed!.key)) continue;
-        put(id, draft.text === draft.pressed.text ? null : { ...draft, trouble: null, pressed: null }); // words written since are another reply's
+        put(id, same(draft.text, draft.pressed.text) ? null : { ...draft, trouble: null, pressed: null }); // words written since are another reply's
       }
     },
     clear() {

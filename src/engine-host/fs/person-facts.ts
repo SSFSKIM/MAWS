@@ -30,7 +30,7 @@ import { createBackfillContext, isNoResponseMarker, recordToEvents, type Backfil
 type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
-interface Read { readTo: string | null; presentAt: string | null }
+interface Read { readTo: string | null; presentAt: string | null; words: readonly Word[] }
 interface Standing {
   promptAt: string | null; promptUuid: string | null; replied: boolean; readTo: string | null; prior: Read; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
@@ -62,11 +62,11 @@ export class FactFold {
   // stood before the newest prompt, which a turn's start tells before its words do.
   private replied = false;
   private readTo: string | null = null;
-  private prior: Read = { readTo: null, presentAt: null };
+  private prior: Read = { readTo: null, presentAt: null, words: [] };
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
   private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
-  private words: readonly Word[] = []; // each thing that addressed them since that prompt
+  private words: readonly Word[] = []; // each thing that addressed them since that prompt, or since the one before the replies
   private error: Moment | null = null; // of a turn that is over: a prompt of the person's ends it, and so does any later answer
   private failure: Moment | null = null; // of the open turn, which goes on if the engine answers after it
   // Whose the open turn is, and whether an answer of its own ended it: the next answer without a new opener is still its.
@@ -160,7 +160,8 @@ export class FactFold {
           this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's, nor was the last its end
           this.wentOn();
           this.calls = new Set();
-        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))) {
+        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))
+          || (event.messageUuid !== null && event.messageUuid === this.promptUuid && isReplyWords(textOf(event.content)))) { // one a hook stopped names no origin
           // a prompt, or a steer, whose answer is the end of the turn it joined
           this.prompted(event.at, event.messageUuid, isReplyWords(textOf(event.content)));
         }
@@ -221,14 +222,14 @@ export class FactFold {
       return;
     }
     const again = uuid !== null && uuid === this.promptUuid;
-    if (!again) this.prior = { readTo: this.readTo, presentAt: this.presentAt };
+    if (!again) this.prior = { readTo: this.readTo, presentAt: this.presentAt, words: this.words };
     this.replied = reply ?? (again && this.replied);
     this.readTo = this.replied ? later(this.prior.readTo, this.prior.presentAt) : at;
     this.promptAt = at;
     this.promptUuid = uuid;
     this.presentAt = null;
     this.addressed = this.told = this.error = this.failure = null;
-    this.words = [];
+    this.words = this.replied ? this.prior.words : [];
     this.wentOn();
     this.turn = 'person';
   }

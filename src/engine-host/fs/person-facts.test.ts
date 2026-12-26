@@ -154,6 +154,11 @@ describe('who a turn addresses', () => {
     const wake = user('[sminos bridge] Read the message above.', bridge);
     const facts = await read([first, said('Done.'), ended(), appended, wake, said('Shipped.')]);
     expect(facts).toMatchObject({ promptAt: wake.timestamp, repliedAfter: first.timestamp });
+    // one a hook stopped, which the engine keeps as a row of its own; and the times of what was said before it stay
+    const stopped = row({ type: 'system', subtype: 'informational', level: 'warning', preventContinuation: true, isMeta: false, content: `UserPromptSubmit operation blocked by hook:\n[gate.sh]: No\n\n\nOriginal prompt: ${words}` });
+    const refused = await read([first, calls('mcp__to-human__message', { text: 'Done' }, 'm1'), result('m1', 'sent'), said('Done.'), stopped]);
+    expect(refused).toMatchObject({ promptAt: stopped.timestamp, repliedAfter: first.timestamp });
+    expect(refused.words?.map(({ id }) => id)).toContain('m1');
     const exit = command('/exit');
     expect((await read([first, said('Done.'), ...exit, submitted, said('Shipped.')])).repliedAfter).toBe(exit.at(-1)!.timestamp);
     expect((await read([submitted, said('Shipped.'), typed('And stop'), said('Stopped.')])).repliedAfter).toBeUndefined();

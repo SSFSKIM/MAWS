@@ -70,7 +70,7 @@ export function Reply({ message: { id, session }, draft, desk }: { message: Told
       />
       {trouble !== null && (
         <p role="alert" className="m-0 text-ui-sm text-warning">
-          {trouble === 'unsure' ? W.noAnswer : W.notSent(trouble.why)}
+          {trouble === 'unsure' ? W.noAnswer : trouble === 'changed' ? W.noAnswerChanged : W.notSent(trouble.why)}
         </p>
       )}
       <div className="flex items-center gap-1.5">
