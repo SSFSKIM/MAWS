@@ -13,6 +13,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
+import { loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
 import { useTranscriptStore } from '../../transcript';
@@ -47,6 +48,9 @@ export interface DraftPort {
   // UX wave U4a (decision 13; Interfaces D): `replaces`, when given, names what the save replaces (a take-back's settle
   // form, which the writer names until one save is acknowledged); the answer is whether the store took it
   save(draft: Draft | null, replaces?: string | null): Promise<boolean>;
+  // RW6: the loaded draft was taken into a box, whose saves start from it (null: none kept). A load that no box takes in
+  // (one passed over for a send, one a prefill stands for) moves nothing.
+  took?(loaded: Draft | null): void;
   // Whether an accepted submission clears the stored draft (C4's drafts: yes). C10's intent while unstarted: no, the
   // accepted first message is C10's to hold and the intent refuses a patch while its start runs (M4).
   clearsOnSend?(): boolean;
@@ -171,23 +175,16 @@ const BTW_TEXT_ONLY = 'Side questions take text only; remove the attachment';
 // E3 end
 
 // C4's drafts, which need the session's index record: a session the index does not hold has no draft to restore, and
-// its writes fail (said once per mount, not on every pause).
+// its writes fail. RW6: through the session's one queue (../../lane-b/remote-drafts.ts), since an owner's other device
+// writes this row too; a save's answer is its own.
 export function ipcDrafts(client: MawsBridge, appSessionId: AppSessionId): DraftPort {
-  let warned = false;
   return {
-    load: async () => {
-      const result = await client.invoke('session.drafts.get', { appSessionId });
-      if (result.ok) return result.value;
-      // UX wave U6b-5a: a session the index does not hold has none; any other failure has read nothing
-      return result.error.message.includes('unknown app session') ? null : UNREAD;
-    },
+    load: () => loadRemoteDraft(client, appSessionId, () => null),
+    took: (loaded) => tookRemoteDraft(appSessionId, loaded),
     save: async (draft, replaces) => {
-      const result = await client.invoke('session.drafts.set', { appSessionId, draft, ...(replaces != null && { replaces }) });
-      if (!result.ok && !warned) {
-        warned = true;
-        console.warn('[composer] session.drafts.set failed; the draft is not kept', result.error.message);
-      }
-      return result.ok;
+      if (replaces == null) return saveRemoteDraft(client, appSessionId, draft, () => {});
+      const result = await saveRemoteDraftOnce(client, appSessionId, draft, replaces);
+      return !('withheld' in result) && result.ok;
     },
   };
 }
@@ -328,6 +325,7 @@ export class EditorController {
     if (this.takenIn) return true;
     // not over a message being sent, nor one recalled or searched for, nor within a composition
     if (!this.editor || this.busy || this.search !== null || this.nav.index !== null || this.editor.view.composing) return false;
+    this.drafts.took?.(loaded);
     const stored = docOfDraft(loaded);
     const went = tookLate(this.inputs.appSessionId, stored); // RW6: the message it holds is in the conversation
     this.takeIn(this.editor, went ? null : stored);
