@@ -12,7 +12,7 @@ import { heldByPermission, runLine, runSegments, THOUGHT_LINE_MS } from './group
 import { rowId } from './keys';
 import { applyEvents, createState } from './reduce';
 import type { Cell, Row } from './rows';
-import { api, BASH_RESULT, builder, tool, uuid, type Builder } from './test-events';
+import { api, BASH_RESULT, builder, uuid, type Builder } from './test-events';
 
 const drawn = (events: SessionEvent[]): Row[] => rowsOf(withAllExpanded(applyEvents(createState(null, null), events)));
 const work = (rows: Row[]) => rows.filter((row) => row.kind !== 'time' && row.kind !== 'user' && row.kind !== 'divider');

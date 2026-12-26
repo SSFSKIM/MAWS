@@ -989,7 +989,7 @@ describe('the three menu chords', () => {
     );
     act(() => editorOf(0).focus());
     const { chipWidgets, modeMenus } = useComposerStore.getState();
-    for (const pressed of [MODEL, EFFORT, MODE]) await chord(...pressed);
+    for (const pressed of [MODEL, EFFORT, MODE]) await chord(pressed[0], pressed[1]);
     await act(async () => {});
     expect(useComposerStore.getState().chipWidgets).toBe(chipWidgets);
     expect(useComposerStore.getState().modeMenus).toBe(modeMenus);
