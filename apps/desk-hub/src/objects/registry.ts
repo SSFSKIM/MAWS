@@ -254,6 +254,8 @@ type ChannelPass = 'applied' | 'moved' | 'unreadable';
 const sameHeld = (a: HeldProjects, b: HeldProjects) => a.length === b.length && a.every((r, i) => r.machine === b[i].machine && r.revision === b[i].revision);
 /** How long an upload's policy call waits for the registry's fill before it is refused `state-unavailable`. */
 const POLICY_FILL_WAIT_MS = 10_000;
+/** How many times the org's active machines are read again for a batch with a `moved`, the state having moved meanwhile. */
+const ACTIVE_ATTEMPTS = 3;
 
 /** `promise`, or a rejection once `ms` have passed (the promise itself runs on). */
 function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -2005,7 +2007,7 @@ export class Registry extends DurableObject<Env> {
    * the batch would store, in batch order, each taken by the binding rule; answered with whether each was taken, the
    * policy each of `sessions` and of the snapshots' sessions held before the batch, and for each of them whether it is
    * bound to `machine` after it. One synchronous step once the fill is done and the active machines a `moved` may name
-   * are read, so no other project's batch moves a row between the read and the record.
+   * are read and still stand, so no other project's batch moves a row between the read and the record.
    * `503 state-unavailable` until the fill is done, the uploader then retrying.
    */
   async policies(request: { machine?: string; snapshots: Snapshot[]; sessions: string[] }): Promise<Result<PoliciesAnswer>> {
@@ -2016,21 +2018,43 @@ export class Registry extends DurableObject<Env> {
         return fail(503, 'state-unavailable', 'the policy registry is being filled: send it again');
       }
     }
-    const active = request.snapshots.some((s) => s.move !== undefined) ? await this.activeMachines() : new Set<string>();
+    let active = null;
+    if (request.snapshots.some((s) => s.move !== undefined)) {
+      for (let attempt = 0; active?.stands() !== true; attempt++) {
+        if (attempt === ACTIVE_ATTEMPTS) return fail(503, 'state-unavailable', 'the org state moved while its machines were read: send it again');
+        active = await this.activeMachines();
+      }
+    }
     // A device's words (`takeHuman`) name no machine and carry no snapshot.
     const machine = request.machine === undefined ? null : { ref: this.records.refOf(request.machine), name: request.machine };
     const rows: PoliciesAnswer['rows'] = {};
     for (const session of [...request.sessions, ...request.snapshots.map((s) => s.session)]) if (!(session in rows)) rows[session] = this.sessionPolicies.policy(session);
-    const taken = request.snapshots.map((s) => machine !== null && (s.move === undefined ? this.sessionPolicies.apply(machine, s) : this.sessionPolicies.transfer(machine, s, s.move, active)));
+    const before: Snapshot[] = [];
+    const taken = request.snapshots.map((s) => {
+      if (machine === null) return false;
+      if (s.move !== undefined) return this.sessionPolicies.transfer(machine, s, s.move, active!.refs, before.filter((b) => b.session === s.session));
+      const applied = this.sessionPolicies.apply(machine, s);
+      if (applied) before.push(s);
+      return applied;
+    });
     const mine: PoliciesAnswer['mine'] = {};
     if (machine !== null) for (const session of Object.keys(rows)) mine[session] = this.sessionPolicies.boundTo(session, machine);
     return ok({ rows, mine, taken });
   }
 
-  /** The refs of the org's active machines: enrolled, or standing by a live, uncontested certificate. */
-  private async activeMachines(): Promise<Set<string>> {
+  /** `policies` for a batch that carries a `moved`: a call of its own, so that a Registry on the code before it takes
+   * nothing of the batch, where its `policies` would read the event as a snapshot. */
+  policiesMoved(request: { machine: string; snapshots: Snapshot[]; sessions: string[] }): Promise<Result<PoliciesAnswer>> {
+    return this.policies(request);
+  }
+
+  /** The refs of the org's active machines, enrolled or standing by a live, uncontested certificate, and whether the
+   * state and the certificates they were read from are still the newest. */
+  private async activeMachines(): Promise<{ refs: Set<string>; stands(): boolean }> {
     const head = this.chain.head();
-    return new Set(head === null ? [] : (await directoryMachines(head.state, this.records.certificates(), new Date())).machines.map((m) => m.ref));
+    const certs = this.records.certsVersion();
+    const refs = new Set(head === null ? [] : (await directoryMachines(head.state, this.records.certificates(), new Date())).machines.map((m) => m.ref));
+    return { refs, stands: () => this.chain.head()?.state.version === head?.state.version && this.records.certsVersion() === certs };
   }
 
   /** The fill: every project's newest plain snapshot per session (`Project.newestSnapshots`), the newest across

@@ -316,6 +316,7 @@ export function endWords(standing: Answered | { state: 'lost' }, mac: string): s
     const { refusal } = standing;
     if (refusal === 'malformed' || refusal === 'not-here') return NA.unread(mac);
     if (refusal === 'switched-off' && standing.detail === 'no-record') return NA['no-record'](mac);
+    if (refusal === 'not-theirs' && standing.detail?.startsWith('moved:') === true) return NA.moved(standing.detail.slice('moved:'.length));
     return NA[refusal](mac);
   }
   const { sheet } = standing.receipt;

@@ -179,6 +179,7 @@ export const SHEET_WORDS = {
       'switched-off': (mac: string) => `Not applied: questions are switched off on ${mac}.`, // own
       'no-record': (mac: string) => `Not applied: ${mac} no longer shares this sheet.`, // own: `switched-off` with the detail `no-record`
       'not-theirs': (mac: string) => `Not applied: you are no longer an owner of this session on ${mac}.`, // own
+      moved: (to: string) => `Not sent: this session has moved to ${to}. Answer it there.`, // own: `not-theirs` with the detail `moved:<machine>`
       'not-proven': (mac: string) => `Not applied: ${mac} does not list this device. Pair it again at a Mac.`, // own, as the board's
       'file-missing': (mac: string) => `Not applied: ${mac} did not get the pictures this answer brings. Paste them again.`, // own
       'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`

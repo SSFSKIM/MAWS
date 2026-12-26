@@ -66,11 +66,11 @@ async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; ask
   });
   const state = EndpointState.open(scratch());
   const members = new Members({ dispatch: () => Promise.reject(new Error('none')), listings: { report: async () => {}, gone: async () => {} }, listed: () => [], forget: () => {}, log: () => {}, now: Date.now });
-  const cache = new PolicyCache(() => state.subdirectory('policy'), () => {});
+  const cache = new PolicyCache(() => state.subdirectory('policy'), () => {}, () => REF);
   const ledger = new SignatureLedger(() => state.subdirectory('signatures'));
   const toHub: Frame[] = [];
   const toSminos: Frame[] = [];
-  const flags = { hubStreams: options.hubStreams ?? true, streamsDown: options.streamsDown ?? true };
+  const flags = { hubStreams: options.hubStreams ?? true, streamsDown: options.streamsDown ?? true, hubMoves: true };
   const relay = new LogRelay({
     org: () => ({ head: head.state, certificates: NO_CERTS, ref: REF, name: 'host' }),
     key: () => ({ key: host, keyId: 'k' }),
@@ -86,6 +86,7 @@ async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; ask
     cache,
     rebuilding: () => false,
     hubStreams: () => flags.hubStreams,
+    hubMoves: () => flags.hubMoves,
     streamsDown: () => flags.streamsDown,
     ...(options.askMs === undefined ? {} : { uplink: { bytes: 8 * 1024 * 1024, reserve: 1024 * 1024, askMs: options.askMs } }),
   });
@@ -431,5 +432,58 @@ describe('from the hub', () => {
     await t.relay.fromHub({ t: 'refused', project: P, refusal: { reason: 'state-unavailable', writer, seq: 2, message: 'registry' } });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(t.toSminos.some((f) => f.t === 'resend' && f.writer === writer)).toBe(false);
+  });
+});
+
+describe('a `moved` of a session here (docs/doperpowers/plans/2026-12-27-session-transfer.md)', () => {
+  const gives = (seq: number, home = 1, over: Record<string, unknown> = {}) => ({ ts: ts(), writer: `host/${L}`, seq, kind: 'moved', session: L, thread: 't', home, to: { machine: 'mini', ref: MINI }, op: 'o', ...over });
+  const have = (t: Awaited<ReturnType<typeof scene>>, seq: number, withheld?: unknown[]) => t.relay.fromHub({ t: 'have', project: P, have: { [`host/${L}`]: seq }, archive: false, ...(withheld === undefined ? {} : { withheld: { [`host/${L}`]: withheld } }) });
+
+  it('counts once a `have` covers it, not when it is signed; one withheld counts for nothing', async () => {
+    const t = await scene();
+    await t.upload([gives(1)]);
+    expect(t.sent(`host/${L}`, 1)[0]).toMatchObject({ kind: 'moved', session: L });
+    await have(t, 0);
+    expect(t.cache.away(L)).toBe(false);
+    await have(t, 1, [[1, 1]]);
+    expect(t.cache.away(L)).toBe(false);
+    await t.upload([gives(2)]);
+    await have(t, 2, [1]);
+    expect(t.cache.away(L)).toBe(true);
+    expect(t.cache.get(L)).toMatchObject({ machine: MINI, audience: null });
+  });
+
+  it('waits, unsigned, for a hub that takes `moved`; one signed already goes to no other, with what its writer wrote after it', async () => {
+    let room = Promise.resolve();
+    const t = await scene({ writable: () => room });
+    t.flags.hubMoves = false;
+    await t.upload([gives(1)]);
+    expect(t.relay.heldAt(P, `host/${L}`)).toBe(1);
+    expect(t.ledger.get(P, `host/${L}`, 1)).toBeNull();
+    t.flags.hubMoves = true;
+    let open = () => {};
+    room = new Promise<void>((resolve) => (open = resolve));
+    await t.upload([gives(1), say(`host/${L}`, 2, []), say(`host/${L2}`, 1, [])]);
+    t.flags.hubMoves = false; // an older hub answered meanwhile
+    open();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([t.sent(`host/${L}`, 1), t.sent(`host/${L}`, 2)]).toEqual([[], []]);
+    expect(t.sent(`host/${L2}`, 1)).toHaveLength(1);
+    expect(t.relay.heldAt(P, `host/${L}`)).toBe(1);
+  });
+
+  it('read back from sminos’s log counts by what the hub holds, and not where another body was signed at its place', async () => {
+    const t = await scene();
+    const signed = gives(1);
+    await t.upload([signed]);
+    await have(t, 1, [1]); // the signed one, withheld
+    await t.relay.snapshots(P, [gives(1)]);
+    expect(t.cache.away(L)).toBe(false);
+    const unsigned = gives(2);
+    await t.relay.snapshots(P, [unsigned]);
+    expect(t.cache.away(L)).toBe(false); // written, the hub not there yet
+    await t.upload([unsigned]);
+    await have(t, 2, [1]);
+    expect(t.cache.away(L)).toBe(true);
   });
 });

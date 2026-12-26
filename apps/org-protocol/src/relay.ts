@@ -120,8 +120,8 @@ export type Rl1Welcome = { t: 'welcome'; generation: number; heartbeat_ms: numbe
  * machine a session is bound to binds it to the machine it names. A hub without it stores one and binds nothing. */
 export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store', storeWaits: 'store-waits', peers: 'peers', moved: 'moved' } as const;
 /** The capabilities this hub's welcome advertises whatever its Registry object runs. `projects` is added per connection,
- * once the Registry has answered that it keeps projects records. `moved` needs no such answer: a Project whose Registry
- * is on older code refuses a `moved` `state-unavailable`, and the machine sends it again. */
+ * once the Registry has answered that it keeps projects records. `moved` needs no such answer: while a
+ * deploy replaces the hub's objects, one that meets another on older code leaves the event to be sent again. */
 export const HUB_CAPABILITIES: readonly string[] = [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.moved];
 
 /** A `capabilities` list as either end sends it: at most 32 names of at most 64 characters. */

@@ -10,22 +10,25 @@
 // Only the session's own `joined` and `state` snapshots move a policy, through the one call a Project makes per upload
 // batch (`Registry.policies`); nothing here admits anything: the Project refuses what the rows say is out of reach.
 //
-// Each move taken is kept (`session_moves`) with the log position that made it, because this registry moves the binding
-// before the Project stores the event: a Project reset in between has the machine send the batch again, when the session
-// is no longer its own. The same event at the same position is then taken again and does nothing, and so is a snapshot
-// that writer holds before it. The kept `home`s also only rise, so the moves the logs hold read as one chain.
+// This registry moves the binding before the Project stores the event, so what it takes the Project must store: it judges
+// the whole of a `moved` here, whom it reaches included (`reaches`), in the step that moves the binding. And a Project
+// reset in between has the machine send the batch again, when the session is no longer its own. So each move taken is kept
+// (`session_moves`) with the log position that made it and the session's snapshots its batch had taken before it: the
+// same event, and each of the same snapshots, is then taken again and does nothing. The kept `home`s also only rise, so
+// the moves the logs hold read as one chain.
 //
 // The table is filled once (`filled`) from every project's newest snapshot per session at the deploy that brings it,
 // each row bound to that snapshot's machine at revision 0 with no audience; until then a Project asks in vain and
 // refuses `state-unavailable`.
-import { machineNameKey } from 'org-protocol';
+import { machineNameKey, type EventSessionRef } from 'org-protocol';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS session_policies (
   session TEXT PRIMARY KEY, machine TEXT NOT NULL, audience TEXT, policy_rev INTEGER, created TEXT);
 CREATE TABLE IF NOT EXISTS session_moves (
   session TEXT NOT NULL, home INTEGER NOT NULL, machine TEXT NOT NULL, target TEXT NOT NULL,
-  project TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session, home));
+  project TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL, before TEXT NOT NULL,
+  PRIMARY KEY (session, home));
 `;
 const FILLED = 'policies-filled';
 
@@ -37,8 +40,8 @@ export type Policy = { audience: string[] | null; policyRev: number; created: st
  */
 export type Snapshot = Policy & { session: string; at: Position; move?: Move };
 export type Position = { project: string; writer: string; seq: number };
-/** Where a `moved` takes its session (org-protocol's `movedOf`), and the hash of its canonical body. */
-export type Move = { to: string; home: number; body: string };
+/** Where a `moved` takes its session (org-protocol's `movedOf`), the hash of its canonical body, and the sessions it names. */
+export type Move = { to: string; home: number; body: string; refs: EventSessionRef[] };
 /** What `Registry.policies` answers: each session's policy as it stood before the batch (null for none), so the Project
  * judges the batch's events in order against it, replaying the batch's snapshots by `newer`; for each of them, whether
  * it is bound to the caller once the batch is taken (`mine`); and whether each of the batch's `snapshots` was the
@@ -52,6 +55,20 @@ export const LISTED_REV = -1;
 
 /** Whether policy `a` supersedes `b`: a higher `policyRev`, or the same and a newer `created`. */
 export const newer = (a: Policy, b: Policy | null): boolean => b === null || a.policyRev > b.policyRev || (a.policyRev === b.policyRev && a.created > b.created);
+
+export const subset = (inner: readonly string[], outer: readonly string[]) => inner.every((m) => outer.includes(m));
+
+/** Whether an event for `audience` may name `refs` (D5): an addressed session is one with a policy, and a private one's
+ * audience holds the event's. */
+export const reaches = (refs: readonly EventSessionRef[], audience: readonly string[] | null, policyOf: (session: string) => Policy | null): boolean =>
+  refs.every((ref) => {
+    const policy = policyOf(ref.session);
+    if (policy === null) return ref.role !== 'addressing';
+    return policy.audience === null || (audience !== null && subset(audience, policy.audience));
+  });
+
+/** A snapshot as `session_moves` keeps it: its place and the policy it states. */
+const kept = ({ at, audience, policyRev, created }: Snapshot): string => JSON.stringify([at.project, at.writer, at.seq, audience, policyRev, created]);
 
 const byName = (name: string) => `name:${machineNameKey(name)}`;
 const keyOf = (machine: Bindable) => machine.ref ?? byName(machine.name);
@@ -104,11 +121,11 @@ export class Policies {
   }
 
   /** A snapshot `machine` uploaded: taken when the session is bound to it (binding it first when unbound) and it is
-   * newer than the policy held. Answers whether it is the machine's to write: the session is its own, or this writer
-   * handed it over at a later position (a batch sent again after the move, see the header), which moves nothing. */
+   * newer than the policy held. Answers whether it is the machine's to write: the session is its own, or this very
+   * snapshot was taken before the machine's own move of it (a batch sent again, see the header), which moves nothing. */
   apply(machine: Bindable, snapshot: Snapshot): boolean {
     this.bind(snapshot.session, machine);
-    if (!this.boundTo(snapshot.session, machine)) return this.handedOverAfter(machine, snapshot);
+    if (!this.boundTo(snapshot.session, machine)) return this.takenBeforeMove(machine, snapshot);
     if (newer(snapshot, this.policy(snapshot.session))) {
       this.sql.exec(
         'UPDATE session_policies SET audience = ?, policy_rev = ?, created = ? WHERE session = ?',
@@ -124,22 +141,24 @@ export class Policies {
   /**
    * A `moved` `machine` uploaded: the session bound to `move.to`, its policy untouched. Taken only when the session is
    * bound to `machine` now (one never bound is no one's to move), `move.to` is another machine among `active`, the refs of
-   * the org's active machines, and `home` is above every move's kept. Answers whether it was taken, now or before.
+   * the org's active machines, `home` is above every move's kept, and the event reaches no one a session it names is kept
+   * from. `before`: the batch's snapshots of the session taken ahead of it. Answers whether it was taken, now or before.
    */
-  transfer(machine: Bindable, { session, at }: Snapshot, move: Move, active: ReadonlySet<string>): boolean {
-    const kept = this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM session_moves WHERE session = ? AND home = ? AND machine = ? AND project = ? AND writer = ? AND seq = ? AND body = ?', session, move.home, keyOf(machine), at.project, at.writer, at.seq, move.body).one();
-    if (kept.n > 0) return true;
+  transfer(machine: Bindable, { session, audience, at }: Snapshot, move: Move, active: ReadonlySet<string>, before: readonly Snapshot[]): boolean {
+    const held = this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM session_moves WHERE session = ? AND home = ? AND machine = ? AND project = ? AND writer = ? AND seq = ? AND body = ?', session, move.home, keyOf(machine), at.project, at.writer, at.seq, move.body).one();
+    if (held.n > 0) return true;
     if (!this.boundTo(session, machine) || move.to === machine.ref || !active.has(move.to)) return false;
     const { last } = this.sql.exec<{ last: number }>('SELECT coalesce(max(home), 0) AS last FROM session_moves WHERE session = ?', session).one();
-    if (move.home <= last) return false;
-    this.sql.exec('INSERT INTO session_moves (session, home, machine, target, project, writer, seq, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', session, move.home, keyOf(machine), move.to, at.project, at.writer, at.seq, move.body);
+    if (move.home <= last || !reaches(move.refs, audience, (named) => this.policy(named))) return false;
+    this.sql.exec('INSERT INTO session_moves (session, home, machine, target, project, writer, seq, body, before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', session, move.home, keyOf(machine), move.to, at.project, at.writer, at.seq, move.body, JSON.stringify(before.map(kept)));
     this.sql.exec('UPDATE session_policies SET machine = ? WHERE session = ?', move.to, session);
     return true;
   }
 
-  /** Whether `machine` handed the session over at a position of the snapshot's writer after the snapshot's own. */
-  private handedOverAfter(machine: Bindable, { session, at }: Snapshot): boolean {
-    return this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM session_moves WHERE session = ? AND machine = ? AND project = ? AND writer = ? AND seq > ?', session, keyOf(machine), at.project, at.writer, at.seq).one().n > 0;
+  /** Whether a move of the session by `machine` was taken after this very snapshot, in its batch. */
+  private takenBeforeMove(machine: Bindable, snapshot: Snapshot): boolean {
+    const moves = this.sql.exec<{ before: string }>('SELECT before FROM session_moves WHERE session = ? AND machine = ?', snapshot.session, keyOf(machine)).toArray();
+    return moves.some(({ before }) => (JSON.parse(before) as string[]).includes(kept(snapshot)));
   }
 
   /** The fill (see the header): each session's newest snapshot across the projects, bound to its machine, under no row

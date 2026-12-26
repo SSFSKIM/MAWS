@@ -38,7 +38,7 @@ async function until<T>(check: () => T | Promise<T>, what: string, ms = 20_000):
 class Machine {
   readonly services: FakeServices = fakeServices();
   readonly endpoint: Endpoint;
-  readonly lines: Array<{ key: string; session: string; text: string }> = [];
+  readonly lines: Array<{ key: string; session: string; text: string; press: { at: string; proof: string } }> = [];
   sminos!: FakeSminos;
   #seq = 0;
 
@@ -46,7 +46,7 @@ class Machine {
     const door: WordsDoor = {
       doorSet: () => Promise.resolve({ is: 'set', set: 1, acts: ['reply'], token: 'door' }),
       act: (line) => {
-        const said = JSON.parse(line) as { key: string; session: string; text: string };
+        const said = JSON.parse(line) as (typeof this.lines)[number];
         this.lines.push(said);
         const verdict = { v: 1, key: said.key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'Sent.' };
         return Promise.resolve({ started: true, timedOut: false, code: 0, stdout: `${JSON.stringify(verdict)}\n` });
@@ -150,15 +150,25 @@ it('keeps what the session wrote before the move with its owners, and takes a re
 
   b.member(1);
   a.write({ kind: 'moved', thread: 't-1', home: 1, to: { machine: b.name, ref: b.ref }, op: 'op-1' });
+  await until(() => {
+    a.sminos.send({ t: 'hello', project: PROJECT, name: 'maws', have: {} }); // its `have` says the hub took it
+    return a.endpoint.rl10.cache.away(S);
+  }, 'A knowing it left');
   a.sminos.send({ t: 'member', session: S, gone: true });
-  await until(() => a.endpoint.rl10.cache.away(S), 'A knowing it left');
+  await until(() => a.endpoint.rl10.members.get(S) === null, 'its row gone at A');
+  expect(a.endpoint.rl10.movedTo(S, org.admin)).toBe(b.name);
+  expect(a.endpoint.rl10.movedTo(S, 'someone else')).toBeNull();
   b.says('Written at B.', 100);
   await until(async () => (await b.read()).join() === 'Written at B.', 'the message on B’s copy');
 
   // With the session's record gone at A, its reply is applied and journaled in the project its messages are in.
-  expect(a.endpoint.rl10.members.get(S)).toBeNull();
   expect(await a.reply('About what you wrote at A.')).toMatchObject({ receipt: { verdict: 'applied' } });
   expect(a.lines.map((l) => [l.session, l.text])).toEqual([[S, 'About what you wrote at A.']]);
+  // sminos at A, which carries it to the session's home, is told whose words they are where the press was made.
+  const { key, text, press } = a.lines[0]!;
+  const id = crypto.randomUUID().replaceAll('-', '').slice(0, 24);
+  a.sminos.send({ t: 'press?', id, project: PROJECT, session: S, reply: { key, text, at: press.at, proof: press.proof } });
+  expect(await a.sminos.next((f) => f.t === 'press', 'the word on the reply')).toMatchObject({ id, verdict: 'words' });
   await until(async () => (await a.read()).join('|') === 'About what you wrote at A.|Written at A.', 'both kept at A');
   expect(await b.read()).toEqual(['Written at B.']);
 }, 90_000);
