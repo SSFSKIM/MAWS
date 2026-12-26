@@ -43,7 +43,7 @@ export async function clockBrackets(page: Page): Promise<ClockBracket[]> {
 
 // The local bench's observer (e2e/local-latency.spec.ts): each new marker in the main region timed at the end of the
 // main-thread work of the frame that renders it; what is shown already is taken as found now.
-async function observeMarkers(page: Page): Promise<void> {
+export async function observeMarkers(page: Page): Promise<void> {
   await page.evaluate((source) => {
     const region = document.querySelector('[data-region="main"]');
     if (!region) throw new Error('no main region');
@@ -79,7 +79,7 @@ async function observeMarkers(page: Page): Promise<void> {
     (window as unknown as { __latencySeen: typeof seen }).__latencySeen = seen;
   }, MARKER_SOURCE);
 }
-const seenMarkers = (page: Page): Promise<Seen[]> =>
+export const seenMarkers = (page: Page): Promise<Seen[]> =>
   page.evaluate(() => [...(window as unknown as { __latencySeen: Map<string, { at: number | null; present: boolean | null }> }).__latencySeen].map(([marker, v]) => ({ marker: marker.trim(), ...v })));
 
 // Open to first row: the press on `row` and the first frame after any marker of the session's history is in the main

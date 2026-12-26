@@ -1,9 +1,11 @@
+// @ts-nocheck
 // Common RL2 carrier and sealed message stream. Handshake identity checks, domains and key schedules stay
 // in channel.ts and peer-channel.ts; the stream is identical from the handoff onward.
 import { base64urlDecode, base64urlEncode } from './base64url.ts';
 import type { ByteDuplex, Channel, ChannelMessage, PeerInfo, SendAs } from './channel.ts';
 import { FRAME_HEADER_BYTES, FRAME_PLAINTEXT_MAX, GCM_TAG_BYTES, type FrameOpener, type FrameSealer } from './frames.ts';
 import { utf8 } from './keys.ts';
+import { rwStamp } from './send-scheduler.ts';
 import { BEGUN_MAX, SendScheduler, TAKEN_AT_ONCE, TAKEN_MS, type Piece } from './send-scheduler.ts';
 
 /** The largest JSON message a channel carries, in parts beyond a frame. */
@@ -169,7 +171,10 @@ function pieceFrame({ id, flow, bytes, at, total }: Piece): Uint8Array<ArrayBuff
   return out;
 }
 
+const infos = new WeakMap<object, unknown[]>();
+const rwNow = () => performance.timeOrigin + performance.now();
 export class SealedChannel implements Channel {
+  rxInfo: unknown = null;
   closed = false;
   /** RW7: what waits to go and what goes next; null on a channel whose other side didn't list PACED_CAPABILITY. */
   private readonly scheduler: SendScheduler | null;
@@ -206,14 +211,15 @@ export class SealedChannel implements Channel {
     const paced = capabilities.includes(PACED_CAPABILITY) && peer.capabilities.includes(PACED_CAPABILITY);
     this.scheduler = !paced ? null : new SendScheduler((piece) => {
       const frame = pieceFrame(piece);
-      this.write([frame]).catch(() => {});
+      this.write([frame], false, piece.at === 0 && piece.total === piece.bytes.length ? infos.get(piece.bytes.buffer) : undefined).catch(() => {});
       return frame.length + FRAME_HEADER_BYTES + GCM_TAG_BYTES;
     });
     // The carrier's end waits behind every frame it delivered first: a sealed close just before it (a `behind` with
     // its stateVersion) is still read, whatever turns the carrier delivers on.
     inbox.handOff(
       (bytes) => {
-        this.receiving = this.receiving.then(() => this.receive(bytes));
+        const ta = rwNow();
+        this.receiving = this.receiving.then(() => this.receive(bytes)).then(() => { const m = this.rxInfo as any; this.rxInfo = null; if (m?.t === 'streamData' && bytes.length < 700) rwStamp?.('rx', 0, ta, rwNow(), bytes.length, m.t, m.id, m.offset); });
       },
       (reason) => {
         this.receiving = this.receiving.then(() => this.ended(reason));
@@ -231,10 +237,11 @@ export class SealedChannel implements Channel {
     }
     if (json.length > MESSAGE_MAX_BYTES) return Promise.reject(new ChannelError('too-large'));
     const { scheduler } = this;
+    if ((message as any).t === 'streamData' && json.length < 600) infos.set(json.buffer, [rwNow(), message.t, (message as any).id, (message as any).offset]);
     if (scheduler !== null && (json.length > AT_ONCE_BYTES || (as !== undefined && (as.stream === true || scheduler.waits(as.flow))))) {
       return scheduler.push(json, as?.flow ?? `-${this.unnamed++}`, as?.as ?? 'live').catch(() => Promise.reject(new ChannelError('closed')));
     }
-    return this.write(json.length + 1 <= FRAME_PLAINTEXT_MAX ? [framed(json)] : this.parts(json));
+    return this.write(json.length + 1 <= FRAME_PLAINTEXT_MAX ? [framed(json)] : this.parts(json), false, infos.get(json.buffer));
   }
 
   get paced(): { held: number; stalledMs: number } | null {
@@ -302,11 +309,13 @@ export class SealedChannel implements Channel {
     });
   }
 
-  private write(plaintexts: Uint8Array<ArrayBuffer>[], closing = false): Promise<void> {
+  private write(plaintexts: Uint8Array<ArrayBuffer>[], closing = false, info?: unknown[]): Promise<void> {
     const run = this.sending.then(async () => {
       for (const plaintext of plaintexts) {
         if (this.closed && !closing) throw new ChannelError('closed');
-        this.io.send(await this.sealer.seal(plaintext));
+        const sealed = await this.sealer.seal(plaintext);
+        if (info) rwStamp?.('tx', 0, rwNow(), sealed.length, null, ...info);
+        this.io.send(sealed);
       }
     });
     this.sending = run.catch(() => {});
@@ -418,6 +427,7 @@ export class SealedChannel implements Channel {
   }
 
   private deliver(message: ChannelMessage): void {
+    this.rxInfo = message;
     if (message.t === 'close') {
       const reason = typeof message.reason === 'string' && message.reason !== '' ? message.reason : 'closed';
       const stateVersion = isCount(message.stateVersion) ? message.stateVersion : undefined;

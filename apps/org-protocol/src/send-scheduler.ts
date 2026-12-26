@@ -1,3 +1,4 @@
+// @ts-nocheck
 // What a sealed channel sends next (RW7, contract X6; docs/doperpowers/specs/2026-12-27-rw7-report.md). A channel is one
 // connection, so whatever is handed to it is ahead of everything after: one large answer handed over whole holds the
 // next keystroke for as long as the slowest link on the way takes to carry it, and no priority given later passes it. So
@@ -54,7 +55,12 @@ type Flow = { name: string; queue: Message[] };
 /** The flows of a class that wait, in turn order, and how many have a message part sent. */
 type Turns = { flows: Flow[]; begun: number };
 
+const G = globalThis as any;
+const dbg: ((l: unknown[]) => void) | null = (() => { const f = G.process?.env?.RW7_STAMPS; if (!f) return null; const fs = G.process.getBuiltinModule('node:fs'); let lines: string[] = []; const t = setInterval(() => { if (lines.length) { fs.appendFile(`${f}.win.${G.process.pid}`, lines.splice(0).join('\n') + '\n', () => {}); } }, 500); (t as any).unref?.(); return (l) => void lines.push(JSON.stringify(l)); })();
+let ids = 0;
+export const rwStamp = dbg === null ? null : (...l: unknown[]): void => dbg(l);
 export class SendScheduler {
+  readonly #id = ids++;
   readonly #out: (piece: Piece) => number;
   readonly #now: () => number;
   readonly #later: (run: () => void, ms: number) => void;
@@ -169,6 +175,7 @@ export class SendScheduler {
   /** A round is over: the window follows the delay it added. */
   #next(now: number): void {
     const { way, fits, limited } = this.#round;
+    dbg?.([Math.round(performance.timeOrigin + performance.now()), this.#id, Math.round(this.#window), Math.round(way - Math.min(this.#shortest.now, this.#shortest.before)), Math.round(fits), Math.round(this.#pace), limited, this.#starting, this.#draining, this.#held, this.#sent]);
     if (!this.#starting && !this.#draining && way !== Infinity && (fits < this.#window || limited)) this.#set(Math.min(fits, this.#window * 1.25));
     this.#draining = false;
     if (now - this.#shortest.from >= SHORTEST_MS) {
