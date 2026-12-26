@@ -11,12 +11,14 @@
 // Order. A flow is one action's or one stream's messages, and goes in its order whatever their classes. Between two flows
 // there is no order.
 //
-// The window. The other end says how many of these bytes it has taken (`took`). What is out and not yet taken is bounded
-// by a window that is set by the delay it adds: the time from a part's going to its `took`, against the shortest such
-// time lately. Up to TARGET_MS over that, what the window holds is moving; past it, it is standing in a queue that the
-// next keystroke would have to wait out, wherever on the way that queue is: this socket, the kernel's, the hub, the
-// reader. So the window follows any route's speed with nothing to configure, and an end that stops reading stops being
-// sent to.
+// The window. The other end says how many of these bytes it has taken, and when by its own clock (`took`). What is out
+// and not yet taken is bounded by a window that is set by the delay it adds: a part's time on the way (the other end's
+// clock at its taking less this one's at its going: only the difference between two of them means anything), against the
+// shortest lately. Up to TARGET_MS over that, what the window holds is moving; past it, it is standing in a queue that
+// the next keystroke would have to wait out, wherever on the way that queue is: this socket, the kernel's, the hub, the
+// reader. So the window follows any route's speed with nothing to configure, an end that stops reading stops being sent
+// to, and what fills the way back, which only delays the word of it, takes nothing from this way. And what the window
+// lets go is spread over the time it takes to cross (PACE), not handed over in one burst that would itself be the queue.
 
 export type SendClass = 'live' | 'bulk';
 
@@ -26,6 +28,8 @@ export const TARGET_MS = 15;
 export const WINDOW_MIN = 16 * 1024;
 export const WINDOW_START = 96 * 1024;
 export const WINDOW_MAX = 4 * 1024 * 1024;
+/** How much faster than the window crosses its parts go, so that the window, and not the pace, is what holds them. */
+const PACE = 1.25;
 /** A part's bounds: a sixteenth of the window between them. A message no longer than the least is never cut. */
 export const PART_MIN = 8 * 1024;
 export const PART_MAX = 128 * 1024;
@@ -53,6 +57,7 @@ type Turns = { flows: Flow[]; begun: number };
 export class SendScheduler {
   readonly #out: (piece: Piece) => number;
   readonly #now: () => number;
+  readonly #later: (run: () => void, ms: number) => void;
   readonly #flows = new Map<string, Flow>();
   readonly #turns: Record<SendClass, Turns> = { live: { flows: [], begun: 0 }, bulk: { flows: [], begun: 0 } };
   #liveTurns = 0;
@@ -66,17 +71,22 @@ export class SendScheduler {
   #starting = true;
   /** The frames out: where each ends, when it went, and whether its time says something (the other end answers a small one late). */
   readonly #going: Array<{ end: number; at: number; timed: boolean }> = [];
-  /** A round: until the bytes out when it began are taken. Its shortest time, and whether the window held anything back. */
-  #round = { end: 0, shortest: Infinity, limited: false };
+  /** A round: until the bytes out when it began are taken. What the window may be by its quickest part, and whether it held anything back. */
+  #round = { end: 0, way: Infinity, fits: 0, limited: false };
+  /** The shortest time on the way. */
   #shortest = { from: -Infinity, now: Infinity, before: Infinity };
   /** For one round, less than the window goes, so that the route's own time shows. */
   #draining = false;
   #movedAt = 0;
+  /** The pace, in bytes a millisecond, and what may go now: none at first, until a part's time is known. */
+  #pace = Infinity;
+  #due = { bytes: 0, at: 0, waiting: false };
 
   /** `out` seals and sends one frame, and answers its size. */
-  constructor(out: (piece: Piece) => number, now: () => number = () => performance.now()) {
+  constructor(out: (piece: Piece) => number, now: () => number = () => performance.now(), later: (run: () => void, ms: number) => void = (run, ms) => void setTimeout(run, ms)) {
     this.#out = out;
     this.#now = now;
+    this.#later = later;
   }
 
   /** The bytes that wait here. */
@@ -121,53 +131,50 @@ export class SendScheduler {
     for (const flow of flows) for (const message of flow.queue) message.gone();
   }
 
-  /** The other end has taken `total` bytes since the channel began. */
-  took(total: number): void {
+  /** The other end has taken `total` bytes since the channel began, the last of them at `at` of its clock. */
+  took(total: number, at: number): void {
     if (total <= this.#taken || total > this.#sent) return;
     const now = this.#now();
     const taken = total - this.#taken;
     this.#taken = total;
     this.#movedAt = now;
-    let time: number | null = null;
+    let went: number | null = null;
     while (this.#going.length > 0 && this.#going[0].end <= total) {
-      const { at, timed } = this.#going.shift()!;
-      if (timed) time = now - at;
+      const part = this.#going.shift()!;
+      if (part.timed) went = part.at;
     }
-    if (time !== null) this.#measured(time, taken);
+    if (went !== null) this.#measured(at - went, now - went, taken);
     if (total >= this.#round.end) this.#next(now);
     this.#pump();
   }
 
-  #measured(time: number, taken: number): void {
-    this.#shortest.now = Math.min(this.#shortest.now, time);
-    this.#round.shortest = Math.min(this.#round.shortest, time);
+  /** A part's time on the way, and until the word of it came. */
+  #measured(way: number, there: number, taken: number): void {
+    this.#shortest.now = Math.min(this.#shortest.now, way);
+    const late = way - Math.min(this.#shortest.now, this.#shortest.before);
+    const route = Math.max(1, there - late);
+    const fits = (this.#window * (route + TARGET_MS)) / (route + late);
+    this.#pace = (PACE * this.#window * (this.#starting ? 2 : 1)) / route;
+    if (way < this.#round.way) [this.#round.way, this.#round.fits] = [way, fits];
     if (!this.#starting || this.#draining) return;
     // it doubles each round until the delay shows
-    const allowed = this.#allowed();
-    if (time > allowed) {
+    if (late > TARGET_MS) {
       this.#starting = false;
-      this.#set((this.#window * allowed) / time);
-      this.#round = { end: this.#sent, shortest: Infinity, limited: false };
+      this.#set(fits);
+      this.#round = { end: this.#sent, way: Infinity, fits: 0, limited: false };
     } else if (this.#round.limited) this.#set(this.#window + taken);
   }
 
   /** A round is over: the window follows the delay it added. */
   #next(now: number): void {
-    const { shortest, limited } = this.#round;
-    if (!this.#starting && !this.#draining && shortest !== Infinity) {
-      const fits = (this.#window * this.#allowed()) / shortest;
-      if (fits < this.#window || limited) this.#set(Math.min(fits, this.#window * 1.25));
-    }
+    const { way, fits, limited } = this.#round;
+    if (!this.#starting && !this.#draining && way !== Infinity && (fits < this.#window || limited)) this.#set(Math.min(fits, this.#window * 1.25));
     this.#draining = false;
     if (now - this.#shortest.from >= SHORTEST_MS) {
       this.#draining = this.#shortest.from !== -Infinity;
       this.#shortest = { from: now, now: Infinity, before: this.#shortest.now };
     }
-    this.#round = { end: this.#sent, shortest: Infinity, limited: false };
-  }
-
-  #allowed(): number {
-    return Math.min(this.#shortest.now, this.#shortest.before) + TARGET_MS;
+    this.#round = { end: this.#sent, way: Infinity, fits: 0, limited: false };
   }
 
   #set(window: number): void {
@@ -176,16 +183,32 @@ export class SendScheduler {
 
   #pump(): void {
     const { live, bulk } = this.#turns;
+    const now = this.#now();
+    const due = this.#due;
+    due.bytes = this.#pace === Infinity ? Infinity : Math.min(this.#pace * TARGET_MS, due.bytes + (now - due.at) * this.#pace);
+    due.at = now;
     while (live.flows.length > 0 || bulk.flows.length > 0) {
-      const out = this.#sent - this.#taken;
-      const room = this.#draining ? this.#window / 4 : this.#window;
-      const due = bulk.flows.length > 0 && (live.flows.length === 0 || this.#liveTurns >= LIVE_TURNS) ? 'bulk' : 'live';
-      if (out >= (due === 'bulk' ? room : room + LIVE_BEYOND)) {
+      const next = bulk.flows.length > 0 && (live.flows.length === 0 || this.#liveTurns >= LIVE_TURNS) ? 'bulk' : 'live';
+      const beyond = next === 'live' ? LIVE_BEYOND : 0;
+      if (this.#sent - this.#taken >= (this.#draining ? this.#window / 4 : this.#window) + beyond) {
         this.#round.limited = true;
         return;
       }
-      this.#turn(due);
+      if (due.bytes <= -beyond) return this.#wake((1 - beyond - due.bytes) / this.#pace);
+      const sent = this.#sent;
+      this.#turn(next);
+      due.bytes -= this.#sent - sent;
     }
+  }
+
+  /** What the pace holds back goes in `ms`. */
+  #wake(ms: number): void {
+    if (this.#due.waiting) return;
+    this.#due.waiting = true;
+    this.#later(() => {
+      this.#due.waiting = false;
+      this.#pump();
+    }, Math.max(1, ms));
   }
 
   /** One flow's turn: about a part of its messages, while they are of this class; then it goes behind the others. */

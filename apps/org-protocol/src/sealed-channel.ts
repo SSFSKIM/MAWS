@@ -18,7 +18,8 @@ const KIND_JSON = 0;
  *
  *     1 ‖ u32 BE id ‖ u32 BE offset ‖ bytes, and at offset 0: 1 ‖ id ‖ 0 ‖ u32 BE total ‖ u8 the flow's length ‖ flow ‖ bytes
  *
- * The end that reads answers with `{t: 'took', bytes}`, the total of these frames it has read since the channel began.
+ * The end that reads answers with `{t: 'took', bytes, at}`: the total of these frames it has read since the channel
+ * began, and its own monotonic clock then, in milliseconds.
  */
 const KIND_PIECE = 1;
 /** Both sides of a channel cut and pace what they send (RW7). */
@@ -333,7 +334,7 @@ export class SealedChannel implements Channel {
     const message = messageOf(plaintext.subarray(1));
     if (message === null) return this.fail('malformed');
     if (message.t === 'part') return this.part(message);
-    if (message.t === 'took' && this.scheduler !== null) return isCount(message.bytes) ? this.scheduler.took(message.bytes) : this.fail('malformed');
+    if (message.t === 'took' && this.scheduler !== null) return isCount(message.bytes) && typeof message.at === 'number' ? this.scheduler.took(message.bytes, message.at) : this.fail('malformed');
     if (this.assembly !== null) return this.fail('malformed');
     this.deliver(message);
   }
@@ -373,7 +374,7 @@ export class SealedChannel implements Channel {
     this.tookTimer = null;
     if (this.closed) return;
     this.took.said = this.took.read;
-    this.write([framed(utf8(JSON.stringify({ t: 'took', bytes: this.took.said })))]).catch(() => {});
+    this.write([framed(utf8(JSON.stringify({ t: 'took', bytes: this.took.said, at: performance.now() })))]).catch(() => {});
   }
 
   /** The channel is over: what waits to go never will. */

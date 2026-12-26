@@ -191,6 +191,8 @@ export type CallsContext = {
   log(line: string): void;
 };
 
+/** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
+const BULK_ANSWER_BYTES = 64 * 1024;
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
 export const HISTORY_READS = 3;
 
@@ -421,7 +423,8 @@ export class Calls {
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
       // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
-      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) {
+      const bytes = Buffer.byteLength(JSON.stringify(output ?? null));
+      if (bytes > MESSAGE_MAX_BYTES - 1024) {
         const release = Object.hasOwn(GIVEN_BACK, m.name) && row?.executor === 'machine' ? GIVEN_BACK[m.name] : undefined;
         if (release !== undefined) {
           const failed = (why: string) => this.ctx.log(`endpoint: a \`${m.name}\` refused too-large was not given back: ${why}`);
@@ -429,8 +432,8 @@ export class Calls {
         }
         return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       }
-      // RW7 (X6): an answer too large to go at once is one for the screen, or bulk
-      channel.send({ t: 'result', id: m.id, ok: true, output }, { flow: `call:${m.id}`, as: m.as === 'live' ? 'live' : 'bulk' });
+      // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
+      channel.send({ t: 'result', id: m.id, ok: true, output }, { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') });
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));

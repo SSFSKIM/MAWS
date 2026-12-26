@@ -1883,7 +1883,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       eased();
       return pending.resolve({ ok: false, error: { code: 'not-offered', message: `${pending.name}: machine ${name} carries no bytes (it lists no rl2.bytes)` } });
     }
-    const as = peerLists({ peerCapabilities }, 'rl2.paced') && pending.first?.() === true ? { as: 'live' as const } : {};
+    const first = pending.first?.();
+    const as = first !== undefined && peerLists({ peerCapabilities }, 'rl2.paced') ? { as: first ? ('live' as const) : ('bulk' as const) } : {};
     if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session, ...as })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
   }
 
