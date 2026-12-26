@@ -20,11 +20,6 @@ export const SHELL = {
   band: 'Not connected to the hub. Fleet keeps trying, and shows what it read last.',
   none: 'No Mac shares its tasks and questions with Fleet yet.',
   noneNamed: 'This Mac is not in Fleet, or it does not share its tasks and questions.',
-  elsewhere: {
-    heading: 'Nothing at this address',
-    what: 'Fleet has no page at this address. The address may be wrong, or this part of Fleet is not built yet.',
-    to: (place: string) => `Go to ${place}`,
-  },
   allQuestions: 'All questions',
   allTasks: 'All tasks',
   noSheet: 'This Mac holds no sheet at this address. It may have been answered and closed.',

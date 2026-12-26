@@ -15,7 +15,7 @@ import { PageLink } from '../../shell/link';
 import { NoMacs } from '../NoMacs';
 import { Note } from '../Note';
 import { partCopyOf } from '@shared/store-client/parts';
-import { CutLine, Unsynced, useChannelCut } from '../cut';
+import { Unsynced } from '../Unsynced';
 import { copiedSheets, otherSheets, sheetAt, sheetParts } from './sheets';
 
 const ALL: Route = { at: 'questions', machine: null };
@@ -32,27 +32,17 @@ function usePageSeen(): boolean {
   return seen;
 }
 
-function Overview({ machine, channel }: { machine: string | null; channel: string | null }) {
+function Overview({ machine }: { machine: string | null }) {
   const { copy, go } = useShell();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
-  const cut = useChannelCut(channel);
   if (!rostered) return null;
   const all = sheetParts(copy, machines);
-  const named = machine === null ? all : all.filter((part) => part.machine.ref === machine);
-  // Cut to a channel's present member sessions (FV4's G2): a sheet a member stores or keeps
-  const parts =
-    cut === null
-      ? named
-      : named.map((part) => {
-          const members = cut.sessions.get(part.machine.ref) ?? new Set<string>();
-          return { ...part, sessions: part.sessions.filter((s) => members.has(s.session) || (s.keeper !== undefined && members.has(s.keeper))), stubs: part.stubs.filter((stub) => members.has(stub.session)) };
-        });
+  const parts = machine === null ? all : all.filter((part) => part.machine.ref === machine);
   if (machine !== null && parts.length === 0) return <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allQuestions} />;
   if (all.length === 0) return <NoMacs />;
   return (
     <div className="h-full overflow-y-auto">
-      {cut !== null && <CutLine what="Questions" name={cut.name} all={ALL} />}
       <div className="thread-column py-4">
         <SheetOverview
           sessions={[]}
@@ -157,5 +147,5 @@ function OpenSheet({ route, sheet, others, machine, copy, presses }: OpenSheetPr
 
 export function QuestionsPlace({ route }: { route: Route }) {
   if (route.at === 'sheet') return <Sheet route={route} />;
-  return <Overview machine={route.at === 'questions' ? route.machine : null} channel={route.at === 'questions' ? (route.channel ?? null) : null} />;
+  return <Overview machine={route.at === 'questions' ? route.machine : null} />;
 }

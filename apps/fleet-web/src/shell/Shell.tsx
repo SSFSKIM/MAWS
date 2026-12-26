@@ -7,30 +7,26 @@
 // a row shown once at the top of the first place's list. Both bars are padded by the safe area's insets, for the
 // installed app; one breakpoint, on the window (`SHELL_WIDE_PX`).
 //
-// FV4 (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md, G2 to G4): the places in R35's order,
-// each with its number (R36, none at zero); wide, the sidebar lists Questions, Tasks and Messages above the channels
-// (Fleet View's package), with a Mac behind said once at its foot. The trail names the channel or the thread, and its way
-// back is where the entry was reached from where a lead said so (G3). A channel's page is a list: the foot bar stays.
+// Each place carries its number (R36, none at zero). Questions and Tasks are listed only where some Mac syncs their kind
+// (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, section 6), and with Messages alone there is no list of
+// places to choose from, wide or narrow.
 import { AlertDialog, DropdownMenu } from 'radix-ui';
 import { useState, useSyncExternalStore } from 'react';
-import { BehindLines, ChannelList, useReadings } from '../../../../src/renderer/src/fleet';
-import { FleetMount } from '../places/fleet/mount';
-import { fleetReading } from '../places/fleet/data';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
+import { waitingIn } from '../places/counts';
 import type { PlacesState } from '../places/state';
 import type { PushController, PushState } from '../push/push';
 import type { LiveCopy } from '@shared/store-client/copy';
-import type { Route } from '../addresses';
+import { partCopyOf } from '@shared/store-client/parts';
 import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
 import { MenuIcon } from './icons';
 import { PageLink } from './link';
-import { backLabelOf, channelAt, PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
+import { PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
 import type { Router } from './router';
 import { useWide } from './wide';
 
 export type ShellProps = { router: Router; copy: LiveCopy; places: PlacesState; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
-
 
 const MENU = 'z-50 min-w-56 max-w-[calc(100vw-16px)] rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const MENU_ITEM = 'flex min-h-(--row-h) cursor-default items-center rounded-sm px-2.5 py-1 outline-none select-none pointer-coarse:min-h-11 data-disabled:text-fg-muted data-highlighted:bg-bg-hover';
@@ -103,7 +99,7 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
   );
 }
 
-function Bar({ place, record, copy, ...menu }: { place: Place | null; record: RecordContext | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
+function Bar({ record, copy, ...menu }: { record: RecordContext | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const here = record === null ? null : 'name' in record.here ? record.here.name : (machines.find((m) => m.ref === (record.here as { machine: string }).machine)?.name ?? record.here.machine);
   return (
@@ -113,7 +109,8 @@ function Bar({ place, record, copy, ...menu }: { place: Place | null; record: Re
     >
       <span className="flex-none font-medium">{SHELL.name}</span>
       <nav aria-label={SHELL.where} className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
-        {record !== null && place !== null ? (
+        {/* No trail at a place's root (ux-wave): the foot bar and the sidebar say which place */}
+        {record !== null && (
           <>
             <PageLink to={record.back} className={QUIET_LINK}>
               {record.backTitle}
@@ -123,9 +120,6 @@ function Bar({ place, record, copy, ...menu }: { place: Place | null; record: Re
             </span>
             <span className="min-w-0 truncate text-fg">{here}</span>
           </>
-        ) : (
-          // No trail at a place's root (ux-wave): the foot bar and the sidebar say which place
-          place === null && <span>{SHELL.elsewhere.heading}</span>
         )}
       </nav>
       <Menu {...menu} />
@@ -151,11 +145,12 @@ function Count({ place, counts }: { place: Place; counts: Counts }) {
   return n > 0 ? <span data-fleet-count={place.id} className="ml-1.5 text-fg-faint tabular-nums">{n}</span> : null;
 }
 
-/** Wide: Questions, Tasks and Messages, then the channels, and a Mac behind at the foot. */
-function Sidebar({ current, counts, route }: { current: Place | null; counts: Counts; route: Route }) {
+type PlacesProps = { listed: readonly Place[]; current: Place; counts: Counts };
+
+function Sidebar({ listed, current, counts }: PlacesProps) {
   return (
     <nav aria-label={SHELL.places} data-fleet-sidebar="" className="flex w-[272px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border p-2">
-      {PLACES.filter((place) => place !== PLACES[0]).map((place) => (
+      {listed.map((place) => (
         <PageLink key={place.id} to={place.address} current={place === current} className={`${PLACE_ROW} h-(--row-h) pointer-coarse:h-11`}>
           {place.title}
           <span className="ml-auto">
@@ -163,18 +158,14 @@ function Sidebar({ current, counts, route }: { current: Place | null; counts: Co
           </span>
         </PageLink>
       ))}
-      <ChannelList compact current={channelAt(route)} />
-      <div className="mt-auto">
-        <BehindLines />
-      </div>
     </nav>
   );
 }
 
-function FootBar({ current, counts }: { current: Place | null; counts: Counts }) {
+function FootBar({ listed, current, counts }: PlacesProps) {
   return (
     <nav aria-label={SHELL.places} data-fleet-foot="" className="flex flex-none gap-1 border-t border-border bg-bg px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-      {PLACES.map((place) => (
+      {listed.map((place) => (
         <PageLink key={place.id} to={place.address} current={place === current} className={`${PLACE_ROW} h-11 flex-1 justify-center`}>
           {place.title}
           <Count place={place} counts={counts} />
@@ -226,73 +217,49 @@ function Ask({ push, pressed, onPress, onClose }: { push: PushController; presse
   );
 }
 
-function Elsewhere() {
-  const first = PLACES[0];
-  return (
-    <div data-testid="elsewhere" className="flex flex-col items-start gap-2 px-4 py-6">
-      <h1 className="m-0 text-[17px] leading-[1.3] font-semibold">{SHELL.elsewhere.heading}</h1>
-      <p className="m-0 text-fg-muted">{SHELL.elsewhere.what}</p>
-      <PageLink to={first.address} className={QUIET_LINK}>
-        {SHELL.elsewhere.to(first.title)}
-      </PageLink>
-    </div>
-  );
-}
-
 export function Shell(props: ShellProps) {
   const { router, copy, places } = props;
-  const reads: ShellReads = { copy, places, go: router.go, cameFrom: router.from };
+  const reads: ShellReads = { copy, places, go: router.go };
   return (
     <ShellContext.Provider value={reads}>
-      <FleetMount>
-        <Page {...props} />
-      </FleetMount>
+      <Page {...props} />
     </ShellContext.Provider>
   );
 }
 
 function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const route = useSyncExternalStore(router.subscribe, router.route);
-  const from = useSyncExternalStore(router.subscribe, router.from);
   const wide = useWide();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
-  const { counts } = fleetReading(copy, machines);
-  const { fleet, inbox } = useReadings();
+  const { projects } = useSyncExternalStore(places.messages.subscribe, places.messages.state);
+  const counts: Counts = { ...waitingIn(copy, machines), messages: projects?.reduce((sum, { unread }) => sum + unread, 0) ?? 0 };
   const down = useSyncExternalStore(copy.subscribe, copy.feedDown);
   const pushState = useSyncExternalStore(push.subscribe, push.state);
   // Read once, as the shell is drawn: an ask pressed here stays until its outcome is "on" or it is closed.
   const [askOpen, setAskOpen] = useState(() => !push.asked());
   const [askPressed, setAskPressed] = useState(false);
   const place = placeOf(route);
+  const listed = PLACES.filter((each) => each === place || each.kind === null || machines.some((machine) => machine.store && partCopyOf(machine, each.kind!).on));
   // The list's filter can change beside an open task (the wide board's Mac picker), and the way back follows it
   const taskFilter = useSyncExternalStore(places.subscribe, places.taskFilter);
-  const channelName = (id: string) => fleet.channels.find((c) => c.id === id)?.name ?? null;
-  // The way back's words are read from its address against this member's copy, never from history: an entry's state
-  // outlives a sign-out, and a channel's name is a record of the member who was signed in then
-  const cameFrom = from === null ? null : { address: from.address, label: backLabelOf(from.address, channelName) };
-  const record =
-    place?.record(route, {
-      taskFilter,
-      from: cameFrom,
-      channelName,
-      conversationName: (machine, session) => inbox.find((c) => c.machine.ref === machine && c.session === session)?.name ?? null,
-    }) ?? null;
-  // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.
-  const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
+  const record = place.record(route, { taskFilter, projects });
+  // Shown where something would notify, and gone once a sign-out begins: the notifications it retires are not to be
+  // turned on again under it.
+  const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && listed.some(({ pushKinds }) => pushKinds.length > 0) && (askPressed || pushState.kind === 'off');
   return (
-    <>
-      <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place?.id ?? 'elsewhere'} className="flex h-full flex-col bg-bg text-ui text-fg">
-        <Bar place={place} record={record} copy={copy} push={push} {...menu} />
-        {down && <Band />}
-        <div className="flex min-h-0 flex-1">
-          {wide && <Sidebar current={place} counts={counts} route={route} />}
-          <main className="min-h-0 min-w-0 flex-1 overflow-auto pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-            {asking && <Ask push={push} pressed={askPressed} onPress={() => setAskPressed(true)} onClose={() => setAskOpen(false)} />}
-            {place === null ? <Elsewhere /> : <place.View route={route} />}
-          </main>
-        </div>
-        {!wide && (record === null || record.foot) && <FootBar current={place} counts={counts} />}
+    <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place.id} className="flex h-full flex-col bg-bg text-ui text-fg">
+      <Bar record={record} copy={copy} push={push} {...menu} />
+      {down && <Band />}
+      <div className="flex min-h-0 flex-1">
+        {wide && listed.length > 1 && <Sidebar listed={listed} current={place} counts={counts} />}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+          {asking && <Ask push={push} pressed={askPressed} onPress={() => setAskPressed(true)} onClose={() => setAskOpen(false)} />}
+          <div className="min-h-0 flex-1">
+            <place.View route={route} />
+          </div>
+        </main>
       </div>
-    </>
+      {!wide && listed.length > 1 && record === null && <FootBar listed={listed} current={place} counts={counts} />}
+    </div>
   );
 }

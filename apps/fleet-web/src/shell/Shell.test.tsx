@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 // The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
 // and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store, a Mac behind drawn by H7's
-// rule; the way back leads to the place's list as it was filtered, or where a lead came from (FV4's G3); the
-// notifications' ask is a row shown once. The sidebar, the foot bar, the breakpoint, the touch rules and the sign-out are
-// a browser's (e2e/shell.spec.ts), a notification's tap e2e/push.spec.ts's, the places with a hub's copy e2e/places.spec.ts's.
+// rule; the way back leads to the place's list as it was filtered; the notifications' ask is a row shown once. The
+// sidebar, the foot bar, the breakpoint, the touch rules and the sign-out are a browser's (e2e/shell.spec.ts), a
+// notification's tap e2e/push.spec.ts's, the places with a hub's copy e2e/places.spec.ts's and e2e/messages.spec.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
@@ -34,6 +34,8 @@ function fakeCopy(machines: MachineCopy[]): LiveCopy {
     machines: () => machines,
     rostered: () => true,
     feedDown: () => false,
+    read: () => false,
+    ask: () => {},
     records: () => [],
     presses: () => [],
     live: () => true,
@@ -128,23 +130,6 @@ describe('the way back', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('tasks');
-  });
-
-  it('goes where a lead came from (FV4’s G3), kept in the history entry, else to the place’s list', () => {
-    wideness(390);
-    draw({ at: '/' });
-    act(() => router.go({ at: 'questions', machine: null, channel: 'c-1' }, { address: '/channels/c-1', label: 'MAWS' }));
-    act(() => router.go({ at: 'sheet', machine: ASLEEP.ref, id: 's-1', question: null }, { address: '/channels/c-1', label: 'MAWS' }));
-    const where = screen.getByRole('navigation', { name: 'Where you are' });
-    // the words are read from the address against this copy, which holds no channel c-1: never the entry's own label,
-    // which outlives a sign-out
-    expect(where.textContent).toBe('Channel/laptop');
-    expect(within(where).getByRole('link', { name: 'Channel' }).getAttribute('href')).toBe('/channels/c-1');
-    expect(location.search).toBe('');
-    // the same address opened cold has no entry to read: its way back is its place's list
-    cleanup();
-    draw({ at: `/machines/${ASLEEP.ref}/s/s-1` });
-    expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Questions' }).getAttribute('href')).toBe('/questions');
   });
 });
 

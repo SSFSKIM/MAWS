@@ -1,7 +1,7 @@
 // The message inbox as Fleet View reads it (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md,
 // G5, G6 and G8; the composite's D5): every part's `message` records as conversations, one a session on one machine,
-// with what is unread by the hub's marks, which unread message asks something of the owner, the owner's own kept
-// replies, and how far a mark may move. Pure.
+// with what is unread by the hub's marks, which unread message asks something of the owner, and the owner's own kept
+// replies. Pure.
 //
 // - A conversation is one session's message streams on one machine (a stream names its session and no thread). It is
 //   named from the session's record where the part holds one, else from its newest message's sender (R38's opt-out).
@@ -9,8 +9,6 @@
 //   MS17, a body with `reply`) is never unread and counts nowhere.
 // - "Needs you" is H5's own reader of a body (`messageNotice`), the push's rule; a stub, which has no text, takes it only
 //   where its envelope carries the notice.
-// - A mark is one number a stream that never lowers, so it moves only along the unbroken run of unread messages, oldest
-//   first, whose ends have each been on screen (G6).
 import { isStoreStub, type StoreRead, type StoreStub } from 'org-protocol';
 import { messageNotice } from '@shared/message-store/notice';
 import { MESSAGE_KEPT_MS, MessageBodySchema, ReplyBodySchema } from '@shared/message-store/records';
@@ -37,8 +35,6 @@ export type InboxMessage = {
 
 /** One of the owner's replies as the store keeps it for them (MS17). */
 export type KeptReply = { id: string; key: string; at: string; text: string };
-
-export type StreamMark = { project: string; writer: string; seq: number };
 
 export type Conversation = {
   key: string;
@@ -125,31 +121,4 @@ export function readInbox(parts: readonly FleetPart[]): Conversation[] {
     if (c.name === '') c.name = [...c.messages].reverse().find((m) => m.from !== '')?.from || 'A session';
   }
   return conversations.sort((a, b) => Date.parse(b.newest) - Date.parse(a.newest) || (a.key < b.key ? -1 : 1));
-}
-
-/** How many conversations hold an unread message: Messages' number (R36). */
-export const unreadConversations = (conversations: readonly Conversation[]): number => conversations.filter((c) => c.unread > 0).length;
-
-/**
- * The marks the page may write once `seen` (message ids whose ends have been on screen while the page was visible and
- * focused): for each stream, the last of the unbroken run of its unread messages, oldest first, each of them seen, where
- * that is past the stream's mark. Never past a message not seen (G6).
- */
-export function marksToWrite(conversation: Conversation, seen: ReadonlySet<string>): StreamMark[] {
-  const out: StreamMark[] = [];
-  for (const stream of conversation.streams) {
-    const unread = conversation.messages.filter((m) => m.project === stream.project && m.writer === stream.writer && m.unread).sort((a, b) => a.seq - b.seq);
-    let upTo: number | null = null;
-    for (const message of unread) {
-      if (!seen.has(message.id)) break;
-      upTo = message.seq;
-    }
-    if (upTo !== null && upTo > (stream.mark ?? 0)) out.push({ project: stream.project, writer: stream.writer, seq: upTo });
-  }
-  return out;
-}
-
-/** "Mark all read": every stream with a number past its mark, marked to its last. */
-export function marksForAll(conversations: readonly Conversation[]): Array<StreamMark & { machine: string }> {
-  return conversations.flatMap((c) => c.streams.filter((s) => s.to > (s.mark ?? 0) && c.messages.some((m) => m.writer === s.writer && m.project === s.project && m.unread)).map((s) => ({ machine: c.machine.ref, project: s.project, writer: s.writer, seq: s.to })));
 }

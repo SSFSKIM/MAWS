@@ -86,6 +86,8 @@ function stand(pressed: (places: PlacesState) => void = () => {}) {
   const copy = {
     machines: () => (live ? machines : none),
     rostered: () => live,
+    read: () => false,
+    ask: () => {},
     records: (_m: string, k: string) => (!live ? none : k === 'task' ? tasks : k === 'question' ? sheets : none),
     presses: () => none,
     bytesUrl: () => '',
@@ -100,7 +102,7 @@ function stand(pressed: (places: PlacesState) => void = () => {}) {
   const places: PlacesState = new PlacesState({
     copy: copy as unknown as LiveCopy,
     acts: { press: async (): Promise<Pressed> => (pressed(places), { sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
-    client: { fileBytes: async () => new Uint8Array(), mark: async () => ({}) as never },
+    client: { fileBytes: async () => new Uint8Array() },
     frameOrigin: 'https://frames.test',
     frames: () => {
       frames.made += 1;

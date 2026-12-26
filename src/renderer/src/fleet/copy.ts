@@ -3,7 +3,7 @@
 // the page says of a fate never claims more than the fate proves (G9: no "Delivered").
 import type { PressRefusal } from 'org-protocol';
 import { dateFormats } from '@shared/app/date-format';
-import type { ActStanding, ReplyStanding } from '@shared/fleet/standing';
+import type { ActStanding } from '@shared/fleet/standing';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** A compact age: "now", "12m", "2h", "3d". */
@@ -37,7 +37,7 @@ export function causeOf(refusal: PressRefusal, detail: string | null, mac: strin
   }
 }
 
-const ENDS = { expired: 'the hub kept it 30 days and let it go', 'machine-gone': 'the Mac left Fleet, or was silent too long' } as const;
+export const ENDS = { expired: 'the hub kept it 30 days and let it go', 'machine-gone': 'the Mac left Fleet, or was silent too long' } as const;
 
 export const FLEET = {
   channels: 'Channels',
@@ -67,7 +67,6 @@ export const FLEET = {
   released: 'MAWS released it',
   wakes: 'A message wakes it.',
   runsIt: 'MAWS runs it, so it cannot join a channel.',
-  mawsRuns: 'MAWS runs it',
   // The acts
   messagesAct: 'Messages',
   drop: (channel: string) => `Drop from ${channel}`,
@@ -78,7 +77,6 @@ export const FLEET = {
   confirm: 'Retire',
   cancel: 'Cancel',
   tooOld: (mac: string) => `${mac}’s sminos is too old for this.`,
-  machinesOpen: 'Machines',
   pin: 'Pin',
   unpin: 'Unpin',
   pinMachine: 'Pin a machine',
@@ -91,27 +89,6 @@ export const FLEET = {
   actDone: { add: 'added', remove: 'dropped', retire: 'retired', pin: 'pinned', unpin: 'unpinned', create: 'made' } as Record<string, string>,
   again: (verb: string) => `${verb} again`,
   sendAgain: 'Send again',
-  // Messages
-  inbox: 'Messages',
-  markAllRead: 'Mark all read',
-  inboxMenu: 'Messages menu',
-  noMessages: 'No message yet.',
-  needsYou: 'Needs you',
-  stub: 'This message is too large to send to Fleet. Its text is not available here.',
-  noConversation: 'This conversation is not in the copy. Its messages may have aged out, or its session left its Mac.',
-  showMore: 'Show all',
-  reply: 'Reply',
-  replyTo: (alias: string) => `Reply to ${alias}`,
-  send: 'Send',
-  replyTooLong: 'A reply is at most 20,000 characters.',
-  replyBroken: 'This reply holds a character that cannot be sent. Retype the last characters.',
-  youReplied: (time: string) => `You replied · ${time}`,
-  sendHere: (alias: string) => `Send to the session ${alias} holds now`,
-  sentHere: (alias: string) => `To the session ${alias} held:`,
-  sentHereListed: 'sent; its standing comes with the next read.',
-  allMessages: 'All messages',
-  cutTo: (what: string, channel: string) => `${what} of ${channel}’s threads`,
-  showAll: (what: string) => `All ${what}`,
   notSent: (why: string) => `Not sent: ${why}`,
 };
 
@@ -150,31 +127,3 @@ export function actWords(act: string, standing: ActStanding, at: { mac: string; 
       return `${at.mac} answered in words this page cannot read.`;
   }
 }
-
-/** What a reply's standing says under it (G9), the ageing of `waking` aside. */
-export function replyWords(standing: ReplyStanding, at: { mac: string; alias: string }): string {
-  const { mac, alias } = at;
-  switch (standing.is) {
-    case 'unknown':
-      return `Not known whether this reached the hub. If it did, ${mac} answers it as usual.`;
-    case 'waiting':
-      return `Sent · waiting for ${mac}`;
-    case 'cancelled':
-      return `Cancelled before ${mac} had it.`;
-    case 'ended':
-      return `${mac} did not confirm it: ${ENDS[standing.end]}. Check the conversation before sending it again.`;
-    case 'machine-refused':
-      return `${mac} refused it: ${causeOf(standing.refusal, standing.detail, mac)}. Check the conversation before sending it again.`;
-    case 'unreadable':
-      return `${mac} answered in words this page cannot read.`;
-    case 'answered': {
-      const { verdict } = standing;
-      if (verdict.verdict === 'refused') return `Not delivered: “${verdict.words}”.`;
-      if (verdict.delivery === 'running') return `${mac} took it. ${alias} was running.`;
-      if (verdict.delivery === 'waking') return `${mac} took it and is waking ${alias}.`;
-      return `${mac} took it and holds it: “${verdict.words}”. ${alias} gets it when it next runs.`;
-    }
-  }
-}
-
-export const noAnswerYet = (alias: string) => `No answer from ${alias} yet`;

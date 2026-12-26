@@ -155,6 +155,6 @@ describe('onMessage', () => {
     onMessage(null, [port]);
     expect(port.posted).toEqual([]);
     onMessage({ type: KINDS_MESSAGE }, [port]);
-    expect(port.posted).toEqual([{ type: KINDS_MESSAGE, kinds: ['task', 'question', 'message'] }]);
+    expect(port.posted).toEqual([{ type: KINDS_MESSAGE, kinds: ['task', 'question'] }]);
   });
 });

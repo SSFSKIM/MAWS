@@ -11,7 +11,7 @@
 @source "../../../../src/renderer/src/ui";
 @source "../../../../src/renderer/src/sheet";
 @source "../../../../src/renderer/src/task-board";
-@source "../../../../src/renderer/src/fleet";
+@source "../../../../src/renderer/src/messages";
 @source "../../../../src/renderer/src/attached-files";
 @source "../../../../src/renderer/src/sealed-frame";
 @source "../../../../src/renderer/src/request-card";
@@ -37,7 +37,7 @@
 
 /* The shell's touch rule (ux-wave's answer 9): at the narrow width under a coarse pointer every input and textarea is
    16 px, below which iOS zooms the page on focus (`--text-ui` is smaller). By the shell's rule, never the token's; 899.98 px
-   is below `SHELL_WIDE_PX` (src/shell/places.ts). */
+   is below `SHELL_WIDE_PX` (src/shell/wide.ts). */
 @media (pointer: coarse) and (max-width: 899.98px) {
   input,
   textarea,

@@ -1,0 +1,361 @@
+// The hosted Messages page's store (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, sections 2, 3 and 6),
+// for one session: what the copy holds of the kind `inbox`, every Mac's as one list. It holds no rule of what is read. A
+// head says how each of its messages stands, and what this owner's own `read` presses name counts as read while they
+// wait, are handed or are applied, so that is so in every browser of theirs and after a reload; a press refused, cancelled
+// or expired takes back its own word alone.
+//
+// Heads are read as the copy finds them; a text record is asked for only when a message of it is to be drawn, and until
+// all its words are here the message holds its place: it is not seen, not marked by a look and takes no reply.
+//
+// What is on screen keeps its place, as on the local page (apps/sheet-page/src/messages/store.ts): a message read stays
+// where it was until the project or its filter is chosen again.
+import type { InboxHead, InboxMessage, InboxText } from '@shared/inbox-store/records';
+import { INBOX_KIND, InboxHeadSchema, InboxTextSchema, inboxSort, wordsIn } from '@shared/inbox-store/records';
+import { inboxActOf, readIn, readPresses, replyPress } from '@shared/inbox-store/press';
+import { isReplyLine, REPLY_PATTERNS, REPLY_TEXT_MAX } from '@shared/message-store/reply';
+import { replyStanding, type ReplyStanding } from '@shared/fleet/standing';
+import { PAGE, type MessageReply, type ReplyAnswer, type ToldMessage } from '@shared/messages/model';
+import { ownWords, replyWords } from '@shared/messages/reply-words';
+import type { CopiedPress, LiveCopy, MachineCopy } from '@shared/store-client/copy';
+import { partCopyOf } from '@shared/store-client/parts';
+import { refusalWords, type Pressing } from '@shared/store-client/press';
+import type { StoreRead } from 'org-protocol';
+import type { Filter, ListedProject, MessagesActs, ShownProject } from '../../../../../src/renderer/src/messages/MessagesView';
+import { createReplyDesk, type ReplyDesk } from '../../../../../src/renderer/src/messages/reply-desk';
+import { HOSTED as W } from './words';
+
+/** How long a look's marks wait for the next, so one press names what was read together. */
+export const MARK_AFTER_MS = 2_000;
+
+/** One of the owner's replies no head lists yet, as its press stands. */
+export interface SentReply {
+  press: string;
+  at: string | null; // when the hub took it; null while its arrival is not known
+  text: string | null; // null where the hub gives its words back no more
+  standing: ReplyStanding;
+}
+export interface HostedMessage extends ToldMessage {
+  mac: { ref: string; name: string };
+  coming: boolean; // its words are not all here yet
+  sheet: string | null; // the sheet an open question stands on, by the sheet's own session
+  replyMax: number; // the longest reply it takes; 0: none
+  sent: SentReply[];
+}
+export interface HostedState {
+  projects: ListedProject[] | null; // null until a Mac's heads are read
+  shown: ShownProject<HostedMessage> | null;
+  older: string[]; // the Macs that hold older messages of the project shown, which the hub does not
+  trouble: string | null;
+}
+export interface HostedMessages extends MessagesActs {
+  replies: ReplyDesk;
+  state(): HostedState;
+  subscribe(listener: () => void): () => void;
+  show(project: string | null): void;
+  cancel(message: HostedMessage, reply: SentReply): void; // one still waiting; its words go back to the box
+  again(reply: SentReply): void; // one of unknown arrival: the same signed press
+  rewrite(message: HostedMessage, reply: SentReply): void; // the words of one that was not sent, back in the box
+}
+export interface HostedDeps {
+  copy: Pick<LiveCopy, 'machines' | 'rostered' | 'records' | 'read' | 'ask' | 'presses' | 'subscribe' | 'live' | 'feedDown'>;
+  acts: Pick<Pressing, 'press' | 'again' | 'cancelPress'>;
+}
+
+interface Entry { id: string; name: string; mac: { ref: string; name: string }; ms: number; told: InboxMessage; session: InboxHead['sessions'][number]; unread: boolean }
+interface Project extends ListedProject { entries: Entry[]; older: string[] }
+
+const EMPTY: HostedState = { projects: null, shown: null, older: [], trouble: null };
+
+/** A record's body as a schema reads it, once: a record held is never another under the same object. */
+function reader<T>(schema: { safeParse(body: unknown): { success: true; data: T } | { success: false } }): (read: StoreRead) => T | null {
+  const held = new WeakMap<StoreRead, T | null>();
+  return (read) => {
+    let body = held.get(read);
+    if (body === undefined) {
+      const parsed = schema.safeParse(read.body);
+      body = parsed.success ? parsed.data : null;
+      held.set(read, body);
+    }
+    return body;
+  };
+}
+function grouped<T>(items: readonly T[], keyOf: (item: T) => string): ReadonlyMap<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item]);
+  return groups;
+}
+/** Newest first, and of two at one time the one its Mac lists later. */
+const newestFirst = (entries: readonly Entry[]): Entry[] => entries.toReversed().sort((a, b) => b.ms - a.ms);
+const passing = (entries: Entry[], filter: Filter) => (filter === 'all' ? entries : entries.filter(({ unread }) => unread));
+/** With each half of a broken pair replaced, which the words door does not take: a quote or a paste can be cut inside one. */
+const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, '\ufffd');
+
+const headOf = reader<InboxHead>(InboxHeadSchema);
+const textOf = reader<InboxText>(InboxTextSchema);
+
+const actOf = ({ record, lines }: CopiedPress) => (lines === null ? null : inboxActOf({ kind: INBOX_KIND, record, bound: null, lines, bytes: [] }));
+
+/** The names this machine's `read` presses answer for. */
+function pressedRead(presses: readonly CopiedPress[]): string[] {
+  return presses.flatMap((press) => {
+    const { standing } = press;
+    if (standing.state === 'answered') return 'receipt' in standing ? readIn(standing.receipt) : [];
+    if (standing.state !== 'waiting' && standing.state !== 'handed') return [];
+    const asked = actOf(press);
+    return asked?.act === 'read' ? asked.line.names : [];
+  });
+}
+
+/** The replies pressed for one message that its head does not list, a cancelled one and a failed one followed by another left out. */
+function sentReplies(presses: readonly CopiedPress[], { replies = [] }: InboxMessage): SentReply[] {
+  const listed = new Set(replies.map(({ key }) => key));
+  const sent = presses.flatMap((press): SentReply[] => {
+    const standing = replyStanding(press);
+    const asked = actOf(press);
+    const line = asked?.act === 'reply' ? asked.line : null;
+    const key = line?.key ?? (standing.is === 'answered' ? standing.verdict.key : null);
+    if (standing.is === 'cancelled' || (key !== null && listed.has(key))) return [];
+    return [{ press: press.key, at: press.recorded, text: line === null ? null : ownWords(line.text), standing }];
+  });
+  const last = Math.max(Number.NEGATIVE_INFINITY, ...replies.map(({ at }) => Date.parse(at)), ...sent.map(({ at }) => (at === null ? Number.POSITIVE_INFINITY : Date.parse(at))));
+  return sent.filter((reply) => !unsent(reply.standing) || (reply.at !== null && Date.parse(reply.at) >= last)).sort((a, b) => (a.at ?? '9').localeCompare(b.at ?? '9'));
+}
+
+/** Whether a reply is known not to have gone, so its words may be sent again as another. */
+export const unsent = (standing: ReplyStanding): boolean => standing.is === 'machine-refused' || (standing.is === 'answered' && standing.verdict.verdict === 'refused');
+
+export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages {
+  const listeners = new Set<() => void>();
+  let state = EMPTY;
+  let place: string | null = null;
+  let wanted: Filter | null = null; // the filter the person chose for the project shown
+  let list: { filter: Filter; held: Set<string>; fresh: ReadonlySet<string> } | null = null; // the project shown's, by its messages' ids
+  let projects = new Map<string, Project>();
+  let trouble: string | null = null;
+  // Marks by machine and name: those no press the copy shows carries yet, of them those still to be sent, and every one a
+  // look has sent, so that a Mac that refuses a mark is not asked again for as long as its message is looked at
+  const marked = new Map<string, Set<string>>();
+  const owed = new Map<string, Set<string>>();
+  const looked = new Set<string>();
+  let marking: ReturnType<typeof setTimeout> | null = null;
+
+  // ---- What the copy says ------------------------------------------------------------------------------------------
+
+  function readProjects(machines: readonly MachineCopy[]): Map<string, Project> {
+    const read = new Map<string, Project>();
+    for (const machine of machines) {
+      if (!copy.read(machine.ref, INBOX_KIND)) continue;
+      const mac = { ref: machine.ref, name: machine.name };
+      const seen = new Set([...pressedRead(copy.presses(mac.ref, INBOX_KIND)), ...(marked.get(mac.ref) ?? [])]);
+      for (const record of copy.records(mac.ref, INBOX_KIND)) {
+        const head = inboxSort(record.envelope.id) === 'head' ? headOf(record) : null;
+        if (head === null) continue;
+        const { id, name } = head.project;
+        const project = read.get(id) ?? { id, name: null, unread: 0, lastAt: '', entries: [], older: [] };
+        read.set(id, project);
+        if (head.older === true && !project.older.includes(mac.name)) project.older.push(mac.name);
+        for (const told of head.messages) {
+          const unread = told.unread && !seen.has(told.name);
+          if (unread) project.unread += 1;
+          project.entries.push({ id: `${mac.ref}/${told.name}`, name: told.name, mac, ms: Date.parse(told.at), told, session: head.sessions[told.session] ?? { id: null, title: '' }, unread });
+        }
+        // The Macs may call it by two names: the newest word's
+        const last = head.messages.at(-1)!.at;
+        if (project.lastAt !== '' && Date.parse(last) <= Date.parse(project.lastAt)) project.name ??= name;
+        else Object.assign(project, { lastAt: last, name: name ?? project.name });
+      }
+    }
+    return read;
+  }
+
+  function hosted(entries: readonly Entry[]): HostedMessage[] {
+    const texts = new Map<string, ReadonlyMap<string, StoreRead>>();
+    const replies = new Map<string, ReadonlyMap<string, CopiedPress[]>>();
+    for (const { mac: { ref } } of entries) {
+      if (texts.has(ref)) continue;
+      texts.set(ref, new Map(copy.records(ref, INBOX_KIND).map((read) => [read.envelope.id, read])));
+      replies.set(ref, grouped(copy.presses(ref, INBOX_KIND).filter(({ record }) => record !== null), ({ record }) => record!));
+    }
+    return entries.map(({ id, name, mac, told, session, unread }) => {
+      const held = told.words.map((record) => texts.get(mac.ref)!.get(record));
+      const said = held.includes(undefined) ? null : wordsIn(held.flatMap((read) => textOf(read!) ?? []), name);
+      const { at, kind, open } = told;
+      const room = said === null || session.id === null || !REPLY_PATTERNS.uuid.test(session.id) ? 0 : REPLY_TEXT_MAX - [...replyWords({ at: Date.parse(at), kind, text: said.text }, '')].length;
+      return {
+        id, kind, at, unread, mac,
+        session: { id: session.id ?? '', app: null, title: session.title },
+        text: said?.text ?? '',
+        choices: said?.choices ?? [],
+        answer: said?.answer ?? null,
+        open: open?.in ?? null,
+        sheet: open?.in === 'sheet' ? open.sheet : null,
+        coming: said === null,
+        replyMax: room,
+        ...(told.replies !== undefined && told.replies.length > 0 && { replies: told.replies.map((reply) => ({ ...reply, text: said?.replies.get(reply.key) ?? '' })) }),
+        sent: sentReplies(replies.get(mac.ref)!.get(name) ?? [], told),
+      };
+    });
+  }
+
+  function readShown(id: string, settled: boolean): ShownProject<HostedMessage> {
+    const project = projects.get(id);
+    if (project === undefined) return { id, filter: wanted ?? 'all', messages: settled ? [] : null, more: false, loading: false, fresh: new Set() };
+    const entries = newestFirst(project.entries);
+    list ??= { filter: wanted ?? (project.unread > 0 ? 'unread' : 'all'), held: new Set(), fresh: new Set() };
+    const { filter } = list;
+    const all = passing(entries, filter);
+    const page = all.slice(0, PAGE);
+    // More came than one page holds, with nothing on screen among it: the list begins again at the newest
+    if (all.length > PAGE && !page.some((entry) => list!.held.has(entry.id))) list.held = new Set();
+    take(page);
+    const { held, fresh } = list;
+    const drawn = entries.filter((entry) => held.has(entry.id));
+    for (const [ref, of] of grouped(drawn, ({ mac }) => mac.ref)) copy.ask(ref, INBOX_KIND, [...new Set(of.flatMap(({ told }) => told.words))]);
+    return { id, filter, messages: hosted(drawn), more: all.some((entry) => !held.has(entry.id)), loading: false, fresh };
+  }
+
+  /** Puts messages on screen, those unread as they come drawn whole from then on. */
+  function take(entries: readonly Entry[]): void {
+    if (list === null) return;
+    const added = entries.filter(({ id }) => !list!.held.has(id));
+    for (const { id } of added) list.held.add(id);
+    if (added.some(({ unread }) => unread)) list.fresh = new Set([...list.fresh, ...added.flatMap(({ id, unread }) => (unread ? [id] : []))]);
+  }
+
+  function read(): void {
+    const machines = copy.machines().filter((machine) => machine.store);
+    // Those whose heads the page waits for: a Mac not read yet may send them
+    const sending = machines.filter((machine) => !machine.indexed || partCopyOf(machine, INBOX_KIND).on);
+    const ready = sending.filter(({ ref }) => copy.read(ref, INBOX_KIND));
+    if (!copy.rostered() || (ready.length === 0 && sending.length > 0)) state = { ...EMPTY, trouble };
+    else {
+      projects = readProjects(ready);
+      const listed = [...projects.values()].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt)).map(({ id, name, unread, lastAt }) => ({ id, name, unread, lastAt }));
+      state = { projects: listed, shown: place === null ? null : readShown(place, ready.length === sending.length), older: (place === null ? undefined : projects.get(place)?.older) ?? [], trouble };
+    }
+    for (const listener of listeners) listener();
+  }
+
+  // ---- Marks -------------------------------------------------------------------------------------------------------
+
+  function mark(entries: readonly Entry[]): void {
+    for (const { mac: { ref }, name } of entries) for (const of of [marked, owed]) of.set(ref, (of.get(ref) ?? new Set()).add(name));
+  }
+
+  const later = () => void (marking ??= setTimeout(flush, MARK_AFTER_MS));
+
+  function flush(): void {
+    if (marking !== null) clearTimeout(marking);
+    marking = null;
+    if (copy.feedDown()) return; // sent once the hub is back
+    for (const [ref, names] of owed) for (const press of readPresses([...names])) void send(ref, press);
+    owed.clear();
+  }
+
+  async function send(ref: string, press: ReturnType<typeof readPresses>[number]): Promise<void> {
+    const pressed = await acts.press({ machine: ref, ...press });
+    if (!copy.live()) return;
+    const { names } = press.lines[0] as unknown as { names: string[] };
+    if (pressed.sent === 'unknown') {
+      // A mark says one thing however often it is said, so what may not have arrived goes again as another press
+      owed.set(ref, new Set([...(owed.get(ref) ?? []), ...names]));
+      return later();
+    }
+    // Recorded, the copy's press says it from here on; refused, it is not said
+    for (const name of names) if (owed.get(ref)?.has(name) !== true) marked.get(ref)?.delete(name);
+    trouble = pressed.sent === 'no' ? W.notMarked(pressed.message) : null;
+    read();
+  }
+
+  const entriesShown = (): Entry[] => (place === null ? undefined : projects.get(place)?.entries) ?? [];
+
+  // ---- Replies -----------------------------------------------------------------------------------------------------
+
+  async function post({ message, text }: MessageReply): Promise<ReplyAnswer> {
+    const to = [...projects.values()].flatMap(({ entries }) => entries.filter(({ id }) => id === message));
+    const [said] = hosted(to);
+    if (said === undefined || said.replyMax === 0) return { ok: false, why: W.unsendable };
+    const press = replyPress(to[0]!.name, said.session.id, wellFormed(replyWords({ at: Date.parse(said.at), kind: said.kind, text: said.text }, text)));
+    const [line] = press.lines as unknown[];
+    if (!isReplyLine(line)) return { ok: false, why: W.unsendable };
+    const pressed = await acts.press({ machine: said.mac.ref, ...press });
+    if (pressed.sent === 'no') return { ok: false, why: pressed.message };
+    // From here on it is drawn from the copy, one of unknown arrival too
+    return { ok: true, reply: { key: line.key, at: new Date().toISOString(), text, state: 'sent', why: null } };
+  }
+  const replies = createReplyDesk(post, () => {});
+
+  function rewrite(message: HostedMessage, { text }: SentReply): void {
+    if (text === null) return;
+    replies.begin(message.id); // where one is being written already, it stands
+    if (replies.draft(message.id)?.text === '') replies.write(message.id, text);
+  }
+
+  // ---- Its life ----------------------------------------------------------------------------------------------------
+
+  copy.subscribe(() => {
+    if (copy.live()) {
+      if (owed.size > 0) later();
+      return read();
+    }
+    if (marking !== null) clearTimeout(marking);
+    marking = list = wanted = trouble = null;
+    for (const held of [marked, owed, looked]) held.clear();
+    projects = new Map();
+    replies.clear();
+    state = EMPTY;
+    for (const listener of listeners) listener();
+  });
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => void (document.visibilityState === 'hidden' && flush()));
+
+  return {
+    replies,
+    state: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    show(project) {
+      if (project === place) return;
+      place = project;
+      wanted = list = null;
+      read();
+    },
+    choose(filter) {
+      wanted = filter;
+      list = null;
+      read();
+    },
+    older() {
+      if (list === null) return;
+      const { filter, held } = list;
+      take(passing(newestFirst(entriesShown()), filter).filter(({ id }) => !held.has(id)).slice(0, PAGE));
+      read();
+    },
+    seen(ids) {
+      const here = new Set(state.shown?.messages?.flatMap(({ id, coming }) => (coming || looked.has(id) || !ids.includes(id) ? [] : [id])));
+      const entries = entriesShown().filter(({ id, unread }) => unread && here.has(id));
+      if (entries.length === 0) return;
+      for (const { id } of entries) looked.add(id);
+      mark(entries);
+      later();
+      read();
+    },
+    readAll() {
+      mark(entriesShown().filter(({ unread }) => unread)); // as the list on screen had them, whether drawn yet or not
+      flush();
+      read();
+    },
+    cancel(message, reply) {
+      acts.cancelPress(message.mac.ref, reply.press).then(
+        (fate) => void ('end' in fate && fate.end === 'cancelled' && rewrite(message, reply)),
+        (error: unknown) => {
+          trouble = W.notCancelled(refusalWords(error));
+          read();
+        },
+      );
+    },
+    again: (reply) => acts.again(reply.press),
+    rewrite,
+  };
+}

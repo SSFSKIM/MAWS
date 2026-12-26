@@ -13,6 +13,7 @@
 // at the page's start. What the drawing left in the document's module caches (the components' Markdown among them) goes
 // with it, and the new start reads where the browser stands again; only a `LeaveNote`'s flags cross, nothing of the store.
 import type { CertifiedKey, Passkey, PressCertificate } from 'org-protocol';
+import { INBOX_KIND, inboxSort } from '@shared/inbox-store/records';
 import type { DeviceStore } from './session/device';
 import { HubError, siteHub, type Me, type PairingHub } from './session/hub';
 import { PairingController } from './session/pairing';
@@ -239,7 +240,13 @@ export class FleetController {
         // The badge is read again when the copy hears anything (FV4's G4): bound to this copy's life, and to the
         // retirement epoch this session began in once whatever retirement its start began has settled
         let badge: BadgeKeeper | null = null;
-        const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), heard: () => badge?.read(), log: this.deps.log });
+        const copy = new LiveCopy(ready.client, {
+          ended: () => this.#lost('ended'),
+          heard: () => badge?.read(),
+          // A message's words are read once it is drawn
+          deferred: (kind, id) => kind === INBOX_KIND && inboxSort(id) === 'text',
+          log: this.deps.log,
+        });
         badge = keepBadge({ client: ready.client, env: this.deps.push ?? NO_BADGE, grants: this.#grants, live: copy.live, before: this.#pushRetired, log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
         // Goes with the copy: when it stops, what the places keep is dropped.
