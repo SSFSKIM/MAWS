@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support/fixtures';
 import { launchOf, numbers } from '../../../test/support/launches';
+import { contentOf, openingOf } from '../../../test/support/launch-window';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import type { ContentPage } from '@shared/ipc/schema/session';
 import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
@@ -122,22 +122,6 @@ const knownOf = (drawn: readonly Row[]) => {
     return part === undefined && cells.every((cell) => 'id' in cell) ? { ...row, cells } : { id: row.id, state: row.state, expanded: row.expanded, cells };
   };
 };
-/** As `SessionStream.content` pages: whole rows within the bytes, and a row that alone passes them left out. */
-function pageOf(events: SessionEvent[], through: number, maxBytes: number): ContentPage {
-  const taken: SessionEvent[] = [];
-  let bytes = 0;
-  for (const row of rowsApart(events)) {
-    const size = Buffer.byteLength(JSON.stringify(row));
-    if (bytes + size > maxBytes) {
-      if (taken.length > 0) return { events: taken, lastSeq: taken.at(-1)!.seq!, complete: false };
-      return { events: [], lastSeq: row[0]!.seq!, complete: false, omitted: { events: row.length, bytes: size, seq: row[0]!.seq } };
-    }
-    taken.push(...row);
-    bytes += size;
-  }
-  return { events: taken, lastSeq: taken.at(-1)?.seq ?? through, complete: true };
-}
-
 const BY_HAND = process.env.LIGHT_LAUNCHES;
 const LAUNCHES = Number(BY_HAND ?? 12);
 const launches = Array.from({ length: LAUNCHES }, (_, n) => ({ name: `seed ${n + 1}`, events: launchOf(n + 1) }));
@@ -175,22 +159,12 @@ describe('an opening of a made-up launch', () => {
       const random = numbers(n + 1);
       const rows = rowsApart(events);
       const from = Math.floor(rows.length * (0.3 + 0.6 * random()));
-      const light = new LightLaunch(4096);
       const pushed: SessionEvent[] = [];
-      const push = (row: SessionEvent[]) => {
-        light.push(row);
-        pushed.push(...row);
-      };
+      const push = (row: SessionEvent[]) => void pushed.push(...row);
       rows.slice(0, from).forEach(push);
-      const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), {
-        opening: async () => {
-          const { events: opened, lastSeq, lightThrough } = light.opening();
-          return { launchId: 'l', events: opened.map((event) => (isLight(event) ? unmarked(event) : event)), light: opened.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : [])), lastSeq, lightThrough };
-        },
-        content: async ({ after, through, maxBytes }) => pageOf(pushed.filter((event) => event.seq! > after && event.seq! <= through && light.holds(event)), through, maxBytes),
-      }, 3000);
-      const opened = (await pages.open(() => []))!;
-      let state = applyEvents(createState(null, null), opened.events);
+      const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), async (range) => contentOf(rowsApart(pushed), range), 3000);
+      const opened = pages.opened(openingOf('l', rowsApart(pushed)))!;
+      let state = applyEvents(createState(null, null), opened);
       pages.onContent((content) => (state = replaceEvents(state, content)));
       const same = (at: string) => {
         const { rows: drawn, of } = drawnOf(state, applyEvents(createState(null, null), pushed));
@@ -270,7 +244,7 @@ describe('the newest part of an opening', () => {
     const work = result('a', text(HALF));
     const ask = (n: number) => ({ ...ev('notice.posted'), id: `ask-${n}`, kind: 'plugin.ask', requestId: `r-${n}`, ask: 'prompt_read', plugin: 'a', text: null, mode: null }) as unknown as SessionEvent;
     const asks = Array.from({ length: 40_000 }, (_, n) => ask(n));
-    expect(opened([work, ...asks])).toEqual({ events: [work], lastSeq: asks.at(-1)!.seq, lightThrough: null });
+    expect(opened([work, ...asks])).toMatchObject({ events: [work], lastSeq: asks.at(-1)!.seq, lightThrough: null });
   });
 });
 

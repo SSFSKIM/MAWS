@@ -9,7 +9,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
-import { addressOf, bareOf } from '@shared/machine/address';
+import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { RETURN_HOLD_MS, RUNNING_HOLD_MS, useTranscriptStore } from '../../stores/transcript';
 import { rowsOf } from '../model/derive';
@@ -23,7 +23,7 @@ import { BACKFILL_WAIT_MS, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KN
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { isLight, lightOf, unmarked } from '@shared/graph/light-event'; // RW5
-import { useMachines } from '../../stores/machines'; // P5 O7 M2
+import { selectOffline, useMachines } from '../../stores/machines'; // P5 O7 M2
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913
 import { humanTurn, record, status } from '../../../../../test/support/builders'; // P5 O7 M8
@@ -42,9 +42,40 @@ const AGENT = 'agent-7' as AgentId;
 // M3c: a ready host with no session hosts, unless a case sets it); events are pushed by name.
 function fakeClient() {
   const listeners = new Map<string, Set<(payload: unknown, from: EventSource) => void>>();
-  const calls: { name: string; input: unknown; machine?: MachineRef; answer: (result: CommandResult<CommandName>) => void; answered?: boolean }[] = [];
+  const calls: { name: string; input: unknown; machine?: MachineRef; answer: (result: CommandResult<CommandName>) => void; answered?: boolean; beside?: boolean }[] = [];
   const appEvents = new Map<AppSessionId, SessionEvent[]>();
   const host = { status: { state: 'ready', supervisor: { pid: 1 } } as unknown };
+  // RW5: a host that opens no launch light, which a window asks first (`session.open`) and reads the history of a moment
+  // later. That read stands in `calls` from the ask on, so a case answers it as it is asked for; `light`: one that does.
+  const opens = { light: false };
+  type Call = (typeof calls)[number];
+  const ahead = new Map<AppSessionId, { call: Call; answer: Promise<unknown> }>();
+  const made = (name: string, input: unknown, machine?: MachineRef) => {
+    let call!: Call;
+    const answer = new Promise((resolve) => calls.push((call = { name, input, ...(machine && { machine }), answer: resolve as never })));
+    return { call, answer };
+  };
+  const newest = (input: unknown) => !('before' in (input as object)) && !('agentId' in (input as object)) && (input as { afterSeq: unknown }).afterSeq === null;
+  const opened = (appSessionId: AppSessionId) => {
+    const last = calls.at(-1);
+    const beside = last?.name === 'session.events' && last.beside === true && (last.input as { appSessionId: AppSessionId }).appSessionId === appSessionId;
+    if (!beside && !selectOffline(useMachines.getState(), machineOf(appSessionId))) ahead.set(appSessionId, made('session.events', { appSessionId, afterSeq: null, limit: null }));
+    return Promise.resolve({ ok: true, value: { opened: false } });
+  };
+  const read = (input: { appSessionId: AppSessionId }, machine?: MachineRef) => {
+    const asked = ahead.get(input.appSessionId);
+    if (asked === undefined || !newest(input)) {
+      const { call, answer } = made('session.events', input, machine);
+      if (newest(input)) {
+        call.beside = true; // of one nobody runs, asked with the launch: until this turn is over
+        queueMicrotask(() => delete call.beside);
+      }
+      return answer;
+    }
+    ahead.delete(input.appSessionId);
+    asked.call.input = input;
+    return asked.answer;
+  };
   const client: MawsBridge = {
     localMachine: TEST_MACHINE,
     invoke: ((name: CommandName, input: unknown, opts?: { machine?: MachineRef }) =>
@@ -52,7 +83,11 @@ function fakeClient() {
         ? Promise.resolve({ ok: true, value: { events: appEvents.get((input as { appSessionId: AppSessionId }).appSessionId) ?? [] } })
         : name === 'host.status'
           ? Promise.resolve({ ok: true, value: host.status })
-          : new Promise((resolve) => calls.push({ name, input, ...(opts?.machine && { machine: opts.machine }), answer: resolve as never }))) as MawsBridge['invoke'],
+          : name === 'session.open' && !opens.light
+            ? opened((input as { appSessionId: AppSessionId }).appSessionId)
+            : name === 'session.events'
+              ? read(input as { appSessionId: AppSessionId }, opts?.machine)
+              : made(name, input, opts?.machine).answer) as MawsBridge['invoke'],
     on: ((name: EventName, listener: (payload: unknown, from: EventSource) => void) => {
       const set = listeners.get(name) ?? new Set();
       set.add(listener);
@@ -65,7 +100,7 @@ function fakeClient() {
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>, machine: MachineRef = TEST_MACHINE) => {
     for (const listener of listeners.get(name) ?? []) listener(payload, { machine });
   };
-  return { client, calls, emit, listeners, appEvents, host };
+  return { client, calls, emit, listeners, appEvents, host, opens };
 }
 
 const batch = (events: SessionEvent[], appSessionId = APP) => ({ appSessionId, events });
@@ -3136,24 +3171,27 @@ describe('a launch that opens light', () => {
       return isLight(cut) ? [{ at, event: unmarked(cut), cuts: cut.light.map(([where, length]): [string, number] => [where, length]) }] : [];
     });
     const events = b.events.map((event, at) => light.find((one) => one.at === at)?.event ?? event);
-    const opening = { launchId: name, events, light: light.map(({ at, cuts }) => ({ at, cuts })), lastSeq: b.events.length - 1, lightThrough: light.at(-1)!.event.seq };
-    return { whole: b.events, answer: { ok: true, value: { opening } } as never, texts: () => useTranscriptStore.getState().rows(APP).flatMap((row) => (row.kind === 'assistant_text' ? [row.markdown] : [])) };
+    const opening = { launchId: name, events, light: light.map(({ at, cuts }) => ({ at, cuts })), lastSeq: b.events.length - 1, lastIdx: 0, lightThrough: light.at(-1)!.event.seq };
+    return { whole: b.events, opening, texts: () => useTranscriptStore.getState().rows(APP).flatMap((row) => (row.kind === 'assistant_text' ? [row.markdown] : [])) };
   };
   const drawnWhole = (events: SessionEvent[]) => rowsOf(applyEvents(createState(null, null), events));
 
   it('draws the last whole rows; a read that failed can be asked again; and a relaunch in the middle of one ends in the new launch', async () => {
-    vi.stubGlobal('__maws_lightOpening', true);
-    onTestFinished(() => void vi.unstubAllGlobals());
     const fake = fakeClient();
+    fake.opens.light = true;
     const last = () => fake.calls.at(-1)!;
+    const tell = ({ opening }: { opening: unknown }) => {
+      expect(last().name).toBe('session.open');
+      fake.emit('session.opened', { appSessionId: APP, opening, rows: [] } as never);
+      last().answer({ ok: true, value: { opened: true } } as never);
+    };
     const store = useTranscriptStore.getState();
     const source = ipcSourceOver(fake.client, APP);
     const pages = () => source.older!.state.getState();
     const [first, second] = [launch('one'), launch('two')];
 
     const hydrated = store.attach(APP, source);
-    expect(last().name).toBe('session.opening');
-    last().answer(first.answer);
+    tell(first);
     await hydrated;
     expect(first.texts()).toEqual(['Nearly there.']);
     expect(pages()).toMatchObject({ more: true, unread: true, olderFailed: null });
@@ -3176,19 +3214,19 @@ describe('a launch that opens light', () => {
     // read again light, it holds what it read of the launch; then its process is another
     store.detach(APP);
     const again = store.attach(APP, source);
-    last().answer(first.answer);
+    tell(first);
     await again;
     expect(store.rows(APP)).toEqual(drawnWhole(first.whole));
     store.detach(APP);
     const relaunched = store.attach(APP, source);
-    last().answer(second.answer);
+    tell(second);
     await relaunched;
     store.loadOlder(APP);
     await vi.waitFor(() => expect(last().name).toBe('session.content'));
     const third = launch('three');
     last().answer({ ok: true, value: { page: null } } as never);
-    await vi.waitFor(() => expect(last().name).toBe('session.opening'));
-    last().answer(third.answer);
+    await vi.waitFor(() => expect(last().name).toBe('session.open'));
+    tell(third);
     await vi.waitFor(() => expect(third.texts()).toEqual(['Nearly there.']));
     expect(store.rows(APP).every((row) => row.kind !== 'user' || row.text.startsWith('three'))).toBe(true);
 
@@ -3197,7 +3235,7 @@ describe('a launch that opens light', () => {
     const returned = store.attach(APP, source);
     const top = drawnWhole(third.whole).find((row) => row.kind === 'user')!.id;
     store.jumpTo(APP, top);
-    last().answer(third.answer);
+    tell(third);
     await returned;
     await vi.waitFor(() => expect(last().name).toBe('session.content'));
     last().answer({ ok: true, value: { page: { events: third.whole.slice(1, 8), lastSeq: 7, complete: true } } } as never);
@@ -3225,39 +3263,40 @@ describe('a launch that opens light', () => {
     expect(drawn).not.toContain('word word');
   });
 
-  it('takes no event twice that streamed while the opening was made, in whatever part of the open it comes, and keeps content that comes before the rest of the open', async () => {
-    vi.stubGlobal('__maws_lightOpening', true);
-    onTestFinished(() => void vi.unstubAllGlobals());
+  it('drops what it held of the launch when the opening tells it, takes what follows, and is opened again when what came since can’t be told', async () => {
     const fake = fakeClient();
+    fake.opens.light = true;
     const store = useTranscriptStore.getState();
     const source = ipcSourceOver(fake.client, APP);
-    const one = launch('one');
-    // the block's pieces, which the opening leaves out, under the ids the engine host gives them
-    const events = one.whole.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` as EventId }));
-    const opening = (one.answer as { value: { opening: { events: SessionEvent[] } } }).value.opening;
-    const pieces = ['Here', ' it is'].map((textDelta, n) => {
-      const piece = builder().emit('assistant.block.delta', { apiMessageId: 'one-m1', blockIndex: 0, blockType: 'text', textDelta, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null } as never);
-      return { ...(piece as SessionEvent), id: `${APP}:one:3:${n + 1}` as EventId, seq: 3 };
-    });
-    const answer = { ok: true, value: { opening: { ...opening, events: opening.events.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` })) } } } as never;
+    const [one, two] = [launch('one'), launch('two')];
+    const piece = (n: number, textDelta: string) => ({ ...(builder().emit('assistant.block.delta', { apiMessageId: 'one-m1', blockIndex: 0, blockType: 'text', textDelta, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null } as never) as SessionEvent), id: `${APP}:one:3:${n}` as EventId, seq: 3 });
+    const opened = (opening: unknown) => fake.emit('session.opened', { appSessionId: APP, opening, rows: [] } as never);
+    const asked = () => fake.calls.filter(({ name }) => name === 'session.open');
 
-    let appEvents!: () => void;
-    const invoke = fake.client.invoke as unknown as (name: CommandName, input: unknown) => unknown;
-    fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise<unknown>((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name, input))) as never;
     const hydrated = store.attach(APP, source);
-    const exit = builder('2026-09-28T09:59:00.000Z').emit('process.exited', { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null }); // of the launch before
-    fake.emit('session.eventBatch', batch([{ ...(exit as SessionEvent), id: `${APP}:zero:9:0` as EventId, seq: 9 }]));
-    fake.emit('session.eventBatch', batch(pieces.slice(0, 1)));
-    fake.calls.at(-1)!.answer(answer);
-    await vi.waitFor(() => expect(source.older!.state.getState().unread).toBe(true));
+    // the end of the launch before, and a block's piece, which the opening tells by the block it finished
+    fake.emit('session.eventBatch', batch([{ ...(builder('2026-09-28T09:59:00.000Z').emit('process.exited', { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null }) as SessionEvent), id: `${APP}:zero:9:0` as EventId, seq: 9 }]));
+    fake.emit('session.eventBatch', batch([piece(1, 'Here')]));
+    opened(null); // heard while it is asked for: the opening tells it all
+    opened(one.opening);
+    asked()[0]!.answer({ ok: true, value: { opened: true } } as never);
+    await hydrated;
     source.older!.loadOlder();
     await vi.waitFor(() => expect(fake.calls.at(-1)!.name).toBe('session.content'));
-    fake.calls.at(-1)!.answer({ ok: true, value: { page: { events: events.slice(1), lastSeq: 7, complete: true } } } as never);
-    await vi.waitFor(() => expect(source.older!.state.getState().unread).toBeUndefined());
-    appEvents();
-    await hydrated;
-    fake.emit('session.eventBatch', batch(pieces.slice(1)));
-    expect(store.rows(APP)).toEqual(drawnWhole(events));
+    fake.calls.at(-1)!.answer({ ok: true, value: { page: { events: one.whole, lastSeq: 7, complete: true } } } as never);
+    await vi.waitFor(() => expect(store.rows(APP)).toEqual(drawnWhole(one.whole)));
+
+    // a long drop: what came since, in one
+    const since = { ...(one.whole.at(-1) as SessionEvent), id: 'one-later' as EventId, seq: 20, kind: 'notice.posted', level: 'warning', text: 'Back again', key: null } as unknown as SessionEvent;
+    opened({ launchId: 'one', events: [since], light: [], lastSeq: 20, lastIdx: 0, lightThrough: null, after: { seq: 7, idx: 0 } });
+    expect(JSON.stringify(store.rows(APP))).toContain('Back again');
+    expect(asked()).toHaveLength(1);
+
+    opened(null);
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    opened(two.opening);
+    asked()[1]!.answer({ ok: true, value: { opened: true } } as never);
+    await vi.waitFor(() => expect(two.texts()).toEqual(['Nearly there.']));
     store.detach(APP);
   });
 });

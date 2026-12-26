@@ -4,12 +4,14 @@
 // test/mawsd/two-clients.test.ts's.
 import type { SessionEvent } from '@shared/graph/events';
 import type { ClientRef } from '@shared/ipc/client';
+import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeEngineHost } from '../../test/mawsd/fake-engine-host';
+import { LaunchWindow, playLaunch } from '../../test/support/launch-window';
 import { OpLedger } from '@shared/host/op-ledger';
 import { registerMachineOps } from '../services/machine-ops';
 import { createServicesFront, type FrontOptions, type ServicesFront } from './front';
@@ -140,7 +142,7 @@ describe('a front client’s session streams', () => {
     s.evicted = { seq: 2, idx: 0 };
     s.journal = false;
     let list: (apps: string[]) => void = () => {};
-    const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: () => new Promise((resolve) => (list = resolve)), log: () => {} });
+    const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: () => new Promise((resolve) => (list = resolve)), opens: () => false, rows: async () => [], log: () => {} });
     cleanups.push(() => streams.stop());
     let opened: () => void = () => {};
     const parts = new Promise<void>((resolve) => (opened = resolve));
@@ -246,6 +248,8 @@ describe('a front client’s session streams', () => {
         return host.answer(name, input);
       },
       liveSessions: async () => [...host.sessions.keys()],
+      opens: () => false,
+      rows: async () => [],
       log: () => {},
     });
     cleanups.push(() => streams.stop());
@@ -276,6 +280,8 @@ describe('a front client’s session streams', () => {
     const streams = new FrontStreams({
       read: async (name, input) => (s.reads.push(name), s.refuse ? { ok: false } : host.answer(name, input)),
       liveSessions: async () => [...host.sessions.keys()],
+      opens: () => false,
+      rows: async () => [],
       log: (line) => void (line.includes('stream waits') && s.waits++),
     });
     cleanups.push(() => streams.stop());
@@ -285,6 +291,42 @@ describe('a front client’s session streams', () => {
     const status = () => host.emit('session.status', { appSessionId: 's1', status: host.status(session) }); // its own launch's
     return { host, s, streams, batches, follower, status };
   }
+
+  // RW5: a made-up session opened by a window of this Mac, whatever comes between (test/support/launch-window.ts)
+  it('tells a window the launch once and in order, whenever it asks, through links lost, an older engine host for a while, and a new launch', async () => {
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const host = new FakeEngineHost();
+      const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, rows: async () => [], log: () => {} });
+      cleanups.push(() => streams.stop(), host.hosts.onRaw('engine-host', ({ name, payload }) => streams.liveEvent(name, payload)));
+      const heard = new Set<(name: EventName, payload: never) => void>();
+      const follower = streams.follower((name, payload) => [...heard].forEach((listener) => listener(name as EventName, payload as never)));
+      const window = new LaunchWindow('s1', async (name, input) => {
+        if (name === 'session.open') return { ok: true, value: { opened: await follower.open('s1') } };
+        const answer = host.answer(name, input) as unknown as CommandResult<CommandName>;
+        await Promise.resolve();
+        return answer;
+      }, (listener) => (heard.add(listener), () => heard.delete(listener)));
+      host.add('s1');
+      await follower.follow({ sessions: [], live: true });
+      const back = () => {
+        host.reconnect();
+        streams.relinked();
+      };
+      await playLaunch(seed, { launchId: () => host.session('s1').launchId, write: (events, cut) => host.write('s1', events, cut), relaunch: () => void host.relaunch('s1') }, window, [
+        () => host.drop(),
+        back,
+        back,
+        () => {
+          host.light = !host.light;
+          host.drop();
+          back();
+        },
+      ], () => {
+        host.light = true;
+        back();
+      });
+    }
+  }, 60_000);
 
   it('restarts a failed catch-up at a status of the stream’s own launch, and only after a failure', async () => {
     const { host, s, streams, batches, follower, status } = refusable();

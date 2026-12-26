@@ -58,6 +58,7 @@ import { fakeServices, type FakeServices } from './fake-services';
 import type { FakePtyHost } from './fake-pty-host';
 import { genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 import { FakeSminos, type Frame } from './rl10/fake-sminos';
+import { contentOf, openingOf } from '../support/launch-window'; // RW5
 
 export const ORG = 'org-m8';
 export const PROJECT = 'proj-m8';
@@ -120,6 +121,8 @@ const no = (code: 'unknown_command' | 'internal' | 'host_unavailable'): HostResp
 
 export class FakeEngineHost {
   readonly sessions = new Map<string, HostSession>();
+  /** RW5: whether it is a build that opens a launch light. */
+  light = true;
   attached = false;
   /** Every dispatched command's name, in order, with its owner and the client it carried (P5 O7 M2: the channel's), and the reader it named (P5 O8 M6a). */
   readonly calls: Array<{ owner: string; name: string; input: unknown; client?: ClientRef; reader?: Reader }> = [];
@@ -233,6 +236,12 @@ export class FakeEngineHost {
     s.rows.push(events);
     if (options.live !== false) this.batches(appSessionId, events, options.cut);
     return events;
+  }
+
+  /** RW5: one row of a made-up launch, as it stands, emitted live and cut into batches at `cut`. */
+  write(appSessionId: string, events: SessionEvent[], cut: number[] = []): void {
+    this.session(appSessionId).rows.push(events);
+    this.batches(appSessionId, events, cut);
   }
 
   /** A request row: the `*.requested` event, its broker item listed, both published. */
@@ -360,6 +369,7 @@ export class FakeEngineHost {
     if (name === 'engine.pendingItems') return ok({ sessions: [...this.sessions.values()].flatMap((x) => (waitingCount(x.items) > 0 ? [{ appSessionId: x.appSessionId, waiting: waitingCount(x.items) }] : [])) });
     // As the real one refuses a session it runs none of (engine-host/ipc.ts' `unknownSession`).
     if (s === undefined) return appSessionId === undefined ? no('internal') : { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${appSessionId}` } };
+    if (!this.light && (name === 'session.opening' || name === 'session.content')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));
@@ -373,6 +383,10 @@ export class FakeEngineHost {
         return ok(s.queue);
       case 'session.catalog':
         return ok(s.catalog);
+      case 'session.opening': // RW5
+        return ok({ opening: openingOf(s.launchId, s.rows, (input as { after?: { launchId: string; seq: number; idx: number } }).after) });
+      case 'session.content':
+        return ok({ page: (input as { launchId: string }).launchId === s.launchId ? contentOf(s.rows, input as { after: number | null; through: number; maxBytes: number }) : null });
       default:
         return no('unknown_command');
     }
