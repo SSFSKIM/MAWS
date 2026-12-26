@@ -221,6 +221,19 @@ export class PolicyCache {
     return own !== null && bound !== null && bound.machine !== own && bound.through.has(own);
   }
 
+  /**
+   * The owners a session this machine gave away had when it left, those of them its machine has not since stated
+   * otherwise; null for any other session, and where none is known.
+   */
+  ownersGiven(session: string): string[] | null {
+    if (!this.away(session)) return null;
+    const { seen, bound } = this.#load().get(session)!;
+    const given = seen.get(this.#own()!)?.owners ?? [];
+    const now = bound?.policy?.owners ?? [];
+    const owners = now.length === 0 ? given : given.filter((owner) => now.includes(owner));
+    return owners.length === 0 ? null : [...owners];
+  }
+
   /** Tells the session's entry something (`tell` answers whether it was news) and settles it; whether what it says changed. */
   #tell(session: string, rebuild: boolean, tell: (entry: Entry) => boolean): boolean {
     const entries = this.#load();

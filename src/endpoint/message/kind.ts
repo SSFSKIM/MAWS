@@ -7,7 +7,9 @@
 // **A stream is sent only while the endpoint holds its session's record** (MS5), its owners resolving to between one and
 // `STORE_OWNERS_MAX`: a record not held says nothing of whose the stream is, so no owners can be written on its
 // envelope. A session's `access` keeps nothing back: `private` hides a session from others in the org, and a stream goes
-// to its session's owners alone. The journal keeps every message all the same.
+// to its session's owners alone. The journal keeps every message all the same. A session this machine gave to another
+// (docs/doperpowers/plans/2026-12-27-session-transfer.md) has a record here still, of the owners it left with
+// (`rl10.recordOrGiven`), so what it wrote here stays with them; that machine sends what it writes there.
 //
 // **The stamp** (MS8) loads no spine and runs no command: whether the kind is on, the journal's mark, which messages
 // carry a notice at that moment (MS6), the membership part (each stream's session as held now, its resolved owners, with
@@ -48,10 +50,10 @@ import type { KindRead, StoreKind } from '../store/kind';
 import { MessageJournal, type HostMessage, type JournaledReplyStream, type JournaledStream } from './journal';
 import { carriedOwners, messagePresses } from './press';
 
-/** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous and writing nothing. */
+/** What the kind reads of the endpoint's records (`rl10.recordOrGiven`, `rl10.members`), all of it synchronous and writing nothing. */
 export type MessageRecords = {
   recordOf(session: string): SessionRecord | null;
-  /** MS17: the project sminos reports `session` in, where it holds the session; else null. */
+  /** MS17: the project sminos reports `session` in, where it holds the session; else null, and its messages' is taken. */
   projectOf(session: string): string | null;
   linked(): boolean;
   onSeen(listener: (what: SeenWhat) => void): () => void;
@@ -121,9 +123,9 @@ export class MessageKind {
       records: deps.records,
       machineOwners: () => this.#ownersRead(),
       journalReply: (reply) => {
-        const project = deps.records.projectOf(reply.session);
         const machine = deps.machineName();
         const journal = this.#journalNow();
+        const project = deps.records.projectOf(reply.session) ?? journal?.streams().find((s) => s.session === reply.session)?.project ?? null;
         if (project === null || machine === null || journal === null) return false;
         const now = deps.now();
         journal.prune(now);

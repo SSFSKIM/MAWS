@@ -83,7 +83,7 @@ import { Rebuild } from './rebuild';
 import { formerNames, orgDirectory, revocationSet, type PeerDirectoryContext, type RevocationSet } from './org-directory';
 import { RL10_PROTOCOL, Rl10Server, type Frame, type PeerDoorHandlers, type Rl10Connection } from './server';
 import { OFFERS, RECORD_ACTS, type Offers } from '../offers';
-import type { SessionTarget } from '../sources';
+import type { SessionRecord, SessionTarget } from '../sources';
 import { SignatureLedger } from './signature-ledger';
 import { LOCATIONS_CAPABILITY, type DirectoryPart } from '../registry';
 import { decideWords } from './words';
@@ -387,6 +387,18 @@ export class Rl10 {
     this.#ledger.forget();
     this.#index.forget();
     this.cache.forget();
+  }
+
+  /**
+   * The record of a session held here, or, of one this machine gave to another (docs/doperpowers/plans/2026-12-27-
+   * session-transfer.md), one that names the owners it left with and nothing else: whose what it wrote here is, and who
+   * may still speak to it.
+   */
+  recordOrGiven(session: string): SessionRecord | null {
+    const held = this.members.recordOf(session);
+    if (held !== null) return held;
+    const owners = this.cache.ownersGiven(session);
+    return owners === null ? null : { session, lane: 'A', owners, access: 'private' };
   }
 
   /** Whether sminos's hello on this connection advertised `audience` (P5 O18 D9). */

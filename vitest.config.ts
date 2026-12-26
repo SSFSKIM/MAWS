@@ -86,6 +86,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/projects.local.test.ts', // the project registry's M9: two endpoints' projects records through desk-hub's Worker in Miniflare, sminos's stand-in told the locations, a restart with the hub away
   'test/endpoint/peer-rpc.local.test.ts', // Phase 3 A3: live host presence, RL10 peer-hello door, and end-to-end confidential peer-machine RL2 RPC through desk-hub's Worker in Miniflare
   'test/endpoint/session-move.local.test.ts', // the session transfer: three endpoints' policy caches and the hub's binding across a session's moves, through desk-hub's Worker in Miniflare
+  'test/endpoint/session-move-messages.local.test.ts', // the session transfer's app part: a moved session's messages at both machines, through desk-hub's Worker in Miniflare with the store on
   'test/endpoint/rl10/uplink.test.ts', // P5 O10: the log plane's uploads held at a stand-in hub's real socket and RL10's, a burst queued behind them
   'test/endpoint/rl10/held-read.test.ts', // P5 O10: a started endpoint's held events and revocations against a stand-in hub's real socket and RL10's
   'test/lane-a/remote.test.ts', // P5 O9 M9: remote lane A through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)

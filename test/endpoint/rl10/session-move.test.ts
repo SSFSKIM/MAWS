@@ -159,6 +159,24 @@ describe("this machine's own moves", () => {
     }
   });
 
+  it('keep the owners the session left with, less those its machine has since stated otherwise, until it comes back', () => {
+    const cache = own();
+    expect(cache.ownersGiven(S)).toBeNull();
+    cache.leave(S, move(A, B, 1, 1), { ...policy, owners: ['m', 'n'] });
+    expect(cache.ownersGiven(S)).toEqual(['m', 'n']);
+    cache.take({ ...snap(B, 2, 4), owners: ['n', 'o'] });
+    expect(cache.ownersGiven(S)).toEqual(['n']);
+    cache.take({ ...snap(B, 3, 5), owners: ['o'] });
+    expect(cache.ownersGiven(S)).toBeNull();
+    cache.move(S, move(B, A, 2, 4));
+    expect(cache.ownersGiven(S)).toBeNull();
+    // A session of another machine's, wherever it moved, was never this one's to give.
+    const theirs = own();
+    theirs.take(snap(B, 1));
+    theirs.move(S, move(B, C, 1, 2));
+    expect(theirs.ownersGiven(S)).toBeNull();
+  });
+
   it('refused by the hub and written again at the same home, lead where the second one does', () => {
     const cache = own();
     cache.leave(S, move(A, X, 1, 1), policy);
