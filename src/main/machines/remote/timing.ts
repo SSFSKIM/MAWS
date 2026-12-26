@@ -45,7 +45,7 @@ export interface RemoteTiming {
   WINDOW_OPEN_MS: number;
   /** Each handshake message of a lane's attempt (today's keeps connectChannel's 10 s). */
   WINDOW_HANDSHAKE_MS: number;
-  /** A lane's delay after an attempt that reached neither the machine nor the hub: it cost them nothing, so the pace is the route's. */
+  /** A lane's delay after an attempt that reached neither the machine nor the hub, jittered: every link of a hub that restarts makes them. */
   LANE_RETRY_MS: number;
   /** A lane's delay after each attempt that was answered and failed, the last repeated; each jittered by `BACKOFF_JITTER`. */
   LANE_BACKOFF_MS: readonly number[];
@@ -88,7 +88,7 @@ export const REMOTE_TIMING: RemoteTiming = {
   CREDIT_BATCH_MS: 250,
   WINDOW_OPEN_MS: 2_000,
   WINDOW_HANDSHAKE_MS: 2_000,
-  LANE_RETRY_MS: 100,
+  LANE_RETRY_MS: 250,
   LANE_BACKOFF_MS: [100, 250, 500, 1_000, 2_000],
   LANE_ATTEMPTS: 6,
   MOVE_QUIET_MS: 250,

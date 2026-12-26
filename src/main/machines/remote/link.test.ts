@@ -1931,7 +1931,7 @@ describe('every connection races its routes', () => {
     ['direct', 'accepts and drops them'],
     ['relay', 'refuses connections'],
     ['relay', 'accepts and drops them'],
-  ] as const)('a drop of 2 s over %s, whose route %s, is over within 250 ms of the route’s return', async (way, how) => {
+  ] as const)('a drop of 2 s over %s, whose route %s, is over within 300 ms of the route’s return', async (way, how) => {
     const part = way === 'direct' ? DIRECT : HUB;
     const h = await harness({ races: [part], timing: still });
     h.net[way === 'direct' ? 'relay' : 'direct'] = false;
@@ -1944,7 +1944,7 @@ describe('every connection races its routes', () => {
     expect(h.link.carrier()).toBeNull();
     h.net[way] = true;
     h.window.routes(part);
-    expect(await tookUntil(() => h.link.carrier() === way, 5_000)).toBeLessThanOrEqual(250);
+    expect(await tookUntil(() => h.link.carrier() === way, 5_000)).toBeLessThanOrEqual(300);
   });
 
   it.each(['a hub that never answers', 'a direct route that takes the connection and hangs'])('at launch, %s holds up nothing', async (broken) => {
@@ -1975,7 +1975,7 @@ describe('every connection races its routes', () => {
     await settle();
     const took = await tookUntil(() => h.link.carrier() === 'direct', 30_000);
     expect(took).toBeGreaterThanOrEqual(wait);
-    expect(took).toBeLessThanOrEqual(wait + 200);
+    expect(took).toBeLessThanOrEqual(wait + 300);
     expect(h.directDials()).toHaveLength(dials + 1);
   });
 
@@ -2046,6 +2046,29 @@ describe('the winner stays', () => {
     await settle();
     expect(h.link.carrier()).toBe('direct');
     expect(relayChannel.closedWith).toBe('closed');
+  });
+
+  it('a terminal moves at a quiet moment: not while it prints, nor before its input is taken', async () => {
+    const h = await onRelay();
+    h.window.answer(HUB);
+    await settle();
+    const relayChannel = h.last();
+    const closed: string[] = [];
+    const pty = { ptyId: 'p-1', from: 0, inputEpoch: 'AAAAAAAAAAAAAAAAAAAAAA', inputFrom: 0 };
+    const stream = h.link.openStream({ kind: 'pty', op: 'op-1', pty }, { opened: () => {}, data: () => {}, credit: () => {}, closed: (reason) => void closed.push(reason) });
+    relayChannel.deliver({ t: 'streamOpened', id: stream.id, kind: 'pty', credit: 1024, pty: { info: {}, ringStart: 0, nextOffset: 0 } });
+    h.window.answer(DIRECT);
+    for (let i = 0; i < 20; i++) {
+      relayChannel.deliver({ t: 'streamData', id: stream.id, offset: i, data: 'YQ' });
+      await after(100);
+    }
+    stream.send(new Uint8Array(2));
+    await after(1_000);
+    expect([h.link.carrier(), closed]).toEqual(['relay', []]);
+    relayChannel.deliver({ t: 'streamCredit', id: stream.id, bytes: 2 });
+    await after(500);
+    await settle();
+    expect([h.link.carrier(), closed]).toEqual(['direct', ['carrier']]); // the terminal opens its stream again, from its offsets
   });
 
   /** The direct attempt that ran beside the relay's completes just after work began on the relay. */

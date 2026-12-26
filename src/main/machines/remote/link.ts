@@ -46,8 +46,9 @@
 // listener's last token on an attempt with today's patient deadlines, then waits for the next token, the floor with it.
 //
 // The winner stays (RW4). A relay channel is moved to the direct route by choice only when nothing on it would be lost
-// (`carriesWork`): subscriptions resume from their cursors, but a stream, a call or a copy of an act without its answer, an
-// act bound to the channel, a machine's request of this device and what a consumer keeps on it (`keepChannel`) do not move.
+// (`carriesWork`): subscriptions resume from their cursors and a terminal from its offsets, input taken (remote-pty.ts), but
+// any other stream, a call or a copy of an act without its answer, an act bound to the channel, a machine's request of this
+// device and what a consumer keeps on it (`keepChannel`) do not move.
 import {
   ChannelError,
   connectChannel,

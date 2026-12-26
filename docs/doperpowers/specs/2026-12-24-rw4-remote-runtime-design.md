@@ -20,7 +20,7 @@ Launch and any loss start the cached, verified addresses and the relay together,
 
 Today a relay that wins is replaced the moment the direct route answers. That ends byte streams, forwarded connections and calls bound to the channel. With a race at every connection, that would happen just as work starts.
 
-**[proposed as binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. Until then the relay stays, which costs speed and nothing else.
+**[proposed as binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. A quiet terminal, with no bytes either way and no input untaken, may move: after any loss it opens again from its own offsets, so nothing printed or typed is lost. Until then the relay stays, which costs speed and nothing else.
 
 *Weighed:* opening the direct channel beside the relay and letting old work drain. It gets bulk onto the fast route sooner, but two live channels need a rule for every kind of traffic about which one owns it. RW7 may add that with resumable transfers.
 
