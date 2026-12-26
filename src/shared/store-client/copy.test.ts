@@ -4,7 +4,7 @@
 // sending settled, one of unknown arrival never drawn as not sent, and nothing of any of it kept past the session. The
 // hub here is a stand-in; the real one's answers are test/hosts.test.ts's.
 import { describe, expect, it } from 'vitest';
-import type { PressFate, StoreIndex, StorePressSummary, StorePressView } from 'org-protocol';
+import type { PressFate, StoreIndex, StorePressSummary, StorePressView, StoreRead } from 'org-protocol';
 import type { FeedSocket, StoreClient } from './client';
 import { LiveCopy } from './copy';
 
@@ -171,6 +171,42 @@ describe('a part’s presses', () => {
     state.failLines.clear();
     await copy.refresh();
     expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
+    copy.stop();
+  });
+});
+
+describe('a deferred record', () => {
+  it('is not read until it is asked for, and is kept current from then on', async () => {
+    const digests = new Map([['head', 'a'], ['text', 'a'], ['other text', 'a']]);
+    const read: string[] = [];
+    const client = {
+      machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
+      index: async (): Promise<StoreIndex> => ({
+        v: 1,
+        machine: M,
+        heard: AT,
+        silent: false,
+        kinds: [{ kind: 'inbox', form: 'whole', records: [...digests].map(([id, digest]) => ({ id, digest })), listed: AT, status: { on: true, readOnly: false, set: null }, private: 0 }],
+        presses: [],
+      }),
+      records: async (_ref: string, kind: string, ids: string[]) => {
+        read.push(...ids);
+        const records = ids.map((id): StoreRead => ({ envelope: { v: 1, kind, id, whose: { of: 'machine' }, lapses: null, bytes: [] }, body: {}, digest: digests.get(id)! }));
+        return { v: 1, records, rest: [] };
+      },
+      feed: async (): Promise<FeedSocket> => ({ send: () => {}, close: () => {}, listen: () => {} }),
+    } as unknown as StoreClient;
+    const copy = new LiveCopy(client, { reReadMs: 3_600_000, log: () => {}, deferred: (_kind, id) => id.endsWith('text') });
+    copy.start();
+    await copy.refresh();
+    expect([copy.read(M, 'inbox'), read.splice(0)]).toEqual([true, ['head']]);
+    copy.ask(M, 'inbox', ['text']);
+    await expect.poll(() => copy.records(M, 'inbox').map((record) => record.envelope.id)).toEqual(['head', 'text']);
+    copy.ask(M, 'inbox', ['text']);
+    for (const id of digests.keys()) digests.set(id, 'b');
+    read.length = 0;
+    await copy.refresh();
+    expect(read).toEqual(['head', 'text']);
     copy.stop();
   });
 });
