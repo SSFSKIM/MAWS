@@ -222,7 +222,8 @@ export type CallResult = ({ ok: true; output: unknown } | { ok: false; error: { 
  * sent only on the channel current when it was made: with none current it fails `offline` at once, and it fails
  * `offline` at that channel's end, never carried to the next one.
  */
-export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true };
+/** `first` (RW4): a read of a view, and whether that one is on screen: with another first at the channel, one that is not waits its turn (./subs.ts). */
+export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true; first?(): boolean };
 /** P5 O7 M5c: a machine service's request of this device through the client port (`client`; `src/shared/client/port.ts`'s kinds). */
 export type ClientRequest = { id: string; kind: string; request: unknown };
 
@@ -308,7 +309,7 @@ type Lane = {
 type Phase = 'today' | 'lanes' | 'draining' | 'probing';
 const BUCKET_SHORT = 'the bucket holds fewer than two tokens';
 const SIGNED_OUT: Failed = { failed: 'signed out', reached: true };
-type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
+type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; first: CallOptions['first']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
 
 /** P5 O7 M5c: the client port's answer when this device performs nothing (`src/shared/client/port.ts`'s `NO_CLIENT`). */
 const NO_CLIENT_ANSWER = { noClient: true } as const;
@@ -1843,8 +1844,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       sendCall(pending);
     }
   }
-  /** RW4: a call that names a subscription still waiting its turn goes right after it: the machine doesn't know it yet. */
-  const waitsForSub = (input: unknown): boolean => typeof input === 'object' && input !== null && 'sub' in input && subs.waiting(input.sub);
+  /**
+   * RW4: a call goes with the background when it reads a view that is not on screen, or names a subscription still waiting
+   * its turn, which the machine doesn't know yet.
+   */
+  const waitsItsTurn = ({ input, first }: PendingCall): boolean => (first?.() === false && subs.holding()) || (typeof input === 'object' && input !== null && 'sub' in input && subs.waiting(input.sub));
 
   /**
    * A call on the current channel. A void input goes as null: JSON drops an undefined `input`, and a `call` without one is
@@ -1852,7 +1856,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
    * goes only to a peer that reads it (P5 O7 M4: an older endpoint offers no row that needs it).
    */
   function sendCall(pending: PendingCall): void {
-    if (current === null || waitsForSub(pending.input)) return;
+    if (current === null || waitsItsTurn(pending)) return;
     const session = pending.session !== undefined && peerLists({ peerCapabilities }, 'rl2.call-session') ? { session: pending.session } : {};
     const fellBack = pending.lacking !== undefined && peerCapabilities()?.includes(pending.lacking.capability) !== true;
     const input = fellBack ? pending.lacking!.input : pending.input;
@@ -1956,6 +1960,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           session: options.session,
           lacking: options.lacking,
           oneChannel: options.oneChannel === true,
+          first: options.first,
           fellBack: false,
           sentOn: null,
           resolve,

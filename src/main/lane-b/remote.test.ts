@@ -956,6 +956,11 @@ describe('the attention feed beside a session’s stream', () => {
     back();
     feed.sink.ended('unavailable');
     expect([view(), answers()]).toEqual([expect.objectContaining({ state: 'current', missing: ['pendingItems'] }), false]);
+    // refused for good, on a session that says nothing more: its own stream speaks for its requests again
+    back();
+    expect(answers()).toBe(false);
+    l.link.open().find((s) => s.request.feed === 'attention')!.sink.ended('not-offered');
+    expect([view(), answers()]).toEqual([expect.objectContaining({ state: 'current', missing: [] }), true]);
   });
 
   const attentionOf = (l: ReturnType<typeof lab>) => l.of('attention.changed').filter((p) => p.appSessionId === APP).map((p) => (p.items as Array<{ id: string }>).map((i) => i.id));

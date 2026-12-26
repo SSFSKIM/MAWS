@@ -214,14 +214,20 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return s;
   }
 
-  // the session's oldest watch of its main transcript: a subagent's carries none of the session's state
-  const primary = (s: Session): Watch | null => [...s.watches.values()].find((w) => w.agentId === null) ?? null;
+  /**
+   * The watch of its main transcript (a subagent's carries none of the session's state) that the session's state and
+   * controls stand by, in every window: RW4, the oldest one its machine still vouches for, else the oldest.
+   */
+  const primary = (s: Session): Watch | null => {
+    const mains = [...s.watches.values()].filter((w) => w.agentId === null);
+    return mains.find((w) => w.started && !isStopped(w.view.state())) ?? mains[0] ?? null;
+  };
 
   function stateOf(s: Session): LaneAState | null {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, vouched(s).view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
   /**
@@ -239,11 +245,6 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
-  /** The watch the session's controls stand by, in every window: one the machine still vouches for, where there is one. */
-  const vouched = (s: Session): Watch => {
-    const mains = [...s.watches.values()].filter((w) => w.agentId === null);
-    return mains.find((w) => !isStopped(w.view.state())) ?? mains[0];
-  };
   /** The watch `client` answers a request from: its own. */
   const ownOf = (s: Session, client: string): Watch => [...s.watches.values()].find((w) => w.agentId === null && w.client === client) ?? primary(s)!;
 
@@ -598,9 +599,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code: r.code, message: r.message };
     }
-    const closed = answersClosed(ownOf(live.s, client).view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
+    const own = ownOf(live.s, client);
+    const closed = answersClosed(own.view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
     if (closed !== null) return { outcome: 'refused', code: 'offline', message: closed };
-    const fold = primary(live.s)!.fold;
+    const { fold } = own;
     const raised = fold.raised(request);
     if (raised === null) {
       const settled = fold.settledOf(request);

@@ -25,6 +25,7 @@
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import type { RemoteView, ViewReason } from '@shared/ipc/schema/remote';
 import { phaseOf } from '@shared/machine/link-phase';
+import { isStopped } from '@shared/machine/view-words';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import type { LinkState } from '../manager';
 import { peerLists } from './capabilities';
@@ -189,15 +190,20 @@ function createOwner(link: RemoteLink): MachineOwner {
             if (mine === token) changed();
           };
           letGo();
+          let stopped = false; // it was, and the state that starts it again is still on its way
           const sub = link.subscribe(
             request,
             {
               subbed(mode, at) {
-                move(answering(), () => sink.subbed(mode, at));
+                // A machine that had stopped the view vouches for it again only with the state it starts from
+                stopped = mode === 'snapshot' && isStopped(now);
+                move(stopped ? now : answering(), () => sink.subbed(mode, at));
               },
               snapshot(at, value) {
                 if (mine === token) held = true;
-                sink.snapshot(at, value);
+                if (!stopped) return sink.snapshot(at, value);
+                stopped = false;
+                move(answering(), () => sink.snapshot(at, value));
               },
               event(at, body) {
                 if (mine === token) held = true;

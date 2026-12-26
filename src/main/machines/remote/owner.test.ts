@@ -73,6 +73,21 @@ describe('a view', () => {
     expect(view.state()).toMatchObject({ state: 'last-known', reason: null });
   });
 
+  it('stands stopped, on any machine, until the state that starts it again comes, not at the answer to its next subscription', () => {
+    for (const peers of [['rl2.ready-mark'], []]) {
+      const { view, subscribe } = open(peers);
+      const sink = subscribe();
+      sink.subbed('snapshot', AT);
+      sink.snapshot(AT, {});
+      sink.ended('unavailable');
+      const next = subscribe();
+      next.subbed('snapshot', AT);
+      expect(view.state()).toMatchObject({ state: 'last-known', reason: 'ended' });
+      next.snapshot(AT, {});
+      expect(view.state().state).toBe(peers.length > 0 ? 'catching-up' : 'unverified');
+    }
+  });
+
   it('is unverified, never current, on a machine that sends no mark, and unknown while nothing of it came', () => {
     const { link, view, subscribe } = open([]);
     const sink = subscribe();

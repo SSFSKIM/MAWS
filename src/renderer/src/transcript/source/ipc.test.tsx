@@ -2963,6 +2963,25 @@ describe('another machine’s history read that failed for a transport reason (b
     expect(reads(fake), 'nothing more once whole').toHaveLength(1);
   });
 
+  it('reads again at the machine’s return when only the app events, asked beside the history, were lost on the way', async () => {
+    let lost = true;
+    const { fake, hydrated } = await opened('up', (client) => {
+      const inner = client.invoke;
+      client.invoke = ((name: CommandName, input: never) => (lost && name === 'session.appEvents' ? Promise.resolve(unreachable) : inner(name, input))) as typeof inner;
+    });
+    reads(fake)[0]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('failed');
+    lost = false;
+    await roster('down', 1);
+    await roster('up', 2);
+    await advance(0);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(conversation());
+    await advance(0);
+    expect(entry().phase).toBe('live');
+  });
+
   it('polls nothing after a read that fails once the roster says the machine is down, and reads once at its next return', async () => {
     const { fake, hydrated } = await opened();
     await roster('down', 1); // the read is out as the link goes down

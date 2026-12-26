@@ -223,6 +223,11 @@ export class SubTable {
     return this.#ahead === null ? Promise.resolve() : new Promise((resolve) => this.#turns.push(resolve));
   }
 
+  /** RW4: whether what is on screen is still being served on this channel, the rest waiting. */
+  holding(): boolean {
+    return this.#ahead !== null;
+  }
+
   /** Whether subscription `id` waits its turn: a read naming it (lane A's) waits too, since the machine doesn't know it yet. */
   waiting(id: unknown): boolean {
     return typeof id === 'string' && this.#entries.get(id)?.behind === true;

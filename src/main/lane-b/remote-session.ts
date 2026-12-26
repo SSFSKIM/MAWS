@@ -438,7 +438,7 @@ export class RemoteSession {
 
   async #readRecord(attempt: number, token: object): Promise<void> {
     const { timing } = this.#deps;
-    const answer = await this.link.call('session.get', { appSessionId: this.state.app });
+    const answer = await this.link.call('session.get', { appSessionId: this.state.app }, { first: () => this.#deps.shown?.() === true });
     if (this.#token !== token || !this.#running) return;
     // board #525: a refusal at the member's grade is said at once; any later answer about the session (never a transient
     // one, which says nothing of it) takes its place

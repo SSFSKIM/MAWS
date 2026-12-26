@@ -430,6 +430,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       changed({ machine, kind: 'snapshot' });
     }
     deps.unfed?.(machine);
+    deps.stood?.(machine); // RW4: what the sessions' views stood on moved with it
   }
 
   /**

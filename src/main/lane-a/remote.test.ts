@@ -87,9 +87,11 @@ it('tells each window its own watch’s view, and judges an answer by the window
   const link = new FakeLink();
   link.peers = ['rl2.ready-mark'];
   const views = new Map<string, string | null>();
+  let pending: string[] = [];
   const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => {
     const said = payload as { watch: string; view: { state: string } | null };
     if (name === 'remote.view') views.set(said.watch, said.view?.state ?? null);
+    if (name === 'laneA.changed') pending = ((payload as { state: LaneAState | null }).state?.pending ?? []).map((raised) => raised.request);
   } });
   const window = (id: string) => ({ client: { id, onGone: () => () => {} } }) as never;
   const watch = async (id: string) => ((await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, window(id))) as { value: { watch: string } }).value.watch;
@@ -110,5 +112,10 @@ it('tells each window its own watch’s view, and judges an answer by the window
   expect([views.get(one), views.get(two)]).toEqual(['last-known', 'current']);
   expect(await answer('w1')).toMatchObject({ value: { outcome: 'refused' } });
   expect(await answer('w2'), 'the other window’s stands').toMatchObject({ value: { outcome: 'not_pending' } });
+  // what the machine says from here reaches the surviving window alone, which the session's state and its answers follow
+  link.open()[0].sink.event({ epoch: 'e', seq: 2 }, { project: 'p', machine: 'mini', session: S, kind: 'raised', sub: null, n: null, body: { session: S, mac: 'm', request: 'rq-1', tool: 'Bash', input: { command: 'ls' } } });
+  expect(pending).toEqual(['rq-1']);
+  expect(await answer('w1')).toMatchObject({ value: { outcome: 'refused', code: 'offline' } });
+  expect(await answer('w2')).not.toMatchObject({ value: { outcome: 'not_pending' } });
   lane.stop();
 });

@@ -129,7 +129,7 @@ import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f):
 import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
-import { callOverLink, dispatchOverLink, refusalError } from '../machines/remote/dispatch';
+import { callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
 import type { ClientWindowShown } from '../client/window-shown';
@@ -1260,6 +1260,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       opened?.asked();
       const read = () =>
         readEventsInPages(link, fields, {
+          first: () => shown(link.machine, app),
           budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
           launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
           gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
@@ -1270,7 +1271,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (answer.ok) opened?.rows();
       return answer;
     }
-    if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(link, name, fields), true); // RW4: asked beside its history, in the same turn
+    if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(inTurn(link, () => shown(link.machine, String(fields.appSessionId))), name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
