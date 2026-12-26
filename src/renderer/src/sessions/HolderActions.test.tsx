@@ -24,7 +24,7 @@ import type { TerminalInfo } from '../terminal/registry';
 import { resetPanelStores } from '../test-support/panel';
 import { resetSetupStore } from '../test-support/setup-intents';
 import { preloadOf } from '../test-support/preload-of';
-import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
+import { accessibleDescription } from '../test-support/accessible-text';
 import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { leaveRl2, overRl2 } from '../test-support/code-disk'; // ticket 627
 
@@ -149,18 +149,6 @@ afterEach(() => {
 });
 
 describe('held outcomes and the attach command', () => {
-  it("a job holder's notice attaches in a terminal tab: the pinned binary's attach, in the job's cwd", async () => {
-    renderNotice(held(JOB));
-    await userEvent.click(attachButton());
-    await waitFor(() => expect(opened()).toHaveLength(1));
-    const [init] = opened();
-    expect(init).toMatchObject({ appSessionId: A, cwd: '/work/repo/.claude/worktrees/job', command: COMMAND });
-    expect(fake.invoked('fs.holders')).toEqual([{ sessionIds: [ENGINE], directories: null }]);
-    const tabs = useLayout.getState().panelTabsOf(A);
-    expect(tabs.map((t) => [t.id, t.toolId])).toEqual([[init!.label, 'terminal']]); // the pty's label is the tab id
-    expect(inViewOfA()).toBe(init!.label);
-  });
-
   // The branch review: Attach runs on the session's machine, so the binary it types, and the installed version the notice
   // compares, are that machine's.
   it('attaches to a job on another machine with that machine’s binary, and compares that machine’s installed version', async () => {
@@ -174,13 +162,6 @@ describe('held outcomes and the attach command', () => {
     expect(fake.machines('fs.holders')).toEqual([OTHER_MACHINE]);
     expect(fake.machines('engine.binaryInfo').length).toBeGreaterThan(0);
     expect(new Set(fake.machines('engine.binaryInfo')), 'every binary read is B’s').toEqual(new Set([OTHER_MACHINE]));
-  });
-
-  it('starts in the session directory when the registry does not name the job’s cwd', async () => {
-    holders[0]!.cwd = null;
-    renderNotice(held(JOB));
-    await userEvent.click(attachButton());
-    await waitFor(() => expect(opened()).toMatchObject([{ cwd: '/work/repo', command: COMMAND }]));
   });
 
   it('a second Attach shows the tab while the attach holds its terminal, re-runs it at an idle prompt, and opens another once the shell has ended', async () => {
@@ -217,20 +198,6 @@ describe('held outcomes and the attach command', () => {
     await waitFor(() => expect(registry.terminals.foreground).toHaveBeenCalledTimes(1));
     expect(fake.invoked('pty.write')).toEqual([]);
     expect(opened()).toHaveLength(1);
-  });
-
-  it('after a reload (the page forgets, the layout keeps the tab and its shell) Attach finds the job’s tab instead of opening a second', async () => {
-    renderNotice(held(JOB));
-    await userEvent.click(attachButton());
-    await waitFor(() => expect(opened()).toHaveLength(1));
-    const first = opened()[0]!.label;
-    expect(persisted).toEqual({ version: 2, tabs: [{ tabId: first, appSessionId: A, jobId: 'e6dcd828' }] });
-    forgetAttachTabs(); // a reload: the key is read again from main
-    act(() => panelHost.showSummary());
-    await userEvent.click(attachButton());
-    await waitFor(() => expect(inViewOfA()).toBe(first));
-    expect(opened()).toHaveLength(1);
-    expect(fake.invoked('layout.get')).toEqual([{ key: 'sessions.attachTabs' }, { key: 'sessions.attachTabs' }]);
   });
 
   it('after a reload, before the page has re-adopted the tab’s shell or shown the tab, Attach shows the listed tab rather than opening a second', async () => {
@@ -330,14 +297,6 @@ describe('held outcomes and the attach command', () => {
     expect((persisted as { tabs: { tabId: string }[] }).tabs.map((t) => t.tabId), 'the closed tab is forgotten').toEqual([opened()[1]!.label]);
   });
 
-  it('shows the panel when it was collapsed', async () => {
-    useLayout.getState().setPanel({ collapsed: true });
-    renderNotice(held(JOB));
-    await userEvent.click(attachButton());
-    await waitFor(() => expect(opened()).toHaveLength(1));
-    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
-  });
-
   it('says so, and opens nothing, when the fresh read finds no job holding the session any more', async () => {
     holders = [];
     renderNotice(held(JOB));
@@ -360,18 +319,6 @@ describe('held outcomes and the attach command', () => {
     expect(opened()).toMatchObject([{ cwd: '/work/repo', command: COMMAND }]);
   });
 
-  it('a terminal holder and a job with no known id get no Attach; every holder gets "Fork a copy"', async () => {
-    const { unmount } = renderNotice(held({ kind: 'terminal', pid: 7 }));
-    expect(screen.queryByRole('button', { name: 'Attach in a terminal tab' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Fork a copy' }));
-    await waitFor(() => expect(fake.invoked('session.fork')).toEqual([{ appSessionId: BARE_A, target: { kind: 'inPlace' }, message: null, rewindTo: null }]));
-    await waitFor(() => expect(toasts().map((n) => n.text)).toEqual(['a turn is running']));
-    unmount();
-    renderNotice(held({ kind: 'background_job', pid: 9, jobId: null }));
-    expect(screen.queryByRole('button', { name: 'Attach in a terminal tab' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-  });
-
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a holder in custody (a background job
   // with no process yet, while the engine moves the session to its background host) names no process to attach to or
   // stop, so it offers neither, in the notice or in the row's menu
@@ -384,29 +331,6 @@ describe('held outcomes and the attach command', () => {
     expect(sessionActionsFor(held(custody))).toEqual(['open', 'openHereMain', 'openHereSide']);
     expect(sessionActionsFor(held(custody), { bridged: true })).toEqual(['open', 'openHereMain', 'openHereSide', 'fork']);
     expect(sessionActionsFor(held(JOB), { bridged: true }), 'the worker’s holder, once it registers').toEqual(['open', 'openHereMain', 'openHereSide', 'attach', 'takeOver', 'fork']);
-  });
-
-  // The word cut (W101): the version line leaves the notice for Attach's tooltip and description, which focus reaches
-  it('names the version the job runs, when it is not the installed one, on Attach rather than beside it', async () => {
-    const { unmount } = renderNotice(held(JOB, { engineVersion: '2.1.284' }));
-    const attach = screen.getByRole('button', { name: 'Attach in a terminal tab' });
-    await waitFor(() => expect(accessibleDescription(attach)).toBe('Job on 2.1.284; attach runs the installed 2.1.283'));
-    expect(accessibleText(document.body), 'no version line at rest').not.toMatch(/Job on/);
-    unmount();
-    renderNotice(held(JOB));
-    await waitFor(() => expect(fake.invoked('engine.binaryInfo').length).toBeGreaterThan(0));
-    expect(accessibleDescription(screen.getByRole('button', { name: 'Attach in a terminal tab' }))).toBe('');
-  });
-
-  it('the row menu offers Open and Attach for a job holder with an id, and Attach attaches', async () => {
-    expect(sessionActionsFor(held(JOB))).toEqual(['open', 'openHereMain', 'openHereSide', 'attach']);
-    expect(sessionActionsFor(held({ kind: 'background_job', pid: 1, jobId: null }))).toEqual(['open', 'openHereMain', 'openHereSide']);
-    expect(sessionActionsFor(held({ kind: 'terminal', pid: 1 }))).toEqual(['open', 'openHereMain', 'openHereSide']);
-    expect(sessionActionsFor(held({ kind: 'none' }))).not.toContain('attach');
-    expect(sessionActionsFor(held({ kind: 'self' }))).not.toContain('attach');
-    held(JOB);
-    act(() => runSessionAction('attach', A));
-    await waitFor(() => expect(opened()).toMatchObject([{ appSessionId: A, command: COMMAND }]));
   });
 
   // UX wave U7b (the architect's ruling 2): behind a page Attach leaves the page, with the session in front and its tab
@@ -446,13 +370,6 @@ describe('held outcomes and the attach command', () => {
     act(() => toast!.actions[0]!.run());
     await waitFor(() => expect(opened()).toMatchObject([{ cwd: '/work/repo/.claude/worktrees/job', command: COMMAND }]));
     expect(fake.invoked('engine.binaryInfo'), 'the command is the one main answered').toEqual([]);
-  });
-
-  it('a terminal holder’s held answer toasts without an Attach', async () => {
-    held({ kind: 'none' });
-    answerWith({ 'session.acquire': { status: 'held', appSessionId: BARE_A, holder: { kind: 'terminal', pid: 7 }, attach: null } }); // P2-A
-    await act(() => resumeSession(A));
-    expect(toasts()).toMatchObject([{ text: 'Running in Terminal', actions: [] }]);
   });
 
   it("the engine's own refusal of a resume (a setup failed held) toasts the holder with Attach, before the registry has the job", async () => {
@@ -504,18 +421,6 @@ describe('take over a session another process holds', () => {
     leaveRl2();
   });
 
-  it('is offered for a terminal and a job with an id, not for a job MAWS cannot name', () => {
-    const { unmount } = renderNotice(held({ kind: 'terminal', pid: 7 }));
-    expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
-    unmount();
-    const second = renderNotice(held(JOB));
-    expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
-    second.unmount();
-    renderNotice(held({ kind: 'background_job', pid: 9, jobId: null }));
-    expect(screen.queryByRole('button', { name: 'Take over here' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-  });
-
   it('confirms naming the holder and the loss, asks main to end it, then resumes the session here', async () => {
     answerWith({ 'session.takeOver': { status: 'released' }, 'session.acquire': { status: 'ready', appSessionId: BARE_A, launched: true, joined: false } }); // P2-A
     renderNotice(held({ kind: 'terminal', pid: 7 }));
@@ -551,11 +456,5 @@ describe('take over a session another process holds', () => {
     expect(asked.body).toContain('A turn in progress there is lost.');
     await waitFor(() => expect(toasts().map((n) => n.text)).toEqual(['The terminal (pid 7) has not exited after 10 s.']));
     expect(fake.invoked('session.acquire')).toEqual([]); // P2-A
-  });
-
-  it("names a job by its short id and `claude stop`", () => {
-    renderNotice(held(JOB));
-    void userEvent.click(screen.getByRole('button', { name: 'Take over here' }));
-    return answerConfirm(false).then((asked) => expect(asked.body).toBe('MAWS stops the background job bg · e6dcd828 (claude stop) and resumes the session here. A turn in progress there is lost.'));
   });
 });

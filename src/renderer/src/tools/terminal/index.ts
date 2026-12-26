@@ -7,6 +7,7 @@ import type { HostState, PtyInfo } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS, REMOTE_ATTACH_PENDING_MS } from '@shared/machine/remote-pending';
 import { workingFolder } from '@shared/sessions/working-folder';
+import { goneNow } from '../../sessions/gone-folder';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { ipc } from '../../ipc/client';
 import { panelHost } from '../../panel/host';
@@ -265,7 +266,10 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   }
   if (state.ui.getState().adopting) state.ui.setState({ adopting: false });
   const adopted = terminals.list().find((info) => info.label === state.instanceId && !abandoned.has(info.id));
-  const cwd = state.params.cwd ?? (shown.session ? workingFolder(shown.session).path : undefined);
+  // none in a checkout that is gone: the tab says so and offers the one that is left (TerminalView)
+  const gone = shown.session ? goneNow(shown.session) : null;
+  const given = gone !== null && state.params.cwd === gone.path ? undefined : state.params.cwd;
+  const cwd = given ?? (shown.session && gone === null ? workingFolder(shown.session).path : undefined);
   let terminalId: TerminalId | null = adopted?.id ?? null;
   let lostAtQuit = false;
   if (!terminalId && owner && cwd) {
@@ -279,6 +283,12 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   useLayout.getState().setPanelParams(state.instanceId, { cwd: adopted?.cwd ?? cwd });
   state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
+}
+
+// The tab's first shell in a folder the person chose, where the session's own is gone.
+export function startIn(state: TerminalTabState, cwd: string, shown: { appSessionId: AppSessionId | null; session: SessionRecord | null }): void {
+  state.params = { ...state.params, cwd };
+  ensureTerminal(state, shown);
 }
 
 // Whether X5's `focusRequest` counter carries a request the tab has not yet acted on or used up; marks it seen.

@@ -1,5 +1,5 @@
 // The reader's computation (C2's I4, steps 2 to 7): the model of a record from its `state.json`, the inbox's tail and
-// (the set's version 4) the press file's tail, held to the pinned set's `show.*.json` (read.test.ts, press.test.ts) and
+// (the set's version 4) the press file's tail, held to the pinned set's `show.*.json` (read.test.ts) and
 // ported from sminos's own reader (`model`, `queued_lines`, `line_error`, `press_error`, `bound_meets`, `pick_error`,
 // `bounded` in sminos_sheet.py at the pin). Step 1, reading the snapshot, is the caller's (src/services/sheet/reader.ts).
 // Pure: no Node builtin, no DOM.
@@ -25,7 +25,7 @@ import {
   type StoredReference,
   type StoredVideo,
 } from './model';
-import { codePoints, cut, hasLoneSurrogate, wellFormed } from './text';
+import { codePoints, cut, hasLoneSurrogate, printable } from './text';
 
 const KEY = /^[A-Za-z0-9._:-]{8,128}$/;
 const ID = /^q[1-9][0-9]{0,8}$/;
@@ -246,15 +246,6 @@ function bounded(outcome: StoredOutcome): SheetOutcome {
   return answer;
 }
 
-// Every string of a value, keys included, with each lone surrogate written as U+FFFD (the README's "A reader never
-// fails on a record's strings").
-function printable<T>(value: T): T {
-  if (isString(value)) return wellFormed(value) as T;
-  if (Array.isArray(value)) return value.map(printable) as T;
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [wellFormed(key), printable(inner)])) as T;
-  return value;
-}
-
 const NO_BYTES = new Uint8Array();
 
 /**
@@ -276,6 +267,8 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (file: S
   // Keys with a verdict in either map, once, sorted by code unit (keys are ASCII), then the queued lines in the
   // sequence's order (I4 step 4). A key's entry follows its verdict: only an applied key reads accepted (its outcome
   // pending) or delivered, so a key `stale` in `laterVerdicts` reads stale even where an outcome under it is pending.
+  // From the set's version 8 a dismissal pends nothing: delivered from its step on, its question's entry in `closed`
+  // says what became of it.
   const sent: Json[] = [...new Set([...Object.keys(state.verdicts), ...Object.keys(state.laterVerdicts ?? {})])].sort().map((key) => {
     const verdict = verdictOf(state, key);
     const st = verdict.verdict === 'applied' ? (pendingKeys.has(key) ? 'accepted' : 'delivered') : verdict.verdict;

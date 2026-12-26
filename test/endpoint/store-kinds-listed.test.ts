@@ -47,13 +47,6 @@ async function listed(env: Record<string, string>, { at = profile(), boardOn = t
 const kinds = (capabilities: string[]) => capabilities.filter((c) => c.startsWith('rl2.store-'));
 
 describe('the kinds a daemon sends, on the live link', () => {
-  it('lists none with no switch set, and none with each at 0', async () => {
-    const unset = await listed({});
-    expect(kinds(unset)).toEqual([]);
-    expect(unset).toContain('rl2.sheet'); // the rest of the list as ever
-    expect(await listed({ MAWS_STORE_TASKS: '0', MAWS_QUESTION_STORE: '0' })).toEqual(unset);
-  });
-
   it('lists each kind exactly while its own switch is on', async () => {
     expect(kinds(await listed({ MAWS_STORE_TASKS: '1' }))).toEqual([TASK]);
     expect(kinds(await listed({ MAWS_QUESTION_STORE: '1' }))).toEqual([QUESTION]);

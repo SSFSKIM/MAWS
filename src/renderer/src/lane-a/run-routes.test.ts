@@ -26,7 +26,7 @@ import { dividerCopy, lineCountsCopy, thinkingLabel } from '../transcript/model/
 import { captionParts, stepsOfCells } from '../transcript/model/caption';
 import { presentationOf, stoppedMember } from '../transcript/model/classify';
 import { collectCells, runSegments } from '../transcript/model/groups';
-import { shellLabel } from '../transcript/view/cells/CellLine';
+import { textOf as wordsOf, wordsOfCall } from '../transcript/model/told';
 
 const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de';
 
@@ -145,7 +145,7 @@ describe('a stopped member of its run is the same row in the same run by every r
     const live = reading(routes.live, cut.id);
     expect(live.call).toEqual({ status: 'stopped', label: 'Stopped: `pnpm clean`' });
     expect(live.run?.calls).toEqual([done.id, cut.id]);
-    expect(live.run?.caption).toBe('Ran 2 commands (1 stopped)');
+    expect(live.run?.caption).toBe('Ran ls build, stopped: pnpm clean');
     expect(reading(routes.file, cut.id), 'the file').toEqual(live);
     expect(reading(routes.link, cut.id), 'the file’s rows').toEqual(live);
   });
@@ -190,8 +190,8 @@ describe('a stopped member of its run is the same row in the same run by every r
       const line = rowsOf(state).find((r): r is Extract<Row, { kind: 'divider' }> => r.kind === 'divider' && r.turnId === send!.turnId)!;
       expect(line.expanded, route).toBe(false);
       expect(rowsOf(state).some((r) => r.id === send!.id), `${route}: the folded turn hides the send's row`).toBe(false);
-      expect({ denied: line.denied, caption: line.caption, firstDeniedCell: line.firstDeniedCell, denials: line.summary.denials.map((d) => [d.kind, d.disposition]) }, route)
-        .toEqual({ denied: 1, caption: '', firstDeniedCell: send!.id, denials: [['permission-rule', 'denied']] });
+      expect({ denied: line.denied, parts: line.parts, firstDeniedCell: line.firstDeniedCell, denials: line.summary.denials.map((d) => [d.kind, d.disposition]) }, route)
+        .toEqual({ denied: 1, parts: [], firstDeniedCell: send!.id, denials: [['permission-rule', 'denied']] });
     }
   });
 });
@@ -279,7 +279,7 @@ describe('a rejected call a child agent went on from reads denied by every route
 // that differs is listed as `route row field: the first route's → this route's`; a row one route draws and another does
 // not is listed by the field `drawn`.
 type Fields = Record<string, string>;
-const callFields = (cell: Cell): Fields => ({ label: cell.detail.kind === 'shell' ? shellLabel(cell) : cell.label, reason: cell.error ?? '', status: cell.status });
+const callFields = (cell: Cell): Fields => ({ label: wordsOf(wordsOfCall(cell)), reason: cell.error ?? '', status: cell.status });
 const NAMED_ALIKE = new Set<Row['kind']>(['assistant_text', 'thinking', 'cell', 'group']);
 
 function drawing(rows: Row[]): Map<string, Fields> {
@@ -357,8 +357,11 @@ const RECORDINGS: Record<string, () => Promise<Record<string, SessionEvent[]>>> 
 // engine's `Continued · …`. Listed row by row, the turns by their first text; the exception ends when the live wire
 // carries the monitor's event.
 const monitorTurns = (...texts: string[]) => ['file', 'link'].flatMap((route) => texts.map((text) => `${route} turn line of text:${text}:0 drawn: no → turn line · completed · engine · Continued · 0s`));
+// Tool rows: `uxw stall` was stopped after the last turn, which the live wire says and the file holds only as a queued
+// notification no turn took, so the file's row still reads as working.
+const stallAway = (route: string) => `${route} cell:toolu_01T5waMtC7wr1qmfSQ4vbaCQ label: uxw stall → uxw stall in the background`;
 const MONITOR_TURN: Record<string, string[]> = {
-  'uxwave/u3-tasks-r1': monitorTurns('msg_011CgyEGFdZPRJDtCKFTFsDV', 'msg_011CgyEGnD5hvk8b2VcZ7Anw', 'msg_011CgyEH889fq8Wpv37JEgAX'),
+  'uxwave/u3-tasks-r1': monitorTurns('msg_011CgyEGFdZPRJDtCKFTFsDV', 'msg_011CgyEGnD5hvk8b2VcZ7Anw', 'msg_011CgyEH889fq8Wpv37JEgAX').flatMap((line, i) => (i % 3 === 0 ? [stallAway(i === 0 ? 'file' : 'link'), line] : [line])),
 };
 
 describe('the whole drawing at rest is the same by every route, but for the monitor\'s turn (§F, the proof whole)', () => {

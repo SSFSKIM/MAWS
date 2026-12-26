@@ -15,16 +15,19 @@
 // to the record it has a role on; its caches, `sheet.changed` and the attention item stay keyed by the storage session
 // (X5). A summary's app session is its keeper's, else its storage session's. A session the record names a predecessor is
 // `readStatus`'s fourth answer, which a launch reads to give it no proof of the sheet.
+import type { ShellSource } from '@shared/host/shell-env';
 import { join } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import type { SheetClosedLine, SheetClosedQuestion } from '@shared/sheet/closed';
 import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetMark, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
 import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
+import { readClosed, readClosedBody, readClosedQuestion } from './closed'; // the question sheet's C11
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
@@ -44,7 +47,7 @@ type Facts = Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>;
 
 export interface SheetServiceDeps {
   home: Promise<string>; // sminosHome(deps.env, shellEnv), as lane A's driver gets it
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Env;
   configHome: Promise<string>; // the engine's config home, read under the login shell's environment
   sessionOf(engineSessionId: string): { appSessionId: AppSessionId; title: string | null; live: boolean } | null; // from the index
@@ -124,6 +127,12 @@ export interface SheetService {
   // the session's model carries, that model's stamp the disk's, from `videos/` of the record it was read from; `failed`
   // while the record is mid-write, `gone` otherwise
   file(session: string, video: string, offset: number, length: number): Promise<SheetFileRead>;
+  // The question sheet's C11 (./closed.ts): the session's previous questions, for this machine's surfaces alone: the
+  // closed ones as the sheet lists them (null: no record here, or none this build reads); one as it stood when it closed
+  // (null: the record names no closing of it); and a text or an image that one captured, by its hash
+  closed(session: string): Promise<SheetClosedLine[] | null>;
+  closedQuestion(session: string, id: string): Promise<SheetClosedQuestion | null>;
+  closedBody(session: string, id: string, ref: string): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
@@ -428,16 +437,34 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   // its probe bounded by `probeMs` (less when a put has less left).
   function locate(probeMs = timing.probeMs): Promise<Located> {
     locating ??= (async () => {
-      const located = await locateSminos({ env: deps.env, shell: await deps.shell, configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
+      const located = await locateSminos({ env: deps.env, shell: await deps.shell.read(), shellAnswered: deps.shell.answered(), configHome: await deps.configHome, home: home!, proofs, probeMs, ...deps.locate });
       const was = doorState;
       doorState = located.ok ? { known: true, available: true } : { known: true, available: false, reason: located.detail };
       if (!sameDoor(was, doorState)) announceDoor(was);
+      if (!located.ok && located.reason === 'no-answer' && again === null && !stopped) {
+        again = setTimeout(() => {
+          again = null;
+          lookAgain();
+        }, timing.doorAgainMs);
+        again.unref();
+      }
       return located;
     })().finally(() => {
       locating = null;
     });
     return locating;
   }
+
+  // A door that gave no answer (a busy Mac, or one looked for without the shell's own PATH) is looked for again by itself:
+  // a read would do it, but a window that was told of no door asks for none. After the location under way, which began
+  // with what was known then.
+  let again: NodeJS.Timeout | null = null;
+  function lookAgain(): void {
+    void (locating ?? Promise.resolve())
+      .then(() => (!stopped && home !== null && doorState.known && !doorState.available ? locate() : null))
+      .catch(() => {});
+  }
+  const offShell = deps.shell.onAnswer(lookAgain);
 
   // A location within what is left of a put's budget: null when the budget ran out first (a location already under way,
   // a read's, is not waited on past it).
@@ -656,6 +683,24 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       return found === undefined ? FILE_GONE : readVideo(join(sheetRoot(home), session), found, offset, length);
     },
 
+    async closed(session) {
+      if (!isSheetSession(session)) return null;
+      await ready;
+      return home === null ? null : readClosed(home, storageOf(session), io);
+    },
+
+    async closedQuestion(session, id) {
+      if (!isSheetSession(session)) return null;
+      await ready;
+      return home === null ? null : readClosedQuestion(home, storageOf(session), id, io);
+    },
+
+    async closedBody(session, id, ref) {
+      if (!isSheetSession(session)) return GONE;
+      await ready;
+      return home === null ? GONE : readClosedBody(home, storageOf(session), id, ref, io);
+    },
+
     async current(session) {
       if (!isSheetSession(session)) return null;
       await ready;
@@ -736,6 +781,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
 
     stop() {
       stopped = true;
+      offShell();
+      if (again !== null) clearTimeout(again);
       presses.stop();
       offSessions();
       watcher?.close();
@@ -750,7 +797,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   };
 }
 
-type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file';
+type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file' | 'sheet.closed' | 'sheet.closedQuestion' | 'sheet.closedBody';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 /**
@@ -799,6 +846,11 @@ export function registerSheet(service: SheetService, register: Register): void {
   // C9, Track V (E4): a video's bytes are this machine's windows' alone; a remote caller, which the endpoint offers no row
   // for, is answered `gone` before anything is read, the model included
   register('sheet.file', async ({ session, video, offset, length }, context) => (context.remote ? FILE_GONE : service.file(session, video, offset, length)));
+  // C11: the previous questions are this machine's windows' alone; a remote caller, which the endpoint offers no row for,
+  // is answered none before anything is read
+  register('sheet.closed', async ({ session }, context) => ({ closed: context.remote ? null : await service.closed(session) }));
+  register('sheet.closedQuestion', async ({ session, id }, context) => ({ question: context.remote ? null : await service.closedQuestion(session, id) }));
+  register('sheet.closedBody', async ({ session, id, ref }, context) => (context.remote ? GONE : service.closedBody(session, id, ref)));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

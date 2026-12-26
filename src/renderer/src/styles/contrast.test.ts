@@ -60,12 +60,15 @@ it.each(['light', 'dark'])('keeps secondary text readable over its working surfa
   try {
     // a finished thought's label, at every warmth it can keep, at rest and pointed at
     for (const own of ['fg-muted', 'fg']) {
-      const [from, to] = [oklab(color(own)), oklab(color('warning'))];
+      const [from, to] = [oklab(color(own)), oklab(color('thinking-warm'))];
       for (let warmth = 0; warmth <= 1; warmth += 0.125) {
         const mixed = srgb([0, 1, 2].map((i) => from[i] + (to[i] - from[i]) * warmth) as unknown as Lab);
         for (const ground of ['bg', 'bg-raised']) expect.soft(contrastRatio(mixed, color(ground)), `${own} at warmth ${warmth} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+        // and told from the plain words from a quarter on (12 s): 0.035 in OKLab, near twice the least difference seen
+        if (own === 'fg-muted' && warmth >= 0.25) expect.soft(Math.hypot(...[0, 1, 2].map((i) => (to[i] - from[i]) * warmth)), `warmth ${warmth} beside plain words`).toBeGreaterThanOrEqual(0.035);
       }
     }
+    for (const ground of ['bg', 'bg-raised', 'bg-overlay']) expect.soft(contrastRatio(color('compaction'), color(ground)), `compaction on ${ground}`).toBeGreaterThanOrEqual(4.5);
     for (const ink of ['fg-muted', 'fg-faint', 'info']) check(ink, 'rail', 'bg-active');
     for (const ink of ['code-comment', 'code-meta']) check(ink, 'bg', 'code-line-active-bg');
     for (const tint of ['diff-add-bg', 'diff-del-bg']) {

@@ -1,41 +1,52 @@
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import { describe, expect, it } from 'vitest';
-import { askStateWhy, browserActivityLine, dividerCopy, turnSummaryCopy } from './copy';
+import type { CellId, TurnOutcome } from './rows';
+import { askStateWhy, browserActivityLine, dividerCopy, dividerHead, lineCountsCopy, turnSummaryCopy } from './copy';
 
-const NONE = { added: 0, removed: 0 };
+const cell = (id: string) => id as CellId;
 const line = (input: Partial<Parameters<typeof dividerCopy>[0]> & Pick<Parameters<typeof dividerCopy>[0], 'state' | 'durationMs'>) =>
-  dividerCopy({ origin: 'human', caption: '', counts: NONE, denied: 0, autoDenied: 0, ...input });
+  dividerCopy({ origin: 'human', denied: 0, autoDenied: 0, ...input });
+const outcome = (partial: Partial<TurnOutcome>): TurnOutcome => ({ pulls: [], failed: [], ...partial });
+const failure = (words: string) => ({ cell: cell(words), words, reason: null });
 const NO_SAFEGUARD = { reviewed: 0, flagged: 0, notEvaluated: 0 };
 
 describe('divider and summary copy', () => {
-  // UX wave U2 (O-15; acceptance 7): the turn's line says what the turn did, in the caption's words; no count of calls
   // The word cut (T1, ruled; the architect's narrowing): no finished turn says it worked; a person's reads its duration
   // alone, the engine's and a peer's say who opened it (`Continued · 5s`, `Peer session · 5s`), and You stopped, Ended
   // for your message and Failed keep their words
-  it('reads the duration alone, Continued ·, Peer session ·, You stopped and Failed with what the turn did, omitted when it did nothing', () => {
-    expect(line({ state: 'completed', durationMs: 192_000, caption: 'Edited 2 files, ran 2 agents, ran 5 commands', counts: { added: 33, removed: 5 } })).toBe('3m 12s · Edited 2 files, ran 2 agents, ran 5 commands +33 −5');
-    expect(line({ state: 'completed', durationMs: 5_000, caption: 'Ran a command' })).toBe('5s · Ran a command');
+  it('reads the duration alone, Continued ·, Peer session ·, You stopped, Ended for your message and Failed', () => {
     expect(line({ state: 'completed', durationMs: 5_000 })).toBe('5s');
-    expect(line({ state: 'completed', durationMs: 3_000, caption: 'Ran an agent' })).not.toContain('Worked for');
-    expect(line({ state: 'completed', origin: 'engine', durationMs: 5_000, caption: 'Read 2 files' })).toBe('Continued · 5s · Read 2 files');
-    expect(line({ state: 'completed', origin: 'peer', durationMs: 5_000, caption: 'Read 2 files' })).toBe('Peer session · 5s · Read 2 files');
-    expect(line({ state: 'stopped', durationMs: 5_000, caption: 'Ran 3 commands (2 stopped)' })).toBe('You stopped after 5s · Ran 3 commands (2 stopped)');
-    expect(line({ state: 'failed', durationMs: 5_000, caption: 'Ran a command (1 failed)' })).toBe('Failed after 5s · Ran a command (1 failed)');
-    for (const text of [line({ state: 'completed', durationMs: 5_000, caption: 'Ran a command' }), line({ state: 'working', durationMs: 5_000 })]) expect(text).not.toContain('tool call');
+    expect(line({ state: 'completed', origin: 'engine', durationMs: 5_000 })).toBe('Continued · 5s');
+    expect(line({ state: 'completed', origin: 'peer', durationMs: 5_000 })).toBe('Peer session · 5s');
+    expect(line({ state: 'stopped', durationMs: 5_000 })).toBe('You stopped after 5s');
+    expect(line({ state: 'stopped', cause: 'message', durationMs: 13_000 })).toBe('Ended for your message after 13s'); // UX wave U4a (Interfaces B)
+    expect(line({ state: 'failed', durationMs: 5_000 })).toBe('Failed after 5s');
+    expect(dividerHead({ state: 'completed', origin: 'human', durationMs: 5_000 })).toBe('5s');
+  });
+
+  // Tool rows (spec 2026-12-23, binding 10): what came of the turn, each part left out where it is empty
+  it('reads what came of the turn after its time: files with their lines, tests, pull requests, what still fails, what was denied', () => {
+    expect(line({
+      state: 'completed', durationMs: 134_000, files: [{ added: 30, removed: 5 }, { added: 3, removed: 0 }], denied: 1, autoDenied: 2,
+      outcome: outcome({ tests: { passed: 1412, failed: 0 }, pulls: [{ name: 'PR 7', state: 'open' }, { name: 'PR 6', state: 'merged' }], failed: [failure('signing the release build failed')] }),
+    })).toBe('2m 14s · 2 files +33 −5 · 1,412 tests passed · PR 7 · PR 6 merged · signing the release build failed · 1 denied · 2 auto-denied');
+    expect(line({ state: 'stopped', cause: 'message', durationMs: 13_000, files: [{ added: 0, removed: 2 }], denied: 1, outcome: outcome({}) })).toBe('Ended for your message after 13s · 1 file −2 · 1 denied');
+    expect(line({ state: 'completed', durationMs: 5_000, files: [{ added: 0, removed: 0 }], outcome: outcome({ tests: { passed: 1, failed: 0 } }) })).toBe('5s · 1 file · 1 test passed');
+    expect(lineCountsCopy({ added: 33, removed: 5 })).toBe('+33 −5');
+    expect(lineCountsCopy({ added: 0, removed: 0 })).toBe('');
+  });
+
+  it('names up to three failures, and counts the rest past two where there are more', () => {
+    const failed = ['one failed', 'two failed', 'three failed', 'four failed'].map(failure);
+    expect(line({ state: 'completed', durationMs: 5_000, outcome: outcome({ failed: failed.slice(0, 3) }) })).toBe('5s · one failed · two failed · three failed');
+    expect(line({ state: 'completed', durationMs: 5_000, outcome: outcome({ failed }) })).toBe('5s · one failed · two failed · 2 more failed');
   });
 
   // E11 (W-C): a turn its engine process ended (a crash, or a supervisor's death) is not the reader's stop
   it('reads a crash-closed turn in the engine’s words, and keeps You stopped for a stop', () => {
-    expect(line({ state: 'stopped', cause: 'crash', durationMs: 5_000, caption: 'Ran 4 commands' })).toBe('Stopped after 5s (engine process exited) · Ran 4 commands');
+    expect(line({ state: 'stopped', cause: 'crash', durationMs: 5_000 })).toBe('Stopped after 5s (engine process exited)');
     expect(line({ state: 'stopped', cause: null, durationMs: 5_000 })).toBe('You stopped after 5s');
     expect(turnSummaryCopy({ state: 'stopped', cause: 'crash', origin: 'human', durationMs: 5_000, model: 'haiku', parts: [], denied: [], safeguard: NO_SAFEGUARD, costUsd: null, tokens: null })).toBe('Stopped after 5s (engine process exited) on haiku');
-  });
-
-  // UX wave U4a (Interfaces B) and U2 (O-15), at the chain merge: a turn a message sent now ended reads U4a's verb and
-  // then what it did, its lines and its counts, as every other closed turn does; a sent-now end with no work reads the verb
-  it('reads a turn a message sent now ended as “Ended for your message after …” with what it did after it', () => {
-    expect(line({ state: 'stopped', cause: 'message', durationMs: 13_000, caption: 'Read plan.md, ran a command', counts: { added: 3, removed: 1 }, denied: 1 })).toBe('Ended for your message after 13s · Read plan.md, ran a command +3 −1 · 1 denied');
-    expect(line({ state: 'stopped', cause: 'message', durationMs: 13_000 })).toBe('Ended for your message after 13s');
   });
 
   // UX wave U2 (O-15): the popover lists every part, uncapped; the count of subagents goes, the agent part says it. The

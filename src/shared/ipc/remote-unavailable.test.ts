@@ -2,12 +2,20 @@
 // the sentence a control issuing an act on a session on another machine is disabled with, and the sentence of an act
 // that ended without its effect. One function each, so every child words them alike. The machine is invented.
 import { describe, expect, it } from 'vitest';
-import { disabledWords, refusalWords, SESSION_ACTS_CAPABILITY, type RemoteStanding } from './remote-unavailable';
+import { disabledWords, refusalWords, REMOTE_NEEDS, servedByTerminalRecord, SESSION_ACTS_CAPABILITY, type RemoteStanding } from './remote-unavailable';
 import { OUTSIDE_FILES_CAPABILITY } from '@shared/files/outside';
 
 const M = 'Loft';
 const UP: RemoteStanding = { machine: M, phase: 'up', capabilities: [SESSION_ACTS_CAPABILITY], owner: true };
 const at = (fields: Partial<RemoteStanding>): RemoteStanding => ({ ...UP, ...fields });
+describe('the record of a session a terminal holds on another machine', () => {
+  it('is asked behind a capability of its own, and its id serves only the reads and acts the record answers', () => {
+    expect(REMOTE_NEEDS['session.terminalRecord']).toBe('rl2.terminal-records');
+    for (const name of ['files.read', 'git.status', 'scm.commit', 'fs.tasks', 'artifacts.get', 'pty.open']) expect([name, servedByTerminalRecord(name)]).toEqual([name, true]);
+    for (const name of ['session.send', 'session.acquire', 'session.archive', 'session.status', 'files.upload']) expect([name, servedByTerminalRecord(name)]).toEqual([name, false]);
+  });
+});
+
 
 describe('disabledWords: before the act', () => {
   it('closes the menu acts while the link connects or reconnects, and holds Send, Stop and Dismiss', () => {

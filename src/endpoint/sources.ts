@@ -6,8 +6,10 @@
 /**
  * A session as authorization addresses it: lane A by the engine's session id, which sminos keys its records by; lane B
  * by the engine's session id too (the record's key), reached from MAWS's `appSessionId` through `session.status`.
+ * Lane A's `appSessionId`: the session was named by the record the machine's index keeps of it, not by its engine session
+ * id (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md); its rank is read on `session` either way.
  */
-export type SessionTarget = { lane: 'A'; session: string } | { lane: 'B'; session: string; appSessionId: string };
+export type SessionTarget = { lane: 'A'; session: string; appSessionId?: string } | { lane: 'B'; session: string; appSessionId: string };
 
 /** RL §6.2's general access level; absent means `listed`. */
 export type Access = 'private' | 'listed' | 'org-view' | 'org-converse';

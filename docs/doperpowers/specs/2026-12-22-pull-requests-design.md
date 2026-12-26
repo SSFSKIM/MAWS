@@ -6,7 +6,7 @@ The approved drawing is [the clickable mockup](../../../mockups/pull-requests.ht
 
 **Owner's rulings (2026-12-22).** Main use: "Pull requests my agents open"; "we don't read codes anymore … We no longer open full diff". The view may do "Everything T3 Code does". A comment asks each time whether it is for the session or for GitHub. A pull request opens "when I click the PRs that agents link on their transcript", as a tab in the session it belongs to, and a page in the left sidebar lists the open ones across projects. "Build it." This replaces, for pull requests only, the read-only ruling of 2026-11-13 (charter §8's source control entry: merges on GitHub) and takes up the inbox deferred on 2026-10-08. Staging, committing, pushing and opening a pull request by hand stay out. Record it in the charter's Decision Log.
 
-**Not in this work**, as told to the owner: the AI-written code tour, "viewed" ticks, stacked pull requests, saved filters, hosts other than GitHub, issues.
+**Not in this work**, as told to the owner: the AI-written code tour (in its place, since 2026-12-23, a short account in plain words on a press: “What changes” in [the right sidebar's design](2026-12-23-right-sidebar-design.md)), "viewed" ticks, stacked pull requests, saved filters, hosts other than GitHub, issues.
 
 ## Progress
 

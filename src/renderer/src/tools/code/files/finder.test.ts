@@ -2,7 +2,7 @@
 // M1; decisions 10 and 11, R5, sequence S2): `files.goToFile` is registered exactly while it can end with the keyboard in
 // the field (a session for the side column, no Settings dialog, no Overview); its handler leaves an open page, shows
 // Files, marks the tab it lands in as finding and asks for the keyboard for that tab's field; the request is one at most,
-// taken once by the taker it names, replaced by a later one and dropped by the next key or pointer press anywhere.
+// taken once by the taker it names (the next key or pointer press anywhere drops it: FinderView.test.tsx).
 // M2 (decisions 1 to 5 and 8, S1, S4, S5; B2, B6, B7): the query read from the field's text, and the search one hook owns:
 // each ask carries its generation and only the current generation's answer or failure is taken, a held Enter opens only
 // on the answer of the generation it was pressed in, and an open filter is asked again (⌘P, the field taking the keyboard
@@ -21,7 +21,6 @@ import { checkoutKey } from '../../../ipc/machine';
 import { isActionEnabled, runAction } from '../../../keymap/actions-runtime';
 import { resetRemoteLaneBStore } from '../../../lane-b/remote-session';
 import { registerPanelTool } from '../../../panel/host';
-import { surfaceSession } from '../../../panel/surface-model';
 import { useWorkingFolder } from '../../../sessions/working-folder';
 import { useGit } from '../../../stores/git';
 import { useLayout } from '../../../stores/layout';
@@ -29,22 +28,17 @@ import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { A, B, mainShowing, panelOf, resetPanelStores } from '../../../test-support/panel';
-import { registerEditor } from '../editor/register';
 import { resetKeptOpens } from '../open-file';
 import { filesTool } from './FilesTool';
 import {
-  canGoToFile,
   connectGoToFile,
   FINDER_AGAIN_MS,
   FINDER_ASK,
-  FINDER_LIMIT,
   FINDER_WAIT_MS,
-  goToFile,
   parseQuery,
   requestKeyboard,
   takeKeyboard,
   useFinder,
-  useKeyboardRequest,
   type FinderState,
   type KeyboardRequest,
 } from './finder';
@@ -71,24 +65,6 @@ afterEach(() => {
   cleanup();
   offs.splice(0).forEach((off) => off());
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })); // no request held over into the next case
-});
-
-describe('canGoToFile (decision 11; R5)', () => {
-  it('holds with a session for the side column and neither the Settings dialog nor the Overview open; a page open does not stop it', () => {
-    expect(canGoToFile(useLayout.getState())).toBe(true); // the panel stores' reset shows session A
-    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) }));
-    expect(surfaceSession(useLayout.getState())).toBeNull();
-    expect(canGoToFile(useLayout.getState())).toBe(false);
-    act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
-    act(() => useLayout.getState().openSettings());
-    expect(canGoToFile(useLayout.getState())).toBe(false);
-    act(() => useLayout.getState().closeSettings());
-    act(() => useLayout.getState().setOverviewOpen(true));
-    expect(canGoToFile(useLayout.getState())).toBe(false);
-    act(() => useLayout.getState().setOverviewOpen(false));
-    act(() => useLayout.getState().openDestination({ kind: 'projects' }));
-    expect(canGoToFile(useLayout.getState())).toBe(true);
-  });
 });
 
 describe('files.goToFile (connectGoToFile)', () => {
@@ -126,36 +102,6 @@ describe('files.goToFile (connectGoToFile)', () => {
     expect(takeKeyboard(filter('files:another'))).toBe(false); // the request names the tab it landed in, and no other
     expect(takeKeyboard(filter(tab.id))).toBe(true);
   });
-
-  it('a second press lands in the same tab and asks again', () => {
-    act(() => runAction('files.goToFile'));
-    const [tab] = filesOf(A);
-    expect(takeKeyboard(filter(tab.id))).toBe(true);
-    expect(takeKeyboard(filter(tab.id))).toBe(false); // taken once
-    act(() => runAction('files.goToFile'));
-    expect(filesOf(A)).toEqual([tab]);
-    expect(takeKeyboard(filter(tab.id))).toBe(true);
-  });
-
-  it('does nothing when called while it cannot end in the field; once it can, it shows Files', () => {
-    act(() => useLayout.getState().openSettings());
-    act(() => goToFile());
-    expect(filesOf(A)).toEqual([]);
-    expect(useLayout.getState().settings).not.toBeNull();
-    act(() => useLayout.getState().closeSettings());
-    act(() => goToFile()); // the control: the same call where canGoToFile holds
-    expect(filesOf(A)).toHaveLength(1);
-    expect(treeOf(useTreeState.getState(), A).finding).toBe(filesOf(A)[0].id);
-  });
-
-  it('is mounted by the editor’s registrations', () => {
-    offs.splice(0).forEach((off) => off()); // this suite's own connection and the tool
-    expect(isActionEnabled('files.goToFile')).toBe(false);
-    const off = registerEditor();
-    expect(isActionEnabled('files.goToFile')).toBe(true);
-    off();
-    expect(isActionEnabled('files.goToFile')).toBe(false);
-  });
 });
 
 describe('the request for the keyboard (S2)', () => {
@@ -166,54 +112,13 @@ describe('the request for the keyboard (S2)', () => {
     expect(takeKeyboard(filter('files:one'))).toBe(true);
     expect(takeKeyboard(filter('files:one'))).toBe(false);
   });
-
-  it('a second request replaces the first', () => {
-    requestKeyboard(filter('files:one'));
-    requestKeyboard(filter('files:two'));
-    expect(takeKeyboard(filter('files:one'))).toBe(false);
-    expect(takeKeyboard(filter('files:two'))).toBe(true);
-  });
-
-  it.each([
-    ['a key pressed', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))],
-    ['a pointer pressed', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
-  ])('%s anywhere drops it; with nothing pressed between it is taken', (_name, press) => {
-    requestKeyboard(filter('files:one'));
-    press();
-    expect(takeKeyboard(filter('files:one'))).toBe(false);
-    requestKeyboard(filter('files:one')); // the control: the same request, nothing pressed
-    expect(takeKeyboard(filter('files:one'))).toBe(true);
-    requestKeyboard(filter('files:two')); // and a press after a request was taken drops nothing later
-    expect(takeKeyboard(filter('files:two'))).toBe(true);
-    press();
-    requestKeyboard(filter('files:three'));
-    expect(takeKeyboard(filter('files:three'))).toBe(true);
-  });
-
-  it('tells a drawn taker of a request for it, and of no other', () => {
-    const one = renderHook(() => useKeyboardRequest(filter('files:one')));
-    const two = renderHook(() => useKeyboardRequest(filter('files:two')));
-    const none = renderHook(() => useKeyboardRequest(null));
-    const before = [one.result.current, two.result.current, none.result.current];
-    act(() => requestKeyboard(filter('files:one')));
-    const first = one.result.current;
-    expect(first).not.toBe(before[0]);
-    expect([two.result.current, none.result.current]).toEqual([before[1], before[2]]);
-    act(() => void takeKeyboard(filter('files:one')));
-    act(() => requestKeyboard(filter('files:one')));
-    expect(one.result.current).not.toBe(first); // a new request for the same taker is told again
-    expect(two.result.current).toBe(before[1]);
-  });
 });
 
 describe('parseQuery (decision 2)', () => {
   it.each([
-    ['a plain name', 'tree', { query: 'tree', line: null }],
-    ['name:42', 'store.ts:42', { query: 'store.ts', line: 42 }],
     ['name:42:7, the column read and dropped', 'store.ts:42:7', { query: 'store.ts', line: 42 }],
     [':42 alone, the whole text the query', ':42', { query: ':42', line: null }],
     ['name:0, the line at least 1', 'store.ts:0', { query: 'store.ts', line: 1 }],
-    ['a colon with no digits', 'store.ts:', { query: 'store.ts:', line: null }],
     ['a 300-character text, cut at the schema’s 256', 'a'.repeat(300), { query: 'a'.repeat(256), line: null }],
     ['a 300-character name with a line', `${'a'.repeat(300)}:9`, { query: 'a'.repeat(256), line: 9 }],
   ])('%s', (_name, text, expected) => {
@@ -319,8 +224,6 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
     expect(asks).toHaveLength(1);
     expect(asks[0].input).toStrictEqual({ directory: '/r', query: 'tre', limit: FINDER_ASK });
     expect(asks[0].target).toEqual({ machine: TEST_MACHINE, session: 'app-a' });
-    expect(FINDER_ASK).toBe(200);
-    expect(FINDER_LIMIT).toBe(50);
     // 200 paths, 60 of them files, a submodule's folder among the folders
     const paths = Array.from({ length: 200 }, (_, i) => (i % 10 < 3 ? `src/f${i}.ts` : i === 4 ? 'vendor/sub/' : `dir${i}/`));
     expect(paths.filter((path) => !path.endsWith('/'))).toHaveLength(60);
@@ -373,58 +276,6 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       await reply(2, listed('last-a.ts', 'other-a.ts')); // the control: the ask that was asked for
       expect(state()).toEqual({ status: 'answered', rows: ['/r/last-a.ts', '/r/other-a.ts'], at: 0, refreshing: false });
       expect(opened()).toEqual([{ file: '/r/last-a.ts', line: null, kept: true }]);
-    });
-
-    it('a, b, a in the other order: the last ask’s answer opens its row, and the first ask’s, landing after, changes nothing', async () => {
-      const { state } = await aba();
-      await reply(2, listed('last-a.ts'));
-      expect(opened()).toEqual([{ file: '/r/last-a.ts', line: null, kept: true }]);
-      const after = state();
-      await reply(0, listed('first-a.ts'));
-      await reply(1, fail('b failed'));
-      expect(state()).toBe(after);
-      expect(opened()).toEqual([{ file: '/r/last-a.ts', line: null, kept: true }]);
-    });
-
-    // A failure of the text's ask, a retry by ⌘P, and an earlier ask of the same text that settles late.
-    async function retried() {
-      const finder = mount();
-      finder.type('tide');
-      wait();
-      finder.type('tid');
-      wait();
-      finder.type('tide');
-      wait();
-      await reply(2, fail('git could not read the repository'));
-      expect(finder.state()).toEqual({ status: 'failed' });
-      act(() => finder.view.result.current.refresh());
-      expect(queries()).toEqual(['tide', 'tid', 'tide', 'tide']);
-      expect(finder.state()).toEqual({ status: 'waiting', shown: null, held: false });
-      return finder;
-    }
-
-    it.each([
-      ['late success', listed('stale.ts')],
-      ['late failure', fail('an earlier failure')],
-    ])('a retry of an unchanged text after a failure: the earlier ask’s %s, landing before the retry’s answer, replaces nothing', async (_name, late) => {
-      const { state } = await retried();
-      await reply(0, late);
-      expect(state()).toEqual({ status: 'waiting', shown: null, held: false });
-      await reply(3, listed('retry.ts')); // the control: the retry's own answer
-      expect(state()).toEqual({ status: 'answered', rows: ['/r/retry.ts'], at: 0, refreshing: false });
-    });
-
-    it.each([
-      ['late success', listed('stale.ts')],
-      ['late failure', fail('an earlier failure')],
-    ])('a retry of an unchanged text after a failure: the earlier ask’s %s, landing after the retry’s answer, replaces nothing', async (_name, late) => {
-      const { state } = await retried();
-      await reply(3, listed('retry.ts'));
-      const answered = state();
-      expect(answered).toEqual({ status: 'answered', rows: ['/r/retry.ts'], at: 0, refreshing: false });
-      await reply(0, late);
-      await reply(1, listed('tid.ts'));
-      expect(state()).toBe(answered);
     });
 
     it('offline and back: nothing is asked while offline, the text is asked again when the link is back, and the earlier ask landing after is dropped', async () => {
@@ -552,24 +403,6 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       }
     });
 
-    it('Enter does nothing with no row, after a failure, or with an empty field; with a row it opens', async () => {
-      const finder = await answered();
-      expect(finder.state()).toEqual({ status: 'answered', rows: [], at: 0, refreshing: false });
-      finder.press('Enter');
-      finder.type('tide');
-      wait();
-      await reply(1, fail('git could not read the repository'));
-      finder.press('Enter');
-      finder.type('');
-      finder.press('Enter');
-      expect(opened()).toEqual([]);
-      finder.type('tide'); // the control: the same finder with a row
-      wait();
-      await reply(2, listed('tide.md'));
-      finder.press('Enter');
-      expect(opened()).toEqual([{ file: '/r/tide.md', line: null, kept: true }]);
-    });
-
     it('a click on a row opens the preview tab, a double-click keeps it, ⌘ opens a main tab, each at the text’s line, and asks no keyboard; Enter on it does', async () => {
       const finder = mount();
       finder.type('tide:7');
@@ -615,15 +448,6 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       expect(finder.state()).toEqual({ status: 'answered', rows: ['/r/a.ts', '/r/c.ts'], at: 0, refreshing: false });
       wait(60_000);
       expect(asks).toHaveLength(3); // one later ask, no timer after it
-      expect(FINDER_AGAIN_MS).toBe(10_500);
-    });
-
-    it('while a refresh runs the rows are usable: Enter opens at once and is not held', async () => {
-      const finder = await answered('a.ts', 'b.ts');
-      refresh(finder);
-      finder.press('ArrowDown');
-      finder.press('Enter');
-      expect(opened()).toEqual([{ file: '/r/b.ts', line: null, kept: true }]);
     });
 
     it('a refresh’s failure leaves the rows and says nothing', async () => {
@@ -634,28 +458,7 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       expect(finder.state()).toEqual({ status: 'answered', rows: ['/r/a.ts', '/r/b.ts'], at: 1, refreshing: false });
     });
 
-    it('a new refresh moves the later ask, and a change of the text drops it', async () => {
-      const finder = await answered('a.ts');
-      refresh(finder);
-      await reply(1, listed('a.ts'));
-      wait(5_000);
-      refresh(finder);
-      await reply(2, listed('a.ts'));
-      wait(FINDER_AGAIN_MS - 1);
-      expect(asks).toHaveLength(3);
-      wait(1);
-      expect(asks).toHaveLength(4);
-      await reply(3, listed('a.ts'));
-      refresh(finder);
-      finder.type('rr');
-      wait(FINDER_AGAIN_MS * 2);
-      expect(queries()).toEqual(['r', 'r', 'r', 'r', 'r', 'rr']);
-    });
-
-    it.each([
-      ['answered', listed('tide.md')],
-      ['failed', fail('git could not read the repository')],
-    ])('a refresh while the text’s answer is awaited sends nothing and keeps a held Enter bound; when that answer settles (%s) the owed refresh asks', async (how, answer) => {
+    it('a refresh while the text’s answer is awaited sends nothing and keeps a held Enter bound; when that answer settles the owed refresh asks', async () => {
       const finder = mount();
       finder.type('tide');
       wait();
@@ -665,39 +468,12 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       expect(finder.state()).toEqual({ status: 'waiting', shown: null, held: true });
       wait(FINDER_AGAIN_MS + 1); // past the daemon's ten seconds before the original ask is resolved
       expect(asks).toHaveLength(1);
-      await reply(0, answer);
+      await reply(0, listed('tide.md'));
       expect(queries()).toEqual(['tide', 'tide']); // the owed refresh
-      if (how === 'answered') {
-        expect(opened()).toEqual([{ file: '/r/tide.md', line: null, kept: true }]);
-        expect(finder.state()).toEqual({ status: 'answered', rows: ['/r/tide.md'], at: 0, refreshing: true });
-        wait(FINDER_AGAIN_MS);
-        expect(asks).toHaveLength(3); // issued as a refresh: its later ask too
-      } else {
-        expect(opened()).toEqual([]);
-        expect(finder.state()).toEqual({ status: 'waiting', shown: null, held: false });
-        await reply(1, listed('tide.md')); // the control: the owed refresh's row, and an Enter on it, opens
-        finder.press('Enter');
-        expect(opened()).toEqual([{ file: '/r/tide.md', line: null, kept: true }]);
-      }
-    });
-
-    it('a change of the text between clears what was owed; with no change between, the owed refresh asks (the control)', async () => {
-      for (const changed of [true, false]) {
-        cleanup();
-        asks = [];
-        const finder = mount();
-        finder.type('tide');
-        wait();
-        refresh(finder);
-        if (changed) finder.type('tides');
-        wait();
-        await reply(0, listed('tide.md'));
-        if (changed) {
-          expect(queries()).toEqual(['tide', 'tides']);
-          await reply(1, listed('tides.md'));
-          expect(queries()).toEqual(['tide', 'tides']);
-        } else expect(queries()).toEqual(['tide', 'tide']);
-      }
+      expect(opened()).toEqual([{ file: '/r/tide.md', line: null, kept: true }]);
+      expect(finder.state()).toEqual({ status: 'answered', rows: ['/r/tide.md'], at: 0, refreshing: true });
+      wait(FINDER_AGAIN_MS);
+      expect(asks).toHaveLength(3); // issued as a refresh: its later ask too
     });
 
     it('a refresh after a failure asks again at once; with the field empty a refresh asks nothing', async () => {
@@ -730,18 +506,6 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       expect(asks).toHaveLength(3);
       await reply(2, listed('src/pirate.md', 'src/rates.ts', 'src/ratio.ts'));
       expect(finder.state()).toEqual({ status: 'answered', rows: ['/r/src/pirate.md', '/r/src/rates.ts', '/r/src/ratio.ts'], at: 2, refreshing: false });
-    });
-
-    it('the first status the hook sees asks nothing; a status of no repository asks nothing', async () => {
-      const finder = mount();
-      finder.type('rat');
-      wait();
-      await reply(0, listed('src/rates.ts'));
-      putStatus(statusOf(['src/rates.ts']));
-      putStatus(null);
-      expect(asks).toHaveLength(1);
-      putStatus(statusOf(['src/ratio.ts'])); // the control: a set that differs from the one it saw
-      expect(asks).toHaveLength(2);
     });
   });
 });

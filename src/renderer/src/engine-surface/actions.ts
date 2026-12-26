@@ -10,6 +10,7 @@ import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
 import { useSessions } from '../stores/sessions';
+import { heldPane } from './held-panes';
 import { namePress } from './presses';
 import { isResting, restedNode } from './registry';
 import type { Press, SurfaceNode } from './tree';
@@ -89,7 +90,7 @@ export function select(site: Site, element: Press, key: string, value: string): 
 
 // The keyboard moved in a scrolling site (the band, a pane): held or let go, and the element now holding it.
 export async function focus(site: Site & { component: ScrollSite }, isHeld: boolean, element: SurfaceElement | null, by: 'person' | 'auto' = 'person'): Promise<{ moved: boolean; element: SurfaceElement | null; deny: string | null } | null> {
-  if (isResting(site)) return null;
+  if (isResting(site) || heldPane(site) !== undefined) return null;
   const result = await site.client.invoke('session.ui.focus', { appSessionId: site.appSessionId, component: site.component, instanceId: site.instanceId, isHeld, element, by });
   if (!result.ok) { warn('focus', result); return null; }
   return result.value;
@@ -97,7 +98,7 @@ export async function focus(site: Site & { component: ScrollSite }, isHeld: bool
 
 // The person scrolled a site: its window in rows of the line height, and the move.
 export async function scroll(site: Site & { component: ScrollSite }, window: { offset: number; by: number; bodyRows: number } & SurfaceGeometry): Promise<{ offset: number | null; followEnd: boolean } | null> {
-  if (isResting(site)) return null;
+  if (isResting(site) || heldPane(site) !== undefined) return null; // no engine, or one that has no such site
   const result = await site.client.invoke('session.ui.scroll', { appSessionId: site.appSessionId, component: site.component, instanceId: site.instanceId, ...window });
   if (!result.ok) {
     warn('scroll', result);

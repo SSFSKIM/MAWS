@@ -13,7 +13,7 @@ import { ipc } from '../ipc/client';
 import { registerAction } from '../keymap/actions-runtime';
 import { toast, useNotices } from './notices';
 
-export const ZOOM_LINE_MS = 1_500; // the line's time on screen (card K3)
+const ZOOM_LINE_MS = 1_500; // the line's time on screen (card K3)
 export const zoomLine = (factor: number): string => `Zoom ${Math.round(factor * 100)} %`;
 
 export const useZoom = create<{ factor: number }>()(() => ({ factor: 1 }));

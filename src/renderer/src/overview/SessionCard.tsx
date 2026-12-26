@@ -10,10 +10,11 @@ import { waitingItem } from '../attention/derive';
 import { glyphFor, listedGlyph } from '../attention/glyph'; // P5 O7 M6: listedGlyph
 import { ipc } from '../ipc/client';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M6
-import { branchLabel } from '../sessions/branch-label';
-import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
+import { placeWords } from '../sessions/gone-folder';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
+import { CHATS } from '../triage/places';
+import { useGroupNames, useListing } from '../triage/use-places';
 import { cardActivity, cardFacts } from './derive';
 import { ReleasedMark } from '../budget/ReleasedMark'; // C12
 import { BUDGET } from '../budget/copy';
@@ -23,6 +24,7 @@ import { isActionable } from '@shared/attention/kinds'; // P5 O7 M6
 import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
 import { machineOf } from '@shared/machine/address';
 import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
+import { askedOnce } from '@shared/attention/waiting';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { storedOn } from '../tools/sheet/stored';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
@@ -72,6 +74,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
   const session = useOverviewSession(appSessionId);
   if (!session) return null;
   const { record, digest, project, held, machine, pending, glyph, activity, title, summary, facts } = session;
+  const waiting = askedOnce(pending).length;
   const answer = digest?.lastAssistantLine;
   const reason = needs ? summary ?? activity ?? glyph.label : null;
   const place = !machine.local ? machine.name : project;
@@ -91,7 +94,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
         <GlyphMark glyph={glyph} />
         <span className="truncate font-medium">{reason ?? title}</span>
         <span className="flex items-center gap-1.5 text-ui-sm text-fg-muted">
-          {pending.length > 1 && <span aria-label={`${pending.length} waiting`}>+{pending.length - 1}</span>}
+          {waiting > 1 && <span aria-label={`${waiting} waiting`}>+{waiting - 1}</span>}
           <ReleasedMark released={digest?.released} toldByRow />
           {record?.unread && <span role="img" aria-label="Unread" className="size-1.5 rounded-full bg-info" />}
         </span>
@@ -122,13 +125,18 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const appSessionId = target.id;
   const session = useOverviewSession(appSessionId);
   const controlled = useSessionControls(appSessionId) !== null;
+  const listing = useListing(appSessionId);
+  const nameOf = useGroupNames();
   const actions = useRegisteredActions();
   const onRow = useAttention((s) => storedOn(s, appSessionId).join('\n')); // H8
   const stored = onRow === '' ? [] : onRow.split('\n');
   if (!session) return null;
   const { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts } = session;
+  // another machine's session has no project of this Mac's: the one the lists hold it under, by its name there
+  const elsewhere = machine.local || listing === undefined || listing.group === CHATS ? null : nameOf(listing.group);
+  const place = project ?? (elsewhere === machine.name ? null : elsewhere);
   const tasks = pending.filter((item) => isBoardItem(item.id));
-  const branch = record ? branchLabel(workingBranch(record)) : null;
+  const branch = record ? placeWords(record) : null;
   const link = phaseWords(machine.phase, machine.name);
   // Retire a departing prompt, never replace its buttons under the pointer or inherit the article's keyboard focus.
   const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);
@@ -152,7 +160,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
         <div className="min-w-0 flex-1">
           <h3 className="m-0 text-prose font-semibold text-fg [overflow-wrap:anywhere]">{title}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
-            {project && <span>{project}</span>}
+            {place && <span>{place}</span>}
             <span className={link ? 'text-warning' : ''}>{link ?? machine.name}</span>
             {branch && <span>⎇ {branch}</span>}
           </div>

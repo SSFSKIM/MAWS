@@ -9,6 +9,7 @@ export interface TaskNotificationBlock {
   taskId: string | null;
   toolUseId: string | null;
   outcome: 'completed' | 'failed' | 'stopped' | null;
+  // every text below as the engine had it before it wrote the block: its escaping undone here, once, for every reader
   summary: string; // the block's <summary>, else its first line
   durationMs: number | null; // the <duration_ms> an agent's and a workflow's <usage> carry
   outputFile: string | null;
@@ -45,6 +46,11 @@ export function taskNotificationBlocks(text: string): TaskNotificationBlock[] {
   });
 }
 
+// The engine escapes every text it puts in a block (`&`, `<` and `>`, and nothing else: 2.1.337's `mn`), in one pass, so
+// one pass undoes it: `&amp;lt;` is the text `&lt;`. The lines after a block are outside it and are not escaped.
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>' };
+export const unescaped = (text: string): string => text.replace(/&(amp|lt|gt);/g, (_, name: string) => ENTITIES[name]!);
+
 // An agent's notification that says the agent was stopped (2.1.322's `Agent "<description>" was stopped`, with ` by
 // Claude`, ` by user` or `: <error>` after it): the audit found two with no <status>, which read as stopped.
 const AGENT_STOPPED = /^Agent "[\s\S]*" was stopped(?: by Claude| by user|: [\s\S]*)?$/;
@@ -52,9 +58,9 @@ const AGENT_STOPPED = /^Agent "[\s\S]*" was stopped(?: by Claude| by user|: [\s\
 function readBlock(inner: string, after: string): TaskNotificationBlock {
   const element = (name: string): string | null => {
     const match = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(inner);
-    return match === null ? null : match[1]!.trim();
+    return match === null ? null : unescaped(match[1]!.trim());
   };
-  const summary = element('summary') ?? firstLine(inner);
+  const summary = element('summary') ?? unescaped(firstLine(inner));
   const duration = element('duration_ms');
   const outputFile = element('output-file');
   const detail = [element('result'), element('note'), element('event'), after].filter((part): part is string => part !== null && part !== '').join('\n\n');

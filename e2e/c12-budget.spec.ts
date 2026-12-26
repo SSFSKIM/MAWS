@@ -3,7 +3,7 @@
 // host's side exactly as it would reach main: the `engine.budget` states and the released session's exited status
 // (reason `budget`). Main's read model folds the release onto the digest, so what the test observes is the product's
 // own path from there: the released mark on the row and the card with no Needs-you item, Send offering to resume (the
-// resume itself is C10's and needs launch mode index, so M3's live spec proves it),
+// resume itself is C10's and needs launch mode index),
 // Session info's two lines, the banner once the host's flag is up, the blocked sessions sheet and the stop sheet with
 // C10's disclosure; and the banner going when the flag clears. Each state is photographed in both themes, into the
 // evidence pack under MAWS_C12_SHOTS=1 and into the test's output otherwise. Run by `pnpm e2e:c12`
@@ -110,7 +110,7 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, RELEASED)}"]`);
     await unfoldInfoGroup(info, 'Engine'); // the word cut: the Engine group starts folded
-    await expect(dd(info, 'Memory budget')).toHaveText('2.6 GB of 2 GB · 3 sessions');
+    await expect(dd(info, 'Memory budget')).toHaveText('2.6 GB of 2 GB · 3 sessions · counts the sessions MAWS runs on this Mac');
     await expect(dd(info, 'Process')).toHaveText(new RegExp(`^Released at ${CLOCK} to stay under 2 GB$`));
     await expect(page.getByText(/no session record/)).toHaveCount(0); // board 951: the keystroke's refusal, long answered by now, is not shown
     await shoot(page, testInfo, 'session-info');

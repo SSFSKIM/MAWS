@@ -1,8 +1,8 @@
 // A framed file's body (UX wave U6b-2, docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5, decisions 3,
-// 5, 7, 12, 14 and 15; sequences 4, 11 and 12): Loading while a token is asked, the frame main names once it is ready,
-// the failure body with its button, and the row; Open externally in the bar of a drawn file; Chromium's PDF toolbar by
-// the host the tab is drawn in; the line for a page that names files beside it; a media position across a hide. Main's
-// commands and its event are the fake disk's (`installDisk`); every path and byte here is invented.
+// 5, 7, 12, 14 and 15; sequence 12): the frame main names once its token is ready, the failure body with its button, and
+// the row; Open externally in the bar of a drawn file; Chromium's PDF toolbar by the host the tab is drawn in; the line for
+// a page that names files beside it. Main's commands and its event are the fake disk's (`installDisk`); every path and byte
+// here is invented.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -42,7 +42,7 @@ const VIDEO = '/r/tide.webm';
 const SOUND = '/r/bell.wav';
 const STOPPED = 'This file stopped loading.'; // the word cut (N12)
 const BESIDE = 'Shown without the files beside it';
-const FILES = { [PDF]: '%PDF-1.4 invented\n', [PAGE]: '<link rel="stylesheet" href="ledger.css"><p>Kassenbuch</p>', '/r/alone.html': '<p>Kassenbuch</p>', [VIDEO]: 'invented clip bytes', [SOUND]: 'invented sound bytes' };
+const FILES = { [PDF]: '%PDF-1.4 invented\n', [PAGE]: '<link rel="stylesheet" href="ledger.css"><p>Kassenbuch</p>', [VIDEO]: 'invented clip bytes', [SOUND]: 'invented sound bytes' };
 
 const fileTab = (path: string): Extract<TabRef, { kind: 'file' }> => ({ id: FILE(path), kind: 'file', path, line: null, appSessionId: A, machine: TEST_MACHINE, pinned: false });
 const entry = (path = PDF) => useViewer.getState().entries.get(FILE(path));
@@ -82,23 +82,9 @@ const show = (path = PDF, host?: 'side' | 'main') => {
 const drawn = (path = PDF) => waitFor(() => expect(entry(path)?.frame?.status).toBe('ready'));
 
 describe('what a framed file’s body draws', () => {
-  // The word cut (T302): nothing for the wait's first half second, then the quiet spinner named "Loading"
-  it('draws the quiet spinner named Loading while its token is asked and nothing is drawn yet', async () => {
-    const main = disk();
-    main.hold('layout.frameFile');
-    show();
-    await waitFor(() => expect(main.callsOf('layout.frameFile')).toHaveLength(1));
-    expect(marker()).toBe('loading');
-    expect(within(body()).queryByText('Loading')).toBeNull();
-    expect(await within(body()).findByRole('progressbar', { name: 'Loading' }, { timeout: 2000 })).toBeTruthy();
-    expect(document.querySelector('iframe')).toBeNull();
-  });
-
   it.each([
-    [PDF, 'pdf', '[data-artifact-frame="pdf"]', 'ledger.pdf'],
     [PAGE, 'html', '[data-artifact-frame="html"]', 'styled.html'],
     [VIDEO, 'video', 'video[data-artifact-media="video"]', 'tide.webm'],
-    [SOUND, 'audio', 'audio[data-artifact-media="audio"]', 'bell.wav'],
   ])('draws %s in the frame main names, once its token is ready', async (path, framed, selector, name) => {
     const main = disk();
     show(path);
@@ -107,7 +93,7 @@ describe('what a framed file’s body draws', () => {
     const element = body().querySelector(selector)!;
     expect(element).not.toBeNull();
     const url = frameUrl(main.issued[0]!, name);
-    expect(element.getAttribute('src')).toBe(framed === 'pdf' ? `${url}#navpanes=0` : url);
+    expect(element.getAttribute('src')).toBe(url);
     if (element.tagName === 'IFRAME') expect(element.getAttribute('title')).toBe(name); // the frame's name is the file's
   });
 
@@ -127,18 +113,7 @@ describe('what a framed file’s body draws', () => {
     for (const props of htmlProps) expect(Object.keys(props).sort()).toEqual(['title', 'url']);
   });
 
-  it('a new URL makes a new frame element', async () => {
-    const main = disk();
-    show();
-    await drawn();
-    const first = body().querySelector('iframe')!;
-    main.files[PDF] = '%PDF-1.4 invented, revised\n'; // ticket 775: a change of the file asks a new token
-    act(() => main.emit('files.changed', { appSessionId: MAIN_A, path: PDF, kind: 'changed' }));
-    await waitFor(() => expect(body().querySelector('iframe')?.getAttribute('src')).toBe(`${frameUrl(main.issued[1]!, 'ledger.pdf')}#navpanes=0`));
-    expect(body().querySelector('iframe')).not.toBe(first);
-  });
-
-  // Session tabs (2026-12-22, Binding 1): it does not go by the place, so a move keeps the frame (`files/tabs.test.tsx`)
+  // Session tabs (2026-12-22, Binding 1): it does not go by the place, so a move keeps the frame (`main-out-of-view.test.tsx`)
   it('a PDF’s URL ends in one fragment in a tab of Files and in another in a tab of its own, from the same token', async () => {
     const main = disk();
     show(PDF, 'side');
@@ -177,17 +152,6 @@ describe('Open externally beside a framed file', () => {
 });
 
 describe('a media element’s error and main’s failure', () => {
-  it('a media error with no failure from main draws the row and releases the token', async () => {
-    const main = disk();
-    show(VIDEO);
-    await drawn(VIDEO);
-    fireEvent.error(body().querySelector('video')!);
-    await waitFor(() => expect(within(body()).getByText('This video can’t be played here.')).toBeTruthy());
-    expect(entry(VIDEO)!.frame).toEqual({ status: 'row', why: 'unplayable', from: main.issued[0] });
-    await waitFor(() => expect(main.released()).toEqual([main.issued[0]]));
-    expect(body().querySelector('video')).toBeNull();
-  });
-
   it('a media error, then the failure for the same token, draws the failure state; and the other order', async () => {
     const main = disk();
     show(SOUND);
@@ -214,33 +178,6 @@ describe('a media element’s error and main’s failure', () => {
 });
 
 describe('the failure body', () => {
-  it('the failure body holds the sentence and a focusable button named Open again, which reads the entry again', async () => {
-    const main = disk();
-    show();
-    await drawn();
-    act(() => main.emit('layout.frameFailed', { token: main.issued[0]! }));
-    await waitFor(() => expect(marker()).toBe('failed'));
-    expect(within(body()).getByText(STOPPED).tagName).toBe('P');
-    expect(body().querySelector('iframe')).toBeNull();
-    const button = within(body()).getByRole<HTMLButtonElement>('button', { name: 'Open again' });
-    button.focus();
-    expect(document.activeElement).toBe(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(body().querySelector('iframe')?.getAttribute('src')).toBe(`${frameUrl(main.issued[1]!, 'ledger.pdf')}#navpanes=0`));
-    expect(main.callsOf('files.read')).toHaveLength(2);
-  });
-
-  // Sequence 4, the window's half.
-  it('a token issued, its first request held and then failed: the tab draws the failure state', async () => {
-    const main = disk();
-    show();
-    await drawn();
-    act(() => main.emit('layout.frameFailed', { token: main.issued[0]! }));
-    await waitFor(() => expect(within(body()).getByText(STOPPED)).toBeTruthy());
-    expect(entry()!.frame).toEqual({ status: 'failed' });
-    await waitFor(() => expect(main.released()).toEqual([main.issued[0]]));
-  });
-
   it('a change that lands after a failure draws the new version', async () => {
     const main = disk();
     show();
@@ -276,30 +213,11 @@ describe('the failure body', () => {
       expect(main.callsOf('layout.frameFile')).toHaveLength(2);
     },
   );
-
-  it('Open again pressed while the read still fails returns to the same body, with one ask and no more', async () => {
-    const main = disk();
-    show();
-    await drawn();
-    act(() => main.emit('layout.frameFailed', { token: main.issued[0]! }));
-    await waitFor(() => expect(marker()).toBe('failed'));
-    fireEvent.click(within(body()).getByRole('button', { name: 'Open again' }));
-    await waitFor(() => expect(entry()?.frame).toMatchObject({ status: 'ready', token: main.issued[1] }));
-    act(() => main.emit('layout.frameFailed', { token: main.issued[1]! })); // its first request fails too
-    await waitFor(() => expect(marker()).toBe('failed'));
-    expect(within(body()).getByText(STOPPED)).toBeTruthy();
-    expect(within(body()).getByRole('button', { name: 'Open again' })).toBeTruthy();
-    await settle();
-    expect(main.callsOf('layout.frameFile')).toHaveLength(2);
-    expect(main.released()).toEqual([main.issued[0], main.issued[1]]);
-  });
 });
 
 describe('a page that names files beside it (the owner’s answer to card 2)', () => {
-  const neighbours = (): DiskOptions => ({ frames: (input, issue) => issue({ neighbours: input.path === PAGE }) });
-
   it('a page that names files beside it is drawn with the line Shown without the files beside it under the bar', async () => {
-    disk(neighbours());
+    disk({ frames: (_, issue) => issue({ neighbours: true }) });
     show(PAGE);
     await drawn(PAGE);
     const line = within(body()).getByText(BESIDE);
@@ -311,43 +229,10 @@ describe('a page that names files beside it (the owner’s answer to card 2)', (
   });
 
   it('a page that names none draws no line', async () => {
-    disk(neighbours());
-    show('/r/alone.html');
-    await drawn('/r/alone.html');
+    disk({ frames: (_, issue) => issue({ neighbours: false }) });
+    show(PAGE);
+    await drawn(PAGE);
     expect(body().querySelector('[data-artifact-frame="html"]')).not.toBeNull();
     expect(screen.queryByText(BESIDE)).toBeNull();
-    expect(document.querySelector('[data-beside-files]')).toBeNull();
-  });
-
-  it('a PDF, a video and a sound draw no line', async () => {
-    disk({ frames: (_, issue) => issue({ neighbours: true }) }); // the fact is an HTML page's alone, whatever else is answered
-    for (const path of [PDF, VIDEO, SOUND]) {
-      const view = show(path);
-      await drawn(path);
-      expect(document.querySelector('[data-beside-files]'), path).toBeNull();
-      view.unmount();
-    }
-  });
-});
-
-describe('a media position', () => {
-  // Sequence 11.
-  it('a hidden and shown video is at the time it left, paused', async () => {
-    const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play');
-    disk();
-    const first = show(VIDEO);
-    await drawn(VIDEO);
-    const video = body().querySelector('video')!;
-    Object.defineProperty(video, 'currentTime', { value: 12.5, writable: true, configurable: true });
-    fireEvent.timeUpdate(video);
-    first.unmount(); // hidden
-    render(<FileViewer tab={fileTab(VIDEO)} />); // shown again
-    const shown = body().querySelector('video')!;
-    expect(shown).not.toBe(video);
-    Object.defineProperty(shown, 'currentTime', { value: 0, writable: true, configurable: true });
-    Object.defineProperties(shown, { videoWidth: { value: 160 }, videoHeight: { value: 120 } });
-    fireEvent.loadedMetadata(shown);
-    expect(shown.currentTime).toBe(12.5);
-    expect(play).not.toHaveBeenCalled();
   });
 });

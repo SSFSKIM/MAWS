@@ -2,6 +2,7 @@
 // module and `src/shared/sheet/`, and nothing else of the sheet; it supplies a `SheetHost`, the model or the summaries,
 // a place to keep each session's memory, and for styles the app's tokens (R/styles/app.css), the Markdown's two
 // stylesheets (R/transcript/view/transcript.css, streamdown/styles.css) and a Tailwind `@source` naming this directory.
+export { AskCard, type AskCardProps, type AskStanding } from './AskCard'; // a question asked with the tool before the sheet
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type DoorSessionSheetProps, type SessionSheetProps, type StoreSessionSheetProps } from './SessionSheet';
@@ -10,7 +11,7 @@ export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place
 export { CopyAge, type CopyAgeProps } from './CopyAge'; // KS3's line, the Task Board's too
 export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdownProps } from './SheetMarkdown';
-export type { SheetHost, SheetPart, SheetSendResult, StoreSheetHost } from './host';
+export type { SheetHistory, SheetHost, SheetPart, SheetSendResult, StoreSheetHost } from './host';
 export type { SheetShown } from '@shared/sheet/store-host';
 export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
 export { EMPTY_MEMORY, endWords, putOfPressed, reconcile, recallSend, unrecallSend, type SentAct, type SheetMemory } from './memory';

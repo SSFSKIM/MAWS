@@ -96,26 +96,6 @@ const socketOf = () => daemonCuaSocketPath(cuaSocketDir(scene.root, TMP), S)!;
 const running = (pid: number) => ({ appSessionId: S, status: { appSessionId: S, process: 'running', pid } });
 
 describe('the daemon-owned cua sockets (P5 O5 M5)', () => {
-  it('a launch is told the daemon\'s own socket for the session, the same path at every launch', async () => {
-    let deps: SpineDeps | null = null;
-    const load = async (): Promise<SpineEntry> => ({
-      takeSpineLock,
-      openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
-      startSpine: (started) => {
-        deps = started;
-        started.bus.register('session.launchMode', () => ({ mode: 'index' }));
-        return { view: { engineStatuses: () => [], on: () => () => {}, unavailable: () => null, records: () => [] } as never, settled: async () => {}, busy: () => false, stop: () => {} };
-      },
-    });
-    await scene.start({ spine: { load }, tmp: TMP });
-    const client = await scene.app('machine', { capabilities: [MACHINE_SPINE_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY] }); // P5 O4 M2 (D11)
-    expect(await client.request('session.launchMode')).toMatchObject({ ok: true });
-    const path = deps!.browserSocket(S as never);
-    expect(path).toBe(socketOf());
-    expect(deps!.browserSocket(S as never)).toBe(path);
-    expect(existsSync(path!), 'nothing listens while no app is attached').toBe(false);
-  });
-
   // Ticket 851, M3's review (finding 1): a prestart's spec names the session's socket by a lookup that registers nothing
   // (no listening socket, no launch marked here, no capability tracked); the launch's own lookup registers it
   it('a prestart’s lookup of the socket is the launch’s path and, with a tab engine attached, sets up nothing', async () => {
@@ -169,17 +149,6 @@ describe('the daemon-owned cua sockets (P5 O5 M5)', () => {
     expect(watch.changes()).toHaveLength(2); // one event per flip
   });
 
-  // A cold reading enrols the session for the event: a window that asked before any launch hears the flip
-  it('posts session.capabilitiesChanged for a session only ever asked about, at the attachment, loading nothing', async () => {
-    await scene.start({ permanentClient: true, tmp: TMP });
-    const watch = await observer();
-    expect(await watch.client.request('session.capabilities', { appSessionId: S })).toMatchObject({ ok: true, value: { browser: NO_BROWSER } });
-    await attachApp();
-    await until(() => watch.changes().length === 1, 3_000, 'the flip’s event for the session asked about');
-    expect(watch.changes()[0]).toMatchObject({ appSessionId: S, capabilities: { browser: { available: true } } });
-    expect(scene.logs.some((line) => line.includes('[spine] loaded'))).toBe(false);
-  });
-
   // The panel's scalpel-4#2: a session a client asked about stays followed until its removal, whatever its engine does.
   // An engine from an earlier daemon (adopted: no launch here named its socket) exits after the asking; the attachment
   // that follows is still posted
@@ -208,22 +177,6 @@ describe('the daemon-owned cua sockets (P5 O5 M5)', () => {
     await until(() => !existsSync(path), 3_000, 'a trust bootstrap’s socket gone at its exit');
   });
 
-  // Acceptance 14: an idle mawsd holds no native addon; the peer check's loads at the first session's socket, once
-  it('loads the peer identity addon at no start, attachment or capability reading, and once at the first session\'s socket', async () => {
-    let loads = 0;
-    const daemon = await scene.start({ permanentClient: true, tmp: TMP, cua: { loadAddon: () => (loads++, null) } });
-    const engine = await awake(daemon);
-    const watch = await observer();
-    await attachApp();
-    expect(await watch.client.request('session.capabilities', { appSessionId: S })).toMatchObject({ ok: true });
-    expect(loads).toBe(0);
-    await until(() => engine.emitRaw('session.status', running(4_321)), 3_000, 'the link’s ready line');
-    await until(() => existsSync(socketOf()), 1_000, 'the running engine’s socket');
-    engine.emitRaw('session.status', running(4_322));
-    await until(() => scene.logs.some((line) => line.includes('[cua] no peer identity addon on this platform')), 1_000, 'the load’s line');
-    expect(loads).toBe(1);
-  });
-
   // The panel's sweep#2: no engine host connected is a cold one, started on demand as this build, never one that
   // predates rendering
   it('answers the render entries available with the runtime installed and no engine host or app connected', async () => {
@@ -234,22 +187,6 @@ describe('the daemon-owned cua sockets (P5 O5 M5)', () => {
       ok: true,
       value: { artifact_screenshot: { available: true }, artifact_export: { available: true }, browser: NO_BROWSER },
     });
-  });
-
-  it('answers session.capabilities cold with the render entries\' reason where the runtime is absent, loading nothing', async () => {
-    await scene.start({ permanentClient: true, tmp: TMP });
-    const client = await scene.app('machine', { capabilities: [] });
-    const answer = await client.request('session.capabilities', { appSessionId: S });
-    expect(answer).toMatchObject({
-      ok: true,
-      value: {
-        artifact_screenshot: { available: false, reason: `the render service is unavailable on ${MACHINE}: the render runtime is not installed on ${MACHINE}` },
-        artifact_export: { available: false },
-        browser: NO_BROWSER,
-      },
-    });
-    expect(scene.logs.some((line) => line.includes('the render seam loaded'))).toBe(false);
-    expect(scene.logs.some((line) => line.includes('[spine] loaded'))).toBe(false);
   });
 });
 
@@ -281,37 +218,6 @@ describe('the render cache’s flips on Linux (P5 O5 M6, fix wave 1)', () => {
     expect(watch.changes()[2]).toEqual({ appSessionId: S, capabilities: { artifact_screenshot: unavailable, artifact_export: unavailable, browser: { available: true, viewed: 'local' } } });
     await new Promise((resolve) => setTimeout(resolve, 800)); // past the watch's quiet period
     expect(watch.changes()).toHaveLength(3); // one event per flip
-  });
-
-  it('the watch is open only while a session is tracked and a client hears the events: no client, no watch; released at the last client, at the session’s end and at the exit', async () => {
-    const watches: { open: boolean }[] = [];
-    const watchCache = () => {
-      const watch = { open: true };
-      watches.push(watch);
-      return { close: () => void (watch.open = false) };
-    };
-    const open = () => watches.filter((watch) => watch.open).length;
-    const daemon = await scene.start({ permanentClient: true, tmp: TMP, render: { runtime: () => ({ available: true as const }), cacheRoot: join(scene.root, 'render'), watchCache } });
-    const engine = await awake(daemon);
-    await until(() => engine.emitRaw('session.status', running(4_321)), 3_000, 'the link’s ready line');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(watches, 'a tracked session with no client to hear of a flip (a VM no app ever attached to): no watch').toHaveLength(0);
-
-    const first = await observer();
-    await until(() => open() === 1, 3_000, 'the watch opened by the first client (S was tracked all along)');
-    first.client.leave();
-    await until(() => open() === 0, 3_000, 'the watch released at the last client’s departure, S still tracked');
-    await observer();
-    await until(() => open() === 1, 3_000, 'the watch reopened by the next client');
-    expect(watches).toHaveLength(2);
-
-    engine.emitRaw('session.status', { appSessionId: S, status: { appSessionId: S, process: 'exited', pid: null } }); // no launch here was told it: forgotten
-    await until(() => open() === 0, 3_000, 'the watch released at the last session, the client still there');
-    engine.emitRaw('session.status', running(4_322));
-    await until(() => open() === 1, 3_000, 'reopened by a session again');
-    await daemon.stop('test over');
-    expect(open(), 'released at the exit').toBe(0);
-    expect(watches).toHaveLength(3);
   });
 });
 

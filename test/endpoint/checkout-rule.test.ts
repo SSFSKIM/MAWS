@@ -115,6 +115,23 @@ describe('the checkout rule', () => {
     expect(f.host.calls.slice(asked).filter((c) => c.name === 'git.diff' || (c.name === 'git.worktree.list' && (c.input as { repoRoot: string }).repoRoot !== one.root))).toEqual([]); // the bounds' own probe of the root aside
   });
 
+  // 2026-12-23 (the working folder's plan, Decision Log 26): what a window on this machine learns from git itself
+  it('answers a watch of the session’s own folder that is gone as git would, running nothing, and refuses every other path as before', async () => {
+    const one = await repo();
+    const worktree = await one.addWorktree('wt');
+    const f = await machine(one.serviceEnv());
+    session(f, 'app-1', { directory: worktree, worktree });
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    await runGit(one.root, ['worktree', 'remove', '--force', worktree]);
+    const asked = f.host.calls.length;
+    expect(await call(a, 'git.watch', { directory: worktree }, B('app-1'))).toMatchObject({ ok: false, error: { code: 'internal', message: `cannot change to '${worktree}': No such file or directory` } });
+    expect(code(await call(a, 'git.status', { directory: worktree }, B('app-1')))).toBe('no-target');
+    expect(code(await call(a, 'git.watch', { directory: `${worktree}-other` }, B('app-1')))).toBe('no-target');
+    expect(code(await call(b, 'git.watch', { directory: worktree }, B('app-1')))).toBe('grade');
+    expect(f.host.calls.slice(asked).filter((c) => c.name === 'git.watch')).toEqual([]);
+  });
+
   it('places the session before the path: one the caller can’t view is `grade`, whatever the path names', async () => {
     const one = await repo();
     const f = await machine(one.serviceEnv());

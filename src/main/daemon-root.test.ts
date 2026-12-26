@@ -79,7 +79,7 @@ vi.mock('./client/settings', () => ({ startSettings: () => ({ state: () => ({ se
 // machine's identity is read with no machine.json under the fixed getPath (main binds its ref)
 vi.mock('../services/command-budgets', () => ({ COMMAND_BUDGETS_MS: {} }));
 vi.mock('./machine/identity', () => ({ readMachineIdentity: vi.fn(() => ({ ref: 'TestMachineRef00000000', name: 'test' })) }));
-vi.mock('./window', () => ({ appUrl: 'file:///index.html', createWindow: fake.createWindow, installContentSecurityPolicy: vi.fn() }));
+vi.mock('./window', () => ({ appUrl: 'file:///index.html', createWindow: fake.createWindow, installContentSecurityPolicy: vi.fn(), isDeveloperApp: () => true }));
 vi.mock('./ipc/events', () => ({ emit: vi.fn(), onEmitted: vi.fn(() => () => {}) })); // onEmitted: the services bus's taps (P5 O3-C)
 vi.mock('./log-file', () => ({ captureMainLog: () => ({ install: () => false }) })); // P5 O15 M2b §H: no wrapped console, no main.log (log-file.test.ts holds the module)
 // C5 start: the layout store and the external-link command
@@ -92,7 +92,7 @@ vi.mock('./attention', () => ({ startAttention: vi.fn() }));
 vi.mock('./lifecycle/quit-guard', () => ({ installQuitGuard: vi.fn(), askToQuit: vi.fn(), trackUnsavedFiles: vi.fn(() => ({})) /* E5 */ }));
 // C5 end
 // the login-shell capture main shares with the roots, without a real shell
-vi.mock('@shared/host/shell-env', () => ({ SHELL_START_TIMEOUT_MS: 20_000, captureShellEnvironment: () => Promise.resolve({}) }));
+vi.mock('@shared/host/shell-env', () => ({ captureShellEnvironment: () => Promise.resolve({}), shellEnvironment: () => ({ onAnswer: () => () => {} }) }));
 // C11 start
 vi.mock('./sessions/interest', () => ({ startInterest: () => () => {}, appInterest: () => ({ set: () => new Set(), onChange: () => () => {}, stop: () => {} }) })); // P5 O2 M2: its sibling; P5 O3-C: the app's interest
 vi.mock('./widgets/fixture-backend', () => ({ installWidgetBackend: () => null })); // the widget e2e's stand-in, off here

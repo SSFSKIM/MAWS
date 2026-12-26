@@ -3,14 +3,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, type TestInfo } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { project, record } from '../test/support/builders';
 import { ScenarioFileSchema } from '../test/support/scenario';
 import { launchMaws, test, type MawsLaunch } from './support/launch';
-import { projectRow, sidebarOf, sidebarRow } from './support/sidebar';
+import { sidebarOf, sidebarRow } from './support/sidebar';
 
 const TITLE = 'Greet.py docstring UI test';
-const SIZES = [{ width: 1280, height: 820 }, { width: 1512, height: 982 }, { width: 900, height: 820 }, { width: 620, height: 820 }] as const;
+const FOUND = 60; // more rows than the window holds; that a search lists every match is Sidebar.test.tsx's
 
 async function size(maws: MawsLaunch, width: number, height: number): Promise<void> {
   await maws.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, h), [width, height] as const);
@@ -25,49 +25,21 @@ async function advance(maws: MawsLaunch, at: number): Promise<void> {
   }, at);
 }
 
-async function attachSidebarStates(maws: MawsLaunch, info: TestInfo, state: 'rows' | 'search'): Promise<void> {
-  const { page } = maws;
-  for (const { width, height } of SIZES) {
-    await size(maws, width, height);
-    if (await sidebarOf(page).evaluate((node) => node.hasAttribute('inert'))) {
-      await page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
-    }
-    await expect(sidebarOf(page)).toHaveJSProperty('inert', false);
-    await page.mouse.move(width - 8, height - 8);
-    await expect(page.locator('[data-hover-card]')).toHaveCount(0);
-    if (state === 'search') {
-      await expect(sidebarOf(page).locator('[data-kind="session"]')).toHaveCount(785);
-      await expect(sidebarOf(page).getByRole('button', { name: 'Search inside conversations', exact: true })).toBeInViewport(); // the word cut (W41): no query in its words
-    }
-    const name = `ux1-sidebar-${state}-${width}x${height}.png`;
-    const path = info.outputPath(name);
-    await page.screenshot({ path, animations: 'disabled' });
-    await info.attach(name, { path, contentType: 'image/png' });
-  }
-  await size(maws, 1280, 820);
-}
-
-test('UX1: titles keep their width on hover and conversation search stays reachable above 785 uncapped results', async ({ mawsEnv }, info) => {
-  test.setTimeout(120_000);
+test('UX1: titles keep their place on hover and conversation search stays reachable above a long list of results', async ({ mawsEnv }) => {
   const root = mkdtempSync(join(tmpdir(), 'maws-sidebar-acceptance-'));
   const directory = join(root, 'chosen');
   mkdirSync(directory);
   const chosen = project('chosen', 0, { directory });
-  const sessions = Array.from({ length: 785 }, (_, index) => record(`sidebar-${index}`, {
+  const sessions = Array.from({ length: FOUND }, (_, index) => record(`sidebar-${index}`, {
     projectId: chosen.id, directory,
     title: { text: index === 0 ? TITLE : `test conversation ${index}`, source: 'user' },
     updatedAt: index === 0 ? new Date(Date.now() - 3_600_000).toISOString() : '2026-10-24T09:00:00Z', // one of today's, over what has gone quiet
     unread: index === 0,
     worktree: index === 0 ? { path: join(root, 'worktree'), branch: 'acceptance' } : null,
   }));
-  const otherDirectory = join(root, 'other');
-  mkdirSync(otherDirectory);
-  const other = project('other', 1, { directory: otherDirectory });
-  const elsewhere = record('elsewhere', { projectId: other.id, directory: otherDirectory, updatedAt: '2026-10-24T08:00:00Z' });
   const fixture = join(root, 'scenario.json');
   writeFileSync(fixture, JSON.stringify(ScenarioFileSchema.parse({
-    version: 1, projects: [chosen, other], sessions: [...sessions, elsewhere], digests: [], engine: [], attention: [],
-    timeline: [{ at: 1000, op: 'session', record: { ...elsewhere, updatedAt: new Date(Date.now() + 86_400_000).toISOString() } }],
+    version: 1, projects: [chosen], sessions, digests: [], engine: [], attention: [], timeline: [],
   })));
   const maws = await launchMaws({ env: { ...mawsEnv, MAWS_HARNESS: '0', MAWS_E2E_FOREGROUND: '0', MAWS_SESSION_SOURCE: `stub:${fixture}`, MAWS_SCENARIO_CLOCK: 'manual' } });
   try {
@@ -94,46 +66,11 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
     }
     expect(hovered!.x + hovered!.width, 'the title ends before the acts').toBeLessThanOrEqual(snoozeBox!.x);
     expect(snoozeBox!.x + snoozeBox!.width, 'Snooze and Complete are separate targets').toBeLessThanOrEqual(completeBox!.x);
-    // For the owner's look at the row: the hover card, which opens after its delay, then the row's menu
-    const shoot = async (name: string) => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
-    await page.locator('[data-hover-card]').first().waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
-    await shoot('attention-row-hover-card');
-    await row.click({ button: 'right' });
-    const rowMenu = page.getByRole('menu');
-    await expect(rowMenu).toBeVisible();
-    await shoot('attention-row-menu');
-    await rowMenu.getByRole('menuitem', { name: 'Mark read', exact: true }).click();
-    await expect(rowMenu).toHaveCount(0);
-    await row.click({ button: 'right' });
-    await expect(rowMenu.getByRole('menuitem', { name: 'Mark unread', exact: true }), 'read, by its menu alone').toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(rowMenu).toHaveCount(0);
-    await expect(row, 'and never opened').toHaveAttribute('aria-selected', 'false');
-    // the menu hands the focus back to its row; the pictures hold none in the sidebar
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.mouse.move(700, 400);
-    await attachSidebarStates(maws, info, 'rows');
-
-    // A portal may be outside the sidebar's DOM box, but it is still the person's current sidebar action.
-    await row.click({ button: 'right' });
-    const contextMenu = page.getByRole('menu');
-    await expect(contextMenu).toBeVisible();
-    const menuBox = await contextMenu.boundingBox();
-    await page.mouse.move(menuBox!.x + menuBox!.width - 4, menuBox!.y + 8);
-    await advance(maws, 1000);
-    const projects = sidebarOf(page).locator('[data-kind="project"]');
-    await expect(projects.first()).toHaveAttribute('aria-label', 'chosen');
-    await page.keyboard.press('Escape');
-    await expect(contextMenu).toHaveCount(0);
-    await page.mouse.move(700, 400);
-    await page.locator('[data-region="main"]').getByRole('button', { name: /Overview/ }).focus();
-    await expect(projects.first()).toHaveAttribute('aria-label', 'other');
 
     const input = sidebarOf(page).getByRole('searchbox', { name: 'Search projects and sessions' });
     await input.fill('test');
-    await expect(sidebarOf(page).locator('[data-kind="session"]')).toHaveCount(785);
-    await expect(projectRow(page, 'chosen').getByLabel('785 matching sessions')).toBeVisible();
-    await attachSidebarStates(maws, info, 'search');
+    await expect(sidebarOf(page).locator('[data-kind="session"]')).toHaveCount(FOUND);
     const search = sidebarOf(page).getByRole('button', { name: 'Search inside conversations', exact: true }); // the word cut (W41): the query is carried, not repeated
     await expect(search).toBeInViewport();
     const before = await search.boundingBox();

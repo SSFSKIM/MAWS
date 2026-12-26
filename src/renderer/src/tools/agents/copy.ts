@@ -3,6 +3,7 @@
 // panels' headings and rows). `<session>` is the parent's record title and `<title>`
 // an agent row's title (`name ?? description`); elapsed and token values come from `model/elapsed.ts`'s formatters.
 
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // The UX wave's U8b (M7): a panel's section heading, its label in the heading's weight and its detail (the count and
@@ -53,8 +54,8 @@ export const SUBAGENTS_COPY = {
   // (apps/desk-web/src/depth/view) read these, so they stay as empty words there.
   statusUnavailable: '',
   elapsedUnavailable: '',
-  diskOnly: 'Status is known only while the session runs here',
-  empty: 'No agents yet', // the word cut (N158): the tool is Agents (T152); the desk's tree reads it too
+  diskOnly: 'What each agent is doing is known only while this session runs',
+  empty: 'No agents to show', // true of a session with none and of one at rest whose agents are not known; the desk's tree reads it too
   readFailed: (message: string) => `Couldn't read agents: ${message}`, // the word cut (T160): was Sidecars unavailable
   // drill-in
   back: '‹ Agents', // the word cut (T152): the back link follows the tab
@@ -83,6 +84,7 @@ export const SUBAGENTS_COPY = {
 // The relay composer (Interfaces *The relay*): its label, its disabled reasons (shown as the placeholder) and the pending
 // line through the three observables.
 export const RELAY_COPY = {
+  unconfirmed: 'Nothing confirmed that it was sent',
   label: (session: string) => `Relay via ${session}`, // for screen readers only (the word cut, T190)
   placeholder: (title: string) => `Message ${title}…`, // a terminal-driven session's box
   placeholderVia: (title: string, session: string) => `Message ${title} via ${session}…`, // the word cut (T190): the label folded in
@@ -119,11 +121,11 @@ export const RELAY_COPY = {
 export const BACKGROUND_COPY = {
   title: 'Background', // the word cut (T153, the owner's card 4 of 2026-11-20); the UX wave's U8b (M7) named it Background tasks
   noSession: 'Open a session to see its background tasks', // a pinned tab while no session is shown
-  // The UX wave's U8b (M7; Interfaces §F) start: the sections' headings, `Running N`, `Scheduled N`, `Tasks`, and
+  // The UX wave's U8b (M7; Interfaces §F) start: the sections' headings, `Running N`, `Scheduled N`, `Steps`, and
   // `Done N · W workflows · S shells · M monitors · T tasks` (a kind of zero left out)
   running: (n: number): PanelHeading => ({ label: 'Running', detail: String(n) }),
   scheduled: (n: number): PanelHeading => ({ label: 'Scheduled', detail: String(n) }),
-  tasks: { label: 'Tasks', detail: null } satisfies PanelHeading,
+  tasks: { label: 'Steps', detail: null } satisfies PanelHeading,
   done: (n: number, kinds: { workflows: number; shells: number; monitors: number; other: number }): PanelHeading => ({
     label: 'Done',
     detail: [
@@ -164,12 +166,12 @@ export const BACKGROUND_COPY = {
   output: 'Output',
   outputPending: 'Output path not reported yet',
   earlierCompleted: (n: number) => `${n} done`, // the word cut (T231)
-  tasksNoListId: 'No list yet', // the word cut (T233)
-  tasksUnavailable: (message: string) => `Tasks unavailable: ${message}`,
+  tasksNoListId: 'No steps yet', // the engine has not said which list is the session's
+  tasksUnavailable: (message: string) => `Steps unavailable: ${message}`,
   // an empty list: TaskCreate is off on the current models unless the launch enables TODO tools (the architect's ruling,
   // 2026-09-29), so the engine is not creating one; a live and a disk-only session read the same (the word cut, T234)
-  noTaskLists: 'No tasks',
-  shellsDiskOnly: 'Shells and monitors are known only while the session runs here',
+  noTaskLists: 'No steps',
+  shellsDiskOnly: 'Commands and monitors are known only while this session runs',
   nothingRunning: 'Nothing running',
   // E7 start: the workflow widget and the compact card (E7 execution document, Design §2): the card shows one summary
   // line where its per-phase tables were, and its title and chevron open the widget.
@@ -197,13 +199,18 @@ export const BACKGROUND_COPY = {
 
 // E7 start: the Tasks panel (E7 execution document, Design §6 as superseded by P-20): the read-only checklist as its own
 // tool; its list's notes are the checklist's (`BACKGROUND_COPY`), shared with the Background tasks section.
+// What it lists is the session's own steps, and is called that wherever a person reads it (2026-12-24): "Tasks" are the
+// person's, on the board. The tool's id stays `tasks`.
 export const TASKS_COPY = {
-  title: 'Tasks',
-  noSession: 'Open a session to see its tasks', // a pinned tab while no session is shown
+  title: 'Steps',
+  // the right sidebar's five states (2026-12-23): why the tab has no list to draw
+  standing: { subject: 'Steps', open: 'Open a session to see its steps', none: 'It keeps no steps here.' }, // StandingWords
+  reading: 'Reading the steps of this session',
+  failed: 'Could not read the steps',
   progress: (completed: number, total: number) => `${completed}/${total}`, // the word cut (T232)
   progressMeaning: (completed: number, total: number) => `${completed} of ${total} completed`, // its name and tooltip
-  open: 'Open', // the Background tasks Tasks heading's action
-  openPanel: 'Open the Tasks panel', // its accessible name
+  open: 'Open', // the Background tasks Steps heading's action
+  openPanel: 'Open the Steps panel', // its accessible name
 } as const;
 // E7 end
 
@@ -231,6 +238,8 @@ export const LOG_COPY = {
   showEarlier: 'Show earlier',
   refresh: 'Refresh', // the circular arrow's name and tooltip (the word cut, T241)
   refused: (message: string) => `Refused: ${message}`,
+  failed: 'Could not read this log', // the first read refused: nothing of the file is shown
+  reading: 'Reading this log',
   endOfFile: 'End of file',
   noFile: 'No output file for this cell', // the word cut (T246)
   notRestored: 'This log was not restored. Reopen it from its row',

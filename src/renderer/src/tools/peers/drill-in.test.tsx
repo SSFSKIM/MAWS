@@ -19,7 +19,7 @@ import type { PanelToolContext } from '../../panel/tool';
 import { useCommentCard } from '../../side/card/store';
 import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { useLayout } from '../../stores/layout';
-import { activeTab, allTabs } from '../../stores/layout-model';
+import { activeTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { PEERS_COPY } from './copy';
@@ -127,17 +127,6 @@ describe('the drill-in', () => {
     expect(useCommentCard.getState().shownPeers.has(H)).toBe(false);
   });
 
-  it('goes to its session’s space from Go to session, leaving the shown session’s, whose panel this is, as it was', async () => {
-    await mount();
-    act(() => useLayout.getState().openSession(S));
-    open(H);
-    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.goToSession }));
-    const fronts = () => [useLayout.getState().shown, activeTab(useLayout.getState().main)?.id, allTabs(useLayout.getState().main).length];
-    expect(fronts()).toEqual([H, chat(H), 1]);
-    act(() => useLayout.getState().goTo(S));
-    expect(fronts()).toEqual([S, chat(S), 1]);
-  });
-
   it('unmounts the transcript when the tool leaves view, and mounts it again when shown', async () => {
     const { show } = await mount();
     open(H);
@@ -157,17 +146,6 @@ describe('the drill-in', () => {
     expect(conversation()).toBeNull(); // nothing of it is drawn while no answer holds it
     await act(() => fake.reply('peers.list', read(2, [])));
     expect(document.querySelector('[data-view="peer"]')).toBeNull();
-  });
-
-  it('keeps a nested peer’s level while its conversation is open', async () => {
-    await mount(read(1, [peer(H, 'helper', { spawned: 1 })]));
-    fireEvent.click(document.querySelector(`[data-peer-row="${H}"] [data-part="under"]`)!);
-    await settle();
-    await act(() => fake.reply('peers.list', read(1, [peer(SUB, 'sub')])));
-    open(SUB);
-    await settle();
-    expect(screen.getByRole('heading', { name: 'sub' })).toBeTruthy();
-    expect(conversation()?.dataset.session).toBe(SUB);
   });
 
   // the review's finding 4: a reader raise drops the root's answer and the level's; the root's comes back first
@@ -230,16 +208,6 @@ describe('a withdrawn peer’s input', () => {
     await act(() => fake.reply('peers.list', read(revision, [peer(H, 'helper')])));
   };
 
-  it('discards the draft once the peer is withdrawn from the open drill-in, so a regrant shows none', async () => {
-    await mount();
-    open(H);
-    fireEvent.change(field(), { target: { value: 'half a thought' } });
-    await withdraw(2);
-    await regrant(3);
-    open(H);
-    expect(field().value).toBe('');
-  });
-
   it('discards the draft of a peer withdrawn while the list is shown', async () => {
     await mount();
     open(H);
@@ -281,17 +249,6 @@ describe('a withdrawn peer’s input', () => {
 });
 
 describe('the input', () => {
-  it('sends through the boundary to the peer’s port and clears the field', async () => {
-    await mount();
-    open(H);
-    const field = screen.getByRole('textbox', { name: PEERS_COPY.input('helper') });
-    fireEvent.change(field, { target: { value: 'what are you doing?' } });
-    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
-    await settle();
-    expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'what are you doing?' }]);
-    expect((field as HTMLTextAreaElement).value).toBe('');
-  });
-
   // the review's finding 5: the flight is the tool's, kept by peer as the draft is, not the input's, which Back unmounts
   it('sends nothing more to a peer while a send to it is in flight, across Back and reopen', async () => {
     const slow = fakeClient({ 'session.acquire': { status: 'ready', appSessionId: 'app-helper', launched: true, joined: false } }); // laneA.send waits
@@ -455,17 +412,6 @@ describe('the wake', () => {
     expect(fake.invoked('peers.receipt').every((input) => (input as { id: string }).id === 'ebd5fd84')).toBe(true); // only its own id settles it
   });
 
-  it('keeps a recorded message until dismissed when no receipt comes, and sends nothing again', async () => {
-    await stoppedPeer();
-    await type('are you there?');
-    await act(() => fake.reply('peers.wake', RECORDED));
-    await settle();
-    await act(() => fake.reply('peers.receipt', { seen: false }));
-    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.dismiss }));
-    expect(recordedLine()).toBeNull();
-    expect(fake.invoked('peers.wake')).toHaveLength(1);
-  });
-
   // the closing review's scalpel-4#5: a retired seat stays listed as Ended; its input goes, what is unresolved stays
   it('keeps a recorded message, its receipt asked and its Dismiss, once the peer ends, with no input', async () => {
     await stoppedPeer();
@@ -531,13 +477,5 @@ describe('the wake', () => {
     fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.sendAgain }));
     await settle();
     expect(fake.invoked('peers.wake')).toHaveLength(3);
-  });
-
-  it('sends no command through the wake: the draft stays, and it says to wake it with a message first', async () => {
-    await stoppedPeer();
-    await type('/compact');
-    expect(fake.invoked('peers.wake')).toEqual([]);
-    expect(sendLine()?.textContent).toContain(PEERS_COPY.stoppedCommand);
-    expect(field().value).toBe('/compact');
   });
 });

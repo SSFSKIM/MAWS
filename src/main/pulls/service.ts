@@ -26,7 +26,7 @@ export interface Read<T> { value: T | null; readAt: string | null; trouble: Pull
 interface Kept<T> { value: T; at: number; trouble: PullTrouble | null; readAt: number; old: boolean } // `readAt`: when its oldest part was read; `old`: an act or a push came since
 type Node = Record<string, unknown>;
 type Compared = PullRef & { head: string; base: string; baseOid: string | null };
-interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
+export interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
 
 export interface ProjectRepositories { projects: PullList['projects']; asked: readonly string[] }
 export interface PullReadsDeps {
@@ -50,6 +50,7 @@ export class PullReads {
   // when an act on a pull request last ended, and how many have: a read begun before it is neither held nor joined
   private readonly acted = new Map<string, number>();
   private era = 0;
+  private asking = 0; // moves where every read out was made with less than is known now: none is joined
 
   constructor(private readonly deps: PullReadsDeps) {
     this.now = deps.now ?? Date.now;
@@ -190,7 +191,7 @@ export class PullReads {
 
   view(ref: PullRef, again: boolean): Promise<Read<PullView>> {
     const key = pullKey(ref);
-    return this.join(`view:${key}:${this.acted.get(key) ?? ''}`, async () => {
+    return this.join(`view:${key}:${this.acted.get(key) ?? ''}:${this.asking}`, async () => {
       const kept = this.views.get(key);
       if (!again && kept !== undefined && !kept.old && this.now() - kept.at < (kept.value.verdict.state === 'computing' ? COMPUTING_HELD_MS : HELD_MS)) return { value: kept.value, readAt: iso(kept.at), trouble: null };
       const [began, era] = [this.now(), this.acted.get(key)];
@@ -253,7 +254,7 @@ export class PullReads {
     return read.patches.get(ref.path) ?? null;
   }
 
-  private async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
+  async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
     const key = `${pullKey(ref)}@${ref.head}:${ref.base}@${ref.baseOid}`; // a base that moved on alone gives another comparison
     const kept = this.fileSets.get(key);
     return kept !== undefined ? { ...kept, moved: false } : this.join(`files:${key}`, () => this.readFiles(key, ref));
@@ -306,6 +307,12 @@ export class PullReads {
       return typeof name === 'string' ? [{ name, note: typeof note === 'string' && note !== '' ? note : null, color: of === 'labels' && typeof node.color === 'string' ? node.color : null }] : [];
     });
     return { value, readAt: iso(this.now()), trouble: null };
+  }
+
+  /** gh has what it lacked (the login shell's PATH and sign-in): each next read is one of its own. */
+  askAfresh(): void {
+    this.asking += 1;
+    this.forget([]);
   }
 
   /** An act on these ended, or a push came: what is held of them is old, and a read begun before is not held either. */

@@ -7,6 +7,7 @@ import type { ContentBlock } from '@shared/graph/events';
 import { FIXTURE_DIR, TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { recordedJoin } from '../../../test/support/recorded-joins';
 import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 import { SearchTextReader } from './search-text';
 
 let reader: SearchTextReader;
@@ -57,6 +58,17 @@ it('indexes user and assistant text, not tool results, thinking, metadata or a t
     const first = await reader.read(path);
     expect(first.text).toBe('Find bg-finished\nDone 회의');
     expect(first.cursor).toBeNull();
+  } finally { await rm(dir, { recursive: true }); }
+});
+
+it('indexes a subagent’s message to the person and their reply, not what else a row like it says', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maws-search-relayed-'));
+  try {
+    const path = join(dir, 'session.jsonl');
+    const message = relayedRow({ from: 'Count the gauges', agentId: 'a1', text: 'Two gauges are off.', uuid: 'r1' });
+    const rows = [message, replyRow({ to: 'Count the gauges', agentId: 'a1', text: 'Leave them.', uuid: 'r2' }), { ...message, pluginRow: { ...message.pluginRow, plugin: 'other' } }];
+    await writeFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+    expect((await reader.read(path)).text).toBe('Two gauges are off.\nLeave them.');
   } finally { await rm(dir, { recursive: true }); }
 });
 
@@ -212,6 +224,18 @@ describe('made by hand: a person’s words and an envelope in a row of an origin
       const path = join(dir, 'session.jsonl');
       await writeFile(path, `${JSON.stringify(row)}\n${JSON.stringify({ ...row, uuid: 'b0b0b0b0-0000-4000-8000-000000000716', origin: { kind: 'peer' } })}\n`);
       expect(await wholeText(path)).toBe(`Words of the person.\n${row.message.content}`); // a peer's row, a kind the readers know, as today
+    } finally { await rm(dir, { recursive: true }); }
+  });
+});
+
+describe('made by hand: a prompt a plugin submitted', () => {
+  it('the search text: the plugin’s words, nothing of the engine’s framing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'maws-search-plugin-'));
+    try {
+      const path = join(dir, 'session.jsonl');
+      const content = 'The tracker plugin sent a message:\nItem 7 changed state.\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.';
+      await writeFile(path, `${JSON.stringify({ type: 'user', uuid: 'b0b0b0b0-0000-4000-8000-000000000717', parentUuid: null, timestamp: '2026-12-24T10:00:00.000Z', origin: { kind: 'plugin', name: 'tracker' }, pluginPrompt: { name: 'tracker', text: 'Item 7 changed state.' }, message: { role: 'user', content } })}\n`);
+      expect(await wholeText(path)).toBe('Item 7 changed state.');
     } finally { await rm(dir, { recursive: true }); }
   });
 });

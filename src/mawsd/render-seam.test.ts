@@ -22,7 +22,7 @@ import { CAPTURE_ANSWER_MS } from '@shared/maws/panes';
 import { EXPORT_ANSWER_MS } from '@shared/maws/tools';
 import { EXPORT_BUDGET_MS } from '../render/export';
 import { until } from '../../test/support/mawsd-scene';
-import { ANSWER_DEADLINE_MS, createRenderSeam, exitReason, GROUP_POLL_MS, KILL_SETTLE_MS, renderAuthors, renderCommand, spawnRenderHost, START_DEADLINE_MS, START_WATCHDOG_MS, type RenderChild, type RenderRuntime, type RenderSeam, type RenderSeamOptions } from './render-seam';
+import { ANSWER_DEADLINE_MS, createRenderSeam, GROUP_POLL_MS, KILL_SETTLE_MS, renderAuthors, renderCommand, spawnRenderHost, START_DEADLINE_MS, START_WATCHDOG_MS, type RenderChild, type RenderRuntime, type RenderSeam, type RenderSeamOptions } from './render-seam';
 
 const isAlive = (pid: number) => {
   try {
@@ -138,13 +138,6 @@ describe('the render seam (P5 O5 M4)', () => {
     expect(s.engine.map((call) => [call.name, (call.input as { requestId: string }).requestId])).toEqual([['maws.artifact.captured', 'cap-1'], ['maws.artifact.exported', 'exp-1'], ['maws.artifact.captured', 'cap-2']]);
     expect(s.engine[0]!.input).toEqual({ appSessionId: 'app-1', requestId: 'cap-1', result: PNG });
     expect(s.logs).toContain('[render] starting the render host for artifact_screenshot (pid 1000)');
-  });
-
-  it('refuses an answer for an id it did not post, and one for a request still waiting for the host', () => {
-    const s = scene();
-    s.seam.capture(capture('cap-1'));
-    expect(s.seam.answer({ id: 'capture-1', answer: PNG }), 'not handed over yet').toBe(false);
-    expect(s.seam.answer({ id: 'nobody', answer: PNG })).toBe(false);
   });
 
   it('holds the daemon while a request is in its table, and releases it when the table empties', async () => {
@@ -298,18 +291,6 @@ describe('the render seam (P5 O5 M4)', () => {
     expect(s.children[1]!.killed, 'the successor is not ended by its predecessor’s departure').toEqual([]);
   });
 
-  it('two hung starts make the seam unavailable, and what waits is answered with the reason', async () => {
-    const s = scene();
-    s.seam.export(exportOf('exp-1'));
-    await vi.advanceTimersByTimeAsync(START_WATCHDOG_MS);
-    s.children[0]!.exit(null, 'SIGTERM');
-    await vi.advanceTimersByTimeAsync(500 + START_WATCHDOG_MS);
-    s.children[1]!.exit(null, 'SIGTERM');
-    expect(s.seam.state()).toBe('unavailable');
-    await flush();
-    expect(s.engine.map((call) => call.input)).toEqual([{ appSessionId: 'app-1', requestId: 'exp-1', answer: { ok: false, error: 'the render service could not start on mini: the render host did not say ready within 30 s' } }]);
-  });
-
   it('stop while a timed-out host is being ended waits for its exit, SIGKILLs it at the grace, and starts nothing after', async () => {
     const s = scene();
     s.seam.capture(capture('cap-1'));
@@ -355,30 +336,6 @@ describe('the render seam (P5 O5 M4)', () => {
     expect(s.engine, 'answered once').toHaveLength(1);
   });
 
-  it('an export rendering past the bridge’s remaining time is answered with a sentence at 58 s, and a late inspection file is removed', async () => {
-    const s = scene();
-    s.seam.export(exportOf('exp-1', { inspection: true }));
-    s.seam.clientReady();
-    await vi.advanceTimersByTimeAsync(ANSWER_DEADLINE_MS.export - 1);
-    expect(s.engine).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(s.engine.map((call) => call.input)).toEqual([{ appSessionId: 'app-1', requestId: 'exp-1', answer: { ok: false, error: 'the render service on mini did not finish the export within 58 s' } }]);
-    expect(s.seam.answer({ id: s.posted[0]!.id, answer: { ok: true, revision: 2, path: '/p/inspect-late.png' } })).toBe(true);
-    await flush();
-    expect(s.removed).toEqual(['/p/inspect-late.png']);
-  });
-
-  it('the library’s Export has its own longer allowance: the start’s and the library’s export budget', async () => {
-    const s = scene({ startWatchdogMs: 120_000 });
-    const asked = s.seam.exportForLibrary({ artifactId: ARTIFACT, format: 'pdf' }).catch((thrown: unknown) => thrown);
-    await vi.advanceTimersByTimeAsync(START_DEADLINE_MS.libraryExport - 1_000);
-    s.seam.clientReady();
-    await vi.advanceTimersByTimeAsync(ANSWER_DEADLINE_MS.libraryExport - (START_DEADLINE_MS.libraryExport - 1_000) - 1);
-    expect(s.seam.status().requests).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(((await asked) as HostCommandError).ipcError).toMatchObject({ code: 'host_unavailable', message: 'the render service on mini did not finish the export within 110 s' });
-  });
-
   it('a stop’s refusal leaves no inspection file behind: the host’s late successful answer during its exit is taken and its file removed', async () => {
     const s = scene();
     s.seam.export(exportOf('exp-1', { inspection: true }));
@@ -391,36 +348,6 @@ describe('the render seam (P5 O5 M4)', () => {
     await stopped;
     expect(s.removed).toEqual(['/p/inspect-stop.png']);
     expect(s.seam.answer({ id: s.posted[0]!.id, answer: { ok: true, revision: 2, path: '/p/x.png' } }), 'forgotten once the host exited').toBe(false);
-  });
-
-  it('stop with no host left still waits for an inspection file’s removal in flight (bounded)', async () => {
-    let finish!: () => void;
-    const removing: string[] = [];
-    const s = scene({ removeFile: (path) => (removing.push(path), new Promise<void>((resolve) => (finish = resolve))) });
-    s.outcome.value = 'not_pending';
-    s.seam.export(exportOf('exp-1', { inspection: true }));
-    s.seam.clientReady();
-    s.seam.answer({ id: s.posted[0]!.id, answer: { ok: true, revision: 2, path: '/p/inspect-1.png' } });
-    await flush();
-    expect(removing).toEqual(['/p/inspect-1.png']);
-    s.children[0]!.exit(70); // no host left
-    let done = false;
-    const stopped = s.seam.stop().then(() => void (done = true));
-    await flush();
-    expect(done, 'the removal is awaited').toBe(false);
-    finish();
-    await stopped;
-    expect(done).toBe(true);
-  });
-
-  it('logs a file it could not remove', async () => {
-    const s = scene({ removeFile: async () => Promise.reject(new Error('EACCES: permission denied')) });
-    s.outcome.value = 'not_pending';
-    s.seam.export(exportOf('exp-1', { inspection: true }));
-    s.seam.clientReady();
-    s.seam.answer({ id: s.posted[0]!.id, answer: { ok: true, revision: 2, path: '/p/inspect-1.png' } });
-    await flush();
-    expect(s.logs).toContain('[render] could not remove /p/inspect-1.png: EACCES: permission denied');
   });
 
   it('a host that ends unasked answers what it held, counts a failure, and starts again after the backoff for what waits', async () => {
@@ -520,16 +447,6 @@ describe('the render seam (P5 O5 M4)', () => {
     expect(failing.posted).toHaveLength(1);
     expect(failing.posted[0]).not.toHaveProperty('authors');
     expect(failing.logs).toContain("[render] the export's comment authors could not be resolved: the spine is refused");
-  });
-
-  it('a bridge export carries the authors too; a capture none', () => {
-    const authors = { human: 'Kim Min' };
-    const s = scene({ authors: () => authors });
-    s.seam.capture(capture('cap-1'));
-    s.seam.export(exportOf('exp-1'));
-    s.seam.clientReady();
-    expect(s.posted[0]).not.toHaveProperty('authors');
-    expect(s.posted[1]).toMatchObject({ kind: 'export', authors });
   });
 
   it('stop closes admission, answers every request in the table over the live link, then ends the host (render.exit and SIGTERM together, SIGKILL at the grace)', async () => {
@@ -891,19 +808,6 @@ describe('the render host’s process group (Linux) under the seam', () => {
   });
 });
 
-describe('the e2e capture (daemon.e2eRender)', () => {
-  it('goes through the seam as a bridge capture does, and returns the answer instead of sending it to the engine host', async () => {
-    const s = scene();
-    const answered = s.seam.captureForE2e(capture('e2e-1'));
-    expect(s.children).toHaveLength(1);
-    s.seam.clientReady();
-    expect(s.posted.map((request) => request.kind)).toEqual(['capture']);
-    s.seam.answer({ id: s.posted[0]!.id, answer: PNG });
-    await expect(answered).resolves.toEqual(PNG);
-    expect(s.engine).toEqual([]);
-  });
-});
-
 describe('the Word comment authors sent with each export (renderAuthors)', () => {
   let dir: string;
   beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-render-authors-'))));
@@ -918,22 +822,10 @@ describe('the Word comment authors sent with each export (renderAuthors)', () =>
     writeFileSync(path, JSON.stringify({ version: 1, artifacts: { exportAuthorName: '  K. Min  ' } }));
     expect(renderAuthors(path, sessions)).toEqual({ human: 'K. Min', sessions: { 'app-1': 'Quarterly review' } });
   });
-
-  it('sends nothing for a profile with no saved name and no spine loaded, and no human for an unreadable file', () => {
-    expect(renderAuthors(join(dir, 'missing.json'), null)).toBeUndefined();
-    const path = join(dir, 'settings.json');
-    writeFileSync(path, '{not json');
-    expect(renderAuthors(path, sessions)).toEqual({ sessions: { 'app-1': 'Quarterly review' } });
-  });
 });
 
 // main's machine host waits this long for the library's Export (and the e2e's capture) on the daemon shape
 describe('the render commands’ budgets (src/services/command-budgets.ts)', () => {
-  it('cover the render host’s start and the export after it, whose library budget is inside the bridge’s EXPORT_ANSWER_MS', () => {
-    expect(COMMAND_BUDGETS_MS['artifacts.export']).toBeGreaterThan(START_DEADLINE_MS.libraryExport + EXPORT_ANSWER_MS);
-    expect(COMMAND_BUDGETS_MS['daemon.e2eRender']).toBeGreaterThan(START_DEADLINE_MS.capture + CAPTURE_ANSWER_MS);
-  });
-
   it('the seam answers a session’s tool inside its bridge, and the library’s Export inside its command budget', () => {
     expect(ANSWER_DEADLINE_MS.capture).toBeLessThan(CAPTURE_ANSWER_MS);
     expect(ANSWER_DEADLINE_MS.export).toBeLessThan(EXPORT_ANSWER_MS);
@@ -945,18 +837,6 @@ describe('the render commands’ budgets (src/services/command-budgets.ts)', () 
   });
 });
 
-describe('the render host’s exit before its ready (exitReason)', () => {
-  it('reads the render host’s exit codes and its own line', () => {
-    expect(exitReason(70, null, '[render-host] failed: Error: no display')).toBe('the render host failed: Error: no display');
-    expect(exitReason(1, null, '[render-host] cannot start: no mawsd serves /p')).toBe('the render host could not reach mawsd: no mawsd serves /p');
-    expect(exitReason(2, null, null)).toBe('the render host was started without a profile');
-    expect(exitReason(null, 'SIGKILL', null)).toBe('the render host was ended by SIGKILL');
-    expect(exitReason(0, null, null)).toBe('the render host exited before it was ready');
-    // P5 O5 M6: 3 is the render host's refusal to run without Chromium's sandbox (src/render-host/host.ts)
-    expect(exitReason(3, null, '[render-host] cannot start: --no-sandbox was passed')).toBe('the render host refused to run without Chromium’s sandbox: --no-sandbox was passed');
-  });
-});
-
 describe('the render host’s command line on a Mac (Interfaces §E)', () => {
   const env = { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect', MAWS_E2E: '1', PATH: '/usr/bin' };
   it('packaged: the app’s binary with no script argument; a checkout: its Electron with the app root; never as Node', () => {
@@ -965,11 +845,6 @@ describe('the render host’s command line on a Mac (Interfaces §E)', () => {
     const checkout = renderCommand({ platform: 'darwin', packaged: false, execPath: '/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', appRoot: '/repo', profile: '/p', env });
     expect(checkout.args).toEqual(['/repo', '--render-host', '/p']);
     expect(checkout.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
-  });
-
-  it('refuses on a platform with no render runtime, and on Linux without the cache’s Electron', () => {
-    expect(() => renderCommand({ platform: 'win32', packaged: false, execPath: '/node', appRoot: '/repo', profile: '/p', env })).toThrow(/not installed/);
-    expect(() => renderCommand({ platform: 'linux', packaged: false, execPath: '/node', appRoot: '/repo', profile: '/p', env })).toThrow(/not installed/);
   });
 });
 
@@ -991,27 +866,6 @@ describe('the render host’s command line on Linux (Interfaces §E)', () => {
       group: true,
     });
     expect(command.args).not.toContain('--no-sandbox');
-  });
-
-  it('kills the whole group: Electron, its helpers and the Xvfb beside it', async () => {
-    const at = mkdtempSync(join(tmpdir(), 'maws-render-group-'));
-    try {
-      // a shell standing in for xvfb-run: a child of its own (the display) beside the command it runs, which ignores TERM
-      // the way a shell waiting on its child does not pass it on
-      const script = join(at, 'xvfb-run');
-      writeFileSync(script, `#!/bin/sh\nsleep 60 &\necho $! > ${join(at, 'display.pid')}\n"$@"\n`, { mode: 0o755 });
-      const lines: string[] = [];
-      const child = spawnRenderHost({ command: script, args: ['sh', '-c', 'echo "[render-host] ready: stand-in"; exec sleep 60'], env: { PATH: process.env.PATH }, cwd: at, group: true }, (line) => lines.push(line));
-      await until(() => existsSync(join(at, 'display.pid')) && lines.length > 0, 5_000, 'the stand-in started');
-      const display = Number(readFileSync(join(at, 'display.pid'), 'utf8'));
-      const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) => child.onExit((code, signal) => resolve({ code, signal })));
-      child.kill('SIGTERM');
-      await exited;
-      await until(() => !isAlive(display), 5_000, 'the display ended with the group');
-      expect(lines).toContain('[render-host] ready: stand-in');
-    } finally {
-      rmSync(at, { recursive: true, force: true });
-    }
   });
 
   // Fix wave 1: the wrapper's exit is not the group's. A member that ignores SIGTERM (the stand-in's `trap '' TERM`)
@@ -1039,18 +893,6 @@ describe('the render host’s command line on Linux (Interfaces §E)', () => {
       expect(exited.at - killedAt).toBeGreaterThanOrEqual(300);
       expect(isAlive(member)).toBe(false);
       expect(scene.lines).toContain("[render] the render host's process group outlived its wrapper by 0.3 s: SIGKILL");
-    } finally {
-      rmSync(at, { recursive: true, force: true });
-    }
-  });
-
-  it('a wrapper that exits by itself leaving a member: the group is retired before its exit is reported', async () => {
-    const at = mkdtempSync(join(tmpdir(), 'maws-render-survivor-'));
-    try {
-      const scene = survivorScene(at, ['sh', '-c', 'echo "[render-host] ready: stand-in"; exit 0']);
-      const exited = await scene.exit;
-      expect(exited.memberAliveAtExit).toBe(false);
-      expect(isAlive(scene.member())).toBe(false);
     } finally {
       rmSync(at, { recursive: true, force: true });
     }

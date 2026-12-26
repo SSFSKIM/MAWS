@@ -9,7 +9,7 @@ import { useMachines } from '../stores/machines';
 import { Tip } from '../ui/tip';
 import { LIBRARY_PAGE as P } from './copy';
 import { MENU, MENU_ITEM } from './LibraryHeader';
-import { setLibraryView, useLibraryView } from './view';
+import { useLibraryView, useSetLibraryView } from './view';
 
 const LOCAL = 'local'; // the radio value of this Mac (no machine ref is it)
 
@@ -25,6 +25,7 @@ const useOffered = (): { ref: MachineRef; name: string }[] =>
 
 export function LibraryMachineMenu() {
   const chosen = useLibraryView((s) => s.machine);
+  const setLibraryView = useSetLibraryView();
   const offered = useOffered();
   const chosenName = useMachines((s) => (chosen === null ? null : (s.machines.get(chosen)?.name ?? chosen)));
   if (offered.length === 0 && chosen === null) return null;

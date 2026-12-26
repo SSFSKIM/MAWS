@@ -7,7 +7,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { artifactClient } from '../../artifacts/machine-client';
 import { ipc } from '../../ipc/client';
 import { displayTitle } from '../../sessions/title';
-import { useSessions } from '../../stores/sessions';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { registerArtifactEditor } from '../../artifacts/registry';
 import { confirm } from '../../sessions/dialogs';
 import { DeckMain, DeckPanel } from './DeckBody';
@@ -20,7 +20,7 @@ const windowDeps = (machine: MachineRef): DeckTabDeps => ({
   ipc: artifactClient(ipc, machine), // M8: the deck's history
   sessionTitle: (appSessionId) => {
     const session = actorSessionOnPage(appSessionId); // P5 O6 M2: the artifact holds main's bare id; P5 O7 M5a: none for the withheld one
-    const record = session === null ? undefined : useSessions.getState().records.get(session);
+    const record = heldRecord(session);
     return record ? displayTitle(record) : undefined;
   },
   confirmDiscard: (title, about) =>

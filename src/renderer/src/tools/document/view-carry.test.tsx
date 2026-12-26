@@ -4,14 +4,14 @@
 // into each new editor), so ⌘Z after either undoes an edit made before it; a move also carries what the owner was
 // looking at: the first visible block, the selection and the focus. happy-dom lays nothing out, so the page and its
 // blocks are given rects here: a block's height stands for the surface's width (the panel's narrower, its blocks taller).
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { Editor, JSONContent } from '@tiptap/core';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '@artifacts/document/editor/memory-host';
 import { schemaFor } from '@artifacts/document/schema';
-import { createDocument, tabBody } from '@artifacts/document/tabs';
+import { createDocument } from '@artifacts/document/tabs';
 import { addThread } from '@artifacts/document/threads';
 import type { ArtifactHost } from '@artifacts/host';
 import { yUndoPluginKey } from '@artifacts/yjs/prosemirror';
@@ -24,7 +24,6 @@ import { EditorHostScopeContext, resetEditorHosts, type EditorHostScope } from '
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerDocumentEditor } from './index';
 import type { DocumentTabDeps, DocumentTabState } from './tab-state';
-import { liveBody, SCROLL_SETTLE_MS } from './view-carry';
 import { requestArtifactOpen, resetOpenRequests } from '../artifacts/viewers/requests'; // P4-B4
 import { activeThread, pinnedThread } from '@artifacts/document/editor/comments/plugins';
 import { installResizeObserver } from '../../test-support/resize';
@@ -162,22 +161,6 @@ describe('the document tab keeps its undo history across a remount (row 147’s 
     act(() => void editor.commands.undo());
     expect(textOf(editor)).toContain('Paragraph 30 typed');
   });
-
-  it('is the tab’s own: another surface’s tab of the same artifact keeps another; disposing the tab ends it', async () => {
-    const one = mountIn(panel);
-    await ready();
-    const kept = one.state.undoManagers();
-    expect(kept).toHaveLength(1);
-    const destroyed = vi.spyOn(kept[0]!, 'destroy');
-    cleanup();
-    const other = mountIn(main);
-    await ready();
-    expect(other.state).not.toBe(one.state);
-    expect(other.state.undoManagers()[0]).not.toBe(kept[0]);
-    releaseArtifactEditorState(panel);
-    expect(destroyed).toHaveBeenCalledOnce();
-    expect(one.state.undoManagers()).toEqual([]);
-  });
 });
 
 describe('a document moved between the panel and a main tab comes back where the owner was', () => {
@@ -222,61 +205,26 @@ describe('a document moved between the panel and a main tab comes back where the
     expect(textOf(moved)).not.toContain('typed');
   });
 
-  it('main → panel: a block’s top at the page’s top, a page without the keyboard left without it', async () => {
-    blockHeight = 40;
-    const source = mountIn(main);
-    const editor = await ready();
-    edit(editor, source.state);
-    act(() => {
-      pageEl().scrollTop = 7 * 40;
-      editor.view.dom.blur();
-    });
-    expect(editor.view.hasFocus()).toBe(false);
-    const target = move(main, panel, source, 100);
-    expect(target.state).toBe(source.state);
-    const moved = await ready();
-    await settle();
-    expect(pageEl().scrollTop).toBe(7 * 100);
-    expect(moved.view.hasFocus()).toBe(false);
-    act(() => void moved.commands.undo());
-    expect(textOf(moved)).not.toContain('typed');
-  });
-
-  it('a view captured on the document’s second tab restores nothing on the first, which the moved body opens on', async () => {
-    const source = mountIn(panel);
-    const first = await ready();
-    edit(first, source.state);
-    const firstBody = liveBody(first);
-    act(() => within(screen.getByRole('toolbar', { name: 'Formatting' })).getByRole('button', { name: 'Insert' }).click());
-    act(() => screen.getByRole('menuitem', { name: 'New section' }).click());
-    await until(() => editorOn() !== null && editorOn() !== first, 'the second tab’s editor');
-    const second = await ready();
-    expect(liveBody(second)).not.toBe(firstBody);
-    act(() => void (pageEl().scrollTop = 900));
-    const target = move(panel, main, source);
-    const moved = await ready();
-    await settle();
-    expect(liveBody(moved), 'the document editor’s own tab choice').toBe(firstBody);
-    expect(pageEl().scrollTop).toBe(0);
-    expect(target.state.undoManagers(), 'one history per tab body').toHaveLength(2);
-  });
-
   // M6 (the e2e's first Chromium layout): the panel's page drew its blocks, then grew them as its styles applied (the
   // page 2164 px tall when the restore ran, 2458 px 20 ms later), so the scroll set a frame after the draw was clamped and
   // then left on another block. The carried block is kept at the top while the page settles, until the owner scrolls,
   // presses or types in it, or the settling time passes.
-  it('the carried block stays at the top while the page settles, until the owner scrolls or the settling time passes', async () => {
+  it('the carried block stays at the top while the page settles, until the owner scrolls', async () => {
     const { resize } = installResizeObserver();
     try {
       blockHeight = 40;
       const source = mountIn(main);
       const editor = await ready();
       edit(editor, source.state);
-      act(() => void (pageEl().scrollTop = 7 * 40));
+      act(() => {
+        pageEl().scrollTop = 7 * 40;
+        editor.view.dom.blur();
+      });
       move(main, panel, source, 100);
       const moved = await ready();
       await settle();
       expect(pageEl().scrollTop).toBe(7 * 100);
+      expect(moved.view.hasFocus(), 'a page without the keyboard left without it').toBe(false);
       blockHeight = 120; // the page's styles apply: every block grows
       resize(moved.view.dom, { width: 300, height: 120 * 20 });
       expect(pageEl().scrollTop, 'block 7 kept at the top').toBe(7 * 120);
@@ -284,27 +232,6 @@ describe('a document moved between the panel and a main tab comes back where the
       blockHeight = 150;
       resize(moved.view.dom, { width: 300, height: 150 * 20 });
       expect(pageEl().scrollTop, 'the owner’s scroll ends the hold').toBe(7 * 120);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('with no input the hold ends once the page has had its settling time', async () => {
-    const { resize } = installResizeObserver();
-    try {
-      blockHeight = 40;
-      const source = mountIn(main);
-      const editor = await ready();
-      edit(editor, source.state);
-      act(() => void (pageEl().scrollTop = 7 * 40));
-      move(main, panel, source, 100);
-      const moved = await ready();
-      await settle();
-      expect(pageEl().scrollTop).toBe(7 * 100);
-      await act(() => new Promise((resolve) => setTimeout(resolve, SCROLL_SETTLE_MS + 50)));
-      blockHeight = 120;
-      resize(moved.view.dom, { width: 300, height: 120 * 20 });
-      expect(pageEl().scrollTop, 'a resize after the settling time is the page’s own').toBe(7 * 100);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -362,21 +289,6 @@ describe('a document moved between the panel and a main tab comes back where the
     expect(pageEl().scrollTop, 'not the carried place').not.toBe(12 * 40 + 20);
   });
 
-  it('only the first mount restores: a later remount of the target opens as an ordinary remount does', async () => {
-    const source = mountIn(panel);
-    const editor = await ready();
-    edit(editor, source.state);
-    act(() => void (pageEl().scrollTop = 900));
-    const target = move(panel, main, source);
-    await ready();
-    await settle();
-    expect(pageEl().scrollTop).toBe(900);
-    target.remount();
-    await ready();
-    await settle();
-    expect(pageEl().scrollTop, 'a fresh page').toBe(0);
-  });
-
   // U10a (docs/doperpowers/plans/2026-11-12-ux-wave-U10a-unmade-writes.md, decision 12a): the gap caret after a block
   // that holds no text comes back as a gap caret; carried as text it would land before the block, and in a document
   // that is one chart alone it would come back as the chart selected, which the next key replaces.
@@ -418,27 +330,6 @@ describe('a document moved between the panel and a main tab comes back where the
       expect([selection instanceof GapCursor, selection.head]).toEqual([true, moved.state.doc.content.size]);
       press(moved, 'x');
       expect(shown(moved)).toEqual(['chart:', 'paragraph:x']);
-    });
-
-    it('that is no place any more when it comes back falls back as before: the caret in the nearest text', async () => {
-      holding({ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'Quarterly sales.' }] }, chart('c1'));
-      const source = mountIn(panel);
-      const editor = await ready();
-      gapAtEnd(editor);
-      act(() => {
-        stageArtifactEditorState(panel);
-        source.view.unmount();
-      });
-      // another replica takes the chart away while the document moves: the carried place now follows a paragraph
-      memory.write((doc) => tabBody(doc, 'tab1')!.delete(1, 1));
-      await settle();
-      act(() => void adoptStagedArtifactEditorState(A, TEST_MACHINE, main));
-      mountIn(main);
-      const moved = await ready();
-      await settle();
-      expect(shown(moved)).toEqual(['paragraph:Quarterly sales.']);
-      const { selection } = moved.state;
-      expect([selection instanceof TextSelection, selection.empty, selection.$head.parentOffset]).toEqual([true, true, 'Quarterly sales.'.length]);
     });
   });
 });

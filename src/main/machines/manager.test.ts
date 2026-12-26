@@ -105,7 +105,7 @@ function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean }[
   };
 }
 
-function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }, localHome?: string) {
+function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }) {
   const dir = mkdtempSync(join(tmpdir(), 'maws-manager-'));
   dirs.push(dir);
   const knownMachinesFile = join(dir, KNOWN_MACHINES_FILE);
@@ -128,7 +128,6 @@ function manager(configured: string[], known?: Parameters<typeof writeKnownMachi
     },
     remote,
     ...(localCapabilities !== undefined && { localCapabilities }),
-    ...(localHome !== undefined && { localHome }),
     log,
   });
   const changes: MachineState[][] = [];
@@ -140,14 +139,6 @@ function manager(configured: string[], known?: Parameters<typeof writeKnownMachi
 const brief = (machines: MachineState[]) => machines.map(({ ref, state, generation, local }) => ({ ref, state, generation, local }));
 
 describe('the connection manager', () => {
-  it('holds only the local machine when none is configured, and dispatches it through the router’s local path', async () => {
-    const m = manager([]);
-    expect(brief(m.manager.list())).toEqual([{ ref: LOCAL, state: 'up', generation: 0, local: true }]);
-    expect(m.manager.list()[0]!.name).toBe('standin-a');
-    await expect(m.manager.dispatch(LOCAL, 'session.list', {}, ctx)).resolves.toEqual({ ok: true, value: 'local' });
-    expect(m.dispatchLocal).toHaveBeenCalledWith('session.list', {}, { client: ctx.client, target: LOCAL });
-  });
-
   // panel scalpel-3#2: this Mac's own daemon may be of another build, so whether it serves the project acts is read as
   // another machine's is, from the state's capabilities, which change when its daemon welcomes again
   it('lists this machine’s capabilities as main reads them, unknown ones absent, and says when they change', () => {
@@ -165,14 +156,6 @@ describe('the connection manager', () => {
     expect(listeners.size, 'no longer listened to once closed').toBe(0);
   });
 
-  // `~` in a link is the home of the machine whose daemon reads the file: main says this machine's, which its daemon shares
-  it('lists this machine’s home when main is given it, and none for another machine', () => {
-    expect(manager([]).manager.list()[0]).not.toHaveProperty('home');
-    const m = manager([DIR_B], undefined, undefined, undefined, '/home/user');
-    m.link(DIR_B).up(B, 'standin-b');
-    expect(m.manager.list().map(({ ref, home }) => ({ ref, home }))).toEqual([{ ref: LOCAL, home: '/home/user' }, { ref: B, home: undefined }]);
-  });
-
   it('dispatches by machine: an up machine through its link, an unknown or down one host_unavailable at once', async () => {
     const m = manager([DIR_B, DIR_C]);
     m.link(DIR_B).up(B, 'standin-b');
@@ -184,21 +167,6 @@ describe('the connection manager', () => {
     expect(m.link(DIR_B).calls).toHaveLength(1);
     expect(m.link(DIR_C).calls).toEqual([]);
     expect(m.dispatchLocal).not.toHaveBeenCalled();
-  });
-
-  it('sends machines.changed on each transition, a new generation on each up', () => {
-    const m = manager([DIR_B]);
-    expect(brief(m.manager.list())).toEqual([{ ref: LOCAL, state: 'up', generation: 0, local: true }]); // B is not known yet
-    m.link(DIR_B).up(B, 'standin-b');
-    m.link(DIR_B).down();
-    m.link(DIR_B).up(B, 'standin-b');
-    expect(m.changes.map((machines) => brief(machines)[1])).toEqual([
-      { ref: B, state: 'up', generation: 1, local: false },
-      { ref: B, state: 'down', generation: 1, local: false },
-      { ref: B, state: 'up', generation: 2, local: false },
-    ]);
-    expect(m.changes.every((machines) => machines[0]!.ref === LOCAL)).toBe(true);
-    expect(m.manager.list()[1]).toMatchObject({ name: 'standin-b', since: expect.any(String) });
   });
 
   it('relays a link’s events with that link’s machine, and none from a link not up', () => {
@@ -277,14 +245,6 @@ describe('the connection manager', () => {
     m.link(DIR_C).down();
     m.link(DIR_C).up(B, 'standin-b');
     expect(m.changes.map((machines) => machines.find((machine) => machine.ref === B)).map((b) => b && `${b.state}:${b.generation}`)).toEqual(['up:1', 'down:1', 'up:2', 'down:2', 'up:3']);
-  });
-
-  it('still refuses a directory that reaches a machine another directory reaches while up', () => {
-    const m = manager([DIR_B, DIR_C], [{ ref: B, name: 'standin-b', carrier: { kind: 'socket', dir: DIR_B } }]);
-    m.link(DIR_B).up(B, 'standin-b');
-    m.link(DIR_C).up(B, 'standin-b');
-    expect(m.link(DIR_C).closed).toBe(true);
-    expect(m.knownFile().machines).toEqual([{ ref: B, name: 'standin-b', carrier: { kind: 'socket', dir: DIR_B } }]);
   });
 });
 

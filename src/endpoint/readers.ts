@@ -16,7 +16,7 @@ export function readerOf(member: string, owners: readonly string[]): Reader {
  * The machine's commands whose answer or write is their reader's own (src/services/index/register.ts routes them by
  * `context.reader`): a request of one goes only under a reader that still stands (calls.ts, actions.ts).
  */
-export const READER_ROUTED: ReadonlySet<string> = new Set(['session.get', 'session.list', 'session.reader.update', 'session.drafts.get', 'session.drafts.set']);
+export const READER_ROUTED: ReadonlySet<string> = new Set(['session.get', 'session.terminalRecord', 'session.list', 'session.reader.update', 'session.drafts.get', 'session.drafts.set']);
 
 const READER_FIELDS = ['pinned', 'unread', 'lastSeen'] as const;
 /** A reader with no row reads unpinned, read and never seen (the index's own default). */
@@ -25,5 +25,7 @@ export const NO_READING: Readonly<Record<(typeof READER_FIELDS)[number], unknown
 /** `record` with the reader fields of `read` (a record as the member reads it), or none when there is no read. */
 export function withReading(record: Readonly<Record<string, unknown>>, read: Readonly<Record<string, unknown>> | null): Record<string, unknown> {
   const reading = read ?? NO_READING;
-  return { ...record, ...Object.fromEntries(READER_FIELDS.map((field) => [field, reading[field]])) };
+  const own: Record<string, unknown> = { ...record, ...Object.fromEntries(READER_FIELDS.map((field) => [field, reading[field]])) };
+  delete own.readAhead; // the owners' reading on their own page (the Messages page)
+  return own;
 }

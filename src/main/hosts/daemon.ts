@@ -312,14 +312,22 @@ export interface DaemonWatch {
 // `daemon.status`, read at each `ready` of the `machine` host and of the engine host (a new engine host, its pid, its
 // build), never while the engine host is leaving: the read wakes a parked engine host (M5), and a quit's stop-all parks
 // it. The first read of the launch decides the build check.
+const STATUS_AGAIN_MS = 10_000;
 export function watchDaemon(deps: DaemonWatchDeps): DaemonWatch {
   let current: DaemonStatus | null = null;
   let checked = false;
   let stopped = false;
+  let machineReady = false;
+  let again: ReturnType<typeof setTimeout> | null = null;
   const read = async () => {
     const answer = await deps.hosts.dispatch('machine', 'daemon.status', undefined);
     if (stopped) return;
-    if (!answer.ok) return deps.log(`[hosts] daemon.status: ${answer.error.code} ${answer.error.message}`);
+    if (!answer.ok) {
+      deps.log(`[hosts] daemon.status: ${answer.error.code} ${answer.error.message}`);
+      // a service too busy to answer becomes ready no second time: without this its build would go unchecked
+      if (answer.error.code === 'timeout' && machineReady) again ??= setTimeout(() => ((again = null), machineReady && !stopped && void read()), STATUS_AGAIN_MS);
+      return;
+    }
     current = answer.value as DaemonStatus;
     deps.onChange(current);
     if (checked) return;
@@ -335,7 +343,6 @@ export function watchDaemon(deps: DaemonWatchDeps): DaemonWatch {
     const answer = await deps.hosts.dispatch('machine', 'daemon.restart', undefined);
     if (!answer.ok) deps.log(`[hosts] daemon.restart: ${answer.error.code} ${answer.error.message}`);
   };
-  let machineReady = false;
   const onReady = (owner: 'machine' | 'engine-host') =>
     deps.hosts.onState(owner, (state) => {
       if (owner === 'machine') machineReady = state.state === 'ready';
@@ -347,6 +354,7 @@ export function watchDaemon(deps: DaemonWatchDeps): DaemonWatch {
     refresh: () => void (machineReady && !stopped && read()),
     stop() {
       stopped = true;
+      if (again !== null) clearTimeout(again);
       for (const off of offs) off();
     },
   };

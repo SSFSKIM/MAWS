@@ -1,6 +1,6 @@
 // E3's renderer registrations, from App.tsx's E3 block (E3 execution document, Interfaces "Renderer"): the Side pane as
 // a panel tool, never unregistered (a registration's disposer closes the tool's tabs, which StrictMode's effect replay
-// would do, C8a's rule); the comment composer into E5's seam, in place of its placeholder sheet (since P2-E1 the sheet or
+// would do, C8a's rule); the comment composer into E5's seam (since P2-E1 the sheet or
 // the comment card, by the producer's placement); the transcript's summary-row action; and the side questions'
 // completions, which patch the pane's store whether or not the question view is on screen (P5 O7 M8: and a remote
 // session's reopened stream, which lists its log again). UX wave U5a: a session that leaves the window's session store

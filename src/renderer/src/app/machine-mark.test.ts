@@ -3,11 +3,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
+import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { phaseOf, useLinkPhase } from './machine-mark';
 
+const THIRD_MACHINE = 'ThirdMachineRef0000000' as MachineRef;
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const studio = (over: Partial<MachineState>): MachineState => ({ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: ago(0), generation: 1, ...over });
@@ -45,6 +47,17 @@ describe('the phase as time passes', () => {
     act(() => vi.advanceTimersByTime(1));
     expect(result.current).toBe('offline');
     expect(vi.getTimerCount(), 'nothing left to wait for').toBe(0);
+    unmount();
+  });
+
+  it('two machines whose links dropped at different moments each turn offline at their own minute', () => {
+    const other = studio({ ref: THIRD_MACHINE, name: 'Mini', state: 'down', since: ago(10_000) });
+    roster(studio({ state: 'down', since: ago(30_000) }), other);
+    const { result, unmount } = renderHook(() => [useLinkPhase(OTHER_MACHINE), useLinkPhase(THIRD_MACHINE)]);
+    act(() => vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS - 30_000));
+    expect(result.current).toEqual(['offline', 'reconnecting']);
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(result.current).toEqual(['offline', 'offline']);
     unmount();
   });
 

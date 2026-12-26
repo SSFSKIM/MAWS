@@ -1,7 +1,6 @@
 // P4-A2 (X35): what a document editor draws of the agent's provisional layer and presence, sampled on every DOM change
 // by a page-side recorder, so a spec judges the sequence (presence before the layer, the layer before the write, the
-// swap without a gap or a double) and not a moment. Shared by the unpaid run (e2e/document-provisional.spec.ts) and
-// the paid one (e2e/document-provisional-live.spec.ts).
+// swap without a gap or a double) and not a moment (e2e/document-provisional.spec.ts).
 import type { Page } from '@playwright/test';
 
 /** One change of what the editor under the recorder's root draws. */
@@ -11,20 +10,18 @@ export interface DrawnSample {
   // block it sits in (the nearest `[data-id]` ancestor, or '' when it stands between blocks)
   provisional: { id: string; op: string; by: string; text: string; color: string; inBlock: string }[];
   outlines: string[]; // the presence outlines' names
-  // the top-level blocks' own text by id (the layer's widgets and the cursor labels left out): every one, or only those
-  // the recorder was given
+  // the top-level blocks' own text by id (the layer's widgets and the cursor labels left out)
   blocks: Record<string, string>;
 }
 
 /**
  * Records, from now on, every change of what the editor at `rootSelector` draws; answers the samples so far. It observes
  * the editor's root alone (the attributes the layer and presence draw with, the text, the nodes), so the page's other
- * surfaces cost it nothing. `blocks` names the top-level blocks whose text each sample keeps, for a long document whose
- * every sample would otherwise clone the whole of it; without it, every top-level block's.
+ * surfaces cost it nothing.
  */
-export async function recordDrawing(page: Page, rootSelector: string, options: { blocks?: string[] } = {}): Promise<() => Promise<DrawnSample[]>> {
+export async function recordDrawing(page: Page, rootSelector: string): Promise<() => Promise<DrawnSample[]>> {
   await page.evaluate(
-    ({ selector, only }) => {
+    (selector) => {
       const samples: DrawnSample[] = [];
       let last = '';
       (window as unknown as { __drawn: DrawnSample[] }).__drawn = samples;
@@ -45,8 +42,7 @@ export async function recordDrawing(page: Page, rootSelector: string, options: {
         const el = root;
         if (!el) return;
         const blocks: Record<string, string> = {};
-        const read = only ? only.map((id) => el.querySelector(`:scope > [data-id="${CSS.escape(id)}"]`)) : Array.from(el.querySelectorAll(':scope > [data-id]'));
-        for (const block of read) if (block) blocks[block.getAttribute('data-id') ?? ''] = own(block);
+        for (const block of Array.from(el.querySelectorAll(':scope > [data-id]'))) blocks[block.getAttribute('data-id') ?? ''] = own(block);
         const drawn: Omit<DrawnSample, 'at'> = {
           provisional: Array.from(el.querySelectorAll<HTMLElement>('[data-provisional]')).map((node) => ({
             id: node.getAttribute('data-provisional') ?? '',
@@ -70,7 +66,7 @@ export async function recordDrawing(page: Page, rootSelector: string, options: {
         if (!root?.isConnected) sample();
       }).observe(document.body, { subtree: true, childList: true });
     },
-    { selector: rootSelector, only: options.blocks ?? null },
+    rootSelector,
   );
   return () => page.evaluate(() => (window as unknown as { __drawn: DrawnSample[] }).__drawn);
 }

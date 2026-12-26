@@ -31,7 +31,7 @@ token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
 [[ -z $token ]] || headers+=("Authorization: Bearer $token")
 # curl reads these headers from stdin, never argv (visible in process listings). A here-string, not a pipe: the shell
 # writes it before curl starts, so a curl that exits without reading stdin can't fail the call under pipefail through
-# printf's SIGPIPE (mawsd-pack.test.mjs's fake curl, static on run 42475844068).
+# printf's SIGPIPE (static on run 42475844068).
 api_fetch() { fetch -H @- "$@" <<<"$(printf '%s\n' "${headers[@]}")"; }
 api=https://api.github.com/repos/$repo/releases
 api_fetch -H 'Accept: application/vnd.github+json' -o "$work/release.json" "$api/tags/$tag_path" || fail 'release lookup'

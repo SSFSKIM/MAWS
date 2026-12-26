@@ -54,7 +54,7 @@ export interface SessionHostDeps {
   // what the transport signals a lost host's child with (the orphan sweep's own in production)
   child?: { isAlive(pid: number): boolean; procStartOf(pid: number): string | null; signal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void; graceMs?: number };
   onConnection?(connection: HostConnection): void; // tests: each writer connection as it is made
-  hostArgs?: string[]; // tests: the binary's test seams (`--ring-cap-bytes`), after its own arguments
+  hostArgs?: string[]; // tests: the binary's test seams (`--spawn-delay-ms`), after its own arguments
 }
 
 export interface StartedHost {

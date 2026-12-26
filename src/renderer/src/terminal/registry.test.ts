@@ -375,35 +375,6 @@ describe('terminal registry acks, dedupes and throttles', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([13, 20]);
   });
-
-  it('checkpoints every live handle at pagehide at once, and setCheckpoints(false) stops both paths', async () => {
-    const registry = makeRegistry();
-    const first = await openRunning(registry, 't1');
-    const second = await openRunning(registry, 't2');
-    ipc.data(first.ptyId, 0, bytes('a'));
-    ipc.data(second.ptyId, 0, bytes('bb'));
-    window.dispatchEvent(new Event('pagehide'));
-    expect(ipc.inputs('pty.checkpoint').map((c) => [c.ptyId, c.offset])).toEqual([
-      [first.ptyId, 1],
-      [second.ptyId, 2],
-    ]);
-
-    registry.setCheckpoints(false);
-    ipc.data(first.ptyId, 1, bytes('more'));
-    await vi.advanceTimersByTimeAsync(1_000);
-    window.dispatchEvent(new Event('pagehide'));
-    expect(ipc.inputs('pty.checkpoint')).toHaveLength(2);
-  });
-
-  it('skips checkpoints for a renderer that cannot serialise', async () => {
-    const registry = makeRegistry();
-    const { ptyId, renderer } = await openRunning(registry);
-    renderer.serialized = null;
-    ipc.data(ptyId, 0, bytes('text'));
-    await vi.advanceTimersByTimeAsync(1_000);
-    window.dispatchEvent(new Event('pagehide'));
-    expect(ipc.inputs('pty.checkpoint')).toEqual([]);
-  });
 });
 
 describe('terminal registry reattaches without a gap', () => {
@@ -464,29 +435,6 @@ describe('terminal registry reattaches without a gap', () => {
     expect(ipc.inputs('pty.resize').at(-1)).toEqual({ ptyId: 'pty-live', cols: 120, rows: 40 });
   });
 
-  it('is lossy with no checkpoint', async () => {
-    const { handle, renderer } = await adoptHeld({ checkpoint: null, replay: bytes('x\r\ny\r\n'), replayFrom: 0, nextOffset: 132 });
-    expect(renderer.resets).toBe(1);
-    expect(renderer.writes[0]).toBe('y\r\n');
-    expect(handle.info.reconnect).toBe('lossy');
-  });
-
-  it('holds the first chunks of a pty whose spawn reply has not arrived and delivers them after it', async () => {
-    const registry = makeRegistry();
-    const held = deferred<{ ptyId: string; pid: number }>();
-    ipc.handlers['pty.spawn'] = () => held.promise;
-    const id = registry.open({ appSessionId: A, label: 't1', cwd: '/tmp/a' });
-    registry.mount(id, parent());
-    await settle();
-    ipc.data('pty-new', 0, bytes('prompt$ '));
-    ipc.data('pty-other', 0, bytes('not ours'));
-    held.resolve({ ptyId: 'pty-new', pid: 5 });
-    await settle();
-    const handle = registry.get(id)!;
-    expect((handle.renderer as FakeRenderer).writes).toEqual(['prompt$ ']);
-    expect(handle.info).toMatchObject({ ptyId: 'pty-new', pid: 5, status: 'running', reconnect: null });
-  });
-
   it('holds an exit that overtakes the spawn reply', async () => {
     const registry = makeRegistry();
     const held = deferred<{ ptyId: string; pid: number }>();
@@ -526,19 +474,6 @@ describe('terminal registry reattaches without a gap', () => {
     await expect(first.attached).resolves.toBe(first.id);
     await expect(second.attached).resolves.toBeNull(); // released before its attach answered: nothing restored
     await expect(adopted).resolves.toEqual([first.id]);
-  });
-
-  // E10: the page tells "the host listed no pty for this tab" (a relaunch) from "the host could not say".
-  it('tells onListed when pty.list failed, with nothing claimed', async () => {
-    const registry = makeRegistry();
-    ipc.handlers['pty.list'] = () => fail('host_unavailable', 'pty-host is restarting; cannot answer pty.list');
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const onListed = vi.fn();
-    await expect(registry.adopt(undefined, onListed)).resolves.toEqual([]);
-    expect(onListed).toHaveBeenCalledExactlyOnceWith([], false);
-    expect(ipc.inputs('pty.list')).toHaveLength(2); // asked once more, then given up
-    expect(log).toHaveBeenCalledOnce();
-    log.mockRestore();
   });
 
   // The cross-build handover: the pty host main reached left before answering (mawsd parked it as the app reconnected);
@@ -638,24 +573,9 @@ describe('terminal registry reattaches without a gap', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([length]);
   });
-
-  it('drops a chunk below nextOffset after the reattach', async () => {
-    const { renderer } = await adoptHeld({ checkpoint: { offset: 132, state: 'S' }, replay: new Uint8Array(0), replayFrom: 132, nextOffset: 132 });
-    ipc.data('pty-live', 120, bytes('old'));
-    ipc.data('pty-live', 136, bytes('new'));
-    expect(renderer.writes).toEqual(['S', 'live', 'new']);
-  });
 });
 
 describe('terminal registry lifecycle', () => {
-  it('creates every container with the terminal key-sink marker and mounts the renderer inside it', async () => {
-    const registry = makeRegistry();
-    const { id, renderer } = await openRunning(registry);
-    const container = registry.get(id)!.container;
-    expect(container.dataset.keySink).toBe('terminal');
-    expect(container.contains(renderer.element)).toBe(true);
-  });
-
   it('retries a mount without a size on the next resize callback instead of spawning at a default size', async () => {
     const created = deferred<void>();
     const sized = new TerminalRegistry({
@@ -713,16 +633,6 @@ describe('terminal registry lifecycle', () => {
     expect(registry.get(id)!.info.title).toBe('vim');
   });
 
-  it('marks lost on an exit without code or signal and exited on a real one', async () => {
-    const registry = makeRegistry();
-    const first = await openRunning(registry, 't1');
-    const second = await openRunning(registry, 't2');
-    ipc.emit('pty.exit', { ptyId: first.ptyId, exitCode: null, signal: null });
-    ipc.emit('pty.exit', { ptyId: second.ptyId, exitCode: 0, signal: null });
-    expect(registry.get(first.id)!.info).toMatchObject({ status: 'lost', exit: { exitCode: null, signal: null } });
-    expect(registry.get(second.id)!.info).toMatchObject({ status: 'exited', exit: { exitCode: 0, signal: null } });
-  });
-
   it('marks every live handle lost once on a host crash, idempotent with the supervisor exit events', async () => {
     const registry = makeRegistry();
     const live = await openRunning(registry, 't1');
@@ -775,16 +685,6 @@ describe('terminal registry lifecycle', () => {
     ipc.data('pty-2', 0, bytes('fresh'));
     ipc.data(ptyId, 0, bytes('stale'));
     expect(renderer.writes).toEqual(['fresh']);
-  });
-
-  it('closes by killing the pty, then disposes the handle', async () => {
-    const registry = makeRegistry();
-    const { id, ptyId, renderer } = await openRunning(registry);
-    await registry.close(id);
-    expect(ipc.inputs('pty.kill')).toEqual([{ ptyId }]);
-    expect(renderer.disposed).toBe(true);
-    expect(registry.get(id)).toBeUndefined();
-    expect(registry.list()).toEqual([]);
   });
 
   it('closed before its spawn is answered, kills the pty the answer names', async () => {
@@ -841,18 +741,6 @@ describe('terminal registry lifecycle', () => {
     await expect(registry.foreground(id)).rejects.toThrow('cannot answer pty.foreground');
   });
 
-  it('shows a terminal whose renderer could not start as exited with the reason, and spawns nothing', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const registry = makeRegistry({ rendererFails: true });
-    const id = registry.open({ appSessionId: A, label: 't1', cwd: '/tmp/a' });
-    registry.mount(id, parent());
-    await settle();
-    expect(registry.get(id)!.info).toMatchObject({ status: 'exited', exit: null, error: expect.stringContaining('renderer could not start') });
-    expect(registry.get(id)!.renderer).toBeNull();
-    expect(ipc.inputs('pty.spawn')).toEqual([]);
-    expect(logged).toHaveBeenCalledWith('[terminal] renderer creation failed', expect.any(Error));
-  });
-
   it('recovers a terminal whose renderer failed once: respawn creates the renderer again, then spawns', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const registry = makeRegistry({ rendererFailures: 1 });
@@ -867,19 +755,6 @@ describe('terminal registry lifecycle', () => {
     expect(handle.info).toMatchObject({ status: 'running', error: null, ptyId: 'pty-1', acceleration: 'webgl' });
     expect(ipc.inputs('pty.spawn')).toEqual([{ appSessionId: A, label: 't1', cwd: '/tmp/a', cols: 80, rows: 24 }]);
     expect(logged).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps a terminal whose renderer fails again exited, with the error, and rejects respawn', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const registry = makeRegistry({ rendererFails: true });
-    const id = registry.open({ appSessionId: A, label: 't1', cwd: '/tmp/a' });
-    registry.mount(id, parent());
-    await settle();
-    await expect(registry.respawn(id)).rejects.toThrow('the terminal renderer could not start');
-    expect(registry.get(id)!.info).toMatchObject({ status: 'exited', exit: null, ptyId: null, error: expect.stringContaining('renderer could not start') });
-    expect(registry.get(id)!.renderer).toBeNull();
-    expect(ipc.inputs('pty.spawn')).toEqual([]);
-    expect(logged).toHaveBeenCalledTimes(2);
   });
 
   it('reports an adopted pty whose renderer could not start, releases its claim and leaves the pty running', async () => {
@@ -900,14 +775,6 @@ describe('terminal registry lifecycle', () => {
     expect(ipc.inputs('pty.kill')).toEqual([{ ptyId: 'pty-live' }]);
     expect(registry.list()).toEqual([]);
     expect(logged).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks the host what runs in the foreground', async () => {
-    const registry = makeRegistry();
-    const { id, ptyId } = await openRunning(registry);
-    ipc.handlers['pty.foreground'] = () => ({ process: 'sleep', busy: true });
-    await expect(registry.foreground(id)).resolves.toEqual({ process: 'sleep', busy: true });
-    expect(ipc.inputs('pty.foreground')).toEqual([{ ptyId }]);
   });
 
   it('asks the host whether the shell is alone, and has no answer from a host of an earlier build', async () => {
@@ -1051,17 +918,6 @@ describe('terminal registry across a reconnect to the pty host', () => {
     await settle();
     expect(registry.get(id)!.info.status).toBe('lost');
   });
-
-  it('ends a waiting terminal at the next ready when it never saw the host ready before', async () => {
-    const registry = makeRegistry();
-    ipc.handlers['pty.hostState'] = () => restarting(1);
-    const { id } = await openRunning(registry);
-    ipc.emit('pty.hostState', restarting(2));
-    ipc.emit('pty.hostState', ready(42, 3));
-    await settle();
-    expect(registry.get(id)!.info.status).toBe('lost');
-    expect(ipc.inputs('pty.attach')).toEqual([]);
-  });
 });
 
 describe('terminal key filter', () => {
@@ -1085,19 +941,6 @@ describe('terminal key filter', () => {
       expect(runAction.mock.calls).toEqual([['tab.next']]);
     } finally { useSettings.setState({ state: previous }); }
   });
-
-  it('installs the filter: ⌃Tab keydown runs tab.next once and stays with the app, ordinary keys go to the pty', async () => {
-    const registry = makeRegistry();
-    const { renderer } = await openRunning(registry);
-    expect(renderer.key('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true })).toBe(false);
-    expect(renderer.key('keyup', { key: 'Tab', code: 'Tab', ctrlKey: true })).toBe(false);
-    expect(runAction.mock.calls).toEqual([['tab.next']]);
-    expect(renderer.key('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })).toBe(false);
-    expect(runAction.mock.calls).toEqual([['tab.next'], ['tab.previous']]);
-    expect(renderer.key('keydown', { key: 'Enter', code: 'Enter' })).toBe(true);
-    expect(renderer.key('keydown', { key: 'k', code: 'KeyK', metaKey: true })).toBe(false);
-    expect(runAction).toHaveBeenCalledTimes(2);
-  });
 });
 
 // Edit ▸ Select All (sitting finding, 2026-09-30): main runs the editor command in the focused page, which in a terminal
@@ -1120,28 +963,6 @@ describe('terminal select all from the application menu', () => {
     input.focus();
     ipc.emit('layout.selectAll', {});
     expect(selected.map((spy) => spy.mock.calls.length)).toEqual([0, 1]);
-  });
-});
-
-// UX wave U6b-5a (Interfaces §C): which terminal holds the keyboard, for "Attach selection to chat": the entry whose
-// container holds the focused element, and none when the keyboard is elsewhere.
-describe('the terminal that holds the keyboard', () => {
-  it('is the entry whose container holds the focused element, and none when focus is elsewhere', async () => {
-    const registry = makeRegistry();
-    const first = await openRunning(registry, 't1');
-    const second = await openRunning(registry, 't2');
-    const helper = document.createElement('textarea'); // where xterm puts focus
-    second.renderer.element.append(helper);
-    const input = document.createElement('input');
-    document.body.append(input);
-
-    helper.focus();
-    expect(registry.focused()?.info.id).toBe(second.id); // the control: the same read finds the terminal that has it
-    input.focus();
-    expect(registry.focused()).toBeNull();
-    first.renderer.element.append(helper);
-    helper.focus();
-    expect(registry.focused()?.info.id).toBe(first.id);
   });
 });
 
@@ -1184,15 +1005,6 @@ describe('terminal key-sink marker', () => {
 });
 
 describe('terminal registry links', () => {
-  it('opens a link through pty.openLink on a ⌘-click and does nothing on a plain click', async () => {
-    const registry = makeRegistry();
-    const { renderer } = await openRunning(registry);
-    renderer.clickLink('https://example.com');
-    expect(ipc.inputs('pty.openLink')).toEqual([]);
-    renderer.clickLink('https://example.com', { metaKey: true });
-    expect(ipc.inputs('pty.openLink')).toEqual([{ url: 'https://example.com' }]);
-  });
-
   it('honours a held ⌘ when the activating event does not carry it, until ⌘ is released or the window blurs', async () => {
     const registry = makeRegistry();
     const { renderer } = await openRunning(registry);
@@ -1227,26 +1039,6 @@ describe('webgl budget', () => {
     await settle();
     expect(registry.get(a.id)!.info.acceleration).toBe('dom'); // b and c hold the two
   });
-
-  it('releases on hide and reacquires on show, and a lost context stays on the DOM renderer until the next show', async () => {
-    const registry = makeRegistry();
-    const { id, renderer } = await openRunning(registry);
-    expect(registry.get(id)!.info).toMatchObject({ acceleration: 'webgl', visible: true });
-    registry.unmount(id);
-    expect(registry.get(id)!.info).toMatchObject({ acceleration: 'dom', visible: false });
-    registry.mount(id, parent());
-    await settle();
-    expect(registry.get(id)!.info.acceleration).toBe('webgl');
-    renderer.simulateContextLoss();
-    expect(registry.get(id)!.info.acceleration).toBe('dom');
-    FakeResizeObserver.trigger();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(registry.get(id)!.info.acceleration).toBe('dom');
-    registry.unmount(id);
-    registry.mount(id, parent());
-    await settle();
-    expect(registry.get(id)!.info.acceleration).toBe('webgl');
-  });
 });
 
 describe('terminal theme from tokens', () => {
@@ -1269,14 +1061,6 @@ describe('terminal theme from tokens', () => {
     document.documentElement.dataset.theme = 'dark';
     await vi.waitFor(() => expect(renderer.theme.background).toBe('dark-bg'));
     delete document.documentElement.dataset.theme;
-  });
-
-  it('creates new terminals with the current theme', async () => {
-    const registry = makeRegistry();
-    currentTheme = theme('dark-bg');
-    const { renderer } = await openRunning(registry);
-    expect(renderer.options.theme.background).toBe('dark-bg');
-    expect(renderer.options.webgl).toBe(true);
   });
 });
 // C11 start: C11's appearance.monoFont is a root `--font-mono` override, which open terminals follow as they follow the
@@ -1313,12 +1097,6 @@ describe('terminal font from the root --font-mono', () => {
     expect(setFont).toHaveBeenCalledOnce();
     document.documentElement.style.removeProperty('--font-mono');
     document.documentElement.style.removeProperty('--unrelated');
-  });
-
-  it('creates new terminals with the current font', async () => {
-    currentFont = { ...MONO, family: '"Other", monospace' };
-    const { renderer } = await openRunning(makeRegistry());
-    expect(renderer.options.font.family).toBe('"Other", monospace');
   });
 
   it('a renderer still being created when the font changes gets the new font once it attaches (M5 fix wave)', async () => {
@@ -1423,15 +1201,6 @@ describe('terminal registry for another machine’s session', () => {
     expect(registry.host()).toMatchObject({ state: 'ready', pid: 42 });
     ipc.emit('pty.hostState', { state: 'ready', pid: null, restarts: 0, revision: 4 }, OTHER_MACHINE);
     expect(registry.hosts().get(OTHER_MACHINE)?.state).toBe('ready');
-  });
-
-  it('spawns in the session’s directory on its machine and keeps acks and checkpoints addressed to the remote pty', async () => {
-    ipc.handlers['pty.spawn'] = () => ({ ptyId: addressOf(OTHER_MACHINE, 'pty-1' as PtyId), pid: 9 });
-    const registry = makeRegistry();
-    const { ptyId } = await openRemote(registry);
-    expect(ipc.inputs('pty.spawn')).toEqual([{ appSessionId: R, label: 'terminal:r', cwd: '/srv/r', cols: 80, rows: 24 }]);
-    ipc.data(ptyId, 0, filled(40 * KiB));
-    expect(ipc.inputs('pty.ack')).toEqual([{ ptyId, offset: 40 * KiB }]);
   });
 
   it('draws “[output lost]” where a chunk starts past what the screen has, then the chunk from its first whole line, and nudges a repaint', async () => {

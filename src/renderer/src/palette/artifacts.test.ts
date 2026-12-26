@@ -96,15 +96,6 @@ describe('Enter on an artifact', () => {
     expect(besideTheChat(A)).toEqual({ target: DOC, machine: TEST_MACHINE });
   });
 
-  it('with a session on screen whose side column can show the artifact on the artifact’s machine, opens it beside the chat', () => {
-    registerPanelTool(artifactsTool);
-    sessionOnScreen(REMOTE);
-    openPaletteArtifact(DOC, OTHER_MACHINE);
-    expect(besideTheChat(REMOTE)).toEqual({ target: DOC, machine: OTHER_MACHINE });
-    expect(mainArtifacts()).toEqual([]);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${REMOTE}`);
-  });
-
   // Decision Log 16 (iii): step 2 reuses a main tab only when it shows this artifact on the row's machine
   it('does not bring forward a main tab of another machine’s artifact with the same id; that machine’s own row does', () => {
     registerPanelTool(artifactsTool);

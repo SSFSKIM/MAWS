@@ -1,22 +1,20 @@
-// Any other tool's detail: its input as JSON and its result (text, or the blocks), both bounded.
+// Any other tool's detail: its fields, then its result (text, or the blocks), both bounded, and the raw data one press
+// further.
 import { resultText } from '../../model/cells';
-import { DETAIL } from '../../model/copy';
 import type { Cell, CellDetail } from '../../model/rows';
-import { json, ResultBlocks } from './McpDetail';
+import { Fields, fieldsOf } from './Fields';
+import { RawData, ResultBlocks } from './McpDetail';
 import { isRead, spilledOr, SpillLoader } from './Spill';
 import { Output } from './Truncated';
 
 type Generic = Extract<CellDetail, { kind: 'generic' }>;
 
 export function GenericDetail({ cell, detail }: { cell: Cell; detail: Generic }) {
-  const input = json(detail.input);
   const onlyText = typeof detail.result === 'string' || detail.result.every((block) => block.type === 'text');
   const result = onlyText ? resultText(detail.result) : null;
   return (
     <div className="transcript-generic" data-error={detail.isError ? '' : undefined}>
-      <div className="transcript-detail-label">{DETAIL.input}</div>
-      <Output text={input} />
-      <div className="transcript-detail-label">{DETAIL.result}</div>
+      <Fields fields={fieldsOf(detail.input)} />
       {isRead(detail.spill) ? (
         <Output text={spilledOr(detail.spill, '')} className={detail.isError ? 'transcript-stderr' : undefined} />
       ) : result !== null ? (
@@ -25,6 +23,7 @@ export function GenericDetail({ cell, detail }: { cell: Cell; detail: Generic })
         <ResultBlocks cell={cell} blocks={detail.result as Exclude<Generic['result'], string>} />
       )}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
+      <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />
     </div>
   );
 }

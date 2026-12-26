@@ -11,39 +11,53 @@
 // file is text. An upload arrives as the image's bytes under one of those four types, held to 5 MiB here before the
 // service, which checks them against the type's signature, sees them. A video (the question sheet's C9, Track V) is
 // asked by its own name, `?video=`, and goes out as its stored type only once its first bytes have been read as that
-// type, a page at a time.
+// type, a page at a time. A session's previous questions (the question sheet's C11) are the service's own answers, null
+// for none, and a text or an image one captured goes out as any body does. An answer to a question asked with the tool
+// before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md) is lane A's, by its own service.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, kindOfBytes } from '@shared/attached-files/kinds';
-import { SheetImageTypeSchema, type SheetLine } from '@shared/sheet/model';
+import { AskGivenSchema } from '@shared/sheet/asks';
+import { SheetImageTypeSchema, type SheetBody, type SheetLine } from '@shared/sheet/model';
+import type { AsksAccess } from './asks-access';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
 import { sendBytes, written } from './respond';
 import { SheetsUnavailable, type SheetAccess } from './sheets';
 
 export const PUT_BODY_MAX = 8 * 1024 * 1024; // fifty lines of 20,000 code points, with room
+export const ASK_BODY_MAX = 256 * 1024; // one ask's answers
 export const UPLOAD_BODY_MAX = 5 * 1024 * 1024; // the service's own bound, after the page's downscaling
 
-export type SheetRoute = Extract<Route, { kind: 'read' | 'body' | 'put' | 'upload' }>;
+export type SheetRoute = Extract<Route, { kind: 'read' | 'body' | 'closed' | 'closedQuestion' | 'closedBody' | 'put' | 'upload' | 'ask' }>;
 export type BodyRead = Buffer | 'too-large' | 'aborted';
 
 export interface SheetRoutesDeps {
   port(): number;
   sheets: SheetAccess;
+  asks: AsksAccess;
   hold(reason: string, standing?: boolean): () => void;
   readBody(req: IncomingMessage, max: number): Promise<BodyRead>;
   json(res: ServerResponse, status: number, value: unknown): void;
   refuse(res: ServerResponse, refused: Refusal): void;
 }
 
-export const isSheetRoute = (route: Route): route is SheetRoute => route.kind === 'read' || route.kind === 'body' || route.kind === 'put' || route.kind === 'upload';
+const SHEET_ROUTES: ReadonlySet<Route['kind']> = new Set<SheetRoute['kind']>(['read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'ask']);
+export const isSheetRoute = (route: Route): route is SheetRoute => SHEET_ROUTES.has(route.kind);
 
 // `paired()` asks again whether the credential the request was admitted with is still a paired browser's: a write's body
-// can finish after `mawsd sheet unpair`, so a put or an upload checks it once more immediately before the mutation is
+// can finish after `mawsd sheet unpair`, so a put, an upload or an ask's answer checks it once more immediately before the mutation is
 // handed to the service, and is refused 401 when it no longer holds.
 export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, req: IncomingMessage, res: ServerResponse, paired: () => boolean) => Promise<void> {
   const { json, refuse } = deps;
 
   const bytes = (res: ServerResponse, type: string, body: Buffer) => sendBytes(res, 200, { ...STANDING_HEADERS(deps.port()), 'Content-Type': type, 'Cache-Control': 'no-store' }, body);
+
+  // A body by the record's own account of it: plain text, one of the four raster types, or none (rule 4)
+  const send = (res: ServerResponse, body: SheetBody) => {
+    if (body.kind === 'text') return bytes(res, 'text/plain; charset=utf-8', Buffer.from(body.text, 'utf8'));
+    if (body.kind === 'image' && SheetImageTypeSchema.safeParse(body.mediaType).success) return bytes(res, body.mediaType, Buffer.from(body.data, 'base64'));
+    return refuse(res, refusal(404));
+  };
 
   // The question sheet's C9, Track V (E5, §I3): a video's bytes, a page at a time from the service, never held whole and
   // never ranged. The stored type and length go out only once the first page has been read and its first bytes are that
@@ -81,10 +95,20 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
         if (route.of === null) return refuse(res, refusal(404));
         if ('video' in route.of) return video(route.session, route.of.video, res);
         const service = await deps.sheets.service();
-        const body = await service.body(route.session, route.of);
-        if (body.kind === 'text') return bytes(res, 'text/plain; charset=utf-8', Buffer.from(body.text, 'utf8'));
-        if (body.kind === 'image' && SheetImageTypeSchema.safeParse(body.mediaType).success) return bytes(res, body.mediaType, Buffer.from(body.data, 'base64'));
-        return refuse(res, refusal(404));
+        return send(res, await service.body(route.session, route.of));
+      }
+      case 'closed': {
+        const service = await deps.sheets.service();
+        return json(res, 200, { closed: await service.closed(route.session) });
+      }
+      case 'closedQuestion': {
+        const service = await deps.sheets.service();
+        return json(res, 200, { question: await service.closedQuestion(route.session, route.id) });
+      }
+      case 'closedBody': {
+        if (route.ref === null) return refuse(res, refusal(404));
+        const service = await deps.sheets.service();
+        return send(res, await service.closedBody(route.session, route.id, route.ref));
       }
       case 'put': {
         const read = await deps.readBody(req, PUT_BODY_MAX);
@@ -111,6 +135,22 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
         const service = await deps.sheets.service();
         if (!paired()) return refuse(res, refusal(401));
         return json(res, 200, await service.upload(route.session, { mediaType: type.data, data: read.toString('base64') }));
+      }
+      case 'ask': {
+        const read = await deps.readBody(req, ASK_BODY_MAX);
+        if (read === 'aborted') return;
+        if (read === 'too-large') return refuse(res, refusal(413));
+        let body: unknown;
+        try {
+          body = JSON.parse(read.toString('utf8'));
+        } catch {
+          return refuse(res, refusal(400));
+        }
+        const given = AskGivenSchema.safeParse(body);
+        if (!given.success) return refuse(res, refusal(400));
+        const service = await deps.asks.service();
+        if (!paired()) return refuse(res, refusal(401));
+        return json(res, 200, await service.answer(given.data));
       }
     }
   }

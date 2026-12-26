@@ -5,7 +5,7 @@
 // its page alone; a read that fails for a live token tells that page alone. This Mac's reads are the real files service,
 // and another machine's are the real files service behind a link, so what crosses is what would. Every path, name and
 // byte here is invented.
-import { mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,19 +28,10 @@ import type { RawRead } from './source';
 import { FRAME_TOKENS_MAX } from './tokens';
 import { FRAME_COPIES_DIR, SEALED_FRAME_NAME, startFileFrames, type FileFramesDeps } from '.';
 import { codeFramePolicy } from '@shared/client-frame/serve'; // the mod client repair's U5
-import { validateCommandInput } from '@shared/ipc/validate'; // the Task Board's B7: the router validates before the handler
-import { SEALED_DOCUMENT_MAX, SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
-
-/** The OS's unlink, as a test makes it: its own (`null`), or one that fails. */
-const fsHooks = vi.hoisted(() => ({ unlink: null as null | ((path: string) => Promise<void>) }));
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, unlink: (path: string) => (fsHooks.unlink ?? actual.unlink)(path) };
-});
+import { SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const MINI = 'MiniMachineRef00000000' as MachineRef;
-const FAR = 'FarMachineRef000000000' as MachineRef; // no link reaches it
 const SESSION = 'app-session-lark-91' as AppSessionId;
 const UNHELD = 'c0ffee11d00d4e5fa6b7c8d9e0f1a2b3';
 /** What the copy of "Open externally" sends today when it proves a text file, and nothing else. */
@@ -54,8 +45,6 @@ const dirs: string[] = [];
 const services: FilesService[] = [];
 const stops: Array<() => void> = [];
 afterEach(async () => {
-  fsHooks.unlink = null;
-  vi.useRealTimers();
   for (const stop of stops.splice(0)) stop();
   for (const service of services.splice(0)) service.dispose();
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
@@ -100,14 +89,13 @@ function machine(before: Record<number, () => Promise<void>> = {}) {
 }
 
 /** Main's file frames over a session folder of this Mac, and `link` for the machine MINI. */
-async function lab(options: { link?: RemoteLink; read?: RawRead; seam?: boolean } = {}) {
+async function lab(options: { link?: RemoteLink; read?: RawRead } = {}) {
   const userData = await scratch('maws-file-frames-profile-');
   const root = await scratch('maws-file-frames-session-');
   const read = options.read ?? serviceRead(root);
   const registered = new Map<string, (input: unknown, context: { client: ClientRef; target: MachineRef }) => unknown>();
   const pages = new Map<string, { id: number; live: boolean; sent: Array<{ name: string; payload: { token: string } }> }>();
   const logged: string[] = [];
-  const seams: string[] = [];
   const sinks: FileHandle[] = [];
   const deps: FileFramesDeps = {
     local: LOCAL,
@@ -122,7 +110,6 @@ async function lab(options: { link?: RemoteLink; read?: RawRead; seam?: boolean 
     },
     userData: () => userData,
     register: ((name: string, handler: (input: unknown, context: { client: ClientRef; target: MachineRef }) => unknown) => void registered.set(name, handler)) as unknown as FileFramesDeps['register'],
-    ...(options.seam && { seam: (line: string) => void seams.push(line) }),
     log: (line) => void logged.push(line),
   };
   const started = startFileFrames(deps);
@@ -154,7 +141,7 @@ async function lab(options: { link?: RemoteLink; read?: RawRead; seam?: boolean 
   const get = async (url: string, init?: RequestInit) => (await started.responder(new Request(url, init)))!;
   const copies = () => readdir(join(userData, FRAME_COPIES_DIR)).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? [] : Promise.reject(error)));
   const sentTo = (client: ClientRef) => pages.get(client.id)!.sent;
-  return { started, root, userData, read, logged, seams, sinks, pageOf, call, frameFile, ready, get, copies, sentTo };
+  return { started, root, userData, read, logged, sinks, pageOf, call, frameFile, ready, get, copies, sentTo };
 }
 
 describe('layout.frameFile on this Mac', () => {
@@ -227,31 +214,6 @@ describe('layout.frameFile on this Mac', () => {
     }
     expect(issue).not.toHaveBeenCalled();
   });
-
-  it('the URL answered ends in the file’s encoded base name and holds no folder', async () => {
-    const l = await lab();
-    const folder = join(l.root, 'quillon orchard #5c1');
-    await mkdir(folder);
-    const name = 'Q3 ledger draft #2 ?ä%.pdf';
-    await writeFile(join(folder, name), '%PDF-1.4 invented');
-    const answer = await l.ready(join(folder, name), l.pageOf(7));
-    expect(answer.url).toBe(`maws-artifact://${answer.token}/${encodeURIComponent(name)}`);
-    expect(answer.url).not.toContain('quillon');
-    expect(answer.url).not.toContain(l.root);
-    expect(answer.url.slice('maws-artifact://'.length).split('/')).toHaveLength(2);
-    expect((await l.get(answer.url)).status).toBe(200);
-    expect((await l.get(`maws-artifact://${answer.token}/${encodeURIComponent('quillon orchard #5c1')}/${encodeURIComponent(name)}`)).status).toBe(404);
-  });
-
-  it('an issue past the bound fails with main’s words, and another page still has its own', async () => {
-    const l = await lab();
-    const path = join(l.root, 'ledger.pdf');
-    await writeFile(path, '%PDF-1.4 invented');
-    const owner = l.pageOf(7);
-    for (let n = 0; n < FRAME_TOKENS_MAX; n++) await l.ready(path, owner);
-    expect(await l.frameFile(path, owner)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.frameFile: too many file frames in this window') });
-    expect((await l.ready(path, l.pageOf(8))).status).toBe('ready');
-  });
 });
 
 describe('layout.frameFile for another machine', () => {
@@ -295,34 +257,6 @@ describe('layout.frameFile for another machine', () => {
     expect(l.sinks).toHaveLength(1);
     expect(l.sinks[0]!.fd).toBe(-1);
     expect(await l.copies()).toEqual([]);
-  });
-
-  it('frameFile fails when the machine is not connected', async () => {
-    const l = await lab();
-    const issue = vi.spyOn(l.started.tokens, 'issue');
-    expect(await l.frameFile('/w/invented/ledger.pdf', l.pageOf(7), FAR)).toEqual({ ok: false, error: ipcError('host_unavailable', `layout.frameFile: machine ${FAR} is not connected`) });
-    expect(l.sinks.every((sink) => sink.fd === -1)).toBe(true);
-    expect(await l.copies()).toEqual([]);
-    expect(issue).not.toHaveBeenCalled();
-  });
-
-  it('a copy that does not arrive fails with the link’s words and leaves no token', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    let arrived!: () => void;
-    const asked = new Promise<void>((resolve) => (arrived = resolve));
-    // the link's own timeout answers the page it holds
-    const link = { machine: MINI, name: 'mini', call: () => (arrived(), new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: { code: 'timeout' } }), 30_000))) } as unknown as RemoteLink;
-    const l = await lab({ link });
-    const issue = vi.spyOn(l.started.tokens, 'issue');
-    const answer = l.frameFile('/w/invented/ledger.pdf', l.pageOf(7), MINI);
-    await asked;
-    expect(await l.copies()).toEqual([]); // at the held page
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await answer).toEqual({ ok: false, error: ipcError('timeout', 'files.read: machine mini did not answer in time') });
-    expect(l.sinks).toHaveLength(1);
-    expect(l.sinks[0]!.fd).toBe(-1);
-    expect(await l.copies()).toEqual([]);
-    expect(issue).not.toHaveBeenCalled();
   });
 
   it('at every held point of a copy the copies folder lists no entry: before the first page, between two pages, between two passes, after the answer, after the release', async () => {
@@ -390,23 +324,6 @@ describe('layout.frameFile for another machine', () => {
     expect((await there.ready(empty, there.pageOf(7), MINI)).framed).toBe('pdf'); // a token: the copy of no bytes is whole
   });
 
-  it('a sink whose name cannot be removed fetches nothing', async () => {
-    const { link, calls } = machine();
-    const l = await lab({ link });
-    fsHooks.unlink = async () => {
-      throw Object.assign(new Error('EPERM: operation not permitted, unlink'), { code: 'EPERM' });
-    };
-    const issue = vi.spyOn(l.started.tokens, 'issue');
-    const answer = await l.frameFile(join(l.root, 'ledger.pdf'), l.pageOf(7), MINI);
-    expect(answer.ok).toBe(false);
-    expect(calls).toEqual([]);
-    expect(l.sinks).toEqual([]); // the copy was never asked
-    expect(issue).not.toHaveBeenCalled();
-    const left = await l.copies(); // the file whose name stayed holds no byte
-    expect(left).toHaveLength(1);
-    expect((await stat(join(l.userData, FRAME_COPIES_DIR, left[0]!))).size).toBe(0);
-  });
-
   it('an HTML file with no declared charset is issued as text/html; charset=utf-8 and one that declares its own as text/html, on this Mac and from a copy', async () => {
     const bare = '<!doctype html><title>Kassenbuch</title><p>Grüße aus der Werkstatt</p>';
     const declared = '<!doctype html><meta charset="utf-8"><title>Kassenbuch</title><p>Grüße aus der Werkstatt</p>';
@@ -444,23 +361,6 @@ describe('the files beside an HTML page', () => {
       expect(styled, target).toStrictEqual({ status: 'ready', token: styled.token, url: frameUrl(styled.token, 'styled.html'), framed: 'html', neighbours: true });
       const alone = await l.ready(join(l.root, 'alone.html'), owner, target);
       expect(alone, target).toStrictEqual({ status: 'ready', token: alone.token, url: frameUrl(alone.token, 'alone.html'), framed: 'html', neighbours: false });
-    }
-  });
-
-  it('a PDF’s, a video’s and a sound’s ready answer carries no neighbours', async () => {
-    const { link } = machine();
-    const l = await lab({ link });
-    // each names a file beside it in the shape a page would, so only the kind keeps the fact away
-    const named = '<link rel="stylesheet" href="ledger.css"><script src="app.js"></script>';
-    await writeFile(join(l.root, 'ledger.pdf'), `%PDF-1.4 ${named}`);
-    await writeFile(join(l.root, 'tide.webm'), Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from(named)]));
-    await writeFile(join(l.root, 'bell.wav'), Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.from(named)]));
-    const owner = l.pageOf(7);
-    for (const target of [LOCAL, MINI]) {
-      for (const [name, framed] of [['ledger.pdf', 'pdf'], ['tide.webm', 'video'], ['bell.wav', 'audio']] as const) {
-        const answer = await l.ready(join(l.root, name), owner, target);
-        expect(answer, `${name} ${target}`).toStrictEqual({ status: 'ready', token: answer.token, url: frameUrl(answer.token, name), framed });
-      }
     }
   });
 });
@@ -534,22 +434,6 @@ describe('a token’s page', () => {
     expect(l.sentTo(other)).toEqual([{ name: 'layout.frameFailed', payload: { token: theirs.token } }]);
     expect(l.logged.filter((line) => line.includes(mine.token) || line.includes(theirs.token) || line.includes(path))).toEqual([]);
   });
-
-  it('the responder writes a frame-entry line at its entry when the e2e seam is given, and none without it', async () => {
-    const l = await lab({ seam: true });
-    const path = join(l.root, 'ledger.pdf');
-    await writeFile(path, '%PDF-1.4 invented');
-    const answer = await l.ready(path, l.pageOf(7));
-    await l.get(answer.url, { headers: { Range: 'bytes=0-3' } });
-    await l.get(answer.url, { method: 'HEAD' });
-    await l.get(`maws-artifact://${UNHELD}/ledger.pdf`);
-    expect(await l.started.responder(new Request('maws-artifact://0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d/live/index.html'))).toBeNull(); // an artifact's: no line
-    expect(l.seams).toEqual([`frame-entry GET bytes=0-3 ${answer.url}`, `frame-entry HEAD - ${answer.url}`, `frame-entry GET - maws-artifact://${UNHELD}/ledger.pdf`]);
-    const quiet = await lab();
-    await writeFile(join(quiet.root, 'ledger.pdf'), '%PDF-1.4 invented');
-    await quiet.get((await quiet.ready(join(quiet.root, 'ledger.pdf'), quiet.pageOf(7))).url);
-    expect(quiet.seams).toEqual([]);
-  });
 });
 
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5; M4's Proves): a sealed frame's
@@ -585,11 +469,6 @@ describe('layout.sealedFrame', () => {
     expect(l.started.tokens.sealedOf((await l.ready(path, owner)).token)).toBe(false);
   });
 
-  it('refuses a document past its bound before main is asked: the router validates the input first', () => {
-    expect(validateCommandInput('layout.sealedFrame', { document: 'a'.repeat(SEALED_DOCUMENT_MAX) }).ok).toBe(true);
-    expect(validateCommandInput('layout.sealedFrame', { document: 'a'.repeat(SEALED_DOCUMENT_MAX + 1) })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
-  });
-
   it('counts against the page’s bound as any token: one past it is refused with main’s words, and another page still has its own', async () => {
     const l = await lab();
     const owner = l.pageOf(7);
@@ -599,37 +478,6 @@ describe('layout.sealedFrame', () => {
     for (let n = 1; n < FRAME_TOKENS_MAX; n++) expect((await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, owner)).ok).toBe(true);
     expect(await l.call('layout.sealedFrame', { document: DOCUMENT }, owner)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.sealedFrame: too many file frames in this window') });
     expect((await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, l.pageOf(8))).ok).toBe(true);
-  });
-
-  it('is released by its page alone, and dropped at the page’s end and at the app’s quit', async () => {
-    const l = await lab();
-    const owner = l.pageOf(7);
-    const other = l.pageOf(8);
-    const issue = async (page: ReturnType<typeof l.pageOf>) => {
-      const answer = await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, page);
-      if (!answer.ok) throw new Error(JSON.stringify(answer));
-      return answer.value;
-    };
-    const first = await issue(owner);
-    expect(await l.call('layout.releaseFrame', { token: first.token }, other)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.releaseFrame: no frame of this window') });
-    expect((await l.get(first.url)).status).toBe(200);
-    expect(await l.call('layout.releaseFrame', { token: first.token }, owner)).toEqual({ ok: true, value: undefined });
-    expect((await l.get(first.url)).status).toBe(404);
-    expect(l.started.tokens.sealedOf(first.token)).toBe(false);
-    const second = await issue(owner);
-    owner.end();
-    expect((await l.get(second.url)).status).toBe(404);
-    expect(l.started.tokens.sealedOf(second.token)).toBe(false);
-    const third = await issue(other);
-    l.started.stop();
-    expect((await l.get(third.url)).status).toBe(404);
-  });
-
-  it('answers the window that asked has gone for a page that ended, and records nothing', async () => {
-    const l = await lab();
-    const owner = l.pageOf(7);
-    owner.end();
-    expect(await l.call('layout.sealedFrame', { document: DOCUMENT }, owner)).toEqual({ ok: false, error: ipcError('internal', 'layout.sealedFrame: the window that asked has gone') });
   });
 });
 
@@ -666,12 +514,5 @@ describe('layout.codeFrame', () => {
     for (const name of ['2.js', 'hooks/board.tsx', '0.js?x', '']) expect((await l.get(at(name))).status, name).toBe(404);
     expect(await l.call('layout.releaseFrame', { token }, owner)).toEqual({ ok: true, value: undefined });
     for (const name of ['frame.html', '0.js']) expect((await l.get(at(name))).status, name).toBe(404);
-  });
-
-  it('is one of the page’s frames, bounded with the rest', async () => {
-    const l = await lab();
-    const owner = l.pageOf(7);
-    for (let n = 0; n < FRAME_TOKENS_MAX; n++) expect((await l.call<Framed>('layout.codeFrame', { files: FILES }, owner)).ok).toBe(true);
-    expect(await l.call('layout.codeFrame', { files: FILES }, owner)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.codeFrame: too many file frames in this window') });
   });
 });

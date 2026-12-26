@@ -60,8 +60,9 @@ import { progressKey, WorkflowReader, workflowProgressEvent, workflowProgressId 
 export const PROGRESS_EVERY = 100;
 // The host's start-up pass lists and watches but summarises nothing until main's `fs.scan { known }` arrives, so an
 // unchanged store costs main one readdir pass; a host that hears nothing from main (driven alone: tests, diagnostics)
-// summarises on its own after this long (M4 fix wave).
-export const START_SCAN_FALLBACK_MS = 3_000;
+// summarises on its own after this long (M4 fix wave). A slow start can take mawsd past it too, so the pass it starts
+// gives way to main's scan the moment that arrives (`pass`).
+const START_SCAN_FALLBACK_MS = 3_000;
 // The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is poked.
 export const RECONCILE_MS = 30_000;
 // The floor under a followed file's lost or late FSEvent (an overloaded fseventsd drops some outright): each file a
@@ -73,7 +74,7 @@ export const CONTEST_READ_BYTES = 16 * 1024 * 1024;
 // The task lists a rescan of tasks/ announces again: the most recently read, so the set is bounded over the host's
 // lifetime (debt wave 4). A list read longer ago than this misses only a rescan's announcement; reading it again
 // re-admits it, and a watched change to it is announced either way.
-export const READ_LISTS_CAP = 256;
+const READ_LISTS_CAP = 256;
 // How long a follow outlives its session's last interest (`host.interest`, the sessions some client holds open in a tab
 // or on screen) before it is stopped and its history let go: a followed transcript holds 0.25 to 1 MB of heap per MB of
 // JSONL (158 MB for 625 MB), and before this a follow lived as long as the host. Long enough that switching away and
@@ -160,7 +161,6 @@ export interface FsServiceOptions {
   openReader?: (locate: () => string | null) => FileReader; // tests record the reads; production is FsFileReader
   reconcileMs?: number;
   followStatMs?: number; // FOLLOW_STAT_MS
-  startScanFallbackMs?: number;
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
   releaseMs?: number; // FOLLOW_RELEASE_MS
@@ -288,7 +288,6 @@ export class FsService {
   private summarising = false;
   private commandsQueued = 0; // main's fs.scan passes enqueued and not yet begun
   private fallback: ReturnType<typeof setTimeout> | null = null;
-  private readonly startScanFallbackMs: number;
   // #913: whether main's first fs.scan has arrived, and the app ids a refusal was logged for (once each)
   private mainScanned = false;
   private readonly refusedLogged = new Set<AppSessionId>();
@@ -399,7 +398,6 @@ export class FsService {
     this.pins = new PinBudget(options.pinBudgetBytes ?? PIN_BUDGET_BYTES);
     this.indexBudget = options.indexBudgetBytes ?? INDEX_BUDGET_BYTES;
     this.agentRetryMs = options.agentRetryMs ?? AGENT_RETRY_MS;
-    this.startScanFallbackMs = options.startScanFallbackMs ?? START_SCAN_FALLBACK_MS;
     this.taskReader = new TaskReader(options.paths);
     this.discovery = new Discovery(options.paths, options.hooks);
     this.watcher = new StoreWatcher(options.paths, (change) => this.onChange(change), { watch: options.watch });
@@ -448,7 +446,7 @@ export class FsService {
       if (this.summarising || this.stopped) return;
       this.summarising = true;
       void this.enqueueScan(null, 'refresh').catch(logScanFailure);
-    }, this.startScanFallbackMs);
+    }, START_SCAN_FALLBACK_MS);
     this.registryRead = this.holders.start();
     // #913: settled however the first listing ends, so a failed one leaves reads as they were before (locatedOrListed)
     await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => this.firstListingEnded())]);
@@ -794,6 +792,12 @@ export class FsService {
     if (!probing()) return this.seamOf(appSessionId, journal, page);
     const info: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
     return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, page, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
+  }
+
+  /** Whether the session's history before `cursor`, which an answer of its history follow named, holds a message to the person (Follow.messageBefore). */
+  messageBefore(appSessionId: AppSessionId, cursor: EventId): boolean {
+    const held = this.follows.get(followKey(appSessionId, null)) ?? this.follows.get(historyKey(appSessionId));
+    return held?.follow.messageBefore(cursor) ?? false;
   }
 
   private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older', info?: AnswerInfo): Promise<EventId | null> {
@@ -2113,7 +2117,15 @@ export class FsService {
     const first = todo.filter((file) => held.has(file.sessionId));
     const rest = todo.filter((file) => !held.has(file.sessionId));
     let scanned = 0;
+    let gaveWay = false;
     const visit = async (file: ListedTranscript) => {
+      // main's fs.scan arrived while a refresh reads: it says what main already holds and reads the rest itself, so what
+      // this pass has not begun is left to it. On a slow machine mawsd's first scan can come after the fallback has fired,
+      // and a store of thousands was then read again whole, each transcript told to a mawsd that held it.
+      if (mode === 'refresh' && this.commandsQueued > 0) {
+        gaveWay = true;
+        return;
+      }
       visited.push(file.sessionId);
       const cached = this.summaries.get(file.sessionId);
       if (cached && cached.transcriptPath === file.path && matchesKnown(file, cached)) {
@@ -2131,7 +2143,7 @@ export class FsService {
     // a transcript the listing held and its summary then found missing is decided by a look too, before the answer
     await Promise.all([...looked, ...visited.flatMap((sessionId) => this.settling.get(sessionId)?.promise ?? [])]);
     const result = { projects: countSlugs(this.listed.values()), sessions: this.listed.size, changed: todo.length, durationMs: Math.round(performance.now() - started) };
-    if (!summarising) return result;
+    if (!summarising || gaveWay) return result; // the scan behind it reports its own progress and end
     this.send('fs.scanProgress', { scanned, total: todo.length });
     this.lastScanAt = new Date().toISOString();
     this.lastScan = result;

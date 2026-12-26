@@ -50,6 +50,7 @@ import { fakeServices, type FakeServices } from './fake-services';
 import type { FakeSminos } from './rl10/fake-sminos';
 import { PROJECT, sminos as connectSminos, type Fixture } from './sub-harness';
 import { endorsed, genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
+import { knownShell } from '../support/known-shell';
 
 const ORG = 'org-sheet';
 const TAILNET = '100.101.102.105';
@@ -237,7 +238,7 @@ export async function sheetWorld(
   };
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier, ...(options.doorResults === undefined ? {} : { FAKE_SMINOS_RESULTS: options.doorResults }) }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier, ...(options.doorResults === undefined ? {} : { FAKE_SMINOS_RESULTS: options.doorResults }) }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

@@ -2,8 +2,7 @@
 // after B2 lands"; §2 item 9; docs/doperpowers/plans/2026-10-19-p4-a2-agent-experience.md G2.7, G-R1 to G-R3): the
 // agent's slide publish seen as it is written on the installed engine. The product app (MAWS_HARNESS=0) with the installed
 // Claude Code (never patched, D-1) under a scratch CLAUDE_CONFIG_DIR under /tmp, through ClaudeUsage's relay, in default
-// permission mode, every permission given through the request card (as e2e/document-provisional-live.spec.ts, M8, whose
-// session helpers this file repeats). The deck is the owner's: created with `artifacts.create`, seeded through the
+// permission mode, every permission given through the request card. The deck is the owner's: created with `artifacts.create`, seeded through the
 // window's presentations seam, open in the panel's Artifacts tool beside the session, its one slide on the stage and
 // holding a date. One session, asked in its composer:
 //   1. reads the deck once and publishes a small warm-up change of that slide (another line's text), the card's "Allow
@@ -139,7 +138,7 @@ function scratch(): { root: string; config: string; repo: string; userData: stri
   return { root, config, repo, userData, engineId: engineId! };
 }
 
-// ---- the session (as e2e/document-provisional-live.spec.ts) ------------------------------------------------------------
+// ---- the session -------------------------------------------------------------------------------------------------------
 
 interface Live {
   page: Page;

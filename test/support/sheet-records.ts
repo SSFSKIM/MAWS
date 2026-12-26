@@ -137,6 +137,29 @@ export const closedAnswered = (id: string, picks: string[], key: string, at: str
   return closing(state, id, { how: 'answered', at, key, places, receipt: picks.join(', ') });
 };
 
+/** How a question closes under sminos of the set's version 7 (`closedWhole`): dismissed, withdrawn, or answered with this. */
+export type WholeOutcome = 'dismissed' | 'withdrawn' | { picks?: string[]; text?: string; images?: string[]; at?: string };
+
+/**
+ * An open question closed as sminos closes one from the set's version 7 on (the question sheet's C11; its §3, "A closed
+ * question is kept whole"), its outcome delivered: `closed/<id>.json`, the question as the record held it with its answer,
+ * written before the state that names the closing, whose own entry keeps the short form: the question's first 200
+ * characters and, for an answer, the receipt and the line the model was told.
+ */
+export function closeWhole(home: string, session: string, id: string, at: string, outcome: WholeOutcome): void {
+  const record = join(home, 'sheet', session);
+  const question = take(readJson(join(record, 'state.json')) as StoredState, id);
+  const how = typeof outcome === 'string' ? outcome : 'answered';
+  const key = `maws-closed-${id}`;
+  const { picks = [], text = '', images = [], at: given = at } = typeof outcome === 'string' ? {} : outcome;
+  mkdirSync(join(record, 'closed'), { recursive: true });
+  writeFileSync(join(record, 'closed', `${id}.json`), JSON.stringify({ v: 1, id, how, at, question, ...(how === 'answered' && { answer: { key, picks, text, images, at: given, by: 'maws' } }) }));
+  const start = [...question.question].slice(0, 200).join('');
+  const told = picks.length > 0 ? `${picks.join(', ')}.${text === '' ? '' : ` Their text: ${JSON.stringify(text)}`}` : `their text: ${JSON.stringify(text)}`;
+  const answered = { key, places: picks.map((pick) => question.options.findIndex((option) => option.label === pick) + 1), receipt: picks.length > 0 ? picks.join(', ') : [...text].slice(0, 80).join(''), answer: [...`${JSON.stringify(question.question)} → ${told}`].slice(0, 2000).join('') };
+  rewriteState(home, session, (state) => closing(state, id, { how, at, question: start, ...(how === 'answered' && answered), ...(how !== 'withdrawn' && { deliveredAt: at }) }));
+}
+
 /**
  * An open question answered with `picks` and applied by the tool (the question sheet's C5, M5), not yet delivered: closed
  * with its receipt as `closedAnswered` closes it, and its outcome pending for the main conversation, in the record's

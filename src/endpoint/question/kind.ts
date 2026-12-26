@@ -80,8 +80,6 @@ export type QuestionKindDeps = {
   log(line: string): void;
   /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
   hubReads(): boolean;
-  /** What the stamp carries as the revision of what a record holds; `QUESTION_PROJECTION` unless a suite says another. */
-  projection?: number;
 };
 
 const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null }, records: [] };
@@ -96,7 +94,6 @@ type Binding = { membership: string | null; listed: string | null; archived: str
 export class QuestionKind {
   readonly kind: StoreKind;
   readonly #deps: QuestionKindDeps;
-  readonly #projection: number;
   readonly #presses: QuestionPresses;
   readonly #words: SheetSessionWords;
   /** The latest stamp call's binding: a read takes it before its first await. */
@@ -109,7 +106,6 @@ export class QuestionKind {
 
   constructor(deps: QuestionKindDeps) {
     this.#deps = deps;
-    this.#projection = deps.projection ?? QUESTION_PROJECTION;
     this.#words = new SheetSessionWords(deps.kept, (line) => deps.log(line));
     const presses = (this.#presses = new QuestionPresses(deps));
     this.kind = {
@@ -164,7 +160,7 @@ export class QuestionKind {
     bound.listed = JSON.stringify(listed);
     bound.archived = JSON.stringify(this.#words.archived());
     bound.waits = this.#deps.hubReads();
-    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.archived, bound.waits]);
+    return digest([QUESTION_KIND, QUESTION_PROJECTION, true, listed, bound.membership, bound.archived, bound.waits]);
   }
 
   /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */

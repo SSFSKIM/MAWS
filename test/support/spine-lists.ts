@@ -1,6 +1,6 @@
 // The spine's commands as its root registers them through its bus (P5 O3-C's D32 list after the lane A fold; P5 O3-E: with
 // the checkouts; P5 O4: with the connectors and delivery, the library's reads and the catalog's machine half), pinned by src/services/spine-root.test.ts and served by mawsd's services front (P5 O3-D M2,
-// src/mawsd/front.test.ts), sorted.
+// src/mawsd/daemon-spine.test.ts), sorted.
 export const SPINE_COMMANDS = [
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §C): the connectors, their sign-in and
   // delivery, composed after the checkouts (CONNECTORS_COMMANDS below), interleaved here in sorted order
@@ -28,6 +28,7 @@ export const SPINE_COMMANDS = [
   'machine.op', 'machine.opQuery', // P5 O3-D M4: the services' operation ledger, opened only while the run holds spine.lock
   'machine.setupTrust', // P5 O7 M9: its guarded trust read (src/services/machine/setup.ts), with the session service
   'machineSettings.get', 'machineSettings.set', // P5 O3-D M5b (Interfaces §G): the machine half, for main's settings mirror
+  'messages.list', 'messages.overview', 'messages.read', // the Inbox
   'mods.list', 'mods.setFoldSummaries' /* UX wave U2b M4 */, 'mods.setSessionOverride',
   'ownerChannel.answered', 'ownerChannel.cancel', 'ownerChannel.folds' /* UX wave U2b M4 */, 'ownerChannel.markRead', 'ownerChannel.state',
   'peers.dirty', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.listing', // the Peers spec's M1: the machine's listing, only while the run holds spine.lock
@@ -42,10 +43,10 @@ export const SPINE_COMMANDS = [
   'session.launchMode', 'session.list', 'session.observedFacts',
   'session.projects.add', 'session.projects.addFolder', 'session.projects.link' /* the project registry */, 'session.projects.list', 'session.projects.relocate', 'session.projects.remove', 'session.projects.resolve', 'session.projects.update',
   'session.reader.update' /* P5 O8 M6a: a reader's own pinned, lastSeen and unread */, 'session.recentTurns', 'session.rename', 'session.replay.fixtures', 'session.replay.start', 'session.revealPath', 'session.search',
-  'session.setVisible', 'session.spawn', 'session.start', 'session.takeOver', 'session.takeOverPane', 'session.trust.check', 'session.update',
+  'session.setVisible', 'session.spawn', 'session.start', 'session.takeOver', 'session.takeOverPane', 'session.terminalRecord', 'session.trust.check', 'session.update',
   'session.visible', // P5 O3-D M5b: the visible set, for main's mirror
   'settings.engineApplied', 'settings.userEngineDefaults',
-  'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page
+  'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.closed', 'sheet.closedBody', 'sheet.closedQuestion' /* C11 */, 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
   'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.linked' /* B9 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
   'triage.act', 'triage.folders', 'triage.list', 'triage.setTerminalMod', 'triage.takeHidden', 'triage.terminalMod', 'triage.undo', // the attention sidebar

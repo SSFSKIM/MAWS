@@ -53,6 +53,7 @@ export interface Setup {
   // P5 O7 M9: whether the engine host's welcome lists `capability` (a host not connected is woken and asked once more),
   // and the tests' seam for the managed settings' root (machine-route.ts)
   hostLists(capability: string): Promise<boolean>;
+  shellAnswered?: () => boolean; // whether `env` is the login shell's own yet; absent, it is
   systemRoot?: string;
   // Observation set 4's review: the machine's ceiling over a session started from another machine (absent in the deps,
   // every mode refused), and the sessions whose launches another machine asked for (a fork, or the one run of an

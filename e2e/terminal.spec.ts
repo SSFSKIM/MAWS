@@ -17,7 +17,7 @@ import { PROFILE_VARIABLE } from '../test/support/shell-home';
 import { withNativeClipboard } from './support/clipboard';
 import { REPO_ROOT, test } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
+import { hideSideColumn, openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
 import { addressed } from './support/address'; // UX wave U6b-5a
 import { launchReady, turnsJournal } from './support/c7-replay'; // UX wave U6b-5a
 import { menu } from './support/menu'; // UX wave U6b-5a
@@ -353,7 +353,7 @@ test('keeps its buffer and process while the Terminal surface is hidden', async 
     await expect.poll(lastNumber, { timeout: 5_000 }).toBeGreaterThan(50);
     const before = await lastNumber();
 
-    await showSessionCards(h.page); // showing the floating cards hides every tool surface
+    await hideSideColumn(h.page); // the tab kept, its surface off the screen
     await expect(h.page.locator(`[data-terminal-id="${id}"]`), 'the hidden surface is unmounted').toHaveCount(0);
     expect(await h.info(id)).toMatchObject({ visible: false, status: 'running' });
     await sleep(5_000);
@@ -823,7 +823,7 @@ test('falls back to the DOM renderer on context loss and returns to WebGL on nex
     await h.run(id, 'echo AFTER-LOSS-$((6*7))');
     await h.expectLine(id, 'AFTER-LOSS-42');
 
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await h.selectTerminalTab(tabId);
     await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
 

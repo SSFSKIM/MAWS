@@ -42,7 +42,6 @@ const c3Commands = {
 } as const;
 
 export const C3_ENGINE_COMMANDS = Object.keys(c3Commands) as (keyof typeof c3Commands)[];
-export const C3_ENGINE_EVENTS: string[] = []; // the engine host's events are per session (`session.*`)
 // C3 end
 
 // C10 start: the model catalogue before any session exists (C10 execution document, X2 additions; Interfaces

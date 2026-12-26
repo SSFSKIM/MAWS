@@ -11,6 +11,7 @@ import type { RemoteViewState } from '@shared/ipc/schema/browser';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE } from '../../../../../../test/support/machine';
 import { useMachines } from '../../../stores/machines';
+import { useSessions } from '../../../stores/sessions';
 import { browserTab, T1, T2, T3 } from '../../../test-support/browser';
 import { installFakeMain, ok } from '../../../test-support/code';
 import { BROWSER_COPY } from '../copy';
@@ -94,6 +95,19 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(document.querySelector('[data-browser-agent-unavailable]'), 'the view’s states, not the capability’s notice').toBeNull();
   });
 
+  it('asks for no agent browser of a session a terminal runs there, and claims nothing of one', async () => {
+    useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
+    try {
+      await shown();
+      expect(main.callsOf('browser.remote.open')).toEqual([]);
+      expect(screen.queryByRole('group', { name: C.group('studio') })).toBeNull();
+      expect(screen.queryByRole('button', { name: C.reconnect })).toBeNull();
+      expect(document.querySelector('[data-browser-pane]'), 'the person’s own tabs still work').not.toBeNull();
+    } finally {
+      act(() => useSessions.setState({ listed: new Map() }));
+    }
+  });
+
   it('keeps the person’s own tab when one is shown, and shows the agent’s tab picked from the group; a chip of the person’s goes back', async () => {
     localTabs = [browserTab(T3, BARE, { title: 'Mine' })];
     await shown();
@@ -131,6 +145,17 @@ describe('the agent’s tabs on another machine’s session', () => {
     await settle();
     expect(screen.getAllByText(C.lost).length).toBeGreaterThan(0);
     expect(document.querySelector('[data-remote-browser] canvas')?.className).toContain('opacity-40');
+  });
+
+  it('a button let go past the picture is released at its edge, so the page is left in no drag', async () => {
+    await shown();
+    act(() => main.emit('browser.remote.frame', frameOf(1)));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: C.takeControl }));
+    await settle();
+    fireEvent.pointerDown(surfaceOf()!, { button: 0, buttons: 1, clientX: 200, clientY: 200, pointerId: 1 });
+    fireEvent.pointerUp(surfaceOf()!, { button: 0, buttons: 0, clientX: 200, clientY: 20, pointerId: 1 }); // the letterbox above it
+    expect(main.callsOf('browser.remote.input').map((call) => call.event).at(-1)).toMatchObject({ kind: 'pointer', type: 'up', x: 640, y: 0, button: 'left' });
   });
 
   it('takes control only at the person’s gesture; then a click inside the image reaches the page at the viewport’s point, and keys and text go once', async () => {

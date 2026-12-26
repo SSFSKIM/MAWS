@@ -12,7 +12,7 @@ const VIEW_KEY: Record<CustomizeView, string> = { 'My items': 'mine', Discover: 
 const SHOW_KEY: Record<CustomizeShow, string> = { All: 'all', Plugins: 'plugins', Skills: 'skills', Connectors: 'connectors' };
 
 export const customizePage = (page: Page): Locator => pageRegion(page).locator('[data-customize-page]');
-export const customizeHead = (page: Page): Locator => customizePage(page).locator('[data-customize-header]');
+const customizeHead = (page: Page): Locator => customizePage(page).locator('[data-customize-header]');
 export const viewChoice = (page: Page, view: CustomizeView): Locator => customizeHead(page).getByRole('radiogroup', { name: 'Library', exact: true }).getByRole('radio', { name: view, exact: true });
 export const showChoice = (page: Page, show: CustomizeShow): Locator => customizeHead(page).getByRole('radiogroup', { name: 'Show', exact: true }).getByRole('radio', { name: show, exact: true });
 

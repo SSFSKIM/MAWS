@@ -39,7 +39,7 @@ export type Verb = keyof typeof VERBS;
 export type Site = { file: string; verbs: Partial<Record<Verb, number>> };
 
 // The verbs one source text holds, with their counts; a text that holds none is no site.
-export function sitesIn(source: string, file: string): Site | null {
+function sitesIn(source: string, file: string): Site | null {
   const verbs: Partial<Record<Verb, number>> = {};
   for (const [verb, pattern] of Object.entries(VERBS) as [Verb, RegExp][]) {
     const count = source.match(pattern)?.length ?? 0;

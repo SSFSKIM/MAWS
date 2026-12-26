@@ -44,7 +44,7 @@ import { startSampler } from './load-sampler';
 import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
-import { showProjectList, sidebarOf, sidebarRow } from './sidebar';
+import { showProjectList, sidebarOf, sidebarRow, sidebarShows } from './sidebar';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { wordsChannel } from './words-channel';
 
@@ -387,6 +387,9 @@ interface EventReadRecorder {
  */
 export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number; reopen?: { labels: Map<string, string> } }) {
   const { page } = scene;
+  // Off the sidebar before the sessions exist: its lists hold still under the pointer, so one discovered while the click
+  // that showed the last session still rests there is not drawn, its project opened or not (src/renderer/src/sidebar/hold.ts)
+  await page.mouse.move(700, 20);
   const writeFrom = Date.now();
   const written = Array.from({ length: o.count }, (_, i) => {
     const t = { sessionId: eventReadSession(i + 1), bytes: o.bytes };
@@ -547,7 +550,9 @@ async function reopenStep(scene: Scene, sessions: readonly SceneSession[], recor
  */
 async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
   const row = await sidebarRow(page, { appSessionId: s.id });
-  await expect(row).toBeVisible({ timeout: 30 * SEC });
+  await expect(row).toBeVisible({ timeout: 30 * SEC }).catch(async (error: unknown) => {
+    throw new Error(`the row of ${s.address} was not drawn in 30 s; ${await sidebarShows(page)}`, { cause: error });
+  });
   await row.click({ modifiers: ['Meta'], timeout: 30 * SEC });
   await expect(mainTabById(page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 60 * SEC });
   await page.mouse.move(700, 20); // off the sidebar: its hover card would cover what follows
@@ -600,7 +605,8 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   scene.facts.channelRows = await channel.locator('[data-channel-entry]').count();
 
   // the board: its 50 tasks read once at setup, then left
-  await page.locator('[data-region="sidebar"] [data-tasks-row]').click();
+  await page.locator('[data-region="sidebar"] [data-inbox-row]').click();
+  await page.locator('[data-inbox]').getByRole('button', { name: /^Tasks/ }).click();
   const boardPage = page.locator('[data-region="page"][data-destination="taskBoard"]');
   await expect(boardPage.locator('[data-task-list]')).toBeVisible({ timeout: 30 * SEC });
   await expect.poll(() => boardPage.locator('[data-task-row]').count(), { timeout: 30 * SEC }).toBe(BOARD_TASKS);

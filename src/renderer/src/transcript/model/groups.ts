@@ -7,14 +7,41 @@
 // and what an opened run draws (`runSegments`) and what its one line reads (`runLine`) are read from its cells here.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
-import { caption, captionParts, finishedLines, stepsOfCells } from './caption';
-import { descriptionLabel, saysTime } from './copy';
+import { finishedLines } from './caption';
+import { saysTime } from './copy';
+import { runText, runWords } from './run-line';
 import { thinkingCell } from './cells';
 import { rowId } from './keys';
 import type { TranscriptUi, TurnState } from './reduce';
 import { TOOL_CATEGORIES, type Cell, type CellId, type Row, type RowId, type ToolCategory, type TurnId } from './rows';
 
 type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
+
+const earlier = (at: string, ms: number | null): string => (ms === null || ms === 0 ? at : new Date(Date.parse(at) - ms).toISOString());
+const plus = (a: number | null, b: number | null): number | null => (a === null ? b : a + (b ?? 0));
+
+/**
+ * Thoughts that follow each other, each textless one that has finished given to the one after it: its time added there,
+ * and no row of its own. With `thinkingDisplay: "updates"` (a terminal's default) the engine writes one thought as two
+ * blocks, first its time with no text, then its summary, a block some 35 ms long that alone would read "Thought". The row
+ * stays the later block's (its id and its message's uuid, which the mods and the live buffer know it by); while that one
+ * streams, its start is moved back by the time before it, so its label counts on.
+ */
+export function withTimeBefore(thoughts: readonly RowOf<'thinking'>[]): RowOf<'thinking'>[] {
+  const rows: RowOf<'thinking'>[] = [];
+  let before: RowOf<'thinking'> | null = null;
+  for (const [i, thought] of thoughts.entries()) {
+    let row = thought;
+    if (before !== null) {
+      row = thought.live
+        ? { ...thought, at: earlier(thought.at, before.durationMs) }
+        : { ...thought, at: before.at, durationMs: plus(before.durationMs, thought.durationMs), recordedMs: plus(before.recordedMs, thought.recordedMs) };
+    }
+    before = !row.live && row.text.trim() === '' && i < thoughts.length - 1 ? row : null;
+    if (before === null) rows.push(row);
+  }
+  return rows;
+}
 
 // A work-area item once the turn's placeholders are resolved: text and thinking rows, tool cells, and rows
 // of other kinds (subagent, agent message, plan, question, slot, boundary, error, bash, local command).
@@ -37,10 +64,8 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
   // A thought that leaves the machine as a row (a group with no call; the single-call unwrap) is dropped there when it
   // finished with nothing to say: no text to disclose and no recorded time of a second or more. A thought with the time
   // alone keeps it (the owner's note of 2026-12-22; a terminal's thoughts carry no text by default)
-  const thoughtRow = (cell: Cell): Row[] => {
-    const row = thinkingRows.get(cell.id)!;
-    return row.live || row.text.trim() !== '' || saysTime(row.durationMs) ? [row] : [];
-  };
+  const thoughtRows = (thoughts: readonly Cell[]): Row[] =>
+    withTimeBefore(thoughts.map((cell) => thinkingRows.get(cell.id)!)).filter((row) => row.live || row.text.trim() !== '' || saysTime(row.durationMs));
   const flush = (active: boolean) => {
     if (!open) return;
     const cells = open;
@@ -50,13 +75,14 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
     const slots = carried;
     carried = [];
     if (!wasTool) {
-      for (const cell of cells) rows.push(...thoughtRow(cell));
+      rows.push(...thoughtRows(cells));
       return;
     }
     const calls = cells.filter((cell) => cell.toolName !== 'thinking');
     if (!active && calls.length === 1) {
       // decision 19: the call and its thoughts in event order
-      for (const cell of cells) rows.push(...(cell.toolName === 'thinking' ? thoughtRow(cell) : [runOfOneRow(standaloneRow(cell, turn.id), ui)]));
+      const at = cells.indexOf(calls[0]);
+      rows.push(...thoughtRows(cells.slice(0, at)), runOfOneRow(standaloneRow(calls[0], turn.id), ui), ...thoughtRows(cells.slice(at + 1)));
     } else {
       // decision 4: the run's id is its first call's, whatever thoughts lead it (a textless one travels on one host only)
       rows.push(runRow(calls[0].id, turn.id, cells, active, ui?.expandedGroups.has(runKey(calls[0].id, turn.id)) ?? false));
@@ -97,11 +123,50 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
     if (item.kind === 'text' || item.kind === 'row') rows.push(item.row);
   }
   flush(turn.state === 'open');
-  return rows;
+  return withFilms(rows, turn.id, ui);
+}
+
+// Calls that followed each other and each gave back pictures share one row (spec 2026-12-23), a thought between two of
+// them being the row's, as a run's is. A picture on its own stays the call's line.
+function withFilms(rows: Row[], turnId: TurnId, ui: TranscriptUi | undefined): Row[] {
+  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null;
+  if (rows.filter(isPicture).length < 2) return rows;
+  const out: Row[] = [];
+  for (let at = 0; at < rows.length; at += 1) {
+    const cells: Cell[] = [];
+    let end = at;
+    for (let i = at; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (!isPicture(row) && !(row.kind === 'thinking' && !row.live && i > at)) break;
+      if (!isPicture(row)) continue;
+      for (const between of rows.slice(end, i)) if (between.kind === 'thinking') cells.push(thinkingCell(`cell:${between.id}`, between.text, false, between.at, between.durationMs, between.recordedMs, ui?.expandedCells.has(`cell:${between.id}`) ?? false));
+      cells.push(cellOfRow(row));
+      end = i + 1;
+    }
+    const first = cells[0];
+    if (first === undefined || cells.filter((cell) => cell.toolName !== 'thinking').length < 2) {
+      out.push(rows[at]!);
+      continue;
+    }
+    out.push(runRow(first.id, turnId, cells, false, ui?.expandedGroups.has(runKey(first.id, turnId)) ?? false));
+    at = end - 1;
+  }
+  return out;
+}
+
+/** The pictures of a run whose every call gave some back; null for any other run. */
+export function filmOf(cells: readonly Cell[]): { dataUrl: string; alt: string | null }[] | null {
+  const calls = cells.filter((cell) => cell.toolName !== 'thinking');
+  if (calls.length < 2 || !calls.every((cell) => cell.detail.kind === 'image')) return null;
+  return calls.flatMap((cell) => (cell.detail.kind === 'image' ? cell.detail.images : []));
 }
 
 // A standalone cell is a flat `cell` row keyed by its CellId (X3).
 const standaloneRow = (cell: Cell, turnId: TurnId): RowOf<'cell'> => ({ ...cell, id: rowId.cell(cell.id), turnId, at: cell.startedAt, kind: 'cell', classification: { ...cell.classification, startsGroup: false } });
+
+// The call of a row again, for a run made of rows
+const OF_A_ROW = new Set(['turnId', 'at', 'kind', 'runExpanded']);
+const cellOfRow = (row: RowOf<'cell'>): Cell => Object.fromEntries(Object.entries(row).filter(([key]) => !OF_A_ROW.has(key))) as unknown as Cell;
 
 // Board ticket 852: a call alone in its run carries its one line's open state, as a run's row does
 function runOfOneRow(row: RowOf<'cell'>, ui: TranscriptUi | undefined): RowOf<'cell'> {
@@ -109,20 +174,18 @@ function runOfOneRow(row: RowOf<'cell'>, ui: TranscriptUi | undefined): RowOf<'c
 }
 
 function runRow(first: CellId, turnId: TurnId | null, cells: Cell[], active: boolean, expanded: boolean): RowOf<'group'> {
-  const { text: summary, fold } = caption(captionParts(stepsOfCells(cells)), true);
+  const words = runWords(cells);
   return {
-    id: rowId.group(first), turnId, at: cells[0].startedAt, kind: 'group', state: active ? 'active' : 'completed', cells, summary, ...(fold > 0 && { fold }),
+    id: rowId.group(first), turnId, at: cells[0].startedAt, kind: 'group', state: active ? 'active' : 'completed', cells, summary: runText(words), ...words,
     counts: finishedLines(cells), icon: iconOf(cells), expanded,
   };
 }
 
 // Board ticket 852: a standalone row whose classification still joins runs is the one call of its run (decision 19, or
 // a call left alone while it runs): one line, whatever its result, whose open state is kept under `runOfOneId`, a key of
-// its turn's (the same call's id can recur in a later turn's run); the run's site keeps the run's own id. It reads as a
-// run (`runOfOneLabel`) unless it failed, when its own line keeps its error mark and its error. Which calls stand alone
-// is unchanged; only how this one is drawn.
+// its turn's (the same call's id can recur in a later turn's run); the run's site keeps the run's own id. Its line is its
+// call's own (told.ts), as its line in an opened run is.
 export const aloneInRun = (row: RowOf<'cell'>): boolean => row.classification.groupable;
-export const drawsAsRun = (row: RowOf<'cell'>): boolean => aloneInRun(row) && row.status !== 'error';
 // The one disclosure key of a run, kept in `expandedGroups`: its first call's run id in its turn, the same while the run
 // stands and once its one call stands alone (following text or the turn's end unwraps it), and apart from the row's id
 // and the engine site's (a later turn's run of the same call is another key)
@@ -131,23 +194,9 @@ export const runOfOneId = (row: RowOf<'cell'>): RowId => runKey(row.id, row.turn
 // The disclosure key of a row that has one: a run's, or a call alone in its run's; null for any other row
 export const disclosureKeyOf = (row: Row): RowId | null =>
   row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;
-// What a run of one's line reads in place of its call's own words, null where it reads them: the owner's call of
-// 2026-11-24, its call's description ("Ran the linter"), inflected as its call's own line reads one; a moved call's moved
-// label (UX wave U4a, decision 33) and a running or stopped call's own words (U2a decision 23, R2: "Stopped a command")
-// where it has none; else the run's words.
-export function runOfOneLabel(row: RowOf<'cell'>): string | null {
-  if (!drawsAsRun(row) || (row.detail.kind === 'shell' && row.moved === true)) return null;
-  const description = row.detail.kind === 'shell' ? row.detail.description?.trim().split(/\r?\n/, 1)[0] : undefined;
-  if (description) return descriptionLabel(description, row.status);
-  if (row.status === 'running' || row.status === 'stopped') return null;
-  return runOfOneCaption(row);
-}
-// A run of one's run's words, its caption (what its run's line read while it stood, a held call's too: decision 21)
-export const runOfOneCaption = (row: RowOf<'cell'>): string => runRow(row.id, row.turnId, [row], false, false).summary;
 // A run of one as a run's row: its call read where its own line is drawn, in its run opened (the tests' view of a call)
 export function runOfOne(row: RowOf<'cell'>): RowOf<'group'> {
-  const run = runRow(row.id, row.turnId, [row], false, row.runExpanded === true);
-  return { ...run, summary: runOfOneLabel(row) ?? row.label }; // one call's caption has no count to fold
+  return runRow(row.id, row.turnId, [row], false, row.runExpanded === true);
 }
 
 export const iconOf = (cells: Cell[]): ToolCategory => {
@@ -174,8 +223,8 @@ export const joinThoughts = (texts: readonly string[]): string => texts.filter((
 
 // (1) Thoughts with no call between them are one: their recorded durations summed (null when none has one), their
 // texts joined, the first member's id and start. (2) One whose last member still streams in an active run is live and
-// kept: `live` is that member's block identity (`<apiMessageId>:<blockIndex>`, the turn's live-block key) and start, and
-// its `text` the finished members' (the view adds the streaming member's buffer after it). (3) Every other is kept only
+// kept: `live` is that member's block identity (`<apiMessageId>:<blockIndex>`, the turn's live-block key) and its start,
+// moved back by the finished members' time so the label counts on, and its `text` the finished members' (the view adds the streaming member's buffer after it). (3) Every other is kept only
 // at ten seconds or more. (4) The calls between kept thoughts are one block each. No two thoughts are adjacent, by (1).
 export function runSegments(cells: readonly Cell[], active: boolean): RunSegment[] {
   const segments: RunSegment[] = [];
@@ -195,7 +244,7 @@ export function runSegments(cells: readonly Cell[], active: boolean): RunSegment
     const settled = streaming ? members.slice(0, -1) : members;
     segments.push({
       kind: 'thought', id: members[0].id, at: members[0].startedAt, text: joinThoughts(settled.map(textOf)), recordedMs,
-      live: streaming ? { block: last.id.startsWith(THINK_CELL) ? last.id.slice(THINK_CELL.length) : last.id, at: last.startedAt } : null,
+      live: streaming ? { block: last.id.startsWith(THINK_CELL) ? last.id.slice(THINK_CELL.length) : last.id, at: earlier(last.startedAt, recordedMs) } : null,
     });
   };
   for (const cell of cells) {

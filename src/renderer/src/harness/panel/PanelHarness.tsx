@@ -11,8 +11,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { useWindowWidth } from '../../app/regions';
-import { useShellGeometry, useShellView } from '../../app/shell-view';
+import { CARD_COLUMN_WIDTH } from '../../app/shell-geometry';
+import { useCardColumn, useShellGeometry } from '../../app/shell-view';
 import { SurfaceRow } from '../../panel/SurfaceRow';
 import { surfaceSession } from '../../panel/surface-model';
 import { FloatingSummary } from '../../panel/summary/Summary';
@@ -24,7 +24,8 @@ import { queryClient } from '../../ipc/query';
 import { connectPanelHost, instanceIds, instanceOf, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
-import { panelWidthClass, persistLayout, useLayout } from '../../stores/layout';
+import { panelWidthClass, useLayout } from '../../stores/layout';
+import { persistLayout } from '../../stores/layout-persist';
 import { activeTab, sessionOfTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
 import { useSettings } from '../../stores/settings';
@@ -209,13 +210,8 @@ const terminalsApi = createPanelTerminalsApi({
 // C9 end
 
 export function PanelHarness() {
-  const windowWidth = useWindowWidth();
   const geometry = useShellGeometry();
-  const session = useLayout((s) => sessionOfTab(activeTab(s.main)));
-  const collapsed = useLayout((s) => s.regions.panel.collapsed);
-  const cardsOverlay = useShellView((s) => s.cardsOverlay);
-  const room = windowWidth - geometry.sidebar;
-  const cards = session !== null && geometry.panel === 0 && !collapsed && (room >= 960 || cardsOverlay);
+  const { session, place, shown: cards } = useCardColumn();
 
   useEffect(() => bootstrap(), []);
   useEffect(() => {
@@ -247,7 +243,7 @@ export function PanelHarness() {
         <Controls />
         <DebugStrip hidden={geometry.sidebar === 0} />
         <main data-region="main" aria-label="Main" inert={geometry.mainHidden} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 overflow-hidden text-ui text-fg-muted">
-          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={cards && room >= 960 ? { paddingRight: 296 } : undefined}>
+          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={place === 'column' ? { paddingRight: CARD_COLUMN_WIDTH } : undefined}>
             {/* C8c: real file/diff slots or the loaded transcript, else the harness session’s title. */}
             <CodeHarnessBlock fallback={<MainTitle />} />
           </div>

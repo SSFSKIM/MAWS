@@ -57,12 +57,6 @@ export function journalFiles(userData: string, appSessionId: string): string[] {
 export const adoptedPrestart = (userData: string, appSessionId: string): boolean =>
   journalRows(userData, appSessionId).some((row) => row.direction === 'meta' && row.frame.event === 'prestart' && row.frame.phase === 'revealed');
 
-// The spawn row of a session's launch, by its launch id.
-export function spawnRowOf(userData: string, appSessionId: string, launchId: string): { args?: string[]; mawsTools?: unknown } | null {
-  const row = journalRows(userData, appSessionId).find((r) => r.direction === 'meta' && r.frame.event === 'spawn' && r.frame.launchId === launchId);
-  return (row?.frame as { args?: string[]; mawsTools?: unknown } | undefined) ?? null;
-}
-
 // The composer's prestart requests (`session.intent.prestart`) and withdraws (`session.intent.prestart.withdraw`), each
 // as main receives it, by intent and in order, with main's clock at its arrival. The page cannot count them, its bridge
 // being frozen under contextIsolation, so main's invoke handlers for the two commands are wrapped where Electron keeps

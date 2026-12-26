@@ -23,6 +23,7 @@ import type { EndpointExtras, EndpointModule } from './endpoint-seam';
 import { sheetWaitingSeam } from './sheet-seam';
 import type { SheetWatchDeps } from './sheet-watch';
 import type { SpineState } from './spine-seam';
+import { knownShell } from '../../test/support/known-shell';
 
 vi.setConfig({ testTimeout: 20_000 });
 
@@ -78,7 +79,7 @@ function daemon(sminos: string, files: Files, options: { deaf?: boolean; pollMs?
         state = 'loading';
         service = createSheetService({
           home: Promise.resolve(sminos),
-          shell: Promise.resolve({ PATH: '' }),
+          shell: knownShell({ PATH: '' }),
           env: {},
           configHome: Promise.resolve(join(sminos, 'no-config')),
           sessionOf: () => null,

@@ -19,7 +19,7 @@ export interface LoadTranscriptOptions {
   version?: string; // the engine version the records carry; default the pinned engine's
 }
 
-export interface LoadTranscript {
+interface LoadTranscript {
   bytes: number;
   records: number; // lines written
   tailBytes: number; // the bytes after the last compact_boundary line

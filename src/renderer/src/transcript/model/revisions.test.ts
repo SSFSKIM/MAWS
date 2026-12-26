@@ -44,7 +44,7 @@ describe('revision regressions', () => {
     expect(rowsOf(before).filter((row) => row.kind === 'assistant_text')).toHaveLength(3);
   });
 
-  it('excludes a retracted completed Bash call from rows, summary and caption', () => {
+  it('excludes a retracted completed Bash call from rows, summary and the turn’s parts', () => {
     const b = builder();
     b.turn('one');
     b.toolUse('bash', 'Bash', { command: 'pwd' });
@@ -55,8 +55,8 @@ describe('revision regressions', () => {
     const state = reduce(b.events);
     const turn = state.turns.get(state.order[0])!;
     expect(turnSummary(turn).toolCalls).toBe(0);
-    // UX wave U2: the turn's caption is its line's data
-    expect(rowsOf(withAllExpanded(state)).flatMap((row) => (row.kind === 'divider' ? [...row.parts, row.caption] : [])).join(' ')).not.toContain('command');
+    // UX wave U2: the turn's parts are its line's data
+    expect(rowsOf(withAllExpanded(state)).flatMap((row) => (row.kind === 'divider' ? row.parts : [])).join(' ')).not.toContain('command');
     expect(rowsOf(withAllExpanded(state)).filter((row) => row.kind === 'cell' || row.kind === 'group')).toEqual([]);
   });
 

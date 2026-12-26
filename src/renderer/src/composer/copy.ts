@@ -9,6 +9,8 @@ export const FOLLOW_UP_PLACEHOLDER = 'Ask a follow-up…';
 // The "+" menu's submenus (C17 to C19)
 export const PLUS_MENU = {
   noPlugins: 'No plugins',
+  readingPlugins: 'Reading the installed plugins…',
+  terminalPlugins: 'The terminal doesn’t report its plugins',
   inThisChat: 'In this chat…',
   manage: 'Manage…',
 };

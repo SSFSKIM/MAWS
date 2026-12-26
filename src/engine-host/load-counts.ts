@@ -3,7 +3,7 @@
 // `stream_event` rows the content deltas by subtype, the pings, and the histogram of stream rows per active second across
 // every session (a second in which a session received at least one), which keeps no session's identity. Nothing while
 // the probe is off.
-import { count, observePerSecond, probing, sessionTag } from '@shared/perf/load-probe';
+import { count, lineEntry, observePerSecond, probing, sessionTag } from '@shared/perf/load-probe';
 
 export const LARGE_FRAME_BYTES = 256 * 1024;
 
@@ -19,6 +19,18 @@ export function countInboundFrame(appSessionId: string, frame: unknown, raw: str
   const event = typeof record.event === 'object' && record.event !== null ? (record.event as { type?: unknown; delta?: { type?: unknown } }) : {};
   if (event.type === 'ping') count('frames.ping');
   else if (event.type === 'content_block_delta' && typeof event.delta?.type === 'string') count(`frames.delta.${event.delta.type}`);
+}
+
+// A status sent: counted by session, and an entry of the line's `statuses` with the fields that moved since the last one
+// sent and the two memory figures it carries, before and after, so a reader can say what a count of statuses was for.
+// Both signatures are session.ts `touch`'s: the status as JSON, empty before the first.
+export function countStatusOut(appSessionId: string, before: string, after: string): void {
+  if (!probing()) return;
+  const session = sessionTag(appSessionId);
+  count(`status.out#${session}`);
+  const [was, is] = [before === '' ? {} : JSON.parse(before), JSON.parse(after)] as Partial<Record<string, unknown> & { memory: { rssKiB: number | null; treeRssKiB: number | null } }>[];
+  const moved = [...new Set([...Object.keys(was!), ...Object.keys(is!)])].filter((field) => JSON.stringify(was![field]) !== JSON.stringify(is![field]));
+  lineEntry('statuses', { session, at: Date.now(), moved, rssKiB: [was!.memory?.rssKiB ?? null, is!.memory?.rssKiB ?? null], treeRssKiB: [was!.memory?.treeRssKiB ?? null, is!.memory?.treeRssKiB ?? null] });
 }
 
 // A resume's transcript size as the doubling bucket it falls in, in MiB (1, 2, 4, …; null when it could not be read), so

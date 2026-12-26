@@ -1,8 +1,10 @@
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, M3; Interfaces §C, "The sentences a person
-// reads"): the classifier of a failed read, for the failures no case of viewer.test.tsx or files.test.tsx draws (those hold
-// the rest, and the sentences, on the notice itself). Each failure is what the window meets: the files service's plain
-// errors (code `internal`, the message alone), the route's codes, `refusalError`'s `refused <code> by machine <name>`, and
-// U6f's answers for the outside act ("Not opened: " and the machine's sentence, or UC-7's sentence with its refusal).
+// reads"): the classifier of a failed read, for the failures no drawn case holds. The rest are drawn: outside the
+// folders, a machine not reached, the grade refusals and a failure that names no cause by viewer.test.tsx, a file or
+// folder not there by ExternalRow.test.tsx, viewer.test.tsx and files.test.tsx, and the outside act's three ways out by
+// e2e/remote.spec.ts. Each failure is what the window meets: the files service's plain errors (code `internal`, the
+// message alone), the route's codes, `refusalError`'s `refused <code> by machine <name>`, and U6f's answers for the
+// outside act ("Not opened: " and the machine's sentence, or UC-7's sentence with its refusal).
 import { describe, expect, it } from 'vitest';
 import { failureWords, refusalWords } from '@shared/ipc/remote-unavailable';
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
@@ -24,7 +26,9 @@ const notKept = failureOf({ code: 'internal', message: 'the answer was not kept:
 
 const studio = (mine: boolean | null) => ({ machine: 'studio', mine });
 
-type Row = [string, FileFailure, { machine: string | null; mine: boolean | null }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
+const held = { machine: 'studio', mine: true, terminal: true } as const; // a session a terminal runs there
+
+type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
 
 // [what, failure, where, subject, cause, lines, retry]
 const ROWS: Row[] = [
@@ -32,6 +36,7 @@ const ROWS: Row[] = [
 
   // another machine, the plain read
   ['outside there, the plain read', plain(OUTSIDE), studio(true), 'file', 'outside', ['This file is outside the folders this session works in on studio.', ASK], false],
+  ['grade, a session a terminal runs there: no Retry, which could not help', refusedBy('grade'), held, 'file', 'not-offered', ['A terminal on studio runs this session, and MAWS there sends no files for it.', 'Open it in MAWS on studio.'], false],
   ['a link that closed mid-call', refusedBy('closed'), studio(true), 'file', 'other', [OTHER_FILE], false],
 
   // another machine, the outside act (U6f): its answer leads with "Not opened: "

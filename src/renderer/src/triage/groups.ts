@@ -4,7 +4,7 @@
 import type { MachineRef } from '@shared/machine/ref';
 import { machineOfRow } from '../stores/org-projects';
 import { NO_PROJECT_WORDS } from './copy';
-import { CHATS, isFolderGroup, type GroupKey, type Listing } from './places';
+import { CHATS, isFolderGroup, samePlace, type GroupKey, type Listing } from './places';
 
 /** Its five lists, `quiet` apart from what the person snoozed; each in the order it is drawn. */
 export interface Placement { attention: Listing[]; working: Listing[]; snoozed: Listing[]; quiet: Listing[]; completed: Listing[] }
@@ -31,6 +31,12 @@ const inOrder = (key: PlacementKey) => (a: Listing, b: Listing): number => {
   const by = ORDER[key](a, b);
   return Number.isNaN(by) || by === 0 ? (a.id < b.id ? -1 : 1) : by;
 };
+
+// What waits is ordered by since when, and what runs by when it was asked: their last activity, which moves with every
+// line a session writes, orders nothing.
+const byActivity = ({ placed, running }: Listing): boolean => placed.place !== 'attention' && !(placed.place === 'working' && running);
+/** Whether the lists put `b` just where they put `a`, and count it the same. */
+export const arrangedAlike = (a: Listing, b: Listing): boolean => a === b || (!byActivity(b) && samePlace({ ...a, activeAt: b.activeAt }, b));
 
 export function placements(listings: Iterable<Listing>): Placement {
   const out: Placement = { attention: [], working: [], snoozed: [], quiet: [], completed: [] };

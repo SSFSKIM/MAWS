@@ -22,6 +22,7 @@
 // `running` with `waiting` beside it, which DX4 does not have.
 import { createHash } from 'node:crypto';
 import type { Job, JobStatus, SubagentOutcome, SubagentSpawn, SubagentStatus } from 'desk-hub/protocol';
+import { unescaped } from '@shared/engine/task-notification';
 import type { AgentJob, AgentMeta, AgentWaits, BridgeAgent, DerivedAgent } from '@shared/lane-a/agents';
 
 type Row = Record<string, unknown>;
@@ -115,7 +116,7 @@ function outputPath(content: unknown): string | null {
 
 function element(prompt: string, name: string): string | null {
   const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(prompt);
-  return m ? m[1].trim() : null;
+  return m ? unescaped(m[1].trim()) : null;
 }
 
 // Every non-empty element of that name, in order: the engine names several tasks in one block at a resume (R9).
@@ -167,13 +168,13 @@ function stopRecords(row: Row, content: unknown): [string, string][] {
 // The outcome a run of evidence comes to, in row order: a recognized word replaces the outcome unless the outcome is
 // terminal and the word is not; an unrecognized word replaces only `raw` of an outcome there is. An expiry notice is a
 // word only for a task the folding loop holds as a monitor (`monitor`): judged here, not where it was said.
-export function fold(evidence: readonly Evidence[], outcome: Outcome, monitor?: boolean): Outcome;
-export function fold(evidence: readonly Evidence[], outcome?: Outcome | null, monitor?: boolean): Outcome | null;
+function fold(evidence: readonly Evidence[], outcome: Outcome, monitor?: boolean): Outcome;
+function fold(evidence: readonly Evidence[], outcome?: Outcome | null, monitor?: boolean): Outcome | null;
 //
 // The queue's record of a notice and the row that delivers it are one word said twice, and the second can come after the
 // agent was started again: a delivery changes nothing once a word later than its record stands, and one of a word that
 // the agent goes on keeps the time of its record. A second record in the same words is a new event.
-export function fold(evidence: readonly Evidence[], outcome: Outcome | null = null, monitor = false): Outcome | null {
+function fold(evidence: readonly Evidence[], outcome: Outcome | null = null, monitor = false): Outcome | null {
   let last = -1; // the place of the word the outcome rests on
   const records = new Map<string, number>(); // a notice's digest → the place of its latest queue record
   for (const [i, ev] of (evidence as readonly Said[]).entries()) {

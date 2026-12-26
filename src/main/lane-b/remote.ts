@@ -145,9 +145,10 @@ import { createRemoteAttention, type RemoteAttention } from './remote-attention'
 import { closeLease, createRemoteConnectors, MACHINE_CALLS, reportWindow, type MachineActOptions } from './remote-connectors';
 import { createRemotePort, type CallbackServer, type CallbackHandler, type RemotePortTiming } from './remote-port';
 import { createRemoteWindows } from './remote-windows';
-import { createRemoteCheckout, WATCH_COMMANDS, type RemoteCheckoutTiming } from './remote-checkout';
+import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout, type RemoteCheckoutTiming } from './remote-checkout';
 import { readEventsInPages } from './remote-history';
 import { createRemoteInterest } from './remote-interest';
+import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
@@ -293,6 +294,8 @@ export interface RemoteLaneB {
   sheetWords: Pick<RemoteSheets, 'words' | 'onWords'>;
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
   artifacts: Pick<RemoteArtifacts, 'openCopy' | 'files' | 'scheme' | 'assets' | 'copyInto'>; // P5 O7 M5b: scheme, assets; UX wave U6b-2: copyInto
+  /** 2026-12-23: the records of the sessions terminals hold on other machines (./remote-terminal.ts). */
+  terminals: Pick<RemoteTerminals, 'inward' | 'answer' | 'held' | 'machineId'>;
   /** Every subscription, feed, stream and forwarded port's listener closed: before the links, in the shutdown order. */
   stop(): void;
   /** M4c fix wave 2: the spawn attempts kept, by tab (tests): an act out, or its answer. */
@@ -453,10 +456,20 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     }
     return result;
   };
+  // 2026-12-23: a terminal session's record is main's to say: the page's read of it is answered from what is held here, as
+  // is (null while there is none), and `remote.terminal` said again; what goes to the machine names it as the machine does
+  const about: RemoteDispatch = async (machine, name, input, ctx) => {
+    if (remote(machine) === null) return routed(machine, name, input, ctx);
+    const app = (input as { appSessionId?: unknown } | null | undefined)?.appSessionId;
+    const held = name === 'session.get' && typeof app === 'string' ? laneB.terminals.held(machine, app) : undefined;
+    if (held !== undefined) return { ok: true, value: held } as CommandResult<CommandName>;
+    const asked = laneB.terminals.inward(machine, name, input, ctx);
+    return laneB.terminals.answer(machine, name, await routed(machine, name, asked.input, asked.ctx));
+  };
   // the UX wave, U9 (M5): New chat's chooser reads a machine's projects and its home's first page together
   return async (machine, name, input, ctx) => {
     const read = chooserReadOf(name, input);
-    if (read === null || remote(machine) === null) return routed(machine, name, input, ctx);
+    if (read === null || remote(machine) === null) return about(machine, name, input, ctx);
     const startedAt = Date.now();
     const result = await routed(machine, name, input, ctx);
     laneB.chooserRead(machine, read, startedAt, Date.now());
@@ -484,7 +497,9 @@ const failure = (code: IpcErrorCode, message: string, issues?: unknown): Command
 type Follows = { followed: Set<string>; reading: Map<Promise<unknown>, string> };
 const withoutUploads = (fields: Fields): Fields => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== 'uploads'));
 
-export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
+export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
+  // 2026-12-23: what a machine says of a terminal session by its record's id reaches the windows under the session's own
+  const deps: RemoteLaneBDeps = { ...given, emit: (machine, name, payload) => given.emit(machine, name, FEED_EVENTS.has(name) ? terminals.outward(machine, name, payload) : payload) };
   const timing: RemoteLaneBTiming = { ...REMOTE_LANE_B_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane> }>();
@@ -515,9 +530,47 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     remote: deps.remote,
     emit: deps.emit,
     timing,
-    recordChanged: (machine, app, record) => sessionOf(machine, app)?.recordChanged(record),
-    following: (machine, app) => sessionOf(machine, app)?.kick(),
+    recordChanged(machine, app, record) {
+      terminals.recordChanged(machine, app, record);
+      sessionOf(machine, app)?.recordChanged(record);
+    },
+    following(machine, app) {
+      terminals.following(machine, app);
+      sessionOf(machine, app)?.kick();
+    },
+    stopped: (machine, app) => void terminals.stopped(machine, app),
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
+    log: deps.log,
+  });
+  /**
+   * 2026-12-23: one feed of a session has two holders where a terminal took it over from MAWS and a tab stands on each of
+   * its names: its stream's and its record's. It closes with the last.
+   */
+  const feedHolders = new Map<string, Set<'stream' | 'record'>>();
+  const feedFor = (holder: 'stream' | 'record'): Pick<RemoteCheckout, 'open' | 'close'> => ({
+    open(link, app) {
+      const key = `${link.machine}\n${app}`;
+      feedHolders.set(key, (feedHolders.get(key) ?? new Set()).add(holder));
+      checkout.open(link, app);
+    },
+    close(machine, app) {
+      const key = `${machine}\n${app}`;
+      const holders = feedHolders.get(key);
+      holders?.delete(holder);
+      if (holders !== undefined && holders.size > 0) return;
+      feedHolders.delete(key);
+      checkout.close(machine, app);
+    },
+  });
+  const streamFeed = feedFor('stream');
+  const terminals: RemoteTerminals = createRemoteTerminals({
+    local: deps.local,
+    layout: deps.layout,
+    remote: deps.remote,
+    laneOf: (machine, session) => deps.laneOf?.(machine, session) ?? null,
+    checkout: feedFor('record'),
+    emit: (machine, name, payload) => given.emit(machine, name, payload),
+    lingerMs: timing.unsubscribeLingerMs,
     log: deps.log,
   });
   /**
@@ -706,7 +759,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
         },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),
-        subscribed: () => checkout.open(link, app), // P5 O7 M4: the checkout feed beside the stream
+        subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
         attentionFed: () => attention.fed(machine), // fix waves 1, 5: the feed's items are the session's attention once fed
         attentionChanged: () => attention.streamsChanged(machine, app), // fix wave 4: the badge and the notifier hear them
@@ -727,7 +780,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   /** A lane's stream and feed closed, said as `ended` when given. */
   function end(machine: MachineRef, app: string, lane: Lane, ended?: string): void {
     lane.session.stop(ended);
-    checkout.close(machine, app);
+    streamFeed.close(machine, app);
   }
 
   function close(machine: MachineRef, app: string): void {
@@ -784,6 +837,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       if (link !== null) roundOf(link, true);
     }
     interest.refresh();
+    terminals.refresh();
   });
 
   // ---- Acts ----------------------------------------------------------------------------------------------------------------
@@ -1279,6 +1333,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     },
     refresh: () => {
       interest.refresh();
+      terminals.refresh();
       attention.rowsChanged(); // C6.2 (Z9): the org's rows moved, so the machines' sheet items are placed again
     },
     forward: {
@@ -1298,7 +1353,13 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     chooserRead(machine, read, startedAt, answeredAt) {
       chooser(deps.remote(machine)?.name ?? machine, read, startedAt, answeredAt);
     },
-    artifacts: { openCopy: (input, client) => artifacts.openCopy(input, client), files: (machine) => artifacts.files(machine), scheme: artifacts.scheme, assets: (machine) => artifacts.assets(machine), copyInto: (...args) => artifacts.copyInto(...args) },
+    artifacts: {
+      openCopy: (input, client) => artifacts.openCopy('appSessionId' in input.source ? { ...input, source: { ...input.source, appSessionId: terminals.machineId(input.machine as MachineRef, input.source.appSessionId) } } : input, client),
+      files: (machine) => artifacts.files(machine),
+      scheme: artifacts.scheme,
+      assets: (machine) => artifacts.assets(machine),
+      copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
+    },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits) },
     sheetWords: { words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
     replay(machine, app) {
@@ -1309,8 +1370,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const round = rounds.get(machine);
       if (lane?.open === true && round?.settled != null && round.link.state() === 'up') deps.emit(machine, 'remote.settled', { machine, generation: round.settled });
     },
+    terminals,
     stop() {
       interest.stop();
+      terminals.stop();
       offRemote();
       checkout.stop();
       attention.stop();

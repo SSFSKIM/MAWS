@@ -28,7 +28,7 @@ export const useSessionTitle = (appSessionId: AppSessionId) => useSessions((s) =
 // The bar's measures (B1): the box 420 px; each button 28 px, 4 px from the box and from each other, bottom-aligned with
 // the box. So the bar is 484 px with both buttons and 452 px with Open conversation alone.
 export const BAR = { box: 420, gap: 4, button: 28 } as const;
-export const barWidth = (buttons: 1 | 2): number => BAR.box + buttons * (BAR.gap + BAR.button);
+const barWidth = (buttons: 1 | 2): number => BAR.box + buttons * (BAR.gap + BAR.button);
 
 // The first control to mount after the card's Close takes the keyboard (P3-F): in one commit the chrome's chip comes
 // before the layer's bar, which goes once the chrome hosts it.

@@ -11,6 +11,7 @@ import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import type { GradeSpec } from '@shared/ipc/grades';
+import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
 
 /**
  * Where a request's session is read: `appSessionId` (lane B, mapped to the engine session through the spine's record,
@@ -93,6 +94,14 @@ export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'she
  * services (`artifacts.export`, the connectors' grants, the library's reads of a stored file).
  */
 const artifact = (kind: 'call' | 'act', executor: 'engine-host' | 'machine' = 'engine-host'): OfferRow => ({ kind, executor, target: 'artifact' });
+/**
+ * 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md, Binding 2 and 3): the rows that serve a
+ * terminal session's record, named by the `appSessionId` the machine's index keeps it under, ranked on the terminal
+ * session's own record (targets.ts' `terminal`). Each is answered by the machine's services or its stores alone; a row
+ * that reaches an engine process of MAWS's own, or changes the session itself, is never one, so a name not here is
+ * refused for a terminal session as before the list was.
+ */
+export const TERMINAL_ROWS: ReadonlySet<string> = new Set(TERMINAL_RECORD_COMMANDS);
 /** A terminal's act on the machine (`shell`, the registry's grade), under the pty host's ledger (`pty.op`). */
 const pty: OfferRow = { kind: 'act', executor: 'pty-host', target: 'machine' };
 /**
@@ -262,6 +271,9 @@ export const OFFERS: Offers = {
     'session.mcpStatus': laneB('call'),
     'session.getSessionCost': laneB('call'),
     'session.get': laneBMachine('call'),
+    // 2026-12-23: the record the machine's index keeps of a terminal session, by the engine session id sminos lists it
+    // under, for a caller who views it; a device asks it only of an endpoint that lists `rl2.terminal-records`.
+    'session.terminalRecord': { kind: 'call', executor: 'machine', target: 'session' },
     // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): the caller's own reading and
     // draft, kept per member on the machine (readers.ts): pinned, last seen and unread (`list`, answered as `ReaderState`,
     // never the record), and the composer's draft, read at `view` and written at `converse` under the services' ledger.

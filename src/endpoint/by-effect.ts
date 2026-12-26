@@ -144,6 +144,10 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'sheet.upload': NO_RULE,
   // The question sheet's C9, Track V (E4): a video's bytes are this machine's windows' alone, offered to nobody
   'sheet.file': NO_RULE,
+  // C11: a session's previous questions are this machine's alone (its §8.4), offered to nobody
+  'sheet.closed': NO_RULE,
+  'sheet.closedQuestion': NO_RULE,
+  'sheet.closedBody': NO_RULE,
   'sheet.view': () => 'view',
   'sheet.lookup': () => 'view',
   // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16, HR1): the board's reads
@@ -159,6 +163,9 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   // The Task Board's B9 (M2, J10): a linked copy's bytes, offered to no remote caller until B4
   'taskBoard.linked': NO_RULE,
   // The attention sidebar: one person's view of their sessions, theirs alone at the machine they sit at
+  'messages.overview': NO_RULE,
+  'messages.list': NO_RULE,
+  'messages.read': NO_RULE,
   'triage.list': NO_RULE,
   'triage.act': NO_RULE,
   'triage.undo': NO_RULE,

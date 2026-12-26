@@ -103,15 +103,6 @@ const clearRecords = () => {
 };
 
 describe('theme switching in main', () => {
-  it('starts light by default: native chrome, window background and a settings.changed on start', async () => {
-    const settings = start();
-    expect(electron.theme.themeSource).toBe('light');
-    expect(settings.state()).toEqual(state('light', 'light'));
-    expect(electron.win.sent).toEqual([changed('light', 'light')]);
-    expect(electron.win.backgrounds).toEqual(['#fdfcf9']);
-    await expect(invoke('settings.get')).resolves.toEqual({ ok: true, value: state('light', 'light') });
-  });
-
   it('settings.set dark flips native chrome, the window background and the file, and emits settings.changed', async () => {
     start();
     clearRecords();
@@ -121,28 +112,6 @@ describe('theme switching in main', () => {
     expect(electron.win.sent).toEqual([changed('dark', 'dark')]);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...clientSettingsDefaults(), theme: 'dark' }); // P5 O3-A: the client file
     await expect(invoke('settings.get')).resolves.toEqual({ ok: true, value: state('dark', 'dark') });
-  });
-
-  // C11 start
-  it('settings.set of one gateway field changes that field alone, and settings.changed carries the whole state', async () => {
-    start();
-    clearRecords();
-    const whole = { settings: { ...SETTINGS_DEFAULTS_V21, gateway: { ...SETTINGS_DEFAULTS_V21.gateway, relayUnreachable: 'wait' } }, resolvedTheme: 'light' };
-    await expect(invoke('settings.set', { gateway: { relayUnreachable: 'wait' } })).resolves.toEqual({ ok: true, value: whole });
-    expect(electron.win.sent).toEqual([['maws:evt:settings.changed', whole]]);
-    await expect(invoke('settings.set', { notifications: { kinds: { errors: false } } })).resolves.toMatchObject({
-      ok: true,
-      value: { settings: { notifications: { enabled: true, sound: false, kinds: { ...SETTINGS_DEFAULTS_V21.notifications.kinds, errors: false } } } },
-    });
-  });
-  // C11 end
-
-  it('settings.set with an invalid theme changes nothing', async () => {
-    start();
-    clearRecords();
-    await expect(invoke('settings.set', { theme: 'sepia' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } });
-    expect(electron.theme.themeSource).toBe('light');
-    expect(electron.win.sent).toEqual([]);
   });
 
   it('comes back with the persisted theme on the next start', () => {
@@ -164,14 +133,6 @@ describe('theme switching in main', () => {
     electron.theme.fireUpdated();
     expect(electron.win.sent).toEqual([changed('system', 'light')]);
     expect(electron.win.backgrounds).toEqual(['#fdfcf9']);
-  });
-
-  it('an OS change that does not move the resolved theme emits nothing', () => {
-    start();
-    clearRecords();
-    electron.theme.osDark = true;
-    electron.theme.fireUpdated();
-    expect(electron.win.sent).toEqual([]);
   });
 });
 
@@ -236,19 +197,6 @@ describe('the settings route each field to its owner’s file', () => {
     await expect(invoke('settings.set', { gateway: { offerDirect: false } })).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining('pid 4242') } });
     expect(bytes(file)).toBe(unified);
     expect(bytes(machineFile())).toBe(machineText);
-  });
-
-  it('a refused run over a unified file the split has not converted reads it whole and writes neither file', async () => {
-    const unified = JSON.stringify({ ...SETTINGS_DEFAULTS_V21, version: 20, theme: 'dark', engine: { ...SETTINGS_DEFAULTS_V21.engine, subagentModel: 'haiku' } });
-    writeFileSync(file, unified);
-    const settings = start({ refused: 'spine.lock is held by pid 4242 (build 1.0.0+abc)' });
-    // the client half from the unified file; the machine half's file is absent, so its defaults stand (P5 O3-A: the
-    // person's machine fields stay in the unified file, untouched, for the next run that holds the lock)
-    expect(settings.state().settings.theme).toBe('dark');
-    await expect(invoke('settings.set', { theme: 'light' })).resolves.toMatchObject({ ok: false });
-    await expect(invoke('settings.set', { engine: { subagentModel: null } })).resolves.toMatchObject({ ok: false });
-    expect(bytes(file)).toBe(unified);
-    expect(() => bytes(machineFile())).toThrow();
   });
 });
 

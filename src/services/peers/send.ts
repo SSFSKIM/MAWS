@@ -22,6 +22,7 @@
 //   file that cursor is of (its device and inode); for an id this daemon did not send (it started since), or a
 //   transcript replaced or cut short since, the transcript's last `SEEN_WINDOW_BYTES`. The daemon's log gets an exit
 //   code and byte counts, never what was typed or what sminos said.
+import type { ShellSource } from '@shared/host/shell-env';
 import { open, stat } from 'node:fs/promises';
 import type { SessionId } from '@shared/graph/ids';
 import { deliveredMessageIds } from '@shared/engine/sminos-delivery';
@@ -46,7 +47,7 @@ export interface PeersSender {
 
 export interface PeersSenderDeps {
   home: Promise<string>;
-  shell: Promise<Record<string, string>>;
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Record<string, string | undefined>;
   configHome: Promise<string>;
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>;
@@ -129,7 +130,7 @@ function outcomeOf(run: BoardRun): SendOutcome {
 export function createPeersSender(deps: PeersSenderDeps): PeersSender {
   const sendMs = deps.timing?.sendMs ?? PEERS_TIMING.sendMs;
   const log = deps.log ?? (() => {});
-  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a send runs
+  for (const input of [deps.home, deps.configHome]) input.catch(() => {}); // each awaited only when a send runs
   const sending = new Set<string>();
   // by message id, the newest `MARKS_KEPT`: where the session's transcript ended at the send, and which file it was
   const marks = new Map<string, { session: string; offset: number; file: FileIdentity | null }>();
@@ -145,7 +146,7 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
   }
 
   async function run(session: string, text: string): Promise<SendOutcome> {
-    const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+    const inputs = await Promise.all([deps.shell.read(), deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return { outcome: 'refused', words: WORDS.noHome, id: null };
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);

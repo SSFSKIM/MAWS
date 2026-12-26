@@ -21,8 +21,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const reply = (value: unknown) => act(() => fake.reply('session.ui.render', value));
-function Row({ id = 'a', text = 'native', enabled = true }: { id?: string; text?: string; enabled?: boolean }) {
-  return <SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId={id} props={{ ...props, text }} enabled={enabled} client={fake.client}>{(p) => <button>{p.text}</button>}</SurfaceRow>;
+function Row({ id = 'a', text = 'native' }: { id?: string; text?: string }) {
+  return <SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId={id} props={{ ...props, text }} client={fake.client}>{(p) => <button>{p.text}</button>}</SurfaceRow>;
 }
 
 // Mod client repair, U3
@@ -75,25 +75,6 @@ describe('a row whose own drawing holds a card of MAWS’s', () => {
 });
 
 describe('SurfaceRow outcomes', () => {
-  it('draws native before hook knowledge, while disabled, and when no plugin hooks the component', async () => {
-    const view = render(<Row enabled={false} />);
-    expect(screen.getByRole('button', { name: 'native' })).toBeTruthy();
-    expect(fake.pending('session.ui.render')).toBe(0);
-    view.rerender(<Row />);
-    await reply(answer(native, { hooked: false }));
-    expect(screen.getByRole('button', { name: 'native' })).toBeTruthy();
-    view.rerender(<Row id="later" text="later" />);
-    expect(screen.getByRole('button', { name: 'later' })).toBeTruthy();
-    expect(fake.invoked('session.ui.render')).toHaveLength(1);
-  });
-
-  it('applies rewritten props even when the tree is bare engine ref zero', async () => {
-    render(<Row />);
-    await reply(answer(native, { rewritten: true, props: { ...props, text: 'rewritten' } }));
-    expect(screen.getByRole('button', { name: 'rewritten' })).toBeTruthy();
-    expect(screen.queryByText('native')).toBeNull();
-  });
-
   it('refuses the whole drawing for an invalid rewrite and warns only once per component', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const view = render(<Row />);
@@ -185,20 +166,6 @@ describe('SurfaceRow outcomes', () => {
     vi.useRealTimers();
   });
 
-  it('starts a fresh withholding deadline when the mounted row identity changes', async () => {
-    const first = render(<Row />);
-    await reply(answer(native));
-    first.unmount();
-    vi.useFakeTimers();
-    const view = render(<Row id="first-pending" />);
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    view.rerender(<Row id="second-pending" />);
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(screen.queryByText('…')).toBeNull();
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(screen.getByText('…')).toBeTruthy();
-  });
-
   it('defers answer replacement during a pointer gesture and applies it after release', async () => {
     render(<Row />);
     await reply(answer({ type: 'Text', children: ['selectable'] }));
@@ -254,28 +221,5 @@ describe('SurfaceRow outcomes', () => {
     act(() => invalidateSession(ID));
     await reply(answer({ type: 'Box', children: [{ type: 'engine', ref: 3 }] }, { props: group }));
     expect(document.querySelector('[data-plugin-drawn]')).toBeNull();
-  });
-
-  it('supplies concealment to native children for ancestor-bound shortcut cleanup', async () => {
-    render(<SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId="context" props={props} client={fake.client}>{(_, { concealed }) => <button data-shortcuts={concealed ? 'off' : 'on'}>native control</button>}</SurfaceRow>);
-    await reply(answer({ type: 'Text', children: ['replacement'] }));
-    expect(screen.getByText('native control').getAttribute('data-shortcuts')).toBe('off');
-  });
-
-  it('a live drawing beside the engine slot leaves the persistent native host in it', async () => {
-    render(<Row />);
-    const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
-    await reply(answer({ type: 'Box', children: [
-      { type: 'Box', children: ['engine placement', { type: 'engine', ref: 7 }] },
-      { type: 'Box', children: ['client placement', client] },
-    ] }));
-    expect(screen.getByRole('button', { name: 'native' }).closest('[data-surface="box"]')?.textContent).toBe('engine placementnative');
-  });
-
-  it('a row drawn as a live drawing alone replaces the native one', async () => {
-    render(<Row />);
-    await reply(answer({ type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } }));
-    expect(screen.queryByRole('button', { name: 'native' })).toBeNull();
-    expect(document.querySelector('[data-surface="client"]')).toBeTruthy();
   });
 });

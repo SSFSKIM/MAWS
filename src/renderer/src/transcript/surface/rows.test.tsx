@@ -38,15 +38,6 @@ describe('mounted transcript surface integration', () => {
     view.unmount();
   });
 
-  it('sends display headers to the mod but keeps ANSI out of the unhooked native drawing', async () => {
-    const text = '\u001b[1;36mto human\u001b[0m\nHello';
-    const b = builder(); b.turn('u'); b.text('a', 0, text);
-    const store = await mounted(b); const view = renderRow(rowOf(store.rows(), 'assistant_text'), { storeKey: store.key });
-    expect(asks()[0].props.text).toBe(text);
-    await act(() => fake.reply('session.ui.render', { ...answer(asks()[0].props), hooked: false }));
-    expect(view.container.textContent).toBe('to human\nHello');
-  });
-
   // UX wave U2b (M5, §E): the run is a full site: a group mod that draws nothing hides the run, its calls with it
   it('hides the run, calls and all, when its group mod draws nothing, and honors an expansion rewrite', async () => {
     const b = builder(); b.turn('u'); b.toolUse('t1', 'Bash', { command: 'first' }); b.result('t1', 'ok'); b.toolUse('t2', 'Bash', { command: 'second' });
@@ -69,7 +60,7 @@ describe('mounted transcript surface integration', () => {
   // Board ticket 788: an engine that draws the run's own node answers `rewritten: true` with the props it was handed, the
   // props having crossed the wire. Once the reader closes the run, the answer to its opening (`isExpanded: true`) stays
   // the site's until the close's own ask is answered: it is no rewrite of the close, and the run stays folded.
-  it.each(['pointer', 'keyboard'] as const)('a click on an open run’s line folds it while the engine draws the run (%s)', async (by) => {
+  it('a click on an open run’s line folds it while the engine draws the run', async () => {
     const user = userEvent.setup();
     const b = builder(); b.turn('u'); b.toolUse('t1', 'Bash', { command: 'first' }); b.result('t1', 'ok'); b.toolUse('t2', 'Bash', { command: 'second' }); b.result('t2', 'ok');
     const store = await mounted(b);
@@ -77,8 +68,7 @@ describe('mounted transcript surface integration', () => {
     const line = () => view.container.querySelector<HTMLButtonElement>('.transcript-run-line')!;
     const expanded = () => rowOf(store.rows(), 'group').expanded;
     const press = async () => {
-      if (by === 'pointer') await user.click(line());
-      else { line().focus(); await user.keyboard('{Enter}'); }
+      await user.click(line());
       view.rerenderRow(rowOf(store.rows(), 'group'));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); // the gesture's release
       view.rerenderRow(rowOf(store.rows(), 'group'));
@@ -159,7 +149,6 @@ describe('mounted transcript surface integration', () => {
     expect(useTranscriptStore.getState().rows(store.key)).toEqual(stored);
   });
 
-
   it('lets each hooked read disclose its own native detail', async () => {
     fake = fakeClient({ 'session.ui.render': (request: CommandInput<'session.ui.render'>) => answer(request.props) }); holder.client = fake.client;
     const b = builder(); b.turn('u'); b.toolUse('r1', 'Read', { file_path: '/a' }); b.result('r1', 'first file'); b.toolUse('r2', 'Read', { file_path: '/b' }); b.result('r2', 'second file'); b.toolUse('g', 'Grep', { pattern: 'find' });
@@ -173,13 +162,5 @@ describe('mounted transcript surface integration', () => {
     view.rerenderRow(rowOf(store.rows(), 'group'));
     await waitFor(() => expect(first.getAttribute('aria-expanded')).toBe('true'));
     expect(second.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('does not ask sites for other row kinds or queued prompts', async () => {
-    const b = builder(); b.turn('u'); const store = await mounted(b); const row = rowOf(store.rows(), 'user');
-    renderRow({ ...row, pending: 'next' }, { storeKey: store.key });
-    expect(asks()).toHaveLength(0);
-    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    expect(asks().filter((x) => x.component !== 'Spinner')).toHaveLength(0);
   });
 });

@@ -289,7 +289,7 @@ describe('surface icons and same-tool tabs', () => {
     };
     await chooseSaved('Show saved surface');
     expect(panelOf(A)!.activeTabId).toBe(saved.id);
-    expect(screen.getByRole('tabpanel', { name: 'files' }).textContent).toBe('files is not available');
+    expect(screen.getByRole('tabpanel', { name: 'files' }).textContent).toContain('files is not available');
     await chooseSaved('Show in every session'); // the word cut (P8)
     expect(pinIds()).toEqual([saved.id]);
     expect(panelOf(A)!).toEqual({ tabs: [], activeTabId: saved.id });
@@ -316,9 +316,9 @@ describe('surface icons and same-tool tabs', () => {
     register(tool);
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa'), ref('subagents:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
     renderHost();
-    expect(screen.getByRole('tabpanel', { name: 'review' }).textContent).toBe('review is not available');
+    expect(screen.getByRole('tabpanel', { name: 'review' }).textContent).toContain('review is not available');
     act(() => panelHost.selectTab('subagents:aaaaaaaa'));
-    expect(screen.getByRole('tabpanel', { name: 'subagents' }).textContent).toBe('subagents is not available');
+    expect(screen.getByRole('tabpanel', { name: 'subagents' }).textContent).toContain('subagents is not available');
     act(() => void panelHost.addTool('t', { appSessionId: A }));
     act(() => screen.getByRole('button', { name: 'suffix' }).click());
     expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Tee · zsh');

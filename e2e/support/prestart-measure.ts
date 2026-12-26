@@ -1,6 +1,5 @@
 // The prestart measure's runs (ticket 851, M5; docs/doperpowers/plans/2026-11-24-prestart-engine.md, D14), which
-// e2e/prestart-latency.spec.ts takes on the latency stub (the bound). The numbers are test/support/prestart-latency.ts's;
-// e2e/release-cost.spec.ts reads the page's stamps too.
+// e2e/prestart-latency.spec.ts takes on the latency stub (the bound). The numbers are test/support/prestart-latency.ts's.
 //
 // Paired flag-off and flag-on runs in alternating order (ABBA), each one New chat on a fresh launch of its own over a
 // fresh profile, so neither arm inherits the other's engine host or warm caches. A run, in the page:
@@ -41,13 +40,11 @@ const TYPE_UNTIL_MS = 2_600; // then the run waits for the 3 s mark in the page 
 const PAINT_MS = 60_000;
 const TURN_MS = 60_000;
 
-export type Stamps = { firstKeyAt: number | null; sendAt: number | null; paintAt: number | null; leftFront: boolean };
+type Stamps = { firstKeyAt: number | null; sendAt: number | null; paintAt: number | null; leftFront: boolean };
 type PaintWindow = Window & { __prestartStamps: Stamps };
 
-// The page's stamps, installed once the New chat's composer is in front, before the first key press. `source` is the
-// pattern of the reply's marker (perf-under-load M16: e2e/release-cost.spec.ts names one turn's, since its transcript
-// already holds the earlier turns' rows).
-export async function installStamps(page: Page, source = MARKER_SOURCE): Promise<void> {
+// The page's stamps, installed once the New chat's composer is in front, before the first key press.
+async function installStamps(page: Page): Promise<void> {
   await page.evaluate((source) => {
     const main = document.querySelector('[data-region="main"]');
     if (!main) throw new Error('no main region');
@@ -115,15 +112,15 @@ export async function installStamps(page: Page, source = MARKER_SOURCE): Promise
     new MutationObserver(() => {
       if (stamps.sendAt !== null) schedule();
     }).observe(main, { childList: true, characterData: true, subtree: true });
-  }, source);
+  }, MARKER_SOURCE);
 }
-export const stampsOf = (page: Page): Promise<Stamps> => page.evaluate(() => (window as unknown as PaintWindow).__prestartStamps);
+const stampsOf = (page: Page): Promise<Stamps> => page.evaluate(() => (window as unknown as PaintWindow).__prestartStamps);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 const FRONT_MS = 5_000; // how long a run waits for its window to be in front before it fails its premise
 // The run's premise: the app's window is key and the page visible and focused, or the run fails, measuring nothing.
 // `label` names the run in the failure (`flag-on`).
-export async function inFront(maws: MawsLaunch, label: string): Promise<void> {
+async function inFront(maws: MawsLaunch, label: string): Promise<void> {
   const front = async () =>
     (await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible() && win.isFocused())).catch(() => false)) &&
     (await maws.page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus()));

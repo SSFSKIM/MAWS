@@ -248,9 +248,9 @@ describe('useSessionControls', () => {
       return createElement('p', null, controls?.bindings().model.options.map((o) => o.value).join(' '));
     }
     const view = render(createElement(Models));
-    expect(view.container.textContent).toBe('fable');
+    expect(view.container.textContent).toBe('claude-opus-4-5');
     act(() => useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog()) })));
-    expect(view.container.textContent).toBe('opus sonnet haiku fable');
+    expect(view.container.textContent).toBe('opus sonnet haiku');
     view.unmount();
   });
 });

@@ -16,7 +16,6 @@ import { flushSync } from 'react-dom';
 import type { AppSessionId } from '@shared/graph/ids';
 import { shellGeometryOf } from '../../../app/shell-view';
 import { dismissSheet } from '../../../panel/PanelRegion';
-import { useWorkingFolder } from '../../../sessions/working-folder';
 import { useLayout } from '../../../stores/layout';
 import { FILES_COPY } from '../copy';
 import type { Opened } from '../open-file';
@@ -32,7 +31,7 @@ const FIELD =
   'h-[33px] w-full shrink-0 border-b border-border bg-transparent px-2 text-ui text-fg placeholder:text-fg-muted outline-accent focus-visible:outline-2 -outline-offset-2';
 
 // The list's id, which the field names, and a row's, which the field names while it is highlighted (M2 decision 2).
-export const resultsId = (tabId: string) => `files-results-${tabId}`;
+const resultsId = (tabId: string) => `files-results-${tabId}`;
 const optionId = (tabId: string, index: number) => `${resultsId(tabId)}-${index}`;
 
 const composing = (event: KeyboardEvent<HTMLInputElement>) => event.nativeEvent.isComposing || event.keyCode === 229;
@@ -40,9 +39,8 @@ const composing = (event: KeyboardEvent<HTMLInputElement>) => event.nativeEvent.
 // The field and, while it holds text, the list in the tree's place. `tree` draws the session's tree, told whether the list
 // stands in its place (it stays mounted then, and draws nothing). `clicked`: a row's click opened a file (Files' pair of
 // clicks keeps it).
-export function FinderColumn({ appSessionId, tabId, visible, tree, clicked }: { appSessionId: AppSessionId; tabId: string; visible: boolean; tree(searching: boolean): ReactNode; clicked?(path: string, opened: Opened | null): void }) {
+export function FinderColumn({ appSessionId, directory, tabId, visible, tree, clicked }: { appSessionId: AppSessionId; directory: string | null /* the checkout the tree shows */; tabId: string; visible: boolean; tree(searching: boolean): ReactNode; clicked?(path: string, opened: Opened | null): void }) {
   const text = useTreeState((s) => treeOf(s, appSessionId).filter);
-  const directory = useWorkingFolder(appSessionId)?.path ?? null;
   const finder = useFinder(appSessionId, directory, text);
   const searching = text !== '';
   const rows = drawnRows(finder.state);
@@ -203,7 +201,7 @@ function FinderList({ tabId, directory, state, choose, clicked }: { tabId: strin
 // What a result row leaves of its width for the folder, besides its name, mirroring the classes it is drawn with: one
 // level's indent (`indent(1)`, 20), the row's `pr-2` (8) and its `gap-1.5` (6). A change of any of these classes changes
 // this number.
-export const RESULT_ROW_FIXED = 20 + 8 + 6;
+const RESULT_ROW_FIXED = 20 + 8 + 6;
 
 // A result (decision 4; "The look"): the tree's row at one level's indent, the file's name, then its folder from the
 // working folder in the muted colour, which gives way first, cut at its start and gone below two characters of room; the

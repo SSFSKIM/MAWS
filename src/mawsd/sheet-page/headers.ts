@@ -7,8 +7,8 @@
 //
 // The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, Y25; the sheet's
 // holder's J2 and J3): the second host name the page server answers, where a sealed frame's document is served by its
-// ticket and nothing else is. The page frames that host alone (`frame-src`), and plays a video from memory (`media-src
-// blob:`). A ticket's answer carries FRAME_HEADERS and none of the standing ones, which forbid framing.
+// ticket and nothing else is. The page frames that host alone (`frame-src`), and plays a video from memory or by an address of its
+// own (`media-src`; media.ts). A ticket's answer carries FRAME_HEADERS and none of the standing ones, which forbid framing.
 import { SEALED_FRAME_POLICY } from '../../shared/sealed-frame/policy'; // relative: the page's browser suite (e2e/rig.ts) loads this file too
 
 export const SHEET_HOST = 'sheet.localhost';
@@ -39,7 +39,7 @@ export function STANDING_HEADERS(port: number): Record<string, string> {
       "font-src 'self' data:",
       `connect-src 'self' ws://${SHEET_HOST}:${port}`,
       `frame-src ${frameOrigin(port)}`,
-      'media-src blob:',
+      "media-src 'self' blob:",
       "base-uri 'none'",
       "form-action 'none'",
       "frame-ancestors 'none'",

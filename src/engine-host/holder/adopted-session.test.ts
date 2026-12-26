@@ -22,6 +22,7 @@ import { handshakeResponder, INIT_RESPONSE, launchSpec } from '../conformance/se
 import { JournalWriter } from '../journal';
 import { buildLaunch, QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from '../launch';
 import { EngineSession, REINITIALIZE_SLOW, type AdoptedLaunch, type EngineSessionOptions } from '../session';
+import { relayedRow } from '../../../test/support/relayed-rows';
 import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { ORPHANED_CALL_TEXT } from '../tool-server/server';
 import { launchRows } from './restore';
@@ -221,6 +222,7 @@ describe('an adopted session', () => {
       assistant('a-1', 'first part'),
       { ...assistant('a-side', 'a subagent'), isSidechain: true },
       assistant('a-2', 'second part'),
+      relayedRow({ from: 'Count the gauges', agentId: 'agent-1', text: 'Two are off.', uuid: 'p-1' }),
     ];
     writeFileSync(join(project, `${plan.sessionId}.jsonl`), `${records.map((r) => JSON.stringify(r)).join('\n')}\n`);
     const a = adopter(plan);
@@ -236,9 +238,10 @@ describe('an adopted session', () => {
     const at = (event: string) => rows.findIndex((row) => (row.frame as { event?: string }).event === event);
     expect(rows[at('host_attach')]!.frame).toMatchObject({ replayed: 'gap', firstSeq: 3 });
     expect(at('host_attach')).toBeLessThan(at('transcript_reseed'));
-    expect((rows[at('transcript_reseed')]!.frame as { rows: { uuid: string }[] }).rows.map((r) => r.uuid)).toEqual(['a-1', 'a-2']);
+    expect((rows[at('transcript_reseed')]!.frame as { rows: { uuid: string }[] }).rows.map((r) => r.uuid)).toEqual(['a-1', 'a-2', 'p-1']);
     expect(rows.filter((row) => (row.frame as { event?: string }).event === 'host_attach')).toHaveLength(1); // the catch-up writes no second
     const reseeded = a.events.filter((e) => e.reseeded === true);
+    expect(reseeded.filter((e) => e.kind === 'subagent.message')).toMatchObject([{ task: 'Count the gauges', text: 'Two are off.' }]); // and what a subagent told the person
     expect(reseeded.filter((e) => e.kind === 'assistant.block.complete').map((e) => (e as Extract<SessionEvent, { kind: 'assistant.block.complete' }>).block)).toEqual([expect.objectContaining({ text: 'first part' }), expect.objectContaining({ text: 'second part' })]);
     expect(a.events.filter((e) => e.kind === 'assistant.block.complete' && e.reseeded !== true)).toEqual([]);
     expect(a.events.find((e) => e.kind === 'notice.posted' && e.key === 'holder:gap')).toMatchObject({ text: 'Some output was lost while the engine host was restarting; the conversation was restored from the transcript.' });

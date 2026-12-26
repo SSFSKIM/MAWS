@@ -4,7 +4,8 @@
 // stood when the person came in: the keyboard's focus can stay in the list for hours while rows arrive in it, and the
 // pointer that then comes to one of them must find it where it is. What the person does themselves moves at once. A
 // session that comes to need them is not kept from them: under the keyboard alone it is listed at once, since nothing is
-// under a pointer to move, and under the pointer the list's heading counts it and says that it is new.
+// under a pointer to move, and under the pointer the list's heading counts it and says that it is new. Only lists already
+// on screen are held: opening a project, or going to the other view, shows its lists as the sessions stand then.
 import { useMemo, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Listing } from '../triage/places';
@@ -39,6 +40,11 @@ function settle(was: Settled, next: Settled): Settled {
 const calls = (then: Listing | undefined, live: Listing): boolean =>
   live.placed.place === 'attention' && (then?.placed.place !== 'attention' || (live.inAttention && !then.inAttention));
 
+// Which project it is filed under is not held. The page can hear of a session in a new folder a moment before that folder's
+// project, and of the project before the key its machine derives for it: held as it was filed first, it would be in no
+// project's list for as long as someone is in the lists.
+const filed = (then: Listing, { group, inProject }: Listing): Listing => (then.group === group && then.inProject === inProject ? then : { ...then, group, inProject });
+
 /** What the lists show next, from what they showed last. Asked again with its own answer, it answers the same one. */
 export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer, focused, own }: Holding): Held {
   const of = new Map<AppSessionId, Listing>();
@@ -48,7 +54,7 @@ export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer,
     const acted = triageOf(now.acts, id) !== triageOf(was.acts, id) || (then === undefined && own.has(id));
     if (acted || (!pointer && (then === undefined || (calls(then, live) && id !== focused)))) of.set(id, live);
     else {
-      if (then !== undefined) of.set(id, then);
+      if (then !== undefined) of.set(id, filed(then, live));
       if (calls(then, live) && live.inAttention) unlisted += 1;
     }
   }
@@ -56,16 +62,18 @@ export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer,
   return { settled: settle(was, { of, gone, acts: now.acts }), unlisted };
 }
 
-/** The places as the lists arrange them: `of`, held while `holding`. */
-export function useHeldPlaces(of: Of, holding: boolean, { pointer, focused, own }: Holding): { arranged: Of; unlisted: number } {
+/** The places as the lists arrange them: `of`, held while `holding` and `shown`, which lists are on screen, stays the same. */
+export function useHeldPlaces(of: Of, holding: boolean, shown: string, { pointer, focused, own }: Holding): { arranged: Of; unlisted: number } {
   const entries = useTriage((s) => s.entries);
   const acting = useTriage((s) => s.acting);
   const [settled, setSettled] = useState<Settled>({ of, gone: NONE, acts: { entries, acting } });
+  const [drawn, setDrawn] = useState(shown);
   const held = useMemo((): Held => {
     const acts = { entries, acting };
-    return holding ? heldPlaces(settled, { of, acts }, { pointer, focused, own }) : { settled: settle(settled, { of, gone: NONE, acts }), unlisted: 0 };
-  }, [holding, settled, of, entries, acting, pointer, focused, own]);
+    return holding && drawn === shown ? heldPlaces(settled, { of, acts }, { pointer, focused, own }) : { settled: settle(settled, { of, gone: NONE, acts }), unlisted: 0 };
+  }, [holding, drawn, shown, settled, of, entries, acting, pointer, focused, own]);
   if (held.settled !== settled) setSettled(held.settled);
+  if (drawn !== shown) setDrawn(shown);
   return { arranged: held.settled.of, unlisted: held.unlisted };
 }
 

@@ -20,6 +20,34 @@ export const SHEET_WORDS = {
   unsure: (why: string) => `${sentence(why)} Sending again is safe.`, // own (H8), in place of the two above: a Send its Mac may have taken, `why` being "‹Mac› took the request but hasn’t confirmed it"
   notSentNote: (reason: string) => `Not sent: ${reason}`, // a Send the door refused: its hold released, its drafts kept
   placeholder: 'Type your own answer',
+  // The question sheet's C11 (the composite's §8): the session's previous questions. The line is the owner's; the rest
+  // are this child's own, until the owner sees the built look
+  previous: {
+    line: (n: number) => `Previous questions (${n})`,
+    withdrawn: 'Withdrawn', // a line's word where an answer would stand; a dismissed one's is `dismissed`
+    images: 'Images only', // an answer of pasted images, with no pick and no text
+    picked: 'Picked', // beside an option that was in the answer
+    closed: { answered: (when: string) => `Answered ${when}`, dismissed: (when: string) => `Dismissed ${when}`, withdrawn: (when: string) => `Withdrawn ${when}` },
+    start: 'Only this much of the question was kept.', // one closed before sminos kept whole questions, or whose file cannot be read
+    recording: 'A recording is kept only while its question is open.', // in the place of a previous question's recording
+    unread: 'The previous questions could not be read.',
+    unreadOne: 'This question could not be read.',
+    again: 'Try again', // beside either
+  },
+  // A question asked with the tool before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md)
+  ask: {
+    mark: 'Not a sheet question', // the owner: "we can mark those from previous ask tool that they're not sheet tool"
+    waits: 'The session is waiting for this answer.',
+    subagent: 'from a subagent',
+    send: 'Send answer',
+    answerName: (header: string) => `Your answer to ${header}`,
+    skipped: 'Left unanswered', // one of several, in an answer that was sent
+    sent: 'Sent to the session.',
+    gone: 'This question is no longer waiting in its session.',
+    goneAnswer: 'Your answer was not sent.',
+    unsure: 'The session has not confirmed this answer. If the question stays here, send it again.',
+    closedUnsure: 'The question closed, but it is not known whether the session took your answer.',
+  },
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
   recommended: 'Recommended',
   dismiss: 'Dismiss',
@@ -52,7 +80,8 @@ export const SHEET_WORDS = {
     dismissed: (id: string) => `${id} was already dismissed`,
     withdrawn: (id: string) => `${id} was withdrawn`,
     unknown: (id: string) => `${id} is no longer open`, // a verdict `closed` whose question the record never had
-    tooLate: (id: string) => `${id}’s answer was already delivered and cannot be taken back`,
+    // of an answer or a dismissal, whose session is told nothing: which of the two is not always known where this is said
+    tooLate: (id: string) => `Too late to take back what you sent for ${id}`,
   },
   closeNote: 'Close',
   openFile: 'Open file', // a reference's file as it is now
@@ -67,6 +96,7 @@ export const SHEET_WORDS = {
     loading: 'Loading…', // a video read after its press
     cannotPlay: 'This video can’t be played here.',
     cannotShow: 'This file can’t be shown here.', // its bytes not had, or a surface with no way to read them (E8)
+    again: 'Try again',
     close: 'Close', // the full size's close button
     play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes),

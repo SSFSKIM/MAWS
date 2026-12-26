@@ -17,7 +17,7 @@ import { openPullUrl } from '../../pulls/open';
 import { openBrowserUrl, openForwardedLink } from './comment/actions';
 
 /** `http:` or `https:`, on a loopback host (`isLoopbackLink`). */
-export function isLocalWebLink(url: string): boolean {
+function isLocalWebLink(url: string): boolean {
   let protocol: string;
   try {
     protocol = new URL(url).protocol;

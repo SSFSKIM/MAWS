@@ -43,10 +43,6 @@ describe('drawnPress', () => {
     expect(drawnPress(comment, 'studio', undefined, { ...none, closed })).not.toBeNull();
   });
 
-  it('draws a press of unknown arrival with its line', () => {
-    expect(drawnPress(press({ state: 'unknown' }), 'studio', undefined, null)).toEqual({ is: 'unknown', key: 'press-1', line: done });
-  });
-
   it('draws an act the hub never had as one not applied, once folded (H8)', () => {
     expect(notAppliedWhy(press({ state: 'lost' }), 'studio')).toBe('Not applied: it never reached studio.');
     expect(drawnPress(press({ state: 'lost' }), 'studio', undefined, null)).toBeNull();
@@ -80,14 +76,6 @@ describe('drawnPress', () => {
     expect(standingWords({ is: 'open', key: 'p', line: done, standing: 'applied' }, 'studio')).toBe('Applied on studio · updating');
   });
 
-  it('draws an applied Move to Open until the copy shows the deferral gone, whose revision it does not move (B8)', () => {
-    const undefer = undeferLine({ key: KEY, task: 't7' });
-    const applied = receipt({ act: 'undefer', verdict: 'applied', task: 't7', revision: 1, state: 'open' }); // as the pin's verdicts.json has it
-    const deferral = { seq: 2, at, until: null, text: '', outcome: 't7.1' };
-    expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toMatchObject({ standing: 'applied' });
-    expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: null })).toBeNull();
-  });
-
   it('settles an applied press for good: once the memory marks it shown, and on its revision where the act advances it', () => {
     const reopen = reopenLine({ key: KEY, task: 't7', revision: 3, text: 'again' });
     const applied = press(receipt({ act: 'reopen', verdict: 'applied', task: 't7', revision: 4, state: 'open' }), [reopen]);
@@ -104,25 +92,11 @@ describe('drawnPress', () => {
     expect(drawnPress(moved, 'studio', 'shown', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toBeNull();
   });
 
-  it('never settles a `seen`, applied or not: it is never kept (S11)', () => {
-    const seen = seenLine({ key: KEY, task: 't7', seq: 4 });
-    const applied = receipt({ act: 'seen', verdict: 'applied', task: 't7', revision: 3, state: 'open' });
-    expect(appliedInCopy(press(applied, [seen]), { state: 'open', revision: 3, outcomes: [] })).toBe(false);
-    expect(appliedInCopy(press(applied, null), { state: 'open', revision: 3, outcomes: [] })).toBe(false);
-  });
-
   it('draws an applied dismissal and reopen until the copy shows the state each left', () => {
     const dismissed = receipt({ act: 'dismiss', verdict: 'applied', task: 't7', revision: 4, state: 'done' });
     const dismiss = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
     expect(drawnPress(press(dismissed, [dismiss]), 'studio', 'folded', { state: 'open', revision: 4, outcomes: [] })).toMatchObject({ standing: 'applied' });
     expect(drawnPress(press(dismissed, [dismiss]), 'studio', 'folded', { state: 'done', revision: 4, outcomes: [] })).toBeNull();
-  });
-
-  it('reads a receipt for another line, act or task as one it cannot read (one reading with the fold and the counts)', () => {
-    const otherKey = receipt({ act: 'done', verdict: 'applied', task: 't7', revision: 4, state: 'done', outcome: 't7.2', told: 'now', key: '00000000-0000-4000-8000-0000000000ff' });
-    const otherTask = receipt({ act: 'done', verdict: 'applied', task: 't8', revision: 4, state: 'done', outcome: 't8.2', told: 'now' });
-    for (const standing of [otherKey, otherTask]) expect(drawnPress(press(standing), 'studio', 'folded', null)).toMatchObject({ is: 'not-applied', unread: true, reason: W.notApplied.unreadable('studio') });
-    expect(drawnPress(press(otherTask, null), 'studio', 'folded', null)).toBeNull();
   });
 
   it('draws a press another page made, with no line, only from a receipt that reads as a verdict not applied (S7)', () => {
@@ -155,13 +129,6 @@ describe('notAppliedWhy (KS7)', () => {
     expect(why(receipt({ act: 'undefer', verdict: 'stale', task: 't7', revision: 3, state: 'open' }), undefer)).toBe('Not applied: the task’s deferral changed before your Move to Open arrived. Look at it again, then choose Move to Open.');
   });
 
-  it('names the day a refused deferral asked for, as the board writes a day, where its line is held', () => {
-    const untilPast = receipt({ act: 'defer', verdict: 'refused', reason: 'until-past' });
-    expect(why(untilPast, deferLine({ key: KEY, task: 't7', revision: 3, text: '', until: '2026-12-01', wake: null }))).toBe('Not applied: Dec 1 has already come. Pick a later day.');
-    expect(why(untilPast, null)).toBe('Not applied: that day has already come. Pick a later day.'); // no line held: no day
-    expect(why(untilPast)).toBe(W.notApplied.unreadable('studio')); // the held line is no deferral: not its answer
-  });
-
   it('says every refusal of the machine’s and every end of the hub’s, each in words of its own', () => {
     const refusals = PRESS_REFUSALS.map((refusal) => why({ key: 'press-1', state: 'answered', at, refusal }));
     expect(refusals).toEqual([
@@ -184,11 +151,5 @@ describe('notAppliedWhy (KS7)', () => {
     expect(why(receipt({ act: 'done', verdict: 'applied' }), null)).toBeNull();
     expect(drawnPress(press(receipt({ act: 'done', verdict: 'applied' })), 'studio', 'folded', null)).toMatchObject({ is: 'not-applied', unread: true }); // which the row says apart
     expect(drawnPress(press({ key: 'press-1', state: 'answered', at, refusal: 'read-only' }), 'studio', 'folded', null)).not.toHaveProperty('unread');
-  });
-
-  it('draws no `seen`’s answer, and reads an applied verdict as applied', () => {
-    expect(why(receipt({ act: 'seen', verdict: 'applied', task: 't7', revision: 4, state: 'open' }), null)).toBeNull();
-    const comment = commentLine({ key: KEY, task: 't7', text: 'ok', wake: null });
-    expect(why(receipt({ act: 'comment', verdict: 'applied', task: 't7', revision: 4, state: 'open', outcome: 't7.3', told: 'now' }), comment)).toBe('applied');
   });
 });

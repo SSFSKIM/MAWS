@@ -761,7 +761,7 @@ describe('a Space’s instructions in the artifact tools’ answers on an Engine
   });
 });
 
-// The app-replay pattern (surface-replay.test.ts): the app's own handshake through the replay transport, surface reads
+// The app-replay pattern: the app's own handshake through the replay transport, surface reads
 // on, the recorded prompt sent and the recorded permission allowed through the session, ended where the probe's own
 // writes begin (seq 96, its notifications/tools/list_changed), which the app never makes.
 describe('an app replay of pass3/p1-sdk-mcp-roundtrip (E0a Q1)', () => {

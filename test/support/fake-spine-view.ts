@@ -94,7 +94,7 @@ export function fakeSpineView(seed: FakeSpineViewSeed = {}): FakeSpineView {
       return answer(id, reason);
     },
     // any reason set is a refused run here: the fake has no launch mode, so it does not model D28's scenario exception
-    // (the backing answers the profile's library in scenario; spine-view.test.ts pins that)
+    // (the backing answers the profile's library in scenario)
     fileLinkedPaths: async (id) => (unavailable === null ? [...(linked.get(id) ?? [])] : []),
 
     setUnavailable(reason) {

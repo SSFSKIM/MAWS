@@ -56,8 +56,18 @@
     "src/engine-host/rpc.ts",
     "src/engine-host/engine-compat.ts",
     "src/engine-host/fs/paths.ts",
+    "src/engine-host/fs/discovery.ts", // the profile-sized fixture (test/support/spine-fixture.ts) reads its transcripts by it; to surface-wire.ts, its graph
+    "src/engine-host/fs/backfill.ts",
+    "src/engine-host/fs/person-facts.ts",
+    "src/engine-host/fs/sidecars.ts",
+    "src/engine-host/fs/summarize.ts",
+    "src/engine-host/fs/watcher.ts",
+    "src/engine-host/normalizer-support.ts",
+    "src/engine-host/normalizer-system.ts",
+    "src/engine-host/surface-wire.ts",
     "src/engine-host/journal.ts",
     "src/engine-host/launch.ts",
+    "src/engine-host/engine-env.ts", // launch.ts’s environment rule
     "src/engine-host/relay-url.ts", // P5 O7 M9: launch.ts's relay URL, moved out so mawsd reads it off launch.ts's graph
     "src/engine-host/relay-health.ts",
     "src/engine-host/supervisor-files.ts", // P5 O2 M3: src/shared/host's detached transport and identity read the supervisor's files
@@ -150,7 +160,12 @@
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
+    "src/renderer/src/transcript/model/inflect.ts",
+    "src/renderer/src/transcript/model/listing.ts",
+    "src/renderer/src/transcript/model/outcome.ts",
     "src/renderer/src/transcript/model/rows.ts",
+    "src/renderer/src/transcript/model/shell.ts",
+    "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/model/time.ts",
     "src/renderer/src/tools/agents/model/elapsed.ts",
     "src/renderer/src/tools/agents/model/relay.ts",
@@ -185,8 +200,7 @@
     "test/support/latency-engine.ts", // P5 O1 M1: the local-latency bench's engine wrapper and markers
     "test/support/local-latency.ts", // P5 O1 M1: the local-latency bench's statistics, baseline and budget
     "test/support/prestart-latency.ts", // ticket 851, M5: the prestart measure's arms, counted runs, medians and bound
-    "test/support/load-transcript.ts", // perf-under-load M16: the long transcript the pinned engine resumes
-    "test/support/release-cost.ts", // perf-under-load M16: the prefix compared, the cache lifetime, the verdict
+    "test/support/load-transcript.ts", // perf-under-load M1: the load scene's long transcripts
     "test/support/load.ts", // perf-under-load M1: the load scene's windows, summary, validity, budget and baseline
     "test/support/load-profile.d.mts", // perf-under-load M1: the stream planner the stub plays and the scene counts against
     "test/support/load-trace.ts", // perf-under-load M1: the switch diagnostic's parts from a trace
@@ -201,20 +215,17 @@
     "test/support/fixtures.ts", // perf-under-load M1: the scene's ClaudeUsage directory is the redacted fixture
     "scripts/load-compare.d.mts", // perf-under-load M1: the stop rule and the landing table
     "scripts/heap-owners.d.mts", // perf-under-load M1: through heap-summary.ts
-    "scripts/resume-times.d.mts", // perf-under-load M16: the real-profile reading's rule for a launch's time to ready
     "test/support/loopback-pipe.ts", // P5 O15 M2b: the remote scene's pipes, with the states a sleep leaves (§I)
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log
     "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds and validity
     "test/support/remote-wake.ts", // P5 O15 M2b: the wake case's record, its failures and its bounds
     "test/support/remote-bench-agent.ts", // RW1: stop only owned hosts through their private sockets
     "test/support/sminos-frames.ts", // P5 O7 M7: the fake sminos's frames
-    "test/support/live-seed.ts",
     "test/support/machine.ts", // P5 O6 M2: through widget-backend.ts
     "test/support/owner-file.ts",
     "test/support/panel-child-tail.ts",
     "test/support/plugin-cli-stub.ts",
     "test/support/plugins-audit.ts",
-    "test/support/probe-file.ts",
     "test/support/process-group.ts", // the widgets spec's Stop case reads its CLI's process group through the shared probe
     "test/support/r3-surface.ts",
     "test/support/relay-health.ts",
@@ -245,5 +256,5 @@
     // P3-E (E2 M6): e2e/dashboard-scale.spec.ts binds and draws the scale bench
     "src/artifacts/dashboard/fixtures/bench.ts"
   ],
-  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
+  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts", "src/renderer/src/transcript/model/sminos/*.test.ts"]
 }

@@ -45,6 +45,17 @@ describe('read model snapshot matches events', () => {
     expect(model.digests().sort((x, y) => x.appSessionId.localeCompare(y.appSessionId))).toEqual([last.get(A), last.get(B)]);
   });
 
+  it('takes the cost a transcript recorded for a session no process here priced, as seen when first read, and never over a process’s own', () => {
+    src.writer.setDigest({ ...digestInput, cost: null });
+    model.recordedCost(A, 4);
+    expect(model.digest(A)?.cost).toEqual({ totalUsd: 4, sinceSeenUsd: 0 });
+    model.recordedCost(A, 5);
+    expect(model.digest(A)?.cost).toEqual({ totalUsd: 5, sinceSeenUsd: 1 });
+    src.writer.fold(A, [ev('turn.started', {}), ev('turn.ended', { costUsd: 6 })]);
+    model.recordedCost(A, 5);
+    expect(model.digest(A)?.cost?.totalUsd).toBe(6);
+  });
+
   it('computes cost since seen from the cost at the moment the session became visible', () => {
     src.writer.setDigest(digestInput); // total 2, since seen 0.5 → seen at 1.5
     src.writer.fold(A, [ev('usage.sample', { costUsd: 2.5 })]);

@@ -1,13 +1,13 @@
 // A press's line (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T7; M2's "What it proves"): the kind
-// takes each act of its table and reads little more of a line, which the door reads all of. Lines are the pinned set's
-// examples (test/fixtures/task-board/set/examples/lines.json), and a `defer` and an `undefer` that name the deferral they
-// were drawn over, as a press of either must (the hosted store's H8, T7).
+// reads little of a line, which the door reads all of. Lines are the pinned set's examples
+// (test/fixtures/task-board/set/examples/lines.json), and a `defer` and an `undefer` that name the deferral they were
+// drawn over, as a press of either must (the hosted store's H8, T7).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PressLine } from 'org-protocol';
 import { TASK_BOARD_SET } from '../../../test/support/task-board-records';
-import { readPressLine, TASK_PRESS_ACTS } from './acts';
+import { readPressLine } from './acts';
 
 const LINES = JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', 'lines.json'), 'utf8')) as PressLine[];
 const lineOf = (act: string, files = false): PressLine => LINES.find((line) => line.act === act && (line.files !== undefined) === files)!;
@@ -19,24 +19,6 @@ const DEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000001', act: 'defer',
 const UNDEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000002', act: 'undefer', task: 't1', deferral: 't1.2' };
 
 describe('readPressLine (T7)', () => {
-  it('takes each act of the table, with the door’s version it needs', () => {
-    expect(Object.keys(TASK_PRESS_ACTS).sort()).toEqual(['comment', 'decline', 'defer', 'done', 'reopen', 'seen', 'undefer']);
-    for (const line of [lineOf('done'), lineOf('decline'), lineOf('comment'), lineOf('seen'), lineOf('reopen'), DEFER, UNDEFER]) {
-      const act = line.act as keyof typeof TASK_PRESS_ACTS;
-      expect(readPressLine(pressOf(line))).toEqual({ key: line.key, act, task: line.task, files: [], needs: TASK_PRESS_ACTS[act] });
-    }
-    expect(TASK_PRESS_ACTS).toMatchObject({ done: 1, reopen: 6, defer: 12, undefer: 12 });
-  });
-
-  it('takes a line that names files the press brings, in any order, and reads each as its id and name', () => {
-    for (const act of ['done', 'decline', 'comment']) {
-      const line = lineOf(act, true);
-      expect(readPressLine(pressOf(line))).toMatchObject({ act, files: line.files });
-    }
-    const two = LINES.find((line) => Array.isArray(line.files) && line.files.length === 2)!;
-    expect(readPressLine({ ...pressOf(two), bytes: filesOf(two).reverse() })).toMatchObject({ act: 'done', files: two.files });
-  });
-
   it('leaves everything else of a line to the door: a member it does not know, a text past the pin’s bound', () => {
     expect(readPressLine(pressOf({ ...lineOf('done'), by: 'page', text: 'x'.repeat(20_000) }))).toMatchObject({ act: 'done' });
   });

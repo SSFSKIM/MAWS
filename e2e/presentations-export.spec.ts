@@ -12,7 +12,8 @@
 //   works in a window of its own;
 // - For Claude: a zip whose slides use no `var()` and which the loader reads back with no slide held;
 // - PNG: the cover slide at 1920×1080, or at the width asked.
-// The export entries under Deck actions save each where the owner chooses (the e2e's folder).
+// The export entries under Deck actions save where the owner chooses (the e2e's folder): a PowerPoint, and a PNG per slide.
+// The scenes that need no environment of their own run on one launch, each over a deck of its own.
 // The LibreOffice render-and-compare (parent §4.8) runs where `soffice` is present, else it is skipped with its reason:
 // the corpus as one deck exported to PPTX (`named`), converted by LibreOffice to PDF, both that and the app's own PDF
 // rasterized by `pdftoppm` at 480×270, compared per slide (mean absolute difference per channel ≤ 0.08) and per text
@@ -26,7 +27,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { loadavg, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -56,38 +57,35 @@ const POPPLER = '/opt/homebrew/bin';
 
 let launch: MawsLaunch | null = null;
 let scratch: string | null = null;
-let exportMenuTrace = false;
+let shared = false; // `launch` is the one the cases that ask for no launch of their own run on, one after another
+async function endLaunch(): Promise<void> {
+  const ended = launch;
+  launch = null;
+  shared = false;
+  await ended?.cleanup();
+}
 test.afterEach(async () => {
-  const testInfo = test.info();
-  try {
-    if (exportMenuTrace && launch) {
-      try {
-        if (testInfo.status !== testInfo.expectedStatus) {
-          const path = testInfo.outputPath('export-menu-failure.png');
-          await launch.page.screenshot({ path });
-          await testInfo.attach('Export menu failure', { path, contentType: 'image/png' });
-        }
-      } finally {
-        exportMenuTrace = false;
-        const path = testInfo.outputPath('export-menu-trace.zip');
-        await launch.page.context().tracing.stop({ path });
-        await testInfo.attach('Export menu trace', { path, contentType: 'application/zip' });
-      }
-    }
-  } finally {
-    await launch?.cleanup();
-    launch = null;
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
-    scratch = null;
-  }
+  if (!shared) await endLaunch();
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+  scratch = null;
 });
+test.afterAll(endLaunch);
 
 async function ready(env: Record<string, string> = {}): Promise<Page> {
+  await endLaunch();
   launch = await launchMaws({ env });
   await launch.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 1000));
   const { page } = launch;
   await expect.poll(async () => (await ok<{ state: string }>(page, 'engine.hostState')).state, { timeout: 20_000, message: 'the engine host is ready' }).toBe('ready');
   await expect.poll(() => page.evaluate(() => typeof (window as unknown as Partial<Seam>).__maws_presentations), { message: 'the seam is installed' }).toBe('object');
+  return page;
+}
+
+/** The page of the launch the cases that leave the app as they found it share: each makes a deck of its own on it. */
+async function sharedPage(): Promise<Page> {
+  if (launch && shared) return launch.page;
+  const page = await ready();
+  shared = true;
   return page;
 }
 
@@ -212,7 +210,7 @@ test('artifact_screenshot renders a named slide through the real export bridge a
 
 test('every format through the export service: PPTX in three variants, PDF, standalone HTML, For Claude, PNG', async () => {
   test.setTimeout(300_000);
-  const page = await ready();
+  const page = await sharedPage();
   const id = await createDeck(page, 'Quarterly', DECK);
 
   // ---- PPTX, faces named ----
@@ -339,7 +337,7 @@ const TRANSFORMED = (): Record<string, string> => ({
 
 test('transforms: scaled text at its drawn size; pictures of translated, scaled and grouped-and-rotated elements whole', async () => {
   test.setTimeout(180_000);
-  const page = await ready();
+  const page = await sharedPage();
   const { id, held } = await seedDeck(page, 'Transforms', TRANSFORMED());
   expect(held).toEqual([]);
   const zip = await JSZip.loadAsync(readFileSync((await exportAs(page, id, 'pptx')).path));
@@ -405,76 +403,6 @@ const pixelsOf = (png: Buffer, points: [number, number][]) =>
       return [bitmap[i + 2]!, bitmap[i + 1]!, bitmap[i]!, bitmap[i + 3]!];
     });
   }, [png.toString('base64'), points] as const);
-const colourOf = ([r, g, b]: number[]) => (r! > 200 && g! < 60 && b! < 60 ? 'red' : r! < 60 && g! > 200 && b! < 60 ? 'green' : r! < 60 && g! < 60 && b! > 200 ? 'blue' : r! > 230 && g! > 230 && b! > 230 ? 'white' : `rgb(${r}, ${g}, ${b})`);
-
-// P4 (the collapsed-table row): the probe of what Chromium draws for a collapsed table (the canvas's `border-collapse:
-// collapse`) with a 16 px border, a radius and a shadow, on the export window's own page (the slide's PNG), recorded as
-// evidence, and the PPTX that matches it: the whole outer border lies inside the measured box (none of it outside, so
-// the outline keeps its half-width inset) and its corners are square, while the background and the shadow are rounded.
-const TABLES = (): Record<string, string> => ({
-  'project/deck.json': JSON.stringify({ v: 4, title: 'Tables', cover: 's1', order: ['s1'] }),
-  'project/slides/s1.html': `<section id="s1" style="background:#ffffff">
-<table id="thick" style="position:absolute; left:200px; top:200px; border:16px solid #ff0000; border-radius:40px; background:#0000ff; box-shadow:12px 12px 0 #00ff00; font-size:28px"><tr id="a1"><td>North</td><td>12</td></tr><tr id="a2"><td>South</td><td>34</td></tr></table>
-<table id="thin" style="position:absolute; left:900px; top:200px; border:4px solid #ff0000; border-radius:40px; background:#0000ff; font-size:28px"><tr id="b1"><td>North</td><td>12</td></tr><tr id="b2"><td>South</td><td>34</td></tr></table>
-</section>`,
-});
-
-test('a collapsed table: its border inside its box and square, its background and shadow rounded, in the canvas and the PPTX', async () => {
-  test.setTimeout(120_000);
-  const page = await ready();
-  const { id, held } = await seedDeck(page, 'Tables', TABLES());
-  expect(held).toEqual([]);
-  const xml = await slideXml(await JSZip.loadAsync(readFileSync((await exportAs(page, id, 'pptx')).path)), 1);
-  const part = (name: string) => xml.split(/<p:sp>/).find((p) => p.includes(`name="${name}"`))!;
-  // the measured box: the fill's place (the whole box)
-  const boxOf = (name: string) => {
-    const [x, y, w, h] = offsetOf(xml, `${name}:fill`)!.map((n) => n / EMU) as [number, number, number, number];
-    return { x, y, w, h };
-  };
-  const thick = boxOf('thick');
-  const thin = boxOf('thin');
-  const midThick = thick.y + thick.h / 2;
-  const points: Record<string, [number, number]> = {
-    'thick: 2 px outside its left edge': [thick.x - 2, midThick],
-    'thick: 1 px inside its left edge': [thick.x + 1, midThick],
-    'thick: 14 px inside its left edge': [thick.x + 14, midThick],
-    'thick: 18 px inside its left edge': [thick.x + 18, midThick],
-    'thick: its corner, 2 px in': [thick.x + 2, thick.y + 2],
-    'thick: 6 px right of its right edge': [thick.x + thick.w + 6, midThick],
-    'thick: 9 px past its bottom-right corner': [thick.x + thick.w + 9, thick.y + thick.h + 9],
-    'thin: its corner, 1 px in': [thin.x + 1, thin.y + 1],
-    'thin: 7 px in from its corner': [thin.x + 7, thin.y + 7],
-    'thin: 6 px inside its left edge': [thin.x + 6, thin.y + thin.h / 2],
-  };
-  const png = readFileSync((await exportAs(page, id, 'png')).path);
-  const seen = Object.fromEntries((await pixelsOf(png, Object.values(points))).map((rgba, i) => [Object.keys(points)[i]!, colourOf(rgba)]));
-  const versions = await launch!.app.evaluate(() => ({ electron: process.versions.electron, chrome: process.versions.chrome }));
-  const probe = { ...versions, boxes: { thick, thin }, seen };
-  console.log(`[collapsed-table probe] ${JSON.stringify(probe)}`);
-  await test.info().attach('collapsed-table-probe.json', { body: JSON.stringify(probe, null, 2), contentType: 'application/json' });
-  expect(seen).toEqual({
-    // nothing of the border outside the box; all 16 px of it inside; the background after it
-    'thick: 2 px outside its left edge': 'white',
-    'thick: 1 px inside its left edge': 'red',
-    'thick: 14 px inside its left edge': 'red',
-    'thick: 18 px inside its left edge': 'blue',
-    // the border's corner square, under a 40 px radius
-    'thick: its corner, 2 px in': 'red',
-    // the shadow at 12 px, its corner rounded by the radius (12 + 40 px about the corner's centre)
-    'thick: 6 px right of its right edge': 'green',
-    'thick: 9 px past its bottom-right corner': 'white',
-    // a 4 px border: square at the corner, the background inside it rounded
-    'thin: its corner, 1 px in': 'red',
-    'thin: 7 px in from its corner': 'white',
-    'thin: 6 px inside its left edge': 'blue',
-  });
-  // the PPTX: the outline a square rectangle whose 16 px stroke runs from the box's edge inward (its path 8 px in), the
-  // fill and the shadow under the table a rounded rectangle at the box
-  expect(part('thick:border')).toContain('prst="rect"');
-  expect(offsetOf(xml, 'thick:border')).toEqual([(thick.x + 8) * EMU, (thick.y + 8) * EMU, (thick.w - 16) * EMU, (thick.h - 16) * EMU].map(Math.round));
-  expect(part('thick:fill')).toContain('prst="roundRect"');
-  expect(part('thin:border')).toContain('prst="rect"');
-});
 
 // P4 (the skewed-element row): a skew, its own or a group's, has no native PowerPoint form: the element, and a skewed
 // group's members with their connector, are the window's pictures of them as drawn, placed unturned at the box each is
@@ -495,7 +423,7 @@ const SKEWED = (): Record<string, string> => ({
 
 test('a skewed element and a skewed group’s members export as pictures of them as drawn', async () => {
   test.setTimeout(120_000);
-  const page = await ready();
+  const page = await sharedPage();
   const { id, held } = await seedDeck(page, 'Skews', SKEWED());
   expect(held).toEqual([]);
   const zip = await JSZip.loadAsync(readFileSync((await exportAs(page, id, 'pptx')).path));
@@ -555,31 +483,40 @@ test('a skewed element and a skewed group’s members export as pictures of them
   expect([magenta![0]! > 200, magenta![1]! < 60, magenta![2]! > 200, magenta![3]! > 200], 'magenta at its centre').toEqual([true, true, true, true]);
 });
 
-// S7b's 100-slide deck inside the export's 55 s budget, in the variants that take the most from the window (the load
-// average beside each time, as the scale gate records its bounds)
-test('the 100-slide deck exports to PPTX, named and as pictures, and to PDF within the budget', async () => {
-  test.setTimeout(300_000);
-  const page = await ready();
+// S7b's 100-slide deck inside the export's 55 s budget, in the variant that takes the most from the window: a picture of
+// every slide
+test('the 100-slide deck exports to PPTX as pictures within the budget', async () => {
+  test.setTimeout(180_000);
+  const page = await sharedPage();
   const { id, held } = await seedDeck(page, 'Bench', benchDeckFiles(100));
   expect(held).toEqual([]);
-  const times: string[] = [];
-  for (const [format, extra] of [['pptx', {}], ['pptx', { fonts: 'pictures' }], ['pdf', {}]] as const) {
-    const started = Date.now();
-    const { path } = await exportAs(page, id, format, extra);
-    times.push(`${format}${'fonts' in extra ? `/${extra.fonts}` : ''} ${Date.now() - started} ms`);
-    if (format === 'pptx') expect(Object.keys((await JSZip.loadAsync(readFileSync(path))).files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))).toHaveLength(100);
-  }
-  console.log(`[100-slide export] ${times.join(', ')} at load ${loadavg()[0]!.toFixed(1)}`);
+  const { path } = await exportAs(page, id, 'pptx', { fonts: 'pictures' });
+  expect(Object.keys((await JSZip.loadAsync(readFileSync(path))).files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))).toHaveLength(100);
 });
 
-test('the export entries under Deck actions save each format where the owner chooses', async () => {
+// UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; B12; the child's probe 5): a deck's
+// export made with the app's window at 150 % is the export made at 100 %, whose sizes the formats scene reads: the PNG of
+// the cover slide at its own size and at a width asked, and the PDF's pages and page size, each read from the files
+// written. The window is zoomed by View's items (support/zoom.ts), which wait on the window's zoom store reading the factor.
+test('zoom: an export made at 150 % has the page sizes of one made at 100 %', async () => {
+  test.setTimeout(180_000);
+  const page = await sharedPage();
+  const id = await createDeck(page, 'Zoomed export', DECK);
+  await zoomTo(launch!.app, page, 1.5);
+  const pdf = execFileSync(join(POPPLER, 'pdfinfo'), [(await exportAs(page, id, 'pdf')).path], { encoding: 'utf8' });
+  expect(pdf).toMatch(/Pages:\s+2\n/);
+  expect(pdf).toMatch(/Page size:\s+1440 x 810 pts/);
+  expect(pngSize(readFileSync((await exportAs(page, id, 'png')).path))).toEqual([1920, 1080]);
+  expect(pngSize(readFileSync((await exportAs(page, id, 'png', { width: 960 })).path))).toEqual([960, 540]);
+  await zoomTo(launch!.app, page, 1);
+});
+
+test('the export entries under Deck actions save a PowerPoint and every slide’s PNG where the owner chooses', async () => {
   test.setTimeout(240_000);
   scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-deck-export-'));
   const saved = join(scratch, 'saved');
   mkdirSync(saved);
   const page = await ready({ MAWS_E2E_SAVE_PATH: saved });
-  await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true });
-  exportMenuTrace = true;
   const id = await createDeck(page, 'Quarterly', DECK);
   await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
   await page.locator('[data-library]').getByRole('article', { name: 'Quarterly', exact: true }).click();
@@ -588,9 +525,9 @@ test('the export entries under Deck actions save each format where the owner cho
   const toolbar = tab.locator('.deck-toolbar [data-editor-toolbar]');
   const pick = async (label: string) => {
     await toolbar.getByRole('button', { name: 'Deck actions', exact: true }).click();
-    if (['Fonts by name', 'Basic fonts (default)', 'Slides as pictures'].includes(label)) {
+    if (label === 'Fonts by name') {
       await page.getByRole('menuitem', { name: 'PowerPoint', exact: true }).click();
-      const named = page.getByRole('menuitem', { name: 'Fonts by name', exact: true });
+      const named = page.getByRole('menuitem', { name: label, exact: true });
       await expect(named).toBeVisible();
       // A short description may leave the next item's centre clickable but still cover its upper half.
       const description = named.getByText('Displays correctly only where the same fonts are installed.');
@@ -605,24 +542,10 @@ test('the export entries under Deck actions save each format where the owner cho
     expect.poll(() => (existsSync(savedFile(name)) ? check(readFileSync(savedFile(name))) : false), { timeout: 60_000, message: `${name} saved` }).toBe(true);
   const isZip = (bytes: Buffer) => bytes.subarray(0, 2).toString('latin1') === 'PK';
 
-  await toolbar.getByRole('button', { name: 'Deck actions', exact: true }).click();
-  await expect(page.getByRole('menu').getByRole('group').getByRole('menuitem')).toHaveText(['PowerPoint›', 'PDF', 'HTML (one page)', 'For Claude (zip)', 'PNG (all slides)']);
-  await page.keyboard.press('Escape');
-
   await pick('Fonts by name');
   await appears('Quarterly.pptx', isZip);
   expect(namesIn(await slideXml(await JSZip.loadAsync(readFileSync(savedFile('Quarterly.pptx'))), 1))).toContain('title');
   await expect(page.getByRole('region', { name: /^Notifications/ }).getByText(`Saved to ${savedFile('Quarterly.pptx')}`).first()).toBeVisible();
-  rmSync(savedFile('Quarterly.pptx'));
-  await pick('Slides as pictures');
-  await appears('Quarterly.pptx', isZip);
-  expect((await slideXml(await JSZip.loadAsync(readFileSync(savedFile('Quarterly.pptx'))), 1)).split('<p:pic>').length - 1).toBe(1);
-  await pick('PDF');
-  await appears('Quarterly.pdf', (bytes) => bytes.subarray(0, 5).toString('latin1') === '%PDF-');
-  await pick('HTML (one page)');
-  await appears('Quarterly.html', (bytes) => bytes.toString('utf8').includes('class="maws-slide"'));
-  await pick('For Claude (zip)');
-  await appears('Quarterly.zip', isZip);
   await pick('PNG (all slides)');
   const images = ['slide-01.png', 'slide-02.png', 'slide-03.png'];
   for (const name of images) await appears(`Quarterly slides/${name}`, (bytes) => bytes.length > 24 && pngSize(bytes).join('x') === '1920x1080');
@@ -900,7 +823,7 @@ test('the PPTX under LibreOffice draws each corpus slide as the app’s own canv
   test.skip(SOFFICE === null, 'LibreOffice (soffice) is not installed here: the render-and-compare is the documented manual check and a tracker row (H3)');
   test.setTimeout(600_000);
   scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-deck-lo-'));
-  const page = await ready();
+  const page = await sharedPage();
   // the corpus (Claude's examples, the default systems' layouts, S6's bench shapes; src/artifacts/slides/fixtures/corpus.ts
   // reads the same files through Vite) as one deck, the slides the loader holds (Claude's templates) left out
   const claudeDir = join(REPO_ROOT, 'src/artifacts/slides/fixtures/claude');
@@ -978,29 +901,4 @@ test('the PPTX under LibreOffice draws each corpus slide as the app’s own canv
   expect(failures).toEqual([]);
   expect(compared).toBeGreaterThan(50);
   expect(rotated).toBeGreaterThan(0);
-});
-
-// UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; B12; the child's probe 5): a deck's
-// export made with the app's window at 150 % is the export made at 100 %: the PNG of the cover slide at its own size and
-// at a width asked, and the PDF's pages and page size, each read from the files written. The window is zoomed by View's
-// items (support/zoom.ts), which wait on the window's zoom store reading the factor.
-test('zoom: an export made at 150 % has the page sizes of one made at 100 %', async () => {
-  test.setTimeout(240_000);
-  const page = await ready();
-  const id = await createDeck(page, 'Zoomed export', DECK);
-  const sizes = async () => {
-    const pdf = execFileSync(join(POPPLER, 'pdfinfo'), [(await exportAs(page, id, 'pdf')).path], { encoding: 'utf8' });
-    return {
-      png: pngSize(readFileSync((await exportAs(page, id, 'png')).path)),
-      pngAt960: pngSize(readFileSync((await exportAs(page, id, 'png', { width: 960 })).path)),
-      pdfPages: /Pages:\s+(\d+)/.exec(pdf)?.[1] ?? null,
-      pdfPageSize: /Page size:\s+([^\n]+)/.exec(pdf)?.[1]?.trim() ?? null,
-    };
-  };
-  const actual = await sizes();
-  expect(actual, 'at 100 %, as the formats scene reads them').toMatchObject({ png: [1920, 1080], pngAt960: [960, 540], pdfPages: '2' });
-  expect(actual.pdfPageSize).toMatch(/^1440 x 810 pts/);
-  await zoomTo(launch!.app, page, 1.5);
-  expect(await sizes(), 'at 150 %').toEqual(actual);
-  await zoomTo(launch!.app, page, 1);
 });

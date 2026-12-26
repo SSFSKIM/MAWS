@@ -28,7 +28,8 @@ export function holdSession(appSessionId: AppSessionId): () => void {
   };
 }
 
-function holdTranscript(key: AppSessionId): () => void {
+/** Holds its transcript alone, whatever source feeds it: another machine's terminal session's is opened for the hold. */
+export function holdTranscript(key: AppSessionId): () => void {
   const store = () => useTranscriptStore.getState();
   let held = store().hold(key);
   let ended = false;

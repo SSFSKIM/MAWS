@@ -5,7 +5,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { addressed } from './address';
 import { buildCodeScratch, type CodeScratch } from './code-scratch';
-import { launchMaws, type MawsLaunch, type ShellLaunchOptions } from './launch';
+import { launchMaws, type MawsLaunch } from './launch';
 import { CHARTER } from './panel-support';
 import { sidebarRow } from './sidebar';
 import { mainTabById, openSurface, sideColumn, surface } from './shell';
@@ -95,16 +95,13 @@ function thrownAt(error: Error): string {
   return /^\s+at (?:[^\n]*\()?([^\s()]+):\d+:\d+\)?$/m.exec(stack.slice(head.length))?.[1] ?? '';
 }
 
-// `launch` (`appKitDefaults`): the app's AppKit defaults for this launch (classic scroll bars, for a scene that drags one).
-// Both options share the one argument, so either side's callers read as they did.
 // UX wave U6b-3a: `gitHome`, the scratch's git commands under an empty home of their own (`buildCodeScratch`).
-export async function withProduct(body: (p: Product) => Promise<void>, prepare?: (scratch: CodeScratch) => void, opts: { frames?: RegExp[]; gitHome?: boolean } & Pick<ShellLaunchOptions, 'appKitDefaults'> = {}): Promise<void> {
-  const { frames, gitHome, ...launch } = opts;
+export async function withProduct(body: (p: Product) => Promise<void>, prepare?: (scratch: CodeScratch) => void, { frames, gitHome }: { frames?: RegExp[]; gitHome?: boolean } = {}): Promise<void> {
   const scratch = buildCodeScratch({ gitHome });
   prepare?.(scratch);
   let maws: MawsLaunch | null = null;
   try {
-    maws = await launchMaws({ env: scratch.env, ...launch });
+    maws = await launchMaws({ env: scratch.env });
     const { page } = maws;
     const expected = frames;
     const own: string[] = expected ? maws.consoleErrors() : [];
@@ -416,23 +413,6 @@ export async function expectLandedOn(page: Page, text: string, within?: number):
   if (at > 2 / 3) expect(atBottom, `below the middle third (${at.toFixed(2)}) only with the scroller at the bottom`).toBe(true);
 }
 
-// Records every notice the viewer shows from now on (a notice can come and go between two polls), by its words: a long
-// file's arrival is a ring with no text since the word cut (T324), its words its `data-notice` and its name.
-export async function recordNotices(page: Page): Promise<() => Promise<string[]>> {
-  await page.evaluate(() => {
-    const seen: string[] = [];
-    (window as unknown as { __notices: string[] }).__notices = seen;
-    const note = () => {
-      for (const el of Array.from(document.querySelectorAll('[data-file-viewer] [data-notice]'))) {
-        const text = el.getAttribute('data-notice') ?? '';
-        if (seen.at(-1) !== text) seen.push(text);
-      }
-    };
-    new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
-  });
-  return () => page.evaluate(() => [...(window as unknown as { __notices: string[] }).__notices]);
-}
-
 // A short window, so a 33-line file and a three-hunk diff scroll.
 export async function shortWindow({ maws, page }: Pick<Product, 'maws' | 'page'>): Promise<void> {
   await maws.app.evaluate(({ BrowserWindow }) => {
@@ -442,26 +422,6 @@ export async function shortWindow({ maws, page }: Pick<Product, 'maws' | 'page'>
   });
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThan(480);
 }
-
-// A file's notice: a line of words (`role="status"`), or a long file's arrival ring (`role="progressbar"`, the word cut's
-// T324), each carrying its words as `data-notice`.
-export const notice = (viewer: Locator) => viewer.locator('[data-notice]');
-
-// The code view's document end, scrolled to: the last line number drawn and the texts of the last two lines.
-export async function documentEnd(viewer: Locator): Promise<{ number: number; last: string; beforeLast: string }> {
-  await viewer.locator('.cm-scroller').evaluate((el) => void (el.scrollTop = el.scrollHeight));
-  return viewer.evaluate((root) => {
-    // The gutter's hidden sizing element (`99999`) is not a line.
-    const numbers = Array.from(root.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement'))
-      .filter((el) => el.style.visibility !== 'hidden')
-      .map((el) => Number(el.textContent) || 0);
-    const lines = Array.from(root.querySelectorAll('.cm-content .cm-line')).map((el) => el.textContent ?? '');
-    return { number: Math.max(0, ...numbers), last: lines.at(-1) ?? '', beforeLast: lines.at(-2) ?? '' };
-  });
-}
-
-export const invoke = (page: Page, name: 'files.read', input: { appSessionId: string; path: string }) =>
-  page.evaluate(([name, input]) => window.maws.invoke(name, input as never), [name, input] as const);
 
 // `git diff HEAD --numstat` summed, as the acceptance reads it.
 export function numstat(scratch: CodeScratch): { files: number; added: number; removed: number } {

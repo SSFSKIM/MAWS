@@ -35,7 +35,7 @@ import type { Settling } from '../work';
 export interface OwnerChannelDeps {
   index: Pick<Index, 'ownerChannel' | 'sessions' | 'unavailable'>;
   settings: () => Pick<MachineSettings, 'mods'>;
-  engineEnv: Promise<NodeJS.ProcessEnv>; // the captured login-shell environment the engine is launched with
+  engineEnv: () => Promise<NodeJS.ProcessEnv>; // the captured login-shell environment the engine is launched with
   onEvent: HostEvents;
   register: ServicesBus['register'];
   log?: (message: string) => void;
@@ -92,7 +92,7 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
     sessions: deps.index.sessions,
     appEnabled,
     configHome: async () => {
-      const env = await deps.engineEnv;
+      const env = await deps.engineEnv();
       return claudeConfigDir(env, env.HOME || homedir());
     },
   };
@@ -100,7 +100,7 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
   // M4 start (2026-10-09): the marks, the answers and their projection
   const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => {
     const record = deps.index.sessions.get(appSessionId);
-    return record?.engineSessionId == null ? null : transcriptPathOf(await deps.engineEnv, record.directory, record.engineSessionId);
+    return record?.engineSessionId == null ? null : transcriptPathOf(await deps.engineEnv(), record.directory, record.engineSessionId);
   };
   const service = new OwnerChannelService({
     store: deps.index.ownerChannel,

@@ -9,9 +9,9 @@
 // plugin hooking the Spinner site replaces the working label's text (engine-surface/spinner.ts), nothing else.
 import { Dialog, Popover } from 'radix-ui';
 import { rowId } from '../../model/keys';
-import { useState, useSyncExternalStore } from 'react';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
-import { dividerHead, turnSummaryCopy } from '../../model/copy';
+import { dividerHead, failuresNamed, linesOf, moreFailed, plural, pullWords, testsPassed, turnSummaryCopy } from '../../model/copy';
 import { isPersistentRow } from '../../model/derive';
 import { latestPluginLine } from '../../model/plugins';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -19,7 +19,7 @@ import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
 import { NO_ACTIONS, rowElementId, useRowSession, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
-import { shortestFileSuffix } from '../cells/CellLine';
+import { shortestFileSuffix } from '../../model/told';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
 import { Mark } from '../../../ui/Mark';
@@ -72,17 +72,20 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
   });
   // R2: a plugin hooking the Spinner gives the working label its text (a session's own transcript, never a child's)
   const spinner = useSpinnerText(variant === 'session' ? (storeKey as AppSessionId) : null, row?.state === 'working');
-  // UX wave U2 (O-15): the verb and what the turn did, then its lines in the diff colours (the denied counts are links,
-  // DividerDetails)
-  const words = row === undefined || spinner !== null ? null : dividerHead({ state: row.state, cause: row.cause, origin: row.origin, opener: row.opener, durationMs, caption: row.caption });
+  // The verb, then what came of the turn (spec 2026-12-23, binding 10): its files with their lines in the diff's colours and
+  // its tests. What can be pressed (its pull requests, what still fails, the denied counts) stands after it, in DividerDetails
+  const words = row === undefined || spinner !== null ? null : dividerHead({ state: row.state, cause: row.cause, origin: row.origin, opener: row.opener, durationMs });
   const head = row === undefined ? null : spinner === null ? words : <span data-plugin-spinner="">{spinner}</span>;
-  // A caption counts the main loop's edits. Review also lists edits attributed to this turn's agents.
-  const direct = row !== undefined && row.state !== 'working' && row.summary.childAgents > 0;
-  const label = row === undefined ? null : row.counts.added > 0 || row.counts.removed > 0 ? (
-    <>{head} {direct && <span data-find-skip="">· Direct edits </span>}
-      <LineCounts added={row.counts.added} removed={row.counts.removed} apart={!direct && words !== null && row.state !== 'working' && (row.fold ?? 0) > 0} />
+  const files = row?.files ?? [];
+  const tests = row === undefined || row.state === 'working' ? undefined : row.outcome.tests;
+  const lines = linesOf(files);
+  const label = files.length === 0 && tests === undefined ? head : (
+    <>
+      {head}
+      {files.length > 0 && <>{' · '}{plural(files.length, 'file')} <LineCounts added={lines.added} removed={lines.removed} /></>}
+      {tests !== undefined && <>{' · '}<span className="transcript-fact" data-tone="good">{testsPassed(tests)}</span></>}
     </>
-  ) : head;
+  );
   return { durationMs, controls, label };
 }
 
@@ -153,9 +156,40 @@ export function DividerDetails({ row, durationMs }: { row: DividerRowData; durat
   const firstOf = (disposition: 'denied' | 'auto_denied') => row.summary.denials.find((denial) => denial.disposition === disposition)?.cellId ?? null;
   return (
     <>
+      {row.state !== 'working' && <WhatCameOfIt row={row} storeKey={storeKey} />}
       {row.denied > 0 && <CountLink count={row.denied} noun="denied" cell={firstOf('denied')} turnId={row.turnId!} storeKey={storeKey} />}
       {row.autoDenied > 0 && <CountLink count={row.autoDenied} noun="auto-denied" cell={firstOf('auto_denied')} turnId={row.turnId!} storeKey={storeKey} />}
       <TurnSummary row={row} durationMs={durationMs} />
+    </>
+  );
+}
+
+// The pull requests a turn opened or merged, and each failure that stands, in red, a press that goes to its call.
+function WhatCameOfIt({ row, storeKey }: { row: DividerRowData; storeKey: string }) {
+  const { actions } = useTranscriptContext();
+  const session = useRowSession();
+  const { pulls, failed } = row.outcome;
+  const { named, more } = failuresNamed(failed);
+  const goTo = (cell: CellId | RowId) => useTranscriptStore.getState().jumpTo(storeKey, cell, { turnId: row.turnId! });
+  return (
+    <>
+      {pulls.map((pull) => (
+        <Fragment key={pull.name}>
+          <span aria-hidden="true">·</span>
+          {pull.url === undefined ? <span>{pullWords(pull)}</span> : (
+            <button type="button" className="transcript-divider-pull" onClick={(event) => actions.openExternal(pull.url!, session, { external: event.metaKey })}>{pullWords(pull)}</button>
+          )}
+        </Fragment>
+      ))}
+      {named.map(({ cell, words, reason }) => (
+        <Fragment key={words}>
+          <span aria-hidden="true">·</span>
+          <Tip content={reason} description={reason}>
+            <button type="button" className="transcript-divider-failure" onClick={() => goTo(cell)}>{words}</button>
+          </Tip>
+        </Fragment>
+      ))}
+      {more > 0 && <><span aria-hidden="true">·</span><button type="button" className="transcript-divider-failure" onClick={() => goTo(failed[named.length]!.cell)}>{moreFailed(more)}</button></>}
     </>
   );
 }

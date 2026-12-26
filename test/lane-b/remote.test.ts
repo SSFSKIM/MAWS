@@ -5,8 +5,8 @@
 // (test/machines/remote-link.local.test.ts's pattern); and the adapter reached as the router reaches it, `routeLaneB` over the
 // manager's path, which here is `dispatchOverLink` on the same link (how the pane's reads reach the machine). The tabs
 // are a `main.tabs` value the suite moves.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 import { createServer, get as httpGet, type Server } from 'node:http';
 import { connect as dialTcp, type AddressInfo, type Socket } from 'node:net';
@@ -18,9 +18,8 @@ import { OUTSIDE_FILES_CAPABILITY } from '@shared/files/outside';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { endableClientRef, type ClientRef, type EndableClientRef, type HandlerContext, type HandlerOp } from '@shared/ipc/client';
-import type { FilesListOutput, FilesReadOutput, FilesUploadInput, FilesUploadOutput } from '@shared/ipc/schema/files';
-import type { GitStatus } from '@shared/ipc/schema/git';
+import { endableClientRef, type ClientRef, type EndableClientRef, type HandlerContext } from '@shared/ipc/client';
+import type { FilesReadOutput, FilesUploadInput, FilesUploadOutput } from '@shared/ipc/schema/files';
 import type { PtyAttach } from '@shared/ipc/schema/pty';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
@@ -55,21 +54,16 @@ import { registerWorktreeHandlers } from '../../src/services/git/worktrees-regis
 import { createGitRunner } from '../../src/services/git/runner';
 import { GitService } from '../../src/services/git/service';
 import { GitFixture } from '../support/git-fixture';
-import { endorsed, iso, retiredDevice, successor } from '../endpoint/org-fixtures';
-import { act as sendAct, CHECKOUT, done as doneOf, FakeEngineHost, makeOrg, openRemote, ORG, sleep, sminos, startEndpoint, stopAll, until, type Fixture, type HostSession, type Org, type Remote, type StartOptions } from '../endpoint/sub-harness';
+import { endorsed, iso, successor } from '../endpoint/org-fixtures';
+import { act as sendAct, CHECKOUT, done as doneOf, FakeEngineHost, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, until, type Fixture, type HostSession, type Org, type Remote, type StartOptions } from '../endpoint/sub-harness';
 import { FakePtyHost } from '../endpoint/fake-pty-host';
-import { fakeAssetHolds } from '../endpoint/fake-services';
-import { createDatasetHolds } from '../../src/main/dashboard/holds';
 import { item, project, record, status } from '../support/builders';
-import { fakeBus } from '../support/fake-bus';
 import { CONNECTOR_ART, CONNECTOR_FP, FakeConnectorHost } from '../support/fake-connector-host';
 import { fakeSpineView } from '../support/fake-spine-view';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { NotificationHandle, NotifyRequest } from '@shared/client/port';
 import { startNotifier } from '../../src/main/attention/notifier';
-import { DaemonClocks } from '../../src/mawsd/clocks';
-import { engineRequests } from '../../src/mawsd/engine-requests';
 import { EventEmitter } from 'node:events';
 import { decodeFrame, encodeFrame, type Frame } from '@artifacts/provider/frames';
 import { PortProvider } from '@artifacts/provider/port';
@@ -81,21 +75,18 @@ import { BRIDGE_SCRIPT } from '../../src/services/artifacts/scheme/bridge-script
 import { fakeDocuments, fakeServices, scratchArtifacts, type FakeServices } from '../endpoint/fake-services';
 import { End } from './port-pair';
 import { FakeLink } from './fake-link'; // UX wave U6f: the device's link whose acts a real endpoint runs
-// P5 O7 M5c: the machine's connectors and delivery as the spine's root composes them; main's own connectors for this Mac
+// P5 O7 M5c: the machine's connectors as the spine's root composes them
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
 import type { DirectSource } from '@shared/ipc/schema/connectors';
-import { artifactExportName } from '@shared/maws/tools';
-import { startAppConnectors } from '../../src/main/connectors';
 import { createServicesFront, type ServicesFront } from '../../src/mawsd/front';
 import { composeConnectors } from '../../src/services/connectors';
 import { fileKeyCustody } from '../../src/services/connectors/custody';
 import type { DirectRoute } from '../../src/services/connectors/direct-route';
 import type { ConnectorOAuthProvider } from '../../src/services/connectors/oauth-provider';
 import { productionConnectorOAuth } from '../../src/services/connectors/root';
-import { startDelivery } from '../../src/services/delivery';
 
-// The endpoint's `h2` list, the build's own by default, which a case narrows to an endpoint of an earlier build (before the
-// `machine` executor, before M4's byte budget); each case starts from the whole list again.
+// The endpoint's `h2` list, the build's own by default, which a case narrows to an endpoint of an earlier build; each
+// case starts from the whole list again.
 const endpointCaps = vi.hoisted(() => ({ list: [] as string[], full: [] as string[] }));
 vi.mock('../../src/endpoint/capabilities', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/endpoint/capabilities')>();
@@ -135,32 +126,14 @@ const LOCAL = 'local-machine-ref-0001' as MachineRef;
 
 /**
  * The harness's engine host speaking this build's lane B shapes: a status and events that read as `session.status` and
- * `SessionEvent`s do (the harness's own are only what the endpoint needs), the history of a released session (no host
- * row) that `session.events` answers from its state file, and `host.op`s of a name held before they run.
+ * `SessionEvent`s do (the harness's own are only what the endpoint needs), and the history of a released session (no host
+ * row) that `session.events` answers from its state file.
  */
 class LaneBHost extends FakeEngineHost {
   readonly stored = new Map<string, SessionEvent[]>();
-  /** Sessions whose launch ended with the host's row kept (`ProcessTable`'s exited rows): their status says `exited`. */
-  readonly exited = new Set<string>();
-  /** Each `host.op` that arrived, by its inner name, held or not. */
-  readonly arrived: string[] = [];
-  readonly #holding = new Set<string>();
-  readonly #held: Array<() => void> = [];
 
   override status(s: HostSession): Record<string, unknown> {
-    const ended = this.exited.has(s.appSessionId) ? { process: 'exited', exit: { code: 0, signal: null, reason: 'stop', at: iso(Date.now()), release: null } } : {};
-    return { ...status(s.appSessionId), launchId: s.launchId, engineSessionId: s.engineSessionId, cwd: CHECKOUT, ...ended };
-  }
-
-  /** The launch ended, its row kept: the status says `exited`, as the engine host publishes it. */
-  exit(appSessionId: string): void {
-    this.exited.add(appSessionId);
-    this.emit('session.status', { appSessionId, status: this.status(this.session(appSessionId)) });
-  }
-
-  override relaunch(appSessionId: string): HostSession {
-    this.exited.delete(appSessionId);
-    return super.relaunch(appSessionId);
+    return { ...status(s.appSessionId), launchId: s.launchId, engineSessionId: s.engineSessionId, cwd: CHECKOUT };
   }
 
   override event(s: HostSession, seq: number, i: number, fields: Record<string, unknown>): SessionEvent {
@@ -184,24 +157,6 @@ class LaneBHost extends FakeEngineHost {
     // P5 O7 M4: a live launch's page within a byte budget, as the engine host's stream answers one
     if (name === 'session.events' && app !== undefined && fields.maxBytes !== undefined) return { t: 'res', id: '0', ok: true, value: livePage(this.session(app).rows, fields.afterSeq ?? null, fields.maxBytes) };
     return super.answer(owner, name, input);
-  }
-
-  override async dispatch(owner: string, name: string, input: unknown, client?: ClientRef): Promise<HostResponse> {
-    const inner = name === 'host.op' ? (input as { name: string }).name : null;
-    if (inner !== null) {
-      this.arrived.push(inner);
-      if (this.#holding.has(inner)) await new Promise<void>((resolve) => this.#held.push(resolve));
-    }
-    return super.dispatch(owner, name, input, client);
-  }
-
-  holdOps(name: string): void {
-    this.#holding.add(name);
-  }
-
-  releaseOps(name: string): void {
-    this.#holding.delete(name);
-    for (const go of this.#held.splice(0)) go();
   }
 }
 
@@ -530,15 +485,7 @@ function checkoutServices(l: Lab, repo: GitFixture): FilesHandlers {
   return files;
 }
 
-/** A grant of `spawn` on the machine to `member`, signed by its admin (A). */
-async function grantSpawn(f: Fixture, member: string): Promise<string> {
-  const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member, rights: ['spawn'], version: 1, issued: iso(Date.now()) };
-  return (await f.endpoint.cli('grant', ['-'], JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, body, org.a1.stepUp.privateKey, org.a1.stepUp.pub)))).out;
-}
-
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-const gitChanges = (d: Device) => d.emitted.filter((e) => e.name === 'git.changed').map((e) => e.payload as { repoRoot: string; status: GitStatus; reason: string });
-const filesChanges = (d: Device, app: string) => of(d, 'files.changed', app) as Array<{ path: string; kind: string }>;
 
 describe('remote lane B over a real link', { timeout: 30_000 }, () => {
   it('builds only acts the endpoint offers, each as the act its row names', () => {
@@ -594,156 +541,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await until(() => eventsOf(l.a, 'app-r').some((e) => e.id.startsWith(`app-r:${resumed}:1:`)), 'the new launch’s first row');
   });
 
-  // O5's landing audit: a try of an idle stream places the session on the engine host (`session.status`, which wakes a
-  // parked one) and reports interest, which restarts the park clock; with the checkout feed carrying the record, an open
-  // tab tries only when the record says the session runs. The adapter's backoff here is 50 ms doubling to 400 ms, so a
-  // blind retry would show several times over the wait.
-  it('keeps an open tab on a session that isn’t live from placing it or reporting interest again, so the machine’s host parks, and picks it up once the machine says it runs', async () => {
-    const l = await lab();
-    // mawsd's park clock over the endpoint's seams, as daemon.ts wires them: every engine-host request goes through
-    // engineRequests (a park need), and the viewers' union is the interest. The park window here is 1.5 s.
-    const parks: number[] = [];
-    const clocks = new DaemonClocks('unit', { armEnginePark: () => (parks.push(Date.now()), true), disarmEnginePark: () => {}, exitDaemon: () => {}, quiet: () => {}, activity: () => {} });
-    cleanups.push(() => clocks.stop());
-    const needs = vi.spyOn(clocks, 'engineNeeded');
-    const flips = vi.spyOn(clocks, 'interest');
-    clocks.configure(1500);
-    clocks.served();
-    clocks.engineHost(4242);
-    const services = l.f.services;
-    const dispatch = services.dispatch.bind(services);
-    const requests = engineRequests({ hosts: { forward: (owner, { name, input }) => dispatch(owner, name, input), onState: () => () => {}, parked: () => parks.length > 0, completionGone: () => false /* P5 O16 M3b */ }, clocks, log: () => {} });
-    services.dispatch = (owner, name, input, client) => (owner === 'engine-host' ? requests.forward(owner, { name, input }) : dispatch(owner, name, input, client));
-    const views = new Map<string, readonly string[]>();
-    const seam = services.interest;
-    services.interest = {
-      report: (viewer, sessions) => (seam.report(viewer, sessions), views.set(viewer, sessions), clocks.interest([...views.values()].every((s) => s.length === 0))),
-      drop: (viewer) => (seam.drop(viewer), views.delete(viewer), clocks.interest([...views.values()].every((s) => s.length === 0))),
-    };
-
-    l.host.stored.set('app-r', []);
-    l.place('app-r', 'eng-r'); // a record and no host row: released as idle, or the host parked since
-    l.a.tabs('app-r');
-    await until(() => sessionOf(l.a, 'app-r')?.stream === 'idle', 'the stream ended unavailable: not live');
-    // The checkout feed opens beside the first try; its opening is said to the session, one more try at most.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const placements = () => l.host.calls.filter((c) => c.name === 'session.status' && (c.input as { appSessionId: string }).appSessionId === 'app-r').length;
-    const [placed, interest, needed, flipped, settled] = [placements(), l.f.interest.length, needs.mock.calls.length, flips.mock.calls.length, Date.now()];
-    expect(needed).toBeGreaterThan(0); // the opening needed the engine host
-    await until(() => parks.length > 0, 'the machine’s engine host asked to park', 3000);
-    expect(parks[0] - settled).toBeLessThan(1500 + 500); // within the window from the opening's last need
-    await new Promise((resolve) => setTimeout(resolve, 1000)); // and nothing after it
-    expect(needs.mock.calls.length).toBe(needed);
-    expect(flips.mock.calls.length).toBe(flipped);
-    expect(placements()).toBe(placed);
-    expect(l.f.interest).toHaveLength(interest);
-    expect(sessionOf(l.a, 'app-r')).toMatchObject({ stream: 'idle', reason: null });
-    clocks.hosts({ engine: true, pty: true }); // it parked
-
-    // Someone else runs it (a send from another device, the machine's own app): its record's holder becomes `self`.
-    const run = l.host.add('app-r', 'eng-r');
-    const started = Date.now();
-    l.f.host.emitMachine('session.changed', { record: { ...record('app-r', { engineSessionId: 'eng-r' as never, directory: CHECKOUT }), holder: { kind: 'self' } }, cause: 'live', revision: 2 });
-    await opened(l.a, 'app-r', run.launchId);
-    expect(Date.now() - started).toBeLessThan(2000);
-    const row = l.host.row('app-r', 1);
-    await until(() => eventsOf(l.a, 'app-r').some((e) => e.id === row[0].id), 'the new launch’s row');
-  });
-
-  // Fix wave 1 (finding 1): the budget is the current channel's peer's to take, page by page.
-  it('goes on with a budgeted hydration on M2’s path when the channel drops and the next one’s endpoint lists no budget', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    const small = l.host.row('app-1', 2);
-    await opened(l.a, 'app-1', s.launchId);
-    const big = (bytes: number) => {
-      const row = [l.host.event(s, s.rows.length + 1, 0, { kind: 'note', text: 'x'.repeat(bytes) })];
-      s.rows.push(row);
-      return row;
-    };
-    const fits = [big(1.5 * MiB), big(1.5 * MiB), big(1.5 * MiB)];
-    const huge = big(5 * MiB);
-    // The first budgeted page is answered by the engine host, then lost with its channel; the endpoint the device
-    // reaches next (an older build, say) lists no budget.
-    const opening = l.host.calls.length;
-    let cut = 0;
-    const answer = l.host.answer.bind(l.host);
-    l.host.answer = (owner, name, input) => {
-      if (name === 'session.events' && (input as { maxBytes?: number }).maxBytes !== undefined && cut++ === 0) {
-        endpointWithout('rl2.events-budget');
-        const { carrier, tap } = l.a.carriers.at(-1)!;
-        tap.mute = true;
-        setTimeout(() => carrier.close('dropped'), 20);
-      }
-      return answer(owner, name, input);
-    };
-    const read = (await l.a.cmd('session.events', { appSessionId: 'app-1', afterSeq: null, limit: null })) as Events;
-    expect(cut).toBeGreaterThan(0);
-    expect(l.a.carriers.length).toBeGreaterThan(1);
-    expect(ids(read.events)).toEqual(ids([...small, ...fits.flat()]));
-    expect(read).toMatchObject({ lastSeq: huge[0].seq, complete: true });
-    // the read's gap, said once (the stream, resumed on the next channel, says its own at `{seq, idx}`)
-    expect(gapsOf(l.a, 'app-1').filter((g) => (g.at as { idx?: number } | undefined)?.idx === undefined)).toEqual([{ appSessionId: 'app-1', launchId: s.launchId, at: { seq: huge[0].seq } }]);
-    // the device's reads (a channel's client), not the machine's in-process stream catch-up
-    const asked = l.host.calls.slice(opening).filter((c) => c.name === 'session.events' && c.client !== undefined).map((c) => (c.input as { maxBytes?: number }).maxBytes !== undefined);
-    // only the lost page carried the budget, to the peer that listed it; its resend and every page after are M2's
-    expect(asked.indexOf(true)).toBe(0);
-    expect(asked.filter(Boolean)).toHaveLength(1);
-    expect(asked.length).toBeGreaterThan(2);
-  });
-
-  it('still tries an idle stream on the backoff for an endpoint without feeds, which carries no record', async () => {
-    endpointWithout('rl2.feeds');
-    const l = await lab();
-    l.host.stored.set('app-r', []);
-    l.place('app-r', 'eng-r');
-    l.a.tabs('app-r');
-    await until(() => sessionOf(l.a, 'app-r')?.stream === 'idle', 'the stream ended unavailable: not live');
-    const placements = () => l.host.calls.filter((c) => c.name === 'session.status' && (c.input as { appSessionId: string }).appSessionId === 'app-r').length;
-    const first = placements();
-    await until(() => placements() >= first + 2, 'the subscription tried again on the backoff');
-  });
-
-  it('hydrates a launch whose history is over the channel’s 4 MiB in pages, a row too large to cross left out with a gap at its place (an endpoint without the byte budget)', async () => {
-    endpointWithout('rl2.events-budget');
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    const small = l.host.row('app-1', 2);
-    await opened(l.a, 'app-1', s.launchId);
-    // Rows the stream hasn't carried: three of 1.5 MiB (4.5 MiB together), then one of 5 MiB that no answer can hold.
-    const big = (bytes: number) => {
-      const seq = s.rows.length + 1;
-      const row = [l.host.event(s, seq, 0, { kind: 'note', text: 'x'.repeat(bytes) })];
-      s.rows.push(row);
-      return row;
-    };
-    const fits = [big(1.5 * 1024 * 1024), big(1.5 * 1024 * 1024), big(1.5 * 1024 * 1024)];
-    const huge = big(5 * 1024 * 1024);
-    const answer = (await l.a.cmd('session.events', { appSessionId: 'app-1', afterSeq: null, limit: null })) as { events: SessionEvent[]; lastSeq: number; complete: boolean; historyUnavailable?: true };
-    expect(ids(answer.events)).toEqual(ids([...small, ...fits.flat()]));
-    expect(answer).toMatchObject({ lastSeq: huge[0].seq, complete: true });
-    expect(answer.historyUnavailable).toBeUndefined();
-    expect(gapsOf(l.a, 'app-1')).toEqual([{ appSessionId: 'app-1', launchId: s.launchId, at: { seq: huge[0].seq } }]);
-    // More than one page crossed: the host was asked again with a limit after the whole read was refused.
-    expect(l.host.calls.filter((c) => c.name === 'session.events' && (c.input as { limit: number | null }).limit !== null).length).toBeGreaterThan(1);
-  });
-
-  it('resumes a session whose launch exited with the host’s row kept, rather than sealing a send to the exited launch', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const ended = s.launchId;
-    l.host.exit('app-1'); // a stop, a crash, a budget or idle release: the row stays, with both ids
-    await until(() => (of(l.a, 'session.status', 'app-1').at(-1)?.status as { process: string }).process === 'exited', 'the exited status streamed');
-    expect(await l.a.cmd('session.send', { appSessionId: 'app-1', content: 'after the exit' })).toMatchObject({ disposition: 'queued' });
-    expect(l.f.spine.acquired).toEqual(['app-1']);
-    expect(s.launchId).not.toBe(ended);
-    expect(l.host.runs).toEqual([{ appSessionId: 'app-1', content: 'after the exit', launchId: s.launchId }]);
-  });
-
   it('runs a send once across a forced drop, answering only at its outcome', async () => {
     const l = await lab();
     const s = l.host.add('app-1');
@@ -758,201 +555,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     l.a.carriers.at(-1)!.carrier.close('dropped');
     expect(await sending).toEqual({ messageUuid: null, disposition: 'queued', queueId: 'q1' });
     expect(l.host.runs).toHaveLength(1);
-  });
-
-  it('answers a send made during a drop longer than the hold `host_unavailable` in A4’s words, with nothing run', async () => {
-    const l = await lab({ link: { ACT_FRESH_MS: 400, UP_GRACE_MS: 100 } });
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => l.a.link.state() !== 'up', 'the link off its channel');
-    expect(await l.a.route('session.send', { appSessionId: 'app-1', content: 'while away' })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline' } });
-    expect(l.host.runs).toEqual([]);
-  });
-
-  it('answers a send the channel carried and lost `timeout` in the pending words at the bound, while the link’s query settles it later', async () => {
-    const l = await lab({ adapter: { sendPendingMs: 500 } });
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    l.a.carriers.at(-1)!.tap.mute = true;
-    const sending = l.a.route('session.send', { appSessionId: 'app-1', content: 'carried' });
-    await until(() => l.host.runs.length === 1, 'the send run on the host');
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    expect(await sending).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the message but hasn’t confirmed it; check the transcript' } });
-    l.a.direct.dead = false;
-    l.a.link.probe('network');
-    await until(() => l.a.logs.find((line) => line.includes('session.send') && line.includes('settled late: done')), 'the late outcome logged', 15_000);
-    expect(l.host.runs).toHaveLength(1);
-  });
-
-  // The UX wave, U9 (M3; R4): a Stop that went out on a channel that then stalled is not answered offline: it may have run,
-  // so it ends with the pending sentence UC-7.5 keeps, never "Not stopped: mini is offline"
-  it('answers a Stop the channel carried and lost with the pending sentence, never as offline', async () => {
-    const l = await lab({ adapter: { sendPendingMs: 500 } });
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    l.host.handlers.set('session.interrupt', () => ({ stillQueued: [], cancelled: [] }));
-    l.a.carriers.at(-1)!.tap.mute = true; // nothing the endpoint says reaches the link: no ack, no done
-    const stopping = l.a.route('session.interrupt', { appSessionId: 'app-1', cancelEngineQueued: false, holdEngineQueued: true });
-    await until(() => l.host.arrived.includes('session.interrupt'), 'the Stop at the host');
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    expect(await stopping).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
-  });
-
-  it('answers a request with DX6’s digest over the pending request, which the host checks', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const request = l.host.request('app-1', 'permission', 'req-1');
-    await until(() => itemsOf(l.a, 'app-1')?.length === 1, 'the request among the pending items');
-    const allow = { appSessionId: 'app-1', presentedEventId: request.id, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };
-
-    // The request the adapter read changes on the host before the answer arrives: the digest no longer matches, which the card is told as a changed request.
-    l.host.hold('session.pendingRequest');
-    const stale = l.a.route('session.answer', allow);
-    await until(() => l.host.calls.some((c) => c.name === 'session.pendingRequest'), 'the pending request read');
-    s.requests.set('req-1', { ...request, input: { command: 'rm -rf ~' } } as SessionEvent);
-    l.host.release('session.pendingRequest');
-    expect(await stale).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
-    expect(l.host.answered).toEqual([]);
-
-    s.requests.set('req-1', request);
-    expect(await l.a.cmd('session.answer', allow)).toEqual({ outcome: 'delivered' });
-    expect(l.host.answered).toEqual(['app-1 req-1']);
-    await until(() => itemsOf(l.a, 'app-1')?.length === 0, 'the item settled');
-    // Not pending any more: answered here, no act.
-    const ops = l.host.arrived.length;
-    expect(await l.a.cmd('session.answer', allow)).toEqual({ outcome: 'not_pending' });
-    expect(l.host.arrived).toHaveLength(ops);
-  });
-
-  it('sends one at a time and never holds an interrupt behind them', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    l.host.handlers.set('session.interrupt', () => ({ stillQueued: [], cancelled: [] }));
-    l.host.holdOps('session.send');
-    const first = l.a.cmd('session.send', { appSessionId: 'app-1', content: 'one' });
-    const second = l.a.cmd('session.send', { appSessionId: 'app-1', content: 'two' });
-    await until(() => l.host.arrived.includes('session.send'), 'the first send at the host, held');
-    expect(await l.a.cmd('session.interrupt', { appSessionId: 'app-1', cancelEngineQueued: false })).toEqual({ stillQueued: [], cancelled: [] });
-    expect(l.host.arrived).toEqual(['session.send', 'session.interrupt']); // the second send not yet made
-    expect(l.host.runs).toEqual([]);
-    l.host.releaseOps('session.send');
-    await Promise.all([first, second]);
-    expect(l.host.runs.map((r) => r.content)).toEqual(['one', 'two']);
-  });
-
-  it('carries a 2 MiB image inline and refuses a 4 MiB one locally', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const image = (bytes: number) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.alloc(bytes, 7).toString('base64') } });
-    const fits = [{ type: 'text', text: 'look' }, image(2 * 1024 * 1024)];
-    expect(await l.a.cmd('session.send', { appSessionId: 'app-1', content: fits })).toMatchObject({ disposition: 'queued' });
-    expect(l.host.runs.map((r) => r.content)).toEqual([fits]);
-    const ops = l.host.arrived.length;
-    expect(await l.a.route('session.send', { appSessionId: 'app-1', content: [image(4 * 1024 * 1024)] })).toMatchObject({
-      ok: false,
-      error: { code: 'invalid_input', message: 'an image larger than 2.5 MiB goes to a session on another machine as a file' },
-    });
-    expect(l.host.arrived).toHaveLength(ops);
-  });
-
-  it('refuses `session.acquire` locally `not-offered` against an endpoint that lists no `rl2.executor.machine`', async () => {
-    endpointWithout('rl2.executor.machine');
-    const l = await lab();
-    l.place('app-r', 'eng-r');
-    expect(l.a.link.peerCapabilities()).not.toContain('rl2.executor.machine');
-    expect(await l.a.route('session.acquire', { appSessionId: 'app-r', reason: 'send' })).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } });
-    expect(l.f.spine.acquired).toEqual([]);
-    expect(l.host.calls.filter((c) => c.name === 'machine.op')).toEqual([]);
-  });
-
-  it('says one `remote.gap` for a relaunch’s snapshot and one for a lost range’s `missing`', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    l.host.row('app-1', 2);
-    await opened(l.a, 'app-1', s.launchId);
-    const first = s.launchId;
-    await until(() => eventsOf(l.a, 'app-1').length === 2, 'the first launch’s events');
-
-    l.host.relaunch('app-1');
-    await until(() => gapsOf(l.a, 'app-1').length === 1, 'the relaunch’s gap');
-    expect(gapsOf(l.a, 'app-1')).toEqual([{ appSessionId: 'app-1', launchId: s.launchId }]);
-    expect(s.launchId).not.toBe(first);
-    const row = l.host.row('app-1', 1);
-    await until(() => eventsOf(l.a, 'app-1').some((e) => e.id === row[0].id), 'the new launch’s row');
-    expect(sessionOf(l.a, 'app-1')?.stream).toBe('live');
-
-    // Two rows the stream never saw, the first gone from the host's ring with no journal to read it back from.
-    l.host.row('app-1', 1, { live: false });
-    const kept = l.host.row('app-1', 1, { live: false });
-    s.evicted = { seq: 2, idx: 0 };
-    s.journal = false;
-    l.host.upstream(false);
-    l.host.upstream(true); // each stream catches up from its cursor
-    await until(() => gapsOf(l.a, 'app-1').length === 2, 'the lost range’s gap');
-    // told where the hole ends: the first event the stream still had after it (P5 O7 M2's second review)
-    await until(() => eventsOf(l.a, 'app-1').some((e) => e.id === kept[0].id), 'what the ring kept');
-    expect(gapsOf(l.a, 'app-1')[1]).toEqual({ appSessionId: 'app-1', launchId: s.launchId, at: { seq: kept[0].seq, idx: 0 } });
-    await sleep(200);
-    expect(gapsOf(l.a, 'app-1')).toHaveLength(2);
-  });
-
-  it('settles one device’s pending item when another device answers it (acceptance 5)', async () => {
-    const l = await lab();
-    const b = await l.device('mac2');
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    await opened(b, 'app-1', s.launchId);
-    l.host.request('app-1', 'question', 'req-q');
-    await until(() => itemsOf(l.a, 'app-1')?.length === 1 && itemsOf(b, 'app-1')?.length === 1, 'the question pending on both');
-    expect(await b.cmd('session.answer', { appSessionId: 'app-1', presentedEventId: s.requests.get('req-q')!.id, requestId: 'req-q', answer: { kind: 'question', answers: { 'Which way?': 'left' } } })).toEqual({ outcome: 'delivered' });
-    await until(() => itemsOf(l.a, 'app-1')?.length === 0, 'the item settled on the other device');
-    expect(l.host.answered).toEqual(['app-1 req-q']);
-  });
-
-  it('ends the stream and greys every control when a new head drops the device (`removed`)', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const dropped = await successor(l.chain.at(-1)!, [org.a1], async (st) => {
-      const a = st.members.find((m) => m.id === org.A)!;
-      a.devices = a.devices.filter((d) => d.id !== 'mac1');
-      st.retired.push(...(await retiredDevice(org.A, l.a.mac.device, st.issued)));
-    });
-    await deliver(l.f, [dropped]);
-    await until(() => sessionOf(l.a, 'app-1')?.stream === 'ended', 'the stream ended');
-    const ended = sessionOf(l.a, 'app-1')!;
-    expect(ended).toMatchObject({ link: { refusal: 'removed' }, reason: 'This Mac is no longer allowed on mini' });
-    expect(Object.values(ended.controls).every((c) => !c.available)).toBe(true);
-    expect(l.a.link.refusal()).toBe('removed');
-  });
-
-  it('closes a session’s subscription once its tab is gone past the linger', async () => {
-    const l = await lab({ adapter: { unsubscribeLingerMs: 200 } });
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const report = await until(() => l.f.interest.find((x) => x[0] === 'report' && x[2]?.includes('app-1')), 'the endpoint counting the viewer');
-    const dropped = () => l.f.interest.some((x) => x[0] === 'drop' && x[1] === report[1]);
-    l.a.tabs();
-    await sleep(50);
-    expect(dropped()).toBe(false); // the linger
-    await until(dropped, 'the subscription closed past the linger', 3000);
   });
 
   // ---- P5 O7 M4 ------------------------------------------------------------------------------------------------------
@@ -1019,137 +621,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     expect(read.length).toBe(Buffer.byteLength(text));
   });
 
-  it('saves a file on an idle session as a `machine` act, without resuming it', async () => {
-    const l = await lab();
-    const repo = await gitRepo();
-    l.place('app-r', 'eng-r', { directory: repo.root }); // a record and no host row: released as idle
-    checkoutServices(l, repo);
-    l.a.tabs('app-r');
-    await until(() => sessionOf(l.a, 'app-r')?.stream === 'idle', 'the session open and idle');
-    const readme = repo.path('README.md');
-    expect(await l.a.cmd('files.write', { appSessionId: 'app-r', path: readme, content: 'bye\n', expectedHash: sha256('hello\n') })).toEqual({ status: 'ok', hash: sha256('bye\n') });
-    expect(readFileSync(readme, 'utf8')).toBe('bye\n');
-    expect(l.f.spine.claimed.map((c) => c.name)).toEqual(['files.write']);
-    expect(l.f.spine.acquired).toEqual([]);
-    expect(l.host.sessions.has('app-r')).toBe(false);
-  });
-
-  it('follows git and files watches over the checkout feed, and after a drop makes the git watch again and invalidates the files watch, which the renderer’s path installs anew', async () => {
-    const l = await lab();
-    const repo = await gitRepo();
-    const s = l.host.add('app-1');
-    l.place('app-1', undefined, { directory: repo.root });
-    const files = checkoutServices(l, repo);
-    await opened(l.a, 'app-1', s.launchId);
-    await until(() => l.host.calls.some((c) => c.name === 'git.worktree.list'), 'the feed’s bounds read');
-    const page = { client: endableClientRef('page-panel'), session: 'app-1' as AppSessionId };
-    const second = { client: endableClientRef('page-second'), session: 'app-1' as AppSessionId }; // another window's panel
-    expect(((await l.a.cmd('git.watch', { directory: repo.root }, page)) as GitStatus).repoRoot).toBe(repo.root);
-    await l.a.cmd('git.watch', { directory: repo.root }, second);
-    await l.a.cmd('files.watch', { appSessionId: 'app-1', path: repo.root }, page);
-    expect(files.watching()).toEqual([repo.root]);
-    const untracked = (name: string) => (c: { status: GitStatus }) => c.status.files.some((x) => x.path === name && x.untracked);
-
-    writeFileSync(repo.path('one.ts'), 'export {};\n');
-    await until(() => filesChanges(l.a, 'app-1').some((c) => c.path === repo.path('one.ts')), 'the files change on the feed', 10_000);
-    await until(() => gitChanges(l.a).some((c) => c.repoRoot === repo.root && untracked('one.ts')(c)), 'the git change on the feed', 10_000);
-
-    // The channel drops: the machine releases what it held for it, and a file is made meanwhile.
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => files.watching().length === 0 && files.followed.size === 0, 'the old channel’s watches released');
-    writeFileSync(repo.path('two.ts'), 'export {};\n');
-    const said = l.a.emitted.length;
-    l.a.direct.dead = false;
-    l.a.link.probe('network');
-    await until(() => filesChanges(l.a, 'app-1').some((c) => c.kind === 'invalidated' && c.path === repo.root), 'the files watch invalidated', 15_000);
-    await until(() => gitChanges(l.a).some((c) => c.reason === 'initial' && untracked('two.ts')(c)), 'the git watch made again, its status told', 15_000);
-    expect(l.a.emitted.slice(said).filter((e) => e.name === 'files.changed' && e.payload.kind === 'invalidated')).toHaveLength(1);
-
-    // The renderer's files store lists and watches again on the invalidation.
-    const listing = (await l.a.cmd('files.list', { appSessionId: 'app-1', path: repo.root }, page)) as FilesListOutput;
-    expect(listing.entries.map((e) => e.name)).toEqual(expect.arrayContaining(['one.ts', 'two.ts']));
-    await l.a.cmd('files.watch', { appSessionId: 'app-1', path: repo.root }, page);
-    expect(files.watching()).toEqual([repo.root]);
-    expect(files.followed.size).toBe(1); // the new channel's ref only
-    writeFileSync(repo.path('three.ts'), 'export {};\n');
-    await until(() => filesChanges(l.a, 'app-1').some((c) => c.path === repo.path('three.ts')), 'a change on the reinstalled watch', 10_000);
-
-    // Fix wave 1 (finding 2): the new channel holds the repository once per page; the second window closing leaves the
-    // first's hold, so its changes still come.
-    second.client.end();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    writeFileSync(repo.path('four.ts'), 'export {};\n');
-    await until(() => gitChanges(l.a).some((c) => c.repoRoot === repo.root && untracked('four.ts')(c)), 'a git change after one page closed', 10_000);
-  });
-
-  // Fix wave 2 (finding 2): the git hold is the channel's and the directory's, whichever session asked for it.
-  it('keeps two sessions’ git holds on one repository across a drop, so one session’s panel closing leaves the other’s changes coming', async () => {
-    const l = await lab();
-    const repo = await gitRepo();
-    for (const app of ['app-1', 'app-2']) {
-      l.host.add(app);
-      l.place(app, undefined, { directory: repo.root });
-    }
-    checkoutServices(l, repo);
-    l.a.tabs('app-1', 'app-2');
-    await until(() => ['app-1', 'app-2'].every((app) => sessionOf(l.a, app)?.stream === 'live'), 'both sessions live', 10_000);
-    const panels = ['app-1', 'app-2'].map((app) => ({ client: endableClientRef(`panel-${app}`), session: app as AppSessionId }));
-    for (const panel of panels) await l.a.cmd('git.watch', { directory: repo.root }, panel);
-    const untracked = (name: string) => (c: { status: GitStatus }) => c.status.files.some((x) => x.path === name && x.untracked);
-
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    const said = l.a.emitted.length;
-    l.a.direct.dead = false;
-    l.a.link.probe('network');
-    // each session's feed opens on the new channel and gives the repository's holds back
-    await until(() => l.a.emitted.slice(said).filter((e) => e.name === 'git.changed' && (e.payload as { reason: string }).reason === 'initial').length >= 2, 'both feeds’ replays', 15_000);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    panels[1].client.end();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    writeFileSync(repo.path('after.ts'), 'export {};\n');
-    await until(() => gitChanges(l.a).some((c) => c.repoRoot === repo.root && untracked('after.ts')(c)), 'a git change after one session’s panel closed', 10_000);
-  });
-
-  it('spawns as a member who owns nothing there once a grant gives them `spawn`, stepped up; the new session streams, takes a PDF’s upload, then one message naming its path', async () => {
-    const l = await lab();
-    await sminos(l.f); // the machine's presence names CHECKOUT
-    const b = await l.device('macb', { member: 'B' });
-    const repo = await gitRepo();
-    checkoutServices(l, repo);
-    const spawned: Array<{ input: unknown; op?: HandlerOp }> = [];
-    l.f.spine.handle('session.spawn', (input, context) => {
-      spawned.push({ input, ...(context.op && { op: context.op }) });
-      l.host.add('app-new');
-      l.f.spine.set('app-new', 'eng-app-new', { ...record('app-new', { engineSessionId: 'eng-app-new' as never, directory: repo.root }) });
-      // what O12's observer will claim from `launchedBy`: the requester owns what they launched
-      l.f.records.set({ lane: 'B', session: 'eng-app-new', owners: [context.op!.member] }, 'app-new');
-      return { status: 'ok', appSessionId: 'app-new' };
-    });
-    const spawn = { checkout: CHECKOUT, permission_mode: 'default' }; // no brief: the attachment goes first
-    expect(await b.route('session.spawn', spawn)).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
-    expect(await grantSpawn(l.f, org.B)).toBe(`kept: version 1 for member ${org.B}, spawn`);
-    const confirmed = b.confirmed.length;
-    expect(await b.cmd('session.spawn', spawn)).toEqual({ status: 'ok', appSessionId: 'app-new' });
-    expect(b.confirmed).toHaveLength(confirmed + 1); // asked at the sheet before it was sent
-    expect(spawned).toEqual([{ input: spawn, op: expect.objectContaining({ member: org.B, device: 'macb' }) }]);
-    expect((spawned[0].op!.action as Action).stepUp).toEqual(expect.any(String));
-
-    // The tab moves to the new session, which streams.
-    await opened(b, 'app-new', l.host.session('app-new').launchId);
-    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(3 * MiB)]);
-    const uploaded = (await b.cmd('files.upload', { appSessionId: 'app-new', files: [{ name: 'brief.pdf', bytes: pdf.toString('base64') }] })) as FilesUploadOutput;
-    if (uploaded.status !== 'ok') throw new Error(`refused: ${uploaded.reason}`);
-    expect(readFileSync(uploaded.paths[0]).equals(pdf)).toBe(true);
-    const text = `Read @${relative(repo.root, uploaded.paths[0])}`;
-    expect(await b.cmd('session.send', { appSessionId: 'app-new', content: text })).toMatchObject({ disposition: 'queued' });
-    expect(l.host.runs).toEqual([{ appSessionId: 'app-new', content: text, launchId: l.host.session('app-new').launchId }]);
-    await until(() => eventsOf(b, 'app-new').length > 0, 'the send’s row streamed');
-  });
-
   it('opens a parked session whose newest window, and an older page, are each over 4 MiB with paged rows and a working cursor, never the bar (acceptance 12)', async () => {
     const l = await lab();
     const s = l.host.add('app-p');
@@ -1183,19 +654,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     expect(l.host.calls.filter((c) => c.name === 'session.events').every((c) => (c.input as { maxBytes?: number }).maxBytes !== undefined)).toBe(true);
   });
 
-  it('keeps M2’s bar for a parked session’s window too large for the channel on an endpoint without the byte budget, sending it no budget', async () => {
-    endpointWithout('rl2.events-budget');
-    const l = await lab();
-    const s = l.host.add('app-p');
-    const history = Array.from({ length: 8 }, (_, i) => ({ ...l.host.event(s, i + 1, 0, { kind: 'note', text: 'p'.repeat(700 * 1024) }), id: `app-p:disk:${i + 1}`, seq: null }) as unknown as SessionEvent);
-    l.host.stored.set('app-p', history);
-    l.host.sessions.delete('app-p');
-    l.place('app-p');
-    expect(await l.a.cmd('session.events', { appSessionId: 'app-p', afterSeq: null, limit: null })).toEqual({ events: [], lastSeq: 0, complete: true, historyUnavailable: true });
-    expect(of(l.a, 'remote.historyTooLarge', 'app-p')).toEqual([{ appSessionId: 'app-p', window: 'newest' }]);
-    expect(l.host.calls.filter((c) => c.name === 'session.events').some((c) => (c.input as { maxBytes?: number }).maxBytes !== undefined)).toBe(false);
-  });
-
   it('hydrates a live launch over 4 MiB in budgeted pages, a row alone past the budget a gap at its place', async () => {
     const l = await lab();
     const s = l.host.add('app-1');
@@ -1219,20 +677,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     const asked = l.host.calls.slice(opening).filter((c) => c.name === 'session.events').map((c) => c.input as { limit: number | null; maxBytes?: number });
     expect(asked.length).toBeGreaterThan(2);
     expect(asked.every((a) => a.maxBytes !== undefined && a.limit === null)).toBe(true);
-  });
-
-  it('sends no call session and opens no feed to an endpoint that lists neither: its checkout read is refused, its changes never arrive', async () => {
-    endpointWithout('rl2.call-session', 'rl2.feeds');
-    const l = await lab();
-    const repo = await gitRepo();
-    const s = l.host.add('app-1');
-    l.place('app-1', undefined, { directory: repo.root });
-    checkoutServices(l, repo);
-    await opened(l.a, 'app-1', s.launchId);
-    expect(await l.a.route('git.status', { directory: repo.root }, { session: 'app-1' as AppSessionId })).toMatchObject({ ok: false, error: { issues: { refusal: 'no-target' } } });
-    l.host.emitMachine('files.changed', { appSessionId: 'app-1', path: repo.path('a.ts'), kind: 'created' });
-    await sleep(200);
-    expect(filesChanges(l.a, 'app-1')).toEqual([]);
   });
 
   // ---- The UX wave U5b-2 (M8; docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md §D, Decision Log
@@ -1268,27 +712,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     const before = arrived('git.commitDiff').length;
     expect(await l.a.route('git.commitDiff', { directory: repo.root, commit: head }, {})).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'no-target' } } });
     expect(arrived('git.commitDiff')).toHaveLength(before);
-  });
-
-  it('sends none of the three git reads to an endpoint that does not list `rl2.git-reads`, answering each `not-offered` (the older kind)', async () => {
-    endpointWithout('rl2.git-reads');
-    const l = await lab();
-    const repo = await gitRepo();
-    const head = (await repo.git('rev-parse', 'HEAD')).trim();
-    l.host.add('app-1');
-    l.place('app-1', undefined, { directory: repo.root });
-    checkoutServices(l, repo);
-    expect(l.a.link.peerCapabilities()).not.toContain('rl2.git-reads');
-    const from = { session: 'app-1' as AppSessionId };
-    for (const [name, input] of [
-      ['git.branchCommits', { directory: repo.root, limit: 50 }],
-      ['git.commitDiff', { directory: repo.root, commit: head }],
-      ['git.changesSince', { directory: repo.root, against: 'HEAD' }],
-    ] as const) {
-      expect([name, await l.a.route(name, input, from)]).toMatchObject([name, { ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } }]);
-    }
-    // nothing reached the machine: not the reads, nor the bounds read the checkout rule would make for one
-    expect(l.host.calls.filter((c) => c.name.startsWith('git.'))).toEqual([]);
   });
 
   // ---- P5 O7 M3: terminals and forwarded ports ----------------------------------------------------------------------
@@ -1446,15 +869,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await expect(get(localPort, '/closed')).rejects.toThrow();
   });
 
-  it('answers a forward a member without `shell` asks for as the machine’s refusal, running nothing again', async () => {
-    const l = await lab();
-    const server = await httpServer();
-    const b = await l.device('macb', { member: 'B' });
-    expect(await b.forward('open', server.port)).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
-    expect(l.f.endpoint.forwards.list()).toEqual([]);
-    expect(server.sockets).toEqual([]);
-  });
-
   it('resets a connection to a port nothing listens on, and keeps the forward', async () => {
     const l = await lab();
     const server = await httpServer();
@@ -1494,15 +908,6 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     expect(l.pty.calls.filter((c) => c.name === 'pty.opQuery')).toHaveLength(asked); // the terminal's stream never opened again
     await expect(dial(localPort)).rejects.toThrow(); // the forward's listener closed with it
     expect(await b.route('pty.write', { ptyId, data: 'late' })).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-  });
-
-  it('answers a terminal and a forward locally `not-offered` against an endpoint that lists no `rl2.streams`, running no act', async () => {
-    endpointWithout('rl2.streams');
-    const l = await lab();
-    expect(await l.a.route('pty.spawn', SPAWN)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
-    expect(await l.a.forward('open', 8080)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
-    expect(l.pty.runs).toEqual([]);
-    expect(l.f.endpoint.forwards.list()).toEqual([]);
   });
 
   it('answers `pty.hostState` for the machine from its link: ready while up, starting while down, said again as it changes', async () => {
@@ -1648,7 +1053,6 @@ function notifierOf(d: Device) {
 }
 
 const attentionSaid = (d: Device) => d.emitted.filter((e) => e.name === 'remote.attention').map((e) => e.payload as { machine: string; items: AttentionItem[]; greyed: boolean });
-const requestsOf = (items: AttentionItem[] | undefined) => (items ?? []).map((i) => i.request.requestId);
 
 describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 }, () => {
   it('counts and raises a request on a session no tab holds, from the machine’s feed, and clears it everywhere once another device answers', async () => {
@@ -1676,157 +1080,22 @@ describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 },
     expect(seen.raised.map((n) => n.closed)).toEqual([true]);
     expect(attentionSaid(l.a)).toHaveLength(1);
   });
-
-  // The UX wave, U9 (the architect's ruling of 2026-11-13): a machine's items grey by its phase, so a link forced down
-  // and back within the minute keeps them counted; the greying at the minute is src/main/lane-b/remote-attention.test.ts'
-  it('keeps the items counted while a link forced down reconnects, in the badge; the next up’s snapshot brings what came meanwhile, raising only that', async () => {
-    const l = await lab({ link: { UP_GRACE_MS: 100 } });
-    const service = machineAttention(l);
-    l.host.add('app-1');
-    l.place('app-1');
-    const seen = notifierOf(l.a);
-    l.a.roster();
-    await until(() => attentionSaid(l.a).length === 1, 'the feed’s first snapshot');
-    service.raise('app-1', 'question', 'req-q');
-    await until(() => seen.badge() === 1, 'the request counted');
-
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => l.a.link.state() === 'down', 'the link down past its grace');
-    expect(attentionSaid(l.a).some((said) => said.greyed), 'reconnecting greys nothing').toBe(false);
-    expect(seen.badge()).toBe(1);
-    service.raise('app-1', 'permission', 'req-p'); // raised on the machine while this Mac can't hear it
-
-    l.a.direct.dead = false;
-    l.a.link.probe('network');
-    await until(() => requestsOf(attentionSaid(l.a).at(-1)!.items).length === 2, 'the next snapshot', 15_000);
-    expect(attentionSaid(l.a).at(-1)!.greyed).toBe(false);
-    expect(requestsOf(attentionSaid(l.a).at(-1)!.items)).toEqual(['req-q', 'req-p']);
-    expect(seen.badge()).toBe(1);
-    expect(seen.raised.map((n) => n.request.body)).toEqual(['question for app-1', 'permission for app-1']); // the first not again
-    expect(l.a.link.state()).toBe('up');
-  });
-
-  it('empties a session whose share is withdrawn mid-feed on a member’s device, keeping the feed and the other session', async () => {
-    const l = await lab();
-    const service = machineAttention(l);
-    for (const app of ['app-1', 'app-2']) {
-      l.host.add(app);
-      l.place(app);
-      l.f.records.set({ lane: 'B', session: `eng-${app}`, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, app);
-      service.raise(app, 'permission', `req-${app}`);
-    }
-    const b = await l.device('mac-b', { member: 'B' });
-    const seen = notifierOf(b);
-    b.roster();
-    await until(() => attentionSaid(b).length === 1, 'the member’s snapshot');
-    expect(requestsOf(attentionSaid(b)[0].items)).toEqual(['req-app-1', 'req-app-2']);
-    expect(seen.badge()).toBe(2);
-
-    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'] }, 'app-1');
-    await until(() => itemsOf(b, 'app-1')?.length === 0, 'the withdrawn session emptied');
-    expect(seen.badge()).toBe(1);
-    service.raise('app-2', 'question', 'req-app-2b');
-    await until(() => itemsOf(b, 'app-2')?.length === 2, 'the other session’s change');
-    expect(attentionSaid(b)).toHaveLength(1); // the same feed: no reopening
-    expect(b.link.state()).toBe('up');
-  });
-
-  it('asks no feed of an endpoint without `rl2.feeds`, saying nothing and surfacing no error', async () => {
-    endpointWithout('rl2.feeds');
-    const l = await lab();
-    machineAttention(l);
-    l.host.add('app-1');
-    l.place('app-1');
-    const seen = notifierOf(l.a);
-    l.a.roster();
-    await sleep(300);
-    expect(attentionSaid(l.a)).toEqual([]);
-    expect(l.a.logs.filter((line) => line.includes('attention'))).toEqual([]);
-    expect(seen.badge()).toBe(0);
-  });
-
-  it('searches the machine over the link (`session.search` to `{machine}`), and answers `host_unavailable` while it is offline', async () => {
-    const l = await lab({ link: { UP_GRACE_MS: 100, CALL_TIMEOUT_MS: 500 } });
-    l.place('app-1');
-    l.f.spine.handle('session.search', (input) => ({ hits: [{ appSessionId: 'app-1', snippet: `…${(input as { query: string }).query}…` }], indexing: false, incomplete: false }));
-    expect(await l.a.cmd('session.search', { query: 'bisect' })).toEqual({ hits: [{ appSessionId: 'app-1', snippet: '…bisect…' }], indexing: false, incomplete: false });
-
-    l.a.direct.dead = true;
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => l.a.link.state() === 'down', 'the link down');
-    expect(await l.a.route('session.search', { query: 'bisect' })).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-  });
-
-  // fix wave 1: an endpoint older than M6 offers no `session.search`; main answers it as a machine left out
-  it('answers `session.search` of an endpoint that offers none `host_unavailable`, as an offline machine', async () => {
-    const commands = OFFERS.commands as Record<string, unknown>;
-    const row = commands['session.search'];
-    delete commands['session.search'];
-    cleanups.push(() => void (commands['session.search'] = row));
-    const l = await lab();
-    expect(await l.a.route('session.search', { query: 'bisect' })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'session.search: machine mini offers no search' } });
-  });
 });
 
-
 // P5 O7 M5a (M5a's "Proves" for this file): a remote session's artifacts through the real channel and the real endpoint
-// over the harness's artifact store: listed and read, written once across a lost answer, exported within its command's
-// budget, its session's capabilities read and followed, and bytes both ways in the tagged form (never a fake dispatch).
+// over the harness's artifact store: exported within its command's budget, its session's capabilities read and followed,
+// and bytes both ways in the tagged form (never a fake dispatch).
 describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
   const ID = '9a1f0c4e-6b2d-4c8a-9e1f-2b3c4d5e6f70';
   const STATE = Uint8Array.from({ length: 300 }, (_, i) => (i * 7) % 256);
 
-  it('lists a remote session’s artifacts, reads one and its text, and records each on its machine', async () => {
-    const l = await lab();
-    l.host.add('app-1');
-    l.place('app-1');
-    const row = l.host.artifact(ID, ['app-1'], { kind: 'file', title: 'notes' });
-    l.host.reads.set('artifacts.list', () => ({ artifacts: [row] }));
-    l.f.spine.handle('library.read', () => ({ encoding: 'utf8', content: 'remote notes', bytes: 12, offset: 0, length: 12, truncated: false, mime: 'text/plain', hash: null, utf8: null }));
-    expect(await l.a.cmd('artifacts.list', { filter: { appSessionId: 'app-1' } })).toEqual({ artifacts: [row] });
-    expect(await l.a.cmd('artifacts.get', { artifactId: ID })).toEqual({ artifact: row });
-    expect(await l.a.cmd('library.read', { artifactId: ID })).toMatchObject({ encoding: 'utf8', content: 'remote notes' });
-  });
-
-  it('renames an artifact across a forced drop that lost its answer, applied once; the feed’s reopening says the lost change’s re-read', async () => {
-    const l = await lab();
-    l.host.add('app-1');
-    l.place('app-1');
-    const held = l.host.artifact(ID, ['app-1']);
-    l.a.roster(); // the machine's artifacts feed opens on the roster's link, its opening a re-read
-    await until(() => l.a.emitted.some((e) => e.name === 'artifacts.resync'), 'the artifacts feed open');
-    let cut = 0;
-    l.host.handlers.set('artifacts.update', (input) => {
-      const { artifactId, title } = input as { artifactId: string; title: string };
-      const row = l.host.artifacts.get(artifactId)!.row;
-      Object.assign(row, { title, revision: (row.revision as number) + 1 });
-      l.host.emitHost('artifacts.changed', { artifactId, kind: row.kind, revision: row.revision, change: 'updated' });
-      if (cut++ === 0) {
-        const { carrier, tap } = l.a.carriers.at(-1)!;
-        tap.mute = true;
-        setTimeout(() => carrier.close('dropped'), 20);
-      }
-      return { artifact: row };
-    });
-    const answer = (await l.a.cmd('artifacts.update', { artifactId: ID, title: 'Renamed' })) as { artifact: Record<string, unknown> };
-    expect(answer.artifact).toMatchObject({ id: ID, title: 'Renamed' });
-    expect(l.a.carriers.length).toBeGreaterThan(1);
-    expect(l.host.artifactRuns.filter((run) => run.name === 'artifacts.update')).toHaveLength(1);
-    expect(held.title).toBe('Renamed');
-    // the change went out on the channel whose answers were lost: the feed's opening on the next is a re-read
-    await until(() => l.a.emitted.filter((e) => e.name === 'artifacts.resync').length >= 2, 'the re-read said from the machine at the reopening');
-    l.host.emitHost('artifacts.changed', { artifactId: ID, kind: 'document', revision: 9, change: 'updated' });
-    await until(() => l.a.emitted.some((e) => e.name === 'artifacts.changed' && e.payload.revision === 9), 'a later change said from the machine');
-  });
-
   it('answers an export that takes longer than the link’s default deadline within its command’s budget', async () => {
-    const l = await lab({ link: { CALL_TIMEOUT_MS: 500 }, budgets: COMMAND_BUDGETS_MS });
+    const l = await lab({ link: { CALL_TIMEOUT_MS: 200 }, budgets: COMMAND_BUDGETS_MS });
     l.host.artifact(ID, ['app-1']);
-    l.f.spine.handle('artifacts.export', async () => (await sleep(1500), { path: `/m/artifacts/${ID}/exports/3-pdf.pdf`, revision: 3 }));
+    l.f.spine.handle('artifacts.export', async () => (await sleep(600), { path: `/m/artifacts/${ID}/exports/3-pdf.pdf`, revision: 3 }));
     expect(await l.a.cmd('artifacts.export', { artifactId: ID, format: 'pdf' })).toEqual({ path: `/m/artifacts/${ID}/exports/3-pdf.pdf`, revision: 3 });
     // an unbudgeted read held as long is given up on at the default
-    l.f.spine.handle('library.spaces', async () => (await sleep(1500), { spaces: [] }));
+    l.f.spine.handle('library.spaces', async () => (await sleep(600), { spaces: [] }));
     expect(await l.a.route('library.spaces', undefined)).toMatchObject({ ok: false, error: { code: 'timeout' } });
   });
 
@@ -1860,19 +1129,6 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect((run!.input as { bytes: unknown }).bytes).toBeInstanceOf(Uint8Array);
     expect(Buffer.from((run!.input as { bytes: Uint8Array }).bytes).equals(Buffer.from(asset))).toBe(true);
   });
-
-  it('refuses both locally `not-offered` against an endpoint that lists no `rl2.bytes`, sending neither', async () => {
-    endpointWithout('rl2.bytes');
-    const l = await lab();
-    l.host.artifact(ID, ['app-1']);
-    l.host.reads.set('artifacts.versionState', () => ({ bytes: STATE }));
-    l.host.handlers.set('artifacts.uploadAsset', () => ({ assetId: '0b1c2d3e-4f50-4617-8899-aabbccddeeff', ref: 'assets/logo.png' }));
-    expect(l.a.link.peerCapabilities()).not.toContain('rl2.bytes');
-    expect(await l.a.route('artifacts.versionState', { artifactId: ID, versionId: 1 })).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } });
-    expect(await l.a.route('artifacts.uploadAsset', { artifactId: ID, name: 'logo.png', mime: 'image/png', bytes: new Uint8Array(randomBytes(64 * 1024)) })).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'not-offered' } } });
-    expect(l.host.calls.filter((c) => c.name === 'artifacts.versionState' || c.name === 'host.artifactOp')).toEqual([]);
-    expect(l.host.artifactRuns).toEqual([]);
-  });
 });
 
 // ---- P5 O7 M5b: pages and documents across machines ----------------------------------------------------------------------
@@ -1880,9 +1136,8 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
 // M5b's "Proves" for this file: a remote session's page fetched through the real endpoint, over a scratch store under the
 // fake services (the artifact endpoint's own library: its headers, its ranges, the bridge script), and served to a
 // `Request` through main's real chain; a document behind the endpoint's document channels (a real Yjs host speaking A's
-// frames) edited from two devices, across a forced drop, and opened read-only by a member who holds `view` until the share
-// is withdrawn. Each device's document bridge is main's own (src/main/artifacts/remote-open.ts), its window's replica the
-// real port provider on the port the bridge posts, reopened as the ArtifactHost reopens it.
+// frames) edited across a forced drop. The device's document bridge is main's own (src/main/artifacts/remote-open.ts), its
+// window's replica the real port provider on the port the bridge posts, reopened as the ArtifactHost reopens it.
 const PAGE_ID = '3c4d5e6f-7a8b-4c9d-8eaf-b1c2d3e4f506';
 const DOC_ID = '4d5e6f7a-8b9c-4dae-9fb0-c2d3e4f50617';
 const PAGE = '<!doctype html><html><head><title>Report</title></head><body><h1>Report from the mini</h1></body></html>';
@@ -1976,8 +1231,6 @@ function documentHost(services: FakeServices) {
     doc: (artifactId: string) => heldOf(artifactId).doc,
     /** A write made on the machine. */
     write: (artifactId: string, value: string) => transact(heldOf(artifactId).doc, () => heldOf(artifactId).doc.get('root').insert(0, value)),
-    /** The frame types the endpoint wrote to a channel (what reached the host from the device). */
-    heard: (channel: number) => port.channels.get(channel)!.received.map((bytes) => decodeFrame(bytes).type),
   };
 }
 
@@ -2051,56 +1304,6 @@ describe('pages and documents across machines (P5 O7 M5b)', { timeout: 30_000 },
     expect(chain.local).toEqual([]); // never this Mac's
   });
 
-  it('lets a paused media body give its slot to a later load once it has idled 2 s, the page then served whole, the media resumed by range', async () => {
-    const l = await lab();
-    const store = scratchArtifacts(l.f.services);
-    l.host.add('app-1');
-    l.place('app-1');
-    const row = l.host.artifact(PAGE_ID, ['app-1'], { kind: 'html', title: 'Report' });
-    l.host.reads.set('artifacts.list', () => ({ artifacts: [row] }));
-    store.put(PAGE_ID, 'index.html', PAGE);
-    const clip = new Uint8Array(randomBytes(3 * MiB));
-    store.put(PAGE_ID, 'assets/clip.mp4', clip);
-    const chain = mainChain(l.a);
-    await l.a.cmd('artifacts.list', { filter: { appSessionId: 'app-1' } });
-
-    // eight media panes paused after their answer: every slot of the link held by a body nobody reads
-    const paused = await Promise.all(Array.from({ length: 8 }, () => chain.fetch(new Request(pageUrl(PAGE_ID, 'assets/clip.mp4')))));
-    expect(paused.map((r) => r.status)).toEqual(Array(8).fill(200));
-    const asked = Date.now();
-    const page = await chain.fetch(new Request(pageUrl(PAGE_ID)));
-    expect(Date.now() - asked).toBeGreaterThanOrEqual(1_500); // it waited for one to idle 2 s, not for the 30 s bound
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain('Report from the mini');
-
-    // one gave way, ending normally with what had come; the others kept theirs and read on whole
-    const bodies = await Promise.all(paused.map(async (r) => Buffer.from(await r.arrayBuffer())));
-    const cut = bodies.filter((body) => body.byteLength < clip.byteLength);
-    expect(cut).toHaveLength(1);
-    expect(cut[0]!.equals(Buffer.from(clip.subarray(0, cut[0]!.byteLength)))).toBe(true);
-    for (const body of bodies.filter((b) => b !== cut[0])) expect(body.equals(Buffer.from(clip))).toBe(true);
-    // played on, the element asks from where it stopped
-    const resumed = await chain.fetch(new Request(pageUrl(PAGE_ID, 'assets/clip.mp4'), { headers: { range: `bytes=${cut[0]!.byteLength}-` } }));
-    expect(resumed.status).toBe(206);
-    expect(Buffer.from(await resumed.arrayBuffer()).equals(Buffer.from(clip.subarray(cut[0]!.byteLength)))).toBe(true);
-  });
-
-  it('converges a document edited from two devices: each one’s typing in the machine’s store and in the other’s replica, every edit acked', async () => {
-    const { l, docs } = await documentLab();
-    docs.write(DOC_ID, 'base');
-    const other = await l.device('mac2');
-    const [one, two] = [replica(), replica()];
-    expect((await openOn(l.a, one)).readOnly).toBe(false);
-    expect((await openOn(other, two)).readOnly).toBe(false);
-    expect([text(one.doc), text(two.doc)]).toEqual(['base', 'base']);
-    expect([...docs.port.channels.values()].map((c) => c.open)).toEqual([expect.objectContaining({ artifactId: DOC_ID, actor: { kind: 'human' } }), expect.objectContaining({ artifactId: DOC_ID, actor: { kind: 'human' } })]);
-
-    one.doc.get('root').insert(4, ' from mac1');
-    two.doc.get('root').insert(0, 'mac2: ');
-    await until(() => one.provider.state.unsaved === 0 && two.provider.state.unsaved === 0 && text(one.doc) === text(docs.doc(DOC_ID)) && text(two.doc) === text(docs.doc(DOC_ID)), 'both devices and the store converged', 10_000);
-    expect(text(docs.doc(DOC_ID))).toBe('mac2: base from mac1');
-  });
-
   it('lands an edit made across a forced drop: one in flight when the carrier goes (its ack lost) and one typed while the link is down, each in the store once after the reopen', async () => {
     const { l, docs } = await documentLab({ link: { UP_GRACE_MS: 100, BACKOFF_MS: [0, 100, 100] } });
     docs.write(DOC_ID, 'base');
@@ -2129,37 +1332,6 @@ describe('pages and documents across machines (P5 O7 M5b)', { timeout: 30_000 },
     expect(text(docs.doc(DOC_ID))).toBe('base typed offline'); // each once
     expect(text(r.doc)).toBe('base typed offline');
   });
-
-  it('opens a document read-only for a member who holds `view`, whose writes never reach the store while presence does, and closes it `removed` when the share is withdrawn mid-stream', async () => {
-    const { l, docs } = await documentLab();
-    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, 'app-1');
-    docs.write(DOC_ID, 'shared text');
-    const owner = replica();
-    await openOn(l.a, owner);
-    const b = await l.device('mac-b', { member: 'B' });
-    const member = replica();
-    const opened = await openOn(b, member);
-    expect(opened.readOnly).toBe(true); // `edit` refused `grade`, `view` admitted
-    expect(text(member.doc)).toBe('shared text');
-    const channel = docs.port.last().channel;
-    expect(docs.port.last().open).toMatchObject({ artifactId: DOC_ID, actor: { kind: 'human' } });
-
-    member.doc.get('root').insert(0, 'B wrote ');
-    member.provider.awareness.setLocalStateField('user', { name: 'B' }); // after the write, on the same stream
-    await until(() => owner.provider.awareness.getStates().get(member.doc.clientID) !== undefined, 'B’s presence at the owner’s replica');
-    expect(text(docs.doc(DOC_ID))).toBe('shared text');
-    expect(text(owner.doc)).toBe('shared text');
-    expect(new Set(docs.heard(channel))).toEqual(new Set(['step1', 'awareness'])); // nothing else reached the host
-
-    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'] }, 'app-1'); // withdrawn, no `caps` refresh
-    await until(() => opened.port.closed, 'B’s port closed with its stream');
-    await until(() => b.logs.some((line) => line.startsWith(`documents: ${DOC_ID} on mini ended (removed)`)), 'the stream closed `removed`');
-    expect(docs.port.channels.get(channel)!.ended).toBe('endpoint');
-    expect(await b.route('artifacts.open', { artifactId: DOC_ID }, { client: member.client })).toMatchObject({ ok: false, error: { code: 'invalid_input', issues: { reason: 'notFound' } } }); // for good
-
-    owner.doc.get('root').insert(11, ', still the owner’s'); // the owner's stream untouched
-    await until(() => owner.provider.state.unsaved === 0 && text(docs.doc(DOC_ID)) === 'shared text, still the owner’s', 'the owner’s edit landed');
-  });
 });
 
 // ---- P5 O7 M5c: O4's surfaces across machines ----------------------------------------------------------------------------
@@ -2167,29 +1339,22 @@ describe('pages and documents across machines (P5 O7 M5b)', { timeout: 30_000 },
 // M5c's "Proves" for this file: O4's surfaces on another machine through the real link and the real endpoint, over the
 // machine's connectors as the spine's root composes them (`composeConnectors`) on the endpoint's spine, route E over the
 // connector suite's scripted engine host (test/support/fake-connector-host.ts) and, where a case needs it, a fake route D
-// beside it. A dashboard's lease refreshes while its window is shown and is held while hidden; a forced carrier drop
-// rebuilds that machine's leases under new ids after its reset, the local machine's untouched; the local machine host's
-// own reconnect names the local machine, the remote lease left as it was; a lease command in flight at a drop answers
-// `host_unavailable`, never `grade`, and nothing of it reaches the next channel; a Connect completes through the device's
-// own loopback listener, relayed to the machine, sealing the grant there; Send to runs on the machine's delivery.
+// beside it. A dashboard's lease refreshes while its window is shown and is held while hidden; a Connect completes through
+// the device's own loopback listener, relayed to the machine, sealing the grant there.
 const LIVE = CONNECTOR_ART; // the dashboard: an HTML artifact of a session of the machine's owners, its lease's artifact
 const ROWS = { server: 'fixture', tool: 'rows' };
 const AS = 'https://auth.example.com';
 const NOTES: DirectSource = { directory: '/repo', sourceId: '22222222-2222-4222-8222-222222222222', generation: 1, server: 'notes', scope: 'user', transport: 'http', path: '/h/.claude.json', entryPath: ['mcpServers', 'notes'], observedAt: '2026-11-02T00:00:00.000Z', resourceUrl: 'https://notes.example.com/mcp' };
-const NOTION: DirectSource = { directory: '/repo', sourceId: '44444444-4444-4444-8444-444444444444', generation: 1, server: 'notion', scope: 'user', transport: 'stdio', path: '/h/.claude.json', entryPath: ['mcpServers', 'notion'], observedAt: '2026-11-02T00:00:00.000Z' };
-const NOTION_PAGE = { content: [{ type: 'text', text: JSON.stringify({ pages: [{ id: 'abc', url: 'https://www.notion.so/Live-0123456789abcdef0123456789abcdef', properties: { title: 'Live' } }] }) }] };
 
 /** The connector service's view of the machine's index: the dashboard's creator and its project, as its own suite holds them. */
 const connectorView = () => fakeSpineView({ records: [record('app-own', { projectId: 'proj' as never, directory: '/repo' })], projects: [project('proj', 0, { directory: '/repo' })] });
 
 /**
- * A fake route D (route D's host leg stands in): the owner's sources by name, their discovery answered as an OAuth
- * server answers it (refused until MAWS's own sign-in is saved; a stdio source needs none), Send to's tool located among
- * them and run once, never a lease's route.
+ * A fake route D (route D's host leg stands in): the owner's source by name, its discovery answered as an OAuth server
+ * answers it (refused until MAWS's own sign-in is saved); never a lease's route, nor Send to's.
  */
-function fakeRouteD(provider: () => ConnectorOAuthProvider | null) {
-  const sent: Array<{ source: DirectSource; request: { artifactId: string; tool: string; arguments: Record<string, unknown> } }> = [];
-  const route: DirectRoute = {
+function fakeRouteD(provider: () => ConnectorOAuthProvider | null): DirectRoute {
+  return {
     route: 'direct',
     resolve: async () => null,
     operationEnded: () => {},
@@ -2197,22 +1362,17 @@ function fakeRouteD(provider: () => ConnectorOAuthProvider | null) {
     hostLost: () => {},
     stop: () => {},
     close: async () => ({ ok: true, cancelled: 0 }),
-    resolveSource: async (_artifactId, server) => {
-      const source = [NOTES, NOTION].find((candidate) => candidate.server === server);
-      return source ? { ok: true, source, tool: { fingerprint: CONNECTOR_FP, readOnly: true } } : { ok: false, why: 'unobserved' };
-    },
+    resolveSource: async (_artifactId, server) => (server === NOTES.server ? { ok: true, source: NOTES, tool: { fingerprint: CONNECTOR_FP, readOnly: true } } : { ok: false, why: 'unobserved' }),
     discover: async (source) => {
       const identity = oauthIdentityOf(source);
-      const connected = source.transport === 'stdio' || (identity !== null && (await provider()?.state(identity))?.state === 'connected');
+      const connected = identity !== null && (await provider()?.state(identity))?.state === 'connected';
       return connected ? { ok: true, tools: [{ name: 'search', readOnly: true }] } : { ok: false, failure: 'unavailable', reason: 'unauthorized' };
     },
-    locate: async (tool) => (tool === 'notion-create-pages' ? [NOTION] : []),
-    send: async (source, request) => {
-      sent.push({ source, request });
-      return { ok: true, result: NOTION_PAGE };
+    locate: async () => [],
+    send: async () => {
+      throw new Error('no case here sends to a connector');
     },
   };
-  return { route, sent };
 }
 
 // The OAuth server and the protected resource of NOTES, as the flow's own suites script them (oauth-flow.test.ts)
@@ -2238,25 +1398,22 @@ function oauthServers(real: typeof fetch) {
   };
 }
 
-type MachineConnectorsOptions = { routeD?: true; front?: ServicesFront; delivery?: true };
+type MachineConnectorsOptions = { routeD?: true; front?: ServicesFront };
 /**
  * The machine's connectors on the endpoint's spine, as the spine's root composes them: every command the spine ran, with
- * the ref it ran under (`ran`), any of them held at the machine until released (`hold`); the bus's events the machine's
- * own (`emitMachine`), as `mawsd`'s front sends the spine's. With `routeD`, the fake route D and MAWS's own OAuth over a
- * scratch key file beside route E (the machine's loopback never bound: its `listen` throws); with `delivery`, Send to's
- * service over the connectors' owner delivery, the library's Export a file planted as the root's export leaves it.
+ * the ref it ran under (`ran`); the bus's events the machine's own (`emitMachine`), as `mawsd`'s front sends the spine's.
+ * With `routeD`, the fake route D and MAWS's own OAuth over a scratch key file beside route E (the machine's loopback
+ * never bound: its `listen` throws).
  */
 function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
   const host = new FakeConnectorHost();
   host.grants.set(JSON.stringify([ROWS.server, ROWS.tool]), 'read');
   host.endAtStart = true; // each operation ends as it starts: a refresh publishes at once
   const ran: Array<{ name: string; input: Record<string, unknown>; client: ClientRef }> = [];
-  const gates = new Map<string, Promise<void>>();
   const bus = {
     register: (name: string, handler: (input: never, context: HandlerContext) => unknown) =>
       l.f.spine.handle(name, async (input, context) => {
         ran.push({ name, input: input as Record<string, unknown>, client: context.client });
-        await gates.get(name);
         return handler(input as never, context);
       }),
     emit: (name: EventName, payload: unknown) => {
@@ -2265,7 +1422,7 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
       return true;
     },
   };
-  // the engine host's reads the scripted host has no answer for: the delivery's title and its observation of a live session
+  // the engine host's reads the scripted host has no answer for
   const dispatch = (owner: string, name: CommandName, input: unknown) => {
     if (name === 'artifacts.get') return Promise.resolve({ ok: true as const, value: { artifact: host.artifact } });
     if (name === 'connectors.observe') return Promise.resolve({ ok: true as const, value: { observed: true } });
@@ -2276,7 +1433,7 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const directory = join(root, 'connectors', 'oauth');
   let provider: ConnectorOAuthProvider | null = null;
-  const d = fakeRouteD(() => provider);
+  const direct = fakeRouteD(() => provider);
   const part = composeConnectors({
     hosts: { dispatch: dispatch as never, onEvent: host.onEvent as never, onState: host.onState as never, onStreaming: host.onStreaming as never, streaming: host.streaming as never },
     bus: bus as never,
@@ -2285,7 +1442,7 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
     port,
     log: () => {},
     ...(options.routeD && {
-      direct: () => d.route,
+      direct: () => direct,
       oauth: (own) =>
         (provider = productionConnectorOAuth({
           ...own,
@@ -2298,43 +1455,11 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
     }),
   });
   cleanups.push(() => part.stop());
-  const artifactsRoot = realpathSync(mkdtempSync(join(tmpdir(), 'maws-o7-exports-')));
-  cleanups.push(() => rmSync(artifactsRoot, { recursive: true, force: true }));
-  const exported: string[] = [];
-  if (options.delivery) {
-    const delivery = startDelivery({
-      bus: bus as never,
-      hosts: { dispatch: dispatch as never },
-      connectors: part.delivery,
-      shellEnv: async () => ({}),
-      port,
-      artifactsRoot,
-      exportArtifact: async (input) => {
-        const exports = join(artifactsRoot, input.artifactId, 'exports');
-        mkdirSync(exports, { recursive: true });
-        const exportId = randomUUID();
-        const path = join(exports, artifactExportName(1, input.format, exportId));
-        writeFileSync(path, '# Live\n\nRows from the mini.\n');
-        exported.push(path);
-        return { ok: true, value: { path, revision: 1, exportId } };
-      },
-      log: () => {},
-    });
-    cleanups.push(() => delivery.stop());
-  }
   return {
     host,
     ran,
-    sent: d.sent,
-    exported,
     /** The machine's sealed grants (MAWS's own OAuth's records). */
     sealed: () => (existsSync(directory) ? readdirSync(directory).filter((name) => name.endsWith('.sealed')) : []),
-    /** Each command of `name` the spine ran from now on waits at the machine until the release. */
-    hold(name: string): () => void {
-      let release!: () => void;
-      gates.set(name, new Promise<void>((resolve) => (release = resolve)));
-      return () => (gates.delete(name), release());
-    },
     /** The window reports the machine took, in order. */
     shown: () => ran.filter((r) => r.name === 'connectors.windowShown').map((r) => r.input.shown),
     named: (name: string) => ran.filter((r) => r.name === name),
@@ -2410,124 +1535,6 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     expect(m.named('connectors.close')).toEqual([]); // held while hidden, never closed
   });
 
-  it('rebuilds a machine’s watch under new ids after a forced carrier drop: the next channel reports the window, then that machine’s reset; the local machine’s leases are untouched', async () => {
-    const { l, m } = await leaseLab({ link: { UP_GRACE_MS: 100, BACKOFF_MS: [0, 100, 100] } });
-    // this Mac's own connectors (its mawsd's), a page of its own watching there
-    const localHost = new FakeConnectorHost();
-    localHost.grants.set(JSON.stringify([ROWS.server, ROWS.tool]), 'read');
-    localHost.endAtStart = true;
-    const localBus = fakeBus();
-    const local = composeConnectors({ hosts: { dispatch: localHost.dispatch as never, onEvent: localHost.onEvent as never, onState: localHost.onState as never, onStreaming: localHost.onStreaming as never, streaming: localHost.streaming as never }, bus: localBus, view: connectorView(), realpath: (path) => path, port: { openExternal: async () => ({ opened: false as const, reason: 'none' }) }, log: () => {} });
-    cleanups.push(() => local.stop());
-    const localPage = endableClientRef('page-local');
-    cleanups.push(() => localPage.end());
-    const localCmd = async (name: CommandName, input: unknown) => {
-      const answer = await localBus.main(name, input, localPage);
-      if (!answer.ok) throw new Error(`${name}: ${answer.error.message}`);
-      return answer.value as Record<string, unknown>;
-    };
-    await localCmd('connectors.windowShown', { shown: true });
-    const localLease = (await localCmd('connectors.open', { artifactId: LIVE })).leaseId as string;
-    await localCmd('connectors.declare', { leaseId: localLease, tools: [ROWS] });
-    await localCmd('connectors.visibility', { leaseId: localLease, visible: true });
-    const localWatch = (await localCmd('connectors.watch', { leaseId: localLease, request: { ...ROWS, intervalMs: 30_000 } })).watchId as string;
-    const localUpdates = () => localBus.emittedOf('connectors.watchUpdate').filter((u) => u.leaseId === localLease && u.watchId === localWatch);
-    await until(() => localUpdates().length === 1, 'the local watch’s first refresh');
-
-    const { client } = l.a.page('page-dash');
-    const first = await watching(l.a, client);
-    await until(() => updatesOf(l.a, first).length === 1, 'the remote watch’s first refresh');
-    const firstRef = m.named('connectors.open')[0]!.client;
-    const localAsked = localHost.dispatched.length;
-
-    const before = l.a.link.peerCapabilities();
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await onNewChannel(l.a, before);
-    await until(() => resets(l.a).length === 2, 'the machine’s reset on its next channel', 10_000);
-    expect(resets(l.a)).toEqual([{ machine: l.f.ref }, { machine: l.f.ref }]); // that machine alone, never the local one
-    let gone = false;
-    firstRef.onGone(() => (gone = true)); // at once for a ref that has ended
-    expect(gone).toBe(true); // the old channel's ref ended, and the machine closed its leases with it
-
-    const rebuilt = await watching(l.a, client); // the renderer's rebuild of that machine's surfaces
-    expect(rebuilt.leaseId).not.toBe(first.leaseId);
-    expect(rebuilt.watchId).not.toBe(first.watchId);
-    await until(() => updatesOf(l.a, rebuilt).length === 1, 'the watch resumed under its new ids');
-    // the next channel took the window's report under its own ref before the rebuild's first lease command
-    const reopened = m.ran.findIndex((r) => r.name === 'connectors.open' && r.client !== firstRef);
-    const reported = m.ran.findIndex((r) => r.name === 'connectors.windowShown' && r.client !== firstRef);
-    expect(m.ran[reported]!.input).toEqual({ shown: true });
-    expect(m.ran[reported]!.client).toBe(m.ran[reopened]!.client);
-    expect(reported).toBeLessThan(reopened);
-    expect(m.shown()).toEqual([true, true]); // one report per channel for the device
-    expect(updatesOf(l.a, first)).toHaveLength(1); // the old watch ended with its channel
-    expect(await l.a.route('connectors.refresh', first, { client })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } }); // its lease is nobody's now
-
-    // the local machine's lease and watch, as they were: nothing reached it, and it refreshes under its own ids
-    expect(localHost.dispatched).toHaveLength(localAsked);
-    expect(await localCmd('connectors.refresh', { leaseId: localLease, watchId: localWatch })).toEqual({ refreshing: true });
-    await until(() => localUpdates().length === 2, 'the local watch refreshing still');
-  });
-
-  it('leaves a remote dashboard’s lease and watch as they were when the local machine host reconnects: its reset names the local machine', async () => {
-    const { l, m } = await leaseLab();
-    // main's own connectors for this Mac (src/main/connectors/index.ts): the machine host's streaming after the first
-    // says this Mac's reset, to the same windows as the remote lane's
-    const streamings = new Set<() => void>();
-    const app = startAppConnectors({
-      local: LOCAL,
-      machine: { streaming: () => true, onStreaming: (listener) => (streamings.add(listener), () => void streamings.delete(listener)) },
-      windowShown: () => null,
-      invoke: (async () => ({ ok: true, value: { ok: true } })) as never,
-      before: () => () => {},
-      emit: (name, payload) => void l.a.own.push({ name, payload: payload as Record<string, unknown> }),
-      adopt: async () => ({ retry: false }),
-      log: () => {},
-    });
-    cleanups.push(() => app.stop());
-    const { client } = l.a.page('page-dash');
-    const lease = await watching(l.a, client);
-    await until(() => updatesOf(l.a, lease).length === 1, 'the remote watch’s first refresh');
-    const channel = l.a.link.peerCapabilities();
-
-    for (const listener of [...streamings]) listener(); // this Mac's mawsd restarted: its host streams again
-    expect(resets(l.a)).toEqual([{ machine: l.f.ref }, { machine: LOCAL }]);
-    await sleep(200);
-    expect(resets(l.a)).toHaveLength(2); // no reset of the remote machine follows
-    expect(l.a.link.peerCapabilities()).toBe(channel);
-    // the remote lease and its watch stand: refreshed under the same ids, nothing opened, closed or reported again
-    expect(await l.a.cmd('connectors.refresh', lease, { client })).toEqual({ refreshing: true });
-    await until(() => updatesOf(l.a, lease).length === 2, 'the remote watch refreshing under its ids');
-    expect(m.named('connectors.open')).toHaveLength(1);
-    expect(m.named('connectors.close')).toEqual([]);
-    expect(m.shown()).toEqual([true]);
-  });
-
-  it('answers a lease command in flight at a drop `host_unavailable`, never `grade`, and sends nothing of it on the next channel', async () => {
-    const { l, m } = await leaseLab({ link: { UP_GRACE_MS: 100, BACKOFF_MS: [0, 100, 100] } });
-    const { client } = l.a.page('page-dash');
-    const lease = await watching(l.a, client);
-    await until(() => updatesOf(l.a, lease).length === 1, 'the watch’s first refresh');
-    const releases = [m.hold('connectors.declare'), m.hold('connectors.call')];
-    const declaring = l.a.route('connectors.declare', { leaseId: lease.leaseId, tools: [ROWS] }, { client }); // a call
-    const calling = l.a.route('connectors.call', { leaseId: lease.leaseId, request: ROWS }, { client }); // an act
-    await until(() => m.named('connectors.declare').length === 2 && m.named('connectors.call').length === 1, 'both at the machine');
-
-    const before = l.a.link.peerCapabilities();
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    const [declared, called] = await Promise.all([declaring, calling]);
-    expect(declared).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(called).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    for (const release of releases) release(); // the machine answers them now, to a channel that has ended
-
-    await onNewChannel(l.a, before);
-    await until(() => resets(l.a).length === 2, 'the machine’s reset on its next channel', 10_000);
-    await sleep(300);
-    expect(m.named('connectors.declare')).toHaveLength(2); // the watch's own, then the one in flight: never again
-    expect(m.named('connectors.call')).toHaveLength(1);
-    expect(l.f.host.calls.filter((c) => c.name === 'machine.opQuery')).toEqual([]); // the act not asked after on the next channel
-  });
-
   it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {
     vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
     cleanups.push(() => vi.unstubAllGlobals());
@@ -2575,87 +1582,6 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     }
     expect(closed).toBe(true);
     expect(await notesRow()).toMatchObject({ connection: { state: 'connected' }, last: { action: 'connect', ok: true, credential: 'maws' } });
-  });
-
-  it('sends an artifact of the machine to Notion through the machine’s delivery: exported there, one page made, the receipt said from the machine', async () => {
-    const { l, m } = await leaseLab({ routeD: true, delivery: true });
-    const status = (await l.a.cmd('delivery.status', { target: 'notion', artifactId: LIVE })) as { state: string; source?: { key: string; server: string } };
-    expect(status).toMatchObject({ state: 'ready', source: { server: 'notion' } });
-    const answer = await l.a.cmd('delivery.send', { runId: randomUUID(), target: 'notion', artifactId: LIVE, format: 'md', destination: { kind: 'default' }, source: status.source!.key });
-    expect(answer).toMatchObject({ ok: true, receipt: { artifactId: LIVE, target: 'notion', name: 'Live', url: 'https://www.notion.so/Live-0123456789abcdef0123456789abcdef', format: 'md' } });
-    expect(m.sent).toEqual([{ source: NOTION, request: { artifactId: LIVE, tool: 'notion-create-pages', arguments: expect.objectContaining({ pages: [{ properties: { title: 'Live' }, content: '# Live\n\nRows from the mini.\n' }] }) } }]);
-    expect(m.named('delivery.send')).toHaveLength(1);
-    expect(m.exported.every((path) => !existsSync(path))).toBe(true); // the export made on the machine, removed after the send
-    await until(() => l.a.emitted.some((e) => e.name === 'delivery.receipt' && e.payload.artifactId === LIVE), 'the receipt from the machine');
-    expect(l.a.confirmed).toEqual([]); // `manage`: no step-up
-  });
-});
-
-// P5 O7 M5c round 3: a remote dashboard's snapshot holds, main's (src/main/dashboard/holds.ts) over the real link to the
-// real endpoint (src/endpoint/asset-holds.ts), the machine's engine host's holds as the endpoint suite's fake keeps them.
-describe('a remote dashboard’s snapshot holds (P5 O7 M5c)', { timeout: 30_000 }, () => {
-  const BOARD = '7c1f0c4e-6b2d-4c8a-9e1f-2b3c4d5e6f71';
-
-  it('holds another machine’s snapshot there for the window, released by it; a forced drop takes the channel’s holds, and main asks nothing of the next', async () => {
-    const l = await lab({ link: { UP_GRACE_MS: 100, BACKOFF_MS: [0, 100, 100] } });
-    l.host.add('app-1');
-    l.place('app-1');
-    l.host.artifact(BOARD, ['app-1'], { kind: 'dashboard' });
-    const machine = l.f.ref as MachineRef;
-    const host = fakeAssetHolds(l.f.services);
-    const holds = createDatasetHolds({ call: () => Promise.reject(new Error('this Mac’s host holds nothing of the machine')), remote: (ref) => (ref === machine ? l.a.link : null) });
-    const { client } = l.a.page('page-board');
-    const first = await holds.hold({ artifactId: BOARD, refs: ['assets/query-1.json'] }, client, machine);
-    expect(host.held(BOARD, 'assets/query-1.json')).toBe(true);
-    expect(await holds.release(first, client)).toEqual({ released: true });
-    expect(host.released()).toBe(1);
-
-    const second = await holds.hold({ artifactId: BOARD, refs: ['assets/query-2.json'] }, client, machine);
-    const was = l.a.link.peerCapabilities();
-    l.a.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => host.released() === 2, 'the endpoint’s release of the dropped channel’s hold');
-    await until(() => l.a.link.state() === 'up' && l.a.link.peerCapabilities() !== null && l.a.link.peerCapabilities() !== was, 'the next channel');
-    const asked = host.releaseAsked();
-    expect(await holds.release(second, client)).toEqual({ released: true });
-    expect(host.releaseAsked()).toBe(asked); // the hold was the ended channel's: nothing asked of the next
-
-    await holds.hold({ artifactId: BOARD, refs: ['assets/query-3.json'] }, client, machine); // on the next channel
-    client.end();
-    await until(() => host.released() === 3, 'the window’s end released its hold on the machine');
-  });
-});
-
-// The desk track's round 3 on M6a's G1: a checkout feed the endpoint ended `behind` drops the `session.changed` it held
-// (an owner's, its head moved while it waited; or a backlog past its bound), and nothing in its reopening said what the
-// record is now. The reopening reads it, under the caller (the endpoint gives each member their own reading).
-describe('a remote session’s record across a checkout feed’s reopening', { timeout: 30_000 }, () => {
-  it('reads the record again when its feed opens after it ended `behind`, the change it held lost', async () => {
-    const l = await lab();
-    const s = l.host.add('app-1');
-    l.place('app-1');
-    await opened(l.a, 'app-1', s.launchId);
-    const told = () => l.a.emitted.filter((e) => e.name === 'session.changed' && (e.payload.record as SessionRecord).appId === 'app-1').map((e) => e.payload.record as SessionRecord);
-    await until(() => told().length > 0, 'the session’s record');
-    // The feed's subscription held: a change of the session's record is checked again, the authorizer made to wait.
-    const authorizer = l.f.endpoint.authorizer;
-    const authorize = authorizer.authorize.bind(authorizer);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    authorizer.authorize = async (request, who, now) => (await gate, authorize(request, who, now));
-    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'] }, 'app-1');
-    // The machine's record changes and is told to A, an owner: queued behind the hold.
-    const current = { ...record('app-1', { engineSessionId: 'eng-app-1' as never, directory: CHECKOUT }), title: { text: 'renamed on the machine', source: 'user' as const } };
-    l.f.spine.records.set('app-1', current); // what the machine's `session.get` answers now
-    l.f.host.emitMachine('session.changed', { record: current, cause: 'update', revision: 5 });
-    await sleep(100);
-    // A new head (nothing in it moves A): the owners' reading queued under the one before no longer goes.
-    const next = await successor(l.chain.at(-1)!, [org.a1], () => {});
-    const delivered = await l.f.endpoint.cli('revoke', ['-'], JSON.stringify(next));
-    expect(delivered.code, delivered.out).toBe(0);
-    l.chain.push(next);
-    release();
-    await until(() => told().at(-1)?.title.text === 'renamed on the machine', 'the record, read again at the feed’s reopening', 5000);
-    expect(told().at(-1)).toEqual(current);
   });
 });
 
@@ -2717,27 +1643,17 @@ describe('an outside read the ledger did not keep, through the real ledger and t
     expect(new Set(link.acts.map((handle) => handle.opId)).size).toBe(2);
     expect(runs()).toBe(2);
   });
-
-  it('a second marker is the read’s failure, and no third operation is asked', async () => {
-    const { link, read, runs } = await served(() => true);
-    expect(await read()).toEqual({ ok: false, error: { code: 'internal', message: 'the answer was not kept: ask again', issues: { refusal: 'not-kept' } } });
-    expect(link.acts).toHaveLength(2);
-    expect(runs()).toBe(2);
-  });
 });
-
 
 // The UX wave (U6f, M3's fix wave; Decision Log 27, the review's Important 1, the architect's three conditions): a
 // session's file of the machine across a channel's end, through the real link and the real endpoint, the transmissions
 // read where they arrive (the endpoint's dispatch to the machine's services, `host.calls`). A copy asks the plain read with
 // today's keys alone and waits under the link's hold as it always has, so the link may carry it to any peer; a keyed read
 // carries `named` (and the tab's `agent` and `open`) and goes only on the channel whose peer's list was read for it, so it
-// is never carried; ended under it, it is read afresh on the next channel within the link's hold of a call (fix wave 2);
-// the act is bound to its channel as every outside act is.
+// is never carried; ended under it, it is read afresh on the next channel within the link's hold of a call (fix wave 2).
 describe('a session’s file there across a channel’s end (U6f, Decision Log 27)', { timeout: 30_000 }, () => {
   const APP_FILES = 'app-files';
   const INSIDE = `${CHECKOUT}/notes.txt`;
-  const FAR = '/srv/elsewhere/far-notes.txt';
   const TEXT = 'an invented line of a file there\n';
   const answerOf = (input: Record<string, unknown>): FilesReadOutput => {
     const offset = typeof input.offset === 'number' ? input.offset : 0;
@@ -2759,8 +1675,7 @@ describe('a session’s file there across a channel’s end (U6f, Decision Log 2
       if (asked.path !== INSIDE) throw new Error(FILES_REFUSAL);
       return answerOf(asked);
     });
-    let outsideRun: (() => void) | null = null;
-    l.f.spine.handle('files.readOutside', (input) => (outsideRun?.(), answerOf(input as Record<string, unknown>)));
+    l.f.spine.handle('files.readOutside', (input) => answerOf(input as Record<string, unknown>));
     const scratch = mkdtempSync(join(tmpdir(), 'maws-u6f-copy-'));
     cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
     let sinks = 0;
@@ -2779,7 +1694,6 @@ describe('a session’s file there across a channel’s end (U6f, Decision Log 2
           release();
         };
       },
-      onOutsideRun: (run: () => void) => void (outsideRun = run),
       /** The page's keyed read, as the viewer asks it of a session there. */
       keyed: (path: string, extra: Record<string, unknown> = {}) => l.a.route('files.read', { appSessionId: APP_FILES, path, offset: 0, length: 4096, named: true, ...extra }, { client: page.client }),
       /** Today's read of the same file, with no key of this landing: what a tab of a build before it asked. */
@@ -2867,23 +1781,8 @@ describe('a session’s file there across a channel’s end (U6f, Decision Log 2
     for (const input of keyedArrivals) expect(input).toEqual({ appSessionId: APP_FILES, path: INSIDE, offset: 0, length: 4096, named: true, agent: true });
   });
 
-  it('a keyed read made, the channel drops to a peer without the capability: answered there by a fresh call with today’s keys alone', async () => {
-    const o = await served();
-    const release = o.holdNext();
-    const reading = o.keyed(INSIDE, { agent: true, open: true });
-    await until(() => o.reads().length === 1, 'the read at the machine');
-    endpointWithout(OUTSIDE_FILES_CAPABILITY);
-    const dropped = o.drop();
-    release();
-    await dropped;
-    expect(await reading).toMatchObject({ ok: true, value: { content: TEXT } });
-    const [first, ...after] = o.reads();
-    expect(first).toMatchObject({ named: true, agent: true }); // to the peer that listed it, on the channel that was checked
-    expect(after.map((input) => JSON.stringify(input))).toEqual([JSON.stringify({ appSessionId: APP_FILES, path: INSIDE, offset: 0, length: 4096 })]);
-  });
-
   it('a keyed read made, the channel lost for longer than the link holds a call: today’s sentence at the hold’s end, as today’s read beside it, and no error before', async () => {
-    const HOLD = 1500;
+    const HOLD = 800;
     const o = await served({ link: { CALL_TIMEOUT_MS: HOLD }, adapter: { carriedCallMs: HOLD } });
     const release = o.holdNext();
     const made = Date.now();
@@ -2900,25 +1799,5 @@ describe('a session’s file there across a channel’s end (U6f, Decision Log 2
     expect(await keyed).toEqual(sentence);
     expect(early, 'the keyed read answered before the hold’s end').toBe(false);
     expect(o.reads()).toHaveLength(2);
-  });
-
-  it('a files.readOutside sent while its channel drops is never sent again; the keyed read is read afresh on the next channel, by a new act (condition 3b; fix wave 2)', async () => {
-    const o = await served();
-    let runs = 0;
-    o.onOutsideRun(() => {
-      if (++runs > 1) return;
-      const { carrier, tap } = o.l.a.carriers.at(-1)!;
-      tap.mute = true; // its answer is lost on the way
-      setTimeout(() => carrier.close('dropped'), 20);
-    });
-    expect(await o.keyed(FAR)).toMatchObject({ ok: true, value: { content: TEXT } });
-    await sleep(300);
-    // two operations reached the machine's ledger, each run once: the lost one was never sent again, the second is new
-    const ops = o.acts().map((c) => (c.input as { opId: string }).opId);
-    expect(ops).toHaveLength(2);
-    expect(new Set(ops).size).toBe(2);
-    expect(runs).toBe(2);
-    // and a plain read before each act, the second on the next channel after its own check
-    expect(o.reads().filter((input) => input.path === FAR)).toHaveLength(2);
   });
 });

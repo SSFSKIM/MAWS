@@ -17,6 +17,10 @@ export interface TranscriptSource {
   // opened; and the older pages themselves, asked as the reader reaches the top (lane A's rule, `useOlderPages`).
   onRebuild?(listener: () => void): () => void;
   readonly older?: OlderPages;
+  // Additive: whether the history older than what is loaded holds a message the agent sent the person, or must (lane A,
+  // from the style the session runs under), so the to-human view is in force over a window that holds none (the store's
+  // `inForce`); false when none does or the source cannot say. The pager's own word for a source with `older`.
+  olderMessage?(): boolean;
 }
 
 // A history the host answers one window at a time: whether older history remains, a page on its way, the last page
@@ -29,6 +33,8 @@ export interface OlderPagesState {
   // Additive: the cron calls older history holds, as the newest window's answer carried them (`cronHistory`), which the
   // Scheduled section folds before the loaded turns' own
   cronHistory?: readonly SessionEvent[];
+  // Additive: the history older than what is loaded holds a message to the person, as the last answer said (`olderMessage`)
+  olderMessage?: boolean;
 }
 
 export interface OlderPages {

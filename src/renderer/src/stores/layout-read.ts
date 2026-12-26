@@ -20,7 +20,7 @@ import { sideGroups } from '../panel/surface-model';
 import { liveGroups, repairedScopes, sameJson } from './side-scopes';
 import { reconcileFold, sessionOfSpace, withScopes, type Held } from './spaces';
 import { BLANK, firstStart, fromStored, joinOlder, spaceOfStoreKey, spaceStoreKey } from './spaces-stored';
-import { commitLayout, storedLayout } from './layout-persist';
+import { commitLayout, storedLayout } from './layout-stored';
 import type { LayoutState, TitleOf } from './layout';
 
 export interface ReadOptions {

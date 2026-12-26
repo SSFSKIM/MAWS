@@ -10,6 +10,7 @@ export const commands = [
 export const events = [
   'attention.changed', 'attention.notified', 'attention.navigate',
   'attention.windowFocusChanged', // ticket 979
+  'attention.showAsked', // the Messages page: a session's name pressed there
 ] as const;
 
 // The question sheet's C6.1: the endpoint's read of the items and their silence, never a window's

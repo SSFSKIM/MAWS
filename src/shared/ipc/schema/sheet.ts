@@ -34,6 +34,11 @@
 // carries its `videos` as they were sent (`@shared/sheet/model`); a video's bytes are `sheet.file`'s, in pages, never a
 // body, and for a window of this machine alone: graded by effect with a `no-rule` row, offered by no row of the endpoint,
 // and answered `gone` to a remote caller before anything is read.
+//
+// The question sheet's C11 (its §3, §8 "Previous questions"): a record's closed questions as its sheet lists them
+// (`sheet.closed`), one as it stood when it closed (`sheet.closedQuestion`), and a text or an image that one captured
+// (`sheet.closedBody`, whose question the caller names, so it is served only while that question's own file names it);
+// for a window of this machine alone, as `sheet.file` is. An image pasted into its answer is an upload, `sheet.body`'s.
 import * as z from 'zod';
 import { ATTACHED_PAGE_BYTES } from '../../attached-files/kinds';
 import { AppSessionIdSchema } from '../../graph/ids';
@@ -53,6 +58,7 @@ import {
 } from '../../sheet/model';
 import { DoorStateSchema, SheetLookupIdsSchema, SheetLookupKeysSchema, SheetLookupSchema, SheetViewPageSchema } from '../../sheet/view';
 import { SHEET_BOUND_MAX, SheetBoundSchema } from '../../sheet/bound';
+import { SheetClosedLineSchema, SheetClosedQuestionSchema } from '../../sheet/closed';
 import type { CommandSpec } from './common';
 
 export { DoorStateSchema, type DoorState } from '../../sheet/view';
@@ -86,6 +92,10 @@ export const commands = {
     output: SheetFileReadSchema,
     owner: 'machine',
   },
+  // C11: a record's previous questions, a window's of this machine alone (null: no record here, or no closing of that id)
+  'sheet.closed': { input: z.strictObject(session), output: z.strictObject({ closed: z.array(SheetClosedLineSchema).nullable() }), owner: 'machine' },
+  'sheet.closedQuestion': { input: z.strictObject({ ...session, id: SheetClosedLineSchema.shape.id }), output: z.strictObject({ question: SheetClosedQuestionSchema.nullable() }), owner: 'machine' },
+  'sheet.closedBody': { input: z.strictObject({ ...session, id: SheetClosedLineSchema.shape.id, ref: SheetBodyRequestSchema.options[0].shape.ref }), output: SheetBodySchema, owner: 'machine' },
   // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)
   'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema.extend(SheetKeptShape), owner: 'machine' },
   'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema.extend(SheetKeptShape), owner: 'machine' },

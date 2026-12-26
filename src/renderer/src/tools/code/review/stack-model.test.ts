@@ -2,6 +2,8 @@
 // weighs, the place kept through a change of heights, the fold rule and the hunk order across files. Heights are numbers
 // the tests choose; nothing is measured.
 import { describe, expect, it } from 'vitest';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { TurnId } from '../../../transcript';
 import { REVIEW_FILE_LINES_CAP } from './review-model';
 import {
   edgeAt,
@@ -15,6 +17,7 @@ import {
   type SectionMeasure,
   type StackRow,
 } from './stack-model';
+import { createReviewUi, forSession, selectLastTurn } from './view-state';
 
 const HEADER = 30;
 const section = (path: string, over: Partial<SectionMeasure> = {}): SectionMeasure => ({ path, header: HEADER, body: 400, lines: 20, folded: false, ...over });
@@ -163,4 +166,11 @@ describe('the hunk order', () => {
     ]);
     expect(order[1].anchor).toEqual({ side: 'new', line: 9 });
   });
+});
+
+it('a pinned Review shown for another session forgets the turn it showed: Last turn there is that session’s latest', () => {
+  const ui = createReviewUi({ session: 'A' as AppSessionId, directory: '/a' });
+  ui.setState(selectLastTurn(ui.getState(), 'turn:a' as TurnId));
+  ui.setState(forSession('B' as AppSessionId, '/b'));
+  expect(selectLastTurn(ui.getState(), 'turn:b' as TurnId)).toMatchObject({ scope: 'turn', turnId: 'turn:b' });
 });

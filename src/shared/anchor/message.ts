@@ -269,7 +269,7 @@ export function commentsMessage(comments: readonly MessageComment[], destination
  * Ticket 733a (the architect's ruling on M3's numbers): `commentsMessage` before its last pass, `neutraliseGrant`, so
  * that the own-text rule's meter (src/shared/files/named.ts, its only importer) runs the two as two calls, each inside
  * one stretch at the length bound. What it returns is no message: it has not had the pass every text sent as the
- * person's has. No sender imports it (test/support/person-sends.test.ts holds the importers to that one file).
+ * person's has, so no sender imports it.
  */
 export function commentsMessageBeforeLastPass(comments: readonly MessageComment[], destination: Destination, work?: { steps: number }): string {
   if (comments.length < 1 || comments.length > MESSAGE_COMMENTS_MAX) throw new RangeError(`a message carries 1 to ${MESSAGE_COMMENTS_MAX} comments, not ${comments.length}`);

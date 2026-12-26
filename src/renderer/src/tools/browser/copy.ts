@@ -179,15 +179,17 @@ export const BROWSER_COPY = {
     noTabs: 'No agent browser tabs',
     connecting: (machine: string) => `Connecting to ${machine}`, // the word cut (T491): the spinner's name beside the dimmed label
     lost: 'Connection lost',
+    terminal: (machine: string) => `A terminal on ${machine} runs this session, so its agent has no browser in MAWS`, // 2026-12-23
     unavailable: (reason: string | null) => (reason === null || reason === '' ? 'The agent has no browser' : `The agent has no browser: ${reason}`),
     unsupported: (machine: string) => `${machine} runs a version of MAWS that can’t show the agent’s browser here`,
     ended: {
-      removed: 'You can no longer view this session’s browser',
+      removed: 'You can’t view the agent’s browser of this session', // refused, from the start or since
       class: 'This device can’t view the agent’s browser',
       closed: (machine: string) => `The connection to ${machine} closed`,
       noLink: (machine: string) => `${machine} isn’t reachable from this Mac`,
       window: 'The view was closed',
-      failed: (machine: string) => `The agent’s browser on ${machine} stopped`,
+      failed: (machine: string) => `The agent’s browser on ${machine} stopped`, // it was shown here before
+      notShown: (machine: string) => `Could not show the agent’s browser on ${machine}`, // … and never was
     },
     reconnect: 'Reconnect',
     loading: 'Waiting for the agent’s page…', // the word cut (T498): the spinner's name over the picture

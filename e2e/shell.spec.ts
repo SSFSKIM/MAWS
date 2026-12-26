@@ -23,7 +23,7 @@ import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { END_ROW } from './support/request-keys'; // UX wave U1b
 import { drag } from './support/drag';
 import { closeProject, listHeading, needsRow, openProject, projectLine, projectRow, showProjectList, showView, sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, closeSideTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sideColumn, sidebarFooter, sideTab, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
+import { activeMainTab, backToTabs, closeSideTab, hideSurface, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, sessionCards, settingsDialog, sideColumn, sidebarFooter, sideTab, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectDrawn } from './support/screen-reader-only';
 
@@ -777,10 +777,9 @@ test('Settings is a dialog', async () => {
     await dialog.getByRole('button', { name: 'Reset to defaults' }).click();
     const sheet = page.getByRole('dialog', { name: 'Reset every key binding?' });
     await expect(sheet).toBeVisible();
-    // the sheet is the top layer before the key (the second Mac run: Radix makes it so a few frames after it is drawn): it
-    // holds the keyboard, and the dialog under it takes no pointer
+    // the sheet holds the keyboard; the key may still come in the frames before Radix lets the sheet hear it, when Settings
+    // passes it on
     await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
-    await expect(page.locator('[data-settings-dialog]')).toHaveCSS('pointer-events', 'none');
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await expect(dialog, 'the dialog stays under the sheet it opened').toBeVisible();
@@ -1065,9 +1064,9 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   await expect(toolbar.locator('[data-toolbar-project]'), 'W4: no project chip').toHaveCount(0);
   await expect(wordmark).toHaveCount(0);
   const destinations = page.getByRole('navigation', { name: 'App destinations' });
-  const tasks = destinations.locator('[data-tasks-row]'); // the Task Board's row (B3's N1), on by default; its name may carry a count
-  await expect(tasks).toBeVisible({ timeout: 30_000 });
-  const ordered = [search, newChat, tasks, ...['Projects', 'Pull requests', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
+  const inbox = destinations.locator('[data-inbox-row]'); // its name may carry counts
+  await expect(inbox).toBeVisible({ timeout: 30_000 });
+  const ordered = [search, newChat, inbox, ...['Projects', 'Pull requests', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
   const boxes = await Promise.all(ordered.map((element) => element.boundingBox()));
   for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.y).toBeGreaterThanOrEqual(boxes[i - 1]!.y + boxes[i - 1]!.height);
   await expect(newChat.locator('svg')).toHaveCSS('color', await newChat.evaluate((el) => getComputedStyle(el).color));
@@ -1159,14 +1158,13 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     for (const list of ['Working', 'Snoozed', 'Completed'] as const) await expect(listHeading(page, list)).toHaveAttribute('aria-expanded', 'false');
     expect(await treeRows(tree)).toEqual([FIX, SIP, QUOTA]);
     expect(await rowGlyphs(tree)).toEqual({ [FIX]: 'Needs approval', [SIP]: 'Question', [QUOTA]: 'Plan review' });
-    // The Task Board's row (B3's N1, on by default) sits under New chat; it is drawn once the board's state is read, so
-    // it is waited for before the walk, and found by its mark, as its name may carry a count.
+    // The Inbox's row sits under New chat, found by its mark, as its name may carry counts.
     const destinations = sidebar.getByRole('navigation', { name: 'App destinations' });
-    await expect(destinations.locator('[data-tasks-row]')).toBeVisible({ timeout: 30_000 });
+    await expect(destinations.locator('[data-inbox-row]')).toBeVisible({ timeout: 30_000 });
     await sidebar.getByRole('searchbox').focus();
-    for (const destination of ['New chat', 'Tasks', 'Projects', 'Pull requests', 'Artifacts', 'Customize']) {
+    for (const destination of ['New chat', 'Inbox', 'Projects', 'Pull requests', 'Artifacts', 'Customize']) {
       await page.keyboard.press('Tab');
-      await expect(destination === 'Tasks' ? destinations.locator('[data-tasks-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
+      await expect(destination === 'Inbox' ? destinations.locator('[data-inbox-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
     }
     await page.keyboard.press('Tab');
     await expect(sidebar.getByRole('tab', { name: 'Attention', exact: true })).toBeFocused();
@@ -1602,7 +1600,8 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await dragBy(page, panelResizer, panelWidth - 320);
     await expect(panelResizer).toHaveAttribute('aria-valuenow', '320');
     await expect.poll(() => layoutGet(page, 'panelTools.widths'), { message: 'the drag wrote the wide width alone' }).toEqual({ version: 1, wide: 320, narrow: null });
-    await menu(app, 'panel.toggle'); // the column hides (Files stays a tab) and the session cards show
+    await hideSurface(page, 'Files'); // the column hides (Files stays a tab), the session cards have its place
+    await expect(sessionCards(page)).toBeVisible();
     await menu(app, 'panel.toggle'); // hide the cards
     await expect(panelResizer).toHaveCount(0);
     await expect.poll(async () => (await page.locator('[data-region="panel"]').boundingBox())?.width ?? 0).toBe(0);

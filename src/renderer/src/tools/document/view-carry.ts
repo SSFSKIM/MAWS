@@ -148,7 +148,7 @@ export function restoreDocumentViewWhenDrawn(editor: Editor, page: () => HTMLEle
  * blocks about 20 ms after drawing them, as its styles applied, so a scroll set once was clamped and then left on another
  * block), unless the owner scrolls, presses or types in the page first.
  */
-export const SCROLL_SETTLE_MS = 1000;
+const SCROLL_SETTLE_MS = 1000;
 const OWNER_INPUT = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
 
 /**

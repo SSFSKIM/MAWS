@@ -84,7 +84,7 @@ targetRules = ["generic-api-key"]
 regexes = ['''^BTBZMqHH6r4Tts7J_aSIgg$''']
 
 [[allowlists]]
-description = "Unit tests' made-up values: base64 of the word 'credential' (desk-web's wrap test), two fixed uuids (desk-hub's codes test, the ipc schema test), a sentinel string (the OAuth flow test), a patterned 48-character secret (the direct connector checks) and a fake bearer token in a hook command (the plugin manifest and PluginDetail tests)"
+description = "Unit tests' made-up values: base64 of the word 'credential' (desk-web's wrap test), two fixed uuids (desk-hub's codes test; the ipc schema test's, in history alone), a sentinel string (the OAuth flow test), a patterned 48-character secret (the direct connector checks) and a fake bearer token in a hook command (the plugin manifest and PluginDetail tests)"
 targetRules = ["generic-api-key", "curl-auth-header"]
 regexes = [
   '''^Y3JlZGVudGlhbA$''',

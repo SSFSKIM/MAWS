@@ -127,7 +127,7 @@ export function commitSubject(ui: ReviewUi, sha: string, subject: string): Parti
 }
 
 // Marked, and the file is what it was when marked (`viewedSignature`; a stale mark is worse than none).
-export function isViewed(viewed: ReviewUi['viewed'], key: string, path: string, signature: string): boolean {
+function isViewed(viewed: ReviewUi['viewed'], key: string, path: string, signature: string): boolean {
   return viewed.get(key)?.get(path) === signature;
 }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { record } from '../../../test/support/builders';
-import { workingBranch, workingFolder, workingWorktree } from './working-folder';
+import { SessionRecordSchema, type SessionRecord } from '../graph/session';
+import { decodeJsonLine, encodeJsonLine } from '../host/json-bytes';
+import { readTolerant } from '../ipc/tolerant';
+import { foundGone, goneFolder, managedWorktree, runFolder, workingBranch, workingFolder, workingWorktree } from './working-folder';
 
 // UX wave U8a (UC-4, first landing): the folder the record names. U8c-2 (§D) keeps every answer for a record that
 // carries neither of the two facts but one: `cwd` is the record's directory, where U8a answered the worktree's root.
@@ -46,5 +49,36 @@ describe('the two facts', () => {
     expect(workingBranch(byTool)).toBe('worktree-w1');
     expect(workingBranch(both)).toBe('main');
     expect(workingBranch({ ...byCd, agentFolder: { ...byCd.agentFolder!, branch: null } })).toBeNull(); // not the record's branch
+  });
+});
+
+// 2026-12-23 (Decision Log 26): a checkout that is gone, said by an empty `cwd`.
+describe('a checkout that is gone', () => {
+  const w1 = '/repo/.claude/worktrees/w1';
+  const gone = record('g', { directory: '/repo', worktree: null, branch: 'main', agentFolder: { checkout: w1, cwd: '', branch: null, linked: true } });
+
+  it("stays the working folder, with no branch of another checkout's, and a message runs where the session is filed", () => {
+    expect(workingFolder(gone)).toEqual({ path: w1, cwd: w1, launch: '/repo', moved: true });
+    expect(workingBranch(gone)).toBeNull();
+    expect(goneFolder(gone)).toEqual({ path: w1, branch: null, worktree: true, runsIn: '/repo' });
+    expect(runFolder(gone)).toEqual({ path: '/repo', cwd: '/repo' });
+  });
+
+  it('crosses the wire as the record always did', () => {
+    const read = readTolerant(SessionRecordSchema, decodeJsonLine(encodeJsonLine(gone)));
+    expect(read.ok && goneFolder(read.value as SessionRecord)).toEqual(goneFolder(gone));
+  });
+
+  it('is said of a record that does not say it, by a reader that found it so', () => {
+    const filed = record('f', { directory: `${w1}/pkg`, worktree: { path: w1, branch: 'x' }, branch: 'x' });
+    expect(goneFolder(filed)).toBeNull();
+    expect(foundGone(filed)).toEqual({ path: w1, branch: 'x', worktree: true, runsIn: null });
+    expect(runFolder(filed)).toMatchObject({ path: w1, cwd: `${w1}/pkg` });
+    expect(foundGone(record('e', { directory: '', worktree: null }))).toBeNull();
+  });
+
+  it('is known for a worktree by the place the engine makes them in', () => {
+    expect(managedWorktree(`${w1}/src/a`)).toEqual({ path: w1, main: '/repo' });
+    expect(managedWorktree('/repo/.claude/worktrees')).toBeNull();
   });
 });

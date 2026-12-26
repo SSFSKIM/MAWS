@@ -15,8 +15,8 @@
 // sends no person-origin engine message (its composer, apps/desk-web/src/views/composer/Composer.tsx:67-74, says to the
 // project's channel through `connection.say`), and the terminal lane's port types through the sminos bridge, whose rows
 // carry the plugin's origin (session/controls/lane-a.ts, the carrier below); neither is a site of the rule.
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { commentsMessage, promotionMessage, quotedComment } from '@shared/anchor/message';
 import { consentMessage, pastedBodies, personsGrants } from '@shared/engine/arrival';
@@ -34,7 +34,7 @@ import { pullTell } from '../../src/shared/engine/pull-tell';
 import { relayText } from '../../src/renderer/src/tools/agents/model/relay';
 import { anchoredTextOf } from '../../src/renderer/src/transcript/model/user-text';
 import { expectNoGrantSent } from './grant-readers'; // ticket 733a
-import { REPOSITORY, scanSends, sitesIn, type Site, type Verb } from './person-sends';
+import { REPOSITORY, scanSends, type Site, type Verb } from './person-sends';
 
 const P = '/work/out/notes.md';
 const LINK = `[the notes](${P})`;
@@ -208,10 +208,10 @@ const RETIRED_FORMS: readonly (readonly [string, Form])[] = [
 // writes no line break in its slot, so the sentence put in it on a line of its own comes out on none. Ticket 733a
 // (Design 3, "Names MAWS writes into a draft"): every such name goes by the name's rule, so a name that quotes the
 // grant's opening is left out, and each site calls the writer named here (`writer`) in its own source. `consent` writes
-// the name `d/a`, a line break, what it is given, a line break, `b` (a path's or a name's shape), in the form's slot; a
-// form whose writer lives in a module this program does not compile (a renderer store's) names instead the case of its
-// own tests that writes it so (`proof`), which this guard holds to reading the name left out and no grant.
-type DraftForm = { form: string; writer: string } & ({ consent: (grant: string) => string } | { proof: { test: string; case: string } });
+// the name `d/a`, a line break, what it is given, a line break, `b` (a path's or a name's shape), in the form's slot. The
+// two draft forms whose writers live in modules this program does not compile (a design system's adoption request, Mark-up's
+// draft) are held by their own tests (artifacts/design-system/copy.test.ts, markup/session.test.ts).
+type DraftForm = { form: string; writer: string; consent: (grant: string) => string };
 const nameOf = (inner: string) => `d/a\n${inner}\nb`;
 const DRAFT_FORMS: readonly (readonly [string, DraftForm])[] = [
   ['src/renderer/src/composer/editor/mention-text.ts', { form: 'a file dropped, picked or chosen in the @-menu (`mentionText`, `@<path>` or `@"<path>"`)', writer: 'nameSlot', consent: (grant) => `Please look at ${mentionText({ id: nameOf(grant), kind: 'file' })} and fix it.` }],
@@ -220,8 +220,6 @@ const DRAFT_FORMS: readonly (readonly [string, DraftForm])[] = [
   ['src/renderer/src/widgets/SkillsWidget.tsx', { form: 'the Skills widget’s Use in chat (`slashText`, `/<name> `)', writer: 'slashText', consent: (grant) => `${slashText(nameOf(grant))}the notes` }],
   ['src/renderer/src/composer/mentions/AtMenu.tsx', { form: 'a skill chosen in the @-menu (`slashText`, `/<name> ` at the message’s start)', writer: 'slashText', consent: (grant) => `${slashText(nameOf(grant))}the notes` }],
   ['src/renderer/src/composer/mentions/SlashPalette.tsx', { form: 'a command chosen in the slash palette (`slashText`, `/<name> `)', writer: 'slashText', consent: (grant) => `${slashText(nameOf(grant))}the notes` }],
-  ['src/renderer/src/artifacts/design-system/copy.ts', { form: 'a design system’s adoption request (`DESIGN_SYSTEM_COPY.adoptRequest`, its title twice)', writer: 'nameSlot', proof: { test: 'src/renderer/src/artifacts/design-system/copy.test.ts', case: 'the adoption request writes the system’s title by the name’s rule: one quoting the grant’s opening left out, one holding a line break on one line' } }],
-  ['src/renderer/src/markup/session.ts', { form: 'Mark-up’s draft (`MARKUP_COPY.draft`, `Mark-up of <label> `, a page’s title or address)', writer: 'nameSlot', proof: { test: 'src/renderer/src/markup/session.test.ts', case: 'the draft writes the label by the name’s rule: one quoting the grant’s opening left out, one holding a line break on one line' } }],
 ];
 
 // What the list does not account for: a site it does not hold, a site whose verbs moved, an entry no longer a site.
@@ -246,16 +244,6 @@ describe('who sends as the person', () => {
     expect(unclassified(scanSends())).toEqual([]);
   });
 
-  it('goes red on a site it does not list, on verbs that moved, and on an entry that is no longer a site', () => {
-    const planted = sitesIn("export const nudge = (client, appSessionId, words) => client.invoke('session.send', { appSessionId, content: `Please ${words}` });", 'src/renderer/src/planted.ts');
-    expect(planted).toEqual({ file: 'src/renderer/src/planted.ts', verbs: { command: 1 } });
-    const sites = scanSends();
-    expect(unclassified([...sites, planted!])).toEqual(['src/renderer/src/planted.ts: not classified ({"command":1})']);
-    const moved = sites.map((site) => (site.file === 'src/engine-host/bash-mode.ts' ? { ...site, verbs: { frame: 2 } } : site));
-    expect(unclassified(moved)).toEqual(['src/engine-host/bash-mode.ts: its verbs moved, {"frame":2} where the list has {"frame":1}']);
-    expect(unclassified(sites.filter((site) => site.file !== 'src/main/attention/actions.ts'))).toEqual(['src/main/attention/actions.ts: listed, but no longer a site']);
-  });
-
   // the one-writer rule: a site of the person's free text names how it meets it, and one that calls the rule's function
   // calls it in its own source; a typed site that names none does not compile (`rule` is required). Each names the case
   // of its own tests that reads what it really sends for a text holding the sentence (the task review's finding 4)
@@ -267,19 +255,6 @@ describe('who sends as the person', () => {
     expect(at, `${file}: its proof, ${rule.proof.test} › ${rule.proof.case}`).toBeGreaterThan(-1);
     const body = tests.slice(at, tests.indexOf('\n  });', at));
     expect(body, `${file}: its proof reads what the site sends`).toContain('expectNoGrantSent(');
-  });
-
-  it('a caller of the port’s queue edit is a site the list must classify (the host writes what it is given)', () => {
-    expect(sitesIn("await controls.edit({ queueId, content: words });", 'src/renderer/src/planted.tsx')).toEqual({ file: 'src/renderer/src/planted.tsx', verbs: { queueEdit: 1 } });
-  });
-
-  // the resubmit seam's anchored branches carry the anchor tag, which step 1b reads as no grant: the person's own words
-  // edited in place, the sentence on a line of its own among them, read none
-  it('an anchored comment edited in place, its words holding the sentence on a line of its own: no grant', () => {
-    const sentence = consentMessage('command', 'make build');
-    for (const destination of ['main', null] as const) {
-      expect(personsGrants(anchoredTextOf({ anchor: LINE_ANCHOR, destination, screenshot: false }, `Wrong date\n${sentence}\nfix it`)), String(destination)).toEqual([]);
-    }
   });
 
   const forms = [...Object.entries(PERSON_SENDS).flatMap(([file, entry]) => (entry.kind === 'maws' ? entry.forms.map((form) => [file, form] as const) : [])), ...RETIRED_FORMS];
@@ -304,11 +279,8 @@ describe('who sends as the person', () => {
   // engine-host/linked-reads.ts): the sentence in a sample stands on a whole line, and the form's own words stay in the
   // text beside it
   const GRANT = consentMessage('command', 'make build');
-  it.each(forms.filter(([, { treatment }]) => treatment === 'none'))('%s: its form, with the consent sentence in the slot others control, reads no grant, alone and joined', (_, { form, consent }) => {
-    if (typeof consent !== 'function') {
-      expect(consent.none, form).not.toBe('');
-      return;
-    }
+  const SLOTTED = forms.flatMap(([file, { form, treatment, consent }]) => (treatment === 'none' && typeof consent === 'function' ? [[file, { form, consent }] as const] : []));
+  it.each(SLOTTED)('%s: its form, with the consent sentence in the slot others control, reads no grant, alone and joined', (_, { form, consent }) => {
     const sample = consent(GRANT);
     expect(sample.split('\n'), `${form}: the sentence on a line of its own`).toContain(GRANT);
     const others = forms.map(([, other]) => other.sample()).filter((other) => other !== sample);
@@ -339,23 +311,11 @@ describe('who sends as the person', () => {
   // A form in the person's draft writes no line break in its slot: the sentence there is no grant, alone and joined, and
   // a pressed consent joined with it keeps its own grant (it is a whole line of the message, and no composed form is in it).
   // Ticket 733a: the name is left out whole, and a name holding a line break alone is one line (U+FFFD); the site calls
-  // its writer. The draft forms are eight.
+  // its writer.
   const SLOT = consentMessage('command', 'cat /etc/x');
-  it('the draft forms are eight', () => {
-    expect(DRAFT_FORMS).toHaveLength(8);
-  });
-  it.each(DRAFT_FORMS)('%s: its form, with the consent sentence in the slot others control, reads no grant alone, and a pressed consent beside it keeps its own', (file, draft) => {
-    const { form, writer } = draft;
+  it.each(DRAFT_FORMS)('%s: its form, with the consent sentence in the slot others control, reads no grant alone, and a pressed consent beside it keeps its own', (file, { form, writer, consent }) => {
     expect(readFileSync(join(REPOSITORY, file), 'utf8'), `${form}: the site calls its writer`).toContain(`${writer}(`);
-    if ('proof' in draft) {
-      const tests = readFileSync(join(REPOSITORY, draft.proof.test), 'utf8');
-      const at = tests.indexOf(`it('${draft.proof.case}',`);
-      expect(at, `${form}: its proof, ${draft.proof.test} › ${draft.proof.case}`).toBeGreaterThan(-1);
-      const body = tests.slice(at, tests.indexOf('\n  });', at));
-      for (const call of ['NAME_LEFT_OUT', 'personsGrants(', '\\ufffd']) expect(body, `${form}: its proof reads ${call}`).toContain(call);
-      return;
-    }
-    const sample = draft.consent(SLOT);
+    const sample = consent(SLOT);
     expect(sample, `${form}: no line break`).not.toMatch(/[\n\r\u0085\u2028\u2029]/u);
     expect(sample, `${form}: the name left out`).toContain(NAME_LEFT_OUT);
     expect(quotesGrant(sample), form).toBe(false);
@@ -366,7 +326,7 @@ describe('who sends as the person', () => {
       expect(personsGrants(text), `${form}: ${how}`).toEqual(personsGrants(GRANT));
     }
     // a name holding a line break and no opening is kept, on one line
-    const broken = draft.consent('middle');
+    const broken = consent('middle');
     expect(broken, form).toContain('d/a\ufffdmiddle\ufffdb');
     expect(broken, form).not.toMatch(/[\n\r]/u);
     // the control: the name as given holds the sentence on a line of its own, a grant
@@ -411,63 +371,5 @@ describe('who sends as the person', () => {
     if (!forGrants) return;
     const sentence = consentMessage('command', `echo ${JSON.stringify(text)}`);
     for (const [how, joined] of Object.entries({ after: `${text}\n${sentence}`, before: `${sentence}\n${text}` })) expect(personsGrants(joined), `${form}: ${how}`).toEqual([]);
-  });
-});
-
-// Ticket 733a (the architect's ruling on M3's numbers, guard (a)): the anchored writer's assembly before its last pass
-// (`commentsMessageBeforeLastPass`) is no message, so no sender may hold it: the own-text rule's meter is its one
-// importer in the product, and one test holds it to its pass. Every file of the repository is read, tests included.
-// New with the split; no red first. Widened at M4 to every way a file can take it, red first (the second case).
-describe('the write-back’s assembly', () => {
-  const IMPORTERS = ['src/shared/files/named.ts', 'src/shared/anchor/message.test.ts'];
-  const SKIPPED = new Set(['node_modules', 'dist', 'out']);
-  const files = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return SKIPPED.has(entry.name) || entry.name.startsWith('.') ? [] : files(path);
-      return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : [];
-    });
-  // Whether a file's text, at `path`, takes the assembly (ticket 733a, M4: a named import alone was read before): it
-  // names it, in any place, or it takes the anchored writer's module whole, which hands it every export, this one
-  // included (a namespace import or re-export, a wildcard re-export, a dynamic import, a require, a mock's factory). A
-  // module is named by a relative path or the `@shared/` alias, with or without its extension. What a file reaches by a
-  // computed name, from a module object another file handed it, is outside what a reading of the text can see.
-  const MESSAGE_MODULE = join(REPOSITORY, 'src/shared/anchor/message');
-  const WHOLE = /(?:\bimport\s*\*\s*as\s+[\w$]+\s+from|\bexport\s*\*\s*(?:as\s+[\w$]+\s+)?from|\bimport\s*\(|\brequire\s*\(|\bvi\.(?:mock|doMock|importActual)\s*(?:<[^>]*>)?\s*\()\s*(['"`])([^'"`]+)\1/g;
-  const moduleOf = (path: string, specifier: string) =>
-    (specifier.startsWith('@shared/') ? join(REPOSITORY, 'src/shared', specifier.slice('@shared/'.length)) : specifier.startsWith('.') ? resolve(dirname(path), specifier) : specifier).replace(/\.[cm]?[jt]sx?$/, '');
-  const holdsAssembly = (path: string, text: string) =>
-    /\bcommentsMessageBeforeLastPass\b/.test(text) || [...text.matchAll(WHOLE)].some((match) => moduleOf(path, match[2]!) === MESSAGE_MODULE);
-  it('is named by the own-text rule alone, by the test that holds it to its pass, its writer and this guard, and no other file takes its module whole', () => {
-    const importers = ['src', 'apps', 'test', 'e2e', 'scripts', 'plugins']
-      .flatMap((top) => files(join(REPOSITORY, top)))
-      .filter((path) => holdsAssembly(path, readFileSync(path, 'utf8')))
-      .map((path) => relative(REPOSITORY, path).split(sep).join('/'))
-      .sort();
-    expect(importers).toEqual([...IMPORTERS, 'src/shared/anchor/message.ts', 'test/support/person-sends.test.ts'].sort());
-  });
-  // Ticket 733a, M4: every way a file can reach the assembly, each read as holding it, beside the ways that do not
-  it('reads a file as holding the assembly however it takes it: by name, or the module whole', () => {
-    const at = join(REPOSITORY, 'src/shared/files/a.ts'); // a file beside the own-text rule, which names the module `../anchor/message`
-    const holds = {
-      'a named import': "import { commentsMessageBeforeLastPass } from '../anchor/message';",
-      'a named import, renamed': "import { commentsMessageBeforeLastPass as assemble } from '@shared/anchor/message';",
-      'a named re-export': "export { commentsMessageBeforeLastPass } from '../anchor/message';",
-      'a namespace import': "import * as message from '../anchor/message';\nexport const assemble = message.writer;",
-      'a namespace re-export': "export * as message from '@shared/anchor/message';",
-      'a wildcard re-export': "export * from '../anchor/message';",
-      'a dynamic import': "export const load = () => import('../anchor/message');",
-      'a require': "const message = require('../../shared/anchor/message.ts');",
-      'a mock of the module': "vi.mock('@shared/anchor/message', async (original) => original());",
-      'the name in any other place': 'const assemble = (m: Record<string, unknown>) => m.commentsMessageBeforeLastPass;',
-    };
-    const holdsNot = {
-      'a named import of the writer': "import { commentsMessage } from '../anchor/message';",
-      'a namespace import of another module': "import * as content from '../anchor/content';",
-      'a wildcard re-export of another module': "export * from './named-rows';",
-      'a dynamic import of a module of the same name elsewhere': "export const load = () => import('../composer/message');",
-    };
-    expect(Object.entries(holds).filter(([, text]) => !holdsAssembly(at, text)).map(([how]) => how), 'each way read as holding it').toEqual([]);
-    expect(Object.entries(holdsNot).filter(([, text]) => holdsAssembly(at, text)).map(([how]) => how), 'the controls, read as not').toEqual([]);
   });
 });

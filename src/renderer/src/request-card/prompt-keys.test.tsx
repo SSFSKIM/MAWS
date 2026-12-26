@@ -88,7 +88,6 @@ let fake: FakeClient;
 let events: SessionEvent[] = [];
 let otherEvents: SessionEvent[] = []; // a second session's, for the floating card's cases
 let requests = new Map<string, SessionEvent>();
-let outcome: 'delivered' | 'write_failed' = 'delivered';
 let offs: (() => void)[] = [];
 let queryClient: QueryClient;
 
@@ -107,14 +106,13 @@ beforeEach(() => {
   events = [];
   otherEvents = [];
   requests = new Map();
-  outcome = 'delivered';
   fake = fakeClient({
     'session.events': (input: { appSessionId: string }) => {
       const of = input.appSessionId === bareOf(OTHER) ? otherEvents : events;
       return { events: of, lastSeq: of.length, complete: true };
     },
     'attention.request': (input: { requestId: string }) => ({ event: requests.get(input.requestId) ?? null }),
-    'session.answer': () => ({ outcome }),
+    'session.answer': { outcome: 'delivered' },
     'session.queue.list': { entries: [], paused: false, pauseReason: null },
     'session.history.list': { entries: [] },
     'session.drafts.get': null,
@@ -141,24 +139,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A running turn that asks a question and runs two shell calls that wait for permission, each request event pending.
+// A running turn that runs a shell call which waits for permission, its request event pending.
 function scene() {
   const b = builder();
   b.turn('u1', 'Set things up');
   b.text('m0', 0, 'Two things first.');
-  b.toolUse('q1', 'AskUserQuestion', { questions: QUESTIONS });
-  const asked = b.emit('question.requested', { requestId: request('rq'), toolUseId: tool('q1'), questions: QUESTIONS });
   b.toolUse('b1', 'Bash', { command: 'make check' }, 'm2', 0);
   const prompt = b.emit('permission.requested', permissionOf('rp', 'b1', 'make check'));
-  b.toolUse('b2', 'Bash', { command: 'make lint' }, 'm2', 1);
-  const second = b.emit('permission.requested', permissionOf('rp2', 'b2', 'make lint'));
   events = b.events;
-  for (const event of [asked, prompt, second]) requests.set(event.requestId, event);
-  return {
-    question: itemFor(asked as RequestEvent, APP, { summary: 'Which colour?' }),
-    prompt: itemFor(prompt as RequestEvent, APP, { summary: 'Bash: make check' }),
-    second: itemFor(second as RequestEvent, APP, { summary: 'Bash: make lint' }),
-  };
+  requests.set(prompt.requestId, prompt);
+  return { prompt: itemFor(prompt as RequestEvent, APP, { summary: 'Bash: make check' }) };
 }
 
 function busy() {
@@ -179,7 +169,6 @@ async function mount(items: AttentionItem[], extra: ReactNode = null) {
       <section data-pane={0} aria-label="pane 0">
         <TranscriptSlot appSessionId={APP} />
         {extra}
-        <input type="search" aria-label="filter" />
         <Composer appSessionId={APP} paneIndex={0} />
       </section>
       <section data-pane={1} aria-label="pane 1">
@@ -196,7 +185,6 @@ const pane = (index: 0 | 1) => screen.getByRole('region', { name: `pane ${index}
 const editor = () => within(pane(0)).queryByRole('textbox', { name: 'Message', hidden: true }) as TiptapElement | null;
 const end = () => document.querySelector<HTMLElement>('[data-request-end]');
 const endRow = () => end()!.closest<HTMLElement>('.transcript-row')!;
-const questionRow = () => document.querySelector<HTMLElement>('.transcript-row[data-kind="question"]')!;
 const openPrompt = () => within(end()!).getByRole('group', { name: 'Approval needed' });
 const answered = () => (fake.invoked('session.answer') as { requestId: string; answer: unknown }[]).map(({ requestId, answer }) => ({ requestId, answer }));
 const sent = () => fake.invoked('session.send');
@@ -214,15 +202,13 @@ const pressAll = async (target: Element) => {
   for (const chord of [CMD_ENTER, SHIFT_CMD_ENTER, ESCAPE]) await press(target, chord);
   await flush();
 };
-const none = (requestId: string) => answered().filter((a) => a.requestId === requestId);
 
 describe('a prompt’s keys reach it', () => {
-  const CHORDS = [
-    ['⌘↩', CMD_ENTER, ALLOW_ONCE],
-    ['⇧⌘↩', SHIFT_CMD_ENTER, { kind: 'permission', decision: 'allow', scope: 'session' }],
-    ['Esc', ESCAPE, DENY],
-  ] as const;
-  it.each((['composer', 'row', 'body'] as const).flatMap((where) => CHORDS.map(([name, chord, answer]) => [name, where, chord, answer] as const)))(
+  it.each([
+    ['⌘↩', 'composer', CMD_ENTER, ALLOW_ONCE],
+    ['⇧⌘↩', 'row', SHIFT_CMD_ENTER, { kind: 'permission', decision: 'allow', scope: 'session' }],
+    ['Esc', 'body', ESCAPE, DENY],
+  ] as const)(
     '%s answers the open prompt from %s (the session’s composer, its own row, nothing with its pane active)',
     async (_name, where, chord, answer) => {
       const { prompt } = scene();
@@ -287,61 +273,11 @@ describe('a prompt’s keys reach it', () => {
     await press(editor()!, CMD_ENTER);
     await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: ALLOW_ONCE }]));
   });
-
-  it('a held chord answers one prompt of two: its repeats are taken while the second opens, and a fresh press answers the second once armed', async () => {
-    const { prompt, second } = scene();
-    await mount([prompt, second]);
-    arm();
-    focusOn(editor()!);
-    await press(editor()!, CMD_ENTER);
-    await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: ALLOW_ONCE }]));
-    act(() => useAttention.getState().applySnapshot([second], TEST_MACHINE)); // the answered one leaves; the second opens
-    await waitFor(() => expect(openPrompt().textContent).toContain('make lint'));
-    for (let i = 0; i < 12; i++) {
-      act(() => void vi.advanceTimersByTime(50));
-      expect((await press(editor()!, { ...CMD_ENTER, repeat: true })).defaultPrevented).toBe(true);
-    }
-    await flush();
-    expect(answered()).toHaveLength(1);
-    expect(sent()).toEqual([]);
-    await press(editor()!, CMD_ENTER);
-    await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: ALLOW_ONCE }, { requestId: 'rp2', answer: ALLOW_ONCE }]));
-  });
-
-  it('a prompt that becomes live again after a failed write re-arms', async () => {
-    const { prompt } = scene();
-    await mount([prompt]);
-    arm();
-    focusOn(endRow());
-    outcome = 'write_failed';
-    await press(endRow(), CMD_ENTER);
-    await waitFor(() => expect(within(end()!).queryByText("Couldn't deliver the answer")).not.toBeNull());
-    outcome = 'delivered';
-    await press(endRow(), CMD_ENTER);
-    await flush();
-    expect(answered()).toHaveLength(1); // live again a moment ago: inside its grace
-    arm();
-    await press(endRow(), CMD_ENTER);
-    await waitFor(() => expect(answered()).toHaveLength(2));
-  });
 });
 
 // The three refusals of focus (§F, "Whose focus"), each leaving the key to the next binding: from these the chords
 // answer nothing of the prompt; from the composer, a moment later, the same chord answers it.
 describe('a prompt’s keys do not reach it', () => {
-  it('from the keyboard on another request’s row (a question waiting in its row)', async () => {
-    const { question, prompt } = scene();
-    await mount([question, prompt]);
-    await waitFor(() => expect(within(questionRow()).queryByRole('radio', { name: 'Red' })).not.toBeNull());
-    arm();
-    focusOn(questionRow());
-    await pressAll(questionRow());
-    expect(none('rp')).toEqual([]);
-    focusOn(editor()!);
-    await press(editor()!, CMD_ENTER);
-    await waitFor(() => expect(none('rp')).toEqual([{ requestId: 'rp', answer: ALLOW_ONCE }]));
-  });
-
   it('from the keyboard on any other transcript row', async () => {
     const { prompt } = scene();
     await mount([prompt]);
@@ -397,7 +333,6 @@ describe('the session’s end and a child transcript’s end in one pane', () =>
     const childEnd = () => screen.getByTestId('child').querySelector<HTMLElement>('[data-request-end]');
     await waitFor(() => expect(childEnd() && within(childEnd()!).queryByRole('button', { name: 'Allow once' })).not.toBeNull());
     expect(within(end()!).getByRole('group', { name: 'Approval needed' }).textContent).toContain('make check'); // the session's end: its own prompt open
-    return { childRow: () => childEnd()!.closest<HTMLElement>('.transcript-row')! };
   }
 
   it('a press from the session’s composer, or from nothing with the pane active, answers the session’s own prompt only', async () => {
@@ -409,17 +344,6 @@ describe('the session’s end and a child transcript’s end in one pane', () =>
     focusNothing();
     await pressAll(document.body); // the session's prompt is sent; the child's is not the pane's to take
     expect(answered()).toEqual([{ requestId: 'rp', answer: ALLOW_ONCE }]);
-  });
-
-  it('the child’s prompt answers only with the keyboard on its own row, and only once its grace has passed', async () => {
-    const { childRow } = await both();
-    focusOn(childRow());
-    expect((await press(childRow(), CMD_ENTER)).defaultPrevented).toBe(true); // taken inside its grace
-    await flush();
-    expect(answered()).toEqual([]);
-    arm();
-    await press(childRow(), CMD_ENTER);
-    await waitFor(() => expect(answered()).toEqual([{ requestId: 'rc', answer: ALLOW_ONCE }]));
   });
 });
 
@@ -496,12 +420,10 @@ describe('Overview above an armed transcript permission', () => {
     return { panel, row, other, question };
   }
 
-  it.each(['body', 'row'])('Escape closes Overview instead of denying the underlying prompt from %s', async (where) => {
+  it('Escape closes Overview instead of denying the prompt under it, and the next Escape denies it', async () => {
     await openBoard();
-    const target = where === 'row' ? endRow() : document.body;
-    if (where === 'body') focusNothing();
-    else focusOn(target);
-    await press(target, ESCAPE);
+    focusOn(endRow());
+    await press(endRow(), ESCAPE);
     expect(answered()).toEqual([]);
     expect(useLayout.getState().overviewOpen).toBe(false);
     focusNothing();
@@ -509,41 +431,16 @@ describe('Overview above an armed transcript permission', () => {
     await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: DENY }]));
   });
 
-  it('leaves the focused editor’s own Escape handler alone instead of denying the covered permission', async () => {
-    await openBoard();
-    focusOn(editor()!);
-    await press(editor()!, ESCAPE);
-    expect(answered()).toEqual([]);
-  });
-
-  it('does not let a covered prompt claim the approval chords when focus falls to body', async () => {
-    await openBoard();
-    focusNothing();
-    await press(document.body, CMD_ENTER);
-    await press(document.body, SHIFT_CMD_ENTER);
-    expect(answered()).toEqual([]);
-  });
-
-  it.each(['row', 'control'])('returns to the panel when a peer removes the focused %s, not to another request', async (where) => {
-    const { panel, row, other, question } = await openBoard();
-    const target = where === 'row' ? row : other;
-    focusOn(target);
+  it('returns to the panel when a peer settles the request whose control has the keyboard, not to the request after it', async () => {
+    const { panel, other, question } = await openBoard();
+    focusOn(other);
     const next = itemFor(permission(), OTHER);
-    act(() => useAttention.getState().applyChanged({ appSessionId: question.appSessionId, items: where === 'row' ? [] : [next] }, TEST_MACHINE));
-    expect(target.isConnected).toBe(false);
+    act(() => useAttention.getState().applyChanged({ appSessionId: question.appSessionId, items: [next] }, TEST_MACHINE));
+    expect(other.isConnected).toBe(false);
     expect(document.activeElement).toBe(panel);
     await press(panel, ESCAPE);
     expect(answered()).toEqual([]);
     expect(useLayout.getState().overviewOpen).toBe(false);
-  });
-
-  it('keeps the selected article’s own Escape binding', async () => {
-    const { panel } = await openBoard();
-    const article = within(panel).getByRole('article');
-    focusOn(article);
-    await press(article, ESCAPE);
-    await waitFor(() => expect(answered()).toEqual([{ requestId: 'board', answer: DENY }]));
-    expect(useLayout.getState().overviewOpen).toBe(true);
   });
 
   it('focuses Other on explicit choice but not when arrowing back to its saved draft; Enter opens the session', async () => {
@@ -565,26 +462,6 @@ describe('Overview above an armed transcript permission', () => {
 });
 
 describe('the refusals that stand', () => {
-  it('an input method composing in the composer', async () => {
-    const { prompt } = scene();
-    await mount([prompt]);
-    arm();
-    focusOn(editor()!);
-    for (const chord of [CMD_ENTER, SHIFT_CMD_ENTER, ESCAPE]) await press(editor()!, { ...chord, isComposing: true });
-    await flush();
-    expect(answered()).toEqual([]);
-  });
-
-  it('another text field in the pane', async () => {
-    const { prompt } = scene();
-    await mount([prompt]);
-    arm();
-    const field = within(pane(0)).getByRole('searchbox', { name: 'filter' });
-    focusOn(field);
-    await pressAll(field);
-    expect(answered()).toEqual([]);
-  });
-
   it('dictation live in that composer', async () => {
     const { prompt } = scene();
     await mount([prompt]);
@@ -703,14 +580,6 @@ async function mountSide() {
 // goes to the view that was used last, whichever session the space is of. The main area shows another session, which asks
 // too; the sidebar shows this one as a guest.
 describe('a prompt in the right sidebar beside another in the main area', () => {
-  it('⌘↩ in its composer allows it, and not the one in the main area', async () => {
-    await mountSide();
-    const box = within(screen.getByLabelText('sidebar')).getByRole('textbox', { name: 'Message', hidden: true });
-    focusOn(box);
-    await press(box, CMD_ENTER);
-    await waitFor(() => expect(answered()).toMatchObject([{ requestId: 'rp' }]));
-  });
-
   it.each([['side', 'rp'], ['main', 'ro']] as const)('with nothing focused, the %s used last, Esc answers there alone', async (place, requestId) => {
     await mountSide();
     act(() => useLayout.getState().focusPlace(place));

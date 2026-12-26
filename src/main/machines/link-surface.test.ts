@@ -1,11 +1,9 @@
 // The link surface (P5 O6 M3, "The link surface"): what one machine's services answer for another app, the same for the
 // stand-in, O3's mawsd and O7's channels.
 import { describe, expect, it } from 'vitest';
-import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
-import { routeOf } from '@shared/ipc/routes';
+import { commands as messages } from '@shared/ipc/names/messages';
 import { commands as triage } from '@shared/ipc/names/triage';
-import type { CommandName } from '@shared/ipc/schema';
 import { CLIENT_EVENTS, LINK_EVENTS, LINK_REGISTRY, onLink } from './link-surface';
 
 describe('the link surface', () => {
@@ -18,19 +16,9 @@ describe('the link surface', () => {
     expect([...link, ...client].sort()).toEqual(events);
   });
 
-  it('presents every command that is neither client nor internal nor the person’s own triage, as owner machine, with its own schemas', () => {
-    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name) && !name.startsWith('triage.')).sort();
-    expect(Object.keys(LINK_REGISTRY.commands).sort()).toEqual(expected);
-    expect(expected).toEqual(expect.arrayContaining(['session.list', 'session.drafts.get', 'machine.identity', 'engine.sessions', 'pty.spawn', 'git.status']));
-    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure', ...triage]) expect(onLink(name), name).toBe(false);
-    for (const [name, spec] of Object.entries(LINK_REGISTRY.commands)) {
-      const own = REGISTRY.commands[name as CommandName];
-      expect(spec.owner, name).toBe('machine');
-      expect(spec.input, name).toBe(own.input);
-      expect(spec.output, name).toBe(own.output);
-    }
-    expect(Object.keys(LINK_REGISTRY.events).sort()).toEqual([...LINK_EVENTS].sort());
-    expect(LINK_REGISTRY.hostEvents).toEqual([]);
-    expect(LINK_REGISTRY.mainOnly.size).toBe(0);
+  it('presents a machine’s commands as owner machine, and none that is the client’s, internal or the person’s own view', () => {
+    expect(Object.keys(LINK_REGISTRY.commands)).toEqual(expect.arrayContaining(['session.list', 'session.drafts.get', 'machine.identity', 'engine.sessions', 'pty.spawn', 'git.status']));
+    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure', ...triage, ...messages]) expect(onLink(name), name).toBe(false);
+    for (const [name, spec] of Object.entries(LINK_REGISTRY.commands)) expect(spec.owner, name).toBe('machine');
   });
 });

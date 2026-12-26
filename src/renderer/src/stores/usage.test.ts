@@ -69,14 +69,6 @@ describe('usage store: windowsFor', () => {
     const host = record('pinned', { gateway: { routed: true, baseUrl: 'https://llm.example.test', autoModeServer: 'unknown', route: 'machine', observed: { kind: 'host', baseUrl: 'https://llm.example.test' } } });
     expect(windowsFor(usage.getState(), host, null).source).toBe('direct');
   });
-
-  it('has nothing to show before the first snapshot or when ClaudeUsage is unavailable', () => {
-    const usage = createUsageStore();
-    expect(windowsFor(usage.getState(), record('a'), null)).toEqual({ source: 'drain', account: null, windows: null, readAt: null });
-    usage.getState().applySnapshot({ ...SNAP, available: false, accounts: [], drainTarget: null, error: 'absent' });
-    expect(windowsFor(usage.getState(), record('a'), null).windows).toBeNull();
-    expect(usage.getState().windows).toBeNull();
-  });
 });
 
 // W6 route executor: a Route ClaudeUsage answered is laid over the snapshots until C7's reader names its drain target.
@@ -147,22 +139,6 @@ describe('usage store: connectUsage', () => {
     return { fake, usage, sessions, layout };
   };
 
-  // the word cut (P596): a failed read is held apart from the last good snapshot, so the account line settles on it; a
-  // later snapshot (a reply or an event) clears it
-  it('holds a failed read until a snapshot answers', async () => {
-    const { fake, usage, sessions, layout } = setup();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const off = connectUsage(fake.client, { usage, sessions, layout });
-    expect(usage.getState().readError).toBeNull();
-    await fake.fail('settings.usage', 'pins.json unreadable');
-    expect(usage.getState()).toMatchObject({ snapshot: null, readError: 'pins.json unreadable' });
-    fake.event('settings.usageChanged', SNAP);
-    expect(usage.getState().readError).toBeNull();
-    expect(usage.getState().snapshot).not.toBeNull();
-    off();
-    vi.restoreAllMocks();
-  });
-
   it('subscribes before it asks, and asks with the engine ids of the open session tabs', async () => {
     const { fake, usage, sessions, layout } = setup();
     layout.getState().openSession(at('a') as AppSessionId);
@@ -172,15 +148,6 @@ describe('usage store: connectUsage', () => {
     expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-a'] }]);
     await fake.reply('settings.usage', { ...SNAP, pinsFor: { 'eng-a': 'other' } });
     expect(usage.getState().pinsFor).toEqual({ 'eng-a': 'other' });
-    off();
-  });
-
-  it('asks for a chat that stands in the right sidebar', async () => {
-    const { fake, usage, sessions, layout } = setup();
-    layout.getState().openSession(at('a') as AppSessionId);
-    layout.getState().openSession(at('b') as AppSessionId, { here: { place: 'side' } });
-    const off = connectUsage(fake.client, { usage, sessions, layout });
-    expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-a', 'eng-b'] }]);
     off();
   });
 

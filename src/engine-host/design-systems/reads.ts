@@ -9,12 +9,8 @@
 import { HostCommandError, type HostOn } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import type { ArtifactRefusal } from '@shared/ipc/schema/artifacts';
-import type { commands as DesignSystemCommands } from '@shared/ipc/schema/design-systems';
 import type { ArtifactStore } from '../documents/store';
-import type { DeadlineShape } from '../ipc';
 import type { DesignSystemChain } from './chain';
-
-export const DESIGN_SYSTEMS_DEADLINE_SHAPES: Record<keyof typeof DesignSystemCommands, DeadlineShape> = { 'designSystems.house': 'immediate', 'designSystems.governing': 'immediate' };
 
 const refused = (reason: ArtifactRefusal['reason'], message: string, code: 'invalid_input' | 'internal' = 'invalid_input') => new HostCommandError(ipcError(code, message, { reason, data: {} } satisfies ArtifactRefusal));
 
