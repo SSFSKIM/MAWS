@@ -6,7 +6,7 @@
 // it is run here against a Registry as the build before projects records left it. A push to a machine's object is owed
 // in storage from its store until that object answers, so one lost with a reset of the Registry, or failing for longer
 // than an in-memory retry would wait, reaches the endpoint by the alarm, on the connection it has.
-import { base64urlEncode, generateSigningKey, keyId, LISTINGS_PAGE_BYTES, SIGNING_DOMAINS, signRecord, type ProjectLocation, type ProjectsRecord, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { base64urlEncode, generateSigningKey, HUB_CAPABILITIES, keyId, LISTINGS_PAGE_BYTES, SIGNING_DOMAINS, signRecord, type ProjectLocation, type ProjectsRecord, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { HubClient } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEndpoint } from '../fake-machine/endpoint';
@@ -86,7 +86,7 @@ afterAll(() => hub?.close());
 describe('a machine’s projects record', () => {
   it('is kept and handed to every app and every machine, its own included; the same bytes again store nothing', async () => {
     const [ownEnd, peerEnd] = [endpointOf(mini), endpointOf(peer)];
-    expect((await ownEnd.connect()).capabilities).toEqual(['audience', 'projects']);
+    expect((await ownEnd.connect()).capabilities).toEqual([...HUB_CAPABILITIES, 'projects']);
     await peerEnd.connect();
     // Nothing is held yet: one empty page after each welcome.
     expect(await snapshot(ownEnd)).toEqual([]);
@@ -223,7 +223,7 @@ describe('the Relay and the Registry deployed at different moments', () => {
     try {
       const endpoint = endpointOf(mini);
       const welcome = await endpoint.connect();
-      expect(welcome.capabilities).toEqual(['audience']);
+      expect(welcome.capabilities).toEqual(HUB_CAPABILITIES);
       const from = endpoint.frames.length;
       endpoint.sendText(sent(await projectsRecord(mini, 20, [location(1)])));
       expect(await endpoint.next((f) => f.t === 'refusal', 'the refusal', from)).toMatchObject({ frame: 'projects', status: 503, error: 'hub-updating', revision: 20 });
@@ -238,7 +238,7 @@ describe('the Relay and the Registry deployed at different moments', () => {
     }
     // The Registry updated, the next connection is welcomed with `projects` and its snapshot, and the record is kept.
     const endpoint = endpointOf(mini);
-    expect((await endpoint.connect()).capabilities).toEqual(['audience', 'projects']);
+    expect((await endpoint.connect()).capabilities).toEqual([...HUB_CAPABILITIES, 'projects']);
     await snapshot(endpoint);
     const from = endpoint.frames.length;
     endpoint.sendText(sent(await projectsRecord(mini, 20, [location(1)])));

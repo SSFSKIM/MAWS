@@ -7,15 +7,24 @@
 // `policyRev`, a tie by `created`, so streams arriving out of order settle on the newest, and a plain-writer snapshot of a
 // higher rev clears the audience. An entry is bound to its machine as the hub's registry binds the session (D5): a
 // snapshot from another machine is never taken. A rebuild restores the binding rather than choosing it, since every
-// snapshot the log holds passed the hub's binding check; a session whose stored snapshots name two machines (a log from
-// before O18) is marked unbound for good, nothing taken from it, and the hub decides.
+// snapshot the log holds passed the hub's binding check; a session whose stored snapshots name two machines that no move
+// joins (a log from before O18) is marked unbound, nothing taken from it, and the hub decides.
+//
+// A session moved (docs/doperpowers/plans/2026-12-27-session-transfer.md). A verified `moved` by the machine an entry is
+// bound to binds it to the machine it names, its policy staying until that machine's own snapshot is newer. Writers'
+// streams arrive in no order among themselves, live or in a rebuild's pages, so an entry keeps what it was told, each
+// machine's newest snapshot and every move, and is settled from all of it (`settle`): from the machine it was first
+// bound to along the moves, each by the machine the last one named and at a higher `home`. One told out of order counts
+// once the rest is in, and a move by any other machine leads nowhere. This machine's own moves are told as it signs them
+// (`leave`), and as a rebuild reads them back; a session it gave away is no longer local, so its history here goes.
 //
 // Local sessions. Their audiences come from their records (the `member` frames), never from here; what the cache keeps
 // of them is their history by `policyRev`, which an `unlisted` notice's withdrawn set is checked against at signing.
 //
 // The rebuild. A project is `done` once its snapshots were read back whole (`snapshots?`, link.ts). A missing or
 // unreadable file has none done, so every project sminos opens is read back once; a project done stays done, its later
-// snapshots arriving live.
+// snapshots arriving live. One read back from a sminos that sends no `moved` (or by a build that asked for none) is read
+// once more when one does: a session that moved meanwhile stands at the machine it left, or unbound, until then.
 import { join } from 'node:path';
 import { readPrivateText, writeAtomic } from '../state/files';
 
@@ -24,45 +33,130 @@ export type Audience = string[] | null;
 
 export type CachedPolicy = { machine: string; audience: Audience; policyRev: number; created: string; owners: string[] };
 export type Snapshot = CachedPolicy & { session: string };
-type Entry = CachedPolicy | { unbound: true };
+/** A `moved`, as its session's log tells it: machine `from` handed the session to `to`, its `home`th home. */
+export type MoveTold = { from: string; to: string; home: number; created: string };
+type Policy = Omit<CachedPolicy, 'machine'>;
+/**
+ * What an entry was told (see the header): `root`, the machine it was first bound to; `seen`, each machine's newest
+ * snapshot; `read`, the machines besides the root whose snapshots a rebuild read; `moves`. `bound`: what it settles to,
+ * null for unbound, `policy` null while no machine of its chain has said one. `sealed`: found unbound by a build that
+ * kept nothing of why, so only a rebuild tells it anything.
+ */
+type Entry = { root: string | null; seen: Map<string, Policy>; read: Set<string>; moves: MoveTold[]; bound: { machine: string; policy: Policy | null; through: ReadonlySet<string> } | null; sealed?: true };
+/** An entry on disk: its policy, or `unbound`, as before a session could move, with what it was told where that is more. */
+type StoredEntry = (CachedPolicy | { unbound: true }) & { root?: string | null; seen?: Record<string, Policy>; read?: string[]; moves?: MoveTold[] };
 
 const FILE = 'cache.json';
 /** The local revisions kept per session, newest first; an `unlisted` notice needs only the one before its own. */
 export const HISTORY = 16;
 
-type Stored = { v: 1; done: string[]; sessions: Record<string, Entry>; local: Record<string, Array<[number, Audience]>> };
+/** `moved`: the projects read back with their moves. */
+type Stored = { v: 1; done: string[]; moved?: string[]; sessions: Record<string, StoredEntry>; local: Record<string, Array<[number, Audience]>> };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isAudienceValue = (v: unknown): v is Audience => v === null || (Array.isArray(v) && v.every((m) => typeof m === 'string'));
 const isRev = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
-function isEntry(v: unknown): v is Entry {
-  if (!isObject(v)) return false;
-  if (v.unbound === true) return true;
-  return typeof v.machine === 'string' && isAudienceValue(v.audience) && isRev(v.policyRev) && typeof v.created === 'string' && Array.isArray(v.owners) && v.owners.every((o) => typeof o === 'string');
+const isText = (v: unknown): v is string => typeof v === 'string';
+const isPolicy = (v: unknown): v is Policy => isObject(v) && isAudienceValue(v.audience) && isRev(v.policyRev) && isText(v.created) && Array.isArray(v.owners) && v.owners.every(isText);
+const isMoveTold = (v: unknown): v is MoveTold => isObject(v) && isText(v.from) && isText(v.to) && isText(v.created) && isRev(v.home) && v.home > 0;
+const policyOf = ({ audience, policyRev, created, owners }: Policy): Policy => ({ audience, policyRev, created, owners: [...owners] });
+
+/** An entry read from the file, or null for none; one that holds only its policy was told that machine's snapshot alone. */
+function readEntry(v: unknown): Entry | null {
+  if (!isObject(v)) return null;
+  const { machine } = v;
+  const bound = isText(machine) && isPolicy(v) ? { machine, policy: policyOf(v) } : null;
+  if (bound === null && v.unbound !== true) return null;
+  const { root, seen, read, moves } = v as Partial<Record<keyof StoredEntry, unknown>>;
+  if (isObject(seen) && Object.values(seen).every(isPolicy) && Array.isArray(read) && read.every(isText) && Array.isArray(moves) && moves.every(isMoveTold) && (root === null || isText(root))) {
+    return settle({ root, seen: new Map(Object.entries(seen as Record<string, Policy>)), read: new Set(read), moves, bound: null });
+  }
+  if (bound === null) return { root: null, seen: new Map(), read: new Set(), moves: [], bound: null, sealed: true };
+  return settle({ root: bound.machine, seen: new Map([[bound.machine, bound.policy]]), read: new Set(), moves: [], bound: null });
+}
+
+/** An entry for the file (`StoredEntry`): a build before moves reads its policy and passes over the rest. */
+function stored(entry: Entry): StoredEntry {
+  const policy = entry.bound?.policy ?? null;
+  const head = policy === null ? { unbound: true as const } : { machine: entry.bound!.machine, ...policy };
+  if (entry.sealed || (policy !== null && entry.seen.size === 1 && entry.read.size === 0 && entry.moves.length === 0)) return head;
+  return { ...head, root: entry.root, seen: Object.fromEntries(entry.seen), read: [...entry.read], moves: entry.moves };
+}
+
+/** The machine the moves lead to from `root`, and every machine on the way. */
+function follow(root: string, moves: readonly MoveTold[]): { machine: string; through: ReadonlySet<string> } {
+  const through = new Set([root]);
+  let machine = root;
+  let home = 0;
+  for (;;) {
+    const next = moves.filter((m) => m.from === machine && m.home > home).sort((a, b) => a.home - b.home)[0];
+    if (next === undefined) return { machine, through };
+    ({ to: machine, home } = next);
+    through.add(machine);
+  }
+}
+
+/**
+ * `entry` with what it was told settled: bound where the moves lead from its root, its policy the newest any machine on
+ * the way said; unbound when a machine a rebuild read is not on the way, unless the moves join them all from another of
+ * those machines, which is then the root (a rebuild reads them in any order).
+ */
+function settle(entry: Entry): Entry {
+  entry.bound = null;
+  if (entry.root === null) return entry;
+  const told = [entry.root, ...[...entry.read].sort()];
+  for (const root of told) {
+    const { machine, through } = follow(root, entry.moves);
+    if (!told.every((m) => through.has(m))) continue;
+    let policy: Policy | null = null;
+    for (const m of through) {
+      const said = entry.seen.get(m);
+      if (said !== undefined && (policy === null || newer(said, policy))) policy = said;
+    }
+    entry.root = root;
+    entry.bound = { machine, policy, through };
+    return entry;
+  }
+  return entry;
 }
 
 /** Whether `a` is newer than `b`: a higher `policyRev`, or the same and a later `created`. */
 export const newer = (a: { policyRev: number; created: string }, b: { policyRev: number; created: string }) => a.policyRev > b.policyRev || (a.policyRev === b.policyRev && a.created > b.created);
 
+/** Adds `move` to what `entry` was told; one of the same machine and home gives way to a later one (the hub refused the
+ * earlier). Whether it was news. */
+function tellMove(entry: Entry, move: MoveTold): boolean {
+  const held = entry.moves.find((m) => m.from === move.from && m.home === move.home);
+  if (held !== undefined && held.created >= move.created) return false;
+  entry.moves = [...entry.moves.filter((m) => m !== held), { from: move.from, to: move.to, home: move.home, created: move.created }];
+  return true;
+}
+
 export class PolicyCache {
   readonly #dir: (() => string) | null;
   readonly #log: (line: string) => void;
+  readonly #own: () => string | null;
   #loaded = false;
   readonly #entries = new Map<string, Entry>();
   readonly #done = new Set<string>();
+  readonly #moved = new Set<string>();
   readonly #local = new Map<string, Map<number, Audience>>();
 
-  /** `dir` gives `policy/` (made private on first use); null holds the cache in memory only (a suite's). */
-  constructor(dir: (() => string) | null, log: (line: string) => void) {
+  /**
+   * `dir` gives `policy/` (made private on first use); null holds the cache in memory only (a suite's). `own` gives this
+   * machine's ref, null while it has none.
+   */
+  constructor(dir: (() => string) | null, log: (line: string) => void, own: () => string | null = () => null) {
     this.#dir = dir;
     this.#log = log;
+    this.#own = own;
   }
 
-  /** A remote session's policy, or null: unknown, or unbound (its log names two machines). */
+  /** A remote session's policy, or null: unknown, unbound (its log names two machines), or moved to this machine. */
   get(session: string): CachedPolicy | null {
-    const entry = this.#load().get(session);
-    return entry === undefined || 'unbound' in entry ? null : entry;
+    const bound = this.#load().get(session)?.bound ?? null;
+    return bound === null || bound.policy === null || bound.machine === this.#own() ? null : { machine: bound.machine, ...bound.policy };
   }
 
   /** Whether the cache holds a bound policy for `session`. */
@@ -72,29 +166,76 @@ export class PolicyCache {
 
   /** Every remote session with a bound policy. */
   policies(): Array<[string, CachedPolicy]> {
-    return [...this.#load()].flatMap(([session, entry]) => ('unbound' in entry ? [] : [[session, entry] as [string, CachedPolicy]]));
+    return [...this.#load().keys()].flatMap((session) => {
+      const policy = this.get(session);
+      return policy === null ? [] : [[session, policy] as [string, CachedPolicy]];
+    });
   }
 
   /**
    * A verified snapshot of a remote session: taken when it is newer than the entry held and from its bound machine;
-   * whether the entry moved. `rebuild`: read back from the log, where a second machine leaves the session unbound.
+   * whether the entry moved. `rebuild`: read back from the log, where a second machine no move joins leaves it unbound.
    */
   take(snapshot: Snapshot, rebuild = false): boolean {
+    const { session, machine } = snapshot;
+    return this.#tell(session, rebuild, (entry) => {
+      const held = entry.seen.get(machine);
+      const news = held === undefined || newer(snapshot, held);
+      const first = entry.root === null;
+      const reads = rebuild && !first && entry.root !== machine && !entry.read.has(machine);
+      if (first) entry.root = machine;
+      if (news) entry.seen.set(machine, policyOf(snapshot));
+      if (reads) entry.read.add(machine);
+      return news || reads || first;
+    });
+  }
+
+  /** A verified `moved` of a session by another machine; whether the entry moved. `rebuild` as `take`'s. */
+  move(session: string, move: MoveTold, rebuild = false): boolean {
+    return this.#tell(session, rebuild, (entry) => tellMove(entry, move));
+  }
+
+  /**
+   * This machine's own `moved` of a session, as it signed it, with the policy it signed (null when it no longer holds
+   * one): the session is bound where that leads, and once that is another machine its local history goes.
+   */
+  leave(session: string, move: MoveTold, policy: Policy | null): boolean {
+    const moved = this.#tell(session, true, (entry) => {
+      const held = entry.seen.get(move.from);
+      const news = policy !== null && (held === undefined || newer(policy, held));
+      if (news) entry.seen.set(move.from, policyOf(policy));
+      const tells = tellMove(entry, move);
+      // This machine's word on its own session stands above whatever the entry was first bound to.
+      const strays = entry.root === null || !follow(entry.root, entry.moves).through.has(move.from);
+      if (strays) entry.root = move.from;
+      return news || tells || strays;
+    });
+    if (this.away(session)) this.forgetLocal(session);
+    return moved;
+  }
+
+  /** Whether this machine gave the session away and it has not come back. */
+  away(session: string): boolean {
+    const own = this.#own();
+    const bound = this.#load().get(session)?.bound ?? null;
+    return own !== null && bound !== null && bound.machine !== own && bound.through.has(own);
+  }
+
+  /** Tells the session's entry something (`tell` answers whether it was news) and settles it; whether what it says changed. */
+  #tell(session: string, rebuild: boolean, tell: (entry: Entry) => boolean): boolean {
     const entries = this.#load();
-    const { session, ...policy } = snapshot;
-    const held = entries.get(session);
-    if (held !== undefined && 'unbound' in held) return false;
-    if (held !== undefined && held.machine !== policy.machine) {
-      if (!rebuild) return false;
-      entries.set(session, { unbound: true });
-      this.#log(`endpoint: the log holds snapshots of session ${session.slice(0, 64)} from two machines: the policy cache leaves it unbound, and the hub decides`);
-      this.#save();
-      return true;
-    }
-    if (held !== undefined && !newer(policy, held)) return false;
-    entries.set(session, { ...policy, owners: [...policy.owners] });
+    const entry: Entry = entries.get(session) ?? { root: null, seen: new Map(), read: new Set(), moves: [], bound: null };
+    if (entry.sealed && !rebuild) return false;
+    const said = (e: Entry) => JSON.stringify(e.bound === null ? null : [e.bound.machine, e.bound.policy]);
+    const before = said(entry);
+    const wasBound = entry.bound !== null;
+    if (!tell(entry)) return false;
+    delete entry.sealed;
+    settle(entry);
+    entries.set(session, entry);
+    if (wasBound && entry.bound === null) this.#log(`endpoint: the log holds snapshots of session ${session.slice(0, 64)} from two machines: the policy cache leaves it unbound, and the hub decides`);
     this.#save();
-    return true;
+    return said(entry) !== before;
   }
 
   /** Whether `project`'s snapshots were read back whole. */
@@ -103,17 +244,28 @@ export class PolicyCache {
     return this.#done.has(project);
   }
 
-  /** `project`'s snapshots read back whole: kept, so it is never read back again. */
-  markDone(project: string): void {
+  /** `project`'s snapshots read back whole, `moves` with its `moved` events: kept, so it is not read back again for them. */
+  markDone(project: string, moves = false): void {
     this.#load();
-    if (this.#done.has(project)) return;
+    if (this.#done.has(project) && (!moves || this.#moved.has(project))) return;
     this.#done.add(project);
+    if (moves) this.#moved.add(project);
     this.#save();
   }
 
-  /** A local session's audience at `policyRev`, as its record stood (the newest computed for that rev). */
+  /** Whether `project` was read back with its moves (see the header). */
+  doneWithMoves(project: string): boolean {
+    this.#load();
+    return this.#moved.has(project);
+  }
+
+  /**
+   * A local session's audience at `policyRev`, as its record stood (the newest computed for that rev); nothing of one
+   * this machine gave away, whose record outlives the move by a moment.
+   */
   remember(session: string, policyRev: number, audience: Audience): void {
     this.#load();
+    if (this.away(session)) return;
     let revs = this.#local.get(session);
     if (revs === undefined) this.#local.set(session, (revs = new Map()));
     if (revs.has(policyRev) && JSON.stringify(revs.get(policyRev)) === JSON.stringify(audience)) return;
@@ -145,6 +297,7 @@ export class PolicyCache {
     this.#loaded = false;
     this.#entries.clear();
     this.#done.clear();
+    this.#moved.clear();
     this.#local.clear();
   }
 
@@ -159,20 +312,24 @@ export class PolicyCache {
       this.#log(`endpoint: the policy cache could not be read (${(error as Error).message}); it is rebuilt from the log`);
     }
     if (text === null) return this.#entries;
-    let stored: unknown;
+    let read: unknown;
     try {
-      stored = JSON.parse(text);
+      read = JSON.parse(text);
     } catch {
       this.#log('endpoint: the policy cache is not JSON; it is rebuilt from the log');
       return this.#entries;
     }
-    if (!isObject(stored) || stored.v !== 1 || !Array.isArray(stored.done) || !isObject(stored.sessions) || !isObject(stored.local)) {
+    if (!isObject(read) || read.v !== 1 || !Array.isArray(read.done) || !isObject(read.sessions) || !isObject(read.local)) {
       this.#log('endpoint: the policy cache is not one this endpoint reads; it is rebuilt from the log');
       return this.#entries;
     }
-    for (const [session, entry] of Object.entries(stored.sessions)) if (isEntry(entry)) this.#entries.set(session, entry);
-    for (const project of stored.done) if (typeof project === 'string') this.#done.add(project);
-    for (const [session, revs] of Object.entries(stored.local)) {
+    for (const [session, kept] of Object.entries(read.sessions)) {
+      const entry = readEntry(kept);
+      if (entry !== null) this.#entries.set(session, entry);
+    }
+    for (const project of read.done) if (typeof project === 'string') this.#done.add(project);
+    for (const project of Array.isArray(read.moved) ? read.moved : []) if (typeof project === 'string') this.#moved.add(project);
+    for (const [session, revs] of Object.entries(read.local)) {
       if (!Array.isArray(revs)) continue;
       const held = new Map<number, Audience>();
       for (const pair of revs) if (Array.isArray(pair) && isRev(pair[0]) && isAudienceValue(pair[1])) held.set(pair[0], pair[1]);
@@ -183,14 +340,15 @@ export class PolicyCache {
 
   #save(): void {
     if (this.#dir === null) return;
-    const stored: Stored = {
+    const file: Stored = {
       v: 1,
       done: [...this.#done],
-      sessions: Object.fromEntries(this.#entries),
+      ...(this.#moved.size === 0 ? {} : { moved: [...this.#moved] }),
+      sessions: Object.fromEntries([...this.#entries].map(([session, entry]) => [session, stored(entry)])),
       local: Object.fromEntries([...this.#local].map(([session, revs]) => [session, [...revs]])),
     };
     try {
-      writeAtomic(this.#dir(), FILE, JSON.stringify(stored));
+      writeAtomic(this.#dir(), FILE, JSON.stringify(file));
     } catch (error) {
       // Held in memory meanwhile; a lost write only means a rebuild after the next start.
       this.#log(`endpoint: the policy cache could not be written: ${(error as Error).message}`);

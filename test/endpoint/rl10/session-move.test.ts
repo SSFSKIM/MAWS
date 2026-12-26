@@ -1,0 +1,169 @@
+// A session moved, in the endpoint's policy cache (docs/doperpowers/plans/2026-12-27-session-transfer.md): the entry
+// follows the moves its own machines signed, whatever order the log is told in, live or read back; nothing else moves it.
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PolicyCache, type MoveTold, type Snapshot } from '../../../src/endpoint/rl10/policy-cache';
+
+const [A, B, C, X] = ['a4Hc2Wv9Kp0Lm8Tr1Xy7Za', 'b1Hc2Wv9Kp0Lm8Tr1Xy7Zb', 'c3Hc2Wv9Kp0Lm8Tr1Xy7Zc', 'x3Hc2Wv9Kp0Lm8Tr1Xy7Zx'];
+const S = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001';
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+const scratch = () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'rl10-move-'));
+  fs.chmodSync(dir, 0o700);
+  dirs.push(dir);
+  return dir;
+};
+
+const at = (n: number) => new Date(Date.UTC(2026, 11, 27, 12, 0, n)).toISOString();
+const snap = (machine: string, n: number, policyRev = 1, audience: string[] | null = ['m']): Snapshot => ({ session: S, machine, audience, policyRev, created: at(n), owners: ['m'] });
+const move = (from: string, to: string, home: number, n: number): MoveTold => ({ from, to, home, created: at(n) });
+type Told = Snapshot | MoveTold;
+const tell = (cache: PolicyCache, told: Told, rebuild: boolean) => ('from' in told ? cache.move(S, told, rebuild) : cache.take(told, rebuild));
+
+function* orders<T>(items: T[]): Generator<T[]> {
+  if (items.length < 2) return yield items;
+  for (let i = 0; i < items.length; i++) for (const rest of orders([...items.slice(0, i), ...items.slice(i + 1)])) yield [items[i], ...rest];
+}
+
+describe('a moved session', () => {
+  it("is taken from the machine its own moved to, and from no other; its audience holds until that machine's own snapshot is newer", () => {
+    const cache = new PolicyCache(null, () => {});
+    cache.take(snap(A, 1, 3));
+    expect(cache.take(snap(B, 2, 9, null))).toBe(false);
+    expect(cache.move(S, move(X, X, 1, 3))).toBe(false);
+    expect(cache.move(S, move(X, B, 1, 3))).toBe(false);
+    expect(cache.get(S)).toMatchObject({ machine: A, audience: ['m'], policyRev: 3 });
+    const fresh = new PolicyCache(null, () => {});
+    fresh.take(snap(A, 1, 3));
+    expect(fresh.move(S, move(A, B, 1, 4))).toBe(true);
+    expect(fresh.get(S)).toMatchObject({ machine: B, audience: ['m'], policyRev: 3 });
+    expect(fresh.take(snap(B, 5, 2, null))).toBe(false);
+    expect(fresh.take(snap(B, 6, 4, ['m', 'n']))).toBe(true);
+    expect(fresh.get(S)).toMatchObject({ machine: B, audience: ['m', 'n'], policyRev: 4 });
+    // Sent again, nothing.
+    expect(fresh.move(S, move(A, B, 1, 4))).toBe(false);
+  });
+
+  it('comes to one answer in every order the log can be told in, live and read back: there, back, and on to a third machine', () => {
+    const log: Told[] = [snap(A, 1), move(A, B, 1, 2), snap(B, 3), move(B, A, 2, 4), move(A, C, 3, 5), snap(C, 6, 2, ['m', 'n'])];
+    let n = 0;
+    for (const order of orders(log)) {
+      for (const rebuild of [true, false]) {
+        const cache = new PolicyCache(null, () => {});
+        for (const told of order) tell(cache, told, rebuild);
+        expect(cache.get(S), `${rebuild ? 'read back' : 'live'}: ${order.map((t) => ('from' in t ? `move ${t.home}` : t.machine[0])).join(', ')}`).toEqual({ machine: C, audience: ['m', 'n'], policyRev: 2, created: at(6), owners: ['m'] });
+        n++;
+      }
+    }
+    expect(n).toBe(2 * 720);
+  });
+
+  it('read back with snapshots of a machine no move joins, stays unbound in every order; a forged move joins nothing', () => {
+    const log: Told[] = [snap(A, 1), move(A, B, 1, 2), snap(B, 3), snap(X, 4, 9, null), move(C, X, 2, 5)];
+    for (const order of orders(log)) {
+      const cache = new PolicyCache(null, () => {});
+      for (const told of order) tell(cache, told, true);
+      expect(cache.get(S)).toBeNull();
+    }
+  });
+
+  it('is kept across a restart with what is still to be joined', () => {
+    const dir = scratch();
+    const first = new PolicyCache(() => dir, () => {});
+    first.take(snap(A, 1));
+    first.move(S, move(B, C, 2, 4));
+    first.take(snap(C, 5, 2));
+    expect(first.get(S)?.machine).toBe(A);
+    const again = new PolicyCache(() => dir, () => {});
+    expect(again.get(S)?.machine).toBe(A);
+    expect(again.move(S, move(A, B, 1, 3))).toBe(true);
+    expect(again.get(S)).toMatchObject({ machine: C, policyRev: 2 });
+  });
+});
+
+describe('what a build before moves kept', () => {
+  const written = (sessions: Record<string, unknown>, done: string[]) => {
+    const dir = scratch();
+    fs.writeFileSync(join(dir, 'cache.json'), JSON.stringify({ v: 1, done, sessions, local: {} }), { mode: 0o600 });
+    return () => dir;
+  };
+
+  it("heals when the log is read back with its moves: a session left at the old machine, and one left unbound; a live snapshot binds neither", () => {
+    const { session: _, ...policy } = snap(A, 1);
+    for (const kept of [policy, { unbound: true }]) {
+      const cache = new PolicyCache(written({ [S]: kept }, ['p']), () => {});
+      expect([cache.done('p'), cache.doneWithMoves('p')]).toEqual([true, false]);
+      expect(cache.take(snap(B, 3))).toBe(false);
+      for (const told of [snap(B, 3), snap(A, 1), move(A, B, 1, 2)]) tell(cache, told, true);
+      cache.markDone('p', true);
+      expect(cache.get(S)).toMatchObject({ machine: B });
+      expect(cache.doneWithMoves('p')).toBe(true);
+    }
+  });
+
+  it('is written as that build reads it: the policy beside the rest', () => {
+    const dir = scratch();
+    const cache = new PolicyCache(() => dir, () => {});
+    cache.take(snap(A, 1));
+    const file = () => (JSON.parse(fs.readFileSync(join(dir, 'cache.json'), 'utf8')) as { sessions: Record<string, unknown> }).sessions[S];
+    expect(file()).toEqual({ machine: A, audience: ['m'], policyRev: 1, created: at(1), owners: ['m'] });
+    cache.move(S, move(A, B, 1, 2));
+    expect(file()).toMatchObject({ machine: B, audience: ['m'], policyRev: 1, created: at(1), owners: ['m'] });
+  });
+});
+
+describe("this machine's own moves", () => {
+  const own = (ref = A) => new PolicyCache(null, () => {}, () => ref);
+  const policy = { audience: ['m'], policyRev: 3, created: at(1), owners: ['m'] };
+
+  it('make a local session a remote one: its history goes, what it was given away with holds, and the new machine speaks for it', () => {
+    const cache = own();
+    cache.remember(S, 3, ['m']);
+    expect(cache.leave(S, move(A, B, 1, 1), policy)).toBe(true);
+    expect(cache.before(S, Number.MAX_SAFE_INTEGER)).toBeUndefined();
+    expect(cache.get(S)).toMatchObject({ machine: B, audience: ['m'], policyRev: 3 });
+    // The record outlives the move by a moment, and is not remembered again.
+    cache.remember(S, 3, ['m']);
+    expect(cache.before(S, Number.MAX_SAFE_INTEGER)).toBeUndefined();
+    expect(cache.take(snap(X, 4, 9, null))).toBe(false);
+    expect(cache.take(snap(B, 4, 4, null))).toBe(true);
+    expect(cache.get(S)).toMatchObject({ machine: B, audience: null, policyRev: 4 });
+  });
+
+  it('are undone by a move back: the session is this machine’s to speak for, and an old one sent again takes nothing', () => {
+    const cache = own();
+    cache.leave(S, move(A, B, 1, 1), policy);
+    cache.take(snap(B, 2, 4));
+    expect(cache.move(S, move(B, A, 2, 3))).toBe(true);
+    expect([cache.get(S), cache.policies(), cache.away(S)]).toEqual([null, [], false]);
+    cache.remember(S, 4, ['m']);
+    cache.leave(S, move(A, B, 1, 1), policy);
+    expect(cache.before(S, Number.MAX_SAFE_INTEGER)).toEqual({ policyRev: 4, audience: ['m'] });
+    cache.leave(S, move(A, C, 3, 5), { ...policy, policyRev: 4, created: at(5) });
+    expect(cache.get(S)).toMatchObject({ machine: C, policyRev: 4 });
+    expect(cache.before(S, Number.MAX_SAFE_INTEGER)).toBeUndefined();
+  });
+
+  it('read back beside the other machines’, come to the live answer in every order', () => {
+    const log: Told[] = [move(A, B, 1, 2), snap(B, 3), move(B, A, 2, 4), move(A, C, 3, 5), snap(C, 6, 2)];
+    for (const order of orders(log)) {
+      const cache = own();
+      for (const told of order) if ('from' in told && told.from === A) cache.leave(S, told, null); else tell(cache, told, true);
+      expect(cache.get(S)).toMatchObject({ machine: C, policyRev: 2 });
+      expect(cache.away(S)).toBe(true);
+    }
+  });
+
+  it('refused by the hub and written again at the same home, lead where the second one does', () => {
+    const cache = own();
+    cache.leave(S, move(A, X, 1, 1), policy);
+    cache.leave(S, move(A, B, 1, 2), policy);
+    cache.leave(S, move(A, X, 1, 1), policy);
+    expect(cache.get(S)?.machine).toBe(B);
+  });
+});

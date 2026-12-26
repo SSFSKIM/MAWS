@@ -59,6 +59,11 @@
 // `channels` (members.ts, `memberChannels`) are logs this machine holds a member of, beside each held member's project:
 // `sminosView().sessionProjects()`, which the registry's `known` reads, is the one place they are read. Any other sminos
 // is not told the capability, and a member frame's `channels` count for nothing.
+//
+// A session moved to another machine (docs/doperpowers/plans/2026-12-27-session-transfer.md). An sminos whose hello
+// advertises `moved` puts each project's `moved` events in its `snapshots` pages (rebuild.ts), and is told what it needs
+// to move a session: `moved` in the welcome, that this endpoint takes the event, and `hub_takes_moved` in every org
+// frame, that the hub it is connected to does (false with no hub connected). Any other sminos is told neither.
 import { RL1_CAPABILITIES, type Action, type Certificates, type OrgState, type SigningKey } from 'org-protocol';
 import type { EndpointPolicy, Policy } from '../policy';
 import { isCeiling } from '../policy';
@@ -98,6 +103,9 @@ export const RECORD_CAPABILITY = 'record';
  * count; the welcome lists it, last, only in answer.
  */
 export const CHANNELS_CAPABILITY = 'channels';
+
+/** The session transfer: sminos's hello lists it, and the welcome, in answer alone, that this endpoint takes `moved`. */
+export const MOVED_CAPABILITY = 'moved';
 
 /** The hosted store's H5 (MS13): the endpoint answers `press?`, so sminos asks it before it hands a held reply over. */
 export const PRESS_CAPABILITY = 'press';
@@ -255,7 +263,7 @@ export class Rl10 {
       return state.subdirectory(name);
     };
     this.#ledger = new SignatureLedger(sub('signatures'));
-    this.cache = new PolicyCache(sub('policy'), ctx.log);
+    this.cache = new PolicyCache(sub('policy'), ctx.log, () => ctx.identity()?.ref ?? null);
     this.#index = new InboundIndex(sub('inbound'), ctx.now);
     // The enrollment's org, listed or not, or a pending provisioning's (O14 M1, whose first sync precedes its set): the
     // first sync's head, which an enrollment adopts before it is listed, is one `legacy.json` follows (legacy.ts).
@@ -335,8 +343,7 @@ export class Rl10 {
       hubStreams: () => ctx.hub.capabilities?.includes(RL1_CAPABILITIES.audience) === true,
       rebuilding: () => this.#rebuild.incomplete,
       policyChanged: (session) => {
-        const remote = this.cache.get(session);
-        if (remote !== null) this.#tellAudience(session, { owners: remote.owners, members: remote.audience, policyRev: remote.policyRev });
+        this.#tellRemote(session);
         this.relay.release();
       },
     });
@@ -346,6 +353,7 @@ export class Rl10 {
       take: (project, events) => this.relay.snapshots(project, events),
       projects: () => this.relay.projects(),
       enabled: () => this.#streams,
+      moves: () => this.#moves,
       progressed: () => this.relay.release(),
       log: ctx.log,
     });
@@ -394,6 +402,11 @@ export class Rl10 {
   /** Whether sminos's hello on this connection advertised `channels` (Interfaces §C). */
   get #channels(): boolean {
     return this.#sminos.includes(CHANNELS_CAPABILITY);
+  }
+
+  /** Whether sminos's hello on this connection advertised `moved` (the header's session transfer). */
+  get #moves(): boolean {
+    return this.#sminos.includes(MOVED_CAPABILITY);
   }
 
   /** Phase 3: whether the connected sminos daemon advertised `peer-rpc` on this RL10 connection. */
@@ -505,6 +518,12 @@ export class Rl10 {
     if (this.#audienceSent.get(session) === text) return;
     this.#audienceSent.set(session, text);
     this.send(frame);
+  }
+
+  /** A remote session's `audience` frame from the policy cache; none for a session held here, whose record states its own. */
+  #tellRemote(session: string): void {
+    const remote = this.members.get(session) === null ? this.cache.get(session) : null;
+    if (remote !== null) this.#tellAudience(session, { owners: remote.owners, members: remote.audience, policyRev: remote.policyRev });
   }
 
   // ---- M7's and M8's seams ----------------------------------------------------------------------------------------
@@ -830,8 +849,8 @@ export class Rl10 {
       protocol: RL10_PROTOCOL,
       // P5 O18 D9: sminos may send a member's access, shares and policyRev, and ask `reach?`; P5 O8 M6b: `record`, while
       // this build serves the record acts; the project registry: `locations`, to an sminos that reads them; sminos's
-      // declared channels: `channels`, last, to an sminos that sends them.
-      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : [])],
+      // declared channels: `channels`, to an sminos that sends them; the session transfer: `moved`, last, to one that lists it.
+      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : []), ...(this.#moves ? [MOVED_CAPABILITY] : [])],
       build: this.#ctx.build,
       identity: { org: identity.org, hub: identity.hub, name: identity.name, former: formerNames(head.state, identity.ref, identity.name), ref: identity.ref, enrolled: identity.enrolled },
       policy: { read_only: current.read_only, ceiling: current.ceiling, ...(current.allow_peer_rpc !== undefined ? { allow_peer_rpc: current.allow_peer_rpc } : {}) },
@@ -845,7 +864,7 @@ export class Rl10 {
     await this.#restate(true);
     if (!this.legacy.held && !this.legacy.retired) this.send({ t: 'legacy-key?' });
     // The remote sessions' audiences; the local ones follow their member frames in the restatement.
-    for (const [session, remote] of this.cache.policies()) this.#tellAudience(session, { owners: remote.owners, members: remote.audience, policyRev: remote.policyRev });
+    for (const [session] of this.cache.policies()) this.#tellRemote(session);
   }
 
   #closed(): void {
@@ -886,7 +905,9 @@ export class Rl10 {
       const directory = await orgDirectory(head.state, head.certificates, new Date(this.#ctx.now()), (name) => this.relay.seen(name), registry.hub, peerDir);
       // The project registry (§D): `complete` and the locations, to an sminos that reads them
       const locations = this.#locations ? registry.locations : null;
-      const org = this.#locations ? { ...directory, complete: registry.complete, ...(locations === null ? {} : { locations }) } : directory;
+      // The session transfer: whether the hub connected now takes `moved`, to an sminos that moves sessions
+      const hub = this.#moves ? { hub_takes_moved: this.#ctx.hub.capabilities?.includes(RL1_CAPABILITIES.moved) === true } : {};
+      const org = this.#locations ? { ...directory, ...hub, complete: registry.complete, ...(locations === null ? {} : { locations }) } : { ...directory, ...hub };
       const told = { revoked: JSON.stringify(revoked), org: JSON.stringify(org) };
       if (always || this.#told?.revoked !== told.revoked) this.send({ t: 'revoked', ...revoked });
       if (always || this.#told?.org !== told.org) {
@@ -912,7 +933,10 @@ export class Rl10 {
         return this.relay.rejected(frame);
       case 'member':
         await this.members.member(frame);
-        if (frame.gone !== true && typeof frame.session === 'string') await this.#recordMoved(frame.session);
+        if (typeof frame.session === 'string') {
+          if (frame.gone !== true) await this.#recordMoved(frame.session);
+          else this.#tellRemote(frame.session); // one given to another machine: what that machine says of it from here on
+        }
         return this.#tellProjects();
       case 'restated':
         await this.members.restated();

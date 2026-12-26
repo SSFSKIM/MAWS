@@ -58,11 +58,13 @@
 //     `void` (a content-free filler at a position refused `audience`) carries the audience sminos claims for its writer,
 //     signed when it hashes to the writer's digest. Provenance references whose session's audience doesn't contain the
 //     event's are written null before signing (the attestation's spawner left out), and the ledger keeps what was
-//     signed, so a resend is byte for byte and the audience frozen. An upload naming a session the cache hasn't
+//     signed, so a resend is byte for byte and the audience frozen. A `moved`, which gives a session to another machine
+//     (docs/doperpowers/plans/2026-12-27-session-transfer.md), gains the `policyRev` a snapshot does, and once signed the
+//     cache is told of it (`#leave`). An upload naming a session the cache hasn't
 //     confirmed while its rebuild is incomplete, or a stream event while the hub's welcome lacks `audience`, is held:
 //     neither signed nor refused, its position a parked hole released when the cache or the hub can decide it.
 //   - Down: the hub's tombstone of a withheld position goes to sminos as `spent {reason: 'withheld'}` in stream order,
-//     and every verified snapshot of a remote session feeds the policy cache, passed down or not. To an sminos whose
+//     and every verified snapshot of a remote session, and `moved` of one, feeds the policy cache, passed down or not. To an sminos whose
 //     hello lacks `audience`, nothing that names a stream writer goes down: no event, `have` entry, `spent`,
 //     `refused` or `resend` (its archive would copy them to the project's shared remote, D9).
 
@@ -81,6 +83,7 @@ import {
   isLogSeq,
   isSig,
   isWithheldTombstone,
+  movedOf,
   keyId,
   machineNameKey,
   refOfName,
@@ -384,7 +387,10 @@ export class LogRelay {
     }
     const held = this.#ctx.ledger.get(project, writer, seq);
     if (held !== null) {
-      if (held.hash === hash) return this.#streamHeld(writer) ? { hold: HUB_LACKS_STREAMS } : { event: rebuilt(form, held) };
+      if (held.hash === hash) {
+        this.#leave(form, held);
+        return this.#streamHeld(writer) ? { hold: HUB_LACKS_STREAMS } : { event: rebuilt(form, held) };
+      }
       this.#ctx.log(`endpoint: sminos uploaded another body at ${writer}:${seq} in project ${project}, where the endpoint signed one already: refused (conflict), not signed again`);
       return { reason: 'conflict', message: `${writer}:${seq} was signed with another body` };
     }
@@ -409,6 +415,7 @@ export class LogRelay {
     const mac = await this.#ctx.legacy.mac(project, signed);
     const kept: Signature = { ...signature, sig: signed.sig, ...(mac === null ? {} : { mac }) };
     this.#ctx.ledger.put(project, writer, seq, kept);
+    this.#leave(form, kept);
     return { event: rebuilt(form, kept) };
   }
 
@@ -461,8 +468,20 @@ export class LogRelay {
     const spawnerKept = isObject(form.origin) && typeof form.origin.spawnerSession === 'string' && !redacted.includes('origin.spawnerSession');
     if (form.by_machine !== undefined && form.by_machine !== null && !spawnerKept) redacted.push('by_machine');
     const spawner = typeof member?.origin.spawnerSession !== 'string' || contains(known.get(member.origin.spawnerSession) ?? null, audience);
-    const snapshot = own !== null && (form.kind === 'joined' || form.kind === 'state') && form.session === own;
+    const snapshot = own !== null && (form.kind === 'joined' || form.kind === 'state' || form.kind === 'moved') && form.session === own;
     return { audience, ...(snapshot && member?.policyRev !== undefined ? { policyRev: member.policyRev } : {}), redact: redacted, spawner };
+  }
+
+  /**
+   * An own `moved` told to the policy cache once signed, and again when it is sent again (a restart may have come
+   * between): the session is another machine's from here on. `kept`, what the ledger holds of it; null, none.
+   */
+  #leave(form: Record<string, unknown>, kept: Signature | null): void {
+    const move = movedOf(form);
+    const own = this.#ctx.org()?.ref;
+    if (move === null || own === undefined || typeof form.created !== 'string') return;
+    const policy = kept === null ? null : { audience: kept.audience ?? null, policyRev: kept.policyRev ?? 0, created: form.created, owners: kept.attest?.owners ?? [] };
+    if (this.#ctx.cache.leave(move.session, { from: own, to: move.to, home: move.home, created: form.created }, policy)) this.#ctx.policyChanged?.(move.session);
   }
 
   /** An `unlisted` notice (D6): a local session's, under its own namespace, its audience the members its change withdraws. */
@@ -552,16 +571,24 @@ export class LogRelay {
   /**
    * A verified remote snapshot into the policy cache (D7): a `joined` or `state` of a session on another machine, under
    * its own writer or a stream of it, signed by that machine. Its audience is the stream's (none for a plain writer), its
-   * owners the attestation's as verified. `rebuild`: read back from the log, where two machines leave it unbound.
+   * owners the attestation's as verified. A `moved` there gives the session to the machine it names. `rebuild`: read back
+   * from the log, where two machines no move joins leave it unbound.
    */
   #feed(wrapped: Wrapped, rebuild: boolean): void {
     const e = wrapped.event;
-    if (wrapped.signer.kind !== 'machine' || typeof e.writer !== 'string' || (e.kind !== 'joined' && e.kind !== 'state')) return;
+    if (wrapped.signer.kind !== 'machine' || typeof e.writer !== 'string' || (e.kind !== 'joined' && e.kind !== 'state' && e.kind !== 'moved')) return;
     const session = writerSession(e.writer);
     if (session === null || e.session !== session) return;
     const org = this.#ctx.org();
     const name = writerMachine(e.writer);
     if (org === null || name === null || this.#own(org.head, org.ref, name)) return;
+    const move = movedOf(e);
+    if (e.kind === 'moved') {
+      if (move === null || typeof e.created !== 'string') return;
+      this.#durable();
+      if (this.#ctx.cache.move(session, { from: wrapped.signer.ref, to: move.to, home: move.home, created: e.created }, rebuild)) this.#ctx.policyChanged?.(session);
+      return;
+    }
     const { digest } = streamOf(e.writer);
     const audience = digest === null ? null : isAudience(e.audience) && audienceDigest(e.audience) === digest ? [...e.audience] : undefined;
     if (audience === undefined || typeof e.created !== 'string') return;
@@ -573,19 +600,26 @@ export class LogRelay {
 
   /**
    * A page of `snapshots?` (D7's rebuild): each stored snapshot verified again here, as an arriving one is, and taken
-   * into the cache; sminos carries them and is never their source. What doesn't verify now is left out.
+   * into the cache; sminos carries them and is never their source. What doesn't verify now is left out. This machine's
+   * own `moved`s come as sminos wrote them, its to say, with what the ledger signed at their positions.
    */
   async snapshots(project: string, events: unknown): Promise<void> {
     if (!Array.isArray(events)) return;
     const org = this.#ctx.org();
     if (org === null) return;
     for (const raw of events) {
-      if (!isObject(raw) || typeof raw.writer !== 'string' || !isSig(raw.sig)) continue;
+      if (!isObject(raw) || typeof raw.writer !== 'string') continue;
+      const name = writerMachine(raw.writer);
+      if (name === null) continue;
+      if (this.#own(org.head, org.ref, name)) {
+        const form = movedOf(raw) === null ? null : uploadForm(raw);
+        if (form !== null && isLogSeq(raw.seq)) this.#leave(form, this.#ctx.ledger.get(project, raw.writer, raw.seq));
+        continue;
+      }
+      if (!isSig(raw.sig)) continue;
       const event: Record<string, unknown> = { ...raw };
       delete event.verified;
       const signed = event as unknown as LogEventV2;
-      const name = writerMachine(signed.writer);
-      if (name === null || this.#own(org.head, org.ref, name)) continue;
       const verdict = await verifyEvent({ org: org.head.org, project }, org.head, signed, org.certificates, new Date(this.#ctx.now()));
       if (!verdict.ok) continue;
       const signer = await signerOf(org.head, org.certificates, signed);
