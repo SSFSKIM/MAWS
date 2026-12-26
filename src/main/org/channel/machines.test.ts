@@ -6,10 +6,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
-import type { CallResult, Subscription, SubscribeRequest, SubscriptionSink } from '../../machines/remote/link';
-import type { LinkState } from '../../machines/manager';
+import { FakeLink as Link, type FakeSub } from '../../../../test/lane-b/fake-link';
+import type { CallResult } from '../../machines/remote/link';
 import { heldOrgSession, type SignedIn } from '../session';
-import { createChannelMachines, type ChannelLink, type ChannelMachines, type MachinesCacheFile, type MachinesStore, type ProjectHosts } from './machines';
+import { createChannelMachines, type ChannelMachines, type MachinesCacheFile, type MachinesStore, type ProjectHosts } from './machines';
 
 const PROJECT = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const OTHER = '2a1b3c4d-5e6f-4a0b-8c1d-2e3f4a5b6c7d';
@@ -34,45 +34,13 @@ async function until<T>(check: () => T | null | undefined | false, what: string,
   }
 }
 
-type Sub = { request: SubscribeRequest; sink: SubscriptionSink; closed: boolean };
-
-/** A link as machines.ts reads one: its state and `h2` list, its calls answered by `answer`, its subscriptions recorded. */
-class FakeLink implements ChannelLink {
-  readonly subs: Sub[] = [];
-  readonly calls: Array<{ name: string; input: Record<string, unknown> }> = [];
-  #state: LinkState = 'up';
-  #states = new Set<(state: LinkState) => void>();
-  #caps = new Set<() => void>();
-  constructor(
-    readonly machine: MachineRef,
-    readonly name: string,
-    public peer: string[] | null = ['rl2.feeds', 'rl2.channel'],
-    public answer: (input: Record<string, unknown>) => CallResult | Promise<CallResult> = () => ({ ok: true, output: { entries: [], more: false } }),
-  ) {}
-  state = () => this.#state;
-  peerCapabilities = () => this.peer;
-  onState(listener: (state: LinkState) => void) {
-    this.#states.add(listener);
-    return () => void this.#states.delete(listener);
-  }
-  onCaps(listener: () => void) {
-    this.#caps.add(listener);
-    return () => void this.#caps.delete(listener);
-  }
-  call(name: string, input: unknown): Promise<CallResult> {
-    this.calls.push({ name, input: input as Record<string, unknown> });
-    return Promise.resolve(this.answer(input as Record<string, unknown>));
-  }
-  subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription {
-    const sub: Sub = { request, sink, closed: false };
-    this.subs.push(sub);
-    return { id: `s${this.subs.length}`, cursor: () => null, close: () => void (sub.closed = true) };
-  }
-  set(state: LinkState, peer: string[] | null = this.peer) {
-    this.#state = state;
-    this.peer = peer;
-    for (const listener of [...this.#states]) listener(state);
-    for (const listener of [...this.#caps]) listener();
+/** A machine's link: its `h2` list, its `channel.history` answered by `answer`, its subscriptions recorded. */
+class FakeLink extends Link {
+  constructor(machine: MachineRef, name: string, peers = ['rl2.feeds', 'rl2.channel'], answer: (input: Record<string, unknown>) => CallResult | Promise<CallResult> = () => ({ ok: true, output: { entries: [], more: false } })) {
+    super(machine);
+    this.name = name;
+    this.peers = peers;
+    this.answers.set('channel.history', answer);
   }
   /** The feed's opening as the link delivers it: `subbed`, then the snapshot page joined. */
   snapshot(entries: HostEntry[], more = false, sub = this.live()) {
@@ -82,8 +50,8 @@ class FakeLink implements ChannelLink {
   ev(seq: number, e: HostEntry, sub = this.live()) {
     sub.sink.event({ epoch: 'channel:boot', seq }, { entry: e });
   }
-  live(): Sub {
-    const open = this.subs.filter((s) => !s.closed);
+  live(): FakeSub {
+    const open = this.open();
     if (open.length !== 1) throw new Error(`${open.length} open subscriptions on ${this.name}`);
     return open[0];
   }
@@ -381,6 +349,23 @@ describe('the feed’s ends', () => {
     mini.subs[1].sink.ended('unavailable');
     await until(() => mini.subs.length === 3, 'a third feed');
     expect(mini.subs.map((s) => s.request)).toEqual(Array(3).fill({ feed: 'channel', project: PROJECT }));
+  });
+
+  it('asks an older peer for its history again on the next channel when the read failed while the link was away', async () => {
+    let reached = false;
+    const mini: FakeLink = new FakeLink(MINI, 'mini', ['rl2.feeds'], () => {
+      if (reached) return { ok: true, output: { entries: [entry('m1', 1, 'read on the return')], more: false } };
+      mini.set('down');
+      return { ok: false, error: { code: 'offline' } };
+    });
+    const h = harness({ links: [mini] });
+    const hosts = await h.open();
+    await sleep(20); // past the backoff: nothing is polled while the link is down
+    expect(mini.calls).toHaveLength(1);
+    reached = true;
+    mini.set('up');
+    await until(() => texts(hosts).length === 1, 'the read');
+    expect(mini.calls).toHaveLength(2);
   });
 });
 

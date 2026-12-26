@@ -6,19 +6,19 @@
 // - One feed per link, machine-wide (`sub {feed: 'attention'}`, no session), opened while the link is `up` and its
 //   channel's peer listed `rl2.feeds`. The link keeps the subscription across its channels and sends it again on each, so
 //   every reconnect opens from a snapshot; the link drops a repeated `ev` by `(epoch, seq)`. A feed the endpoint ended
-//   `behind` is opened again at once (a reconnect), one ended `unavailable` on a doubling backoff.
+//   `behind` is opened again at once (a reconnect), one ended `unavailable` on a doubling backoff, or at the next channel
+//   (the link's owner, ../machines/remote/owner.ts), ahead of what is not on screen: a waiting request is heard on it.
 // - Each snapshot (the endpoint's `attention.list`, filtered to the member's sessions) replaces the machine's items and is
 //   said as `remote.attention {machine, items, greyed: false}`; each `ev {appSessionId, items}` replaces one session's
 //   and is said as that session's `attention.changed`, from the machine (`emitFrom`).
 // - A machine shown offline keeps its items greyed: said again as `remote.attention {…, greyed: true}`, left out of the
 //   badge and raising no notification, until its next snapshot. The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-
 //   wave-U9-other-machines.md, the Decision Log's ruling of 2026-11-13): "shown offline" is O-39's phase, the one rule the
-//   window reads too (src/shared/machine/link-phase.ts), from this link's own state, the moment it entered it and whether
-//   it was up earlier in this run: a link `down` after `up` greys at one deadline a minute on (the hold an act gets),
-//   cleared when its state changes; a first attempt that failed, or a machine that removed this Mac, greys at once; a
-//   link connecting or reconnecting greys nothing, so a short loss keeps a pending approval counted and in the badge. A
-//   link the roster makes again carries what the old one said, greyed or not, and greys by its own phase, its old feed
-//   closed and whatever it still says ignored.
+//   window reads too (src/shared/machine/link-phase.ts), as the link's owner holds it (`phase`, `onPhase`): a link `down`
+//   after `up` greys a minute on (the hold an act gets), unless it returns before; a first attempt that failed, or a
+//   machine that removed this Mac, greys at once; a link connecting or reconnecting greys nothing, so a short loss keeps
+//   a pending approval counted and in the badge. A link the roster makes again carries what the old one said, greyed
+//   or not, and greys by its own phase, its old feed closed and whatever it still says ignored.
 // - An endpoint older than M6 answers the feed `not-offered` (and one without `rl2.feeds` is asked for none): that
 //   channel has no feed. Nothing is retried on it and nothing surfaced; the machine's items are said gone, and the next
 //   channel (a different peer's `h2` list, or a new one after the link had none) asks again. Any other end but `behind`
@@ -60,12 +60,11 @@ import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { codecOf } from '@shared/ipc/validate';
-import { phaseOf, showsOffline } from '@shared/machine/link-phase';
+import { showsOffline } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
-import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import type { StoredSheet, StoreWaits, Waiting } from '../store/waits';
-import type { LinkState } from '../machines/manager';
 import type { RemoteLink, Subscription } from '../machines/remote/link';
+import { ownerOf, type MachineOwner, type Retry } from '../machines/remote/owner';
 import type { RemoteCheckoutTiming } from './remote-checkout';
 
 /** One machine's attention as its feed last said it. */
@@ -182,9 +181,10 @@ export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(s
 
 type Feed = {
   link: RemoteLink;
+  owner: MachineOwner;
   sub: Subscription | null;
-  timer: ReturnType<typeof setTimeout> | null;
-  backoffMs: number;
+  /** Its next opening, after an end that is not final. */
+  again: Retry;
   /** The `h2` list of the channel that has no feed (an endpoint older than M6): not asked again while it is current. */
   refusedOn: readonly string[] | null;
   /** What was said, by row: derived from `groups` (`place`), and in today's shape the wire groups themselves. */
@@ -209,12 +209,6 @@ type Feed = {
   fed: boolean;
   /** H8: a snapshot came since the link last came up. */
   heard: boolean;
-  /** The UX wave, U9: the phase's inputs as the roster has them: the link's state, when it entered it, its `up`s in this run. */
-  state: LinkState | null;
-  since: number;
-  ups: number;
-  /** The reconnecting minute's end, while the link is down after an `up`. */
-  deadline: ReturnType<typeof setTimeout> | null;
   off(): void;
 };
 
@@ -402,7 +396,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   }
 
   /** Whether the feed speaks for its machine: open, or opening again. */
-  const following = (feed: Feed) => feed.sub !== null || feed.timer !== null;
+  const following = (feed: Feed) => feed.sub !== null || feed.again.waiting;
 
   /**
    * Fix wave 3: a machine whose feed doesn't follow, once a `remote.attention` was said for it (the renderer's partition is
@@ -447,7 +441,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       { feed: 'attention' },
       {
         subbed: () => {
-          if (mine()) feed.backoffMs = retryMs[0];
+          if (mine()) feed.again.reset();
         },
         snapshot: (_at, value) => {
           if (!mine()) return;
@@ -480,13 +474,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (!mine()) return;
           feed.sub = null;
           if (REOPENS.has(reason)) {
-            const delay = reason === 'behind' ? 0 : feed.backoffMs;
-            if (reason === 'unavailable') feed.backoffMs = Math.min(feed.backoffMs * 2, retryMs[1]);
-            feed.timer = setTimeout(() => {
-              feed.timer = null;
-              ensure(machine, feed);
-            }, delay);
-            return;
+            const reopen = () => ensure(machine, feed);
+            return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
           }
           deps.log(`lane B: the attention feed of ${link.name} ended ${reason}: no feed on this channel`);
           noFeed(machine, feed);
@@ -498,41 +487,18 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
 
   /** The feed opened if the link is up, its peer reads feeds and this channel hasn't refused one. */
   function ensure(machine: MachineRef, feed: Feed): void {
-    if (stopped || feeds.get(machine) !== feed || feed.sub !== null || feed.timer !== null) return;
+    if (stopped || feeds.get(machine) !== feed || following(feed)) return;
     const peers = feed.link.peerCapabilities();
     if (feed.link.state() !== 'up' || peers === null || peers === feed.refusedOn) return;
     if (!peers.includes('rl2.feeds')) return noFeed(machine, feed); // asked for none
     subscribe(machine, feed);
   }
 
-  /** O-39's phase of the feed's link now, by the roster's rule (src/shared/machine/link-phase.ts). */
-  const shownOffline = (feed: Feed) =>
-    showsOffline(phaseOf({ state: feed.link.state(), since: new Date(feed.since).toISOString(), generation: feed.ups, refusal: feed.link.refusal() ?? undefined }, Date.now()));
-
-  /** The link's reported state as the roster follows it: when it entered it, its `up`s, and the reconnecting minute's deadline. */
-  function track(machine: MachineRef, feed: Feed): void {
-    const state = feed.link.state();
-    if (state === feed.state) return;
-    feed.state = state;
-    feed.since = Date.now();
-    if (state === 'up') feed.ups += 1;
-    feed.heard = false;
-    if (feed.deadline !== null) clearTimeout(feed.deadline);
-    feed.deadline = null;
-    if (state === 'down' && !shownOffline(feed)) {
-      feed.deadline = setTimeout(() => {
-        feed.deadline = null;
-        moved(machine, feed);
-      }, REMOTE_ACT_PENDING_MS);
-    }
-  }
-
-  /** The link's state or caps moved: greyed when its phase says offline, a channel gone forgets its refusal, and the feed opened if it can be. */
+  /** The link's phase or caps moved: greyed when its phase says offline, a channel gone forgets its refusal, and the feed opened if it can be. */
   function moved(machine: MachineRef, feed: Feed): void {
     if (stopped || feeds.get(machine) !== feed) return;
-    track(machine, feed);
     if (feed.link.peerCapabilities() === null) feed.refusedOn = null;
-    if (shownOffline(feed) && !feed.greyed) {
+    if (showsOffline(feed.owner.phase()) && !feed.greyed) {
       feed.greyed = true;
       if (feed.said || feed.sessions.size > 0 || over(machine, feed) !== null) say(machine, feed); // the feed's, or (fix waves 3, 4) the streams', greyed
       changed({ machine, kind: 'greyed' });
@@ -549,25 +515,25 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
 
   function close(feed: Feed): void {
     feed.off();
-    if (feed.deadline !== null) clearTimeout(feed.deadline);
-    feed.deadline = null;
-    if (feed.timer !== null) clearTimeout(feed.timer);
-    feed.timer = null;
+    feed.again.stop();
     const sub = feed.sub;
     feed.sub = null;
     sub?.close();
   }
 
   function attach(machine: MachineRef, link: RemoteLink, was: Feed | undefined): void {
-    // the roster's count of the machine's `up`s is never reset (src/main/machines/manager.ts), so a link made again
-    // carries the old one's: a machine that was up earlier in this run reconnects
+    const owner = ownerOf(link);
     const feed: Feed = {
-      link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false,
+      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false,
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
-      state: null, since: Date.now(), ups: was?.ups ?? 0, deadline: null, off: () => {},
+      off: () => {},
     };
     feeds.set(machine, feed);
-    const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed))];
+    const phased = () => {
+      feed.heard = false;
+      moved(machine, feed);
+    };
+    const offs = [owner.onPhase(phased), link.onCaps(() => moved(machine, feed))];
     feed.off = () => offs.forEach((off) => off());
     // A link made again: what the old one said stands, greyed as it was, until the new one's snapshot; its phase greys it
     if (was !== undefined && (was.said || was.sessions.size > 0)) say(machine, feed);

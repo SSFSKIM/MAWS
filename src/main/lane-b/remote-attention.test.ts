@@ -161,6 +161,16 @@ describe('the attention feed', () => {
     expect(l.feeds()).toHaveLength(4);
   });
 
+  it('opens a feed that waits out its backoff at once on the next channel, also one within the grace that the link’s state never said', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.feed().sink.ended('unavailable');
+    l.mini.lose();
+    l.mini.relink();
+    expect(l.feeds()).toHaveLength(2);
+    expect(l.attention.follows(MINI)).toBe(true);
+  });
+
   // The UX wave, U9 (the architect's ruling of 2026-11-13): a link made again greys nothing by itself; its machine's items
   // grey by the phase, as any link's, and once greyed stay so until the new feed's snapshot
   it('closes the old link’s feed when the roster makes the machine’s link again, ignoring what it still says; the items grey by the new link’s phase until its snapshot', () => {
