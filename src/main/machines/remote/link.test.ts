@@ -157,15 +157,19 @@ async function org(): Promise<Org> {
 /**
  * P5 O15 M2b §F: the window's reach, its answers given by the test. The window closes REACH_WINDOW_MS after its last
  * opening on the fake clock, answering every wait false, as the real one does; `answer` answers every wait on a target
- * that holds `part`, as a connect answers every waiter of its key.
+ * that holds `part`, as a connect answers every waiter of its key. `own` (RW4): the links' own openings, a launch's and a
+ * loss's, open it too; without it they open nothing, so a case about a wake starts from a link with no window. `routes`:
+ * the targets whose paths answer a connect from now on, those waited on at once.
  */
-function fakeReach() {
+function fakeReach(own: boolean, answering: readonly string[]) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const waits = new Set<{ target: string; answer(ok: boolean): void }>();
   const asked: string[] = [];
   const opened: string[] = [];
+  let routes = answering;
   const reach: Reach = {
-    openWindow(reason) {
+    openWindow(reason: string) {
+      if (!own && (reason === 'launch' || reason === 'loss')) return;
       opened.push(reason);
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -177,6 +181,7 @@ function fakeReach() {
     reachable(target, signal) {
       if (timer === null || signal?.aborted) return Promise.resolve(false);
       asked.push(target);
+      if (routes.some((part) => target.includes(part))) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
         const leave = () => wait.answer(false);
         const wait = {
@@ -202,6 +207,10 @@ function fakeReach() {
     answer(part: string) {
       for (const wait of [...waits]) if (wait.target.includes(part)) wait.answer(true);
     },
+    routes(...parts: string[]) {
+      routes = parts;
+      for (const wait of [...waits]) if (parts.some((part) => wait.target.includes(part))) wait.answer(true);
+    },
   };
 }
 
@@ -224,6 +233,8 @@ type HarnessOptions = {
   directTarget?: RemoteLinkDeps['directTarget'];
   /** The fake reach's window opened (by another link, say) before the link is created. */
   openBeforeCreation?: boolean;
+  /** RW4: the reach honours the links' own openings, and these targets' paths answer from the start. */
+  races?: string[];
 };
 
 async function harness(options: HarnessOptions = {}) {
@@ -239,7 +250,7 @@ async function harness(options: HarnessOptions = {}) {
   session.set(signedIn);
   /** `directError`: what a refused direct dial throws. */
   const net = { direct: true, relay: true, directError: 'refused' };
-  const reach = options.window === true ? fakeReach() : null;
+  const reach = options.window === true || options.races !== undefined ? fakeReach(options.races !== undefined, options.races ?? []) : null;
   if (options.openBeforeCreation === true) reach!.reach.openWindow('wake');
   /** Each carrier's handshake verdicts, in turn: null succeeds, a reason throws that ChannelError. */
   const verdicts: Record<'direct' | 'relay', Array<string | null>> = { direct: [], relay: [] };
@@ -1899,5 +1910,176 @@ describe('the window: a refusal or a close (row 10)', () => {
     h.stalled.shift()!.open();
     await settle();
     expect(h.sockets.every((socket) => socket.closed)).toBe(true); // closed by today's own check of a closed link
+  });
+});
+
+// ---- RW4: every connection races its routes (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md) ----------
+describe('every connection races its routes', () => {
+  const still = { PING_SILENCE_MS: [100_000, 100_000] as const };
+  /** How long until `check` holds, in steps of 20 ms; `within` when it never does. */
+  async function tookUntil(check: () => boolean, within: number): Promise<number> {
+    const from = Date.now();
+    while (!check() && Date.now() - from < within) await after(20);
+    return Date.now() - from;
+  }
+
+  // The baseline's short drop (docs/doperpowers/ledgers/2026-12-26-rw3-small-baseline.md): the attempts after a loss came
+  // at 0, 1 and 3 s, so a route back at 2 s was found at 3; its cut accepts each connection and drops it.
+  it.each([
+    ['direct', 'refuses connections'],
+    ['direct', 'accepts and drops them'],
+    ['relay', 'refuses connections'],
+    ['relay', 'accepts and drops them'],
+  ] as const)('a drop of 2 s over %s, whose route %s, is over within 250 ms of the route’s return', async (way, how) => {
+    const part = way === 'direct' ? DIRECT : HUB;
+    const h = await harness({ races: [part], timing: still });
+    h.net[way === 'direct' ? 'relay' : 'direct'] = false;
+    await settle();
+    expect(h.link.carrier()).toBe(way);
+    h.net[way] = false;
+    if (how === 'refuses connections') h.window.routes();
+    h.last().end('timeout');
+    for (let i = 0; i < 40; i++) await after(50);
+    expect(h.link.carrier()).toBeNull();
+    h.net[way] = true;
+    h.window.routes(part);
+    expect(await tookUntil(() => h.link.carrier() === way, 5_000)).toBeLessThanOrEqual(250);
+  });
+
+  it.each(['a hub that never answers', 'a direct route that takes the connection and hangs'])('at launch, %s holds up nothing', async (broken) => {
+    const launchedAt = Date.now();
+    const h = await harness({ races: [DIRECT, HUB], timing: still });
+    const hub = broken === 'a hub that never answers';
+    if (hub) h.relayPlan.push('stall');
+    else h.directPlan.push('stall');
+    h.gate.resolve = hub; // the hub's address record waits with it
+    await settle();
+    expect(h.link.carrier()).toBe(hub ? 'direct' : 'relay');
+    expect(Date.now()).toBe(launchedAt);
+  });
+
+  // The listener's allowance: a burst of 3, one back each 12 s. The hub takes the connection and never answers.
+  it.each([
+    ['one handshake left', 2, 0],
+    ['none left, and dials nothing before the next', 1, 12_000],
+  ] as const)('a hub that never answers doesn’t hold up a direct route with %s', async (_what, burst, wait) => {
+    const h = await harness({ races: [DIRECT, HUB], timing: { ...still, DIRECT_BUCKET: { burst, perMinute: 5 } } });
+    h.net.relay = false;
+    await settle();
+    expect(h.link.carrier()).toBe('direct');
+    h.net.relay = true;
+    h.relayPlan.push(...Array<'stall'>(40).fill('stall'));
+    const dials = h.directDials().length;
+    h.last().end('timeout');
+    await settle();
+    const took = await tookUntil(() => h.link.carrier() === 'direct', 30_000);
+    expect(took).toBeGreaterThanOrEqual(wait);
+    expect(took).toBeLessThanOrEqual(wait + 200);
+    expect(h.directDials()).toHaveLength(dials + 1);
+  });
+
+  it('meets a machine that ends each channel as it comes with a pace, not a loop', async () => {
+    const h = await harness({ races: [HUB], timing: still });
+    h.net.direct = false;
+    for (let i = 0; i < 100; i++) {
+      await after(100);
+      if (h.link.carrier() !== null) h.last().end('closed');
+    }
+    expect(h.channels.length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe('the winner stays', () => {
+  type Begun = (h: Harness) => () => void;
+  const work: Array<[string, Begun]> = [
+    ['a byte stream', (h) => {
+      const closed: string[] = [];
+      const stream = h.link.openStream({ kind: 'tcp', op: 'op-1', tcp: { forward: 'f-1' } }, { opened: () => {}, data: () => {}, credit: () => {}, closed: (reason) => void closed.push(reason) });
+      return () => {
+        expect(closed).toEqual([]);
+        stream.close();
+      };
+    }],
+    ['a call', (h) => {
+      const answer = h.link.call('session.status', {});
+      const { id } = h.last().of('call').at(-1) as unknown as { id: string };
+      void answer;
+      return () => h.last().deliver({ t: 'result', id, ok: true, output: null });
+    }],
+    ['an act without its answer', (h) => {
+      const act = h.link.act({ action: 'endpoint.state', args: {} });
+      return () => {
+        expect(act.progress()).toBe('sent');
+        h.last().deliver({ t: 'done', opId: act.opId, outcome: { state: 'done', result: null } });
+      };
+    }],
+    ['a request the machine made of this Mac', (h) => {
+      const answers: Array<(answer: unknown) => void> = [];
+      h.link.onClient((_request, answer) => void answers.push(answer));
+      h.last().deliver({ t: 'client', id: 'p1', kind: 'openExternal', request: { url: 'https://auth.example/consent' } });
+      return () => answers[0]!({ opened: true });
+    }],
+    ['a page’s lease', (h) => h.link.keepChannel!()],
+  ];
+  /** Woken, and up over the relay, whose peer takes everything above; the direct route answers nothing yet. */
+  async function onRelay() {
+    const h = await woken({ timing: { PING_SILENCE_MS: [100_000, 100_000], DIRECT_BUCKET: { burst: 10, perMinute: 5 } } });
+    h.peer.capabilities = ['rl2.streams', 'rl2.client-port'];
+    return h;
+  }
+
+  it.each(work)('the direct route answering late leaves %s on the relay, and the link moves once it ends', async (_what, begin) => {
+    const h = await onRelay();
+    h.window.answer(HUB);
+    await settle();
+    const relayChannel = h.last();
+    const end = begin(h);
+    const dials = h.directDials().length;
+    h.window.answer(DIRECT);
+    await after(5_000);
+    expect(h.link.carrier()).toBe('relay');
+    expect(relayChannel.closed).toBe(false);
+    expect(h.directDials()).toHaveLength(dials); // the listener's allowance is kept for a move that can be made
+    end();
+    await after(500);
+    expect(h.link.carrier()).toBe('direct');
+    expect(relayChannel.closedWith).toBe('closed');
+  });
+
+  /** The direct attempt that ran beside the relay's completes just after work began on the relay. */
+  async function lateDirect() {
+    const h = await onRelay();
+    h.holdOn.direct = true;
+    h.window.answer(DIRECT);
+    h.window.answer(HUB);
+    await settle();
+    const relayChannel = h.last();
+    expect(relayChannel.carrier).toBe('relay');
+    const end = h.link.keepChannel!();
+    h.holdOn.direct = false;
+    h.pending.shift()!.release();
+    await settle();
+    const direct = h.last();
+    expect([direct.carrier, h.link.carrier(), relayChannel.closed]).toEqual(['direct', 'relay', false]);
+    return { h, relayChannel, direct, end };
+  }
+
+  it('lets go of a direct channel no quiet moment came for, and makes another once one does', async () => {
+    const { h, relayChannel, direct, end } = await lateDirect();
+    await after(2_000);
+    expect(direct.closedWith).toBe('closed');
+    expect([h.link.carrier(), relayChannel.closed]).toEqual(['relay', false]);
+    end();
+    await after(500);
+    expect(h.link.carrier()).toBe('direct');
+  });
+
+  it('takes the waiting direct channel at once when the relay is lost', async () => {
+    const { h, relayChannel, direct } = await lateDirect();
+    relayChannel.end('carrier');
+    expect(h.link.carrier()).toBe('direct');
+    expect(h.last()).toBe(direct);
+    await after(5_000);
+    expect(h.channels.filter((c) => !c.closed)).toEqual([direct]);
   });
 });
