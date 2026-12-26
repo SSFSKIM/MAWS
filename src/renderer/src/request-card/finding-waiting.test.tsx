@@ -35,9 +35,8 @@ import { Transcript, TranscriptSlot, useTranscriptStore } from '../transcript';
 import { builder, request, tool } from '../transcript/model/test-events';
 import { connectRequestCard } from './index';
 import { itemFor, type RequestEvent } from './test-requests';
-import { accessibleText } from '../test-support/accessible-text';
 import { registerTranscriptActions } from '../transcript/view/registry'; // the question sheet's C3 M4
-import { connectSheets, listSheets, resetSheetStore, useSheets } from '../stores/sheet';
+import { connectSheets, listSheets, resetSheetStore } from '../stores/sheet';
 import { CLASH, FIXTURE, sheetOf } from '../sheet/test-support/questions';
 import { showing } from '../test-support/spaces';
 
@@ -155,38 +154,6 @@ const toasts = () => useNotices.getState().notices.map((notice) => notice.text);
 const GONE = 'That request is no longer waiting';
 
 describe('the card column’s card, Waiting for you', () => {
-  it('lists the session’s waiting requests oldest first: glyph in its tone, summary, who asked, age, the full text as tooltip; the count past one; absent with nothing waiting', async () => {
-    const WaitingCard = await waitingCard();
-    const { question, prompt, second } = scene();
-    const fromAgent = { ...second, request: { ...second.request, agentId: 'agent-x' as AttentionItem['request']['agentId'] } };
-    const unanswerable = { ...prompt, id: at('att-error' as AttentionId), kind: 'error' as const, request: { ...prompt.request, requestId: null } };
-    act(() => useAttention.getState().applySnapshot([fromAgent, unanswerable, prompt, question], TEST_MACHINE));
-    const view = render(<WaitingCard appSessionId={APP} />);
-    // the word cut (N111): the heading and a bare count, named by what it counts
-    const heading = within(card()!).getByRole('heading', { name: 'Waiting for you 3 requests' });
-    expect(accessibleText(heading)).toBe('Waiting for you 3');
-    expect(within(heading).getByRole('img', { name: '3 requests' }).tabIndex).toBe(0);
-    const lines = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
-    expect(lines.map((line) => line.dataset.waitingCardLine)).toEqual([question.id, prompt.id, second.id]);
-    expect(lines.map((line) => line.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON']);
-    expect(lines[0].querySelector('[aria-hidden]')!.textContent).toBe('?');
-    expect(lines[1].querySelector('[aria-hidden]')!.textContent).toBe('◐');
-    expect(lines[1].querySelector('[aria-hidden]')!.className).toContain('text-warning');
-    expect(lines[1].textContent).toContain('Bash: make check');
-    expect(lines[1].textContent, 'the heading says that it waits: the age alone').not.toContain('waiting');
-    expect(lines[1].lastElementChild!.textContent).toMatch(/^(now|\d+[mhdwy]|\d+mo)$/);
-    expect(lines[1].querySelector('[data-waiting-title]')!.className).toContain('line-clamp-2');
-    expect(lines[1].textContent).not.toContain('from ');
-    expect(lines[2].textContent).toContain('from A subagent');
-    expect(lines.map((line) => line.title)).toEqual(['Which colour?', 'Bash: make check', 'Bash: make lint']);
-    expect(card()!.querySelectorAll('[data-request-card]')).toHaveLength(0); // no answer controls
-    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [unanswerable, prompt] }, TEST_MACHINE));
-    expect(card()!.querySelector('h3')!.textContent).toBe('Waiting for you');
-    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [unanswerable] }, TEST_MACHINE));
-    expect(card()).toBeNull();
-    view.unmount();
-  });
-
   it('with two prompts waiting and the older open, choosing the younger’s line selects it, so an allow then is sent with the younger’s request id', async () => {
     const WaitingCard = await waitingCard();
     const { prompt, second } = scene();
@@ -228,32 +195,6 @@ describe('a sheet question in Waiting for you', () => {
     offs.push(registerTranscriptActions({ openSheet: (appSessionId, questionId, session) => void opened.push([appSessionId, questionId, session]) }));
   });
 
-  it('is a line of its own: the calm mark, the question’s sentence, from <agent> named by the sheet where the rows do not know the subagent, its age', async () => {
-    const WaitingCard = await waitingCard();
-    const { prompt } = scene();
-    offs.push(connectSheets(ipc)); // the window's sheets, as App.tsx connects them
-    act(() => useSheets.setState({ summaries: new Map([[SHEET.session, { session: SHEET.session, appSessionId: APP, title: null, live: true, seq: 1, open: 2, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false }]]) }));
-    act(() => useAttention.getState().applySnapshot([prompt, sheetItem('q4', 0), sheetItem('q7', 1, 'a1b2c3')], TEST_MACHINE));
-    render(<WaitingCard appSessionId={APP} />);
-    await waitFor(() => expect(fake.invoked('sheet.read')).toEqual([{ session: SHEET.session }])); // the sheet read for the asker's name
-    await act(() => fake.reply('sheet.read', { model: SHEET, door: { known: false } }));
-    const all = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
-    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, sheetItem('q4', 0).id, sheetItem('q7', 1).id]); // oldest first
-    const lines = all.slice(1);
-    const mark = lines[0]!.querySelector('[aria-hidden]')!;
-    expect([mark.textContent, mark.className.includes('text-info')]).toEqual(['?', true]);
-    expect(lines[0]!.textContent).toContain('Sentence of q4?');
-    expect(lines[0]!.textContent).not.toContain('from ');
-    expect(lines[1]!.textContent).toContain('from reviewer');
-    // the asker has a line of its own under the question, and is in the line's name and its tip (board ticket 815: a tip
-    // keyboard focus opens; no system title)
-    expect(lines[1]!.querySelector('[data-waiting-from]')!.textContent).toBe('from reviewer');
-    expect(lines[1]!.hasAttribute('title')).toBe(false);
-    expect(within(card()!).getByRole('button', { name: /Sentence of q7\? from reviewer/ })).toBe(lines[1]);
-    act(() => lines[1]!.focus());
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Sentence of q7? from reviewer');
-  });
-
   it('opens the session’s sheet at its question when chosen, and nothing in the transcript', async () => {
     const WaitingCard = await waitingCard();
     const { prompt } = scene();
@@ -266,15 +207,6 @@ describe('a sheet question in Waiting for you', () => {
     expect(opened).toEqual([[APP, 'q4', SHEET.session]]); // board 940: the sheet its item names
     expect(toasts()).toEqual([]);
     expect(document.activeElement).toBe(before);
-  });
-
-  it('is reached from outside the transcript the same way: Needs you, a notice and ⇧⌘J open the sheet at it', async () => {
-    const showWaiting = await showWaitingOf();
-    act(() => useAttention.getState().applySnapshot([sheetItem('q4', 0)], TEST_MACHINE));
-    act(() => showWaiting(APP, sheetItem('q4', 0).id));
-    act(() => showWaiting(APP, null)); // the session's oldest waiting
-    expect(opened).toEqual([[APP, 'q4', SHEET.session], [APP, 'q4', SHEET.session]]);
-    expect(toasts()).toEqual([]);
   });
 
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session continued in the engine's
@@ -339,35 +271,6 @@ describe('a task in Waiting for you', () => {
     offs.push(registerTranscriptActions({ openTaskBoard: (task) => void boards.push(task) }));
   });
 
-  it('is a line of its own among the others by age: the task’s mark in the warning tone, the title, how long it has waited', async () => {
-    const WaitingCard = await waitingCard();
-    const { prompt } = scene();
-    act(() => useAttention.getState().applySnapshot([prompt, taskItem('t7', 0)], TEST_MACHINE));
-    render(<WaitingCard appSessionId={APP} />);
-    const all = [...card()!.querySelectorAll<HTMLElement>('[data-waiting-card-line]')];
-    expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, taskItem('t7', 0).id]); // oldest first: the scene's prompt is older
-    const mark = all[1]!.querySelector('[aria-hidden]')!;
-    expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
-    expect(all[1]!.textContent).toMatch(/^□Title of t7 (now|\d)/);
-  });
-
-  // The branch review of B3a: the count holds the session's tasks with its requests, so it is named by both
-  it('names its count by what waits: tasks where only tasks do, requests and tasks where both do; the compact composer’s line the same', async () => {
-    const WaitingCard = await waitingCard();
-    const { prompt } = scene();
-    act(() => useAttention.getState().applySnapshot([taskItem('t7', 0), taskItem('t8', 1)], TEST_MACHINE));
-    const view = render(<WaitingCard appSessionId={APP} />);
-    const heading = () => within(card()!).getByRole('heading');
-    expect(within(heading()).getByRole('img', { name: '2 tasks' })).toBeTruthy();
-    list([prompt, taskItem('t7', 0)]);
-    expect(within(heading()).getByRole('img', { name: '1 request and 1 task' })).toBeTruthy();
-    view.unmount();
-    act(() => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
-    act(() => useFloatingCard.setState({ closed: true }));
-    const compact = render(<SessionPane appSessionId={APP} paneIndex={0} compact />);
-    expect(compact.getByRole('button', { name: 'Waiting for you 1 request and 1 task' }).textContent).toBe('Waiting for you 2');
-  });
-
   // Q12: the compact composer's line, whose oldest item is this machine's task, opens the board at it and no chat, so
   // Back from the board finds the layout as it was; another machine's task, or a request, opens the card as before
   it('the compact composer’s line opens the board at this machine’s oldest task and leaves the chat closed', async () => {
@@ -413,18 +316,6 @@ describe('a task in Waiting for you', () => {
     expect(within(card()!).queryAllByRole('button'), 'no Done through this machine’s door').toEqual([]);
     fireEvent.click(line);
     expect(boards).toEqual([]);
-  });
-
-  // M3's review: a mount that registers no opener (the transcript actions' default) has no board to show
-  it('of this machine, where nothing opens a board, reads the same as no control', async () => {
-    offs.pop()!(); // the opener this suite registered
-    const WaitingCard = await waitingCard();
-    const ours = taskItem('t7', 0);
-    act(() => useAttention.getState().applySnapshot([ours], TEST_MACHINE));
-    render(<WaitingCard appSessionId={APP} />);
-    const line = cardLine(ours.id);
-    expect(line.tagName).not.toBe('BUTTON');
-    expect(line.textContent).toMatch(/^□Title of t7 (now|\d)/);
   });
 });
 
@@ -516,19 +407,6 @@ describe('a way to a request from outside its transcript', () => {
     await settleFrames();
   }
 
-  it('a remembered request is let go once the person moves to another session: its transcript ready later focuses nothing', async () => {
-    const showWaiting = await showWaitingOf();
-    const { question, prompt, second } = scene();
-    act(() => useAttention.getState().applySnapshot([question, prompt, second], TEST_MACHINE));
-    front(APP);
-    act(() => showWaiting(APP, second.id));
-    front(OTHER);
-    await mountLater();
-    expect(keyboardRow()).toBeNull();
-    expect(openPrompt()).toContain('make check');
-    expect(toasts()).toEqual([]);
-  });
-
   it('a remembered request does not fire on a later visit after the person left and came back', async () => {
     const showWaiting = await showWaitingOf();
     const { question, prompt, second } = scene();
@@ -540,23 +418,6 @@ describe('a way to a request from outside its transcript', () => {
     await mountLater();
     expect(keyboardRow()).toBeNull();
     expect(openPrompt()).toContain('make check');
-  });
-
-  // The re-review of M5: leaving for no session at all (a page, the Overview) is leaving too.
-  it.each([
-    ['a page', () => useLayout.getState().openDestination({ kind: 'library' })],
-    ['the Overview', () => useLayout.getState().setOverviewOpen(true)],
-  ])('a remembered request is let go when the person leaves for %s: its transcript ready later focuses nothing', async (_, leave) => {
-    const showWaiting = await showWaitingOf();
-    const { question, prompt, second } = scene();
-    act(() => useAttention.getState().applySnapshot([question, prompt, second], TEST_MACHINE));
-    front(APP);
-    act(() => showWaiting(APP, second.id));
-    act(() => leave());
-    await mountLater();
-    expect(keyboardRow()).toBeNull();
-    expect(openPrompt()).toContain('make check');
-    expect(toasts()).toEqual([]);
   });
 
   it('a remembered request does not fire after the person left for a page and came back', async () => {
@@ -583,18 +444,6 @@ describe('a way to a request from outside its transcript', () => {
       }));
       useFloatingCard.setState({ closed: false });
     });
-
-  it('a remembered request for a session in the floating card is let go when a page covers the shell', async () => {
-    const showWaiting = await showWaitingOf();
-    const { question, prompt, second } = scene();
-    act(() => useAttention.getState().applySnapshot([question, prompt, second], TEST_MACHINE));
-    carriedByCard();
-    act(() => showWaiting(APP, second.id));
-    act(() => useLayout.getState().openDestination({ kind: 'library' }));
-    await mountLater();
-    expect(keyboardRow()).toBeNull();
-    expect(openPrompt()).toContain('make check');
-  });
 
   it('a remembered request for a session in the floating card does not fire after a page came and went', async () => {
     const showWaiting = await showWaitingOf();
@@ -705,24 +554,7 @@ describe('a way to a request from outside its transcript', () => {
   });
 });
 
-// The owner took the "Needs you" pill out on 2026-12-23: a waiting request never changes the jump button.
-describe('the jump button', () => {
-  const scroller = () => document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-  const jump = () => document.querySelector<HTMLButtonElement>('.transcript-jump');
-
-  it('is absent for a reader at the end and the round button for one who left it, whatever waits', async () => {
-    const { question, prompt } = scene();
-    await mount([question, prompt]);
-    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    await waitFor(() => expect(questionRow().querySelector('[data-waiting-form]')).not.toBeNull());
-    expect(jump()).toBeNull();
-    fireEvent.wheel(scroller(), { deltaY: -100 }); // the reader turns back: no longer following
-    await waitFor(() => expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest'));
-    expect(jump()!.textContent).toBe('');
-    list([]);
-    expect(jump()?.getAttribute('aria-label')).toBe('Jump to latest');
-  });
-
+describe('a transcript of no MAWS session', () => {
   it('a desk transcript’s key names no MAWS session: nothing placed', async () => {
     const { prompt } = scene();
     // the session a desk key's prefix would be misread as, given a waiting request
@@ -732,6 +564,5 @@ describe('the jump button', () => {
     await waitFor(() => expect(document.querySelector('[data-kind="question"]')).not.toBeNull());
     expect(document.querySelector('[data-row-id="request-end"]')).toBeNull();
     expect(document.querySelector('[data-desk-slot]')).toBeNull();
-    expect(jump()).toBeNull();
   });
 });

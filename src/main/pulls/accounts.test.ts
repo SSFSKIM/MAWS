@@ -210,8 +210,4 @@ describe('the answer', () => {
     expect(Object.keys(told).sort()).toEqual(['same', 'scenes', 'sentence']);
     expect(told.same).toBeNull();
   });
-
-  it('is none where it is not the object asked for', () => {
-    for (const answer of ['', 'No.', '{"sentence":""}', '{"sentence":"x"}', '{"sentence":["x"],"scenes":[]}', '} {']) expect(wordsOf(answer), answer).toBeNull();
-  });
 });

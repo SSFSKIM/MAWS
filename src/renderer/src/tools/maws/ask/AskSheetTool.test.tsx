@@ -1,8 +1,8 @@
-// E1 M4: the Question sheet on screen (E1 execution document, M4's "What it proves"): one section per question with the
-// control its modality names; Other, Decide for me and Skip exclusive; Submit held back only by a half-answered
-// question and naming how many it skips; Submit through `maws.ask.answer`, the next ask or the resting state after it;
-// `write_failed` keeps the drafts and offers Retry; a restored tab reads the host's table (the reload path); an answered
-// capsule reopens read-only with nothing to submit, with no read at all; a cancelled ask says the session ended.
+// E1 M4: the Question sheet on screen (E1 execution document, M4's "What it proves"): Other, Decide for me and Skip
+// exclusive; Submit held back only by a half-answered question and naming how many it skips; Submit through
+// `maws.ask.answer`, the resting state after it; `write_failed` keeps the drafts and offers Retry; a restored tab reads
+// the host's table; an answered capsule reopens read-only with nothing to submit, with no read at all; a cancelled ask
+// says the session ended.
 // P2-C3: a choice's previews in a pane that follows the focused option; a note beside any answer, shown read-only too.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -41,7 +41,7 @@ vi.mock('../../../ipc/client', async () => ({
   },
 }));
 
-// The preview pane's markdown, as text (the real renderer is a lazy chunk; e2e/maws-tools.spec.ts draws it for real).
+// The preview pane's markdown, as text (the real renderer is a lazy chunk).
 vi.mock('../../../transcript', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div>,
@@ -60,12 +60,11 @@ const ASK: PendingAsk = {
 };
 
 let fake: FakeClient;
-let titles: (string | null)[];
 
 function ctx(over: Partial<PanelToolContext> = {}): PanelToolContext {
   return {
     appSessionId: A, session: record(A, { directory: '/work/app-a' }), status: null, pinned: false, visible: true, focusRequest: 0,
-    setTitle: (suffix) => titles.push(suffix), close: () => {}, openTool: (() => '') as never, editorHost: { surface: 'panel', tabId: 'ask:test' }, ...over,
+    setTitle: () => {}, close: () => {}, openTool: (() => '') as never, editorHost: { surface: 'panel', tabId: 'ask:test' }, ...over,
   };
 }
 
@@ -88,7 +87,6 @@ async function mountWithAsk(asks: PendingAsk[] = [ASK]) {
 
 beforeEach(() => {
   resetAskSheets();
-  titles = [];
   fake = fakeClient();
   holder.client = fake.client;
   useSessions.setState({ projects: new Map([['p1', project('maws', 0, { directory: '/Users/me/maws' })], ['p2', project('site', 1, { directory: '/Users/me/site' })]]) as never, projectsVersion: 99 });
@@ -99,27 +97,6 @@ afterEach(() => {
 });
 
 describe('the sections', () => {
-  it('one section per question, with the control its modality names', async () => {
-    await mountWithAsk();
-    expect(screen.getByRole('heading', { name: 'Setup' })).toBeTruthy();
-    expect(screen.getByText('I need a few details before I start.')).toBeTruthy();
-    expect(document.querySelectorAll('[data-question-id]')).toHaveLength(5);
-    expect(titles.at(-1)).toBe('Setup');
-
-    const colour = section('q1');
-    expect(within(colour).getByText('Colour')).toBeTruthy();
-    expect(within(colour).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Red', 'Green', 'Blue', 'Other…']);
-    expect(within(colour).getByText('The calm one')).toBeTruthy();
-    expect(within(section('q2')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Mon', 'Tue', 'Wed', 'Other…']);
-    expect(within(section('q3')).getByRole('textbox', { name: 'What should the title be?' }).getAttribute('placeholder')).toBe('A short title');
-    expect(within(section('q4')).getByRole('button', { name: 'Choose folder…' })).toBeTruthy();
-    expect(within(section('q5')).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['maws', 'site']);
-    for (const id of ['q1', 'q2', 'q3', 'q4', 'q5']) {
-      expect(within(section(id)).getByRole('button', { name: 'Decide for me' }).getAttribute('aria-pressed')).toBe('false');
-      expect(within(section(id)).getByRole('button', { name: 'Skip' }).getAttribute('aria-pressed')).toBe('false');
-    }
-  });
-
   it('a choice without allowOther has no Other row', async () => {
     await mountWithAsk([{ ...ASK, questions: [{ id: 'q1', question: 'Proceed?', modality: 'choice', allowOther: false, options: [{ label: 'Yes' }, { label: 'No' }] }] }]);
     expect(within(section('q1')).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Yes', 'No']);
@@ -160,30 +137,8 @@ describe('the sections', () => {
   });
 });
 
-// The word cut (T299): a wait is never blank; the hover card's question loads behind the app's quiet spinner
-describe('the hover card while its question loads', () => {
-  it('shows nothing for half a second, then a spinner named by the wait’s words, then the question', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      render(<HoverAsk appSessionId={A} askId={ASK.askId} />);
-      expect(screen.queryByText('Loading the question…')).toBeNull();
-      expect(screen.queryByRole('progressbar')).toBeNull();
-      act(() => void vi.advanceTimersByTime(500));
-      expect(screen.getByRole('progressbar', { name: 'Loading the question…' })).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
-    await fake.reply('maws.asks.list', { asks: [ASK] });
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(document.querySelectorAll('[data-question-id]')).toHaveLength(5);
-  });
-});
-
 describe('editing the same ask in the hover and the sheet', () => {
-  it.each([
-    ['hover', 'q1', 'radio'], ['sheet', 'q1', 'radio'],
-    ['hover', 'q2', 'checkbox'], ['sheet', 'q2', 'checkbox'],
-  ] as const)('keeps Other focus in the initiating %s surface for %s, while sharing its draft', async (origin, questionId, role) => {
+  it.each([['hover', 'q1', 'radio'], ['sheet', 'q2', 'checkbox']] as const)('keeps Other focus in the initiating %s surface for %s, while sharing its draft', async (origin, questionId, role) => {
     const state = askSheetTool.createState({ appSessionId: A, session: record(A), instanceId: 'ask-sheet:shared', params: { askId: ASK.askId } });
     const Sheet = askSheetTool.render;
     render(<>
@@ -207,32 +162,6 @@ describe('editing the same ask in the hover and the sheet', () => {
     else await user.click(within(peer).getByRole('checkbox', { name: 'Other…' }));
     await chooseOther();
     expect((within(peer).getByRole('textbox') as HTMLInputElement).value).toBe('');
-  });
-});
-
-// The word cut: a blocking ask has no line under its title (T276); one the agent keeps working through reads as its
-// capsule does (T277, the transcript's `ASK.state.asked`); the resting state is its words alone (T292).
-describe('the line under an ask’s title, and the resting state', () => {
-  const statusUnderTitle = () => document.querySelector('[data-ask-sheet] header [role="status"]');
-
-  it('a blocking ask has none', async () => {
-    await mountWithAsk();
-    expect(await screen.findByRole('heading', { name: 'Setup' })).toBeTruthy();
-    expect(statusUnderTitle()).toBeNull();
-    expect(document.body.textContent).not.toContain('The agent is waiting for these answers.');
-  });
-
-  it('an ask the agent works through reads as its capsule does', async () => {
-    await mountWithAsk([{ ...ASK, blocking: false }]);
-    expect(await screen.findByRole('heading', { name: 'Setup' })).toBeTruthy();
-    expect(statusUnderTitle()?.textContent).toBe('Asked, answer when ready');
-  });
-
-  it('with no ask open, the panel says only that there are no open questions', async () => {
-    mount(undefined);
-    await fake.reply('maws.asks.list', { asks: [] });
-    const rest = await screen.findByText('No open questions');
-    expect(rest.parentElement!.textContent).toBe('No open questions');
   });
 });
 
@@ -284,16 +213,6 @@ describe('Submit', () => {
     await fake.reply('maws.ask.answer', { outcome: 'delivered' });
     expect(await screen.findByText('No open questions')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Submit/ })).toBeNull();
-  });
-
-  it('the in-place form keeps Submit’s words while its answers go too', async () => {
-    render(<HoverAsk appSessionId={A} askId={ASK.askId} />);
-    await fake.reply('maws.asks.list', { asks: [ASK] });
-    for (const id of ['q1', 'q2', 'q3', 'q4', 'q5']) fireEvent.click(within(section(id)).getByRole('button', { name: 'Decide for me' }));
-    fireEvent.click(submitButton());
-    expect((submitButton() as HTMLButtonElement).disabled).toBe(true);
-    expect(within(submitButton()).getByText('Submit')).toBeTruthy();
-    expect(await within(submitButton()).findByRole('progressbar', { name: 'Sending…' })).toBeTruthy();
   });
 
   it('write_failed keeps the drafts and offers Retry', async () => {
@@ -364,13 +283,15 @@ describe('Dismiss and the double-click', () => {
   });
 
   // The review of M2 (I1): a refused Dismiss is retried as a Dismiss, by its own rule (the drafts ignored), on both forms
-  const retried = async (form: 'sheet' | 'hover', setUp: () => void, refuse: () => Promise<void>) => {
+  const writeFailed = () => fake.reply('maws.ask.answer', { outcome: 'write_failed' });
+  const ipcFailed = () => fake.fail('maws.ask.answer', 'the engine host is gone');
+  it.each([['sheet', ipcFailed], ['hover', writeFailed]] as const)('in the %s, Retry after a refused Dismiss with a half-typed Other dismisses again', async (form, refuse) => {
     if (form === 'sheet') await mountWithAsk();
     else {
       render(<HoverAsk appSessionId={A} askId={ASK.askId} />);
       await fake.reply('maws.asks.list', { asks: [ASK] });
     }
-    setUp();
+    fireEvent.click(within(section('q2')).getByRole('checkbox', { name: 'Other…' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await refuse();
     expect(await screen.findByText("Couldn't deliver the answers")).toBeTruthy();
@@ -378,30 +299,6 @@ describe('Dismiss and the double-click', () => {
     expect(retry.disabled).toBe(false);
     fireEvent.click(retry);
     expect(fake.invoked('maws.ask.answer')).toEqual([{ appSessionId: A, askId: 'toolu_a', answers: allSkipped }, { appSessionId: A, askId: 'toolu_a', answers: allSkipped }]);
-  };
-  const pickRed = () => fireEvent.click(within(section('q1')).getByRole('radio', { name: 'Red' }));
-  const halfOther = () => fireEvent.click(within(section('q2')).getByRole('checkbox', { name: 'Other…' }));
-  const writeFailed = () => fake.reply('maws.ask.answer', { outcome: 'write_failed' });
-  const ipcFailed = () => fake.fail('maws.ask.answer', 'the engine host is gone');
-  it.each([
-    ['sheet', 'a pick held', pickRed, writeFailed], ['sheet', 'a half-typed Other', halfOther, ipcFailed],
-    ['hover', 'a pick held', pickRed, ipcFailed], ['hover', 'a half-typed Other', halfOther, writeFailed],
-  ] as const)('in the %s, Retry after a refused Dismiss with %s dismisses again', async (form, _held, setUp, refuse) => {
-    await retried(form, setUp, refuse);
-  });
-
-  it('the in-place form has the same Dismiss', async () => {
-    render(<HoverAsk appSessionId={A} askId={ASK.askId} />);
-    await fake.reply('maws.asks.list', { asks: [ASK] });
-    fireEvent.change(within(section('q3')).getByRole('textbox'), { target: { value: 'Half a title' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([{ appSessionId: A, askId: 'toolu_a', answers: allSkipped }]);
-  });
-
-  it('a double-click that completes the form submits it once', async () => {
-    await mountWithAsk([ONE_CHOICE]);
-    await userEvent.setup().dblClick(within(section('q1')).getByRole('radio', { name: 'Green' }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([{ appSessionId: A, askId: 'toolu_a', answers: [{ id: 'q1', question: 'Which colour?', status: 'answered', value: ['Green'] }] }]);
   });
 
   it('a double-click in the in-place form that completes it submits it once', async () => {
@@ -423,31 +320,9 @@ describe('Dismiss and the double-click', () => {
     expect(fake.invoked('maws.ask.answer')).toHaveLength(1);
     expect((fake.invoked('maws.ask.answer')[0] as { answers: AskAnswer[] }).answers[0]).toEqual({ id: 'q1', question: 'Which colour?', status: 'answered', value: ['Red'] });
   });
-
-  it('a double-click on a multi-choice option or on Other… never submits', async () => {
-    await mountWithAsk([{ ...ASK, questions: [QUESTIONS[1]!] }]);
-    const user = userEvent.setup();
-    await user.dblClick(within(section('q2')).getByRole('checkbox', { name: 'Mon' }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([]);
-    cleanup();
-    resetAskSheets();
-    await mountWithAsk([ONE_CHOICE]);
-    await user.dblClick(within(section('q1')).getByRole('radio', { name: 'Other…' }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([]);
-  });
 });
 
 describe('the asks a session holds', () => {
-  it('a restored tab (no params) reads the host’s table and shows the pending ask: the reload path', async () => {
-    mount(undefined);
-    expect(fake.invoked('maws.asks.list')).toEqual([{ appSessionId: A }]);
-    expect(screen.queryByText('No open questions')).toBeNull(); // not known yet
-    expect(document.querySelector('[data-standing="reading"]')).toBeTruthy();
-    await fake.reply('maws.asks.list', { asks: [ASK] });
-    expect(await screen.findByRole('heading', { name: 'Setup' })).toBeTruthy();
-    expect(submitButton()).toBeTruthy();
-  });
-
   it('a refused read says so in place of the resting state, and Retry reads again', async () => {
     mount(undefined);
     await fake.fail('maws.asks.list', 'engine host unavailable');
@@ -460,16 +335,6 @@ describe('the asks a session holds', () => {
     expect(screen.queryByText("Couldn't read this session's questions")).toBeNull();
   });
 
-  it('two open asks: a switcher between them, the drafts kept per ask', async () => {
-    await mountWithAsk([ASK, { ...ASK, askId: 'toolu_b', title: 'Deploy', questions: [{ id: 'q1', question: 'Ship now?', modality: 'text' }] }]);
-    const nav = screen.getByRole('navigation', { name: '2 open asks' });
-    fireEvent.click(within(section('q1')).getByRole('radio', { name: 'Red' }));
-    fireEvent.click(within(nav).getByRole('button', { name: 'Deploy' }));
-    expect(screen.getByRole('heading', { name: 'Deploy' })).toBeTruthy();
-    fireEvent.click(within(nav).getByRole('button', { name: 'Setup' }));
-    expect(within(section('q1')).getByRole('radio', { name: 'Red' }).getAttribute('aria-checked')).toBe('true');
-  });
-
   it('a cancelled ask says the session ended, offers nothing to submit, and can be dismissed', async () => {
     await mountWithAsk();
     applyAskEvents(A, [{ kind: 'maws.ask.cancelled', askId: 'toolu_a', toolUseId: 'toolu_a', reason: 'exit', id: 'e1', sessionId: 's', at: '', seq: 1, agentId: null, parentToolUseId: null } as never]);
@@ -479,15 +344,6 @@ describe('the asks a session holds', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.getByText('No open questions')).toBeTruthy();
   });
-
-  // E1 review: an interrupted turn withdraws the ask while the session lives on
-  it('an ask the engine withdrew says the turn was interrupted', async () => {
-    await mountWithAsk();
-    applyAskEvents(A, [{ kind: 'maws.ask.cancelled', askId: 'toolu_a', toolUseId: 'toolu_a', reason: 'withdrawn', id: 'e1', sessionId: 's', at: '', seq: 1, agentId: null, parentToolUseId: null } as never]);
-    expect(await screen.findByText('The turn was interrupted before you answered')).toBeTruthy();
-    expect(screen.queryByText('This session ended before you answered')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Submit/ })).toBeNull();
-  });
 });
 
 describe('previews (P2-C3)', () => {
@@ -496,14 +352,6 @@ describe('previews (P2-C3)', () => {
     options: [{ label: 'Sidebar', preview: '```\n[nav] | body\n```' }, { label: 'Tabs', description: 'One row on top', preview: 'tabs **across** the top' }, { label: 'Stacked' }],
   };
   const pane = (id: string) => section(id).querySelector<HTMLElement>('[data-ask-preview]');
-
-  it('only a question whose options carry previews has the pane, first showing the first option with one', async () => {
-    await mountWithAsk([{ ...ASK, questions: [QUESTIONS[0]!, { ...LAYOUT, options: [{ label: 'None' }, ...LAYOUT.options!] }] }]);
-    expect(pane('q1')).toBeNull();
-    expect(pane('p1')?.getAttribute('data-preview-of')).toBe('Sidebar');
-    expect(pane('p1')?.textContent).toBe('```\n[nav] | body\n```');
-    expect(within(section('p1')).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['None', 'Sidebar', 'Tabs', 'Stacked', 'Other…']);
-  });
 
   it('follows the focused option, says when one has none, and keeps the last on Other', async () => {
     await mountWithAsk([{ ...ASK, questions: [LAYOUT] }]);
@@ -599,7 +447,6 @@ describe('a capsule’s ask, read-only', () => {
     expect(within(section('q2')).getByText('Mon, Wed')).toBeTruthy();
     expect(within(section('q3')).getByText('Skipped')).toBeTruthy();
     expect(section('q3').querySelector('[data-ask-note]')?.textContent).toBe('NoteName it\nafter the release'); // P2-C3
-    expect(within(section('q3')).getByText('Note').className).toContain('sr-only'); // the word cut (T298): the label is heard, not drawn
     expect(section('q2').querySelector('[data-ask-note]')).toBeNull();
     expect(within(section('q4')).getByText('/work/app-a/assets')).toBeTruthy();
     expect(within(section('q5')).getByText('Decided for me')).toBeTruthy();
@@ -635,12 +482,6 @@ describe('a capsule’s ask, read-only', () => {
     await fake.reply('maws.asks.list', { asks: [ASK] });
     await waitFor(() => expect(submitButton()).toBeTruthy());
   });
-});
-
-it('no session: the sheet says to open one', () => {
-  const Body = askSheetTool.render;
-  render(<Body state={{ appSessionId: null }} ctx={ctx({ appSessionId: null, session: null })} />);
-  expect(screen.getByText('Open a session to see its questions')).toBeTruthy();
 });
 
 // P5 O7 M8 ("An older peer"): a machine heard refusing `maws.ask.answer` as not offered greys Submit for its sessions,

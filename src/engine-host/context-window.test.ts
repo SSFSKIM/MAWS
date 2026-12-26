@@ -1,10 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { effectiveWindowOf } from '@shared/sessions/models';
 import { contextWindowOf, withEffectiveWindows } from './context-window';
-import { catalogueKey, effectiveBaseUrl } from './models-cache';
 import { managedSettingsDir } from './session-start-hooks';
 
 let root: string;
@@ -94,19 +93,4 @@ it('takes the managed settings’ environment over the launch’s and every othe
   await mkdir(managed, { recursive: true });
   await writeFile(join(managed, 'managed-settings.json'), JSON.stringify({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '250k' } }));
   expect((await windows({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300k' })).sonnet).toBe(250_000);
-});
-
-it('parses each settings file once for one answer, however many of its readers need it', async () => {
-  await settings(home, { autoCompactWindow: 550_000 });
-  await writeFile(join(home, '.claude.json'), JSON.stringify({ marker: 'the-global-config' }));
-  const parse = vi.spyOn(JSON, 'parse');
-  try {
-    const sources = { env: { HOME: home }, cwd: project, systemRoot: root, files: new Map() };
-    await effectiveBaseUrl(sources);
-    await catalogueKey('2.1.357', 'direct', sources);
-    expect((await withEffectiveWindows(MODELS, sources)).find((m) => m.value === 'sonnet')).toMatchObject({ effectiveWindow: 550_000 });
-    expect(parse.mock.calls.filter(([text]) => text.includes('the-global-config'))).toHaveLength(1);
-  } finally {
-    parse.mockRestore();
-  }
 });

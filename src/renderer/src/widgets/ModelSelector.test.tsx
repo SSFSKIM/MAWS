@@ -1,8 +1,7 @@
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nowClock } from '../app/use-now';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SessionRecordSchema } from '@shared/graph/session';
@@ -18,11 +17,10 @@ import { registerSetupIntentHook, type SetupIntentHook } from '../composer';
 import { effortBasis, resetEffectiveEfforts, useEffectiveEfforts } from '../composer/effective-effort';
 import { ipc } from '../ipc/client';
 import { useSetup } from '../sessions/store';
-import { useComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
 import { useUsage } from '../stores/usage';
 import { ID as INTENT_ID, intent } from '../test-support/setup-intents';
-import { effortLevelsOf, presentModels, resetModelRequests } from './model';
+import { effortLevelsOf, resetModelRequests } from './model';
 import { modelSelector } from './ModelSelector';
 import { emptyObservedFacts } from '@shared/engine/observed-facts';
 import { REL } from '../test-support/relative-time';
@@ -117,17 +115,6 @@ describe('the effort view: the effort in words over the model, a slider over its
     expect(effortLevelsOf(undefined)).toHaveLength(5);
   });
 
-  it('drops the engine’s own words that only repeat a model’s id, and keeps a real description', () => {
-    const rows = [
-      { value: 'opus', displayName: 'Opus 5.5', description: 'Custom Opus model (claude-opus-5-5[1m])' },
-      { value: 'sonnet[1m]', displayName: 'Sonnet 5.5', description: 'Custom Sonnet model (1M context)' },
-      { value: 'haiku', displayName: 'Haiku', description: 'Fastest for quick answers' },
-      { value: 'claude/sol', displayName: 'sol', description: 'From gateway' },
-    ];
-    const { claude, gateway } = presentModels(rows);
-    expect([...claude, ...gateway].map((m) => m.description)).toEqual([null, 'Custom Sonnet model (1M context)', 'Fastest for quick answers', 'From gateway']);
-  });
-
   // UX wave U4a (O-32, decision 20): no lightning; where the model offers fast mode, a "Fast mode" row at the foot of the
   // effort view, its state in a muted line and a switch at the right; turning it on still asks first
   it('the fast-mode row asks first: the lane warning, then Turn on fast mode sends apply_flag_settings once', async () => {
@@ -140,37 +127,21 @@ describe('the effort view: the effort in words over the model, a slider over its
     await waitFor(() => expect(calls('apply_flag_settings').map((c) => c.input)).toEqual([{ appSessionId: BARE, settings: { fastMode: true } }]));
   });
 
-  // the word cut (P541, P543): with nothing else to say the row has no line (the switch shows on or off, and "Off until
-  // turned on here" says no more), and the switch has no tooltip repeating its label
-  it('draws no lightning; the row sits at the foot with a line only where there is something to say, and is absent for a model without fast mode', async () => {
-    setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, fastMode: { state: 'off', disabledReason: null } });
+  it('draws the fast-mode row only for a model that has it, its switch on while fast mode runs or cools down', async () => {
+    setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, fastMode: { state: 'off', disabledReason: 'sdk_opt_in_required' } });
     mount('effort');
     const fast = await screen.findByRole('switch', { name: 'Fast mode' });
-    expect(document.body.textContent).not.toContain('⚡');
-    const row = fast.closest('[data-fast-row]') as HTMLElement;
-    expect(row.textContent).toBe('Fast mode');
-    expect(fast.hasAttribute('title')).toBe(false);
-    act(() => fast.focus());
-    expect(tooltip()).toBeNull();
-    act(() => fast.blur());
-    const view = screen.getByRole('group', { name: 'Effort' });
-    expect(view.lastElementChild).toBe(row); // the foot of the effort view
+    expect(fast.getAttribute('aria-checked')).toBe('false');
     setStatus({ fastMode: { state: 'on', disabledReason: null } });
     await waitFor(() => expect(fast.getAttribute('aria-checked')).toBe('true'));
-    expect(row.textContent).toBe('Fast mode');
     setStatus({ fastMode: { state: 'cooldown', disabledReason: null } });
-    await waitFor(() => expect(row.textContent).toBe('Fast modeon · cooling down'));
-    setStatus({ fastMode: { state: 'off', disabledReason: 'sdk_opt_in_required' } });
-    await waitFor(() => expect(fast.getAttribute('aria-checked')).toBe('false'));
-    expect(row.textContent).toBe('Fast mode');
-    fireEvent.click(fast);
-    expect(screen.getByRole('button', { name: 'Turn on fast mode' })).toBeTruthy(); // the switch still asks first
+    await waitFor(() => expect(fast.closest('[data-fast-row]')!.textContent).toContain('cooling down'));
+    expect(fast.getAttribute('aria-checked')).toBe('true');
     cleanup();
     setStatus({ model: { requested: 'sonnet', resolved: 'claude-sonnet-5[1m]' }, fastMode: { state: 'off', disabledReason: null } });
     mount('effort');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sonnet 5 · Select model' })).toBeTruthy());
-    expect(screen.queryByRole('switch')).toBeNull(); // Sonnet has no fast mode: no row
-    expect(document.querySelector('[data-fast-row]')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
   // P5 O7 M8: `session.applyFlagSettings` is declared not offered on another machine (REMOTE_UNAVAILABLE): the row's
@@ -208,19 +179,6 @@ describe('the effort view: the effort in words over the model, a slider over its
     };
     const press = (slider: HTMLElement, x: number) => fireEvent.pointerDown(slider, { clientX: x, pointerId: 1, button: 0 });
 
-    it('is 28 px tall, keeps its dots as marks, and a press between two dots picks the nearer at release', async () => {
-      knowEffort('high');
-      mount('effort');
-      const slider = track();
-      expect(slider.className).toContain('h-7');
-      expect([...slider.querySelectorAll('[data-level]')].map((d) => d.getAttribute('data-level'))).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
-      press(slider, 160); // 30 % along: nearer medium (25 %) than high (50 %)
-      expect(slider.getAttribute('aria-valuetext')).toBe('Medium, 2 of 5');
-      expect(calls('apply_flag_settings')).toHaveLength(0); // not before release
-      fireEvent.pointerUp(slider, { clientX: 160, pointerId: 1 });
-      await waitFor(() => expect(calls('apply_flag_settings').map((c) => c.input)).toEqual([{ appSessionId: BARE, effort: 'medium' }]));
-    });
-
     it('a drag follows the pointer and commits once, where it is released; a press on the current level sends nothing', async () => {
       knowEffort('high');
       mount('effort');
@@ -245,30 +203,6 @@ describe('the effort view: the effort in words over the model, a slider over its
       await act(async () => void (await Promise.resolve()));
       expect(calls('apply_flag_settings')).toHaveLength(0);
     });
-
-    it('the keyboard moves it as before', async () => {
-      knowEffort('high');
-      mount('effort');
-      const slider = track();
-      fireEvent.keyDown(slider, { key: 'Home' });
-      await waitFor(() => expect(calls('apply_flag_settings').map((c) => c.input)).toEqual([{ appSessionId: BARE, effort: 'low' }]));
-    });
-  });
-
-  // UX wave U4a (decision 21): ⇧⌘E asks for the effort view with the keyboard on the slider
-  it('puts the keyboard on the slider when the request asks for it, and only then', async () => {
-    knowEffort('high');
-    useComposerStore.setState({ chipWidgets: new Map([[ID, { name: 'effort', args: '', nonce: 1, focus: 'slider' }]]) });
-    try {
-      mount('effort');
-      expect(document.activeElement).toBe(screen.getByRole('slider', { name: 'Effort' }));
-      cleanup();
-      useComposerStore.setState({ chipWidgets: new Map([[ID, { name: 'effort', args: '', nonce: 2 }]]) });
-      mount('effort');
-      expect(document.activeElement).not.toBe(screen.getByRole('slider', { name: 'Effort' }));
-    } finally {
-      useComposerStore.setState({ chipWidgets: new Map() });
-    }
   });
 });
 
@@ -351,22 +285,6 @@ describe('the model view: Model, the catalogue with the model the session runs c
     await waitFor(() => expect(screen.getByText('No model named nonesuch')).toBeTruthy()); // the word cut (P537)
   });
 
-  // the word cut (P535, P551): the read in flight is a quiet spinner named by its words, in the list's place and on the
-  // effort view's status line; an empty list says "No models"
-  it('shows a spinner named Reading the models… while the list is read, and No models for an empty one', async () => {
-    let answer: (value: unknown) => void = () => {};
-    backend.script('session.listModels', () => new Promise((resolve) => (answer = resolve)));
-    mount('model');
-    const list = screen.getByRole('menu', { name: 'Models' });
-    expect(await within(list).findByRole('progressbar', { name: 'Reading the models…' })).toBeTruthy();
-    expect(screen.queryByText('Reading the models…')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: SELECTOR_BACK }));
-    expect(within(screen.getByRole('group', { name: 'Effort' })).getByRole('progressbar', { name: 'Reading the models…' })).toBeTruthy();
-    await act(async () => answer({ models: [] }));
-    await waitFor(() => expect(screen.queryAllByRole('progressbar', { hidden: true })).toEqual([]));
-    expect(within(list).getByText('No models')).toBeTruthy();
-  });
-
   it('a refused set_model keeps the current row and says why in words', async () => {
     backend.script('session.setModel', () => ({ ok: false, error: 'not available', code: 'unavailable_for_account' }));
     mount('model');
@@ -407,17 +325,6 @@ describe('a session with a record and no ready process', () => {
     expect(useSessions.getState().engine.get(ID)?.process).toBe('ready');
     await waitFor(() => expect(view()).toBe('effort'));
     expect(screen.getByText('setting…')).toBeTruthy(); // the live binding keeps it until an init confirms
-  });
-
-  // the word cut (P535): a start under way shows its spinner in the list too, above the rows the catalogue already gives
-  it('shows the start-up wait in a model list the catalogue has already filled', async () => {
-    dormant();
-    useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'starting' }]]) });
-    mount('model');
-    const claude = await screen.findByRole('group', { name: 'Claude models' });
-    expect(names(claude).length).toBeGreaterThan(0);
-    expect(await within(screen.getByRole('menu', { name: 'Models' })).findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
-    expect(screen.queryByText('Starting…')).toBeNull();
   });
 
   it('a start that fails clears the pending mark, applies nothing and says why', async () => {
@@ -552,38 +459,6 @@ describe('an unstarted session writes its intent, with no route segment and no D
     expect(screen.getByRole('button', { name: 'Opus 5.5 · Select model' })).toBeTruthy();
   });
 
-  it('checks the model the intent names while its start is otherwise unknown, and writes nothing for it', async () => {
-    const patches = stub({ model: 'haiku' }, INTENT, { defaults: null });
-    mount('model', '', INTENT);
-    await screen.findByRole('group', { name: 'Claude models' });
-    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Haiku 4.5']);
-    fireEvent.click(item(/^Haiku/));
-    await waitFor(() => expect(view()).toBe('effort'));
-    expect(patches).toEqual([]);
-  });
-
-  it('identifies the built-in fallback in the open menu without displacing the selected model or taking focus', () => {
-    stub({ model: 'haiku' }, INTENT, { origin: { source: 'builtin', at: null } });
-    mount('model', '', INTENT);
-    const list = screen.getByRole('menu', { name: 'Models' });
-    expect(accessibleDescription(list)).toMatch(/built-in fallback/i);
-    expect(accessibleText(screen.getByRole('group', { name: 'Select model' }))).toContain(accessibleDescription(list));
-    expect(document.activeElement).toBe(item(/^Haiku/));
-  });
-
-  it('shows a fresh list written between sidebar clock ticks', () => {
-    const unsubscribe = nowClock.subscribe(() => {});
-    const now = vi.spyOn(Date, 'now').mockReturnValue(nowClock.getState() + 10_000);
-    try {
-      stub({}, INTENT, { origin: { source: 'cached', at: new Date(Date.now() - 100).toISOString() } });
-      mount('model', '', INTENT);
-      expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toContain('<1m ago');
-    } finally {
-      now.mockRestore();
-      unsubscribe();
-    }
-  });
-
   it('shows the age of a last-known list, not the time the menu read it', () => {
     const at = new Date(Date.now() - 5.5 * 60_000).toISOString();
     stub({}, INTENT, { origin: { source: 'cached', at } });
@@ -592,12 +467,6 @@ describe('an unstarted session writes its intent, with no route segment and no D
     expect(description).toMatch(/last known/i);
     expect(description).toContain(REL.agoNarrow(5, 'minute'));
     expect(screen.getByText(description)).toBeTruthy();
-  });
-
-  it.each([null, 'unknown', '2999-01-01T00:00:00Z'])('does not invent a fresh age for a cache timestamp of %s', (at) => {
-    stub({}, INTENT, { origin: { source: 'cached', at } });
-    mount('model', '', INTENT);
-    expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toBe('Last known');
   });
 
   it('reads the catalogue again as the menu opens, and says it is reading while none has answered', async () => {

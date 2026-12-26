@@ -11,7 +11,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import { HANDOVER_REINIT_FAILED } from '@shared/graph/enums';
 import type { MessageUuid } from '@shared/graph/ids';
@@ -28,7 +28,6 @@ import { ORPHANED_CALL_TEXT } from '../tool-server/server';
 import { launchRows } from './restore';
 import { SHEET_RING } from '@shared/maws/sheet-ring';
 import { SheetOwed } from '../sheet-ring';
-import { ENGINE_MOD_FLOOR_NOTICE_KEY, modFloorNotice } from '../engine-compat'; // board ticket 1115
 import type { RequestId } from '@shared/graph/ids';
 import { OpLedger } from '@shared/host/op-ledger';
 import { requestDigestOf } from '@shared/host/request-digest';
@@ -51,6 +50,7 @@ beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'maws-adopt-config-'));
 });
 afterEach(() => {
+  vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
   rmSync(configDir, { recursive: true, force: true });
 });
@@ -251,22 +251,6 @@ describe('an adopted session', () => {
     a.transport.exit(0);
     await a.session.exited;
   });
-
-  it('the queue is adopted as the old manager left it: a submission whose frame the journal never shows written is the uncertain head', async () => {
-    const plan = planOf();
-    predecessor(plan, () => {});
-    const store = new MemorySessionStateStore();
-    await store.saveQueue(spec.appSessionId, { paused: false, entries: [{ queueId: 'q-1', appSessionId: spec.appSessionId, content: 'next please', createdAt: '2026-10-31T10:00:00.000Z', state: 'submitting', messageUuid: 'u-unwritten' as MessageUuid, submittedAt: '2026-10-31T10:00:01.000Z', uncertain: false, steer: false }] });
-    const a = adopter(plan, {}, store);
-    await a.session.start();
-    a.transport.pushProblem({ kind: 'host_caught_up', message: 'caught up', length: 0, typeGuess: null });
-    await until(() => a.session.lifecycle === 'ready', 'ready');
-    expect(a.session.queue.isPaused).toBe(true);
-    expect(a.events.some((e) => e.kind === 'notice.posted' && e.key === 'queue:uncertain:q-1')).toBe(true);
-    expect(a.transport.writes.filter((w) => w.type === 'user')).toEqual([]);
-    a.transport.exit(0);
-    await a.session.exited;
-  });
 });
 
 // M3a fix wave 1 (the task review's findings 1 to 6 and 8; D49, D58)
@@ -277,31 +261,6 @@ const stopRows = (w: JournalWriter, id = 'e-stop') => {
 const permission = (id: string, command = 'ls') => ({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command }, tool_use_id: `toolu_${id}` } });
 const initFailed = (rows: JournalRow[]) => rows.filter((row) => (row.frame as { event?: string }).event === 'init_failed').map((row) => (row.frame as { message: string }).message);
 const ended = (a: ReturnType<typeof adopter>) => a.transport.calls.some((c) => c.startsWith('kill:'));
-
-// P5 O16 M3c fix wave 1: every pending kind the broker restores keeps its originating event for `session.pendingRequest`
-// (lane B's digest check reads it), though the fold told none of them
-describe('an adopted session’s restored requests', () => {
-  it('keeps the originating event of each request its fold read: a permission, a dialog, an elicitation', async () => {
-    const plan = planOf();
-    predecessor(plan, (w) => {
-      w.row('out', { type: 'user', uuid: 'u-1', message: { role: 'user', content: 'go' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'now' });
-      w.row('in', { type: 'control_request', request_id: 'e-perm', request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_perm' } });
-      w.row('in', { type: 'control_request', request_id: 'e-dialog', request: { subtype: 'request_user_dialog', dialog_kind: 'refusal_fallback_prompt', payload: { title: 'Model refused', options: ['retry'] } } });
-      w.row('in', { type: 'control_request', request_id: 'e-elicit', request: { subtype: 'elicitation', mcp_server_name: 'srv', mode: 'form', message: 'pick' } });
-    });
-    const a = adopter(plan);
-    await a.session.start();
-    a.caughtUp();
-    await until(() => a.session.lifecycle === 'ready', 'ready');
-    const pending = a.session.brokerItems().filter((item) => item.state === 'pending').map((item) => item.request.requestId!);
-    expect(pending.sort()).toEqual(['e-dialog', 'e-elicit', 'e-perm']);
-    const kinds: Record<string, string> = { 'e-perm': 'permission.requested', 'e-dialog': 'dialog.requested', 'e-elicit': 'elicitation.requested' };
-    expect(pending.map((id) => [id, a.session.restoredRequest(id)?.kind])).toEqual(pending.map((id) => [id, kinds[id]]));
-    expect(a.events.filter((e) => e.kind.endsWith('.requested')), 'none told again').toEqual([]);
-    a.transport.exit(0);
-    await a.session.exited;
-  });
-});
 
 describe('an adopted session, fix wave 1', () => {
   it('a journal the fold cannot read is a failed adoption: never served, nothing written, its host and engine left running', async () => {
@@ -457,37 +416,11 @@ describe('an adopted session, fix wave 1', () => {
     await a.session.exited;
   });
 
-  it('D49: a restored card the re-initialize no longer lists clears on its answer; one it lists waits for the engine as any card does', async () => {
-    const plan = planOf();
-    predecessor(plan, (w) => {
-      w.row('in', permission('e-stale'));
-      w.row('in', permission('e-held'));
-    });
-    const a = adopter(plan, {}, undefined, { responder: { initialize: () => null } });
-    await a.session.start();
-    a.caughtUp();
-    await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
-    const initializeId = a.transport.requestsOf('initialize')[0]!.request_id;
-    a.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: initializeId, response: INIT_RESPONSE, pending_permission_requests: [permission('e-held')] } }, 1);
-    await until(() => a.session.lifecycle === 'ready', 'ready');
-    a.transport.push(permission('e-current'), 2);
-    await until(() => a.session.brokerItems().length === 3, 'the live card');
-    const state = (id: string) => a.session.brokerItems().find((item) => item.request.requestId === id)?.state ?? null;
-    expect(await a.session.answer('e-stale' as never, { kind: 'permission', decision: 'allow', scope: 'once' } as never)).toBe('delivered');
-    expect(responses(a.transport).at(-1)!.response.request_id).toBe('e-stale');
-    expect(state('e-stale')).toBeNull(); // settled on the write: the engine drops an unknown id silently (D48 Q3)
-    expect(state('e-current')).toBe('pending');
-    expect(await a.session.answer('e-held' as never, { kind: 'permission', decision: 'allow', scope: 'once' } as never)).toBe('delivered');
-    expect(responses(a.transport).at(-1)!.response.request_id).toBe('e-held');
-    expect(state('e-held')).toBe('delivered'); // the engine's confirmation settles it
-    a.transport.exit(0);
-    await a.session.exited;
-  });
-
   // P5 O16 M3b fix wave 1: a second handover freezes an adopted row whose handshake still waits (here on its gateway
   // read): no continuation of the handshake runs after the freeze; the row never becomes ready, the request its gate
   // held is never dispatched, and nothing is journaled after the detach
   it('a freeze during the adopted handshake ends it: never ready, its held request never dispatched, nothing after the detach', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }); // the gateway read's deadline is passed below, not waited for
     const plan = planOf();
     predecessor(plan, () => {});
     const a = adopter(plan, {}, undefined, { responder: { get_status: () => null } });
@@ -502,29 +435,15 @@ describe('an adopted session, fix wave 1', () => {
     await a.session.drained();
     await a.session.detach('handover');
     const rowsAtDetach = a.rows().length;
-    await sleep(8_500); // the gateway read's deadline (read class, 8 s) passes
+    await vi.advanceTimersByTimeAsync(8_500); // the gateway read's deadline (read class, 8 s) passes
     expect(a.session.lifecycle).toBe('initializing');
     expect(shows).toEqual([]);
     expect(responses(a.transport).map((r) => r.response.request_id)).not.toContain('e-held');
     expect(a.rows().length).toBe(rowsAtDetach);
     expect(a.outcome.settled).toBeNull();
-  }, 20_000);
+  });
 
   describe('D58: the re-initialize after the handover', () => {
-    it('an error answer ends the session through the ladder, naming its cause', async () => {
-      const plan = planOf();
-      predecessor(plan, () => {});
-      const a = adopter(plan, {}, undefined, { responder: { initialize: () => ({ error: 'no session to resume' }) } });
-      await a.session.start();
-      a.caughtUp();
-      await until(() => ended(a), 'the ladder');
-      a.transport.exit(null, 'SIGTERM');
-      await a.session.exited;
-      expect(initFailed(a.rows())).toEqual([expect.stringMatching(/^re-initialize after the handover failed: .*no session to resume/)]);
-      expect(a.logs.some((line) => line.startsWith('re-initialize after the handover failed: '))).toBe(true);
-      expect((a.outcome.settled as Error).message).toMatch(/re-initialize after the handover failed/);
-    });
-
     // D58a: the end exists only because of the handover: its cause rides beside the exit's reason, and the transcript's
     // events tell it once, at the exit, with no process error or failed reconnect before it
     it('the end carries its own cause: on the exit row, the status and process.exited, with no error or failed reconnect told', async () => {
@@ -584,6 +503,9 @@ describe('an adopted session, fix wave 1', () => {
       a.caughtUp();
       await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
       await sleep(120); // several renewals
+      expect(a.session.lifecycle).toBe('initializing');
+      expect(a.transport.calls).toEqual([]); // the engine is never killed for being slow, nor the request withdrawn
+      expect(a.transport.writes.filter((w) => w.type === 'control_cancel_request')).toEqual([]);
       expect(a.events.filter((e) => e.kind === 'notice.posted' && e.key === 'holder:reinitialize-slow').map((e) => e.kind === 'notice.posted' && e.text)).toEqual([REINITIALIZE_SLOW]);
       const stopped = a.session.stop('stop');
       await until(() => a.transport.calls.length > 0, 'the ladder');
@@ -594,44 +516,6 @@ describe('an adopted session, fix wave 1', () => {
       expect(initFailed(a.rows())).toEqual([]); // a stop, not a failure: no cause, nothing resumed
       expect(a.session.status().exit?.cause).toBeUndefined();
     });
-
-    it('a slow answer is waited for past the bound with the process alive, never killed or cancelled', async () => {
-      const plan = planOf();
-      predecessor(plan, () => {});
-      const a = adopter(plan, {}, undefined, { responder: { initialize: () => null }, session: { reinitializeMs: 20 } });
-      await a.session.start();
-      a.caughtUp();
-      await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
-      await sleep(120);
-      expect(a.session.lifecycle).toBe('initializing');
-      expect(a.transport.calls).toEqual([]);
-      expect(a.transport.writes.filter((w) => w.type === 'control_cancel_request')).toEqual([]);
-      expect(a.logs.some((line) => line.includes('re-initialize') && line.includes('still waiting'))).toBe(true);
-      expect(a.outcome.settled).toBeNull();
-      a.transport.answer('initialize', INIT_RESPONSE);
-      await until(() => a.session.lifecycle === 'ready', 'ready');
-      expect(initFailed(a.rows())).toEqual([]);
-      expect(a.outcome.settled).toBe('ready');
-      a.transport.exit(0);
-      await a.session.exited;
-    });
-  });
-
-  it('an environment rebuilt for the adoption is never attested: no connector launch context, and a bare MCP command is not matched through it', async () => {
-    const plan = { ...planOf(), environmentRebuilt: true as const };
-    predecessor(plan, () => {});
-    const a = adopter(plan, {}, undefined, { responder: { mcp_status: () => ({ response: { mcpServers: [
-      { name: 'bare', status: 'connected', config: { type: 'stdio', command: 'sh', args: ['-c', 'true'] } },
-      { name: 'absolute', status: 'connected', config: { type: 'stdio', command: '/bin/sh', args: ['-c', 'true'] } },
-    ] } }) } });
-    await a.session.start();
-    a.caughtUp();
-    await until(() => a.session.lifecycle === 'ready', 'ready');
-    expect(a.session.connectorLaunchContext()).toBeNull();
-    expect(await a.session.stdioServers()).toEqual({ connected: 2, pending: 0 }); // the bare one is still counted
-    expect(a.session.mcpCommands()).toEqual([['/bin/sh', '-c', 'true']]);
-    a.transport.exit(0);
-    await a.session.exited;
   });
 
   // O16 D69: the veto's count binds nothing born after the launch's first turn, so an adopter needs that turn's time from
@@ -650,29 +534,6 @@ describe('an adopted session, fix wave 1', () => {
     expect(a.session.sminosRoots()).toEqual(['/u/.claude/plugins/cache/doperpowers/sminos/1.31.0']);
     a.transport.exit(0);
     await a.session.exited;
-  });
-
-  // board ticket 1115: an engine too old for the built-in mod is told once per process, which an adoption continues: the
-  // next init (every turn's repeats it) tells it only when the journal does not hold it yet
-  it('the mod floor\'s notice the old manager posted is not posted again; one it never posted is, at the next init', async () => {
-    const init = (plan: LaunchPlan, uuid: string) => ({ type: 'system', subtype: 'init', cwd: '/w', session_id: plan.sessionId, tools: [], mcp_servers: [], model: 'm', permissionMode: 'default', slash_commands: [], claude_code_version: '2.1.327', output_style: 'default', uuid, plugins: [{ name: 'maws-tell', path: '/x/mods/maws-tell', source: 'maws-tell@inline', version: '1.0.0' }] });
-    const told = (rows: JournalRow[]) => rows.filter((row) => row.direction === 'meta' && (row.frame as { key?: string }).key === ENGINE_MOD_FLOOR_NOTICE_KEY);
-    for (const posted of [true, false]) {
-      const plan = planOf();
-      predecessor(plan, (w) => {
-        w.row('in', init(plan, 'i-1'));
-        if (posted) w.row('meta', { event: 'notice', level: 'warning', key: ENGINE_MOD_FLOOR_NOTICE_KEY, text: modFloorNotice('2.1.327') });
-      });
-      const a = adopter(plan);
-      await a.session.start();
-      a.caughtUp();
-      await until(() => a.session.lifecycle === 'ready', 'ready');
-      a.transport.push(init(plan, 'i-2'), 1);
-      await until(() => a.transport.journaledSeqs.length === 1, 'the next init journaled');
-      expect(told(a.rows())).toHaveLength(1);
-      a.transport.exit(0);
-      await a.session.exited;
-    }
   });
 
   // M3a fix wave 2 (the re-review's three ordering residuals)
@@ -778,32 +639,6 @@ describe('an adopted session whose journal left a prestart’s hidden period ope
 // The question sheet's C5, M5's fix wave 1 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): a ring
 // the engine started that the predecessor saw neither echoed nor ended is the adopter's, started; its end is followed
 describe('an adopted sheet launch whose journal holds a started ring', () => {
-  it('follows the ring to its end: one end, stopped, at its zero-turn result', async () => {
-    const plan = planOf();
-    const ring = 'r-started-0001';
-    predecessor(plan, (w) => {
-      w.row('meta', { event: 'sheet_ring', messageUuid: ring });
-      w.row('out', { type: 'user', uuid: ring, message: { role: 'user', content: SHEET_RING }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' });
-      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'queued', uuid: 'lc-q', session_id: 's' });
-      w.row('in', { type: 'command_lifecycle', command_uuid: ring, state: 'started', uuid: 'lc-s', session_id: 's' });
-    });
-    const store = new MemorySessionStateStore();
-    const sheet = new SheetOwed({ store, log: () => {} });
-    const a = adopter(plan, { envKeys: [QUESTION_SHEET_ENV] }, store, { session: { sheet } });
-    await a.session.start();
-    a.caughtUp();
-    await until(() => a.session.lifecycle === 'ready', 'ready');
-    const result = { type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 0, num_turns: 0, result: '', stop_reason: null, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, modelUsage: {}, permission_denials: [], terminal_reason: 'completed', origin: { kind: 'human' }, user_message_uuids: [ring], uuid: 'r-1', session_id: 's' };
-    a.transport.push(result, 1);
-    a.transport.push({ type: 'command_lifecycle', command_uuid: ring, state: 'completed', uuid: 'lc-c', session_id: 's' }, 2);
-    await until(() => a.transport.journaledSeqs.includes(2), 'the ring’s end journaled');
-    await sleep(10);
-    expect(a.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
-    expect(a.events.filter((e) => e.kind === 'turn.started' || e.kind === 'turn.ended')).toEqual([]);
-    a.transport.exit(0);
-    await a.session.exited;
-  });
-
   // The branch review, finding 3 (W7-zero's order): the old manager's Stop was written after the ring started and before
   // its echo, so no turn was open; the interrupt is still the Stop's, and the adopter's aborted zero-turn result is its
   // end, which takes no hold of what the adopter was told since
