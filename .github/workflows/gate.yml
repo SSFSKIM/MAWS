@@ -103,12 +103,13 @@ env:
     settings transcript terminal code agents widgets c7 scm c12 available document document-app presentations
     design-systems browser-cua browser-chrome desk-web design dashboard connectors connectors-direct connectors-oauth delivery
     discover supervisor-daemon daemon-unit machines lane-a remote sheet-page ssh-add fleet-web
-  # The groups §3.1's table found green on a Linux runner, the only ones a Linux lane takes (never by default). desk-web
+  # The groups that run green on a Linux runner, the only ones a Linux lane takes (never by default). None drives
+  # Electron: the five that did hang there at the app's close (Decision Log 168). desk-web
   # (DC5): the desk's web app in a browser, against its DX3 double, which needs no Electron and no Mac. sheet-page (the
   # question sheet's C4, T24): the local page in a browser, against the built mawsd as a process under plain Node.
   # fleet-web (Fleet View FV1): the hosted site in a browser at its own https origin, its Workers and the hub's in one
   # Miniflare under plain Node.
-  LINUX_E2E: library artifacts available tools agents desk-web sheet-page fleet-web
+  LINUX_E2E: desk-web sheet-page fleet-web
   # The Linux groups that drive no Electron, so the pool's containers, where Electron would lose its sandbox, can run
   # them. They never take the Mac, whatever the lane: they run on the pool when class 1a does, else on the hosted Linux
   # runner (Decision Log 68; on a Mac desk-web's suite drives the system Google Chrome, whose TCC prompts held the mini,
