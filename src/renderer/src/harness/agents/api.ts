@@ -12,6 +12,7 @@ export type AgentsFakeId = 'A' | 'B';
 
 // The Subagents drill-in as shown, null while the lists are.
 export interface SubagentsView {
+  agents: { agentId: string; waiting: boolean }[]; // the Running section's agent rows
   drillIn: {
     header: string; // the agent's title
     relay: { disabled: string | null };

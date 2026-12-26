@@ -66,9 +66,11 @@ function subagents(): SubagentsView | null {
   const body = bodyOf('subagents');
   if (!body) return null;
   const agent = body.querySelector<HTMLElement>('[data-view="agent"]');
-  if (!agent) return { drillIn: null };
+  const agents = [...body.querySelectorAll<HTMLElement>('section[data-section="running"] [data-agent-row]')].map((row) => ({ agentId: row.dataset.agentRow!, waiting: row.dataset.waiting !== undefined }));
+  if (!agent) return { agents, drillIn: null };
   const box = agent.querySelector('textarea');
   return {
+    agents,
     drillIn: {
       header: text(agent.querySelector('h2')),
       relay: { disabled: box?.disabled || box?.readOnly ? box.placeholder : null }, // greyed: disabled, or read-only keeping Tab for its tip (board ticket 815)
