@@ -15,7 +15,7 @@ import { endpointOf } from '../../../test/support/rw/x2';
 import { B_NAME, startRemoteScene } from '../remote-scene';
 import { linkOf } from '../remote-latency-page';
 import type { Native } from './native';
-import { beginPressure, calibrate, link, watch } from './route';
+import { beginPressure, calibrate, link } from './route';
 import { isolated, scratchHome } from './source';
 
 export type Driver = {
@@ -117,7 +117,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       const devOrg = scene && route ? scene.devOrgDir(route.direct) : null;
       let responder: MawsLaunch | undefined;
       let clientRoot = initialRoot;
-      const open = async (second=false) => {
+      const open = async (second=false,watched=false) => {
         let requireFirst=join(probes,!scene || offline ? 'local-wire.cjs' : 'watch-main.cjs');
         if (transition) {
           const config={entry:join(clientRoot,'out/main/mawsd.js'),userData:a,preload};
@@ -134,6 +134,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
             MAWS_MACHINE_NAME:second ? 'C' : 'A',
             ...(peerBackground && {MAWS_E2E_REMOTE_CARRIER:'relay'}),
+            ...(watched && {RW_WATCH_LINKS:'1'}), // the restore is judged by the channels it takes from its start
             ...(!second && {SMINOS_HOME:clientHome}),
           },
         });
@@ -159,7 +160,6 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let cut = false;
       let restored:ReturnType<NativeRoute['afterCut']> | undefined;
       let confirmed:Promise<boolean> | undefined;
-      let watched:Promise<void> | undefined;
       let reader:'attached'|'detached'|undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
@@ -179,12 +179,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           await app.app.close();
           closed = true;
           await beforeLaunch?.();
-          app = await open();
+          app = await open(false,cut || !!restored);
           closed = false;
-          if (scene && !offline && (cut || restored)) {
-            watched = watch(app,scene.b.ref);
-            watched.catch(() => {}); // the confirmation's to report
-          }
           return app;
         },
         async transition(){
@@ -287,7 +283,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           }
           if (remote && restored && route && carried) {
             const revision = route.revision;
-            confirmed = Promise.resolve(watched).then(() => link(app,carried)).then(restored)
+            confirmed = link(app,carried).then(restored)
               .then(() => route.revision === revision, () => false);
           }
           remaining--;

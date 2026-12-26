@@ -27,7 +27,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
 import { journeys, warm } from './journeys';
 import { runNative, type Driver, type Slot } from './rig';
-import { beginPressure, calibrate, link, watch } from './route';
+import { beginPressure, calibrate, link } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
 type Start = {project:string;cwd:string;proof:string};
@@ -104,13 +104,13 @@ async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:A
   mkdirSync(home,{mode:0o700});
   const sminos = join(root,'mws-client');
   mkdirSync(sminos,{mode:0o700});
-  return async (build = m.roots.product) => {
+  return async (build = m.roots.product,watched = false) => {
     const config = {bundle:join(build,'out/main'),socket,host,ref,address,alternates:m.pair.alternates,port,direct:route.direct};
     writeFileSync(preload,'require('+JSON.stringify(join(REPO_ROOT,'test/support/rw/watch-main.cjs'))+'); require('+JSON.stringify(factory)+').install('+JSON.stringify(config)+');\n',{mode:0o600});
     const opened = await launchMaws({
       root:build,privateEvidence:true,hostReady,userData:join(m.roots.scratch,role),requireFirst:preload,keepConfigHome:true,
       env:{HOME:home,TMPDIR:root,SMINOS_HOME:sminos,MAWS_MACHINE_NAME:'rw-'+role,
-        ...(!route.direct && {MAWS_E2E_REMOTE_CARRIER:'relay'})},
+        ...(!route.direct && {MAWS_E2E_REMOTE_CARRIER:'relay'}),...(watched && {RW_WATCH_LINKS:'1'})},
     });
     add(opened.cleanup);
     opened.page.setDefaultTimeout(60_000);
@@ -217,7 +217,6 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     const wire = wireWindows(() => route.carrierBytes + (other?.carrierBytes ?? 0));
     let restored:ReturnType<NativeRoute['afterCut']>|undefined;
     let confirmed:Promise<boolean>|undefined;
-    let watched:Promise<void>|undefined;
     let remaining = stream.length;
     let observerLink:ReturnType<typeof link>|undefined;
     let responderLink:ReturnType<typeof link>|undefined;
@@ -242,11 +241,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         await app.app.close();
         launches++;
         await beforeLaunch?.();
-        app = await open(build);
-        if (cuts) {
-          watched = watch(app,m.pair.ref);
-          watched.catch(() => {}); // the confirmation's to report
-        }
+        app = await open(build,cuts > 0);
         return app;
       },
       async transition(){
@@ -302,7 +297,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
           if (restored) {
             const revision = route.revision;
             const confirm = restored;
-            confirmed = Promise.all([observerLink,watched]).then(([seen]) => {
+            confirmed = observerLink.then(seen => {
               check(seen && revision === route.revision);
               confirm(seen);
               return true;

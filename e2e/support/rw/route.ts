@@ -28,17 +28,6 @@ export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:strin
   },{ref,name,mark});
 }
 
-// An app launched while its route is cut: its link's record starts as soon as it has the link, not once that is up.
-export async function watch({app}:{app:ElectronApplication},ref:string) {
-  await app.evaluate(async (_electron,ref)=>{
-    for (const until = Date.now()+60_000; Date.now() < until; await new Promise(resolve=>setTimeout(resolve,10))) {
-      const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
-      if (bench?.machines().some(entry=>entry.ref===ref)) return bench.mark(ref);
-    }
-    throw new Error('no link to watch');
-  },ref);
-}
-
 // On restores or cold setup use another matched scene, not the disconnected
 // or cold subject. Sample the returned closure at release, not at final paint.
 export async function calibrate(route: NativeRoute, app: ElectronApplication, ref: string, barrier: string) {
