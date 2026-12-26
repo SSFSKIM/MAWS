@@ -10,6 +10,7 @@ import { launchOf } from '../../test/support/launches';
 import type { SessionEvent } from '@shared/graph/events';
 import { isLight, LARGE_HEAD, LIGHT_HEAD, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
+import { artifactTitlesOf } from '../renderer/src/transcript/model/cells';
 import { rowsOf, withAllExpanded } from '../renderer/src/transcript/model/derive';
 import { applyEvents, createState, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
 import { LightLaunch, NEWEST_BYTES, type Opening } from './light-launch';
@@ -102,6 +103,8 @@ describe('an opening of a made-up launch', () => {
       const { events: opened } = light.opening();
       const whole = read(events).state;
       expect(standingOf(read(opened).state), name).toEqual(standingOf(whole));
+      const called = (state: TranscriptState) => [...state.turns.values()].map((turn) => artifactTitlesOf(turn.events)); // which a later turn's rows read
+      expect(called(read(opened).state), name).toEqual(called(whole));
 
       const cut = new Set(opened.filter(isLight).map((event) => event.id));
       const held = new Set([...whole.turns].flatMap(([id, turn]) => ([...turn.events, ...[...turn.children.values()].flat()].some((event) => cut.has(event.id)) ? [] : [id])));

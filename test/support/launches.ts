@@ -476,12 +476,12 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   prompt();
   for (let n = 0; n < acts && !exited; n += 1) {
     if (later.length > 0 && chance(0.35)) due();
-    const act = one([call, call, call, artifact, artifact, tell, () => block('text'), () => block('text'), () => block('thinking'), agent, again, shell, question, ask, sheet, plan, steer, other, other, asks, peer, finishTurn, prompt, interrupt]);
+    const act = one([call, call, call, artifact, artifact, tell, () => block('text'), () => block('text'), () => block('thinking'), agent, again, shell, question, ask, sheet, plan, steer, other, other, other, asks, peer, finishTurn, prompt, interrupt]);
     // work of the model's needs a turn
     if (turn === null && ![other, asks, peer, prompt].includes(act)) prompt();
     act();
     if (chance(0.03)) rewind();
-    if (chance(0.01)) {
+    if (chance(0.02)) {
       row();
       emit('boundary.reset', { newConversationId: id('conversation'), trigger: 'clear' });
     }
