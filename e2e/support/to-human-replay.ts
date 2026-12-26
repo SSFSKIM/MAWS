@@ -1,14 +1,7 @@
-// P2-C (M6): the replay journal e2e/to-human.spec.ts answers a question over. It is the launch main's replay seam
-// (MAWS_E2E_REPLAY_FIXTURES) gives the session's first Send, so the launch is a decided one (Design §2) and sets the
-// session's watermark. C3's handshake prelude answers as a direct session's; the rest are frames of the M5 fixture
-// (test/fixtures/engine/p2c-report-marks.jsonl: U2 S13's init, tool call, tool result, text and result) with only
-// content, ids and times changed, and the steer's lifecycle as pass3/steer-next.jsonl records one (`queued`, then
-// `started` once the engine folds it into the running turn, `completed` at the turn's end). Two human turns:
-//   1. a must-read, then the turn ends;
-//   2. a question with two choices, then a Bash call left running. The replay holds at the answer's `next` steer, which
-//      the card writes when the person clicks a choice; after its `queued`, it holds again at a `get_context_usage` of
-//      the test's own (reads.jsonl seq 56-57, as e2e/composer.spec.ts's held rewind does), so the card reads Queued until
-//      the test lets the engine start it. Then the tool result, the steer's `started`, a short reply and the turn's end.
+// The replay journals of e2e/to-human.spec.ts. Each is the launch main's replay seam (MAWS_E2E_REPLAY_FIXTURES) gives the
+// session's first Send, so the launch is a decided one (P2-C's Design §2) and sets the session's watermark. C3's handshake
+// prelude answers as a direct session's; the rest are frames of the M5 fixture (test/fixtures/engine/p2c-report-marks.jsonl:
+// U2 S13's init, tool call, tool result, text and result) with only content, ids and times changed.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './launch';
@@ -17,23 +10,12 @@ import { directStatus, PRELUDE_STATUS_ANSWER } from './side-replay';
 type Row = { seq: number; direction: 'in' | 'out' | 'meta'; at: string; frame: Record<string, unknown> };
 const rowsOf = (path: string): Row[] => readFileSync(join(REPO_ROOT, path), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Row);
 
-export const TO_HUMAN = {
-  style: 'doperpowers:to-human', // P4-R7z: the plugin's style, under which it registers its message tool, carries the lane
-  first: 'Tell me the one thing I must not miss about the migration.',
-  second: 'Ask me which README tone to use, then run the tests.',
-  essential: 'The migration drops the legacy_users table. Back it up before you run it.',
-  question: 'Which tone should the README use?',
-  recommended: 'Concise reference style',
-  other: 'Friendly guide style',
-  reply: 'Using the concise reference style.',
-};
-
 const m5 = () => rowsOf('test/fixtures/engine/p2c-report-marks.jsonl');
 // The engine session the journal's frames name: main's replay seam pins it, so the session on disk the test resumes
 // carries it too.
 export const toHumanSessionId = (): string => m5().find((row) => row.seq === 8)!.frame.session_id as string;
 
-// The row writer both journals share (P2-C2): `push` dates each row 50 ms after the last, from `startAt`; the helpers
+// The row writer the journals share (P2-C2): `push` dates each row 50 ms after the last, from `startAt`; the helpers
 // write the frames a turn is made of, in the M5 fixture's shapes, under its engine session.
 function scribe(startAt: number) {
   const rows0 = m5();
@@ -77,62 +59,9 @@ function scribe(startAt: number) {
 // `startAt`: the first row's time. A replayed event keeps its row's time, and a mark raises an attention item only when
 // its message comes at or after the session's watermark (its first lane-on launch, Design §5), so the test dates the
 // rows after the launch it is about to make.
-export function toHumanJournal(dir: string, startAt: number): string {
-  const { frame, push, now, id, lifecycle, running, prompt, echo, text, result, prelude, write } = scribe(startAt);
-  const reads = rowsOf('spikes/protocol-probe/fixtures/reads.jsonl');
-
-  push('meta', { event: 'provenance', charter: 'docs/charter.md', child: 'P2-C', spec: 'docs/doperpowers/plans/2026-10-08-p2-c-to-human.md', source: 'test/fixtures/engine/p2c-report-marks.jsonl', note: 'Synthetic (P2-C M6), built by e2e/support/to-human-replay.ts for e2e/to-human.spec.ts.' });
-  prelude();
-
-  // Turn 1: a must-read
-  const u1 = id(1);
-  prompt(u1, TO_HUMAN.first);
-  running('running');
-  lifecycle(u1, 'queued');
-  lifecycle(u1, 'started');
-  push('in', { ...frame(8), permissionMode: 'default', output_style: TO_HUMAN.style }); // the session's own mode and style (the test's settings say so): nothing to correct
-  echo(u1, TO_HUMAN.first);
-  const essential = `<essential>\n${TO_HUMAN.essential}\n</essential>`;
-  text('msg_01P2cM6Essential', id(2), essential, u1);
-  result(u1, essential);
-  lifecycle(u1, 'completed');
-  running('idle');
-
-  // Turn 2: a question, then a tool left running while the person answers
-  const u2 = id(3);
-  prompt(u2, TO_HUMAN.second);
-  running('running');
-  lifecycle(u2, 'queued');
-  lifecycle(u2, 'started');
-  echo(u2, TO_HUMAN.second);
-  text('msg_01P2cM6Question', id(4), `<need-input>${TO_HUMAN.question}\n<choice recommended>${TO_HUMAN.recommended}</choice>\n<choice>${TO_HUMAN.other}</choice>\n</need-input>`, u2);
-  const tool = frame(10);
-  Object.assign(tool, { uuid: id(5), user_message_uuid: u2, user_message_uuids: [u2] });
-  Object.assign(tool.message as Record<string, unknown>, { id: 'msg_01P2cM6Tool', content: [{ type: 'tool_use', id: 'toolu_01P2cM6Tests', name: 'Bash', input: { command: 'sleep 20 && pnpm test', description: 'Run the tests' } }] });
-  push('in', tool);
-  const answer = id(6); // the card's answer, written as a `next` steer while the turn runs
-  prompt(answer, `Answering "${TO_HUMAN.question}": ${TO_HUMAN.recommended}`, 'next');
-  lifecycle(answer, 'queued');
-  push('out', reads.find((row) => row.seq === 56)!.frame); // held: the test's own read lets the engine go on
-  push('in', reads.find((row) => row.seq === 57)!.frame);
-  const toolResult = frame(11);
-  Object.assign(toolResult, { uuid: id(7), timestamp: now(), tool_use_result: { stdout: 'Tests 12 passed (12)', stderr: '', interrupted: false, isImage: false, noOutputExpected: false } });
-  Object.assign(toolResult.message as Record<string, unknown>, { content: [{ tool_use_id: 'toolu_01P2cM6Tests', type: 'tool_result', content: 'Tests 12 passed (12)', is_error: false }] });
-  push('in', toolResult);
-  echo(answer, `Answering "${TO_HUMAN.question}": ${TO_HUMAN.recommended}`);
-  lifecycle(answer, 'started');
-  const reply = `<to-human>\n${TO_HUMAN.reply}\n</to-human>`;
-  text('msg_01P2cM6Reply', id(8), reply, answer);
-  result(u2, reply);
-  lifecycle(answer, 'completed');
-  lifecycle(u2, 'completed');
-  running('idle');
-
-  return write(dir, 'p2c-to-human');
-}
 
 // P2-C2 start: the journal of a session whose user output style declares a message-tool contract (P4-R7z: 6, the
-// plugin's, with its message tool), for e2e/to-human.spec.ts's supplement case. The launch is the decided one, as above.
+// plugin's, with its message tool), for e2e/to-human.spec.ts's supplement case. The launch is the decided one, as the head says.
 // The engine reports the style it was given (`output_style`, so no mismatch is recorded) and the host's `maws` server,
 // whose MCP handshake it runs between MAWS's `initialize` and its answer; the handshake, the async ask and the steer
 // the sheet's answer writes are the frames of pass3/p1-maws-ask-async.jsonl (seq 4 to 20, 95, 104 to 107, 120) with only
@@ -245,8 +174,7 @@ export function supplementJournal(dir: string, startAt: number): string {
 // P2-C2 end
 
 // UX wave U2b (M6; docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, §M): the journal of e2e/to-human.spec.ts's
-// record-line scene, built as `toHumanJournal` is (the M5 fixture's frames, invented content, the launch the decided
-// one). Two human turns, three stretches of work:
+// record-line scene (the M5 fixture's frames, invented content, the launch the decided one). Two human turns, three stretches of work:
 //   1. a Bash call, then a message; a second Bash call, then a message; the turn ends (two closed stretches);
 //   2. a third Bash call left running: the replay holds at a `get_context_usage` of the test's own (reads.jsonl seq 56
 //      to 57) while that stretch grows; then its result, a message and the turn's end.
@@ -287,7 +215,7 @@ export function summaryJournal(dir: string, startAt: number): string {
   running('running');
   lifecycle(u1, 'queued');
   lifecycle(u1, 'started');
-  push('in', { ...frame(8), permissionMode: 'default', output_style: TO_HUMAN.style });
+  push('in', { ...frame(8), permissionMode: 'default', output_style: SUPPLEMENT.style });
   echo(u1, SUMMARY.first);
   call(u1, id(2), 'msg_01U2bM6Tree', SUMMARY.calls.tree, { command: 'git status --short', description: SUMMARY.lines.tree });
   callResult(id(3), SUMMARY.calls.tree, '');
@@ -316,38 +244,4 @@ export function summaryJournal(dir: string, startAt: number): string {
   running('idle');
 
   return write(dir, 'u2b-summary');
-}
-
-// UX wave U2b (the cross-build scenes' fix, 2026-11-19 (UTC)): the resume journal of e2e/cross-build.spec.ts's to-human
-// scenes, so that the live launch carries what the window draws. A live session's history is its stream (session.events
-// answers a running session from its journal, with no `earlier` cursor), so a seeded transcript alone draws nothing while
-// the launch runs. After the handshake, one human turn: the prompt the scene sends, a Bash call and its result, then a
-// message to the person; then a second prompt no one sends, at which the replay holds, so the launch stays up. `cwd`: the
-// scene's repository, which the init names as the session's folder.
-export function exchangeJournal(dir: string, startAt: number, turn: { cwd: string; prompt: string; call: string; line: string; said: string }): string {
-  const { frame, push, now, id, lifecycle, running, prompt, echo, text, result, prelude, write } = scribe(startAt);
-  push('meta', { event: 'provenance', charter: 'docs/charter.md', child: 'UX wave U2b', spec: 'docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md', source: 'test/fixtures/engine/p2c-report-marks.jsonl', note: 'Synthetic (UX wave U2b), built by e2e/support/to-human-replay.ts for e2e/cross-build.spec.ts.' });
-  prelude();
-  const u1 = id(1);
-  prompt(u1, turn.prompt);
-  running('running');
-  lifecycle(u1, 'queued');
-  lifecycle(u1, 'started');
-  push('in', { ...frame(8), cwd: turn.cwd, permissionMode: 'default', output_style: TO_HUMAN.style });
-  echo(u1, turn.prompt);
-  const tool = frame(10);
-  Object.assign(tool, { uuid: id(2), user_message_uuid: u1, user_message_uuids: [u1] });
-  Object.assign(tool.message as Record<string, unknown>, { id: 'msg_01U2bXbTree', content: [{ type: 'tool_use', id: turn.call, name: 'Bash', input: { command: 'git status --short', description: turn.line } }] });
-  push('in', tool);
-  const toolResult = frame(11);
-  Object.assign(toolResult, { uuid: id(3), timestamp: now(), tool_use_result: { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false } });
-  Object.assign(toolResult.message as Record<string, unknown>, { content: [{ tool_use_id: turn.call, type: 'tool_result', content: '', is_error: false }] });
-  push('in', toolResult);
-  const said = `<message>\n${turn.said}\n</message>`;
-  text('msg_01U2bXbSaid', id(4), said, u1);
-  result(u1, said);
-  lifecycle(u1, 'completed');
-  running('idle');
-  prompt(id(5), 'A prompt no one sends: the replay holds here.');
-  return write(dir, 'u2b-exchange');
 }

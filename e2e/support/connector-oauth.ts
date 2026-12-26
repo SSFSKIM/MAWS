@@ -20,7 +20,7 @@
 // app's own safeStorage (under the mock keychain the scene has proved, its fixed password), `writeLegacySealed` writes
 // it in the store's format 1 envelope, and `unopenableLegacy` is the negative case's file, a format 1 header over bytes
 // no safeStorage sealed.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,7 +34,7 @@ import {
 import { isAlive } from './processes';
 import { assertEngineKeychainEnv, assertNoKeychainPrompt, SECURITY_MS, securityAgentRunning, type PromptProbe } from './keychain-guard';
 
-export const OAUTH_SERVER = join(__dirname, 'connector-oauth-server.mjs');
+const OAUTH_SERVER = join(__dirname, 'connector-oauth-server.mjs');
 
 export interface OAuthFixturePaths {
   id: string;
@@ -390,25 +390,4 @@ export function writeLegacySealed(directory: string, connectionId: string, base6
   chmodSync(temporary, 0o600);
   renameSync(temporary, path);
   return path;
-}
-
-// P5 O4 M4: a version 1 record's JSON with no server behind it, for a scene that needs a grant to adopt but signs
-// nothing in (e2e/cross-build.spec.ts): the shape the adoption validates (src/services/connectors/oauth-store.ts, the
-// SDK's metadata and registration schemas), on example.org's names, its tokens random placeholders no server minted.
-export function placeholderGrantText(connectionId: string, server = 'xb-grant'): string {
-  const at = Date.now();
-  const issuer = 'https://auth.example.org';
-  const redirectUri = 'http://127.0.0.1:53100/callback';
-  return JSON.stringify({
-    version: 1,
-    connectionId,
-    identity: { requestUrl: 'https://mcp.example.org/mcp', server, scope: 'user', configPath: '/nonexistent/.claude.json', entryPath: ['mcpServers', server] },
-    issuer,
-    resource: 'https://mcp.example.org',
-    redirectUri,
-    authorizationServer: { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, response_types_supported: ['code'] },
-    client: { client_id: `xb-${connectionId}`, redirect_uris: [redirectUri] },
-    tokens: { accessToken: randomBytes(24).toString('hex'), refreshToken: randomBytes(24).toString('hex'), tokenType: 'Bearer', obtainedAt: at },
-    savedAt: at,
-  });
 }

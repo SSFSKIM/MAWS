@@ -6,7 +6,6 @@ import type { HarnessApi } from './api';
 import type { openTerminal } from '../tools/terminal';
 import type { ProbeApi } from './terminal/Probe';
 import type { PanelHarnessApi } from './panel/api'; // C8a: the product host's #panel page (C9's stand-in folded in)
-import type { KeyCounts } from './panel/terminalProbes';
 import type { TerminalsHarnessApi } from './terminal/terminals-api';
 // C8c start
 import type { CodeHarnessApi } from './code/api';
@@ -22,7 +21,6 @@ declare global {
     terminals?: TerminalsHarnessApi; // #probe and #panel
     probe?: ProbeApi; // #probe
     panel?: PanelHarnessApi; // #panel
-    keys?: { counts(): KeyCounts }; // #panel
     openTerminal?: typeof openTerminal; // #panel
     // C8c start
     code?: CodeHarnessApi; // #panel: Review, Files and the viewer

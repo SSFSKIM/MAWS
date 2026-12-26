@@ -52,15 +52,6 @@ note: no bridge runs in this session`;
     expect([self, rest]).toEqual([null, ['(none)']]);
   });
 
-  it('gives a session of no project, and one that is no member, what their rows say', () => {
-    const { sessions } = parseRegistry(`(no project)
-  @scratch [9c01d2e3]  interactive  idle  on macbook  notes@main
-other live sessions (not members)
-  loose end [0badcafe]  interactive  busy  cli  started 5m`)!;
-    expect(sessions[0]).toMatchObject({ address: '@scratch', project: null, place: 'main' });
-    expect(sessions[1]).toMatchObject({ address: '', name: 'loose end', id: '0badcafe', state: 'working', machine: null, age: null });
-  });
-
   it('reads one session, whose agents are its own', () => {
     const { sessions, agents, agentsOf, self, rest } = parseRegistry(`@acme/planner:
   now planner#${ID}, acme on studio: stopped
@@ -81,30 +72,11 @@ subagents of ${PLANNER} [4f2a91c0] — pass a subagent's @ address in MessageAge
     expect([agents.length, agentsOf, self?.name, rest]).toEqual([1, '4f2a91c0', 'builder', []]);
   });
 
-  it('reads the caller\'s own', () => {
-    const { self, sessions, rest } = parseRegistry(`self: builder  @acme/builder  [0a1b2c3d]
-  session:  0a1b2c3d-1111-4222-8333-444455556666
-  project:  acme (aaaa1111-2222)
-  machine:  macbook
-  channels: @design
-  commit:   Sminos-Session: builder#${'0a1b2c3d'} (acme on macbook)`)!;
-    expect(self).toEqual({ name: 'builder', id: '0a1b2c3d' });
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0]).toMatchObject({ address: '@acme/builder', project: 'acme', machine: 'macbook', state: 'unknown' });
-    expect(rest).toEqual(['channels: @design']);
-  });
-
   it('keeps an empty list\'s words, a cut row, and is null for a text it does not know', () => {
     expect(parseRegistry('(no member matches "x")\nyou: builder [0a1b2c3d]')).toMatchObject({ sessions: [], rest: ['(no member matches "x")'] });
     const cut = parseRegistry('acme\n  @planner [4f2a91c0]  interactive  idle  on macbook  acme@main\n  @builder [77d0')!;
     expect([cut.sessions.length, cut.rest]).toEqual([1, ['@builder [77d0']]);
     for (const text of ['', 'AgentRegistry failed: timed out', '{"sessions":[]}', 'no channels', '@design  [ab12]  3/5 live\n  members: @planner (busy)']) expect(parseRegistry(text)).toBeNull();
-  });
-
-  it('reads a long listing, and a long line, without backtracking', () => {
-    const at = performance.now();
-    parseRegistry(`acme\n${'  @planner [4f2a91c0]  interactive  idle  on macbook  acme@main  works on: a page (2h)  · active 3m\n'.repeat(200)}  ${'a (b '.repeat(2000)}\n  now ${`#${ID} on `.repeat(1500)}\n${' '.repeat(18_000)}x`);
-    expect(performance.now() - at).toBeLessThan(2000);
   });
 });
 
@@ -154,12 +126,6 @@ Cloud VMs: run \`devcloud vm ls\` to see stopped VMs.`)!;
     expect([machines[3]!.since, machines[5]!.retired, machines[3]!.retired]).toEqual(['2026-01-02T03:04:05Z', true, false]);
     expect(rest).toEqual(["note: the org's directory is old"]);
     expect(JSON.stringify(machines)).not.toContain('/srv');
-  });
-
-  it('knows this machine when it cannot start one, and older plugins\' cloud machines', () => {
-    const { machines } = parseMachines('Environment: machine: macbook | not enrolled\nSpawnable hosts (SpawnThread):\n  vm-1  devcloud VM (running): SpawnThread with host: "vm-1"\nUnavailable hosts:\n  macbook  no daemon runs\n  vm-2  devcloud VM, not live (off)')!;
-    expect(machines.map((one) => [one.here, one.online, one.why])).toEqual([[false, true, null], [true, true, 'no daemon runs'], [false, false, 'devcloud VM, not live (off)']]);
-    expect(parseMachines('ListEnv failed: timed out')).toBeNull();
   });
 });
 

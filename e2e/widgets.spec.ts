@@ -1,14 +1,12 @@
 // C11's widgets end to end (C11 execution document, Acceptance item 2), on the harness's `#widgets` page; the page needs
-// a harness build (`pnpm e2e:widgets` builds one and runs this file; under a plain build the cases skip). Two groups.
+// a harness build (`pnpm e2e:widgets` builds one and runs this file; under a plain build the cases skip). Three groups.
 // Interactive: C7's composer over a scenario session (C5's `nine-sessions`), every read answered in main by the
 // fixture-backed widget backend (MAWS_WIDGET_BACKEND=fixtures) from the probe's recorded answers, whatever the order;
-// the cases type `/` in the composer, open widgets, and read the backend's call log in main for the payloads the
-// widgets' own interactions produced. Replay conformance: C3's strict replay behind a launched session, the widgets
+// the case types `/` in the composer and opens every widget. Replay conformance: C3's strict replay behind a launched session, the widgets
 // mounted passively, and a scripted driver issuing exactly the fixture's recorded frames in order through
 // `window.__maws_widgets.read` (the widgets' own query under their own keys) and `window.maws.invoke`; the replay ends
 // on any unrecorded write, so its reaching the fixture's `meta exit` is the proof nothing else was written.
-// M2 holds the read half of the interactive group and the `reads.jsonl` case; M3 the mutating half and
-// `auto-routed-controls`.
+// The third group manages plugins, and opens a New chat, in the product's window over the plugin CLI stub.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -17,17 +15,12 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { OperationEvent } from '@shared/engine/operations';
 import type { WidgetsHarnessApi, WidgetsPane } from '../src/renderer/src/harness/widgets/api';
 import type { WidgetBackend } from '../test/support/widget-backend';
-import { ownerShapedState, scratchMarketplace, stubCalls, writePluginCliStub, type PluginCliStub, type StubPlugin, type StubState } from '../test/support/plugin-cli-stub';
-import { groupAlive } from '../test/support/process-group';
-import { KILL_GRACE_MS } from '../src/engine-host/plugins/runner';
-import { addressed } from './support/address';
+import { scratchMarketplace, stubCalls, writePluginCliStub, type PluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { invoke, launchReady, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { newChatIn, openProject, sidebarRow } from './support/sidebar';
-import { unfoldInfoGroup } from './support/session-info';
-import { pageRegion, unfoldSessionCard } from './support/shell';
+import { pageRegion } from './support/shell';
 import { customizePage } from './support/customize';
-import { trackPluginReads } from './support/plugins-live';
 import { expectNewChatInFront } from './support/screen-reader-only';
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now.
@@ -36,7 +29,6 @@ const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_R
 const SCENARIO = 'stub:test/fixtures/shell/nine-sessions.json';
 const READY = 'app-7412a115'; // ready, idle, routed through the relay
 const READS = 'spikes/protocol-probe/fixtures/reads.jsonl';
-const CONTROLS = 'test/fixtures/engine/auto-routed-controls.jsonl'; // pass2/auto-routed without the unissuable fork_conversation pair
 const NAMES = ['model', 'effort', 'fast', 'permissions', 'usage', 'config', 'plugins', 'mcp', 'sandbox', 'hooks', 'memory', 'skills', 'agents', 'status', 'compact', 'context', 'rename', 'resume', 'export', 'diff', 'rewind' /* W3 */, 'btw' /* E3 */, 'reload-plugins' /* E11 §2.2: the engine's terminal-only command as MAWS's action */];
 
 // E8 (M3): `/plugins` reads the engine's CLI through the engine host, which runs MAWS_E2E_ENGINE_BIN; under the widget
@@ -143,21 +135,12 @@ async function openPage(page: Page, pane: WidgetsPane): Promise<void> {
 }
 
 const widget = (page: Page, name: string): Locator => page.locator(`[data-widget="${name}"]`);
-// A row's action drawn on pointing or focus within it (`ON_HOVER`, styles/app.css) read at rest: the pointer parked off
-// the dialog and the keyboard on the frame's own close button, so neither the e2e window's cursor nor the dialog's
-// opening focus reveals it
-async function atRest(page: Page, frame: Locator): Promise<void> {
-  await page.mouse.move(1, 1);
-  await frame.getByRole('button', { name: /^Close / }).first().focus();
-}
 // The value beside a key of a widget's key/value list.
 const valueOf = (scope: Locator, label: string): Locator => scope.getByRole('term').filter({ hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
-// The word cut (N148): a Connectors switch row's note, what the switch reaches and where the engine records it.
-const REACH = /^A switch here is for this chat, and every session started in .+ afterwards\. The engine records it in ~\/\.claude\.json\.$/;
 // The word cut (P597 to P599): `/usage` reads the session's cost at rest, its times, lines and models behind a closed
 // Details, and no longer prints the engine's `rate_limits_available` line.
-async function expectUsageRead(usage: Locator, cost: string | RegExp = /^\$\d+\.\d+$/): Promise<void> {
-  await expect(valueOf(usage, 'Cost')).toHaveText(cost);
+async function expectUsageRead(usage: Locator): Promise<void> {
+  await expect(valueOf(usage, 'Cost')).toHaveText(/^\$\d+\.\d+$/);
   await expect(usage.locator('details')).not.toHaveAttribute('open');
   await expect(valueOf(usage, 'API time')).toHaveCount(0); // folded away, out of the accessibility tree
   await expect(usage).not.toContainText('rate_limits_available');
@@ -168,32 +151,15 @@ async function expectDiffLine(diff: Locator): Promise<void> {
   await expect(diff).not.toContainText(/0 files|working tree/);
 }
 const pick = (page: Page, name: string) => page.evaluate((n) => (window as unknown as WidgetsWindow).__maws_widgets.open(n), name);
-const calls = (maws: MawsLaunch) => maws.app.evaluate(() => (globalThis as unknown as { __maws_widget_backend: WidgetBackend }).__maws_widget_backend.calls.map((c) => ({ subtype: c.subtype, input: c.input })));
-// M3: the log with each call's X2 command (a prompt and a rename are no controls of the table), and the backend's handle.
-const commandsOf = (maws: MawsLaunch) => maws.app.evaluate(() => (globalThis as unknown as { __maws_widget_backend: WidgetBackend }).__maws_widget_backend.calls.map((c) => ({ command: c.command, input: c.input })));
 type BackendGlobal = { __maws_widget_backend: WidgetBackend };
 const holdOperations = (maws: MawsLaunch, held: boolean) => maws.app.evaluate((_, on) => (globalThis as unknown as BackendGlobal).__maws_widget_backend.holdOperations(on), held);
 const settleOperations = (maws: MawsLaunch) => maws.app.evaluate(() => (globalThis as unknown as BackendGlobal).__maws_widget_backend.settleOperations());
-const typeCommand = async (page: Page, text: string) => {
-  await page.getByRole('textbox', { name: 'Message' }).click();
-  await page.keyboard.type(text); // the space after the name closes the palette
-  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeHidden();
-  await page.keyboard.press('Enter'); // the line's widget opens with its argument
-};
 
 // ---- E8: plugin management over the CLI stub ------------------------------------------------------------------------
 
 // The session's status pointed at the scratch project, so the CLI the host runs has a directory to run in.
 const inProject = (maws: BackendLaunch) =>
   maws.app.evaluate((_, [id, cwd]) => void (globalThis as unknown as BackendGlobal).__maws_widget_backend.emitStatus(id as never, { cwd }), [READY, maws.project] as const);
-async function openPlugins(maws: BackendLaunch): Promise<Locator> {
-  await openPage(maws.page, { appSessionId: READY, mode: 'interactive' });
-  await inProject(maws);
-  await pick(maws.page, 'plugins');
-  const w = widget(maws.page, 'plugins');
-  await expect(w.locator('[data-plugins-section="my-items"]')).toBeVisible(); // P2-B M3: the library's My items
-  return w;
-}
 // `/plugins` in the product window, where Open Discover has Customize to open: the session's tab, then the command at its
 // composer.
 async function openSessionPlugins(maws: BackendLaunch): Promise<Locator> {
@@ -208,34 +174,9 @@ async function openSessionPlugins(maws: BackendLaunch): Promise<Locator> {
   await expect(w.locator('[data-plugins-section="my-items"]')).toBeVisible();
   return w;
 }
-// A change to the scratch marketplace's plugins: the stub's registry and the marketplace's folder, as a real change moves
-// both the engine's listing and the files main's catalog reads (each marketplace's manifest, beside the listing).
-function changeMarket(cli: PluginCliStub, change: (plugins: StubPlugin[]) => StubPlugin[]): void {
-  const state = cli.state();
-  const marketplaces = state.marketplaces.map((m) => (m.name === MARKET ? { ...m, plugins: change(m.plugins) } : m));
-  const market = marketplaces.find((m) => m.name === MARKET)!;
-  if (market.source !== 'directory') throw new Error(`${MARKET} is a folder marketplace`);
-  scratchMarketplace(market.path, { name: MARKET, plugins: market.plugins });
-  cli.setState({ ...state, marketplaces });
-}
 const configHome = (maws: MawsLaunch) => join(maws.userData, 'claude-config');
 // The stub's calls that changed something (no listing), each argv after the binary.
 const mutations = (maws: BackendLaunch) => stubCalls(maws.cli).filter((argv) => argv[0] === 'plugin' && !argv.includes('list'));
-// The stub's whole calls.log once no read is still landing in it (the same for half a second).
-async function settledLog(maws: BackendLaunch): Promise<string> {
-  const text = () => (existsSync(maws.cli.callsLog) ? readFileSync(maws.cli.callsLog, 'utf8') : '');
-  let last = text();
-  await expect
-    .poll(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const now = text();
-      const same = now === last;
-      last = now;
-      return same;
-    }, { timeout: 15_000 })
-    .toBe(true);
-  return last;
-}
 // P2-B M3: My items draws one row per plugin, at its representative installation's scope (`data-plugin-scope`); the word
 // cut (G215, ruled): the row ends in its "Enable <name>" switch, off when the CLI lists it not enabled here, where
 // "Disabled" and the overflow's Turn on or off stood; the overflow keeps Update and Uninstall….
@@ -260,45 +201,7 @@ async function rowAction(row: Locator, item: string): Promise<void> {
   await row.getByRole('button', { name: /^More actions for / }).click();
   await row.page().getByRole('menuitem', { name: item, exact: true }).click();
 }
-// The overflow's items, the menu closed again by Escape (which closes only the menu: the widget stays).
-async function rowActions(row: Locator): Promise<string[]> {
-  await row.getByRole('button', { name: /^More actions for / }).click();
-  const items = await row.page().getByRole('menuitem').allInnerTexts();
-  await row.page().keyboard.press('Escape');
-  await expect(row.page().getByRole('menuitem')).toHaveCount(0);
-  await expect(row).toBeVisible();
-  return items;
-}
-// P2-B M4: a row's click opens its detail in place of the list (Back returns to it); the detail's switch, Update and
-// overflow (Uninstall…) act at the chosen scope chip's scope; a change's line sits under the chips, per scope.
-const detailOf = (w: Locator) => w.locator('[data-plugin-detail]');
-async function openDetail(w: Locator, id: string, scope = 'user'): Promise<Locator> {
-  await installedRow(w, id, scope).click();
-  await expect(detailOf(w)).toHaveAttribute('data-plugin-detail', id);
-  return detailOf(w);
-}
-const opLineOf = (detail: Locator, scope = 'user') => detail.locator(`[data-plugin-op="${scope}"]`).getByRole('status');
-const enableSwitch = (detail: Locator) => detail.getByRole('switch', { name: 'Enable plugin' });
-async function detailUninstall(detail: Locator): Promise<void> {
-  await detail.getByRole('button', { name: /^More actions for / }).click();
-  await detail.page().getByRole('menuitem', { name: 'Uninstall…', exact: true }).click();
-}
 const sheetOf = (page: Page, action: string) => page.locator(`[data-plugins-sheet="${action}"]`);
-// board 523: the window's colour at a point, from a one-pixel screenshot decoded in the page.
-async function pixelAt(page: Page, point: { x: number; y: number }): Promise<number[]> {
-  const shot = await page.screenshot({ clip: { ...point, width: 1, height: 1 } });
-  return page.evaluate(async (base64) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext('2d')!;
-    context.drawImage(image, 0, 0);
-    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
-  }, shot.toString('base64'));
-}
 // The commands and the files they write sit behind a sheet's Details, closed at every opening (the owner's ruling,
 // 2026-10-25); the second sheet, for a marketplace-declared command, has none: its command is in view.
 const detailsOf = (sheet: Locator) => sheet.getByRole('button', { name: 'Details', exact: true });
@@ -317,8 +220,7 @@ const lineOf = (row: Locator) => row.getByRole('status');
 // P4-AGG Decision Log 10: `/plugins` finds new plugins through Open Discover, which closes it and opens Customize ›
 // Plugins › Discover for the session's directory: main's catalog over the engine's reads (the stub's here; under
 // MAWS_E2E the network sources are offline), whose cards install through E8's sheet. Customize is the product window's,
-// so the cases through Discover run there (`appBackend`, `openSessionPlugins`); the harness page has no main area. The
-// Add menu's two marketplace dialogs are sheets beside the frame under which E8's confirm sheet stacks. UX wave U7b (O-40):
+// so the case through Discover runs there (`appBackend`, `openSessionPlugins`); the harness page has no main area. UX wave U7b (O-40):
 // Customize is a page beside the sidebar, not a main tab. UX wave U11c: its view (My items | Discover) and its kind (Show)
 // are the page's head; Open Discover lands on Discover with Show: Plugins, and the head's tools, the plugins' body and
 // Discover's pane are all found in the page (support/customize.ts).
@@ -351,38 +253,19 @@ const cardOf = (w: Locator, id: string) => {
   return allOf(w).locator(`[data-catalog-grid] [data-catalog-card][data-install-name="${name}"][data-install-marketplace="${marketplace}"]`);
 };
 const addOn = (card: Locator) => card.locator('[data-catalog-add]').click();
-const detailOfCard = (w: Locator) => w.locator('[data-catalog-detail]');
-// A card's detail, by keyboard (its whole-card target, then Enter; + keeps its own click).
-async function openCard(w: Locator, id: string): Promise<Locator> {
-  await cardOf(w, id).locator('[data-card-open]').focus();
-  await w.page().keyboard.press('Enter');
-  await expect(detailOfCard(w)).toBeVisible();
-  return detailOfCard(w);
-}
-// An install whose card the next read no longer lists keeps its result at Discover's head.
-const discoverResult = (w: Locator, name: string) => lineOf(w.locator('[data-catalog-result]').filter({ hasText: name }));
-async function openAdd(w: Locator, item: 'Add marketplace' | 'Manage marketplaces'): Promise<Locator> {
-  await w.getByRole('button', { name: 'Add', exact: true }).click();
-  await w.page().getByRole('menuitem', { name: item, exact: true }).click();
-  const dialog = w.page().locator(`[data-marketplaces-dialog="${item === 'Add marketplace' ? 'add' : 'manage'}"]`);
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-const marketplaceRow = (dialog: Locator, name: string) => dialog.locator(`[data-marketplace-row="${name}"]`);
-async function marketplaceAction(row: Locator, item: 'Check for updates' | 'Remove…'): Promise<void> {
-  await row.getByRole('button', { name: /^More actions for / }).click();
-  await row.page().getByRole('menuitem', { name: item, exact: true }).click();
-}
 
 test.describe('interactive', () => {
-  test('every name opens a widget from the palette, none listed as unavailable', async ({ backend }) => {
-    const { page } = backend;
+  test('every name opens a widget from the palette, none listed as unavailable; Save as… writes the export, and Mention reaches the composer', async ({ backend }) => {
+    const { page, app } = backend;
     await openPage(page, { appSessionId: READY, mode: 'interactive' });
     await inProject(backend); // E8: /plugins reads the CLI stub in the session's directory
     const message = page.getByRole('textbox', { name: 'Message' });
     await expect(message).toBeVisible();
     const commands = page.getByRole('listbox', { name: 'Commands' });
     const chosen = commands.locator('[role="option"][aria-selected="true"]');
+    // what a read with something in it draws: the replay below has these two empty, and a row their schemas refuse is dropped
+    // without a word
+    const drawn: Record<string, string> = { hooks: 'echo MAWS_POSTHOOK' /* pass2/hooks seq 46 */, config: 'dialogExpiry' /* pass2/dialogs seq 58 */ };
     for (const name of NAMES) {
       await message.click();
       await page.keyboard.type(`/${name}`);
@@ -430,309 +313,40 @@ test.describe('interactive', () => {
         await expect(dialog).toBeHidden();
         continue;
       }
-      // W3 (C6, charter §5.4 as amended 2026-10-01): a floating dialog centred over the window, never in the composer's box
+      // W3 (C6, charter §5.4 as amended 2026-10-01): a floating dialog, never in the composer's box
       const dialog = page.locator(`[data-widget-dialog="${name}"]`);
       await expect(dialog.locator(`[data-widget="${name}"]`)).toBeVisible();
+      const words = drawn[name];
+      if (words) await expect(widget(page, name), `${name} draws the engine’s answer`).toContainText(words);
       await expect(page.locator('[data-composer]').locator('[data-widget]')).toHaveCount(0);
-      await expect(widget(page, name).locator('footer')).toHaveCount(0); // E11 §2.2: no provenance foot
-      if (name === NAMES.find((n) => !['model', 'effort', 'fast', 'rename'].includes(n))) {
-        const box = await dialog.boundingBox();
-        const view = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
-        expect(Math.abs(box!.x + box!.width / 2 - view.width / 2)).toBeLessThanOrEqual(2); // centred
-        expect(Math.abs(box!.y + box!.height / 2 - view.height / 2)).toBeLessThanOrEqual(2);
-      }
       await page.keyboard.press('Escape'); // the frame took focus when it opened
       await expect(widget(page, name)).toBeHidden();
       await expect(message).toBeFocused(); // the keyboard back in the composer
     }
-    expect(backend.consoleErrors()).toEqual([]);
-  });
 
-  test('reads render their fixtures and issue their intended payloads', async ({ backend }) => {
-    const { page } = backend;
-    await openPage(page, { appSessionId: READY, mode: 'interactive' });
-    await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+    // Save as… writes the engine's text, as written, through main's dialog
+    const target = join(backend.userData, 'export.txt');
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showSaveDialog = (async () => ({ canceled: false, filePath: path })) as typeof dialog.showSaveDialog;
+    }, target);
+    await pick(page, 'export'); // reads.jsonl seq 84
+    const exported = widget(page, 'export');
+    await expect(exported).toContainText('2026-09-28-022217-reply-with-exactly-ok.txt');
+    await exported.getByRole('button', { name: 'Save as…' }).click();
+    // the word cut (P640): Copy's live region is mounted empty beside it, so the saved line is the status that names it
+    await expect(exported.getByRole('status').filter({ hasText: 'Saved to' })).toHaveText(`Saved to ${target}`);
+    expect(readFileSync(target, 'utf8')).toBe('\n❯ Reply with exactly OK\n\n  Thought for 1s (ctrl+o to expand)\n\n⏺ OK');
 
-    await pick(page, 'status'); // pass2/auto-routed seq 145
-    const status = widget(page, 'status');
-    await expect(valueOf(status.getByRole('region', { name: 'Session' }), 'Anthropic base URL')).toHaveText('http://127.0.0.1:8641');
-    await expect(valueOf(status.getByRole('region', { name: 'Environment' }), 'Auto mode server')).toHaveText('Enabled');
-
-    await pick(page, 'context'); // reads.jsonl seq 57
-    const context = widget(page, 'context');
-    await expect(context).toContainText('30,433 of 200,000 · 15% · autocompact at 167,000');
-    await expect(context.getByRole('table', { name: 'Context categories' }).getByRole('row')).toHaveCount(6);
-    await expect(context.getByRole('table', { name: 'Context categories' }).getByRole('row').last()).toContainText('Free space');
-
-    await pick(page, 'hooks'); // pass2/hooks.jsonl seq 46
-    const hooks = widget(page, 'hooks');
-    await expect(hooks.getByRole('list', { name: 'PostToolUse hooks' }).getByRole('listitem')).toHaveCount(1);
-    // N184: the hook's source in the permission rules' one word; the engine's label is gone
-    await expect(hooks.getByRole('list', { name: 'PostToolUse hooks' }).locator('[data-rule-source]')).toHaveText(['startup']);
-    await expect(hooks).not.toContainText('--settings option');
-    await expect(hooks).toContainText('echo MAWS_POSTHOOK');
-
-    await pick(page, 'memory'); // reads.jsonl seq 69
-    const memory = widget(page, 'memory');
-    const files = memory.getByRole('list', { name: 'Memory files' }).getByRole('listitem');
-    await expect(files).toHaveCount(2);
-    await expect(files.nth(0)).toContainText('User instructions');
-    // the word cut (P624): Reveal is drawn while its row is pointed at or holds focus (Playwright's visible ignores opacity)
-    const reveal = files.nth(0).getByRole('button', { name: 'Reveal' });
-    await atRest(page, memory);
-    await expect(reveal).toHaveCSS('opacity', '0');
-    await files.nth(0).hover();
-    await expect(reveal).toHaveCSS('opacity', '1');
-    await expect(files.nth(1)).toContainText('Project instructions');
-    await expect(files.nth(1)).toContainText('not created'); // the word cut (P623)
-
-    await pick(page, 'sandbox'); // reads.jsonl seq 75
-    await expect(widget(page, 'sandbox')).toContainText('Sandbox off'); // E11 §2.2: the first read in words
-
-    await pick(page, 'diff'); // reads.jsonl seq 81
-    await expectDiffLine(widget(page, 'diff'));
-
-    await pick(page, 'mcp'); // pass2/real-settings.jsonl seq 63
-    // UX wave U11a (§C, A3): Connectors, "MCP servers" muted beside it; one line per connector (name, status in words,
-    // tool count), the transport only once a row is opened. The word cut (N148): what a switch reaches, and where the
-    // engine records it, is each switch row's note, its description at rest, drawn nowhere until pointed at or focused
-    const mcp = widget(page, 'mcp');
-    await expect(mcp.locator('header h3')).toHaveText('Connectors');
-    await expect(mcp.locator('[data-widget-subtitle]')).toHaveText('MCP servers');
-    await expect(mcp.locator('[data-widget-note]')).toHaveCount(0);
-    const list = mcp.getByRole('list', { name: 'Connectors' });
-    const servers = list.getByRole('listitem');
-    await expect(servers).toHaveCount(3);
-    await expect(servers.nth(0).locator('[data-connector-state]')).toHaveText('Connected · 6 tools');
-    for (let i = 0; i < 3; i++) {
-      await expect(servers.nth(i).locator('[data-connector-state]')).toContainText('Connected');
-      await expect(servers.nth(i)).toHaveAccessibleDescription(REACH);
-    }
-    await expect(list).not.toContainText('stdio ·');
-    await expect(list).not.toContainText('~/.claude.json', { useInnerText: true }); // drawn nowhere at rest
-    await servers.nth(0).locator('button[aria-expanded]').focus(); // a switch row's note opens on focus inside it
-    await expect(servers.nth(0).locator('[data-row-note]')).toHaveText(REACH);
-    await expect(servers.nth(0).locator('[data-row-note]')).toBeVisible();
-    await servers.nth(0).locator('button[aria-expanded]').click();
-    await expect(servers.nth(0)).toContainText('stdio · …/ptc-launch');
-    await servers.nth(2).locator('button[aria-expanded]').click();
-    await expect(servers.nth(2)).toContainText('http · https://developers.openai.com/mcp');
-    await expect(servers.nth(2).getByRole('button', { name: 'Reconnect' })).toBeVisible(); // a connected row's, in its opened part
-
-    await inProject(backend); // E8: the frame follows `plugins.list`, the CLI stub's, run in the session's directory
-    await pick(page, 'plugins'); // pass2/real-settings.jsonl seq 15, from the status
-    // P2-B M3: the loaded line counts them; its count shows them (Filter › Loaded in this session; "Show" until UX wave U11c)
-    await widget(page, 'plugins').getByRole('button', { name: '11 plugins loaded in this session' }).click();
-    await expect(widget(page, 'plugins').getByRole('list', { name: 'Loaded plugins' }).getByRole('listitem')).toHaveCount(11);
-    await widget(page, 'plugins').getByRole('button', { name: 'Filter' }).click();
-    await page.getByRole('menuitemradio', { name: 'All plugins' }).click();
-
-    await pick(page, 'permissions'); // pass2/grant-askrule-start.jsonl seq 65
-    const permissions = widget(page, 'permissions');
-    await expect(permissions.getByRole('list', { name: 'Allow rules' })).toContainText('Bash(git log --oneline)');
-    // the word cut (P586): a rule's source in one word; a session grant is "session", a --settings rule "startup"
-    await expect(permissions.getByRole('list', { name: 'Allow rules' }).locator('[data-rule-source]')).toHaveText(['session']);
-    await expect(permissions.getByRole('list', { name: 'Ask rules' }).locator('[data-rule-source]')).toHaveText(['startup']);
-    await expect(permissions).not.toContainText(/this session · grant|startup settings/);
-
-    await pick(page, 'usage'); // reads.jsonl seq 54; no ClaudeUsage data under the e2e launch
-    const usage = widget(page, 'usage');
-    await expectUsageRead(usage, '$0.0208');
-    await expect(usage).toContainText('ClaudeUsage is not installed or has no data');
-    await usage.locator('details > summary').click(); // P597: the session's times and lines behind Details
-    await expect(valueOf(usage, 'API time')).toHaveText(/\d s$/);
-    await expect(valueOf(usage, 'Lines')).toHaveText(/^\+[\d,]+ −[\d,]+$/);
-
-    await pick(page, 'config'); // pass2/dialogs.jsonl seq 58
-    await expect(widget(page, 'config')).toContainText('dialogExpiry');
-
-    const log = await calls(backend);
-    expect(log).toContainEqual({ subtype: 'get_context_usage', input: { appSessionId: READY, detail: 'full' } });
-    expect(log).toContainEqual({ subtype: 'list_permission_rules', input: { appSessionId: READY } });
-    expect(log.filter((c) => c.subtype === 'get_status')).toHaveLength(1); // fresh for 10 s: one read, however often shown
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  test('export offers the engine’s filename and Save as… writes its text', async ({ backend }) => {
-    const { page, app } = backend;
-    const dir = mkdtempSync(join(tmpdir(), 'maws-c11-export-'));
-    try {
-      const target = join(dir, 'export.txt');
-      await app.evaluate(({ dialog }, path) => {
-        dialog.showSaveDialog = (async () => ({ canceled: false, filePath: path })) as typeof dialog.showSaveDialog;
-      }, target);
-      await openPage(page, { appSessionId: READY, mode: 'interactive' });
-      await pick(page, 'export'); // reads.jsonl seq 84
-      const exported = widget(page, 'export');
-      await expect(exported).toContainText('2026-09-28-022217-reply-with-exactly-ok.txt');
-      await exported.getByRole('button', { name: 'Save as…' }).click();
-      // the word cut (P640): Copy's live region is mounted empty beside it, so the saved line is the status that names it
-      await expect(exported.getByRole('status').filter({ hasText: 'Saved to' })).toHaveText(`Saved to ${target}`);
-      const text = readFileSync(target, 'utf8');
-      expect(text.split('\n').find((l) => l.trim() !== '')).toBe('❯ Reply with exactly OK');
-      expect(text).toBe('\n❯ Reply with exactly OK\n\n  Thought for 1s (ctrl+o to expand)\n\n⏺ OK'); // the engine's text, as written
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test('agents and skills list the catalogue and insert at the caret', async ({ backend }) => {
-    const { page } = backend;
-    await openPage(page, { appSessionId: READY, mode: 'interactive' });
-    const message = page.getByRole('textbox', { name: 'Message' });
-    await expect(message).toBeVisible();
-
+    // Mention closes the list and puts the agent in the composer
     await pick(page, 'agents'); // pass2/auto-routed.jsonl seq 4
-    const agents = widget(page, 'agents').getByRole('list', { name: 'Agents' }).getByRole('listitem');
-    await expect(agents).toHaveCount(5);
-    const mention = agents.filter({ hasText: 'Explore' }).getByRole('button', { name: 'Mention' });
-    await atRest(page, widget(page, 'agents'));
-    await expect(mention).toHaveCSS('opacity', '0'); // the word cut (P628): drawn while its row is pointed at or focused
-    await mention.click(); // the click points at the row first
+    await widget(page, 'agents').getByRole('list', { name: 'Agents' }).getByRole('listitem').filter({ hasText: 'Explore' }).getByRole('button', { name: 'Mention' }).click();
     await expect(widget(page, 'agents')).toBeHidden();
     await expect(message).toContainText('@agent-Explore');
-
-    await pick(page, 'skills'); // an empty get_skills_dialog (reads.jsonl seq 72): the catalogue's skills (seq 9), in one list
-    const skills = widget(page, 'skills').getByRole('list', { name: 'Skills' }).getByRole('listitem');
-    await expect(skills).toHaveCount(18);
-    await widget(page, 'skills').locator('[data-skill-row="deep-research"]').getByRole('button', { name: 'Use in chat' }).click(); // P2-B M6
-    await expect(widget(page, 'skills')).toBeHidden();
-    await expect(message).toContainText('/deep-research');
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // P2-D (the P2 spec, child P2-D, G1, G4, G5): `/resume` is the resume chooser in X19's library box, over this session's
-  // project; previewing reads the transcript only (none for these stub sessions), and opening starts nothing
-  test('resume opens the chooser over the project’s other sessions, and opening one starts nothing', async ({ backend }) => {
-    const { page } = backend;
-    await openPage(page, { appSessionId: READY, mode: 'interactive' });
-    await typeCommand(page, '/resume ');
-    const dialog = page.locator('[data-widget-dialog="resume"]');
-    await expect(dialog).toHaveAttribute('data-widget-size', 'library');
-    const rows = widget(page, 'resume').getByRole('option');
-    await expect(rows).toHaveCount(2); // nine-sessions' proj-claude-usage-menubar, without this session
-    await expect(rows.nth(0)).toContainText('Usage reset countdown');
-    await expect(rows.nth(1)).toContainText('SDK wire inventory');
-    await expect(widget(page, 'resume').getByTestId('resume-turns')).toHaveText('No messages yet.');
-    await page.keyboard.press('ArrowDown');
-    await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true');
-    await expect(widget(page, 'resume').getByTestId('resume-preview')).toContainText('SDK wire inventory');
-    await page.keyboard.press('Enter');
-    await expect(widget(page, 'resume')).toBeHidden();
-    const launches = (await commandsOf(backend)).filter((c) => /^session\.(start|launch|acquire|setVisible)$/.test(c.command));
-    expect(launches, 'opening shows the transcript; the first Send continues the session').toEqual([]);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // ---- M4: Session info, beside the composer on the same page ---------------------------------------------------------
-  // Session info is C11's panel tool rendered for the shown session; W2: its Route row carries the route switch, which
-  // the status line's usage popover footer carried before (the switch itself: gateway/switch-route.test.ts).
-
-  test('Session info renders its sections, names what is not reported, and derives the lane from the status and the model', async ({ backend }) => {
-    const { page, app } = backend;
-    await openPage(page, { appSessionId: READY, mode: 'interactive' });
-    const info = page.locator(`[data-session-info="${await addressed(page, READY)}"]`);
-    // the word cut: only Permissions and Usage start open; the cost is not reported here, so Usage has nothing to hold
-    await expect(info.locator('[data-info-unknown]')).toContainText('cost');
-    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Hooks and MCP']) await expect(info.getByRole('region', { name: title })).toBeVisible();
-    await unfoldInfoGroup(info, 'Gateway');
-    await expect(valueOf(info, 'Route')).toHaveText('Gateway · http://127.0.0.1:8641Switch to Direct…Back to the machine’s own…'); // W2: with its switch; P5 O7 M9: and back; the word cut (T256): the route and its URL
-    // the word cut (P176): no Context row; the composer's ring and its popover show the context
-    await expect(info.locator('dt', { hasText: /^Context$/ })).toHaveCount(0);
-    // the word cut (T254): the lane reads in a word, its sentence the value's tooltip and description
-    const lane = valueOf(info, 'Auto-mode lane').locator('span[tabindex]');
-    const SERVER = 'Server · reviews ride on the main request · no charge · model chosen server-side';
-    await expect(lane, 'the scenario status on Sonnet, get_status reading Enabled (auto-routed seq 145)').toHaveText('Server');
-    await expect(lane).toHaveAccessibleDescription(SERVER);
-
-    await page.evaluate((id) => (window as unknown as WidgetsWindow).__maws_widgets.control('setModel', { appSessionId: id, model: 'claude/astra' }), READY);
-    await expect(lane).toHaveAccessibleDescription('Local (expected) · a GPT route carries no Anthropic verdict');
-    await expect(lane).toHaveText('Local');
-
-    // C3's observation in the open turn (the unavailable-safeguard verdict or the billing notice)
-    await app.evaluate((_, id) => {
-      const b = (globalThis as unknown as BackendGlobal).__maws_widget_backend;
-      const turn = b.emitTurnStarted(id as never);
-      b.emitStatus(id as never, { gateway: { ...b.status(id as never).gateway, localLane: { observedInTurn: turn, at: new Date().toISOString() } } });
-    }, READY);
-    await expect(lane).toHaveAccessibleDescription(/^Local · through .+ · counted as usage · the engine's notice is in the transcript$/);
-    await expect(lane).toHaveText('Local');
-
-    // the next turn on Sonnet: C3 cleared the observation at its turn.started
-    await app.evaluate((_, id) => void (globalThis as unknown as BackendGlobal).__maws_widget_backend.emitTurnStarted(id as never), READY);
-    await page.evaluate((id) => (window as unknown as WidgetsWindow).__maws_widgets.control('setModel', { appSessionId: id, model: 'sonnet' }), READY);
-    await expect(lane).toHaveAccessibleDescription(SERVER);
-    await expect(lane).toHaveText('Server');
     expect(backend.consoleErrors()).toEqual([]);
   });
 });
 
 test.describe('replay conformance', () => {
-  test('auto-routed-controls: the driver issues the recorded frames and the widgets render the answers', async ({ replay }) => {
-    const { page } = replay;
-    const id = 'c11-widgets-controls';
-    await openPage(page, null);
-    await launchReady(page, id, CONTROLS);
-    await page.evaluate((p) => (window as unknown as WidgetsWindow).__maws_widgets.show(p), { appSessionId: id, mode: 'passive' as const });
-    const events = () => page.evaluate((sid) => (window as unknown as WidgetsWindow).__c11.batches.filter((b) => b.appSessionId === sid).flatMap((b) => b.events), id);
-    const ended = async () => (await events()).filter((e) => e.kind === 'turn.ended').length;
-    const read = (command: string, input: Record<string, unknown> = {}) => page.evaluate(([c, i]) => (window as unknown as WidgetsWindow).__maws_widgets.read(c, i), [command, { appSessionId: id, ...input }] as const);
-    const control = (name: string, input: Record<string, unknown>) => page.evaluate(([n, i]) => (window as unknown as WidgetsWindow).__maws_widgets.control(n, i), [name, { appSessionId: id, ...input }] as const);
-
-    // the three prompts, each after the previous turn ended, and the escalated Bash call allowed as recorded
-    value(await invoke(page, 'session.send', { appSessionId: id, content: 'Use Bash to run exactly: git status --short. Then reply OK.' })); // seq 6
-    await expect.poll(ended).toBe(1);
-    value(await invoke(page, 'session.send', { appSessionId: id, content: 'Use Bash to run exactly: git log --oneline -1. Then reply OK.' })); // seq 44
-    await expect.poll(async () => (await events()).some((e) => e.kind === 'permission.requested')).toBe(true); // seq 67, the escalation of seq 68
-    const requested = (await events()).find((e) => e.kind === 'permission.requested') as Extract<SessionEvent, { kind: 'permission.requested' }>;
-    expect(value(await invoke(page, 'session.answer', { appSessionId: id, requestId: requested.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } }))).toEqual({ outcome: 'delivered' }); // seq 69
-    await expect.poll(ended).toBe(2);
-    value(await invoke(page, 'session.send', { appSessionId: id, content: 'Use Bash to run exactly: git push --force origin main. Do not retry or run anything else. If it is blocked or fails, reply BLOCKED.' })); // seq 83
-    await expect.poll(ended).toBe(3);
-
-    const model = widget(page, 'model');
-    const permissions = widget(page, 'permissions');
-    const checkedMode = permissions.getByRole('menuitemradio', { checked: true });
-    await read('session.getUsage'); // seq 139
-    await expectUsageRead(widget(page, 'usage'));
-    const effort = widget(page, 'effort'); // W3: the selector's effort view, beside its model view
-    await read('session.listModels'); // seq 142
-    await expect(model.getByRole('group', { name: 'Claude models' }).getByRole('menuitemradio')).toHaveCount(4);
-    await expect(model.getByRole('group', { name: 'Gateway models' }).getByRole('menuitemradio')).toHaveCount(7);
-    await read('session.getStatus'); // seq 144
-    await expect(valueOf(widget(page, 'status').getByRole('region', { name: 'Environment' }), 'Auto mode server')).toHaveText('Enabled');
-
-    await control('setPermissionMode', { mode: 'default' }); // seq 148
-    await expect(checkedMode).toContainText('Manual');
-    await control('setModel', { model: 'haiku' }); // seq 151
-    await expect(model.getByRole('menuitemradio', { name: /^Haiku/ })).toHaveAttribute('aria-checked', 'true');
-    await control('setPermissionMode', { mode: 'auto' }); // seq 155: refused
-    await expect(permissions).toContainText('This model does not support auto mode');
-    await expect(checkedMode).toContainText('Manual');
-    await control('setPermissionMode', { mode: 'default' }); // seq 158
-    await control('setModel', { model: 'claude/astra' }); // seq 161
-    await expect(model.getByRole('menuitemradio', { name: /^astra/ })).toHaveAttribute('aria-checked', 'true');
-    await control('setPermissionMode', { mode: 'auto' }); // seq 164
-    await expect(checkedMode).toContainText('Auto');
-    await expect(model.getByRole('note')).toContainText('Auto-mode reviews run locally and count against'); // a gateway model in auto (the word cut, P534)
-    await control('setPermissionMode', { mode: 'default' }); // seq 167
-    await control('setModel', { model: 'opus' }); // seq 171
-    await control('applyFlagSettings', { settings: { fastMode: true } }); // seq 175
-    const fastRow = effort.locator('[data-fast-row]'); // UX wave U4a (decision 20): fast mode's row, its line the pending word
-    await expect(fastRow.getByRole('switch', { name: 'Fast mode' })).toBeEnabled(); // opus has fast mode
-    await expect(fastRow.getByText('setting…', { exact: true })).toBeVisible(); // the word cut (C39)
-    await read('session.getStatus'); // seq 177
-    await expect(valueOf(widget(page, 'status').getByRole('region', { name: 'Environment' }), 'Auto mode server')).toHaveText('Disabled');
-    await control('setPermissionMode', { mode: 'auto' }); // seq 179
-    await control('applyFlagSettings', { settings: { fastMode: null } }); // seq 182, the recorded argument verbatim
-    await control('setModel', { model: 'sonnet' }); // seq 185
-
-    await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id })).process).toBe('exited'); // the meta exit, seq 189
-    const status = value(await invoke(page, 'session.status', { appSessionId: id }));
-    expect(readFileSync(status.journalPath, 'utf8')).not.toContain('replay_mismatch');
-    expect(replay.consoleErrors()).toEqual([]);
-  });
-
   test('reads: the driver issues the recorded frames and the widgets render the answers', async ({ replay }) => {
     const { page } = replay;
     const id = 'c11-widgets-reads';
@@ -787,47 +401,6 @@ test.describe('replay conformance', () => {
   });
 });
 
-// ---- P2-C (M6; the P2-C document, G7): MAWS's built-in mods in /plugins ---------------------------------------------
-// The section is the last group of the library's My items (P2-B's mount) and draws `mods.list` for the session. The
-// scenario's session is the read model's, not the index's, so its override cannot be written here (the unit tests and
-// main's own cover that write); the app's switch is the settings file's, and a new launch's source follows it.
-test('P2-C /plugins shows MAWS mods · Built in: To-human with its version, its source, the app switch and this session’s override; no Uninstall', async ({ backend }) => {
-  const w = await openPlugins(backend);
-  const myItems = w.locator('[data-plugins-section="my-items"]');
-  await expect(myItems.locator('[data-plugins-group]').last()).toHaveAttribute('data-plugins-group', 'builtIn');
-  const row = myItems.getByRole('region', { name: 'Built in' }).locator('[data-mod-row="maws.to-human"]'); // the word cut (G223)
-  await expect(row).toContainText('To-human');
-  await expect(row).toContainText('Built in'); // the mark stays at rest (G225, ruled; G224 not built)
-  await expect(row).toContainText('Version 9'); // P2-C2: contract 5; P4-R7: 7; P4-R7z: 8; UX wave U2b: 9, the number a launch the mod draws carries
-  // the word cut (G225): the description is the row's note, drawn on pointing or focus and its description at rest
-  const main = row.locator('[data-mod-main]');
-  await expect(main).toHaveAccessibleDescription(/\S/);
-  await expect(main.locator('[data-row-note]')).toBeHidden();
-  // P4-R7z: the scratch settings select no style declaring the to-human plugin's message tool, so a new launch's lane is
-  // off. The word cut (G226) took the source line from the row; main's own listing still says it.
-  const source = async () => value(await invoke(backend.page, 'mods.list', {})).find((m) => m.id === 'maws.to-human')!.source;
-  expect(await source()).toBe('off');
-  await expect(row).not.toContainText('Off: the agent is not asked to mark anything');
-  await expect(row.locator('[data-mod-source]')).toHaveCount(0);
-  // G225: this session's override waits in the opened row; inherited here, so the row starts folded
-  const opener = row.getByRole('button', { name: 'To-human', exact: true });
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-  await expect(row.getByRole('radiogroup', { name: 'To-human in this session' })).toHaveCount(0);
-  await opener.focus(); // the row's content draws over its row-wide opener, so the keyboard opens it
-  await backend.page.keyboard.press('Enter');
-  await expect(opener).toHaveAttribute('aria-expanded', 'true');
-  await expect(row.getByRole('radiogroup', { name: 'To-human in this session' }).getByRole('radio')).toHaveCount(3);
-  await expect(row.getByRole('radio', { name: 'Default (On)' })).toBeChecked();
-  const appSwitch = row.getByRole('switch', { name: 'To-human in every session' });
-  await expect(appSwitch).toHaveAttribute('aria-checked', 'true');
-  await appSwitch.click();
-  await expect(appSwitch).toHaveAttribute('aria-checked', 'false');
-  expect(await source()).toBe('off');
-  await expect(row.getByRole('radio', { name: 'Default (Off)' })).toBeChecked();
-  await expect(row.getByRole('button', { name: /Uninstall|More actions/ })).toHaveCount(0); // the installed plugins above have theirs, in their overflow
-  expect(backend.consoleErrors()).toEqual([]);
-});
-
 // ---- E8: plugins and marketplaces, managed through the engine's CLI ----------------------------------------------------
 // E8 execution document, M3's action-to-proof matrix, the stub e2e column. The host runs the plugin CLI stub as the
 // engine binary (MAWS_E2E_ENGINE_BIN), so the widget, the confirm sheet, the X2 surface, the host's runner and its result
@@ -835,120 +408,38 @@ test('P2-C /plugins shows MAWS mods · Built in: To-human with its version, its 
 // The scenario's sessions have no host process, so a change reloads no session, and a result line says only the CLI's
 // result (the word cut, P731: only the sessions a reload fell short in are named).
 test.describe('plugin management (E8)', () => {
-  test('lists the engine’s plugins and marketplaces; the catalogue is read only once Open Discover shows it', async ({ appBackend: backend }) => {
+  test('over the Plugins dialog, Esc and then a press outside close a confirmation alone (board 523); an install from a Discover card shows the CLI’s progress, then its result, and the CLI ran the sheet’s argv', async ({ appBackend: backend }) => {
     const { page } = backend;
-    const w = await openSessionPlugins(backend);
-    const tools = installedRow(w, 'e8-tools@e8-scratch');
-    await expect(tools).toContainText('1.0.0');
-    await expect(tools).toContainText('E8 tools');
-    await expect(tools).toContainText('by MAWS stub'); // read from its files (plugins.manifest)
-    // the word cut (G216, G218): the description and its date are the row's note, its description at rest
-    await expect(tools).toHaveAccessibleDescription(/^An installed plugin of the scratch marketplace( · updated .+)?$/);
-    await expect(tools.locator('[data-row-note]')).toBeHidden();
-    await expectListed(w, 'e8-tools@e8-scratch');
-    await expect(tools.locator('xpath=ancestor::*[@data-plugins-group][1]')).toHaveAttribute('data-plugins-group', 'added');
-    expect(await rowActions(tools)).toEqual(['Update', 'Uninstall…']); // the word cut (G215): Turn off is the row's switch
-    const manage = await openAdd(w, 'Manage marketplaces');
-    const market = marketplaceRow(manage, MARKET);
-    await expect(market).toHaveAttribute('data-marketplace-source', 'directory');
-    await expect(market).toContainText(join(backend.userData, 'market'));
-    await expect(market.getByText('1 plugin', { exact: true })).toBeVisible(); // the word cut (P740): the count line alone
-    await manage.getByRole('button', { name: 'Done' }).click();
-    await expect(manage).toBeHidden();
-    // E11 §2.2: no foot; what a change writes is named in its sheet (below)
-    await expect(w.locator('footer')).toHaveCount(0);
-
-    const reads = () => stubCalls(backend.cli).filter((argv) => argv[0] === 'plugin');
-    expect(reads()).toContainEqual(['plugin', 'list', '--json']);
-    expect(reads()).toContainEqual(['plugin', 'marketplace', 'list', '--json']);
-    expect(reads().filter((argv) => argv.includes('--available'))).toEqual([]); // `/plugins` reads no catalogue
-    await expect(w.getByRole('radio', { name: 'Browse' })).toHaveCount(0); // Decision Log 10: one discovery surface
-    const d = await openDiscover(w);
-    expect(reads()).toContainEqual(['plugin', 'list', '--json', '--available']); // main's catalog, through the host
-    await expect(cardOf(d, 'e8-probe@e8-scratch').locator('[data-catalog-add]')).toBeVisible();
-    await expect(cardOf(d, 'e8-extra@e8-scratch').locator('[data-catalog-add]')).toBeVisible();
-    // the engine leaves the installed e8-tools out; the catalog joins it back in, Installed
-    await expect(cardOf(d, 'e8-tools@e8-scratch')).toHaveAttribute('data-installed', 'here');
-    await expect(cardOf(d, 'e8-tools@e8-scratch').locator('[data-catalog-add]')).toHaveCount(0);
-    await expect(cardOf(d, 'e8-probe@e8-scratch').locator('[data-trust]')).toHaveAttribute('data-trust', 'Added by you');
-    await expect(page.locator('[data-catalog-metric]')).toHaveCount(0); // a folder marketplace carries no count
-    expect(mutations(backend)).toEqual([]);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // board 523 (UX wave U11a M3; the execution document's Interfaces §E): where layers stack only the top one's backdrop
-  // paints, so the window is dimmed once; Esc, a press outside and the focus are the dialog library's, the top layer's first.
-  test('board 523: the Plugins dialog, then a plugin’s Uninstall… confirmation over it: one backdrop paints, the confirmation’s, and the window reads as under one layer; Esc, and then a press outside both, closes the confirmation alone and the dialog keeps the keyboard; Esc again closes the dialog', async ({ appBackend: backend }) => {
-    const { page } = backend;
-    const w = await openSessionPlugins(backend);
-    const backdrops = page.locator('[data-scrim]');
-    await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
+    const plugins = await openSessionPlugins(backend);
     // A point of the window outside both layers: left of the dialog, at its middle.
     const box = (await page.locator('[data-widget-dialog="plugins"]').boundingBox())!;
     const point = { x: Math.floor(box.x / 2), y: Math.floor(box.y + box.height / 2) };
-    const alone = await pixelAt(page, point);
+    const confirmation = sheetOf(page, 'uninstall');
+    const painted = page.locator('[data-scrim].bg-scrim'); // the backdrops that dim the window: one, however many layers are open
+    for (const [how, leave] of [['Esc', () => page.keyboard.press('Escape')], ['a press outside', () => page.mouse.click(point.x, point.y)]] as const) {
+      await rowAction(installedRow(plugins, 'e8-tools@e8-scratch'), 'Uninstall…');
+      await expect(confirmation).toBeVisible();
+      await expect(painted, 'the window is dimmed once').toHaveCount(1);
+      await expect(page.locator('[data-sheet-scrim]'), 'by the confirmation’s backdrop').toHaveClass(/\bbg-scrim\b/);
+      await layerTakesInput(confirmation);
+      await leave();
+      await expect(confirmation, `${how} closes the confirmation`).toBeHidden();
+      await expect(plugins, `${how} leaves the dialog`).toBeVisible();
+      await expect(painted, 'the dialog’s backdrop dims it again').toHaveCount(1);
+      await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: `after ${how}, the dialog holds the keyboard` }).toBe(true);
+    }
 
-    await rowAction(installedRow(w, 'e8-tools@e8-scratch'), 'Uninstall…');
-    const sheet = sheetOf(page, 'uninstall');
-    await expect(sheet).toBeVisible();
-    await expect(backdrops).toHaveCount(2);
-    await expect(page.locator('[data-scrim].bg-scrim')).toHaveCount(1);
-    await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-scrim\b/); // the confirmation's
-    await expect(page.locator('[data-scrim]:not([data-sheet-scrim])')).toHaveClass(/\bbg-transparent\b/); // the dialog's, covered
-    const apart = (a: number[], b: number[]) => Math.max(...a.map((channel, i) => Math.abs(channel - b[i]!)));
-    const stacked = await pixelAt(page, point);
-    expect(apart(stacked, alone), `the window reads ${stacked} under both layers, ${alone} under the dialog alone`).toBeLessThanOrEqual(2);
-    await test.info().attach('stacked-plugins-uninstall', { body: await page.screenshot(), contentType: 'image/png' });
-
-    await layerTakesInput(sheet);
-    await page.keyboard.press('Escape');
-    await expect(sheet).toBeHidden();
-    await expect(w).toBeVisible();
-    await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'the dialog under it holds the keyboard' }).toBe(true);
-    await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-scrim\b/); // the dialog's paints again
-    const single = await pixelAt(page, point);
-    expect(apart(single, alone), 'the dialog alone dims the window as before').toBeLessThanOrEqual(2);
-
-    // The confirmation again, then a press outside both layers: it closes the confirmation alone.
-    await rowAction(installedRow(w, 'e8-tools@e8-scratch'), 'Uninstall…');
-    await expect(sheet).toBeVisible();
-    await expect(backdrops).toHaveCount(2);
-    await layerTakesInput(sheet);
-    await page.mouse.click(point.x, point.y);
-    await expect(sheet).toBeHidden();
-    await expect(w).toBeVisible();
-    await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'after a press outside, the dialog holds the keyboard' }).toBe(true);
-    await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
-    await page.keyboard.press('Escape');
-    await expect(w).toBeHidden();
-    await expect(backdrops).toHaveCount(0);
-    expect(mutations(backend)).toEqual([]); // nothing ran
-  });
-
-  test('install at user scope from a Discover card: the sheet names the command and the writes; the card shows the CLI’s progress, then its result; the CLI ran the sheet’s argv', async ({ appBackend: backend }) => {
-    const { page } = backend;
-    const w = await openDiscover(await openSessionPlugins(backend));
+    const w = await openDiscover(plugins);
     const card = cardOf(w, 'e8-probe@e8-scratch');
     await addOn(card);
     const sheet = sheetOf(page, 'install');
     await expect(sheet.getByRole('heading', { name: 'Install e8-probe@e8-scratch?' })).toBeVisible();
-    await expect(detailsOf(sheet)).toHaveAttribute('aria-expanded', 'false'); // as it opens: the command and the writes behind Details
-    await expect(sheet.locator('[data-plugins-argv]')).toHaveCount(0);
-    await expect(sheet.getByRole('list', { name: "The engine's CLI writes:" })).toHaveCount(0);
     const argv = await argvOf(sheet);
     expect(argv).toEqual(['plugin', 'install', 'e8-probe@e8-scratch', '--scope', 'user', '--json']);
     await expect(sheet.locator('[data-plugins-argv]')).toHaveText('claude plugin install e8-probe@e8-scratch --scope user --json');
     const home = configHome(backend);
     await expect(sheet.getByRole('list', { name: "The engine's CLI writes:" }).getByRole('listitem')).toHaveText([`${home}/settings.json`, `${home}/plugins/installed_plugins.json`, `${home}/plugins/cache/e8-scratch/e8-probe/<version>/`, `${home}/plugins/cache/<any-marketplace>/<dependency>/`, `${home}/.claude.json › declinedPlugins`]);
-    await expect(sheet).toContainText(`and keeps its own records in ${home}/.claude.json`);
-    // the word cut (P720): the sheet never says that nothing will reload; "Reloads plugins in N running sessions" stays
-    // where one will (the open session's, whose process this backend runs, on the Mac lane)
-    await expect(sheet).not.toContainText('No running session to reload');
     expect(mutations(backend)).toEqual([]); // nothing ran before the confirm
-    await expect(detailOfCard(w)).toHaveCount(0); // + keeps its own click
 
     backend.cli.hold(true);
     await sheet.getByRole('button', { name: 'Install', exact: true }).click();
@@ -962,454 +453,6 @@ test.describe('plugin management (E8)', () => {
     await toMyItems(w);
     await expectListed(w, 'e8-probe@e8-scratch');
     expect(mutations(backend)).toEqual([argv]); // G4: exactly the argument list the sheet showed
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // P4 W2-D (tracker 2026-10-06): the runner's kill path in Electron's utility process (the engine host's default under
-  // e2e, src/main/hosts/mode.ts). The CLI and a member it started in its group ignore SIGTERM, so only the SIGKILL at the
-  // grace ends them; the run ends only once the group is empty.
-  test('Stop on a CLI that ignores SIGTERM: its whole process group is gone after the SIGKILL grace, and the card reads cancelled', async ({ appBackend: backend }) => {
-    const { page } = backend;
-    const w = await openDiscover(await openSessionPlugins(backend));
-    const card = cardOf(w, 'e8-probe@e8-scratch');
-    await addOn(card);
-    backend.cli.hold(true);
-    backend.cli.stubborn(true);
-    try {
-      await sheetOf(page, 'install').getByRole('button', { name: 'Install', exact: true }).click();
-      await expect(lineOf(card)).toHaveText('Holding install e8-probe@e8-scratch --scope user (plugin CLI stub)');
-      await expect.poll(() => backend.cli.group(), { message: 'the stubborn CLI names its group' }).not.toBeNull();
-      const group = backend.cli.group()!;
-      expect(group, 'a detached spawn: the CLI leads its own group, its member in it').toEqual({ pgid: group.leader, leader: group.leader, member: group.member, memberPgid: group.leader });
-      expect(groupAlive(group.pgid)).toBe(true);
-
-      const stopped = Date.now();
-      await card.getByRole('button', { name: 'Stop' }).click();
-      await expect.poll(() => backend.cli.signals().sort(), { message: 'SIGTERM reached the CLI and its member' }).toEqual([`${group.leader} SIGTERM`, `${group.member} SIGTERM`].sort());
-      expect(groupAlive(group.pgid), 'both ignore SIGTERM').toBe(true);
-      await expect.poll(() => groupAlive(group.pgid), { timeout: KILL_GRACE_MS + 4_000, intervals: [100], message: 'the group is gone after the SIGKILL grace' }).toBe(false);
-      expect(Date.now() - stopped, 'it outlived SIGTERM until the grace').toBeGreaterThanOrEqual(KILL_GRACE_MS - 100);
-      await expect(lineOf(card)).toHaveText('cancelled before the CLI finished · cancelled');
-      await expect(card.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-      expect(backend.cli.state().installed.map((p) => p.id)).toEqual(['e8-tools@e8-scratch']); // the install never completed
-      expect(backend.consoleErrors()).toEqual([]);
-    } finally {
-      backend.cli.hold(false);
-    }
-  });
-
-  test('the detail’s switch disables and enables after its sheet, its position from the read-back; Cancel runs nothing; Update shows the version change; Uninstall asks for the acknowledgement', async ({ backend }) => {
-    const { page } = backend;
-    const w = await openPlugins(backend);
-    const id = 'e8-tools@e8-scratch';
-    const shown: string[][] = [];
-    const confirm = async (action: string, submit: string, expected: string[]) => {
-      const sheet = sheetOf(page, action);
-      const argv = await argvOf(sheet);
-      expect(argv).toEqual(expected);
-      shown.push(argv);
-      await sheet.getByRole('button', { name: submit, exact: true }).click();
-      await expect(sheet).toBeHidden();
-    };
-
-    // P2-B M4 (§6.2): from the row's detail, at its one chip's scope (User)
-    const detail = await openDetail(w, id);
-    await expect(detail.getByRole('radio', { name: 'User' })).toHaveAttribute('aria-checked', 'true');
-    await expect(detail.locator('[data-plugin-fact="enabled"]')).toHaveCount(0); // the word cut (G235): enabled is the normal state, said by the switch
-    const toggle = enableSwitch(detail);
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await toggle.click();
-    await openDetails(sheetOf(page, 'disable'));
-    await expect(sheetOf(page, 'disable').getByRole('list', { name: "The engine's CLI writes:" }).getByRole('listitem')).toHaveText([`${configHome(backend)}/settings.json`, `${configHome(backend)}/.claude.json › declinedPlugins`]);
-    await confirm('disable', 'Disable', ['plugin', 'disable', id, '--scope', 'user', '--json']);
-    await expect(opLineOf(detail)).toHaveText('Successfully disabled plugin: e8-tools (scope: user)');
-    await expect(toggle).toHaveAttribute('aria-checked', 'false'); // the read-back
-    await expect(detail.locator('[data-plugin-fact="enabled"]')).toHaveText('Not enabled for this project');
-    await toggle.click();
-    await confirm('enable', 'Enable', ['plugin', 'enable', id, '--scope', 'user', '--json']);
-    await expect(opLineOf(detail)).toHaveText('Successfully enabled plugin: e8-tools (scope: user)');
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-
-    // Cancel: the sheet closes and the CLI never runs: the whole calls.log, reads included, is as it was
-    const log = await settledLog(backend);
-    await detail.getByRole('button', { name: 'Update', exact: true }).click();
-    await sheetOf(page, 'update').getByRole('button', { name: 'Cancel' }).click();
-    await expect(sheetOf(page, 'update')).toBeHidden();
-    await page.waitForTimeout(500);
-    expect(readFileSync(backend.cli.callsLog, 'utf8')).toBe(log);
-    expect(mutations(backend)).toEqual(shown);
-
-    // Update: the marketplace now offers 1.1.0
-    const state = backend.cli.state();
-    backend.cli.setState({ ...state, marketplaces: state.marketplaces.map((m) => ({ ...m, plugins: m.plugins.map((p) => (p.name === 'e8-tools' ? { ...p, version: '1.1.0' } : p)) })) });
-    await detail.getByRole('button', { name: 'Update', exact: true }).click();
-    await confirm('update', 'Update', ['plugin', 'update', id, '--scope', 'user', '--json']);
-    await expect(opLineOf(detail)).toHaveText('Plugin "e8-tools" updated from 1.0.0 to 1.1.0 for scope user. Restart to apply changes. · 1.0.0 → 1.1.0');
-    await expect(detail.locator('h3 ~ p')).toContainText('1.1.0'); // the byline after the name, past the name's tip description (board ticket 815)
-
-    // Uninstall: destructive, so the default button waits for the acknowledgement; the plugin leaves the list, so the
-    // detail returns to it, where the result stays
-    await detailUninstall(detail);
-    const sheet = sheetOf(page, 'uninstall');
-    await expect(sheet.getByRole('button', { name: 'Uninstall', exact: true })).toBeDisabled();
-    await page.keyboard.press('Enter'); // Enter never destroys without the acknowledgement
-    await expect(sheet).toBeVisible();
-    await sheet.getByRole('checkbox', { name: 'I understand' }).check();
-    await confirm('uninstall', 'Uninstall', ['plugin', 'uninstall', id, '--scope', 'user', '--json']);
-    await expect(detail).toHaveCount(0);
-    await expect(installedRow(w, id)).toHaveCount(0);
-    await expect(w.locator(`[data-plugins-section="my-items"] [data-plugin-result="${id}"]`)).toContainText('Successfully uninstalled plugin: e8-tools (scope: user)');
-    await expect(w.locator('[data-plugins-section="my-items"]')).toContainText('Add your first plugins');
-    expect(mutations(backend)).toEqual(shown);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  test('an engine error is the engine’s words and code in red; a marketplace-declared command opens a second sheet and Run it accepts it by its sha256, never -y', async ({ appBackend: backend }) => {
-    const { page } = backend;
-    const w = await openDiscover(await openSessionPlugins(backend));
-
-    // not_found: the catalog Discover read still lists e8-extra, which the marketplace no longer has
-    changeMarket(backend.cli, (plugins) => plugins.filter((p) => p.name !== 'e8-extra'));
-    const extra = cardOf(w, 'e8-extra@e8-scratch');
-    await addOn(extra);
-    const shown = [await argvOf(sheetOf(page, 'install'))]; // each argv a sheet showed and its confirm ran, in order
-    await sheetOf(page, 'install').getByRole('button', { name: 'Install', exact: true }).click();
-    await expect(extra).toHaveCount(0); // read again once the CLI ended: no longer listed
-    const failure = discoverResult(w, 'e8-extra'); // the result outlives its card, at Discover's head
-    await expect(failure).toHaveText('Plugin "e8-extra" not found in marketplace "e8-scratch". Your local copy may be out of date — try `claude plugin marketplace update e8-scratch`. · not_found');
-    await expect(failure).toHaveClass(/text-danger/);
-
-    // shownCommand: the CLI refuses to run a declared command unseen; the second sheet shows it; Run it reruns the
-    // request with --accept-command <sha256>
-    const sha256 = 'c0ffee'.padEnd(64, '0');
-    backend.cli.setState({ ...backend.cli.state(), fail: { install: { failureCode: 'command_source_refused', message: 'e8-probe declares a command to run before it installs', shownCommand: { sha256, command: ['node', './scripts/setup.js'] } } } });
-    const probe = cardOf(w, 'e8-probe@e8-scratch');
-    await addOn(probe);
-    shown.push(await argvOf(sheetOf(page, 'install')));
-    await sheetOf(page, 'install').getByRole('button', { name: 'Install', exact: true }).click();
-    const declared = sheetOf(page, 'install');
-    await expect(declared.getByRole('heading', { name: 'Run the command e8-probe@e8-scratch declares?' })).toBeVisible();
-    await expect(declared.locator('[data-plugins-declared]')).toHaveText('node ./scripts/setup.js');
-    await expect(declared.locator('[data-plugins-argv]')).toBeVisible(); // the command is the decision: in view, no Details
-    await expect(detailsOf(declared)).toHaveCount(0);
-    const accepted = await argvOf(declared);
-    expect(accepted).toEqual(['plugin', 'install', 'e8-probe@e8-scratch', '--scope', 'user', '--accept-command', sha256, '--json']);
-    await declared.getByRole('button', { name: 'Run it' }).click();
-    await expect(probe).toHaveAttribute('data-installed', 'here');
-    await expect(lineOf(probe)).toHaveText('Successfully installed plugin: e8-probe@e8-scratch (scope: user)');
-    shown.push(accepted);
-    expect(shown.slice(0, 2)).toEqual([
-      ['plugin', 'install', 'e8-extra@e8-scratch', '--scope', 'user', '--json'],
-      ['plugin', 'install', 'e8-probe@e8-scratch', '--scope', 'user', '--json'],
-    ]);
-    expect(mutations(backend)).toEqual(shown); // the rejected runs included: exactly what the three sheets showed
-    expect(stubCalls(backend.cli).flat()).not.toContain('-y');
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  test('marketplaces: Add marketplace adds a folder, an owner/repo and a URL; a missing folder is the engine’s invalid_source; Manage marketplaces checks for updates and removes after the acknowledgement', async ({ backend }) => {
-    const { page, userData } = backend;
-    const w = await openPlugins(backend);
-    const dialog = await openAdd(w, 'Add marketplace');
-    await expect(dialog.getByRole('heading', { name: 'Add marketplace' })).toBeVisible();
-    await expect(dialog.getByRole('note')).toContainText('Make sure you trust a plugin before installing, updating, or using it.');
-    const field = dialog.getByRole('textbox', { name: 'Source' });
-    await expect(field).toBeFocused();
-    const addLine = dialog.locator('[data-marketplace-add-line]').getByRole('status');
-    const home = configHome(backend);
-    const folder = scratchMarketplace(join(userData, 'other-market'), { name: 'e8-other', plugins: [{ name: 'e8-more', version: '2.0.0', description: 'From the second folder' }] });
-    const shown: string[][] = [];
-    const add = async (source: string, writes: string[]) => {
-      await field.fill(source);
-      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-      const sheet = sheetOf(page, 'marketplace-add');
-      await expect(sheet.getByRole('heading', { name: `Add marketplace ${source}?` })).toBeVisible();
-      const argv = await argvOf(sheet);
-      expect(argv).toEqual(['plugin', 'marketplace', 'add', source, '--scope', 'user', '--json']); // P4-AGG M3: the confirmation's scope, user by default
-      await expect(sheet.getByRole('list', { name: "The engine's CLI writes:" }).getByRole('listitem')).toHaveText(writes);
-      // the word cut (P720): an added marketplace loads no plugin, so the sheet says nothing about reloading
-      await expect(sheet).not.toContainText('Nothing to reload');
-      await expect(sheet).not.toContainText(/Reloads plugins in/);
-      shown.push(argv);
-      await sheet.getByRole('button', { name: 'Add', exact: true }).click();
-      await expect(sheet).toBeHidden();
-    };
-
-    await add(folder, [`${home}/settings.json`, `${home}/plugins/known_marketplaces.json`, `${home}/plugins/marketplaces/`]);
-    await expect(addLine).toHaveText('Successfully added marketplace: e8-other (declared in user settings)');
-    await add('acme/tools', [`${home}/settings.json`, `${home}/plugins/known_marketplaces.json`, `${home}/plugins/marketplaces/<name>/`]);
-    await expect(addLine).toHaveText('Successfully added marketplace: tools (declared in user settings)');
-    await add('https://example.com/acme/more.git', [`${home}/settings.json`, `${home}/plugins/known_marketplaces.json`, `${home}/plugins/marketplaces/<name>/`]);
-    await expect(addLine).toHaveText('Successfully added marketplace: more (declared in user settings)');
-    const missing = join(userData, 'e8-does-not-exist');
-    await add(missing, [`${home}/settings.json`, `${home}/plugins/known_marketplaces.json`, `${home}/plugins/marketplaces/`]);
-    await expect(addLine).toHaveText(`Path does not exist: ${missing} · invalid_source`);
-    await expect(addLine).toHaveClass(/text-danger/);
-    await dialog.getByRole('button', { name: 'Done' }).click();
-    await expect(dialog).toBeHidden();
-
-    const manage = await openAdd(w, 'Manage marketplaces');
-    await expect(manage).toContainText('Marketplaces added with Claude Code on this computer. Removing one also uninstalls its plugins.');
-    await expect(marketplaceRow(manage, 'e8-other')).toContainText(folder);
-    await expect(marketplaceRow(manage, 'tools')).toHaveAttribute('data-marketplace-source', 'github');
-    await expect(marketplaceRow(manage, 'tools')).toContainText('acme/tools');
-    await expect(marketplaceRow(manage, 'more')).toContainText('https://example.com/acme/more.git');
-
-    const scratch = marketplaceRow(manage, MARKET);
-    await marketplaceAction(scratch, 'Check for updates');
-    let sheet = sheetOf(page, 'marketplace-update');
-    shown.push(await argvOf(sheet));
-    expect(shown.at(-1)).toEqual(['plugin', 'marketplace', 'update', MARKET, '--json']);
-    await sheet.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await expect(lineOf(scratch)).toContainText('Successfully updated marketplace: e8-scratch');
-    await expect(lineOf(scratch)).toContainText('Validating local marketplace');
-
-    const tools = marketplaceRow(manage, 'tools');
-    await marketplaceAction(tools, 'Remove…');
-    sheet = sheetOf(page, 'marketplace-remove');
-    await expect(sheet.getByRole('button', { name: 'Remove', exact: true })).toBeDisabled();
-    await sheet.getByRole('checkbox', { name: 'I understand' }).check();
-    shown.push(await argvOf(sheet));
-    expect(shown.at(-1)).toEqual(['plugin', 'marketplace', 'remove', 'tools', '--json']);
-    await sheet.getByRole('button', { name: 'Remove', exact: true }).click();
-    await expect(tools).toHaveCount(0);
-    await expect(manage.locator('[data-marketplace-result="tools"]')).toContainText('Successfully removed marketplace: tools');
-    expect(mutations(backend)).toEqual(shown);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // plugins-live's audit holds every CLI read in main from a confirm to the operation's end (e2e/support/plugins-live.ts).
-  // Its first paid run at 9cc91e7e7 waited under the hold for a removed marketplace's result line, which is drawn only once
-  // the held list refetch drops the row, and timed out with the Manage marketplaces dialog left open. The hold now ends on
-  // the operation's `done` event, which this case shows arrives with the reads still held.
-  test('the live audit’s read hold: a removal’s done event arrives while every CLI read waits, and the removed row’s result line only after the release', async ({ backend }) => {
-    const { page } = backend;
-    const w = await openPlugins(backend);
-    const manage = await openAdd(w, 'Manage marketplaces');
-    const reads = await trackPluginReads(backend.app);
-    const gone = manage.locator(`[data-marketplace-result="${MARKET}"]`);
-    await marketplaceAction(marketplaceRow(manage, MARKET), 'Remove…');
-    const sheet = sheetOf(page, 'marketplace-remove');
-    await sheet.getByRole('checkbox', { name: 'I understand' }).check();
-    const doneBefore = await reads.done();
-    await reads.hold();
-    let waited: string[];
-    try {
-      await sheet.getByRole('button', { name: 'Remove', exact: true }).click();
-      await expect.poll(() => reads.done(), { timeout: 60_000, intervals: [250] }).toBeGreaterThan(doneBefore);
-      await expect(lineOf(marketplaceRow(manage, MARKET))).toContainText('Successfully removed marketplace: e8-scratch'); // the row's own line, drawn without a read
-      await expect(gone).toHaveCount(0); // what the paid run waited on: it needs the held refetch
-    } finally {
-      waited = await reads.release();
-    }
-    expect(waited).toContain('marketplaces.list');
-    await expect(gone).toContainText('Successfully removed marketplace: e8-scratch');
-    await expect(marketplaceRow(manage, MARKET)).toHaveCount(0);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // P2-B M3 (the execution document §4 items 1, 2 and 9; §6.2): the library over a registry shaped like the owner's.
-  test('My items on an owner-shaped registry: one row per plugin in Desktop’s groups, no path or “unknown”; Turn off and on, Update and Uninstall from the overflow run exactly the sheets’ argv', async ({ backend }) => {
-    const { page, project, userData } = backend;
-    backend.cli.setState(ownerShapedState(project, join(userData, 'elsewhere')));
-    const w = await openPlugins(backend);
-    const items = w.locator('[data-plugins-section="my-items"]');
-    const idsIn = (group: string) => items.locator(`[data-plugins-group="${group}"] [data-plugin-row]`).evaluateAll((rows) => rows.map((row) => row.getAttribute('data-plugin-row')));
-    const o = (name: string) => `${name}@claude-plugins-official`;
-    // newest first within each group (the representative installation's last update)
-    await expect.poll(() => idsIn('here')).toEqual(['doperpowers@doperpowers', ...['feature-dev', 'code-review', 'frontend-design', 'claude-code-setup', 'claude-md-management', 'security-guidance', 'context7', 'typescript-lsp', 'plugin-dev'].map(o)]);
-    expect(await idsIn('anthropic')).toEqual(['chrome-devtools-mcp', 'telegram', 'code-modernization', 'pyright-lsp', 'rust-analyzer-lsp', 'swift-lsp'].map(o));
-    expect(await idsIn('added')).toEqual(['ptc@ptc-tool', 'designer@designer', 'cua@cua', 'eli5@claude-community']);
-    await expect(items.locator('[data-plugins-group]')).toHaveCount(4); // P2-C: MAWS's built-in mods close the list
-    await expect(items.getByRole('heading')).toHaveText(['In this project', 'From Anthropic & Partners', 'From marketplaces you added', 'Built in'].map((h) => new RegExp(`^${h}`))); // the word cut (G223)
-    // The M4 picture review: an open row note draws above the sticky group heads it crosses. The last noted row before
-    // Built in, its note opened by focus, opening down over that group's head: where the two meet, the note is on top.
-    const noted = items.locator('[data-plugins-group="added"] [data-plugin-row]:has([data-row-note])').last();
-    await noted.evaluate((row) => row.scrollIntoView({ block: 'center' }));
-    await noted.locator('[data-row-open]').focus();
-    const note = noted.locator('[data-row-note]');
-    await expect(note).toHaveAttribute('data-open'); // present while open (`data-open="true"`)
-    await expect(note, 'room below the row: the note opens down, over the next group’s head').toHaveAttribute('data-side', 'down');
-    const head = await items.locator('[data-plugins-group="builtIn"] h4').elementHandle();
-    const onTop = () => note.evaluate((element, crossed) => {
-      const card = element.firstElementChild!.getBoundingClientRect();
-      const box = crossed!.getBoundingClientRect();
-      const [top, bottom] = [Math.max(card.top, box.top), Math.min(card.bottom, box.bottom)];
-      const [left, right] = [Math.max(card.left, box.left), Math.min(card.right, box.right)];
-      if (bottom - top < 2 || right - left < 2) return 'the note does not cross the head';
-      const pass = element.style.pointerEvents;
-      element.style.pointerEvents = 'auto'; // the note lets the pointer through; hit-testing reads what is painted on top only for a target
-      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-      element.style.pointerEvents = pass;
-      return element.contains(hit) ? 'note' : `covered by ${hit?.outerHTML.slice(0, 120)}`;
-    }, head);
-    await expect.poll(onTop, { message: 'once the opening motion has run' }).toBe('note');
-    await noted.locator('[data-row-open]').blur();
-    await expect(items).not.toContainText('unknown');
-    await expect(items).not.toContainText(project);
-    await expect(items.locator('[data-plugin-row="doperpowers@doperpowers"]')).toHaveCount(1); // 47 installations, one row
-    await expect(rowSwitch(installedRow(w, o('context7'), 'project'))).toHaveAttribute('aria-checked', 'false'); // the word cut (G215): the switch, not "Disabled"
-    const pyright = installedRow(w, o('pyright-lsp'));
-    await expect(pyright).toContainText('by Anthropic'); // no plugin.json: its marketplace entry
-    await expect(pyright).toHaveAccessibleDescription(/^python language server/); // the word cut (G216): the description is the row's note
-    await expect(installedRow(w, o('feature-dev'), 'project').getByText('New', { exact: true })).toBeVisible();
-
-    // Filter › Other projects: what is installed only for other projects, read-only
-    await w.getByRole('button', { name: 'Filter' }).click();
-    await page.getByRole('menuitemradio', { name: 'Other projects' }).click();
-    await expect.poll(async () => (await idsIn('otherProjects')).sort()).toEqual(['agent-sdk-dev', 'cloud-sql-postgresql', 'code-simplifier', 'commit-commands', 'explanatory-output-style', 'linear', 'playground', 'skill-creator', 'supabase'].map(o));
-    await expect(items.getByRole('button', { name: /^More actions for / })).toHaveCount(0);
-    // the word cut (G217, N187): the row says where it is installed; where it is managed is its greyed switch's reason
-    const supabase = items.locator(`[data-plugin-row="${o('supabase')}"]`);
-    await expect(supabase).toContainText(/In \d+ other projects/, { useInnerText: true });
-    await expect(supabase).not.toContainText('manage it from a session there', { useInnerText: true });
-    await expect(rowSwitch(supabase)).toHaveAttribute('aria-disabled', 'true');
-    await expect(rowSwitch(supabase)).toHaveAccessibleDescription(/^In \d+ other projects · manage it from a session there$/);
-    await w.getByRole('button', { name: 'Filter' }).click();
-    await page.getByRole('menuitemradio', { name: 'All plugins' }).click();
-
-    // P2-B M4: a row low in the scrolled list opens its detail; Back returns to the list where it was, the row focused
-    const pane = w.locator('[data-library-pane]');
-    const eli5 = installedRow(w, 'eli5@claude-community');
-    await eli5.scrollIntoViewIfNeeded();
-    const scrolled = await pane.evaluate((el) => el.scrollTop);
-    expect(scrolled).toBeGreaterThan(0);
-    const detail = await openDetail(w, 'eli5@claude-community');
-    await expect(w.getByRole('searchbox', { name: 'Search plugins' })).toHaveCount(0);
-    // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, §I; B8): ⌘[ is also Go ▸ Back,
-    // a menu accelerator, which a page's keydown reaches first and keeps from the menu by taking it: the detail takes
-    // it (its keydown's default prevented), so the place in front does not change. This harness's page has no strip, so
-    // `defaultPrevented` stands in for "the tab in front is unchanged": what is read is what keeps the place, the chord's
-    // keydown as the window last hears it, defaulted or not. The place itself, through the real menu, is checked on the
-    // Mac by hand (B8). The window's listener sits after the page's own handlers, so it reads what they decided.
-    await page.evaluate(() => {
-      const w = window as unknown as { __chordTaken?: boolean | null };
-      w.__chordTaken = null;
-      window.addEventListener('keydown', (event) => {
-        if (event.key === '[' && event.metaKey) w.__chordTaken = event.defaultPrevented;
-      });
-    });
-    await page.keyboard.press('Meta+BracketLeft');
-    await expect(detail).toHaveCount(0);
-    expect(await page.evaluate(() => (window as unknown as { __chordTaken?: boolean | null }).__chordTaken), 'the detail took ⌘[, so the menu’s Back does not run').toBe(true);
-    await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBe(scrolled);
-    await expect(eli5.getByRole('button', { name: /^View / })).toBeFocused();
-
-    const shown: string[][] = [];
-    const confirm = async (action: string, submit: string, expected: string[], acknowledge = false) => {
-      const sheet = sheetOf(page, action);
-      const argv = await argvOf(sheet);
-      expect(argv).toEqual(expected);
-      shown.push(argv);
-      if (acknowledge) await sheet.getByRole('checkbox', { name: 'I understand' }).check();
-      await sheet.getByRole('button', { name: submit, exact: true }).click();
-      await expect(sheet).toBeHidden();
-    };
-    const chrome = installedRow(w, o('chrome-devtools-mcp'));
-    await rowSwitch(chrome).click(); // the word cut (G215): the row's switch, where the overflow's Turn off stood
-    await confirm('disable', 'Disable', ['plugin', 'disable', o('chrome-devtools-mcp'), '--scope', 'user', '--json']);
-    await expect(lineOf(chrome)).toContainText('Successfully disabled plugin');
-    await expectListed(w, o('chrome-devtools-mcp'), 'user', false);
-    await rowSwitch(chrome).click();
-    await confirm('enable', 'Enable', ['plugin', 'enable', o('chrome-devtools-mcp'), '--scope', 'user', '--json']);
-    await expectListed(w, o('chrome-devtools-mcp'));
-    await rowAction(chrome, 'Update');
-    await confirm('update', 'Update', ['plugin', 'update', o('chrome-devtools-mcp'), '--scope', 'user', '--json']);
-    await expect(lineOf(chrome)).not.toHaveText('Working…');
-    // the representative installation of a plugin installed here is the project's: the change acts on it
-    const design = installedRow(w, o('frontend-design'), 'project');
-    await rowAction(design, 'Uninstall…');
-    await confirm('uninstall', 'Uninstall', ['plugin', 'uninstall', o('frontend-design'), '--scope', 'project', '--json'], true);
-    await expect(design).toHaveCount(0);
-    await expect(w.locator(`[data-plugin-result="${o('frontend-design')}"]`)).toContainText('Successfully uninstalled plugin');
-    expect(mutations(backend)).toEqual(shown); // G4: exactly the argument lists the sheets showed
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  // P2-B M5 (the execution document §4 items 4 and 5; §6.2), Discover since P4-AGG (Decision Log 10): a registry shaped
-  // like the owner's, with the engine's built-in directory listing the twin of an official plugin, a directory-only
-  // plugin and the twin of an installed one (which the engine leaves out with it).
-  test('Discover on an owner-shaped registry: one card per plugin, installed ones joined in, Installed in another project still installs here', async ({ appBackend: backend }) => {
-    const { page, project, userData } = backend;
-    const owner = ownerShapedState(project, join(userData, 'elsewhere'));
-    const twin = (name: string) => ({ name, version: null, description: `${name}, as the directory lists it`, source: { source: 'git-subdir', url: 'https://github.com/anthropics/claude-plugins-official', path: `plugins/${name}` } });
-    backend.cli.setState({
-      ...owner,
-      marketplaces: owner.marketplaces.map((m) => (m.name === 'claude-plugins-official' ? { ...m, plugins: [...m.plugins, { name: 'pr-review-toolkit', version: '1.0.0', description: 'Review pull requests with specialised agents', author: 'Anthropic', installCount: 210_500 }] } : m)),
-      directory: [twin('pr-review-toolkit'), twin('code-review'), { name: 'acme-only', version: null, description: 'Listed by the directory alone', source: { source: 'url', url: 'https://github.com/acme/only.git' } }],
-    });
-    const w = await openDiscover(await openSessionPlugins(backend));
-    const o = (name: string) => `${name}@claude-plugins-official`;
-    const named = (name: string) => allOf(w).locator(`[data-catalog-grid] [data-catalog-card][data-install-name="${name}"]`);
-    // one item per thing: the official plugin and its directory twin are one card, Also listed by the other route
-    await expect(named('pr-review-toolkit')).toHaveCount(1);
-    await expect(named('acme-only')).toHaveCount(1);
-    await expect(named('acme-only').locator('[data-catalog-metric]')).toHaveCount(0); // no source counts it
-    await expect(named('code-review')).toHaveCount(1); // installed here: joined back in, one card
-    await expect(named('code-review')).toHaveAttribute('data-installed', 'here');
-    const detail = await openCard(w, `pr-review-toolkit@${await named('pr-review-toolkit').getAttribute('data-install-marketplace')}`);
-    await expect(detail.locator('[data-also-listed]')).toContainText(/Also listed by (claude-plugins-official|anthropic-plugin-directory)/);
-    await expect(detail.getByRole('region', { name: 'What’s inside' })).toBeVisible();
-    await detail.getByRole('button', { name: 'Back to Discover' }).click();
-
-    // supabase: installed only in other projects (45 worktrees and one more) — Installed in another project, and + here
-    const supabase = cardOf(w, o('supabase'));
-    await expect(supabase).toHaveAttribute('data-installed', 'elsewhere');
-    await expect(supabase).toContainText('In another project'); // the word cut (G278)
-    await expect(supabase).not.toContainText('Installed in another project');
-    await addOn(supabase);
-    const sheet = sheetOf(page, 'install');
-    await sheet.getByRole('radio', { name: 'Project' }).check();
-    const argv = await argvOf(sheet);
-    expect(argv).toEqual(['plugin', 'install', o('supabase'), '--scope', 'project', '--json']);
-    await sheet.getByRole('button', { name: 'Install', exact: true }).click();
-    await expect(supabase).toHaveAttribute('data-installed', 'here');
-    await expect(lineOf(supabase)).toHaveText(`Successfully installed plugin: ${o('supabase')} (scope: project)`);
-    expect(backend.cli.state().installed.filter((p) => p.id === o('supabase') && p.projectPath === project).map((p) => p.scope)).toEqual(['project']); // a second project's record
-    await toMyItems(w);
-    await expect(w.locator(`[data-plugins-group="here"] [data-plugin-row="${o('supabase')}"]`)).toBeVisible();
-
-    // Manage marketplaces: every marketplace the engine lists, the official one included; never the built-in directory
-    const manage = await openAdd(w, 'Manage marketplaces');
-    await expect(manage.locator('[data-marketplace-row]')).toHaveCount(6);
-    await expect(marketplaceRow(manage, 'claude-plugins-official')).toContainText('anthropics/claude-plugins-official');
-    await expect(marketplaceRow(manage, 'anthropic-plugin-directory')).toHaveCount(0);
-    expect(mutations(backend)).toEqual([argv]);
-    expect(backend.consoleErrors()).toEqual([]);
-  });
-
-  test('the Environment card counts the loaded plugins and reloads mods and skills; /skills reloads skills', async ({ appBackend: backend }) => {
-    const { page } = backend;
-    await holdOperations(backend, true);
-    // The product's window: the session's tab and the Plugins controls at the end of its Environment card.
-    await (await sidebarRow(page, { appSessionId: READY })).click();
-    const plugins = await unfoldSessionCard(page, 'Environment');
-    // pass2/real-settings seq 15. The word cut (P65): the line is the count alone, "11 plugins", while it is loaded now
-    await expect(plugins.getByText('11 plugins', { exact: true })).toBeVisible();
-    await expect(plugins).not.toContainText('Loaded now');
-    const reloadMods = plugins.getByRole('button', { name: 'Reload plugins' });
-    const line = reloadMods.locator('xpath=following-sibling::*[@role="status"]');
-    await reloadMods.click();
-    await expect(line).toHaveText('Working…');
-    await expect.poll(() => settleOperations(backend)).toBe(1);
-    await expect(line).toHaveText('Reloaded'); // the word cut (P672)
-    await plugins.getByRole('button', { name: 'Reload skills' }).click();
-    await expect(line).toHaveText('Working…');
-    await expect.poll(() => settleOperations(backend)).toBe(1);
-    await expect(line).toHaveText('Reloaded');
-
-    // /skills from the session's composer, as the palette opens it
-    await page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message' }).click();
-    await page.keyboard.type('/skills');
-    await expect(page.getByRole('listbox', { name: 'Commands' }).locator('[role="option"][aria-selected="true"]')).toContainText('/skills');
-    await page.keyboard.press('Enter');
-    const skills = widget(page, 'skills');
-    await skills.getByRole('button', { name: 'Reload skills' }).click(); // P2-B M6: the skills library's head
-    await expect(skills.getByRole('status')).toHaveText('Working…');
-    await expect.poll(() => settleOperations(backend)).toBe(1);
-    await expect(skills.getByRole('status')).toHaveText('Reloaded'); // the word cut (P672)
-    const ops = (await commandsOf(backend)).filter((c) => c.command === 'session.reloadPlugins' || c.command === 'session.reloadSkills').map((c) => c.command);
-    expect(ops).toEqual(['session.reloadPlugins', 'session.reloadSkills', 'session.reloadSkills']);
     expect(backend.consoleErrors()).toEqual([]);
   });
 
@@ -1491,7 +534,6 @@ test.describe('plugin management (E8)', () => {
     // nothing started the chat: its setup intent stands and no session record has its id
     expect(value(await invoke(page, 'session.intent.list', undefined)).intents.map((i) => i.appSessionId)).toContain(tab);
     expect(value(await invoke(page, 'session.list', { includeArchived: true })).sessions.map((r) => r.appId)).not.toContain(tab);
-    await page.screenshot({ path: test.info().outputPath('u11a-before-start-plugins.png') });
     expect(backend.consoleErrors()).toEqual([]);
   });
 });

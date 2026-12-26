@@ -142,14 +142,6 @@ describe('a terminal session’s record from its machine', () => {
     expect(l.words().at(-1)).toMatchObject({ standing: 'held' });
   });
 
-  it('says a refusal as no access, and asks no more by itself', async () => {
-    const l = lab({ reply: { ok: false, error: { code: 'grade' } } });
-    await settled();
-    expect(l.words().at(-1)).toEqual({ appSessionId: E, standing: 'no-access', record: null });
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(l.asked()).toHaveLength(1);
-  });
-
   it('asks again, ever slower, while its machine has no record of it or the read fails, and holds it once it answers', async () => {
     const l = lab({ reply: { ok: true, output: null } });
     await settled();

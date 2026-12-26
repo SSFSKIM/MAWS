@@ -16,19 +16,12 @@ export const mainTabById = (page: Page, id: string): Locator => mainTabs(page).l
 // outside the dialog is hidden from accessibility, so a role query of the strip finds nothing there; an inventory of what
 // the strip holds counts hidden tabs too (UX wave U7b). A tab a person clicks is found by `mainTab`.
 export const mountedTabs = (page: Page): Locator => mainTabs(page).locator('[role="tab"]');
-export const mountedTab = (page: Page, name: string | RegExp): Locator => mainTabs(page).getByRole('tab', { name, exact: typeof name === 'string', includeHidden: true });
+const mountedTab = (page: Page, name: string | RegExp): Locator => mainTabs(page).getByRole('tab', { name, exact: typeof name === 'string', includeHidden: true });
 export const activeMainTab = (page: Page): Locator => page.locator('[data-chrome-tabs]:has([data-focused="true"]) [data-focused="true"] [role="tab"][aria-selected="true"], [data-chrome-tabs]:not(:has([data-focused="true"])) [role="tab"][aria-selected="true"]').first();
 // A session's cards (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 1): a column of their own at the main
 // area's right, beside an open tab too while a chat of 540 px has room left; else one line over the tab in view, which
 // opens the same cards over it.
 export const sessionCards = (page: Page): Locator => page.getByRole('complementary', { name: 'Session cards', exact: true });
-export const cardsLine = (page: Page): Locator => page.locator('[data-cards-line]');
-export const cardsOver = (page: Page): Locator => page.locator('[data-cards-over]');
-/** The cards stand somewhere, in their column or behind the line over a tab, whichever this window has room for. */
-export const expectCardsStand = (page: Page, message = 'the session’s cards stand'): Promise<void> => expect(sessionCards(page).or(cardsLine(page)), message).toHaveCount(1);
-/** The cards by their titles, top to bottom, where `cards` draws them. */
-export const cardTitles = (cards: Locator): Promise<string[]> =>
-  cards.locator('[role="group"][aria-label="Session cards"] > section').evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-label') ?? ''));
 export const sidebarFooter = (page: Page): Locator => page.locator('[data-region="sidebar"] footer');
 // UX wave U7b (O-47): usage is a ring at the title bar's own right end; a click opens the compact popover "Usage".
 export const usageRing = (page: Page): Locator => page.locator('[data-toolbar] [data-usage-ring]');
@@ -117,14 +110,6 @@ export async function moveSideTab(page: Page, name: string, to: 'below' | 'above
   await page.getByRole('menuitem', { name: to === 'below' ? 'Move below' : 'Move above', exact: true }).click();
 }
 
-// A tab's own close (its tool's guard runs): the tab leaves the strip and its instance goes.
-export async function closeSideTab(page: Page, name: string): Promise<void> {
-  const tab = sideTab(sideColumn(page), name).locator('xpath=ancestor::*[@data-tab-id][1]');
-  await tab.hover();
-  await tab.getByRole('button', { name: `Close ${name}`, exact: true }).click();
-  await expect(tab).toHaveCount(0);
-}
-
 export async function hideSurfaces(page: Page): Promise<void> {
   // Hide the visible surfaces, retaining their tool instances. The isolated #panel page has its own real control, not the
   // product's surface controls: its visibility toggle directly collapses the harness region.
@@ -155,17 +140,10 @@ export async function showSessionCards(page: Page): Promise<Locator> {
   return sessionCards(page);
 }
 
-/** The cards over the tab in view, opened from the line that stands for them. */
-export async function openCardsOver(page: Page): Promise<Locator> {
-  if (!await cardsOver(page).count()) await cardsLine(page).click();
-  await expect(cardsOver(page)).toBeVisible();
-  return cardsOver(page);
-}
-
 // A card of the column by its title. One with nothing in it is not drawn: Now and Environment always are. Environment and
 // Context fold and stand folded at first (`cards.open`, the device's); Agents and Background fold too, open by themselves
 // while something of theirs runs; the others do not fold.
-export type CardName = 'Now' | 'Waiting for you' | 'Blocked by auto mode' | 'Agents' | 'Made' | 'Pull requests' | 'Background' | 'Environment' | 'Context' | 'Connectors';
+type CardName = 'Now' | 'Waiting for you' | 'Blocked by auto mode' | 'Agents' | 'Made' | 'Pull requests' | 'Background' | 'Environment' | 'Context' | 'Connectors';
 export const sessionCard = (page: Page, name: CardName): Locator => sessionCards(page).getByRole('region', { name, exact: true });
 /** What a card's heading says at its right, folded too: "2 running · 1 done", "This Mac · main". */
 export const cardHeading = (card: Locator): Locator => card.locator(':scope > h3 [data-part="right"]');
@@ -247,7 +225,7 @@ export async function openArtifactReplicaInPanel(page: Page, artifactId: string)
 
 // An artifact's tab goes to the right sidebar as itself, its editor and its header with it, and never into the Artifacts
 // tool (session tabs, Binding 1). Its body is `[data-artifact-tab]` in either place.
-export async function moveMainArtifactToPanel(page: Page, artifactId: string): Promise<Locator> {
+async function moveMainArtifactToPanel(page: Page, artifactId: string): Promise<Locator> {
   await (await artifactTab(page, artifactId)).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
   const body = page.locator(`[data-region="panel"]:not([inert]) [data-artifact-tab="${artifactId}"]`);

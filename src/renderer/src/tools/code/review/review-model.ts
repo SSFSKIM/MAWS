@@ -211,7 +211,7 @@ export function diffViewHunks(file: { path: string; oldPath: string | null; hunk
 }
 
 // A cheap signature of a file's hunks (FNV-1a over the text), so a viewed mark can tell the hunks changed since.
-export function hunksSignature(hunks: readonly string[]): string {
+function hunksSignature(hunks: readonly string[]): string {
   let hash = 0x811c9dc5;
   for (const hunk of hunks) {
     for (let i = 0; i < hunk.length; i++) {

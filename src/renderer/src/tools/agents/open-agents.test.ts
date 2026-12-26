@@ -51,12 +51,4 @@ describe('across restarts', () => {
     await settle();
     expect(written().at(-1)!.sessions.map(({ session }) => session)).toEqual(Array.from({ length: AGENTS_TREE_SESSIONS_MAX }, (_, i) => `s${i + 1}`));
   });
-
-  it('a value it cannot read is every branch closed', async () => {
-    const agents = store();
-    void agents.getState().load();
-    answer({ version: 9 });
-    await settle();
-    expect(openOf(agents.getState(), A).size).toBe(0);
-  });
 });

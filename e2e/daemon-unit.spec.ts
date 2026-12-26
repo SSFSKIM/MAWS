@@ -169,7 +169,7 @@ async function renderUnderUnit(packaged: string): Promise<void> {
   try {
     // the scratch engine store, as a launch gives a private daemon; a short quiet period so the scene sees the host end
     const env = { CLAUDE_CONFIG_DIR: join(profile, 'claude-config'), MAWS_CLAUDE_USAGE_DIR: join(profile, 'claude-usage'), MAWS_MACHINE_ROLE: 'laptop', MAWS_RENDER_QUIET_MS: '5000' };
-    unit = await installUnitDaemon({ root: REPO_ROOT, userData: profile, label: e2eLabel(RUN, 'render-packaged'), env, program: packagedProgram(packaged) });
+    unit = await installUnitDaemon({ userData: profile, label: e2eLabel(RUN, 'render-packaged'), env, program: packagedProgram(packaged) });
     pids.add(unit.pid);
     expect((await unit.status()).render, 'no render host at the unit’s start').toMatchObject({ state: 'off', pid: null });
 
