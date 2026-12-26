@@ -42,11 +42,14 @@ interface Props {
   kind: Exclude<Kind, 'tasks'>;
   nameOf: ((project: InboxProject) => string) | null; // where the list holds several projects
   placeOf(id: string): InboxProject; // where a message's place stands
+  led: string | null; // the question's item this list was opened at
+  onLead(item: string): void; // to the list of the questions, at that one
 }
 
-export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props) {
+export function InboxList({ hidden, project, ids, kind, nameOf, placeOf, led, onLead }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
-  const wanted = (item: WaitingItem) => (project === null || item.project === project) && (kind === 'all' || kindOf(item) === kind);
+  const here = (item: WaitingItem) => project === null || item.project === project;
+  const wanted = (item: WaitingItem) => here(item) && (kind === 'all' || kindOf(item) === kind);
   const [standing] = useState(() => standingList(wanted));
   const { items, folded } = useStore(standing);
   const shown = useShown();
@@ -58,18 +61,18 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
   const tasksRead = useTaskBoard(boardRead);
   const macsRead = useOtherMacs(othersRead);
   const known = asked && (kind === 'questions' || ((tasksRead || noTasks) && macsRead));
-  const above = useMemo(() => {
-    const asking = items.flatMap(({ item, settled }) => (!settled && (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null)) ? [item] : []));
-    // a question on a sheet by its session; any other by its words too, since the message names no request
-    return (session: AppSessionId, { open, text }: FiledMessage): string | null =>
-      asking.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : open === 'session' && text.includes(item.asks!.questions[0]!.question)))?.id ?? null;
-  }, [items]);
-  const cardOf = (id: string) => [...(scroller.current?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])].find((each) => each.dataset.inboxItem === id);
+  const everything = useInboxWaiting((s) => s.items);
+  const inReach = kind === 'messages' ? everything.filter(here) : items.flatMap(({ item, settled }) => (settled ? [] : [item]));
+  const asking = inReach.flatMap((item) => (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null) ? [item] : []));
+  // a question on a sheet by its session; any other by its words too, since the message names no request
+  const askedIn = (session: AppSessionId, { open, text }: FiledMessage): string | null =>
+    asking.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : open === 'session' && text.includes(item.asks!.questions[0]!.question)))?.id ?? null;
+  const cardOf = (id: string) => cardIn(scroller.current, id);
   const answer = (id: string) => {
-    const card = cardOf(id);
-    card?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    card?.querySelector<HTMLElement>('[data-sheet-question], [data-ask] :is([role="radio"], [role="checkbox"], textarea)')?.focus({ preventScroll: true });
+    cardOf(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    fieldOf(cardOf(id))?.focus({ preventScroll: true });
   };
+  useEffect(() => (led !== null && scroller.current !== null ? holdAt(scroller.current, led) : undefined), [led]);
   const unfold = () => {
     const first = items.length;
     flushSync(() => standing.unfold());
@@ -103,10 +106,37 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
             {kind === 'questions' && known && items.length === 0 && <Nothing>{INBOX.noQuestions}</Nothing>}
           </>
         )}
-        {kind !== 'questions' && <Told key={ids === null ? '' : [...ids].sort().join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} above={kind === 'all' ? above : null} onAnswer={answer} />}
+        {kind !== 'questions' && <Told key={ids === null ? '' : [...ids].sort().join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} askedIn={askedIn} onAnswer={kind === 'all' ? answer : onLead} />}
       </div>
     </div>
   );
+}
+
+const cardIn = (list: HTMLElement | null, id: string) => [...(list?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])].find((each) => each.dataset.inboxItem === id);
+/** Where a question's card is answered; null until its sheet is read. */
+const fieldOf = (card: HTMLElement | undefined) => card?.querySelector<HTMLElement>('[data-sheet-question], [data-ask] :is([role="radio"], [role="checkbox"], textarea)') ?? null;
+
+const SETTLING_MS = 3_000;
+/** Keeps a card at the top of a list just opened while the cards over it are read and grow, until the person does something of their own. */
+function holdAt(list: HTMLElement, id: string): () => void {
+  let entered = false;
+  const size = new ResizeObserver(() => {
+    const card = cardIn(list, id);
+    card?.scrollIntoView({ block: 'start' });
+    const field = entered ? null : fieldOf(card);
+    entered ||= field !== null;
+    field?.focus({ preventScroll: true });
+  });
+  const acts = ['wheel', 'pointerdown', 'keydown'] as const;
+  const stop = () => {
+    size.disconnect();
+    clearTimeout(timer);
+    for (const act of acts) window.removeEventListener(act, stop, true);
+  };
+  const timer = setTimeout(stop, SETTLING_MS);
+  for (const act of acts) window.addEventListener(act, stop, { capture: true, passive: true });
+  size.observe(list.firstElementChild!);
+  return stop;
 }
 
 const Heading = ({ words, note }: { words: string; note: string }) => (
@@ -124,12 +154,12 @@ interface ToldProps {
   settled: boolean; // nothing waits above
   nameOf: Props['nameOf'];
   placeOf: Props['placeOf'];
-  above: ((session: AppSessionId, message: FiledMessage) => string | null) | null; // the item of the list above that asks what a message told
+  askedIn(session: AppSessionId, message: FiledMessage): string | null; // the waiting item that asks what a message told
   onAnswer(item: string): void;
 }
 
 /** What the sessions said: the unread whole, then those read, one line each. */
-function Told({ scroller, ids, alone, settled, nameOf, placeOf, above, onAnswer }: ToldProps) {
+function Told({ scroller, ids, alone, settled, nameOf, placeOf, askedIn, onAnswer }: ToldProps) {
   const [list] = useState(() => openMessages(ids));
   const { unread, read, more, loading, trouble } = useStore(list);
   const count = useInboxMessages((s) => unreadIn(ids === null ? s.projects : (s.projects ?? []).filter((project) => ids.includes(project.id))));
@@ -140,7 +170,7 @@ function Told({ scroller, ids, alone, settled, nameOf, placeOf, above, onAnswer 
   const all = useMemo(() => (unread === null ? null : [...unread, ...(read ?? [])]), [unread, read]);
   useSeen(scroller, all, list.seen, covered || !shown);
   const now = useNow();
-  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf?.(placeOf(message.project)) ?? null} above={above} onAnswer={onAnswer} />;
+  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf?.(placeOf(message.project)) ?? null} alone={alone} askedIn={askedIn} onAnswer={onAnswer} />;
   return (
     <>
       {settled && !lost && !trouble && count === 0 && unread !== null && !unread.some((message) => message.unread) && <Nothing>{INBOX.nothing}</Nothing>}
@@ -158,11 +188,11 @@ function Told({ scroller, ids, alone, settled, nameOf, placeOf, above, onAnswer 
   );
 }
 
-function Line({ message, whole, now, project, above, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null } & Pick<ToldProps, 'above' | 'onAnswer'>) {
+function Line({ message, whole, now, project, alone, askedIn, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null } & Pick<ToldProps, 'alone' | 'askedIn' | 'onAnswer'>) {
   const [unknown, setUnknown] = useState(false);
   const { app, title } = message.session;
   const id = app === null ? null : ((isAddress(app) ? app : addressOf(ipc.localMachine, app)) as AppSessionId);
-  const asks = id === null ? null : (above?.(id, message) ?? null);
+  const asks = id === null ? null : askedIn(id, message);
   return (
     <Teller.Provider value={id}>
       <Message
@@ -175,11 +205,11 @@ function Line({ message, whole, now, project, above, onAnswer }: { message: File
         beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}
         note={unknown ? INBOX.noRecord : undefined}
         fileLink={id === null ? null : FileLink}
-        asked={asks !== null}
+        asked={asks !== null && !alone}
         foot={
           message.open === null ? null : asks !== null ? (
             <button type="button" onClick={() => onAnswer(asks)} className="mt-1.5 rounded-sm text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
-              {INBOX.answerAbove}
+              {alone ? INBOX.answerThere : INBOX.answerAbove}
             </button>
           ) : (
             <p className="m-0 mt-1.5 text-ui-sm text-fg-muted">{INBOX.stillOpen}</p>
