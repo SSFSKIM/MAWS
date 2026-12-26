@@ -123,6 +123,8 @@ export interface StreamSink {
    * `unknown`: the parts of the state that couldn't be read, of which it says nothing; it is sent again once one is.
    */
   ready?(at: StreamPosition, unknown: readonly StreamPart[]): void;
+  /** RW4: the stream opens again or catches up: a mark of before that hasn't gone yet goes no more. */
+  unready?(): void;
   /** RW4: the engine-host link dropped: nothing vouches for the stream until its next `ready`. */
   stalled?(): void;
   /**
@@ -341,6 +343,7 @@ export class SessionStreams {
     stream.reading = false;
     stream.pastRow = false;
     stream.owes = true;
+    sink.unready?.();
     stream.unread.clear();
     stream.repairs = 0;
     if (stream.repair !== null) clearTimeout(stream.repair);
@@ -478,6 +481,8 @@ export class SessionStreams {
       stream.repair = null;
       void this.#readParts(stream, [...stream.unread]).then((values) => {
         if (gen !== stream.gen || stream.sink.ended) return;
+        // One published while this was read is known already, and newer than what was read.
+        for (const part of STREAM_PARTS) if (!stream.unread.has(part)) delete values[part];
         this.#state(stream, values);
         this.#repair(stream);
       });

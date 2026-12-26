@@ -133,6 +133,8 @@ export interface RemoteSessionDeps {
    * the stream keeps its items but says none, so neither overwrites the other.
    */
   attentionFed?(): boolean;
+  /** RW4: what that feed's items are worth on this channel (../lane-b/remote-attention.ts's `standing`). */
+  attentionStanding?(): 'streams' | 'current' | 'opening' | 'failed';
   /** Fix wave 4: the stream's items changed (said or not): the machine's effective items may be these. */
   attentionChanged?(): void;
   /**
@@ -236,7 +238,20 @@ export class RemoteSession {
   /** RW4: the view as it stands. A session its machine doesn't run is drawn whole from its record and transcript: nothing went. */
   view(): RemoteView {
     const view = this.#view.state();
+    if (view.state === 'current') return this.#withFeed(view);
     return this.state.stream === 'idle' && view.reason === 'ended' ? { ...view, reason: 'not-running' } : view;
+  }
+
+  /**
+   * The waiting requests a window draws are the machine's feed's once it was heard: until the feed has caught up on this
+   * channel too, the view isn't through, and while the machine can't give it, nobody knows what waits.
+   */
+  #withFeed(view: RemoteView): RemoteView {
+    const feed = this.#deps.attentionStanding?.() ?? 'streams';
+    if (feed === 'streams') return view;
+    if (feed === 'opening') return { ...view, state: 'catching-up' };
+    const missing = view.missing.filter((part) => part !== 'pendingItems');
+    return { ...view, missing: feed === 'failed' ? [...missing, 'pendingItems'] : missing };
   }
 
   /** Opens the session: its record, then its stream. A running one is left as it is, unless its stream ended (a retry). */

@@ -40,7 +40,7 @@ import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/i
 import { ipcError } from '@shared/ipc/errors';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
-import { answersClosed } from '@shared/machine/view-words';
+import { answersClosed, isStopped, stoppedWords } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
@@ -303,7 +303,8 @@ export interface LaneAInputs {
 export function laneAControls(state: LaneAState, record: SessionRecord | null, { appSessionId, client, remote }: LaneAInputs): SessionControls {
   const here = remote?.machine ?? HERE;
   // M9: this device can't act on the session now (its link down or refused, no grades yet), said by main
-  const linkReason = state.link?.reason ?? null;
+  // RW4: or nothing vouches any more for what this window shows of it, though another window's may stand
+  const linkReason = state.link?.reason ?? (remote?.view != null && isStopped(remote.view) ? stoppedWords(here) : null);
   const live = linkReason !== null ? sentence(linkReason) : state.bridge === 'live' ? null : sentence(state.reason ?? LANE_A_WORDS.noBridge);
   const unanswerable = remote?.view == null ? null : answersClosed(remote.view, here); // RW4: a request may have been answered elsewhere
   const moving = linkReason === null && state.moving === true; // board 940: its send alone is open, in `live`'s words for the rest

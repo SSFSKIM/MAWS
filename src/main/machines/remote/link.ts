@@ -488,7 +488,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
   const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
-  const subs = new SubTable({ send, current: () => current !== null, peerCapabilities, timing, log });
+  const subs = new SubTable({ send, current: () => current !== null, wentOn: () => flushCalls(), peerCapabilities, timing, log });
   const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
   // The carrier a reported `up` stands on: the last current channel's, so a reconnect within the grace over the same
@@ -1843,6 +1843,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       sendCall(pending);
     }
   }
+  /** RW4: a call that names a subscription still waiting its turn goes right after it: the machine doesn't know it yet. */
+  const waitsForSub = (input: unknown): boolean => typeof input === 'object' && input !== null && 'sub' in input && subs.waiting(input.sub);
 
   /**
    * A call on the current channel. A void input goes as null: JSON drops an undefined `input`, and a `call` without one is
@@ -1850,7 +1852,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
    * goes only to a peer that reads it (P5 O7 M4: an older endpoint offers no row that needs it).
    */
   function sendCall(pending: PendingCall): void {
-    if (current === null) return;
+    if (current === null || waitsForSub(pending.input)) return;
     const session = pending.session !== undefined && peerLists({ peerCapabilities }, 'rl2.call-session') ? { session: pending.session } : {};
     const fellBack = pending.lacking !== undefined && peerCapabilities()?.includes(pending.lacking.capability) !== true;
     const input = fellBack ? pending.lacking!.input : pending.input;

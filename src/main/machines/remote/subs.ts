@@ -90,6 +90,8 @@ export interface SubTableDeps {
   /** Sends on the current channel; false when none is current. */
   send(message: DeviceMessage): boolean;
   current(): boolean;
+  /** RW4: the subscriptions that waited their turn on this channel went. */
+  wentOn?(): void;
   /** The capabilities the current channel's peer listed in `h2`; null while none is current (P5 O7 M4: feeds). */
   peerCapabilities(): readonly string[] | null;
   timing: RemoteTiming;
@@ -221,6 +223,11 @@ export class SubTable {
     return this.#ahead === null ? Promise.resolve() : new Promise((resolve) => this.#turns.push(resolve));
   }
 
+  /** Whether subscription `id` waits its turn: a read naming it (lane A's) waits too, since the machine doesn't know it yet. */
+  waiting(id: unknown): boolean {
+    return typeof id === 'string' && this.#entries.get(id)?.behind === true;
+  }
+
   #inTurn(entry: Entry): void {
     const { feed } = entry.request;
     const first = feed === 'attention' || feed === 'sheet' || entry.first?.() === true;
@@ -237,6 +244,7 @@ export class SubTable {
   }
 
   #goOn(): void {
+    const waited = this.#ahead !== null;
     if (this.#aheadTimer !== null) clearTimeout(this.#aheadTimer);
     this.#aheadTimer = null;
     this.#ahead = null;
@@ -245,6 +253,7 @@ export class SubTable {
       entry.behind = false;
       if (this.#deps.current()) this.#sub(entry);
     }
+    if (waited && this.#deps.current()) this.#deps.wentOn?.();
     for (const go of this.#turns.splice(0)) go();
   }
 

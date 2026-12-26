@@ -60,7 +60,7 @@ export interface MachineOwner {
   ups(): number;
   /** Told at each move of the phase, the reconnecting minute's end included. */
   onPhase(listener: (phase: LinkPhase) => void): () => void;
-  /** `first`: read at each channel, whether it is on screen. `changed`: its state moved with nothing told to its sink. */
+  /** `first`: read at each channel, whether it is on screen. `changed`: its state may have moved (told after its sink was). */
   view(options: { first(): boolean; changed(): void }): View;
   retry(options: { backoffMs: readonly [number, number]; first?(): boolean }): Retry;
   /** When a read of a view may go: at once for one on screen, else after those. */
@@ -85,7 +85,7 @@ function createOwner(link: RemoteLink): MachineOwner {
   let minute: ReturnType<typeof setTimeout> | null = null;
   const phaseListeners = new Set<(phase: LinkPhase) => void>();
   const views = new Set<{ lost(): void; listed(): void }>();
-  const retries = new Set<{ first(): boolean; readonly waiting: boolean; wake(): void }>();
+  const retries = new Set<{ first(): boolean; readonly waiting: object | null; wake(): void }>();
 
   function moved(): void {
     if (minute !== null) clearTimeout(minute);
@@ -102,12 +102,13 @@ function createOwner(link: RemoteLink): MachineOwner {
 
   /** Everything waiting runs now, what is on screen first; the rest in its turn. */
   function wake(): void {
-    const waiting = [...retries].filter((retry) => retry.waiting);
+    const waiting = [...retries].filter((retry) => retry.waiting !== null);
     const shown = waiting.filter((retry) => retry.first());
-    const rest = waiting.filter((retry) => !shown.includes(retry));
+    // Each by the wait it stands in now: one that went meanwhile, and waits again, is on its own backoff.
+    const rest = waiting.filter((retry) => !shown.includes(retry)).map((retry) => ({ retry, wait: retry.waiting }));
     for (const retry of shown) retry.wake();
     if (rest.length === 0) return;
-    const run = () => rest.forEach((retry) => retry.wake());
+    const run = () => rest.forEach(({ retry, wait }) => void (retry.waiting === wait && retry.wake()));
     if (link.turn === undefined) run();
     else void link.turn(false).then(run);
   }
@@ -152,6 +153,12 @@ function createOwner(link: RemoteLink): MachineOwner {
       const judge = () => {
         if (link.peerCapabilities() !== null) verifies = peerLists(link, READY);
       };
+      /** The subscription that vouched for the view is let go by this app: nothing does until the next one answers. */
+      const letGo = () => {
+        if (now.state === 'unknown' || now.state === 'last-known') return;
+        now = lastKnown(null);
+        changed();
+      };
       const answering = (): RemoteView => {
         judge();
         return { state: verifies ? 'catching-up' : 'unverified', reason: null, missing: [], verifies };
@@ -175,15 +182,18 @@ function createOwner(link: RemoteLink): MachineOwner {
         subscribe(request, sink) {
           const token = {};
           mine = token;
-          const move = (next: RemoteView) => {
+          /** What `tell` says after the state moved, both of the latest subscription alone. */
+          const move = (next: RemoteView, tell: () => void) => {
             if (mine === token) now = next;
+            tell();
+            if (mine === token) changed();
           };
-          return link.subscribe(
+          letGo();
+          const sub = link.subscribe(
             request,
             {
               subbed(mode, at) {
-                move(answering());
-                sink.subbed(mode, at);
+                move(answering(), () => sink.subbed(mode, at));
               },
               snapshot(at, value) {
                 if (mine === token) held = true;
@@ -194,27 +204,29 @@ function createOwner(link: RemoteLink): MachineOwner {
                 sink.event(at, body);
               },
               ready(at, missing) {
-                move({ state: 'current', reason: null, missing: [...missing], verifies: true });
-                sink.ready?.(at, missing);
-                if (mine === token) changed();
+                move({ state: 'current', reason: null, missing: [...missing], verifies: true }, () => sink.ready?.(at, missing));
               },
               paused(reason) {
                 judge();
-                move(lastKnown(reason === 'offline' ? 'route' : 'service'));
-                sink.paused(reason);
+                move(lastKnown(reason === 'offline' ? 'route' : 'service'), () => sink.paused(reason));
               },
               resumed() {
-                move(answering());
-                sink.resumed();
+                move(answering(), () => sink.resumed());
               },
               ended(reason, why) {
                 judge();
-                move(lastKnown(NO_ACCESS.has(reason) ? 'access' : reason === 'closed' ? 'route' : (why ?? 'ended')));
-                sink.ended(reason, why);
+                move(lastKnown(NO_ACCESS.has(reason) ? 'access' : reason === 'closed' ? 'route' : (why ?? 'ended')), () => sink.ended(reason, why));
               },
             },
             { first },
           );
+          return {
+            ...sub,
+            close() {
+              sub.close();
+              if (mine === token) letGo();
+            },
+          };
         },
         close() {
           mine = null;
@@ -227,6 +239,7 @@ function createOwner(link: RemoteLink): MachineOwner {
       let ms = backoffMs[0];
       let timer: ReturnType<typeof setTimeout> | null = null;
       let run: (() => void) | null = null;
+      let standing: object | null = null; // the wait `run` stands in
       const clear = () => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
@@ -234,13 +247,14 @@ function createOwner(link: RemoteLink): MachineOwner {
       const go = () => {
         clear();
         const next = run;
-        run = null;
+        run = standing = null;
         retries.delete(entry);
         next?.();
       };
       const wait = (delay: number, next: () => void) => {
         clear();
         run = next;
+        standing = {};
         retries.add(entry);
         // With no channel to come back on, nothing is polled: the next one runs it.
         if (link.state() === 'up') timer = setTimeout(go, delay);
@@ -248,7 +262,7 @@ function createOwner(link: RemoteLink): MachineOwner {
       const entry = {
         first,
         get waiting() {
-          return run !== null;
+          return standing;
         },
         wake() {
           if (run === null) return;
@@ -269,7 +283,7 @@ function createOwner(link: RemoteLink): MachineOwner {
         reset: () => void (ms = backoffMs[0]),
         stop() {
           clear();
-          run = null;
+          run = standing = null;
           retries.delete(entry);
         },
       };

@@ -783,14 +783,15 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         const machine = machineOf(appSessionId);
         // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
         // round trip. No stream brings another machine's app events, so one posted between the two answers draws at the
-        // next hydration, as one posted after the open does; a history slower than a re-ask's step asks them again below.
-        const asked = performance.now();
-        const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).catch(() => null);
+        // next hydration, as one posted after the open does; an answer older than the history's by a re-ask's step is
+        // asked for again. Main asks a failed one again itself, so its last word stands, and is waited for.
+        const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
         const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
-        const early = performance.now() - asked < UNREACHABLE_REASK_MS[0] ? await beside : null;
-        const app = valueOf(early?.ok ? early : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
+        const heard = performance.now();
+        const early = await beside;
+        const app = valueOf(early !== null && (!early.result.ok || heard - early.at < UNREACHABLE_REASK_MS[0]) ? early.result : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
         const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));

@@ -188,6 +188,7 @@ function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'be
     paused: () => sub.paused('no-app'),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),
     ready: (at, unknown) => sub.ready(at, unknown),
+    unready: () => void sub.unready(),
     stalled: () => sub.stalled(),
     end: (reason) => (stopped === null || stream.answered ? sub.end(reason, reason === 'unavailable' ? why() : undefined) : void stopped(reason)),
   };

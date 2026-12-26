@@ -115,6 +115,12 @@ export interface RemoteAttention {
    * told, the badge and the notifier counted, and `sayAgain` said, all by it.
    */
   fed(machine: MachineRef): boolean;
+  /**
+   * RW4: what the machine's items are worth on the channel now, for a session whose own stream has caught up: `current`,
+   * the feed's snapshot came on it; `opening`, it is waited for and the items are of before; `failed`, the machine
+   * couldn't give it; `streams` while the sessions' streams speak for themselves.
+   */
+  standing(machine: MachineRef): 'streams' | 'current' | 'opening' | 'failed';
   /** Fix wave 1: a session's items said again from the feed (a page's `session.get`), while it is fed (fix wave 5). */
   replay(machine: MachineRef, app: string): void;
   /** Fix wave 4: a session's stream's items changed (its parts, or its lane let go): heard while they are the machine's. */
@@ -139,6 +145,8 @@ export interface RemoteAttentionDeps {
   /** emitFrom. */
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
   timing?: Partial<Pick<RemoteCheckoutTiming, 'feedRetryMs'>>;
+  /** RW4: `standing` may have moved. */
+  stood?(machine: MachineRef): void;
   /** Fix wave 1: the machine's feed stopped following (no feed on this channel): its sessions' streams speak again. */
   unfed?(machine: MachineRef): void;
   /**
@@ -209,6 +217,9 @@ type Feed = {
   fed: boolean;
   /** H8: a snapshot came since the link last came up. */
   heard: boolean;
+  /** RW4: a snapshot came on this channel and the feed goes on; `failed`: the machine ended it, and is asked again. */
+  here: boolean;
+  failed: boolean;
   off(): void;
 };
 
@@ -447,6 +458,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (!mine()) return;
           if (omitted(value)) return lost(machine, feed, 'a snapshot');
           snapshot(machine, feed, value);
+          feed.here = true;
+          feed.failed = false;
+          deps.stood?.(machine);
         },
         event: (_at, body) => {
           if (!mine()) return;
@@ -474,6 +488,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (!mine()) return;
           feed.sub = null;
           if (REOPENS.has(reason)) {
+            feed.here = false;
+            feed.failed = reason !== 'behind';
+            deps.stood?.(machine);
             const reopen = () => ensure(machine, feed);
             return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
           }
@@ -524,7 +541,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   function attach(machine: MachineRef, link: RemoteLink, was: Feed | undefined): void {
     const owner = ownerOf(link);
     const feed: Feed = {
-      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false,
+      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false, here: false, failed: false,
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       off: () => {},
     };
@@ -533,7 +550,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       feed.heard = false;
       moved(machine, feed);
     };
-    const offs = [owner.onPhase(phased), link.onCaps(() => moved(machine, feed))];
+    const channel = () => void (feed.here = feed.failed = false);
+    const offs = [owner.onPhase(phased), link.onCaps(() => moved(machine, feed)), link.onChannel(channel)];
     feed.off = () => offs.forEach((off) => off());
     // A link made again: what the old one said stands, greyed as it was, until the new one's snapshot; its phase greys it
     if (was !== undefined && (was.said || was.sessions.size > 0)) say(machine, feed);
@@ -571,6 +589,11 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     follows(machine) {
       const feed = feeds.get(machine);
       return !stopped && feed !== undefined && following(feed);
+    },
+    standing(machine) {
+      const feed = feeds.get(machine);
+      if (feed === undefined || !feed.fed) return 'streams';
+      return feed.here ? 'current' : feed.failed ? 'failed' : 'opening';
     },
     fed(machine) {
       const feed = feeds.get(machine);

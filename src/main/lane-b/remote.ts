@@ -521,6 +521,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     unfed: (machine) => {
       for (const lane of machines.get(machine)?.lanes.values() ?? []) lane.session.replayAttention();
     },
+    stood: (machine) => {
+      for (const { session } of machines.get(machine)?.lanes.values() ?? []) if (session.running) session.publish(); // RW4
+    },
     streamItems: (machine) => [...(machines.get(machine)?.lanes.values() ?? [])].flatMap((lane) => lane.session.attentionItems()), // fix wave 3
     // the question sheet's C6.2 (Z9): a sheet item goes under the row the org's listings give its session, or under a lane
     // this app holds; `rowsChanged` places them again when either moves
@@ -688,6 +691,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         revision: () => (revision = Math.max(revision + 1, now())),
         subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
+        attentionStanding: () => attention.standing(machine), // RW4
         attentionFed: () => attention.fed(machine), // fix waves 1, 5: the feed's items are the session's attention once fed
         attentionChanged: () => attention.streamsChanged(machine, app), // fix wave 4: the badge and the notifier hear them
         othersSession: () => deps.othersOf?.(machine, app) ?? false, // board #525: a refused read is a reader's grade only there
@@ -1156,30 +1160,40 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return lane.session.state.readRefused !== true && lane.session.state.ended === null;
   }
 
-  /** The next try of a read, after its wait, at the link's return, or (false) once the link is down or the tab let go. */
-  function tryAgain(link: RemoteLink, app: string, wait: (run: () => void) => void): Promise<boolean> {
+  /** The next try of a read, after its wait or on the next channel, or (false) once the link is down or nobody wants it. */
+  function tryAgain(link: RemoteLink, wanted: () => boolean, wait: (run: () => void) => void): Promise<boolean> {
     return new Promise((resolve) => {
       const settle = (again: boolean) => {
         off();
-        resolve(again && followed(link, app));
+        resolve(again && wanted());
       };
       const off = link.onState((state) => void (state !== 'up' && settle(false)));
       wait(() => settle(true));
     });
   }
-  /** Whether a read of the session is still for someone: its lane, once made, is open. */
-  const followed = (link: RemoteLink, app: string): boolean => (machines.get(link.machine)?.link === link ? machines.get(link.machine)!.lanes.get(app)?.open !== false : deps.remote(link.machine) === link);
+  /** The session's lane under `link`, if a tab made one. */
+  const laneNow = (link: RemoteLink, app: string): Lane | undefined => (machines.get(link.machine)?.link === link ? machines.get(link.machine)!.lanes.get(app) : undefined);
 
   /**
    * RW4: a session's history in its turn. A `newest` window the link failed to carry (`host_unavailable`, `timeout`) while
    * it still reads up, as a brief change of network leaves it, is read again on a backoff, at the next channel or at an
    * answered probe; one the machine refused while the session opens there, on the record read's steps. Any other answer
-   * stands, as the last failure does once the steps are spent.
+   * stands, as the last failure does once the steps are spent. A read whose tab let the session go meanwhile is made no
+   * more, and one the link's loss cut short in the machine's refusal is answered as that loss, which the window asks again
+   * after: the refusal may have been the opening's alone.
    */
   async function readHistory(link: RemoteLink, app: string, read: () => Promise<CommandResult<CommandName>>, newest: boolean): Promise<CommandResult<CommandName>> {
     const owner = ownerOf(link);
     const first = () => shown(link.machine, app);
+    let held: Lane | undefined; // the open lane it is read for: none for a view no tab holds
+    const wanted = () => {
+      const lane = laneNow(link, app);
+      if (lane?.open === true) held ??= lane;
+      return held === undefined ? deps.remote(link.machine) === link : lane === held && held.open;
+    };
+    wanted();
     if (newest) await owner.turn(first());
+    if (!wanted()) return failure('host_unavailable', `session.events: ${NOT_OPEN}`, { refusal: 'not-open' });
     const retry = owner.retry({ backoffMs: HISTORY_RETRY_MS, first });
     let answer = await read();
     let opening = 0;
@@ -1187,10 +1201,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (opening < timing.recordRetryMs.length && refusedWhileOpening(link, app, answer)) {
         const delay = timing.recordRetryMs[opening++];
         deps.log(`lane B: session.events of ${link.name}/${app} refused grade while the session opens there; read again in ${delay} ms`);
-        if (!(await tryAgain(link, app, (run) => retry.after(delay, run))) || !refusedWhileOpening(link, app, answer)) break; // the tab let it go, or the machine said the person can't read it
+        if (!(await tryAgain(link, wanted, (run) => retry.after(delay, run)))) {
+          if (link.state() !== 'up' && refusedWhileOpening(link, app, answer)) answer = refusalError('session.events', link.name, { code: 'offline' });
+          break;
+        }
+        if (!refusedWhileOpening(link, app, answer)) break; // the machine said the person can't read it
       } else if (newest && failed < HISTORY_RETRIES && link.state() === 'up' && uncarried(answer)) {
         failed += 1;
-        if (!(await tryAgain(link, app, (run) => retry.later(run)))) break;
+        if (!(await tryAgain(link, wanted, (run) => retry.later(run)))) break;
       } else break;
       answer = await read();
     }

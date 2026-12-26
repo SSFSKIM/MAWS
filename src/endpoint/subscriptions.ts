@@ -191,6 +191,7 @@ export class Subscription implements StreamSource {
   /** `subbed` in the stream's order: the position the stream goes on after. */
   subbed(mode: Mode, at: Position): void {
     if (this.ended) return;
+    this.unready();
     const message: EndpointMessage = { t: 'subbed', sub: this.id, mode, ...at };
     this.#push({ message, cost: 0, bytes: byteLength(message) });
     this.#answered(mode, at);
@@ -217,7 +218,7 @@ export class Subscription implements StreamSource {
     const marked = this.#out.findIndex((out) => out.message.t === 'ready');
     const moved = key !== undefined && marked >= 0 && this.#out.slice(0, marked).some((out) => out.key === key && out.group !== this.#started);
     if (key !== undefined) this.#unqueue((out) => out.key === key && out.group !== this.#started);
-    const mark = moved ? this.#unready() : null;
+    const mark = moved ? this.unready() : null;
     const group = ++this.#groups;
     const text = JSON.stringify(value);
     for (const page of pagesOf(text, (body, n, last): EndpointMessage => ({ t: 'snap', sub: this.id, ...at, page: n, last, body }))) {
@@ -234,7 +235,7 @@ export class Subscription implements StreamSource {
    */
   ready(at: Position, unknown: readonly string[] = []): void {
     if (this.ended || !this.marked) return;
-    this.#unready();
+    this.unready();
     const message: EndpointMessage = { t: 'ready', sub: this.id, ...at, ...(unknown.length === 0 ? {} : { unknown: [...unknown] }) };
     this.#push({ message, cost: 0, bytes: byteLength(message) });
   }
@@ -249,12 +250,12 @@ export class Subscription implements StreamSource {
 
   /** Nothing newer comes for now (`paused`). */
   paused(reason: string): void {
-    this.#unready();
+    this.unready();
     this.control({ t: 'paused', sub: this.id, reason });
   }
 
-  /** Takes back a `ready` still unsent. */
-  #unready(): Out | null {
+  /** Takes back a `ready` still unsent: what it vouched for is no longer all there is (the stream opens again, or pauses). */
+  unready(): Out | null {
     const i = this.#out.findIndex((out) => out.message.t === 'ready');
     return i < 0 ? null : this.#out.splice(i, 1)[0];
   }

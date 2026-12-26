@@ -66,7 +66,7 @@ import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
 import { modeOf } from '@shared/lane-a/mode';
 import type { MachineRef } from '@shared/machine/ref';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
-import { answersClosed } from '@shared/machine/view-words';
+import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
@@ -123,6 +123,7 @@ export function routeLaneA(base: RemoteDispatch, remote: (machine: MachineRef) =
 
 type Watch = {
   id: string;
+  client: string; // the window it is for
   agentId: string | null; // a subagent's own transcript; null for the session's main one
   fold: RemoteFold;
   sub: Subscription | null;
@@ -131,6 +132,7 @@ type Watch = {
   paused: string | null; // the pause last told, by its reason; null while not paused
   view: View; // RW4: whether what it drew is known to be the machine's now
   retry: Retry;
+  said: string; // the last `remote.view` sent of it
   offGone: () => void;
   requests: Map<string, { busy: boolean; waiting: Array<() => void>; timer: ReturnType<typeof setTimeout> | null }>;
   reads: Map<string, (answer: ReadOutput) => void>;
@@ -151,7 +153,6 @@ type Session = {
   acts: Map<string, LaneAAct>; // controls' acts in flight, by opId (a send's is its delivery)
   accepted: Set<string>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
   last: string; // the last state sent
-  lastView: string; // the last `remote.view` sent
 };
 
 const OP_OF: Record<string, string> = { send: 'deliver', interrupt: 'interrupt', model: 'model', command: 'command', btw: 'btw', compact: 'compact', 'stop-agent': 'stop-agent', tell: 'tell' };
@@ -207,7 +208,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const sessions = machineOf(link);
     let s = sessions.get(id) ?? null;
     if (s === null && create) {
-      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, acts: new Map(), accepted: new Set(), last: '', lastView: '' };
+      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, acts: new Map(), accepted: new Set(), last: '' };
       sessions.set(id, s);
     }
     return s;
@@ -220,20 +221,34 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, vouched(s).view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
-  /** RW4: the view of the session's main transcript, as its oldest watch has it; null once nobody watches it. */
-  function sayView(s: Session, force = false): void {
-    const view = primary(s)?.view.state() ?? null;
-    const text = JSON.stringify(view);
-    if (!force && text === s.lastView) return;
-    s.lastView = text;
-    deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, view });
+  /**
+   * RW4: each window draws its own watch's transcript, so each is told that one's view, by the watch's id: one window's
+   * says nothing of another's, which opened later or lost its subscription alone.
+   */
+  function sayViews(s: Session): void {
+    for (const w of s.watches.values()) {
+      if (w.agentId !== null) continue;
+      const view = w.view.state();
+      const text = JSON.stringify(view);
+      if (text === w.said) continue;
+      w.said = text;
+      deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, watch: w.id, view });
+    }
   }
+
+  /** The watch the session's controls stand by, in every window: one the machine still vouches for, where there is one. */
+  const vouched = (s: Session): Watch => {
+    const mains = [...s.watches.values()].filter((w) => w.agentId === null);
+    return mains.find((w) => !isStopped(w.view.state())) ?? mains[0];
+  };
+  /** The watch `client` answers a request from: its own. */
+  const ownOf = (s: Session, client: string): Watch => [...s.watches.values()].find((w) => w.agentId === null && w.client === client) ?? primary(s)!;
 
   function changed(s: Session): void {
-    sayView(s);
+    sayViews(s);
     const state = stateOf(s);
     // UC-1: an entry the state no longer names (settled, or the bridge no longer live) is gone for good
     if (state !== null) s.accepted = new Set(state.accepted);
@@ -288,12 +303,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
     const owner = ownerOf(s.link);
     const first = () => deps.shown?.(s.machine, s.id) === true;
-    const w: Watch = { id: randomUUID(), agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
+    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
     changed(s);
-    if (primary(s) !== w) sayView(s, true); // the page may not have heard the session's
     return w.id;
   }
 
@@ -386,20 +400,20 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (w.ended) return;
     w.ended = true;
     w.token = {};
+    w.view.close();
     w.sub?.close();
     w.sub = null;
     w.retry.stop();
-    w.view.close();
     w.offGone();
     for (const kind of [...w.requests.keys()]) release(w, kind);
     for (const resolve of [...w.reads.values()]) resolve({ ok: false, code: 'failed', message: 'the view of the session ended' });
     w.reads.clear();
     if (reason !== null) emitPlane(s, { watch: w.id, ended: reason });
+    if (w.said !== '') deps.emit(s.machine, 'remote.view', { appSessionId: s.id as AppSessionId, watch: w.id, view: null });
     s.watches.delete(w.id);
     if (s.watches.size === 0) {
       if (s.last !== '' && s.last !== 'null') deps.emit(s.machine, 'laneA.changed', { appSessionId: s.id as AppSessionId, state: null });
       s.last = 'null';
-      sayView(s);
       forget(s);
       return;
     }
@@ -578,13 +592,13 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
-  async function answer(s: Session | null, request: string, given: RequestAnswer): Promise<LaneAAnswerOutput> {
+  async function answer(s: Session | null, request: string, given: RequestAnswer, client: string): Promise<LaneAAnswerOutput> {
     const live = liveFor(s, null);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code: r.code, message: r.message };
     }
-    const closed = answersClosed(primary(live.s)!.view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
+    const closed = answersClosed(ownOf(live.s, client).view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
     if (closed !== null) return { outcome: 'refused', code: 'offline', message: closed };
     const fold = primary(live.s)!.fold;
     const raised = fold.raised(request);
@@ -671,7 +685,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.interrupt':
         return control(s, 'interrupt');
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer);
+        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client.id);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':

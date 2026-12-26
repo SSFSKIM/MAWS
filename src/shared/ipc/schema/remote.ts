@@ -142,7 +142,8 @@ export const commands = {
 
 export const events = {
   'remote.session': RemoteSessionSchema,
-  'remote.view': z.strictObject({ appSessionId: AppSessionIdSchema, view: RemoteViewSchema.nullable() }),
+  // `watch` (a terminal session's): the `laneA.watch` it is the view of, which one window alone draws
+  'remote.view': z.strictObject({ appSessionId: AppSessionIdSchema, watch: z.string().optional(), view: RemoteViewSchema.nullable() }),
   // `record` non-null under `held` and maybe `away` alone; its `appId` is the session's own here, whatever the machine's
   // index calls it. Said at each change, and again at the window's `session.get` of the session
   'remote.terminal': z.strictObject({ appSessionId: AppSessionIdSchema, standing: z.enum(TERMINAL_STANDINGS), record: SessionRecordSchema.nullable() }),

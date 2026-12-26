@@ -31,10 +31,12 @@ export interface RemoteLaneBStore {
   // P5 O7 M5c: each machine's link as the latest `remote.session` of any of its sessions said it (one link per machine, so
   // its member's rights are the machine's, whichever session carried them); absent: none heard yet
   links: ReadonlyMap<MachineRef, RemoteLinkState>;
-  views: ReadonlyMap<AppSessionId, RemoteView>; // RW4: by session, of either lane
+  // RW4: by session; a terminal session's by the watch it is of, `watches` naming this window's own (every window hears all)
+  views: ReadonlyMap<string, RemoteView>;
+  watches: ReadonlyMap<AppSessionId, string>;
 }
 
-const empty = (): RemoteLaneBStore => ({ states: new Map(), sending: new Map(), links: new Map(), views: new Map() });
+const empty = (): RemoteLaneBStore => ({ states: new Map(), sending: new Map(), links: new Map(), views: new Map(), watches: new Map() });
 
 export const useRemoteLaneB = create<RemoteLaneBStore>()(empty);
 
@@ -47,16 +49,27 @@ export function applyRemoteSession(state: RemoteSession): void {
 }
 
 /** RW4: main's word on a session's view; null once main let it go. */
-export function applyRemoteView({ appSessionId, view }: EventPayload<'remote.view'>): void {
+export function applyRemoteView({ appSessionId, watch, view }: EventPayload<'remote.view'>): void {
   useRemoteLaneB.setState((s) => {
     const views = new Map(s.views);
-    if (view === null) views.delete(appSessionId);
-    else views.set(appSessionId, view);
+    if (view === null) views.delete(watch ?? appSessionId);
+    else views.set(watch ?? appSessionId, view);
     return { views };
   });
 }
-export const remoteViewOf = (appSessionId: AppSessionId): RemoteView | null => useRemoteLaneB.getState().views.get(appSessionId) ?? null;
-export const useRemoteView = (appSessionId: AppSessionId): RemoteView | null => useRemoteLaneB((s) => s.views.get(appSessionId) ?? null);
+/** RW4: the watch this window draws a terminal session from, null once it has none (../lane-a/watches.ts). */
+export function noteWatch(appSessionId: AppSessionId, watch: string | null): void {
+  if ((useRemoteLaneB.getState().watches.get(appSessionId) ?? null) === watch) return;
+  useRemoteLaneB.setState((s) => {
+    const watches = new Map(s.watches);
+    if (watch === null) watches.delete(appSessionId);
+    else watches.set(appSessionId, watch);
+    return { watches };
+  });
+}
+const viewIn = (s: RemoteLaneBStore, appSessionId: AppSessionId): RemoteView | null => s.views.get(s.watches.get(appSessionId) ?? appSessionId) ?? null;
+export const remoteViewOf = (appSessionId: AppSessionId): RemoteView | null => viewIn(useRemoteLaneB.getState(), appSessionId);
+export const useRemoteView = (appSessionId: AppSessionId): RemoteView | null => useRemoteLaneB((s) => viewIn(s, appSessionId));
 
 export const remoteLaneBStateOf = (appSessionId: AppSessionId): RemoteSession | null => useRemoteLaneB.getState().states.get(appSessionId) ?? null;
 export const useRemoteLaneBState = (appSessionId: AppSessionId): RemoteSession | null => useRemoteLaneB((s) => s.states.get(appSessionId) ?? null);
