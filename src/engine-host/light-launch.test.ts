@@ -118,7 +118,7 @@ const knownOf = (drawn: readonly Row[]) => {
     if (row.kind !== 'group') return row;
     const part = parts.get(row.id);
     const cells = row.cells.slice(part === undefined ? 0 : row.cells.length - part).map(cellOf);
-    return part === undefined && cells.every((cell) => 'id' in cell) ? { ...row, cells } : { id: row.id, state: row.state, cells };
+    return part === undefined && cells.every((cell) => 'id' in cell) ? { ...row, cells } : { id: row.id, state: row.state, expanded: row.expanded, cells };
   };
 };
 /** As `SessionStream.content` pages: whole rows within the bytes, and a row that alone passes them left out. */

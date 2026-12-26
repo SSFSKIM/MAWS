@@ -12,9 +12,9 @@
 //   opening reached no one, the first's included (a view read the machine before its feed opened, or while its first
 //   `subbed` was on a channel that was lost).
 //   An event the channel couldn't carry (`{omitted: 'too-large'}`) is a lost feed, never a delivered one: the feed is let
-//   go and opened again at once, and its reopening says the re-read. One the endpoint ended `behind` is opened again at
-//   once, `unavailable` on a doubling backoff. Any other end (`not-offered`, `grade`, `removed`, `closed`) leaves that
-//   channel without the feed; the next channel asks again.
+//   go and opened again at once, and its reopening says the re-read. One the endpoint ended `behind` is opened again
+//   at once, `unavailable` on a doubling backoff or at the next channel. Any other end (`not-offered`, `grade`,
+//   `removed`, `closed`) leaves that channel without the feed; the next channel asks again.
 // - An `artifacts.changed` names its artifact's machine (./../artifacts/machines.ts).
 // - P5 O7 M5c (§R): O4's surfaces' events ride it too, said as the machine's own: a lease's `connectors.watchUpdate`, the
 //   owner's sheet's `connectors.serversChanged` and `connectors.signInChanged`, Send to's `delivery.receipt`; and each is
@@ -25,6 +25,7 @@ import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactMachines } from '../artifacts/machines';
 import type { RemoteLink, Subscription } from '../machines/remote/link';
+import { ownerOf, type Retry } from '../machines/remote/owner';
 
 /** What the feed carries, said as the machine's own. */
 export const ARTIFACT_FEED_EVENTS: ReadonlySet<string> = new Set([
@@ -47,8 +48,8 @@ export interface RemoteArtifactFeedDeps {
 type Feed = {
   link: RemoteLink;
   sub: Subscription | null;
-  timer: ReturnType<typeof setTimeout> | null;
-  backoffMs: number;
+  /** Its next opening, after an end that is not final. */
+  again: Retry;
   /** The `h2` list of the channel that ended the feed for good: not asked again while it is current. */
   refusedOn: readonly string[] | null;
   off(): void;
@@ -69,7 +70,7 @@ export function createRemoteArtifactFeed(deps: RemoteArtifactFeedDeps): { stop()
       {
         subbed: () => {
           if (!mine()) return;
-          feed.backoffMs = deps.retryMs[0];
+          feed.again.reset();
           deps.emit(machine, 'artifacts.resync', {});
         },
         snapshot: () => {},
@@ -94,13 +95,8 @@ export function createRemoteArtifactFeed(deps: RemoteArtifactFeedDeps): { stop()
           if (!mine()) return;
           feed.sub = null;
           if (reason === 'behind' || reason === 'unavailable') {
-            const delay = reason === 'behind' ? 0 : feed.backoffMs;
-            if (reason === 'unavailable') feed.backoffMs = Math.min(feed.backoffMs * 2, deps.retryMs[1]);
-            feed.timer = setTimeout(() => {
-              feed.timer = null;
-              ensure(machine, feed);
-            }, delay);
-            return;
+            const reopen = () => ensure(machine, feed);
+            return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
           }
           deps.log(`lane B: the artifacts feed of ${link.name} ended ${reason}: no feed on this channel`);
           feed.refusedOn = link.peerCapabilities();
@@ -112,7 +108,7 @@ export function createRemoteArtifactFeed(deps: RemoteArtifactFeedDeps): { stop()
 
   /** The feed opened if the link is up, its peer reads it and this channel hasn't ended it for good. */
   function ensure(machine: MachineRef, feed: Feed): void {
-    if (stopped || feeds.get(machine) !== feed || feed.sub !== null || feed.timer !== null) return;
+    if (stopped || feeds.get(machine) !== feed || feed.sub !== null || feed.again.waiting) return;
     const peers = feed.link.peerCapabilities();
     if (feed.link.state() !== 'up' || peers === null || peers === feed.refusedOn) return;
     if (!peers.includes('rl2.feeds') || !peers.includes('rl2.artifacts')) return;
@@ -126,8 +122,7 @@ export function createRemoteArtifactFeed(deps: RemoteArtifactFeedDeps): { stop()
 
   function close(feed: Feed): void {
     feed.off();
-    if (feed.timer !== null) clearTimeout(feed.timer);
-    feed.timer = null;
+    feed.again.stop();
     const sub = feed.sub;
     feed.sub = null;
     sub?.close();
@@ -143,7 +138,7 @@ export function createRemoteArtifactFeed(deps: RemoteArtifactFeedDeps): { stop()
     for (const machine of machines) {
       const link = deps.remote(machine);
       if (link === null || feeds.has(machine)) continue;
-      const feed: Feed = { link, sub: null, timer: null, backoffMs: deps.retryMs[0], refusedOn: null, off: () => {} };
+      const feed: Feed = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.retryMs }), refusedOn: null, off: () => {} };
       feeds.set(machine, feed);
       const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed))];
       feed.off = () => offs.forEach((off) => off());

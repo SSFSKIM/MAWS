@@ -6,7 +6,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { Cursor, SessionRef } from 'org-protocol';
 import type { LinkState } from '../../src/main/machines/manager';
 import type { ActManyResult } from '../../src/main/machines/remote/acts';
-import type { ActHandle, ActOutcome, ActProgress, ActRequest, CallOptions, CallResult, ClientRequest, DeviceCaps, PongStamps, RemoteLink, RemoteStream, StreamRequest, StreamSink, SubscribeRequest, Subscription, SubscriptionSink } from '../../src/main/machines/remote/link';
+import type { ActHandle, ActOutcome, ActProgress, ActRequest, CallOptions, CallResult, ClientRequest, DeviceCaps, PongStamps, RemoteLink, RemoteStream, StreamRequest, StreamSink, SubscribeOptions, SubscribeRequest, Subscription, SubscriptionSink } from '../../src/main/machines/remote/link';
 
 export const MINI = 'MiniMachineRef00000000' as MachineRef;
 
@@ -52,7 +52,7 @@ export type FakeStream = { request: StreamRequest; sink: StreamSink; closed: str
  * `sent`: how many times the link transmitted it, each channel's `sub` (the question sheet's C6.2: the `sheet` feed is
  * judged as the link's table judges it, below); every other subscription counts its making alone.
  */
-export type FakeSub = { id: string; request: SubscribeRequest; sink: SubscriptionSink; closed: boolean; at: Cursor | null; sent: number };
+export type FakeSub = { id: string; request: SubscribeRequest; sink: SubscriptionSink; closed: boolean; at: Cursor | null; sent: number; /** RW4: on screen when it was made. */ first: boolean };
 
 export class FakeLink implements RemoteLink {
   readonly machine: MachineRef;
@@ -294,9 +294,9 @@ export class FakeLink implements RemoteLink {
     return act;
   }
 
-  subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription {
+  subscribe(request: SubscribeRequest, sink: SubscriptionSink, options: SubscribeOptions = {}): Subscription {
     // An `ended` is final: the real link removes the subscription, as the fake does.
-    const sub: FakeSub = { id: `sub-${++this.#subN}`, request, sink: { ...sink, ended: (reason) => ((sub.closed = true), sink.ended(reason)) }, closed: false, at: request.cursor ?? null, sent: 0 };
+    const sub: FakeSub = { id: `sub-${++this.#subN}`, request, sink: { ...sink, ended: (reason, why) => ((sub.closed = true), sink.ended(reason, why)) }, closed: false, at: request.cursor ?? null, sent: 0, first: options.first?.() === true };
     this.subs.push(sub);
     if (request.feed === 'sheet') this.#judgeSheet(sub);
     else sub.sent = 1;

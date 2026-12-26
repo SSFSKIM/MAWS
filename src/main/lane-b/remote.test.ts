@@ -664,8 +664,8 @@ describe('the tabs and the links', () => {
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { queue: { entries: [], paused: false, pauseReason: null }, pendingItems: [], catalog: { commands: [], agents: [], skills: [], terminalSlashCommands: [], revision: 1 } });
     const said = l.emitted.length;
     expect(await l.cmd('session.get', { appSessionId: APP })).toEqual({ ok: true, value: 'base' }); // the read itself is the manager's
-    expect(l.emitted.slice(said).map((e) => e.name)).toEqual(['session.changed', 'session.status', 'session.queue', 'session.catalogChanged', 'attention.changed', 'remote.session', 'remote.settled']); // U9 M5: the generation settled
-    expect(l.emitted.at(-2)!.payload).toMatchObject({ address: APP, stream: 'live', reason: null });
+    expect(l.emitted.slice(said).map((e) => e.name)).toEqual(['session.changed', 'session.status', 'session.queue', 'session.catalogChanged', 'attention.changed', 'remote.view', 'remote.session']);
+    expect(l.emitted.at(-1)!.payload).toMatchObject({ address: APP, stream: 'live', reason: null });
     // Nothing for a session this app doesn't hold, or another machine's.
     const before = l.emitted.length;
     await l.cmd('session.get', { appSessionId: 'app-elsewhere' });
@@ -934,6 +934,35 @@ describe('the attention feed beside a session’s stream', () => {
     feed.sink.snapshot({ epoch: 'attention:boot', seq: 0 }, items);
     return feed;
   }
+  // RW4: the requests a window draws are the feed's once it was heard, so the session's own mark is not the whole of it
+  it('keeps a session’s view from current, its answers closed, until the feed that gives its requests has caught up on the channel, and says when it can’t', async () => {
+    const l = lab();
+    const sub = await live(l);
+    const feed = fed(l, [asked]);
+    l.link.peers = ['rl2.executor.machine', 'rl2.feeds', 'rl2.ready-mark'];
+    const view = () => (l.of('remote.view').at(-1) as { view: { state: string; missing: string[] } }).view;
+    const answers = () => (l.of('remote.session').at(-1) as { controls: Record<string, { available: boolean }> }).controls.answer.available;
+    const back = () => {
+      l.link.lose();
+      l.link.relink();
+      sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
+      sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
+    };
+    back();
+    expect([view().state, answers()]).toEqual(['catching-up', false]);
+    feed.sink.subbed('snapshot', { epoch: 'attention:boot', seq: 1 });
+    feed.sink.snapshot({ epoch: 'attention:boot', seq: 1 }, []);
+    expect([view().state, answers()]).toEqual(['current', true]);
+    back();
+    feed.sink.ended('unavailable');
+    expect([view(), answers()]).toEqual([expect.objectContaining({ state: 'current', missing: ['pendingItems'] }), false]);
+    // refused for good, on a session that says nothing more: its own stream speaks for its requests again
+    back();
+    expect(answers()).toBe(false);
+    l.link.open().find((s) => s.request.feed === 'attention')!.sink.ended('not-offered');
+    expect([view(), answers()]).toEqual([expect.objectContaining({ state: 'current', missing: [] }), true]);
+  });
+
   const attentionOf = (l: ReturnType<typeof lab>) => l.of('attention.changed').filter((p) => p.appSessionId === APP).map((p) => (p.items as Array<{ id: string }>).map((i) => i.id));
 
   // The question sheet's C6.2 (Z9): a sheet item no listing places goes under a session this app holds open, and only
@@ -1492,78 +1521,63 @@ describe('the stream’s answer across records', () => {
   });
 });
 
-// The UX wave, U9 (M5, "The settled word"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §9):
-// one round per machine and generation of its link. The word is said once, on the session's queue of events, when no
-// lane is placing and none awaiting, after the `remote.session` that carried the round's last answer. Each case is in
-// main's order of words.
-describe('the settled word', () => {
-  /** Each word main said, in order: its name, a `remote.session`'s answer, a word's generation. */
-  const words = (l: ReturnType<typeof lab>) =>
-    l.emitted.map(({ name, payload }) => (name === 'remote.settled' ? `settled ${String(payload.generation)}` : name === 'remote.session' ? `session ${JSON.stringify(payload.answer)}` : name));
-  const settledAt = (l: ReturnType<typeof lab>) => words(l).findIndex((w) => w.startsWith('settled'));
+// RW4: a session's newest history the link failed to carry while it still reads up is the machine's owner's to ask again,
+// so the window asks once; the machine's own refusal is its answer.
+describe('a history read the link failed to carry', () => {
+  const read = { appSessionId: APP, afterSeq: null, limit: null };
+  const unreachable: CallResult = { ok: false, error: { code: 'offline' } };
+  const reads = (l: ReturnType<typeof lab>) => l.link.calls.filter((c) => c.name === 'session.events').length;
 
-  it('holds the word through a transient refusal of the record and its retry, the record, its subscription, and says it after that subscription’s answer', async () => {
-    const answers: CallResult[] = [{ ok: false, error: { code: 'offline' } }];
-    const l = lab({ record: (input) => answers.shift() ?? { ok: true, output: record(String(input.appSessionId)) } });
-    await vi.advanceTimersByTimeAsync(0); // the refusal: a back-off, placing
-    expect(l.of('remote.settled')).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1_000); // the retry: the record, and its subscription in the same step
-    expect(l.of('session.changed')).toHaveLength(1);
-    const sub = l.link.open().find((s) => s.request.session?.id === APP)!;
-    expect(sub).toBeDefined();
-    expect(l.of('remote.settled'), 'nothing between the record and its subscription’s answer').toEqual([]);
-    sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
-    const said = words(l);
-    expect(said.slice(settledAt(l) - 1, settledAt(l) + 1)).toEqual(['session {"n":1,"mode":"snapshot"}', 'settled 1']);
-  });
-
-  it('holds the next generation’s word for a subscription kept across a loss until its `subbed`, and says it once', async () => {
+  it.each([
+    ['at a probe the link answers', (l: ReturnType<typeof lab>) => l.link.probed()],
+    ['on the next channel', (l: ReturnType<typeof lab>) => (l.link.lose(), l.link.relink())],
+    ['on its backoff', () => vi.advanceTimersByTimeAsync(1_000)],
+  ])('is read again %s', async (_, sign) => {
     const l = lab();
-    const sub = await live(l);
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
-    l.link.set('down', null);
-    l.link.set('up');
-    expect(l.of('remote.settled'), 'the kept subscription has not answered').toHaveLength(1);
-    sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }, { machine: MINI, generation: 2 }]);
-    const said = words(l);
-    expect(said.indexOf('session {"n":2,"mode":"replay"}'), 'after the answer that carried the round').toBeLessThan(said.indexOf('settled 2'));
-    // said once per generation, whatever opens later
-    l.setTabs(APP, 'app-2');
+    await live(l);
+    const answers: CallResult[] = [unreachable, { ok: true, output: { events: [], lastSeq: 0, complete: true } }];
+    l.link.answers.set('session.events', () => answers.shift()!);
+    const answer = l.cmd('session.events', read);
     await vi.advanceTimersByTimeAsync(0);
-    l.link.open().find((s) => s.request.session?.id === 'app-2')!.sink.subbed('snapshot', { epoch: 'L9', seq: 0 });
-    expect(l.of('remote.settled')).toHaveLength(2);
+    expect(reads(l)).toBe(1);
+    await sign(l);
+    expect(await answer).toMatchObject({ ok: true });
+    expect(reads(l)).toBe(2);
   });
 
-  it('says it at `up` when the machine has no lane at all, and a round that had not settled says nothing at `down`', async () => {
-    const l = lab({ tabs: [] });
-    l.setLinks(new Map([[MINI, l.link]]));
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
-    l.link.set('down', null);
-    l.link.set('up');
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }, { machine: MINI, generation: 2 }]);
-    l.setTabs(APP); // a lane placing: generation 3's round waits for it, and the loss ends that round unsaid
-    l.link.set('down', null);
-    l.link.set('up');
-    l.link.set('down', null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.of('remote.settled')).toHaveLength(2);
-  });
-
-  // board 952: a link that rode a network change out says nothing else a page hears
-  it('is said again, its generation unchanged, at a probe the link answers while settled; nothing before it settles or while down', async () => {
+  it('is not made again once its tab let the session go, and one the loss cut short in an opening’s refusal is answered as the loss', async () => {
     const l = lab();
+    await live(l);
+    l.link.answers.set('session.events', () => unreachable);
+    const closed = l.cmd('session.events', read);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await closed).toMatchObject({ ok: false });
+    expect(reads(l)).toBeLessThan(6);
+    const before = reads(l);
+    l.setTabs(APP);
     await vi.advanceTimersByTimeAsync(0);
-    l.link.probed(); // the lane still awaits its subscription's answer: not settled
-    expect(l.of('remote.settled')).toEqual([]);
-    l.link.open()[0].sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
-    l.link.probed();
-    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }, { machine: MINI, generation: 1 }]);
-    l.link.set('down', null);
-    l.link.probed();
-    expect(l.of('remote.settled')).toHaveLength(2);
+    l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
+    const opening = l.cmd('session.events', read);
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.set('down');
+    expect(await opening).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    expect(reads(l)).toBe(before + 1);
+  });
+
+  it('answers at once when the link goes down or the machine refuses, and asks nothing more', async () => {
+    const l = lab();
+    await live(l);
+    l.link.answers.set('session.events', () => unreachable);
+    const lost = l.cmd('session.events', read);
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.set('down');
+    expect(await lost).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    l.link.set('up');
+    l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'internal' } }));
+    expect(await l.cmd('session.events', read)).toMatchObject({ ok: false, error: { code: 'internal' } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads(l)).toBe(2);
   });
 });
 

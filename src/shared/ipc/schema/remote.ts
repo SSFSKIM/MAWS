@@ -11,6 +11,8 @@
 // - `remote.openCopy` (M5a): a file of another machine opened on this Mac as a copy (A10).
 // - `remote.terminal` (2026-12-23, docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md): the record of a
 //   session a terminal holds on another machine, or why this app has none.
+// - `remote.view` (RW4): whether what this app shows of a session on another machine, of either lane, is known to be that
+//   machine's now, and why not; null once it is let go.
 // - `remote.gap`: the stream went on past events it could not deliver (a relaunch's snapshot, a range the machine's
 //   journal lost, an event too large to carry): the transcript draws "Earlier history isn't available" here.
 import * as z from 'zod';
@@ -72,6 +74,19 @@ export const REMOTE_ANSWERS = ['replay', 'missing', 'snapshot', 'ended', 'unavai
 export const RemoteAnswerSchema = z.strictObject({ n: z.number().int().positive(), mode: z.enum(REMOTE_ANSWERS) });
 export type RemoteAnswer = z.infer<typeof RemoteAnswerSchema>;
 
+// RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md, *One owner above the link*): a session's view as the
+// machine's owner in main holds it (src/main/machines/remote/owner.ts says each state). `reason`: why nothing vouches for
+// it, under `unknown` and `last-known`: the channel went (`route`), the machine's own service for the session did
+// (`service`), the machine runs no such session (`not-running`), this person may not see it (`access`), or its
+// subscription ended for a reason the machine didn't say (`ended`). `missing`: the parts of a current view the machine
+// couldn't read. `verifies`: the machine is one that says when a view is current; else it stays `unverified`, and its tab
+// looks and acts as before views had a state.
+export const VIEW_STATES = ['unknown', 'last-known', 'catching-up', 'current', 'unverified'] as const;
+export const VIEW_REASONS = ['route', 'service', 'not-running', 'access', 'ended'] as const;
+export type ViewReason = (typeof VIEW_REASONS)[number];
+export const RemoteViewSchema = z.strictObject({ state: z.enum(VIEW_STATES), reason: z.enum(VIEW_REASONS).nullable(), missing: z.array(z.string()), verifies: z.boolean() });
+export type RemoteView = z.infer<typeof RemoteViewSchema>;
+
 export const RemoteSessionSchema = z.strictObject({
   address: AppSessionIdSchema,
   link: RemoteLinkStateSchema,
@@ -127,6 +142,8 @@ export const commands = {
 
 export const events = {
   'remote.session': RemoteSessionSchema,
+  // `watch` (a terminal session's): the `laneA.watch` it is the view of, which one window alone draws
+  'remote.view': z.strictObject({ appSessionId: AppSessionIdSchema, watch: z.string().optional(), view: RemoteViewSchema.nullable() }),
   // `record` non-null under `held` and maybe `away` alone; its `appId` is the session's own here, whatever the machine's
   // index calls it. Said at each change, and again at the window's `session.get` of the session
   'remote.terminal': z.strictObject({ appSessionId: AppSessionIdSchema, standing: z.enum(TERMINAL_STANDINGS), record: SessionRecordSchema.nullable() }),
@@ -164,11 +181,4 @@ export const events = {
     answerable: z.array(AttentionIdSchema).optional(),
     stored: z.array(z.strictObject({ session: z.string().min(1), row: AppSessionIdSchema, settled: z.array(z.string()), beside: z.array(z.string()) })).optional(),
   }),
-  // The UX wave, U9 (M5, "The settled word"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces
-  // §9): main's lane B adapter to its own pages, once per machine and generation of its link: no session there is still
-  // being placed and no subscription is unanswered, so a history read made now no longer runs beside a resume. Said on
-  // the queue the sessions' events take, after the answer that carried the round, and again to a page that just
-  // subscribed (the adapter's `replay`), and to every page at each probe the link answers while the generation stays
-  // settled (board 952: the word that the link proved healthy with no change of state).
-  'remote.settled': z.strictObject({ machine: MachineRefSchema, generation: z.number().int().nonnegative() }),
 } as const satisfies Record<`remote.${string}`, z.ZodType>;

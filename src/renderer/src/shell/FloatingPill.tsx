@@ -12,9 +12,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { MaximizeIcon } from '../app/IconButton';
 import { NamedGlyph } from '../ui/glyph';
 import { Tip } from '../ui/tip';
-import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { ComposerBarContext } from '../composer/frame/bar';
-import { LinkStatusLine } from '../lane-b/link-status';
+import { LinkStatusLine, useLinkLine } from '../lane-b/link-status';
 import { displayTitle } from '../sessions/title';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
@@ -90,8 +89,7 @@ export function Bar({ host, appSessionId, area, bounds }: { host: CardHost; appS
   const mark = useSessionMark(appSessionId);
   const calm = useSessionMarkCalm(appSessionId); // L5
   const hides = useShowChatHeader();
-  const machine = useMachineMark(appSessionId);
-  const words = phaseWords(machine.phase, machine.name); // B4: the link's phase words above the box, as the tab says them
+  const line = useLinkLine(appSessionId); // B4: above the box, as the tab says it
   const paneIndex = useLayout((s) => splitFloat(s.main)?.pane ?? currentSet(s.main).focusedPane);
   const self = useRef<HTMLElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -111,7 +109,7 @@ export function Bar({ host, appSessionId, area, bounds }: { host: CardHost; appS
         onPointerDownCapture={focusCompactCard}
         onFocusCapture={focusCompactCard}
       >
-        {words !== null && <LinkStatusLine phase={machine.phase} words={words} />}
+        {line.words !== null && <LinkStatusLine phase={line.phase} words={line.words} />}
         <ComposerBarContext.Provider value>
           <SessionPane key={appSessionId} appSessionId={appSessionId} paneIndex={paneIndex} compact />
         </ComposerBarContext.Provider>

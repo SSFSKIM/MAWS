@@ -35,8 +35,8 @@
 //   (P5 O8 M6a: an owner's whose head moved while it waited; or a backlog past its bound). Each read, and each record
 //   the feed tells, takes the feed's next generation, and a read's answer is handed on only while its own is the
 //   latest: a `session.changed` told meanwhile is the machine's later word, and so is a later reopening's read. A read
-//   that fails is asked again on the feed's own schedule (`feedRetryMs`, doubling to its cap) while it is the latest
-//   and the feed stays open.
+//   that fails is asked again on the feed's own schedule (`feedRetryMs`, doubling to its cap, or at the next channel)
+//   while it is the latest and the feed stays open.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
@@ -48,6 +48,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { RemoteLink, Subscription } from '../machines/remote/link';
+import { ownerOf, type Retry } from '../machines/remote/owner';
 
 /** The watches main keeps for a remote session: a page's call goes on to the machine, and is remembered once it answers. */
 export const WATCH_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['git.watch', 'git.unwatch', 'files.watch', 'files.unwatch']);
@@ -59,7 +60,7 @@ export const WATCH_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['g
 export const FEED_EVENTS: ReadonlySet<string> = new Set(['files.changed', 'scm.remote.output', 'git.changed', 'session.capabilitiesChanged', 'fs.tasksChanged']);
 
 export interface RemoteCheckoutTiming {
-  /** A feed ended `unavailable` is opened again after this, doubling to the cap; `behind` at once. */
+  /** A feed ended `unavailable` is opened again after this, doubling to the cap, or at the next channel; `behind` at once. */
   feedRetryMs: readonly [number, number];
 }
 export const REMOTE_CHECKOUT_TIMING: RemoteCheckoutTiming = { feedRetryMs: [1000, 30_000] };
@@ -94,8 +95,11 @@ export interface RemoteCheckout {
 
 type Watch = { kind: 'git' | 'files'; machine: MachineRef; app: string; target: string; input: Record<string, unknown>; count: number };
 type Page = { watches: Map<string, Watch>; off(): void };
-/** `records`: the feed's record generation, taken by each record it tells and each read at a reopening (the latest wins). */
-type Feed = { link: RemoteLink; app: string; sub: Subscription | null; opened: boolean; live: boolean; timer: ReturnType<typeof setTimeout> | null; backoffMs: number; refusal: string | null; records: number };
+/**
+ * `again`: its next opening, after an end that is not final. `reads`: the next read of the record, after one that failed.
+ * `records`: the feed's record generation, taken by each record it tells and each read at a reopening (the latest wins).
+ */
+type Feed = { link: RemoteLink; app: string; sub: Subscription | null; opened: boolean; live: boolean; again: Retry; reads: Retry; refusal: string | null; records: number };
 /** Ends of a feed that say nothing will follow for this caller: the stream says so too. */
 const STOPS: ReadonlySet<string> = new Set(['removed', 'grade', 'closed']);
 
@@ -234,9 +238,9 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
 
   /**
    * The session's record read again at a reopening, under generation `generation` (taken as it begins): handed on while
-   * that is the feed's latest, and asked again after `delayMs` (doubling to the cap) when the read fails.
+   * that is the feed's latest, and asked again (`reads`) when the read fails.
    */
-  async function reread(feed: Feed, mine: () => boolean, generation = ++feed.records, delayMs = timing.feedRetryMs[0]): Promise<void> {
+  async function reread(feed: Feed, mine: () => boolean, generation: number): Promise<void> {
     const { link, app } = feed;
     const current = () => mine() && feed.live && feed.records === generation;
     const result = await dispatchOverLink(link, 'session.get', { appSessionId: app });
@@ -246,9 +250,8 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
       if (record !== null && record.appId === app) deps.recordChanged?.(link.machine, app, record);
       return;
     }
-    deps.log(`lane B: the record of ${link.name}/${app} could not be read again at its feed's reopening (asked again in ${delayMs} ms): ${result.error.message}`);
-    const timer = setTimeout(() => void (current() && reread(feed, mine, generation, Math.min(delayMs * 2, timing.feedRetryMs[1]))), delayMs);
-    timer.unref?.();
+    deps.log(`lane B: the record of ${link.name}/${app} could not be read again at its feed's reopening (asked again): ${result.error.message}`);
+    feed.reads.later(() => void (current() && reread(feed, mine, generation)));
   }
 
   function subscribe(feed: Feed): void {
@@ -259,13 +262,15 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
       {
         subbed: () => {
           if (!mine()) return;
-          feed.backoffMs = timing.feedRetryMs[0];
+          feed.again.reset();
           feed.refusal = null;
           feed.live = true;
           deps.following?.(link.machine, app);
           if (!feed.opened) return void (feed.opened = true);
           // A new channel, or the feed opened again after the endpoint ended it: what changed meanwhile went untold.
-          void reread(feed, mine);
+          feed.reads.stop();
+          feed.reads.reset();
+          void reread(feed, mine, ++feed.records);
           serial(link.machine, () => replay(link, app)).catch((error: unknown) => deps.log(`lane B: the checkout of ${link.name}/${app} could not be given back: ${(error as Error).message}`));
         },
         snapshot: () => {},
@@ -292,13 +297,8 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           feed.sub = null;
           feed.live = false;
           if (reason === 'behind' || reason === 'unavailable') {
-            const delay = reason === 'behind' ? 0 : feed.backoffMs;
-            feed.backoffMs = Math.min(feed.backoffMs * 2, timing.feedRetryMs[1]);
-            feed.timer = setTimeout(() => {
-              feed.timer = null;
-              if (mine()) subscribe(feed);
-            }, delay);
-            return;
+            const reopen = () => subscribe(feed);
+            return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
           }
           if (feed.refusal !== reason) deps.log(`lane B: the checkout feed of ${link.name}/${app} ended ${reason}`);
           feed.refusal = reason;
@@ -314,7 +314,8 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
     const feed = feeds.get(key);
     if (feed === undefined) return;
     feeds.delete(key);
-    if (feed.timer !== null) clearTimeout(feed.timer);
+    feed.again.stop();
+    feed.reads.stop();
     feed.sub?.close();
   }
 
@@ -328,9 +329,10 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
       if (peers !== null && !peers.includes('rl2.feeds')) return;
       const key = feedKey(link.machine, app);
       const held = feeds.get(key);
-      if (held !== undefined && held.link === link && (held.sub !== null || held.timer !== null)) return;
+      if (held !== undefined && held.link === link && (held.sub !== null || held.again.waiting)) return;
       if (held !== undefined && held.link !== link) close(link.machine, app);
-      const feed: Feed = held?.link === link ? held : { link, app, sub: null, opened: false, live: false, timer: null, backoffMs: timing.feedRetryMs[0], refusal: null, records: 0 };
+      const retry = () => ownerOf(link).retry({ backoffMs: timing.feedRetryMs });
+      const feed: Feed = held?.link === link ? held : { link, app, sub: null, opened: false, live: false, again: retry(), reads: retry(), refusal: null, records: 0 };
       feeds.set(key, feed);
       subscribe(feed);
     },

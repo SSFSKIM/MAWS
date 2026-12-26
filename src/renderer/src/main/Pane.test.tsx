@@ -15,7 +15,8 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../app/slots';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
-import { resetRemoteLaneBStore } from '../lane-b/remote-session';
+import type { RemoteView } from '@shared/ipc/schema/remote';
+import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -130,5 +131,31 @@ describe('a session tab of another machine through an outage', () => {
     link('up');
     expect(statusLine()).toBeNull();
     expect(screen.getByRole('status').textContent, 'the pane, opening the session there').toBe('Opening on Studio…');
+  });
+
+  // RW4: with the link up the line says what keeps the session itself from being its machine's now, as main says it
+  it('with the link up, says at once that the machine stopped sending the session, that it is catching up only once that lasts, and nothing of a view that is current or an older machine’s', () => {
+    useSessions.setState({ listed: new Map([[TERMINAL, { ...remoteRow(OTHER_MACHINE, 'eng-t', { lane: 'A', availability: 'foreign_held' }), appId: TERMINAL }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    link('up');
+    render(<SessionTab tab={tab(TERMINAL)} paneIndex={0} />);
+    const says = (view: Partial<RemoteView>) => act(() => applyRemoteView({ appSessionId: TERMINAL, view: { state: 'current', reason: null, missing: [], verifies: true, ...view } }));
+    const passes = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    says({});
+    passes(5_000);
+    expect(statusLine()).toBeNull();
+    says({ state: 'last-known', reason: 'service' });
+    expect(statusLine()?.textContent).toBe('Studio stopped sending this session’s updates');
+    says({ state: 'catching-up' });
+    expect(statusLine()).toBeNull();
+    passes(1_000);
+    expect(statusLine()?.textContent).toBe('Catching up with Studio…');
+    says({ missing: ['pendingItems'] });
+    expect(statusLine()?.textContent).toBe('Studio couldn’t say what waits for an answer here');
+    says({ state: 'unverified', verifies: false });
+    passes(5_000);
+    expect(statusLine()).toBeNull();
+    says({ state: 'last-known', reason: 'route' });
+    link('down');
+    expect(statusLine()?.textContent, 'the link’s own words first').toBe('Reconnecting to Studio…');
   });
 });

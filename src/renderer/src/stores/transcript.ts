@@ -486,8 +486,10 @@ export function createTranscriptStore() {
         has: (id) => (staged !== null ? staged.seen.has(id) : (entry(key)?.state.seen.has(id) ?? false)),
       });
       attached.attachment = attachment;
+      let early: SessionEvent[] | null = []; // RW5: content that came before the snapshot it is of is in the state
       attached.replace = (events) => { // RW5
-        if (staged !== null) staged = replaceEvents(staged, events);
+        if (early !== null) early.push(...events);
+        else if (staged !== null) staged = replaceEvents(staged, events);
         else put(key, { state: replaceEvents(entry(key)!.state, events) });
       };
       attached.holding?.(); // the wait of the hydration this one replaces is over
@@ -548,7 +550,10 @@ export function createTranscriptStore() {
       };
       attached.settled = attachment.hydrated.then(
         () => {
+          const content = early ?? []; // RW5
+          early = null;
           if (!current()) return;
+          if (content.length > 0) attached.replace!(content);
           if (staged === null || !reachesLess(staged)) return install();
           return olderPage().then(() => {
             if (current()) return install();
@@ -673,7 +678,7 @@ export function createTranscriptStore() {
       const light = turn === null ? [] : lightFrom(state, turn);
       if (light.length === 0) return;
       void get().bringWhole(key, light).then((outcome) => {
-        if (outcome === 'whole' && entry(key)?.jump === before) jump(key, id, options, false);
+        if (outcome !== 'failed' && outcome !== 'stopped' && entry(key)?.jump === before) jump(key, id, options, false);
       });
     };
     // The keys of the closed stretches whose records hold the row or cell out of sight, while the view is the report, is

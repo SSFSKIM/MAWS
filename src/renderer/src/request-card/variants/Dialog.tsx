@@ -30,7 +30,7 @@ import type { VariantProps } from './types';
 // view's attachment is shared (counted, already hydrated), and with no holder the key hydrates again from the source.
 // A kept `live` entry alone is not current: the store keeps it after its last holder detaches, and stops following.
 // Board ticket 714: `'none'` where the newest human turn holds no prompt of the person's own (an answer opened it alone).
-async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | null> {
+async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | 'unread' | null> {
   const read = () => {
     const rows = factRowsOf(useTranscriptStore.getState().entries[appSessionId]) ?? []; // RW5: the prompt of a long turn stands above the first row drawn
     const activity = useTranscriptStore.getState().activity(appSessionId);
@@ -39,8 +39,12 @@ async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(Use
   await useTranscriptStore.getState().attach(appSessionId, ipcSource(appSessionId));
   try {
     const prompt = read();
-    if (prompt !== null && prompt !== 'none') await bringRows(appSessionId, prompt.turnId!); // RW5: the edit takes the message's whole text, from its drawn row
-    return prompt;
+    if (prompt === null || prompt === 'none') return prompt;
+    // RW5: the edit takes the message's whole text, from its drawn row
+    const { state } = useTranscriptStore.getState().entries[appSessionId]!;
+    const outcome = state.cut === null ? 'whole' : await bringRows(appSessionId, prompt.turnId!);
+    if (outcome === 'failed' || outcome === 'stopped') return 'unread';
+    return read();
   } finally {
     useTranscriptStore.getState().detach(appSessionId);
   }
@@ -67,6 +71,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
     setCapturing(true);
     const prompt = await captureInitiatingPrompt(item.appSessionId);
     setCapturing(false);
+    if (prompt === 'unread') return void toast({ level: 'warning', text: CARD_WORDS.promptNotRead, actions: [], dismissible: true }); // RW5: the request stays, to be answered or tried again
     if (prompt === 'none' || (prompt !== null && !prompt.editable)) return setNotEditable(true); // UX wave U5a, board ticket 714: rows can change between the render and the click
     answer('edit_prompt', 'Edit prompt', () => {
       if (prompt) startInlineEdit(item.appSessionId, prompt.messageUuid, 'edit'); // ticket 733a: the stored row, by its id

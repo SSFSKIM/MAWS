@@ -96,14 +96,13 @@ describe('opening', () => {
 
   // The machine's endpoint holds a session closed while it can't yet decide on sminos's first record of it, which a
   // session just started there meets: a run's subscription refused `grade` with the record had, before any was granted,
-  // is subscribed again, the lane awaiting meanwhile.
+  // is subscribed again, with nothing said meanwhile.
   it('subscribes again on the record read’s steps when its first subscription is refused `grade` with the record had, then ends as any', async () => {
     const l = lab();
     l.session.start();
     await vi.advanceTimersByTimeAsync(0);
     l.link.open()[0].sink.ended('grade');
     expect(l.of('remote.session').some((p) => p.stream === 'ended')).toBe(false); // nothing said of the refusal
-    expect(l.session.standing()).toBe('awaiting'); // the machine's round waits for its answer
     await vi.advanceTimersByTimeAsync(499);
     expect(l.link.open()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
@@ -111,7 +110,6 @@ describe('opening', () => {
     sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf('L1'), queue, pendingItems: [], catalog });
     expect(l.lastState()).toMatchObject({ stream: 'live', reason: null });
-    expect(l.session.standing()).toBe('quiet');
     // once one was granted, a `grade` is the machine's word on the session: it ends, its status gone, and asks no more
     sub.sink.ended('grade');
     expect(l.lastState()).toMatchObject({ stream: 'ended' });
@@ -129,7 +127,6 @@ describe('opening', () => {
     }
     m.link.open()[0].sink.ended('grade');
     expect(m.lastState()).toMatchObject({ stream: 'ended' });
-    expect(m.session.standing()).toBe('quiet');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(m.link.subs).toHaveLength(5);
   });
@@ -412,6 +409,84 @@ describe('an idle session', () => {
     expect(gaps.filter((gap) => gap < 10 * 60_000).length).toBe(10); // 1 s to 512 s, then each well past the window
     expect(gaps.slice(10).every((gap) => gap >= 17 * 60_000 && gap <= 30 * 60_000)).toBe(true);
     expect(tries.length).toBeLessThan(15);
+  });
+});
+
+// RW4: what the window is told of the view, and the controls that go with it, on a machine that says when a view is
+// current (`rl2.ready-mark`) and on an older one.
+describe('the view', () => {
+  const marking = () => {
+    const l = lab();
+    l.link.peers = ['rl2.executor.machine', 'rl2.ready-mark'];
+    return l;
+  };
+  const view = (l: ReturnType<typeof lab>) => l.of('remote.view').at(-1)!.view;
+  const open = (l: ReturnType<typeof lab>, key: 'send' | 'interrupt' | 'answer' | 'decide') => (l.lastState() as { controls: Record<string, { available: boolean }> }).controls[key].available;
+
+  it('is current only at the stream’s mark; a lost channel makes it last known at once, though the link still reads up, and its waiting requests are answered only once it is current again', async () => {
+    const l = marking();
+    l.session.start();
+    expect(view(l)).toMatchObject({ state: 'unknown' });
+    const sub = await opened(l);
+    expect(view(l)).toMatchObject({ state: 'catching-up' });
+    expect([open(l, 'send'), open(l, 'answer')]).toEqual([true, false]);
+    sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
+    expect(view(l)).toEqual({ state: 'current', reason: null, missing: [], verifies: true });
+    expect(open(l, 'answer')).toBe(true);
+    l.link.lose();
+    expect(l.link.state()).toBe('up');
+    expect(view(l)).toMatchObject({ state: 'last-known', reason: 'route' });
+    expect([open(l, 'send'), open(l, 'decide')], 'an act waits for the next channel; an answer to a request seen before may be to nothing').toEqual([true, false]);
+    l.link.relink();
+    sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
+    expect(view(l)).toMatchObject({ state: 'catching-up' });
+    // the machine couldn't read what waits: the rest is current, the answers stay closed until it could
+    sub.sink.ready!({ epoch: 'L1', seq: 0 }, ['pendingItems']);
+    expect(view(l)).toMatchObject({ state: 'current', missing: ['pendingItems'] });
+    expect(open(l, 'answer')).toBe(false);
+    sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
+    expect(open(l, 'answer')).toBe(true);
+  });
+
+  it('is last known at once when the machine’s service goes, every control closed with the words and the status kept, and is asked again every 5 s at the least; one not running stays the idle stream', async () => {
+    const l = marking();
+    const sub = await opened(l);
+    sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
+    sub.sink.paused('service');
+    expect(view(l)).toMatchObject({ state: 'last-known', reason: 'service' });
+    expect(l.lastState()).toMatchObject({ reason: 'mini stopped sending this session’s updates', controls: { send: { available: false }, interrupt: { available: false } } });
+    sub.sink.ended('unavailable', 'service');
+    expect(l.session.state.status).not.toBeNull();
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      l.link.open()[0]?.sink.ended('unavailable', 'service');
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(l.link.open()).toHaveLength(1);
+    l.link.open()[0].sink.ended('unavailable', 'not-running');
+    expect(view(l)).toMatchObject({ reason: 'not-running' });
+    expect(l.lastState()).toMatchObject({ stream: 'idle', reason: null, controls: { send: { available: true } } });
+  });
+
+  it('is unverified on an older machine, and closes nothing there', async () => {
+    const l = lab();
+    await opened(l);
+    expect(view(l)).toMatchObject({ state: 'unverified', verifies: false });
+    expect(open(l, 'answer')).toBe(true);
+    l.link.lose();
+    expect(open(l, 'answer')).toBe(true);
+  });
+
+  it('is asked again at once on the next channel, whatever its backoff had grown to', async () => {
+    const l = lab();
+    (await opened(l)).sink.ended('unavailable');
+    for (const wait of [1_000, 2_000, 4_000, 8_000]) {
+      await vi.advanceTimersByTimeAsync(wait);
+      l.link.open()[0].sink.ended('unavailable');
+    }
+    l.link.lose();
+    l.link.relink();
+    expect(l.link.open()).toHaveLength(1);
   });
 });
 
