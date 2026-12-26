@@ -38,7 +38,7 @@ So a miss of under about 200 ms is not shown to be the app's, two rounded figure
 
 ## What explains the waits
 
-**Short drop.** The cut lasts 2 s and the clock starts when the route is back. After a loss the app tries at once, then after about 1 s, then after about 2 s more (`BACKOFF_MS`, each ±20%). The attempt after the return is therefore due about 1 s later. The app-session times spread evenly from 0.95 to 1.94 s, as that timer predicts, while the host answers within 5 ms. This is read from the code and the spread, not from a trace. A wake already avoids it by probing the routes every 100 ms.
+**Short drop.** The cut lasts 2 s and the clock starts when the route is back. After a loss the app tries at once, then after about 1 s, then after about 2 s more (`BACKOFF_MS`, each ±20%). The attempt after the return is therefore due about 1 s later. The app-session times spread evenly from 0.95 to 1.94 s, as that timer predicts, while the host answers within 5 ms. This is read from the code and the spread, not from a trace. A wake probes the routes every 100 ms instead, which finds a route that refused connections at once. The baseline's cut accepts each connection and drops it, so there a probe succeeds all along and the wake's own back-off (0.1 to 2 s between attempts, `LANE_BACKOFF_MS`) would decide.
 
 Terminal times fall in two groups exactly 0.5 s apart because the driver's own check repeats every 0.5 s. They are rounded up by as much, so the two routes' medians, 1,383 and 1,871, are not a difference between routes.
 
@@ -54,5 +54,5 @@ Terminal times fall in two groups exactly 0.5 s apart because the driver's own c
 
 ## What it says about the drafts
 
-- [One remote runtime](../specs/2026-12-24-rw4-remote-runtime-design.md): its route race goes first. It addresses the longest wait, and the code exists for a wake.
+- [One remote runtime](../specs/2026-12-24-rw4-remote-runtime-design.md): its route race goes first, since it addresses the longest wait. The wake's code does most of it, but not its retry pace, which would leave this journey where it is.
 - [The current view](../specs/2026-12-24-rw5-current-view-design.md): still the answer for long sessions, but this baseline does not price it. Its sessions are short, and the study's journals and logs are the evidence there.
