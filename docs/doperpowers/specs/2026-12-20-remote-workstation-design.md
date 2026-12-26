@@ -225,9 +225,9 @@ Full session control and review from mobile or web is later, not this delivery; 
 | RW0 | direct | `a46a95e24` | MAWS #1192 `c4e72377e` | landed | `rw-x1.1` at `15be05fb8`; [gate](https://github.com/SSFSKIM/MAWS/actions/runs/50579269195) |
 | RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200, #1206, #1214 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`, paired preflight `8b22e58b6`; the four correctness fixes `feee3830e` (#1214); hardware and route coverage outstanding |
 | RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925), [#929](https://github.com/SSFSKIM/doperpowers/pull/929), [#981](https://github.com/SSFSKIM/doperpowers/pull/981) | verification open | Terminal producer `fd3bc71e9`, peer producer `c26fb9d61`; tab-switch reader `1f92076c2`; two-host evidence outstanding |
-| RW3 | spike | `ba79c0ff8` | harness #1256 | in progress | The 400-slot small baseline, queued on the mini in pieces (collection `base1`); its build is in the interfaces spec, "Release pair" |
-| RW4 | spec | — | — | not-dispatched | RW3 |
-| RW5 | spec | — | — | not-dispatched | RW4 |
+| RW3 | spike | `ba79c0ff8` | harness #1256; [findings](../ledgers/2026-12-26-rw3-small-baseline.md) | landed | The small baseline, complete: 389 of 400 runs measured, none failed. Reconnecting after a short drop is the longest wait, then opening |
+| RW4 | spec | `db554a48a` | [study](../ledgers/2026-12-24-rw4-open-study.md); fixes #1261, #1263, #1279, #1281; [draft spec](2026-12-24-rw4-remote-runtime-design.md) | in progress | The fixes are on master. The draft awaits the owner |
+| RW5 | spec | — | [draft spec](2026-12-24-rw5-current-view-design.md) | not-dispatched | RW4; the draft awaits the owner |
 | RW6 | spec | — | — | not-dispatched | RW4 + X4 context |
 | RW7 | direct | — | — | not-dispatched | RW4 |
 | RW8 | direct | — | — | not-dispatched | RW5–7 |
