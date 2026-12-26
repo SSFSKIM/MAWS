@@ -37,6 +37,10 @@ afterEach(() => {
   resetLaneAWatches();
 });
 
+// The watch also asks the engine's context reading after a snapshot (watches.ts); these ask for the older rows alone.
+const NO_USAGE = { ok: false, code: 'unsupported', message: 'no usage read' };
+const rowReads = (fake: ReturnType<typeof fakeClient>) => fake.invoked('laneA.read').filter((input) => (input as { kind: string }).kind === 'rows');
+
 async function opened(given: Parameters<typeof fakeClient>[0] = {}) {
   const fake = fakeClient({ 'laneA.watch': { watch: 'w1' }, 'laneA.read': { ok: true, result: { requested: true } }, ...given });
   const transcript = remoteTranscriptOf(APP, fake.client);
@@ -77,7 +81,7 @@ describe('a remote lane A session’s transcript', () => {
     const older = c.rows.splice(0);
     c.prompt('Newer words.');
     let reads = 0;
-    const { fake, transcript, plane, close } = await opened({ 'laneA.read': () => (++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
+    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
     plane([snapshot(c.rows, true)]);
     await wait(() => user('Newer words.') !== undefined);
     const before = c.rows[0].uuid;
@@ -88,7 +92,7 @@ describe('a remote lane A session’s transcript', () => {
     plane([envelope('row', { row: c.rows.at(-1), agentId: null })]);
     await wait(() => reads === 2);
     expect(transcript.state.getState()).toMatchObject({ loadingOlder: true, olderFailed: null });
-    expect(fake.invoked('laneA.read').map((input) => (input as { args: unknown }).args)).toEqual([{ before, limit: 100 }, { before, limit: 100 }]);
+    expect(rowReads(fake).map((input) => (input as { args: unknown }).args)).toEqual([{ before, limit: 100 }, { before, limit: 100 }]);
     plane([envelope('rows', { rows: [...older].reverse(), before, more: false })]);
     await wait(() => user('Older words.') !== undefined);
     expect(transcript.state.getState()).toMatchObject({ loadingOlder: false, more: false, olderFailed: null });
@@ -104,7 +108,7 @@ describe('a remote lane A session’s transcript', () => {
     const older = c.rows.splice(0);
     c.prompt('Newer words.');
     let reads = 0;
-    const { fake, transcript, plane, close } = await opened({ 'laneA.read': () => (++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
+    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
     plane([snapshot(c.rows, true)]); // one prompt: the pane is underfilled, and asks at once
     await wait(() => user('Newer words.') !== undefined);
     const before = c.rows[0].uuid;

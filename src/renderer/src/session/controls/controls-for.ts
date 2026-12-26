@@ -24,7 +24,7 @@ import type { HumanPromptOptions, HumanPromptResult } from '../../composer/submi
 import { ipc } from '../../ipc/client';
 import { holderWords } from '../../sessions/holder-words';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
-import { laneAStateOf, useLaneACatalog, useLaneAState } from '../../stores/lane-a';
+import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, useIsRemoteLaneB, useRemoteLaneBState } from '../../lane-b/remote-session'; // P5 O7 M2
 import { useSessions } from '../../stores/sessions';
 import { closedWords, noteOwnPrompt, noteOwnQueued, readerGradeOf, useReaderGrade, useWhomToAsk, whomToAsk } from '../../sessions/share/reader';
@@ -110,6 +110,7 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
   const record = useSessions((s) => s.records.get(appSessionId) ?? null);
   const laneA = useLaneAState(appSessionId);
   useLaneACatalog(appSessionId); // read through the port; subscribed here so its arrival renders again
+  useLaneAModels(appSessionId); // its machine's models, the same
   useRemoteLaneA(appSessionId); // M9: a listed row of another machine's lane A takes the port; subscribed so its listing renders again
   useRemoteMachineCapabilities(appSessionId); // 2026-11-06: its endpoint's capabilities lift a gap (`subagent-rows`)
   useIsRemoteLaneB(appSessionId); // P5 O7 M2: another machine's lane B session takes main's overlay; subscribed so its state renders again

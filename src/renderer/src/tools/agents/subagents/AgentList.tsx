@@ -10,7 +10,7 @@
 // one its `<ago>` on the slow tick.
 // UX wave U8d (R3): the sentence that status is known only while the session runs here is not drawn once a watch of the
 // session has reported a status other than unknown (a terminal session of this Mac or of another machine).
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import type { PanelToolContext } from '../../../panel/tool';
 import { useSessionControls } from '../../../session/controls/controls-for'; // P5 O9
@@ -48,6 +48,7 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
   const graph = useTaskGraph((s) => s.entries.get(appSessionId)?.graph ?? EMPTY_GRAPH);
   const sidecarsError = useTaskGraph((s) => s.entries.get(appSessionId)?.disk.error ?? null);
   const open = useOpenAgents((s) => openOf(s, appSessionId));
+  useEffect(() => void useOpenAgents.getState().load(), []);
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   // An agent with an open request of its own (the child's permission, answered in its drill-in), and how its row reads it.
   const waiting = useMemo(() => agentWaitsOf(pending), [pending]);

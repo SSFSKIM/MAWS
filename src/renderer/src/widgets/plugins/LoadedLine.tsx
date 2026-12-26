@@ -15,7 +15,7 @@ import type { AcquireOutcome } from '@shared/sessions/setup';
 import { useNow } from '../../app/use-now';
 import { FRESHNESS, type LoadedPlugins, type PluginsReload } from '../../sessions/observed';
 import { useSessions } from '../../stores/sessions';
-import { LIBRARY as L } from '../copy';
+import { FRAME, LIBRARY as L } from '../copy';
 import { DormantGesture } from '../DormantGesture';
 import { ReloadControls, type Reloads } from './reload';
 
@@ -58,7 +58,7 @@ export function RefreshGesture({ appSessionId, availability, refresh, ready, gly
   if (availability === 'usable' && !refresh.pending) return ready;
   // a missing directory is main's memory of the last attempt (A §5.2); the next may succeed, so Refresh stays offered
   const words = availability === 'missing_directory' ? L.missingDirectory(directory) : null;
-  return <DormantGesture appSessionId={appSessionId} label={L.refresh} glyph={glyph} onGesture={refresh.run} busy={refresh.pending} starting={refresh.pending} words={words} />;
+  return <DormantGesture appSessionId={appSessionId} label={FRAME.refresh} glyph={glyph} onGesture={refresh.run} busy={refresh.pending} starting={refresh.pending} words={words} />;
 }
 
 // UX wave U11a (§D "Plugins"): an unstarted tab's line, the loaded line's "Not observed yet" alone: nothing has loaded,

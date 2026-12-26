@@ -16,6 +16,7 @@
 // cached against it), the codec's indexed line (let go at each delivery's end) and the byte sums the report keeps.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, MessageUuid } from '@shared/graph/ids';
+import { MESSAGE_TOOLS } from '@shared/owner/message-call';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import type { DeliveryOrigin, DeliveryRecorder, ResolverFootprint } from './chain-follower';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, stringBytes } from './index-footprint';
@@ -614,6 +615,25 @@ export class TranscriptIndex implements DeliveryRecorder {
    */
   cronHistoryAt(count: number, start: number, sizeOf: (index: number) => number, bytes?: number): number[] {
     return this.lookups.cronHistoryAt(Math.min(count, this.count), start, sizeOf, bytes);
+  }
+
+  /**
+   * Whether the main conversation called a message tool, or a subagent's message to the person stands, before `end`
+   * (follow.ts `messageBefore`): a scan of the kind and tool-name columns back from there, which reads no event and stops
+   * at the newest one.
+   */
+  messageBefore(end: number): boolean {
+    const { kind, toolName, flags } = this.cols;
+    const uses = [this.kinds.find('tool.use'), this.kinds.find('subagent.message')].filter((id) => id >= 0);
+    const tools = MESSAGE_TOOLS.map((name) => this.names.find(name)).filter((id) => id >= 0);
+    if (uses.length === 0 || tools.length === 0) return false;
+    for (let p = Math.min(end, this.count) - 1; p >= 0; p--) {
+      if (!uses.includes(kind[p]!)) continue;
+      const extras = flags[p]! & EXTRAS ? this.extras.get(p) : undefined;
+      const name = toolName[p] === NO_NAME ? extras?.toolName : toolName[p];
+      if (name !== undefined && tools.includes(name) && extras?.agentId === undefined && extras?.parentToolUseId === undefined) return true;
+    }
+    return false;
   }
 
   /** An agent's slice over the first `count` occurrences (history-answer.ts `agentSliceAt`), from the lookups: it visits the agent's events and the top-level exits alone. */

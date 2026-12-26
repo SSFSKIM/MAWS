@@ -11,6 +11,7 @@ import { validateCommandOutput } from '@shared/ipc/validate';
 import { registerSheetRemote } from '../../src/services/sheet/remote';
 import { createSheetService, registerSheet, type SheetService } from '../../src/services/sheet/service';
 import { FAKE_SMINOS } from './sheet-records';
+import { knownShell } from './known-shell';
 
 const AT = '2026-12-06T10:00:00.000Z';
 
@@ -41,7 +42,7 @@ export function startSheet(seed: (home: string) => void) {
   const home = tempDir();
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '' }),
+    shell: knownShell({ PATH: process.env.PATH ?? '' }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

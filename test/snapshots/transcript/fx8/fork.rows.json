@@ -86,11 +86,14 @@
       "terminalReason": null
     },
     "files": [],
-    "caption": "",
     "parts": [],
     "counts": {
       "added": 0,
       "removed": 0
+    },
+    "outcome": {
+      "pulls": [],
+      "failed": []
     }
   }
 ]

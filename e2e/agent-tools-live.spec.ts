@@ -575,8 +575,8 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       await agents(`(a) => a.transcript.getState().expandAll(${JSON.stringify(appAddress)})`);
       await sleep(500);
       // The transcript is virtualised: the turn that dispatched the agents sits above the fold, so the list is walked
-      // from its top until this agent's control (its glyph, `Open <description>`) is mounted, and that is clicked as the
-      // owner would.
+      // from its top until this agent's control (its name, in the list of the agents started together, which is closed
+      // once all of them have ended) is mounted, and that is clicked as the owner would.
       const found = await page.evaluate(async (want) => {
         const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
         const main = document.querySelector('[data-region="main"]')!;
@@ -587,8 +587,13 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
         el.scrollTop = 0;
         for (let i = 0; i < 400; i += 1) {
           await frame();
-          const controls = Array.from(main.querySelectorAll<HTMLButtonElement>('button.transcript-subagent-line, button.transcript-glyph'));
-          const labels = controls.map((c) => c.getAttribute('aria-label') ?? c.textContent?.trim() ?? '');
+          const closed = main.querySelector<HTMLButtonElement>('.transcript-subagent > .transcript-run-line[aria-expanded="false"]');
+          if (closed) {
+            closed.click();
+            continue;
+          }
+          const controls = Array.from(main.querySelectorAll<HTMLButtonElement>('.transcript-subagent button.transcript-name-link'));
+          const labels = controls.map((c) => c.textContent?.trim() ?? '');
           const index = labels.indexOf(want);
           if (index >= 0) {
             controls[index].click();
@@ -598,10 +603,10 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
           el.scrollTop += Math.max(200, el.clientHeight / 2);
         }
         return { labels: [] as string[], clicked: false };
-      }, `Open ${description}`);
+      }, description);
       if (!found.clicked) {
         await page.screenshot({ path: join(scratch, 'ii-main.png') }).catch(() => undefined);
-        throw new Error(`no control "Open ${description}" in the main transcript, walked from its top`);
+        throw new Error(`no control "${description}" in the main transcript, walked from its top`);
       }
       const labels = found.labels;
       await expect(surface(page, 'subagents')).toBeVisible();
@@ -927,7 +932,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       const st = await s.status();
       const tools = s.after(from).filter((e) => e.kind === 'tool.use' && e.agentId === null).map((e) => e.toolName);
       // the UX wave's U8b: the heading is `Tasks`; the list's three are its open rows and its completed fold
-      await expect.poll(() => probe(page, (p) => ({ heading: p.background().tasks.heading, total: p.background().tasks.rows.length + p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Tasks', total: 3 });
+      await expect.poll(() => probe(page, (p) => ({ heading: p.background().tasks.heading, total: p.background().tasks.rows.length + p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', total: 3 });
       const tasks = await probe(page, (p) => p.background().tasks);
       const dir = join(config, 'tasks', (st.taskListId ?? '').replace(/[^A-Za-z0-9_-]/g, '-'));
       note('ix.list', { taskListId: st.taskListId, tools, tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });
@@ -960,13 +965,13 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
         const drill = await probe(p2, (p) => p.subagents().drillIn);
         await openSurface(p2, 'Background');
         // The UX wave's U8b: the Tasks section is drawn only while the list holds a task, which step ix made.
-        if (STEPS.has('ix')) await expect.poll(() => probe(p2, (p) => p.background().tasks.heading), { timeout: 20_000 }).toBe('Tasks');
+        if (STEPS.has('ix')) await expect.poll(() => probe(p2, (p) => p.background().tasks.heading), { timeout: 20_000 }).toBe('Steps');
         // The runs step (v) leaves this session's two workflow runs on disk: under Done (U8b), with nothing running.
         if (STEPS.has('v')) await expect.poll(() => probe(p2, (p) => p.background().headings.join(' | ')), { timeout: 20_000 }).toMatch(/Done 2 · 2 workflows/);
         const bg = await probe(p2, (p) => p.background());
         note('x', { headings: lists.headings, notes: lists.notes, disk: lists.disk.map((r) => ({ agentId: r.agentId, title: r.title, line: r.line, depth: r.depth })), drillIn: drill, background: bg });
         expect(lists.disk.map((r) => r.line)).toEqual(lists.disk.map(() => '')); // the word cut (T167): no second line
-        expect(bg.notes).toContain('Shells and monitors are known only while the session runs here');
+        expect(bg.notes).toContain('Commands and monitors are known only while this session runs');
         if (STEPS.has('v')) expect(bg.notes).toContain('Nothing running');
         expect(bg.tasks.label).toBeNull();
       });
@@ -985,7 +990,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
           const empty = await probe(p2, (p) => p.background().tasks);
           await s2.send('Create two tasks with TaskCreate, one call each: "Override one", "Override two". Reply OK.');
           await s2.idle(240_000);
-          await expect.poll(() => probe(p2, (p) => ({ heading: p.background().tasks.heading, rows: p.background().tasks.rows.length, earlier: p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Tasks', rows: 2, earlier: 0 });
+          await expect.poll(() => probe(p2, (p) => ({ heading: p.background().tasks.heading, rows: p.background().tasks.rows.length, earlier: p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', rows: 2, earlier: 0 });
           const tasks = await probe(p2, (p) => p.background().tasks);
           const dir = join(config, 'tasks', TASK_LIST_OVERRIDE);
           note('ix.override', { taskListId: st.taskListId, before: empty, after: tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });

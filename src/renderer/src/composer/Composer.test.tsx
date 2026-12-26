@@ -653,6 +653,29 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(invoked('git.watch')).toContainEqual({ directory: `${W1}/src`, shown: true }); // perf-under-load M19: shown, its host drawn
   });
 
+  // 2026-12-23 (that plan's Decision Log 26)
+  it('says before the first message where it runs once the worktree is gone, and goes on naming the worktree', async () => {
+    const W1 = '/work/app-a/.claude/worktrees/w1';
+    live(A, { record: { directory: '/work/app-a', holder: { kind: 'none' }, agentFolder: { checkout: W1, cwd: '', branch: 'feat/x', linked: true } } });
+    mount([{ index: 0, id: A }]);
+    const note = await waitFor(() => within(composerOf(0)).getByRole('note', { name: 'Where it runs' }));
+    expect(note.textContent).toContain('This worktree was removed. A message you send now runs in');
+    expect(note.textContent).toContain('/work/app-a.');
+    expect(within(composerOf(0)).getByRole('button', { name: `Location ${W1}` }).textContent).toContain('feat/x');
+    expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a', shown: true });
+  });
+
+  it('takes a folder deleted inside a checkout for no more than that: the checkout is asked itself', async () => {
+    live(A, { record: { directory: '/work/app-a', holder: { kind: 'none' }, agentFolder: { checkout: '/work/app-a', cwd: '/work/app-a/dist', branch: 'main', linked: false } } });
+    mount([{ index: 0, id: A }]);
+    await waitFor(() => expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a/dist', shown: true }));
+    await act(() => fake.fail('git.watch', "git rev-parse failed: cannot change to '/work/app-a/dist': No such file or directory"));
+    await waitFor(() => expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a', shown: true }));
+    expect(within(composerOf(0)).queryByRole('note', { name: 'Where it runs' })).toBeNull();
+    await act(() => fake.fail('git.watch', "git rev-parse failed: cannot change to '/work/app-a': No such file or directory"));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('note', { name: 'Where it runs' }).textContent).toContain('This folder is no longer there'));
+  });
+
   // P2-F wave S (S-chip; the sitting's A1.6): after a set_model on a live session the chip names the model asked for,
   // marked as the selector marks its row, until an init frame reports running it
   it('the model chip names a model asked for and not yet reported, marked setting…, until the engine reports it', async () => {
@@ -660,11 +683,11 @@ describe("composer DOM under C5's dispatcher", () => {
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-sonnet' }, gateway: direct } });
     mount([{ index: 0, id: A }]);
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
-    expect(chip().textContent).toBe('Haikusetting…');
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
+    expect(chip().textContent).toBe('Haiku 5.5setting…');
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
-    expect(chip().textContent).toBe('Haiku');
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
+    expect(chip().textContent).toBe('Haiku 5.5');
   });
 
   // The review of S-chip: the chip and the selector hold one rule on every path, through the request the selector holds
@@ -695,7 +718,7 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet'));
       await choose(/^Haiku/);
       await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the start is held
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       await act(() => fake.reply('session.acquire', { status: 'failed', appSessionId: A_ID, message: 'The session did not become ready.', resources: { worktree: null, record: 'kept', transcript: 'kept' } }));
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet')); // nothing applied: the request is gone
     });
@@ -704,17 +727,17 @@ describe("composer DOM under C5's dispatcher", () => {
     it('choosing the model the session last reported is marked while the session starts for it, until set_model is accepted', async () => {
       live(A, { status: { process: 'exited', model: { requested: null, resolved: 'claude-haiku-5-5' }, gateway: direct } });
       mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
       await choose(/^Haiku/);
       await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the start is held
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       live(A, { status: { process: 'ready', model: { requested: null, resolved: 'claude-haiku-5-5' }, gateway: direct } });
       await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: A_ID, launched: true, joined: false }));
       await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
-      expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'); // acquired, set_model in flight
+      expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'); // acquired, set_model in flight
       live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the host's status after the answer
       await act(() => fake.reply('session.setModel', SET));
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     });
 
     it('a model chosen before the engine has reported any is marked until it does', async () => {
@@ -724,9 +747,9 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
       await act(() => fake.reply('session.setModel', SET));
       live(A, { status: { model: { requested: 'haiku', resolved: null }, gateway: direct } }); // the host's status after the answer
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the first init frame
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     });
   });
 
@@ -1082,6 +1105,19 @@ describe('sending from the box', () => {
       act(() => applyLaneAState(A, laneAState(A, { turn: { running, unknown: false } })));
     };
     afterEach(() => resetLaneAStore());
+
+    // The Environment card names it the same way (panel/summary/Summary.test.tsx)
+    it('at rest names the model its transcript last asked for', async () => {
+      const at = new Date(Date.now() - 3_600_000).toISOString();
+      const fact = <T,>(value: T) => ({ value, at, launchId: 'transcript' });
+      live(A, { record: { holder: { kind: 'none' }, model: { requested: null, resolved: null }, effort: null } });
+      useSessions.setState({ engine: new Map() });
+      mount([{ index: 0, id: A }]);
+      expect(within(composerOf(0)).getByRole('button', { name: 'Model Model' }), 'nothing known yet').toBeTruthy();
+      await waitFor(() => expect(fake.invoked('session.observedFacts')).toEqual([{ appSessionId: A_ID }]));
+      await act(() => fake.reply('session.observedFacts', { version: 1, appSessionId: A_ID, engineSessionId: null, writtenAt: at, source: 'journal', launches: [], engineVersion: null, model: fact('claude-opus-5-6'), effort: fact('medium'), mode: null, outputStyle: null, plugins: null, contextUsage: null, complete: true }));
+      expect((await within(composerOf(0)).findByRole('button', { name: 'Model Opus 5.6 Medium' })).textContent).toBe('Opus 5.6Medium');
+    });
 
     it('reads Enter alone while its turn runs, and refuses ⌘Enter there with the sentence, the draft kept and nothing sent', async () => {
       terminalTurn(true);

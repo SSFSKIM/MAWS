@@ -44,6 +44,7 @@ export interface SourceControlPageProps {
   directory: string; // the checkout: the session's working folder, workingFolder(session).path
   ui: StoreApi<PageUi>;
   visible: boolean; // in view: the branch read is held only then
+  own?: boolean; // false: another checkout shown in the place of the session's, which is gone: the pull request is the session's, so it is not said here
 }
 
 const Message = ({ children }: { children: string }) => (
@@ -62,7 +63,7 @@ const Waiting = () => (
   </div>
 );
 
-export function SourceControlPage({ appSessionId, directory, ui, visible }: SourceControlPageProps) {
+export function SourceControlPage({ appSessionId, directory, ui, visible, own = true }: SourceControlPageProps) {
   const machine = machineFor(appSessionId);
   const mark = useMachineMark(appSessionId);
   const serves = useServesReads(machine);
@@ -92,7 +93,7 @@ export function SourceControlPage({ appSessionId, directory, ui, visible }: Sour
       <div data-scm-scroll className="min-h-0 flex-1 overflow-y-auto">
         <Uncommitted appSessionId={appSessionId} entry={entry} status={status} />
         <CommitsPart appSessionId={appSessionId} serves={serves} read={read} mark={mark} ui={ui} retry={retry} />
-        <PullRequestPart appSessionId={appSessionId} directory={directory} status={status} mark={mark} ui={ui} />
+        {own && <PullRequestPart appSessionId={appSessionId} directory={directory} status={status} mark={mark} ui={ui} />}
       </div>
     </div>
   );

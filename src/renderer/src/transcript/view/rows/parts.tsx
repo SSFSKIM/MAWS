@@ -3,7 +3,6 @@ import type { ComponentPropsWithRef } from 'react';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
 import { NamedGlyph } from '../../../ui/glyph';
-import { FOLD } from '../../model/copy';
 import { CopyIcon } from './icons';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -47,19 +46,15 @@ export function CodeText({ text }: { text: string }) {
   );
 }
 
-// Nonzero `+{added}` and `−{removed}` sides in the diff colours. `apart`: the words they follow end in a folded
-// caption's count, from which they are set apart (the word cut, T2: `+6 · +4 −2`, FOLD in copy.ts).
-export function LineCounts({ added, removed, apart = false }: { added: number; removed: number; apart?: boolean }) {
+// Nonzero `+{added}` and `−{removed}` sides in the diff colours.
+export function LineCounts({ added, removed }: { added: number; removed: number }) {
   if (added === 0 && removed === 0) return null;
   return (
-    <>
-    {apart && <span className="transcript-counts-apart">{FOLD.beforeLines}</span>}
     <span className="transcript-counts">
       {added > 0 && <span className="transcript-add">+{added}</span>}
       {added > 0 && removed > 0 && ' '}
       {removed > 0 && <span className="transcript-del">−{removed}</span>}
     </span>
-    </>
   );
 }
 

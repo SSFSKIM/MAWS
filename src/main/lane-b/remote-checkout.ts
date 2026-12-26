@@ -55,7 +55,8 @@ export const WATCH_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['g
  * What a checkout feed carries that is told as the machine's own (§R); its `session.changed` goes to the session. P5 O7
  * M5a: the session's `session.capabilitiesChanged` (the Browser tool's reader and the pane's tools hear it as locally).
  */
-export const FEED_EVENTS: ReadonlySet<string> = new Set(['files.changed', 'scm.remote.output', 'git.changed', 'session.capabilitiesChanged']);
+// 2026-12-23: `fs.tasksChanged`, a terminal session's own task list (./remote-terminal.ts), sent on no other feed
+export const FEED_EVENTS: ReadonlySet<string> = new Set(['files.changed', 'scm.remote.output', 'git.changed', 'session.capabilitiesChanged', 'fs.tasksChanged']);
 
 export interface RemoteCheckoutTiming {
   /** A feed ended `unavailable` is opened again after this, doubling to the cap; `behind` at once. */
@@ -74,6 +75,8 @@ export interface RemoteCheckoutDeps {
   following?(machine: MachineRef, app: string): void;
   /** The session's feed ended without reopening, and not as a stop (`removed`, `grade`, `closed`): no record follows. */
   unfollowed?(machine: MachineRef, app: string): void;
+  /** The session's feed ended as a stop (`removed`, `grade`): nothing follows for this member. */
+  stopped?(machine: MachineRef, app: string): void;
   log(line: string): void;
 }
 
@@ -300,6 +303,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           if (feed.refusal !== reason) deps.log(`lane B: the checkout feed of ${link.name}/${app} ended ${reason}`);
           feed.refusal = reason;
           if (!STOPS.has(reason)) deps.unfollowed?.(link.machine, app);
+          else if (reason !== 'closed') deps.stopped?.(link.machine, app);
         },
       },
     );

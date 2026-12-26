@@ -15,8 +15,9 @@ import { isInterruptionMarker, isLocalCommand } from './user-text';
 import { INTERRUPT_CUT } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { continuedAfter, presentationOf } from './classify'; // P5 O9; UX wave U2: continuedAfter
 import { isUnseenTurnEnd } from './gap'; // P5 O7 M8
-import { carriedOf, isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // UX wave U3; the question sheet's C3 M5; C5, the ring
+import { carriedOf, isSheetRing, pluginPromptOf, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // UX wave U3; the question sheet's C3 M5; C5, the ring
 import { emptySheetIndex, noteSheetCall, noteSheetDeliveries, noteSheetResult, type SheetIndex } from './sheet'; // the question sheet's C3 M5
+import { handbackReport } from '@shared/engine/peer-envelope';
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
 
@@ -159,9 +160,11 @@ export interface MemoEntry {
   uiVersion: number; // the ui's `global` when derived
   uiStamp: number; // the turn's own ui stamp when derived
   rows: Row[];
+  messages: Row[]; // its message rows, those a fold leaves out of `rows` included
   work: TurnWork;
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read
+  waits?: { read: AgentWaits | undefined; of: readonly string[] }; // present when `rows` name agents: the waits they read, and whose
 }
 
 // The agents the host knows beyond the loaded turns, by every task id, agent id and real name a message may address one
@@ -169,6 +172,9 @@ export interface MemoEntry {
 // agent from it only when no loaded turn launched one by that key. Replaced, never mutated: a turn whose rows read it
 // re-derives when it changes (derive.ts, rowsOfTurn).
 export type AgentLookup = ReadonlyMap<string, SubagentRef>;
+/** The agents at work though their own turn is over, each waiting on work it started, by task id, with the words for it:
+ *  the host's fact, since the events say that such an agent finished. */
+export type AgentWaits = ReadonlyMap<string, string>;
 
 export interface HiddenBranch {
   fromTurn: TurnId;
@@ -206,7 +212,7 @@ export interface TranscriptState {
   // Interfaces §B): the delivered answer of each asynchronous question the sminos ask asked, by its call, the latest
   // delivery standing, whatever turn it reached the agent in and whether or not the call is loaded yet. `sheet` (the
   // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome
-  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; sheet: SheetIndex };
+  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; ends: Map<string, TaskEnd>; reports: Map<string, AgentReport>; sheet: SheetIndex };
   memo: Map<TurnId, MemoEntry>;
   lineage: { latest: TranscriptState | null };
   // E3 start: where each side thread's row lives (Design §5): the turn its first event landed in, or, for one that
@@ -215,7 +221,14 @@ export interface TranscriptState {
   sideThreads?: Map<AppSessionId, SideThreadOwner>;
   // E3 end
   agents?: AgentLookup; // the host's agent lookup (withAgents); absent: none supplied
+  waits?: AgentWaits; // the host's too (withAgents); absent: no agent waits
 }
+
+// Tool rows (spec 2026-12-23): how a background task ended, by its task's id and by the call that started it, from the
+// arrival that told the agent, whatever turn it reached it in; a call not loaded yet finds it when its page comes
+export interface TaskEnd { outcome: 'completed' | 'failed' | 'stopped'; summary: string; detail: string | null; durationMs: number | null; at: string }
+// What an agent of this session reported when it handed its work back, by its id: the latest stands
+export interface AgentReport { text: string; at: string }
 
 // E3
 export type SideThreadOwner = { turn: TurnId } | { loose: EventId };
@@ -231,7 +244,7 @@ export function createState(sessionId: SessionId | null, agentId: AgentId | null
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
-    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), sheet: emptySheetIndex() },
+    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), ends: new Map(), reports: new Map(), sheet: emptySheetIndex() },
     memo: new Map(),
     lineage: { latest: null },
   };
@@ -257,12 +270,12 @@ export function withReaderState(state: TranscriptState, patch: Partial<Pick<Tran
   return next;
 }
 
-// A new state with the host's agent lookup replaced (the same lookup returns the state itself). Only the turns whose rows
-// read the lookup re-derive (derive.ts, rowsOfTurn). Joins the lineage like `withUi`.
-export function withAgents(state: TranscriptState, agents: AgentLookup | undefined): TranscriptState {
-  if (state.agents === agents) return state;
+// A new state with the host's agent lookup and waits replaced (the same ones return the state itself). Only the turns
+// whose rows read the lookup, or name an agent whose wait changed, re-derive (derive.ts, rowsOfTurn). Joins the lineage like `withUi`.
+export function withAgents(state: TranscriptState, agents: AgentLookup | undefined, waits?: AgentWaits): TranscriptState {
+  if (state.agents === agents && state.waits === waits) return state;
   if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withAgents: this state is not its lineage’s latest');
-  const next = { ...state, agents };
+  const next = { ...state, agents, waits };
   state.lineage.latest = next;
   return next;
 }
@@ -838,6 +851,9 @@ function apply(batch: Batch, event: SessionEvent): void {
       return;
     }
     case 'subagent.message':
+      noteReport(batch, event); // tool rows
+      if (!pushRouted(null)) batch.loose(event);
+      return;
     case 'api.retry':
     case 'boundary.compaction':
     case 'boundary.reset': {
@@ -1065,7 +1081,7 @@ function recordAskSteer(batch: Batch, event: Event<'user.message'>): void {
 // older page rebuilds the view from the whole history, where it joins its turn.
 function placeArrival(batch: Batch, event: Event<'user.message'>): void {
   const arrival = event.arrival ?? [];
-  const known = carriedOf(arrival).length > 0 || sheetDeliveriesOf(arrival).length > 0 || isSheetRing(arrival); // the question sheet's C3 M5: a delivery is a notice's line too; C5, MAWS's ring
+  const known = carriedOf(arrival).length > 0 || sheetDeliveriesOf(arrival).length > 0 || isSheetRing(arrival) || pluginPromptOf(arrival) !== null; // the question sheet's C3 M5: a delivery is a notice's line too; C5, MAWS's ring
   if (!known && arrival.length > 0) {
     const turn = batch.current();
     if (turn) batch.push(turn, event, false);
@@ -1078,6 +1094,7 @@ function placeArrival(batch: Batch, event: Event<'user.message'>): void {
   if (turn) batch.push(turn, event);
   else batch.loose(event);
   joinAnswers(batch, event); // UX wave U1b
+  joinEnds(batch, event); // tool rows
   touchCalls(batch, noteSheetDeliveries(batch.state.index.sheet, sheetDeliveriesOf(arrival))); // the question sheet's C3 M5
   if (event.messageUuid === null) return;
   batch.state.index.arrivals.set(event.messageUuid, { turn: turn?.id ?? null, event: event.id });
@@ -1100,6 +1117,27 @@ function joinAnswers(batch: Batch, event: Event<'user.message'>): void {
     const owner = batch.state.index.toolUses.get(call);
     if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
   }
+}
+
+// Tool rows: the end of a task a call started belongs on that call's row, which is rarely in the turn the end arrived in.
+function joinEnds(batch: Batch, event: Event<'user.message'>): void {
+  const { ends, toolUses, tasks } = batch.state.index;
+  for (const entry of carriedOf(event.arrival)) {
+    if (entry.class !== 'task' || entry.outcome === null) continue;
+    const end: TaskEnd = { outcome: entry.outcome, summary: entry.summary, detail: entry.detail, durationMs: entry.durationMs, at: event.at };
+    for (const key of [entry.taskId, entry.toolUseId]) if (key !== null) ends.set(key, end);
+    const owner = (entry.toolUseId === null ? undefined : toolUses.get(entry.toolUseId as ToolUseId)) ?? (entry.taskId === null ? undefined : tasks.get(entry.taskId as TaskId));
+    if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
+  }
+}
+
+// Tool rows: an agent's report belongs on the row that started it, whose turn it may have outlived.
+function noteReport(batch: Batch, event: Event<'subagent.message'>): void {
+  const text = event.direction === 'from_child' && event.fromAgentId !== null ? handbackReport(event.text) : null;
+  if (text === null) return;
+  batch.state.index.reports.set(event.fromAgentId!, { text, at: event.at });
+  const owner = batch.state.index.tasks.get(event.fromAgentId as string as TaskId);
+  if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
 }
 
 // The question sheet's C3 M5 (§I): the turns that hold these calls derive again, which are rarely the turn of the event

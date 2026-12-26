@@ -21,7 +21,7 @@ const TextSchema = z.string().max(65_536); // GitHub's own bound on a body
 
 // Why a read gave no fresh answer. `detail` is gh's or GitHub's own sentence; `until`, when an allowance returns.
 export const PullTroubleSchema = z.strictObject({
-  kind: z.enum(['gh_missing', 'signed_out', 'no_access', 'offline', 'allowance', 'failed']),
+  kind: z.enum(['shell_unread', 'gh_missing', 'signed_out', 'no_access', 'offline', 'allowance', 'failed']),
   detail: z.string(),
   until: z.string().nullable(),
 });
@@ -210,6 +210,32 @@ export const PullTellSchema = PullRefSchema.extend({
 }).strict();
 export type PullTell = z.infer<typeof PullTellSchema>;
 
+// "What changes" (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): a short account of a pull request for
+// someone who does not read code, written by a model when the person presses. Every word of it may be a stranger's, by way
+// of the model: it is drawn as text and nothing else, and bounded here.
+const Words = (most: number) => z.string().min(1).max(most);
+export const PullAccountSchema = z.strictObject({
+  head: OidSchema, // the commit it tells of
+  base: BranchSchema,
+  at: z.string(),
+  sentence: Words(600),
+  scenes: z.array(z.strictObject({ when: Words(400), before: Words(400).nullable() /* a new thing has none */, now: Words(400) })).max(5),
+  same: Words(400).nullable(), // what stays as it was, where that matters
+  unread: z.strictObject({ description: z.boolean(), files: z.array(z.string().max(300)).max(20), more: z.number().int().nonnegative() }), // MAWS's own count of what the model was not given whole
+});
+export type PullAccount = z.infer<typeof PullAccountSchema>;
+export const PullAccountStateSchema = z.strictObject({
+  account: PullAccountSchema.nullable(), // the last one written, of whichever commit
+  writing: z.strictObject({ head: OidSchema }).nullable(),
+  failed: z.strictObject({
+    head: OidSchema,
+    why: z.enum(['engine_missing', 'relay', 'github', 'moved', 'engine', 'unreadable', 'timeout']),
+    detail: z.string().max(400).nullable(), // GitHub's or the engine's own sentence
+  }).nullable(),
+  missing: z.string().max(400).nullable(), // why no engine is ready on this Mac, which writes it
+});
+export type PullAccountState = z.infer<typeof PullAccountStateSchema>;
+
 export const commands = {
   // The open pull requests, or those finished last, of every project's repository. `also`: the repositories of projects
   // on other machines, which this Mac has no folder to read them from. `again`: the person asked, whatever is held.
@@ -239,10 +265,16 @@ export const commands = {
     z.strictObject({ status: z.literal('ask'), from: z.string() }), // from a fork: whose
     z.strictObject({ status: z.literal('refused'), reason: z.enum(['no_folder', 'head_moved', 'trouble']), detail: z.string().nullable() }),
   ])),
+  // The account kept of it and what is under way; `pulls.writeAccount` begins one, a single model call, of the commit
+  // shown, and answers at once: `pulls.accountChanged` says when to read again
+  'pulls.account': main(PullRefSchema, PullAccountStateSchema),
+  'pulls.writeAccount': main(ComparedSchema, PullAccountStateSchema),
+  'pulls.stopAccount': main(PullRefSchema, PullAccountStateSchema),
 } as const satisfies Record<`pulls.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
   // What is held of these is no longer what GitHub has (null: of any): a surface that shows one reads it again
   'pulls.changed': z.strictObject({ pulls: z.array(PullRefSchema).nullable() }),
   'pulls.tellChanged': z.strictObject({ tells: z.array(PullTellSchema) }),
+  'pulls.accountChanged': PullRefSchema,
 } as const satisfies Record<`pulls.${string}`, z.ZodType>;

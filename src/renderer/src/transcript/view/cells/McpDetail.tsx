@@ -1,11 +1,11 @@
-// An MCP call's detail: the result blocks (text through the shared markdown pipeline, inline data images, anything else
-// as JSON), and a Raw toggle showing the input, result and structured content as JSON. The word cut (T31): the line
-// above names the server and the tool, so the heading holds only Raw.
+// An MCP call's detail: its fields, then its answer (an answer that is one object as its fields; text through the shared
+// markdown pipeline, inline data images, anything else as JSON), and the raw data one press further.
 import type { ContentBlock } from '@shared/graph/events';
-import { partsTruncationOf } from '../../model/cells';
+import { firstJsonBlock, partsTruncationOf } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
 import type { Cell, CellDetail } from '../../model/rows';
 import { useDisclosure } from '../context';
+import { Fields, fieldsOf } from './Fields';
 import { isRead, spilledOr, SpillLoader } from './Spill';
 import { CappedMarkdown, Omitted, Output } from './Truncated';
 
@@ -49,26 +49,33 @@ export function ResultBlocks({ cell, blocks }: { cell: Cell; blocks: ContentBloc
   );
 }
 
+// The raw data, one press further (spec 2026-12-23, binding 7)
+export function RawData({ id, data }: { id: string; data: Record<string, unknown> }) {
+  const [raw, toggleRaw] = useDisclosure(`raw:${id}`);
+  return (
+    <div className="transcript-raw">
+      <button type="button" className="transcript-list-foot" aria-expanded={raw} onClick={toggleRaw}>{DETAIL.raw}</button>
+      {raw && <Output text={json(data)} />}
+    </div>
+  );
+}
+
 export function McpDetail({ cell, detail }: { cell: Cell; detail: Mcp }) {
-  const [raw, toggleRaw] = useDisclosure(`raw:${cell.id}`);
-  const rawText = raw ? json({ input: detail.input, result: detail.result, structured: detail.structured }) : '';
+  const answer = isRead(detail.spill) ? [] : fieldsOf(firstJsonBlock(detail.result));
   return (
     <div className="transcript-mcp">
-      <div className="transcript-detail-heading">
-        <button type="button" aria-pressed={raw} onClick={toggleRaw}>
-          {DETAIL.raw}
-        </button>
-      </div>
-      {raw ? (
-        <Output text={rawText} />
-      ) : isRead(detail.spill) ? (
+      <Fields fields={fieldsOf(detail.input)} />
+      {isRead(detail.spill) ? (
         <Output text={spilledOr(detail.spill, '')} />
+      ) : answer.length > 0 ? (
+        <Fields fields={answer} />
       ) : typeof detail.result === 'string' ? (
         detail.result && <CappedMarkdown text={detail.result} />
       ) : (
         <ResultBlocks cell={cell} blocks={detail.result} />
       )}
-      {detail.spill && !raw && <SpillLoader cell={cell} spill={detail.spill} />}
+      {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
+      <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />
     </div>
   );
 }

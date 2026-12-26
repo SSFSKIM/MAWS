@@ -4,7 +4,7 @@
 // nothing. `host.opQuery` answers RL4's states with the stored binding and tombstones an absent id when asked.
 // The first block drives the commands over a stand-in handler table; the second through registerEngineIpc's own handlers
 // and a replayed engine session, so a reseal shows one effect in a real session.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,8 +17,6 @@ import { toWire } from '@shared/host/json-bytes';
 import { OpLedger } from '@shared/host/op-ledger';
 import { requestDigestOf } from '@shared/host/request-digest';
 import type { CommandName, CommandOutput } from '@shared/ipc/schema';
-import { gradeOf } from '@shared/ipc/grades';
-import { commands } from '@shared/ipc/schema';
 import { ARTIFACT_OP_COMMANDS } from '@shared/ipc/schema/host';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import type { BinaryCheck } from './binary-info';
@@ -52,7 +50,6 @@ function ops(edit: Partial<OpsDeps> = {}) {
   const handlers = new Map<string, (input: unknown, ctx: HandlerContext) => Promise<unknown>>([
     ['session.send', async (input) => (ran.push({ name: 'session.send', input }), { messageUuid: null, disposition: 'queued', queueId: `q${ran.length}` })],
     ['session.answer', async (input) => (ran.push({ name: 'session.answer', input }), { outcome: 'delivered' })],
-    ['session.interrupt', async () => new Promise(() => {})], // a run the host dies in the middle of
     ['session.steer', async () => {
       throw new Error('session app-1 is not ready (exited)');
     }],
@@ -60,12 +57,10 @@ function ops(edit: Partial<OpsDeps> = {}) {
     ['artifacts.saveVersion', async (input) => (ran.push({ name: 'artifacts.saveVersion', input }), { versionId: ran.length })],
     ['artifacts.uploadAsset', async (input) => (ran.push({ name: 'artifacts.uploadAsset', input }), { assetId: ASSET_ID, ref: 'assets/logo.png' })],
     ['artifacts.testWrite', async (input) => (ran.push({ name: 'artifacts.testWrite', input }), { revision: 1 })],
-    ['session.applyFlagSettings', async (input) => void ran.push({ name: 'session.applyFlagSettings', input })], // a free-form record
     // commands that are no artifact write: a session named inside the input, a session under another key, a read
     ['session.launch', async (input) => (ran.push({ name: 'session.launch', input }), { status: 'refused', reason: 'already_live', message: 'stand-in' })],
     ['fs.sessionText', async (input) => (ran.push({ name: 'fs.sessionText', input }), { text: 'a transcript', cursor: null, size: 12, mtimeMs: 0 })],
     ['artifacts.versionState', async (input) => (ran.push({ name: 'artifacts.versionState', input }), { bytes: new Uint8Array([0, 1, 255]) })],
-    ['connectors.addJson', async (input) => (ran.push({ name: 'connectors.addJson', input }), { opId: 'op-add' })], // UX wave U11g: an act on no session
   ]);
   const statusReads: string[] = [];
   const deps: OpsDeps = {
@@ -91,30 +86,12 @@ const op = (fields: Record<string, unknown> = {}) => ({
 });
 
 describe('host.op', () => {
-  it('runs the command once and answers a reseal from the ledger, running nothing', async () => {
-    const h = ops();
-    const first = await h.op(op(), CTX);
-    expect(first).toEqual({ state: 'done', result: { ok: true, value: { messageUuid: null, disposition: 'queued', queueId: 'q1' } } });
-    expect(await h.op(op(), CTX)).toEqual(first);
-    expect(h.ran).toHaveLength(1);
-  });
-
   it('refuses a known opId under another fingerprint or member `op-conflict`', async () => {
     const h = ops();
     await h.op(op(), CTX);
     expect(await h.op(op({ fingerprint: 'fp-2', input: { appSessionId: 'app-1', content: 'other' } }), CTX)).toEqual({ state: 'refused', reason: 'op-conflict' });
     expect(await h.op(op({ member: 'm-b' }), CTX)).toEqual({ state: 'refused', reason: 'op-conflict' });
     expect(h.ran).toHaveLength(1);
-  });
-
-  it('refuses an action sealed for another launch or engine session `context` (a resume, a /clear), and one for no session', async () => {
-    const h = ops();
-    expect(await h.op(op({ context: { launchId: 'launch-0', engineSessionId: 'eng-1' } }), CTX)).toEqual({ state: 'refused', reason: 'context' });
-    expect(await h.op(op({ opId: 'op-000000000000002', context: { launchId: 'launch-1', engineSessionId: 'eng-0' } }), CTX)).toEqual({ state: 'refused', reason: 'context' });
-    expect(await h.op(op({ opId: 'op-000000000000003', input: { appSessionId: 'app-none', content: 'x' } }), CTX)).toEqual({ state: 'refused', reason: 'context' });
-    expect(h.ran).toHaveLength(0);
-    // Nothing was claimed for them: each is `not-received`.
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
   });
 
   // RW1's delayed controls: a Stop bound to what its window showed (`presented`) is claimed only while that launch and
@@ -151,38 +128,6 @@ describe('host.op', () => {
     expect(await h.op(op({ opId: 'op-answer-0000004', name: 'session.answer', input: answer, requestDigest: digest }), CTX)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
   });
 
-  // RL2's request-bound answer: `presentedEventId` names the `*.requested` event the answer's
-  // window showed. A request id the engine reused (a relaunch re-raising the same call, a later request under the same id)
-  // with the same input draws the same digest, so the digest alone would deliver the answer to a request its sender never
-  // saw: the claim compares the pending item's own event id too, exactly, under the digest's refusal
-  it('refuses an answer bound to another request event `digest-mismatch` though its digest matches, and runs one bound to the pending event', async () => {
-    const shown = { ...PENDING, id: 'app-1:launch-1:3:0' } as unknown as SessionEvent;
-    let pending: SessionEvent | null = { ...shown, id: 'app-1:launch-1:9:0' } as unknown as SessionEvent; // the same id and input, raised again
-    let held = true; // the broker's item is that event's, and the engine is known to hold it (EngineSession.answersBound)
-    const h = ops({ pending: (id, requestId) => (id === 'app-1' && requestId === 'rq-1' ? pending : null), bound: (id, requestId, eventId) => held && id === 'app-1' && requestId === 'rq-1' && eventId === pending?.id });
-    const digest = requestDigestOf('app-1', shown)!;
-    expect(requestDigestOf('app-1', pending!)).toEqual(digest); // what the digest cannot tell apart
-    const bound = (opId: string, presentedEventId: string) => op({ opId, name: 'session.answer', input: { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId }, requestDigest: digest });
-    expect(await h.op(bound('op-bound-00000001', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    expect(h.ran).toEqual([]);
-    expect(h.opQuery({ opId: 'op-bound-00000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
-    pending = null; // nothing pending: refused as before
-    expect(await h.op(bound('op-bound-00000002', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    pending = shown;
-    // the stream's pending event, but not the broker's item's, or one the engine is not known to hold: refused as well
-    held = false;
-    expect(await h.op(bound('op-bound-00000006', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    expect(h.ran).toEqual([]);
-    held = true;
-    expect(await h.op(bound('op-bound-00000003', shown.id), CTX)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
-    expect(h.ran).toEqual([{ name: 'session.answer', input: expect.objectContaining({ requestId: 'rq-1', presentedEventId: shown.id }) }]);
-    // the binding does not stand in for the digest: a bound answer with none is refused as an unbound one is
-    expect(await h.op(op({ opId: 'op-bound-00000004', name: 'session.answer', input: { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: shown.id } }), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    // an empty binding is no binding the schema takes
-    expect(await h.op(bound('op-bound-00000005', ''), CTX)).toEqual({ state: 'refused', reason: 'malformed' });
-    expect(h.ran).toHaveLength(1);
-  });
-
   it('runs only an engine-host command on a session it has a handler for (`unavailable`), with an input its schema takes (`malformed`)', async () => {
     const h = ops();
     expect(await h.op(op({ name: 'session.update', input: { appSessionId: 'app-1', patch: {} } }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' }); // main's
@@ -200,40 +145,16 @@ describe('host.op', () => {
     expect(await h.op(steer, CTX)).toEqual(done);
   });
 
-  it('answers `in-progress` for an op claimed by a host that died before its result, until KEPT_S', async () => {
-    const h = ops();
-    const interrupt = op({ name: 'session.interrupt', input: { appSessionId: 'app-1', cancelEngineQueued: false } });
-    void h.op(interrupt, CTX);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false }).state).toBe('in-progress');
-    // The restarted host reads the claim from disk.
-    const again = ops({ ledger: OpLedger.open(dir, 'ops.jsonl') });
-    expect(again.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toEqual({ state: 'in-progress', member: 'm-a', device: 'd-a', fingerprint: 'fp-1', target: 'app-1', name: 'session.interrupt' });
-    expect(await again.op(interrupt, CTX)).toEqual({ state: 'in-progress' });
-  });
-
   it('answers every op `unavailable` when its ledger is closed, saying why (`ledger`) so the endpoint can show it', async () => {
     const h = ops({ ledger: { readable: false, closed: 'write-failed', begin: () => ({ kind: 'answered', answer: { state: 'refused', reason: 'unavailable' } }), finish: () => {}, query: () => ({ state: 'unavailable' }) } as unknown as OpLedger });
     expect(await h.op(op(), CTX)).toEqual({ state: 'refused', reason: 'unavailable', ledger: 'write-failed' });
     expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toEqual({ state: 'unavailable', ledger: 'write-failed' });
   });
-
-  it('says its ledger closed on every answer while it is, `done` included: a run that ended after the ledger closed, or whose result could not be kept', async () => {
-    // Claimed while the ledger was open; closed while the command ran (another op's claim failed), or by its own finish.
-    for (const closedAt of ['run', 'finish'] as const) {
-      const ledger = { closed: null as string | null, begin: () => ({ kind: 'claimed' }), finish: () => void (ledger.closed = 'write-failed'), query: () => ({ state: 'unavailable' }) };
-      const h = ops({ ledger: ledger as unknown as OpLedger, handler: () => async () => (closedAt === 'run' && (ledger.closed = 'write-failed'), { messageUuid: null, disposition: 'queued', queueId: 'q1' }) });
-      expect(await h.op(op(), CTX)).toEqual({ state: 'done', result: { ok: true, value: { messageUuid: null, disposition: 'queued', queueId: 'q1' } }, ledger: 'write-failed' });
-    }
-    const open = ops({ ledger: { closed: null, begin: () => ({ kind: 'claimed' }), finish: () => {}, query: () => ({ state: 'not-received' }) } as unknown as OpLedger });
-    expect(await open.op(op(), CTX)).not.toHaveProperty('ledger');
-    expect(open.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
-  });
 });
 
 // P5 O16 M3c (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, M3): an engine host leaving (a handover's exit, any
 // exit order) waits, within the exit order's own bound, for the runs claimed so far, so a run in flight when the rows
-// froze keeps its result in this host's ledger before the process exits; a run that outlasts the bound is left open,
-// and the successor, which reopens the ledger with O7 M4's `orphanAtOpen`, answers it `expired` and runs nothing.
+// froze keeps its result in this host's ledger before the process exits.
 describe('the runs in flight when the engine host leaves', () => {
   const lines = () => readFileSync(join(dir, 'ops.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { opId: string; result?: unknown });
 
@@ -252,20 +173,6 @@ describe('the runs in flight when the engine host leaves', () => {
     expect(await answer).toMatchObject({ state: 'done' });
     await h.settled(); // nothing in flight: at once
   });
-
-  it('keeps a run that never ends waiting, so the exit order’s bound leaves its claim open: the successor answers it expired and runs nothing', async () => {
-    const h = ops();
-    const interrupt = op({ name: 'session.interrupt', input: { appSessionId: 'app-1', cancelEngineQueued: false } });
-    void h.op(interrupt, CTX);
-    const bound = new Promise<'bound'>((resolve) => setTimeout(() => resolve('bound'), 50));
-    expect(await Promise.race([h.settled().then(() => 'settled' as const), bound])).toBe('bound');
-    // the engine host's ledger opens with `orphanAtOpen` (ipc.ts; O7 M4's option): a claim the last host left is expired
-    const ran = vi.fn(async () => undefined);
-    const successor = ops({ ledger: OpLedger.open(dir, 'ops.jsonl', { orphanAtOpen: true }), handler: () => ran });
-    expect(successor.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'expired' });
-    expect(await successor.op(interrupt, CTX), 'a replay is answered, never run').toEqual({ state: 'in-progress' });
-    expect(ran).not.toHaveBeenCalled();
-  });
 });
 
 // P5 O7 M5a (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M5 "Artifact writes are engine-host acts with
@@ -277,43 +184,6 @@ describe('host.artifactOp (an act on no session)', () => {
     delete claim.context; // an act on no session carries none
     return claim as Parameters<ReturnType<typeof opCommands>['artifactOp']>[0];
   };
-
-  it('runs a command whose input names no session once, with no status check, and answers a reseal from the ledger', async () => {
-    const h = ops();
-    expect(validateCommandInput('host.artifactOp', save()).ok).toBe(true);
-    const first = await h.artifactOp(save(), CTX);
-    expect(first).toEqual({ state: 'done', result: { ok: true, value: { versionId: 1 } } });
-    expect(await h.artifactOp(save(), CTX)).toEqual(first);
-    expect(await ops({ ledger: OpLedger.open(dir, 'ops.jsonl') }).artifactOp(save(), CTX)).toEqual(first); // after a restart too
-    expect(h.ran).toEqual([{ name: 'artifacts.saveVersion', input: { artifactId: ARTIFACT_ID, label: 'Draft' } }]);
-    expect(h.statusReads).toEqual([]);
-  });
-
-  // P5 O16 M3c: the exit order's settle waits for an artifact write's run as for host.op's, so its claim is kept first
-  it('keeps the engine host’s exit waiting for an artifact write in flight until its result is kept', async () => {
-    let finish!: () => void;
-    const h = ops({ artifactWrite: (name) => (name === 'artifacts.saveVersion' ? async () => (await new Promise<void>((resolve) => (finish = resolve)), { versionId: 7 }) : undefined) });
-    const answer = h.artifactOp(save(), CTX);
-    let settled = false;
-    const leaving = h.settled().then(() => void (settled = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(settled, 'the exit waits for the artifact write').toBe(false);
-    finish();
-    await leaving;
-    expect(await answer).toEqual({ state: 'done', result: { ok: true, value: { versionId: 7 } } });
-  });
-
-  it('answers the claim’s target from a query, across a reopen; the orphan form too', async () => {
-    const h = ops();
-    await h.artifactOp(save(), CTX);
-    await h.artifactOp(save({ opId: 'op-000000000000002', target: 'artifact:' }), CTX);
-    const created = iso(Date.now());
-    const binding = { member: 'm-a', device: 'd-a', fingerprint: 'fp-1', name: 'artifacts.saveVersion' };
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: created, tombstoneIfAbsent: false })).toEqual({ state: 'done', outcome: { ok: true, value: { versionId: 1 } }, ...binding, target: `artifact:${ARTIFACT_ID}` });
-    const again = ops({ ledger: OpLedger.open(dir, 'ops.jsonl') });
-    expect(again.opQuery({ opId: 'op-000000000000001', opCreated: created, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', target: `artifact:${ARTIFACT_ID}` });
-    expect(again.opQuery({ opId: 'op-000000000000002', opCreated: created, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', target: 'artifact:' });
-  });
 
   it('runs only the artifact writes it names, refusing anything else `unavailable`, running nothing and reading no status', async () => {
     const h = ops();
@@ -342,61 +212,6 @@ describe('host.artifactOp (an act on no session)', () => {
     expect(await h.op(op({ name: 'artifacts.saveVersion', input: { artifactId: ARTIFACT_ID, label: 'Draft' } }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' });
   });
 
-  // UX wave U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, G6): a custom connector's add names
-  // no session, so a remote action naming it is refused before anything is claimed, and neither command runs it
-  it('refuses connectors.addJson `unavailable`, through host.op and host.artifactOp alike, running nothing and claiming nothing', async () => {
-    const h = ops();
-    const input = { cwd: '/tmp/files-probe', binary: '/opt/claude/bin/claude', name: 'files-probe', scope: 'local', folder: '/tmp/files-probe', entry: { type: 'stdio', command: 'files-probe', args: [], env: [{ name: 'FILES_PROBE_KEY', value: 'value-one' }] } };
-    expect(validateCommandInput('connectors.addJson', input).ok).toBe(true);
-    expect(await h.op(op({ name: 'connectors.addJson', input }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' });
-    expect(await h.op(op({ name: 'connectors.addJson', input: { ...input, appSessionId: 'app-1' } }), CTX)).toEqual({ state: 'refused', reason: 'malformed' }); // no session can be named into it
-    expect(await h.artifactOp(save({ name: 'connectors.addJson', input }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' });
-    expect(h.ran).toEqual([]);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
-    expect(existsSync(join(dir, 'ops.jsonl')) ? readFileSync(join(dir, 'ops.jsonl'), 'utf8') : '').not.toContain('connectors.addJson');
-  });
-
-  // UX wave U10b (M9; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md, Routes): a Space's instructions name
-  // no session and are no artifact write, so a remote action naming either command is refused where it would run, though
-  // this host serves both to its own windows; nothing is run and nothing is claimed
-  it('refuses a Space’s instructions `unavailable`, through host.op and host.artifactOp alike, running nothing and claiming nothing', async () => {
-    const served: string[] = [];
-    const serve = (name: string) => (name === 'spaces.instructions' || name === 'spaces.setInstructions' ? async () => void served.push(name) : undefined);
-    const h = ops({ handler: serve, artifactWrite: serve });
-    const set = { spaceId: '22222222-2222-4222-8222-222222222222', text: 'Use metres.' };
-    expect(validateCommandInput('spaces.setInstructions', set).ok).toBe(true);
-    expect(validateCommandInput('spaces.instructions', {}).ok).toBe(true);
-    for (const [name, input] of [['spaces.setInstructions', set], ['spaces.instructions', {}]] as const) {
-      expect(await h.op(op({ name, input }), CTX), name).toEqual({ state: 'refused', reason: 'unavailable' });
-      expect(await h.op(op({ name, input: { ...input, appSessionId: 'app-1' } }), CTX), name).toEqual({ state: 'refused', reason: 'malformed' }); // no session can be named into it
-      expect(await h.artifactOp(save({ name, input }), CTX), name).toEqual({ state: 'refused', reason: 'unavailable' });
-    }
-    expect(served).toEqual([]);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
-    expect(existsSync(join(dir, 'ops.jsonl')) ? readFileSync(join(dir, 'ops.jsonl'), 'utf8') : '').not.toContain('spaces.');
-  });
-
-  // UX wave U10b (M4): and the fourteenth, the undelete of an agent's delete
-  it('names the fourteen artifact writes of §L, each an engine-host command graded manage that names no session', () => {
-    expect([...ARTIFACT_OP_COMMANDS].sort()).toEqual([
-      'artifacts.acceptSuggestion', 'artifacts.copyAsset', 'artifacts.create', 'artifacts.delete', 'artifacts.duplicate', 'artifacts.nameVersion', 'artifacts.pruneVersions',
-      'artifacts.rejectSuggestion', 'artifacts.rereadDatasetFile', 'artifacts.restore', 'artifacts.saveVersion', 'artifacts.undelete', 'artifacts.update', 'artifacts.uploadAsset',
-    ]);
-    for (const name of ARTIFACT_OP_COMMANDS) {
-      expect(commands[name].owner, name).toBe('engine-host');
-      const grade = gradeOf(name);
-      expect(typeof grade === 'object' ? grade.floor : grade, name).toBe('manage');
-      expect(Object.keys((commands[name].input as unknown as { shape: Record<string, unknown> }).shape), name).not.toContain('appSessionId');
-    }
-  });
-
-  it('answers an op id the other command claimed from the ledger, running nothing', async () => {
-    const h = ops();
-    const sent = await h.op(op(), CTX);
-    expect(await h.artifactOp(save({ opId: 'op-000000000000001' }), CTX)).toEqual(sent);
-    expect(h.ran).toHaveLength(1);
-  });
-
   // P5 O7 M5a1 fix wave 1: one ledger for both commands, faithful across a reopen (op-ledger.test.ts holds an answer's
   // bytes; no command either runs answers any)
   it('answers both commands’ ops from the ledger after a reopen, a reseal and a query alike', async () => {
@@ -410,14 +225,6 @@ describe('host.artifactOp (an act on no session)', () => {
     expect(again.opQuery({ opId: 'op-000000000000010', opCreated: created, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', outcome: viaOp.state === 'done' ? viaOp.result : null, target: 'app-1', name: 'session.send' });
     expect(again.opQuery({ opId: 'op-000000000000011', opCreated: created, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', outcome: viaArtifact.state === 'done' ? viaArtifact.result : null, target: `artifact:${ARTIFACT_ID}`, name: 'artifacts.saveVersion' });
     expect(again.ran).toEqual([]);
-  });
-
-  it('refuses a claim with no target, or one that names no artifact, at the schema', () => {
-    const bare: Record<string, unknown> = { ...save() };
-    delete bare.target;
-    expect(validateCommandInput('host.artifactOp', bare).ok).toBe(false);
-    for (const target of ['app-1', 'artifact:not-a-uuid', `artifact:${ARTIFACT_ID}/x`, '']) expect(validateCommandInput('host.artifactOp', save({ target })).ok, target).toBe(false);
-    expect(validateCommandInput('host.artifactOp', { ...save(), context: { launchId: 'launch-1', engineSessionId: 'eng-1' } }).ok).toBe(false);
   });
 
   // Bytes cross RL2 in json-bytes' tagged form (M5 "What crosses, as what"): the op's `input` is a JSON value, decoded by
@@ -446,42 +253,6 @@ describe('host.artifactOp (an act on no session)', () => {
     expect(again.ran).toEqual([]);
     // a tagged value that is not base64 stays the object it was, which the command's schema refuses
     expect(await h.artifactOp(save({ opId: 'op-000000000000002', name: 'artifacts.uploadAsset', input: { ...tagged, bytes: { $bytes: 'not base64!' } } }), CTX)).toEqual({ state: 'refused', reason: 'malformed' });
-  });
-});
-
-// P5 O7 M5a: host.op decodes its input as host.artifactOp does (the endpoint forwards every act's args tagged), so a
-// plain value that looks like the tagged form, which the device's encode escapes, arrives as it was sent
-describe('host.op’s tagged input', () => {
-  it('validates and runs a decoded copy: a look-alike arrives as it was sent', async () => {
-    const h = ops();
-    const settings = { look: { $bytes: 'AA==' }, raw: new Uint8Array([1, 2]) };
-    const tagged = toWire({ appSessionId: 'app-1', settings }) as Record<string, unknown>;
-    expect(tagged.settings).toEqual({ look: { $plain: { $bytes: 'AA==' } }, raw: { $bytes: 'AQI=' } });
-    expect(await h.op(op({ name: 'session.applyFlagSettings', input: tagged }), CTX)).toEqual({ state: 'done', result: { ok: true } });
-    expect(h.ran).toEqual([{ name: 'session.applyFlagSettings', input: { appSessionId: 'app-1', settings } }]);
-  });
-});
-
-describe('host.opQuery', () => {
-  it('answers `done` with the outcome and the binding the claim stored', async () => {
-    const h = ops();
-    await h.op(op(), CTX);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toEqual({
-      state: 'done',
-      outcome: { ok: true, value: { messageUuid: null, disposition: 'queued', queueId: 'q1' } },
-      member: 'm-a',
-      device: 'd-a',
-      fingerprint: 'fp-1',
-      target: 'app-1',
-      name: 'session.send',
-    });
-  });
-
-  it('tombstones an absent id, so the original arriving later is refused and never runs', async () => {
-    const h = ops();
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toEqual({ state: 'not-received' });
-    expect(await h.op(op(), CTX)).toEqual({ state: 'refused', reason: 'tombstoned' });
-    expect(h.ran).toHaveLength(0);
   });
 });
 

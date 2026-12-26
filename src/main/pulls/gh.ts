@@ -33,6 +33,7 @@ type Held = { ok: false; trouble: PullTrouble; sent: 'no' };
 
 export interface GhDeps {
   captured(): Promise<Record<string, string>>; // the login-shell capture
+  shellAnswered?(): boolean; // whether that is the shell's own answer yet; absent, it is
   env: NodeJS.ProcessEnv; // MAWS_GH alone
   spawn?: SpawnFn;
   kill?(pid: number, signal: NodeJS.Signals): void; // with `spawn`: a fake child's pid is no process group
@@ -129,7 +130,7 @@ export class Gh {
     if (run.failure === 'overflow') return end('failed', 'maybe', 'GitHub answered more than MAWS reads');
     if (run.failure !== null) return end('gh_missing', 'no', run.failure);
     if (isRateWords(words) || status === 429) return { ok: false, trouble: allowanceTrouble(words, this.slow()), sent: 'no' };
-    if (run.exitCode === 4 || status === 401 || /gh auth login/i.test(run.stderr)) return end('signed_out', 'no');
+    if (run.exitCode === 4 || status === 401 || /gh auth login/i.test(run.stderr)) return run.unread === true ? { ok: false, trouble: SHELL_UNREAD, sent: 'no' } : end('signed_out', 'no');
     if (status === 403 || status === 404 || status === 410 || status === 451) return end('no_access', 'no');
     if (status >= 500) return end('offline', 'maybe');
     if (status >= 400) return end('failed', 'no');
@@ -177,12 +178,14 @@ export class Gh {
 
   private async run(argv: readonly string[], input: string | null, timeoutMs: number, bytes: number, keep: 'all' | 'end'): Promise<Run | PullTrouble> {
     const captured = await this.deps.captured();
+    const unread = this.deps.shellAnswered?.() === false; // as it stood for this run, whatever the shell says during it
     const env = childEnvironment(captured, 'remote');
     const program = await ghProgram(env, this.deps.env);
+    if (program === null && unread) return SHELL_UNREAD;
     if (program === null) return { kind: 'gh_missing', detail: 'gh is not installed', until: null };
     if (this.closed) return { kind: 'failed', detail: 'MAWS is quitting', until: null };
     const { spawn, kill } = this.deps;
-    return runProgram({ program, argv, cwd: '/', env, input, timeoutMs, bytes, keep, children: this.children, spawn, kill });
+    return { ...(await runProgram({ program, argv, cwd: '/', env, input, timeoutMs, bytes, keep, children: this.children, spawn, kill })), ...(unread && { unread }) };
   }
 
   // The app is quitting: what runs is stopped, and nothing more starts.
@@ -193,6 +196,8 @@ export class Gh {
   }
 }
 
+// gh is not to be found, or not signed in, by what is known before the login shell answered: its own PATH and variables may say otherwise
+const SHELL_UNREAD: PullTrouble = { kind: 'shell_unread', detail: 'MAWS is still reading your shell’s settings', until: null };
 const rest = (path: string, ...flags: string[]): string[] => ['api', '--hostname', 'github.com', '--method', 'GET', ...flags, path];
 const isRateWords = (words: string): boolean => /rate limit/i.test(words);
 const allowanceTrouble = (detail: string, until: number): PullTrouble => ({ kind: 'allowance', detail, until: new Date(until).toISOString() });

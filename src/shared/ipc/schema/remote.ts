@@ -9,11 +9,14 @@
 //   machine refused this device, the link closed, the session isn't placed yet or can't be).
 // - `remote.attention` (M6): the machine's attention feed, its snapshot and whether the machine is greyed.
 // - `remote.openCopy` (M5a): a file of another machine opened on this Mac as a copy (A10).
+// - `remote.terminal` (2026-12-23, docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md): the record of a
+//   session a terminal holds on another machine, or why this app has none.
 // - `remote.gap`: the stream went on past events it could not deliver (a relaunch's snapshot, a range the machine's
 //   journal lost, an event too large to carry): the transcript draws "Earlier history isn't available" here.
 import * as z from 'zod';
 import { AttentionItemSchema } from '../../graph/attention';
 import { AppSessionIdSchema, AttentionIdSchema } from '../../graph/ids';
+import { SessionRecordSchema } from '../../graph/session';
 import { ExportAtSchema } from './library';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
@@ -99,6 +102,20 @@ export const RemoteCopySourceSchema = z.union([
 ]);
 export type RemoteCopySource = z.infer<typeof RemoteCopySourceSchema>;
 
+/**
+ * Where this app stands with the record of a session a terminal holds on another machine:
+ * - `reading`: the machine is being asked;
+ * - `held`: `record` is the machine's, followed as it changes;
+ * - `away`: the machine can't be reached; `record` is what it last said, or null;
+ * - `too-old`: that machine's MAWS serves no such record: nothing was asked, and asking again changes nothing until it is
+ *   updated;
+ * - `no-access`: the signed-in member may not view the session there;
+ * - `not-known`: that machine's index has no record of it (yet: it is asked again, slowly);
+ * - `failed`: the read failed; it is asked again by itself.
+ */
+export const TERMINAL_STANDINGS = ['reading', 'held', 'away', 'too-old', 'no-access', 'not-known', 'failed'] as const;
+export type TerminalStanding = (typeof TERMINAL_STANDINGS)[number];
+
 export const commands = {
   'remote.forward.open': { input: ForwardTargetSchema, output: z.strictObject({ localPort: z.number().int().min(1).max(65535) }), owner: 'main' },
   'remote.forward.close': { input: ForwardTargetSchema, output: z.void(), owner: 'main' },
@@ -110,6 +127,9 @@ export const commands = {
 
 export const events = {
   'remote.session': RemoteSessionSchema,
+  // `record` non-null under `held` and maybe `away` alone; its `appId` is the session's own here, whatever the machine's
+  // index calls it. Said at each change, and again at the window's `session.get` of the session
+  'remote.terminal': z.strictObject({ appSessionId: AppSessionIdSchema, standing: z.enum(TERMINAL_STANDINGS), record: SessionRecordSchema.nullable() }),
   // `at`: where in the launch the gap ends, its next event the first at or after it (a lost range's `missing`, an event
   // too large to carry); absent, before the launch's first event (a relaunch's `snapshot`) or where it was told
   'remote.gap': z.strictObject({ appSessionId: AppSessionIdSchema, launchId: z.string(), at: z.strictObject({ seq: z.number().int(), idx: z.number().int().optional() }).optional() }),

@@ -31,10 +31,10 @@ describe('serializeRows', () => {
       '### Today 10:00 AM',
       '**You**',
       'Fix the tests',
-      ['- Read and edited a.ts, ran a command', '  - Thought', '    > Look first.', '  - Read a.ts', '  - Ran `pnpm test` in 0s', '    ```', '    $ pnpm test', '    1 passed', '    ```', '  - Edited /p/a.ts +1 −1'].join('\n'),
+      ['- Edited a.ts, ran pnpm test · 3 steps', '  - Thought', '    > Look first.', '  - Read a.ts', '  - Ran `pnpm test`', '    ```', '    $ pnpm test', '    1 passed', '    ```', '  - Edited a.ts · +1 −1'].join('\n'),
       '- Denied: `rm -rf x` · Denied by rule',
       'Done: **one** edit.\n\n```ts\nconst y = 1;\n```',
-      '*2m 14s · Read and edited a.ts, ran a command +1 −1 · 1 denied*', // UX wave U2: the turn's line (O-15), last since board ticket 789
+      '*2m 14s · 1 file +1 −1 · 1 denied*', // UX wave U2: the turn's line (O-15), last since board ticket 789
     ].join('\n\n'));
   });
 
@@ -49,6 +49,6 @@ describe('serializeRows', () => {
     b.text('m2', 0, '<message>Both stages ran.</message>');
     b.end(['u1']);
     const markdown = serializeRows(rows(b.events).filter((row) => row.kind === 'to_human' || row.kind === 'cell' || row.kind === 'assistant_text'));
-    expect(markdown).toBe(['<message>Stage 1 is done.\n\n- **37** labels missing</message>', '- Ran `sh stage.sh 2` in 0s\n  ```\n  $ sh stage.sh 2\n  ok\n  ```', '<message>Both stages ran.</message>'].join('\n\n'));
+    expect(markdown).toBe(['<message>Stage 1 is done.\n\n- **37** labels missing</message>', '- Ran a command\n  ```\n  $ sh stage.sh 2\n  ok\n  ```', '<message>Both stages ran.</message>'].join('\n\n'));
   });
 });

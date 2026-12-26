@@ -1,8 +1,8 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureShellEnvironment, invalidateShellEnvironment, loginShell, parseNulSeparatedEnv, runShellCapture, SHELL_CAPTURE_TIMEOUT_MS, SHELL_FAILED_KEPT_MS } from './shell-env';
+import { LoginShell, loginShell, parseNulSeparatedEnv, runShellCapture, SHELL_CAPTURE_TIMEOUT_MS, SHELL_FAILED_KEPT_MS, SHELL_MEMORY_FILE } from './shell-env';
 
 let dir: string;
 beforeEach(() => {
@@ -12,8 +12,9 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 // A stand-in for `$SHELL`, invoked as `<shell> -ilc 'env -0'`: it ignores the flags and runs the body.
+let made = 0;
 function fakeShell(body: string): string {
-  const path = join(dir, 'shell.sh');
+  const path = join(dir, `shell-${++made}.sh`); // never written over: one may still be running
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
@@ -38,66 +39,119 @@ describe('login-shell environment capture (X6)', { timeout: 15_000 }, () => {
     expect(env.ARGS).toBe('-ilc env -0');
   });
 
-  // Whole-branch review: an interactive zsh ignores SIGTERM and an rc file may read stdin; a capture that never settles
-  // is memoised and hangs every later launch, in the engine host and C9's PTY host alike.
-  it('falls back within the timeout when the shell ignores SIGTERM and a child keeps its output open', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const started = Date.now();
-    const env = await captureShellEnvironment({ shell: fakeShell("trap '' TERM; sleep 30"), timeoutMs: 500, fallback: { PATH: '/fallback' }, cache: false });
-    expect(env).toEqual({ PATH: '/fallback' });
-    expect(Date.now() - started).toBeLessThan(500 + 1_500);
-    expect(warn).toHaveBeenCalledOnce();
-    expect(warn.mock.calls[0]![0]).toMatch(/timed out after 500 ms/);
+  it('ends a shell that hangs, one that ignores SIGTERM included', async () => {
+    await expect(runShellCapture({ shell: fakeShell("trap '' TERM; sleep 30"), timeoutMs: 300 })).rejects.toThrow(/timed out/);
   });
 
-  it('falls back when the shell does not exist', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const env = await captureShellEnvironment({ shell: join(dir, 'missing'), timeoutMs: SHELL_CAPTURE_TIMEOUT_MS, fallback: { PATH: '/fallback' }, cache: false });
-    expect(env).toEqual({ PATH: '/fallback' });
-    expect(warn).toHaveBeenCalledOnce();
+  it('gives an rc file that reads its input the end of it', async () => {
+    await expect(runShellCapture({ shell: fakeShell("trap '' TERM; read line && exec env -0"), timeoutMs: SHELL_CAPTURE_TIMEOUT_MS })).rejects.toThrow(/exited 1/);
   });
 
-  // A Mac under load took 10 s to start a shell, and each launch of that host then ran without the owner's PATH
-  it('answers a later launch from the shell that was too slow for the first', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    invalidateShellEnvironment();
-    const opts = { shell: fakeShell('sleep 0.5; printf "MAWS_LATE=yes\\0PATH=/x\\0"'), timeoutMs: 200, fallback: { PATH: '/fallback' } };
-    expect(await captureShellEnvironment(opts)).toEqual({ PATH: '/fallback' });
-    await vi.waitFor(async () => expect(await captureShellEnvironment(opts)).toEqual({ MAWS_LATE: 'yes', PATH: '/x' }), { timeout: 10_000, interval: 100 });
-    expect(warn.mock.calls[0]![0]).toMatch(/timed out after 200 ms/);
+  it('takes an answer with no PATH as a failure', async () => {
+    await expect(runShellCapture({ shell: fakeShell('printf "ONLY=x\\0"'), timeoutMs: SHELL_CAPTURE_TIMEOUT_MS })).rejects.toThrow(/no PATH/);
+  });
+});
+
+// A shell that answers when it is told to, and says each time it was started: a busy Mac's, without the wait
+describe('the one owner of the login shell’s environment', { timeout: 30_000 }, () => {
+  const HOST = { PATH: '/usr/bin:/bin', HOME: '/h' };
+  let clock: number;
+  let shellNow: string;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  const starts = () => (existsSync(join(dir, 'starts')) ? readFileSync(join(dir, 'starts'), 'utf8').trim().split('\n').length : 0);
+  /** Waits to be let go, then prints `pairs`. */
+  const slowShell = (...pairs: string[]) =>
+    void (shellNow = fakeShell(`echo x >> '${dir}/starts'\nwhile [ ! -e '${dir}/go' ]; do sleep 0.05; done\nprintf '%s\\0' ${pairs.map((pair) => `'${pair}'`).join(' ')}`));
+  const letGo = () => writeFileSync(join(dir, 'go'), '');
+  const memory = () => join(dir, SHELL_MEMORY_FILE);
+  const owner = (file: string | null = null) => new LoginShell({ shell: () => shellNow, host: () => (file === null ? HOST : { ...HOST, CLAUDE_CONFIG_DIR: '/inherited' }), file: () => file, now: () => clock });
+
+  it('gives what is known while the shell is slow, and the shell’s own answer once it has spoken, from the one shell', async () => {
+    slowShell('PATH=/mine', 'KEY=x');
+    const shell = owner();
+    const told = vi.fn();
+    shell.onAnswer(told);
+    expect(await Promise.all([shell.read(50), shell.read(50)])).toEqual([HOST, HOST]);
+    clock += SHELL_CAPTURE_TIMEOUT_MS;
+    expect(await shell.read()).toEqual(HOST); // its wait is over: nobody waits it out again
+    expect(shell.answered()).toBe(false);
+    letGo();
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce(), { timeout: 20_000 });
+    expect(await shell.read()).toEqual({ PATH: '/mine', KEY: 'x' });
+    expect(shell.answered()).toBe(true);
+    expect(starts()).toBe(1);
+  });
+
+  it('remembers the PATH and the folders for the next start, for the person alone and with nothing else of theirs', async () => {
+    slowShell('PATH=/mine', 'SMINOS_HOME=/s', 'ANTHROPIC_API_KEY=k');
+    letGo();
+    await owner(memory()).read(20_000);
+    expect(JSON.parse(readFileSync(memory(), 'utf8'))).toEqual({ PATH: '/mine', SMINOS_HOME: '/s' });
+    expect(statSync(memory()).mode & 0o777).toBe(0o600);
+    rmSync(join(dir, 'go'));
+    const next = owner(memory());
+    expect(await next.read(50)).toEqual({ ...HOST, PATH: '/mine', SMINOS_HOME: '/s' }); // CLAUDE_CONFIG_DIR, which the host has and the shell unset, stays unset
+    letGo();
+    await vi.waitFor(() => expect(next.answered()).toBe(true), { timeout: 20_000 });
+    slowShell('PATH=/newer');
+    next.askAgain();
+    await vi.waitFor(async () => expect(await next.read()).toEqual({ PATH: '/newer' }), { timeout: 20_000 });
+    expect(JSON.parse(readFileSync(memory(), 'utf8'))).toEqual({ PATH: '/newer' });
+  });
+
+  it('tells that a lasting value was wrong once the shell names another, and never for its PATH', async () => {
+    writeFileSync(memory(), JSON.stringify({ PATH: '/old', CLAUDE_CONFIG_DIR: '/old/config' }));
+    slowShell('PATH=/mine', 'CLAUDE_CONFIG_DIR=/config');
+    const [wrong, right] = [owner(memory()), owner(memory())];
+    const moved = vi.fn();
+    wrong.onMoved(moved);
+    clock = -SHELL_CAPTURE_TIMEOUT_MS;
+    const given = wrong.lasting();
+    clock = 0;
+    expect((await given).CLAUDE_CONFIG_DIR).toBe('/old/config');
+    letGo();
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledOnce(), { timeout: 20_000 });
+    const still = vi.fn();
+    right.onMoved(still);
+    expect((await right.read(50)).CLAUDE_CONFIG_DIR).toBe('/config'); // what the first learnt, before its own shell spoke
+    await right.lasting();
+    await vi.waitFor(() => expect(right.answered()).toBe(true), { timeout: 20_000 });
+    expect(still).not.toHaveBeenCalled();
   });
 
   it('asks a shell that failed again after a minute, and not before', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    invalidateShellEnvironment();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const capture = () => captureShellEnvironment({ shell: join(dir, 'shell.sh'), fallback: { PATH: '/fallback' } });
-      fakeShell('exit 3');
-      expect(await capture()).toEqual({ PATH: '/fallback' });
-      fakeShell('printf "PATH=/x\\0"');
-      vi.advanceTimersByTime(SHELL_FAILED_KEPT_MS - 1);
-      expect(await capture()).toEqual({ PATH: '/fallback' });
-      vi.advanceTimersByTime(1);
-      expect(await capture()).toEqual({ PATH: '/x' });
-    } finally {
-      vi.useRealTimers();
-      invalidateShellEnvironment();
-    }
+    shellNow = fakeShell(`echo x >> '${dir}/starts'; exit 3`);
+    const shell = owner();
+    const told = vi.fn();
+    shell.onAnswer(told);
+    expect(await shell.read(20_000)).toEqual(HOST);
+    expect([shell.answered(), told.mock.calls.length]).toEqual([true, 1]); // it says no more: what is missing now is missing
+    slowShell('PATH=/mine');
+    letGo();
+    clock += SHELL_FAILED_KEPT_MS - 1;
+    expect(await shell.read(20_000)).toEqual(HOST);
+    clock += 1;
+    expect(await shell.read(20_000)).toEqual({ PATH: '/mine' });
+    expect(starts()).toBe(2);
   });
 
-  // E10 (§Design 1 "Long-lived host hygiene"): a supervisor outlives the app, so a client's connect is when the owner is
-  // back; the cached capture is dropped then and the next launch captures the shell again, once
-  it('captures again, once, after the cache is invalidated', async () => {
-    const shell = fakeShell('printf "MAWS_ONCE=%s\\0PATH=/x\\0" "$$"');
-    invalidateShellEnvironment(); // whatever an earlier case cached
-    const first = await captureShellEnvironment({ shell, timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
-    invalidateShellEnvironment();
-    const second = await captureShellEnvironment({ shell, timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
-    const third = await captureShellEnvironment({ shell, timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
-    expect(second).not.toBe(first);
-    expect(second.MAWS_ONCE).not.toBe(first.MAWS_ONCE); // another shell ran
-    expect(third).toBe(second);
+  it('asks again once after a client came back, the last answer standing meanwhile', async () => {
+    slowShell('PATH=/first');
+    letGo();
+    const shell = owner();
+    await shell.read(20_000);
+    rmSync(join(dir, 'go'));
+    slowShell('PATH=/second');
+    shell.askAgain();
+    expect(await shell.read(50)).toEqual({ PATH: '/first' });
+    shell.askAgain(); // one is running: it is that asking
+    letGo();
+    await vi.waitFor(async () => expect(await shell.read()).toEqual({ PATH: '/second' }), { timeout: 20_000 });
+    await shell.read();
+    expect(starts()).toBe(2);
   });
 });
 

@@ -75,8 +75,11 @@ import { noteReleasedEdit } from '../sessions/typing-resume'; // board 951
 import { useEffectiveEffort } from './effective-effort'; // W3
 import { autoFallbackNotice } from '@shared/sessions/models'; // W3
 import { workingFolder } from '@shared/sessions/working-folder';
+import { GONE, isFolderMissing, useGone } from '../sessions/gone-folder';
+import { useLastRun } from '../sessions/observed';
+import { OfferButton } from '../sessions/GoneFolder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
-import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
+import { endedBindings, intentBindings, withLastRun, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
 import { ContextRing } from './frame/ContextRing';
 import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
@@ -258,8 +261,16 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // UX wave U8c-2 (M4 decision 1): the agent's folder the record says, which follows the agent on every route; the
   // engine's status folder (a turn late, a session MAWS runs only) only while the window holds no record
   // 2026-12-22: a chat in no project has no folder yet either, so a mention of a file keeps its whole path
-  const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : record ? workingFolder(record).cwd : (status?.cwd ?? '');
+  // 2026-12-23: once the session's checkout is gone, the folder its next message runs in, where its files are found and
+  // saved; the foot goes on naming the checkout that is gone, with nothing of this one's git
+  const here = record ? workingFolder(record) : null;
+  const known = useGone(setup ? null : record);
+  const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : (known?.runsIn ?? here?.cwd ?? status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);
+  // The agent's folder may be one deleted inside a checkout that stands, which says nothing of the checkout: asked itself then
+  const inside = !setup && here !== null && cwd === here.cwd && here.cwd !== here.path && isFolderMissing(repo?.error);
+  const around = useGitWatch(appSessionId, inside ? here.path : null, client);
+  const gone = useGone(setup ? null : record, inside ? around : cwd === here?.path ? repo : null);
   const [opened, setOpened] = useState({ models: false, rules: false });
   const ready = status?.process === 'ready';
   const reads = useLiveReads(appSessionId, { models: ready && opened.models, rules: ready && opened.rules }, setup ? null : cwd || null, repo, routeOf(status, record), status, client);
@@ -288,7 +299,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   useEffect(() => {
     if (spawnsElsewhere) leftThisMachine(appSessionId, client);
   }, [spawnsElsewhere, appSessionId, client]);
-  const bindings: FrameBindings = setup ? intentBindings(setup, { starting }, startDefaults, tools) : controls ? controls.bindings() : endedBindings(heldWords(appSessionId));
+  const portBindings: FrameBindings = setup ? intentBindings(setup, { starting }, startDefaults, tools) : controls ? controls.bindings() : endedBindings(heldWords(appSessionId));
+  // Nobody here runs it, or its bridge has not said yet: what it last ran, as the Environment card names it
+  const bridged = !setup && (controls?.turn() ?? null) !== null;
+  const recorded = bridged ? null : (record?.model.resolved ?? record?.model.requested ?? null);
+  const lastRun = useLastRun(appSessionId, { enabled: !setup && !ready && !(bridged && portBindings.model.name !== null), own: recorded });
+  const ownBindings = reads.asked === null ? withLastRun(portBindings, lastRun, reads.modelNames ?? []) : portBindings;
+  const bindings: FrameBindings = gone === null ? ownBindings : { ...ownBindings, location: { path: gone.path, branch: gone.branch, note: GONE.title(gone) } };
   // P5 O9 M5: a session another process runs and the port drives (lane A): its turn is that process's, and Send and Stop
   // go by the port's capabilities
   const elsewhere = setup ? null : (controls?.turn() ?? null);
@@ -683,6 +700,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       {!unstarted && <ViewSwitch appSessionId={appSessionId} />}
       {/* E9: the dictation notice is the toolbar's; while a card hides the toolbar, or in the bar, it shows here */}
       {(docked || bar) && <DictationNotice appSessionId={appSessionId} client={client} />}
+      {/* where the next message runs, said before it is sent: only for a session no process holds, which a message starts */}
+      {gone !== null && record?.holder.kind === 'none' && !record.archived && (
+        <div role="note" aria-label="Where it runs" className="m-0 flex items-center gap-2 text-ui-sm text-fg-muted">
+          <span className="min-w-0 flex-1 wrap-anywhere">{`${GONE.title(gone)}. ${GONE.runs(gone)}`}</span>
+          {gone.offer?.here === false && <OfferButton appSessionId={appSessionId} gone={gone} />}
+        </div>
+      )}
       <Frame
         appSessionId={appSessionId}
         bar={bar}
@@ -696,7 +720,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         onOpen={(what) => !unstarted && setOpened((o) => (o[what] ? o : { ...o, [what]: true }))}
         bindings={bindings}
         cwd={cwd}
-        dirty={repo?.status?.dirty ?? false}
+        dirty={gone === null && (repo?.status?.dirty ?? false)}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
         running={unstarted ? null : <><PluginStatusLine appSessionId={appSessionId} /><RunningMarkers appSessionId={appSessionId} /></>}
         attachments={attachmentsOf(doc)}

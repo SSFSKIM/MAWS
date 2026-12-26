@@ -168,7 +168,7 @@ export const panelKeysOf = (local: MachineRef, appSessionId: AppSessionId): Layo
 // Whether `layout.set` may write a session's panel key: another machine's unchecked (its machine reports its removal to
 // the renderer, M4), a local one's only while main knows the session. A bare key is the local machine's, so the renderer's
 // migration can still read it and an e2e spec can write it through the raw bridge.
-function panelKeyAllowed(session: string, local: MachineRef, known: (appSessionId: AppSessionId) => boolean): boolean {
+export function panelKeyAllowed(session: string, local: MachineRef, known: (appSessionId: AppSessionId) => boolean): boolean {
   if (!isAddress(session)) return known(session as AppSessionId);
   return machineOf(session) !== local || known(bareOf(session) as AppSessionId);
 }

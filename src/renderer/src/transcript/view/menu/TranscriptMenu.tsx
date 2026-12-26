@@ -95,7 +95,7 @@ function useOwnItems({ row, cell: cellId, path, props }: MenuTarget): OwnItem[] 
   if (row.kind === 'user') {
     add('copy-message', COPY.copyMessage, () => copyText(copiedUserText(row)));
     if (row.editable && !row.pending && editAbove?.get(row.id) !== false && acts === undefined) add('edit', COPY.edit, () => actions.editAndResubmit(row));
-  } else if (row.kind === 'to_human') add('copy-message', COPY.copyMessage, () => copyText(row.text));
+  } else if (row.kind === 'to_human' || row.kind === 'relayed') add('copy-message', COPY.copyMessage, () => copyText(row.text));
   else if (row.kind === 'assistant_text') {
     const answer = answerActions?.get(row.id);
     // an answer's own Copy takes its turn's whole answer; so does the menu's on it

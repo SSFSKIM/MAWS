@@ -14,6 +14,7 @@ import type { HeldState } from '@shared/triage/facts';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
+import { relayedMessageOf } from '@shared/owner/relayed';
 import { isWebFetch, webFetchUrl } from '@shared/engine/web-fetch'; // UX wave U3b
 
 export const SEEN_WINDOW = 2_000;
@@ -173,6 +174,11 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
       const line = messages.get(event.toolUseId);
       messages.delete(event.toolUseId);
       return line != null && !event.isError ? { ...d, lastAssistantLine: line } : d;
+    }
+    case 'subagent.message': {
+      const relayed = relayedMessageOf(event);
+      const line = relayed === null ? null : messageLine(relayed.text, LAST_LINE_MAX);
+      return line === null ? d : { ...d, lastAssistantLine: line };
     }
     case 'assistant.block.complete': {
       const line = firstLine(event.block);

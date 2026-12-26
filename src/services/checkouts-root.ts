@@ -5,6 +5,7 @@
 // Interfaces §D; D4): the spine's root composes them as its last parts, over its in-process view and its counting bus,
 // so they load, settle, stop and re-execute with the spine wherever it runs (`mawsd`, the one product shape; the
 // embedded binding is the suites'); a release or a yield also waits for scm's runs in flight (D14).
+import type { ShellSource } from '@shared/host/shell-env';
 import type { ClientPort } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
@@ -37,7 +38,7 @@ export interface CheckoutsDeps {
   view: SpineView;
   bus: ServicesBus;
   clientPort: ClientPort;
-  engineEnv: Promise<Record<string, string>>; // the login-shell capture: scm's trust reader's environment, its runners' base
+  shell: ShellSource; // the login-shell capture: scm's trust reader's environment, its runners' base
   env: NodeJS.ProcessEnv;
   uploadRoots: UploadRecords | null; // P5 O3-E (Interfaces §F): files.upload's root record (<profile>/sessions/uploads.json); null in a run refused the spine, where every upload is refused
   // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): where a session's transcript
@@ -72,7 +73,8 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, sent, own, where, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+  const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
   registerGitHandlers(git, bus);
@@ -128,9 +130,10 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
     view,
     read: createGitRunner(),
     status: (directory) => git.status(directory),
-    mutate: createMutatingRunner({ captured: () => engineEnv }),
+    mutate: createMutatingRunner({ captured: engineEnv }),
     refresh: (directory) => git.refresh(directory),
-    captured: () => engineEnv,
+    captured: engineEnv,
+    shellAnswered: () => shell.answered(),
     env,
     emit: (event) => void bus.emit('scm.remote.output', event),
   });

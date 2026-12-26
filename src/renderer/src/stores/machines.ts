@@ -12,6 +12,7 @@
 import { create } from 'zustand';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
+import { nameMachines } from '../ipc/busy';
 
 export type Roster = 'unread' | 'answered' | 'failed';
 
@@ -42,6 +43,7 @@ export function createMachinesStore() {
 }
 
 export const useMachines = createMachinesStore();
+nameMachines((machine) => useMachines.getState().machines.get(machine)?.name ?? null);
 
 // Offline: a machine the roster lists whose link is not up. A machine the roster does not name is not said to be.
 export function selectOffline(state: Pick<MachinesStore, 'machines'>, machine: MachineRef): boolean {

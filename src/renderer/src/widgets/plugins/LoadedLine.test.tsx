@@ -59,12 +59,12 @@ describe('the loaded line', () => {
     withSession('archived', { archived: true });
     line({ availability: 'archived' });
     expect(screen.getByText('Archived · unarchive it to continue')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     cleanup();
     withSession('missing_directory');
     const el = line({ availability: 'missing_directory' });
     expect(screen.getByText('Directory not found: /work/gone')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy(); // main forgets the state at the next attempt
+    expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy(); // main forgets the state at the next attempt
     expect(el.textContent).toContain(`as of ${REL.ago(2, 'day')}`);
   });
 
@@ -75,7 +75,7 @@ describe('the loaded line', () => {
     const loaded = session(LAST);
     const props: LoadedLineProps = { appSessionId: ID, availability: 'resumable', loaded, reloads: null, onShowLoaded: () => {}, now: NOW };
     const view = render(<LoadedLine {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     view.rerender(<LoadedLine {...props} availability="usable" loaded={{ ...loaded, ...NOW_FACTS }} reloads={RELOADS} />);
     expect(await screen.findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reload plugins' })).toBeNull();

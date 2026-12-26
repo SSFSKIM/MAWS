@@ -98,6 +98,7 @@ describe('the /btw card at the column’s foot during an edge drag', () => {
     registerSidePane();
   });
   afterEach(() => {
+    cleanup(); // while main still answers: what the cards hold is given back at the unmount
     resetSlots();
     delete (window as { maws?: unknown }).maws;
   });

@@ -1,6 +1,7 @@
 // E7 (M2): the rows of messages between sessions and agents and of a listing, and the Reply composer under them (E7
 // execution document, Design §4): real rows from the model, a spy `replyToPeer`, a hand-held `peerReplies` source. UX
-// wave U3 (O-12; the U3a document, Acceptance 3): every message is one line, the line itself opens the whole message.
+// wave U3 (O-12); Tool rows (spec 2026-12-23, binding 4): a message is whom it went to or came from, and its words, cut
+// to two lines by the stylesheet, with a control that opens the rest where there is more.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -14,7 +15,7 @@ import { useSessions } from '../../../stores/sessions';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
-import { builder, uuid } from '../../model/test-events';
+import { builder, task, tool, uuid } from '../../model/test-events';
 import { Disclosures, type PeerReply, type PeerReplies, type TranscriptActions } from '../context';
 import { renderRow, spyActions } from './test-support';
 import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815
@@ -54,31 +55,27 @@ function replies() {
   return { source, put };
 }
 
+// A message's row by its parts: its direction, whom it names, its words as drawn
+const drawn = (root: ParentNode) => ({ gutter: root.querySelector<HTMLElement>('[data-gutter]')?.dataset.gutter, who: root.querySelector('.transcript-peer-who')?.textContent, body: root.querySelector('.transcript-peer-body')?.textContent });
+const opens = () => screen.queryByRole('button', { name: 'Show the whole message' });
+const LONG = 'first line\nsecond line\nthird line'; // more than the two lines a closed row shows
+
 const live = () => useSessions.setState({ engine: new Map([[A, status(A)]]), records: new Map([[A, record(A, { title: { text: 'Session A', source: 'user' } })]]) });
 
 beforeEach(() => useSessions.setState({ engine: new Map(), records: new Map(), digests: new Map() }));
 afterEach(cleanup);
 
 describe('a message from another session', () => {
-  it('leads with ← and reads @sender and the preview, its accessible name keeping Message from, its bare address no tip; Reply opens the composer, which sends through replyToPeer', async () => {
+  it('reads whom it is from and what it says, its direction in words for a screen reader; Reply opens the composer, which sends through replyToPeer', async () => {
     live();
     const { source } = replies();
     const actions: TranscriptActions = { ...spyActions(), peerReplies: source };
     const { container } = renderRow(inbound(), { storeKey: A, actions });
-    // the owner's ruling on board ticket 815 (2026-11-28): a tip that would hold only the address is none, and nothing
-    // stands under the line for it; the line stays the one control, Reply after it
-    const line = screen.getByText('@repo-b').closest('button')!;
-    expect([accessibleDescription(line), line.getAttribute('aria-describedby')]).toEqual(['', null]);
-    act(() => line.focus());
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    expect(container.querySelector('[data-touch-fact]')).toBeNull();
+    expect(drawn(container)).toEqual({ gutter: 'in', who: 'repo-b', body: 'hello from B' });
+    expect(container.querySelector('.transcript-peer-line-of > .sr-only')?.textContent).toBe('Message from ');
+    expect(container.textContent).not.toContain('@'); // no address and no mark of one
+    expect(container.querySelector('[data-touch-fact]')).toBeNull(); // a bare address is no fact (the owner's ruling on board ticket 815)
     expect(container.querySelector<HTMLElement>('.transcript-peer')?.dataset.address).toBe(B); // what the agents probe reads
-    expect(screen.getByText('hello from B')).toBeTruthy();
-    // the word cut (T73, ruled): the direction is the arrow, the old words the line's accessible lead
-    expect(container.querySelector('.transcript-line-mark')?.textContent).toBe('←');
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('@repo-b: hello from B');
-    expect(screen.getByRole('button', { name: /^Message from @repo-b ?: hello from B$/ })).toBeTruthy(); // jsdom's name sets the name span apart
-    expect(container.querySelector('.transcript-line-words .sr-only')?.textContent).toBe('Message from '); // drawn: the arrow alone
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     // T76: no label over the box; the label's words are the box's name, the session it goes through in its placeholder
     const box = screen.getByRole('textbox', { name: 'Reply via Session A' });
@@ -184,13 +181,64 @@ describe('a message from another session', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('on it');
   });
 
-  it('shows the whole message under the line when the line is clicked, and offers no Reply when the sender cannot be reached', () => {
-    const row = inbound('first line\nsecond line');
-    renderRow({ ...row, peer: { ...row.peer!, replyTo: null } }, { storeKey: A });
+  it('opens to the whole message, and offers no Reply when the sender cannot be reached', () => {
+    const row = inbound(LONG);
+    const { container } = renderRow({ ...row, peer: { ...row.peer!, replyTo: null } }, { storeKey: A });
     expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
-    expect(screen.queryByText(/second line/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Message from @repo-b/ }));
-    expect(screen.getByText(/second line/).textContent).toBe('first line\nsecond line');
+    const root = container.querySelector('.transcript-peer')!;
+    expect(root.hasAttribute('data-open')).toBe(false); // the stylesheet cuts a closed one to two lines
+    fireEvent.click(opens()!);
+    expect(root.hasAttribute('data-open')).toBe(true);
+    expect(drawn(container).body).toBe(LONG);
+  });
+
+  it('has no control where the two lines hold all of it', () => {
+    const { container } = renderRow(inbound('just this'), { storeKey: A });
+    expect(drawn(container).body).toBe('just this');
+    expect(opens()).toBeNull();
+  });
+
+  it('draws a subagent’s message and a send to it alike, whom by its name, which opens it', () => {
+    const rows = derived((b) => {
+      b.turn('u1');
+      b.toolUse('ag1', 'Agent', { description: 'Survey notes', subagent_type: 'general-purpose', prompt: 'go' });
+      b.emit('subagent.started', { taskId: task('a1'), toolUseId: tool('ag1'), description: 'Survey notes', subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: 'go' });
+      b.toolUse('s1', 'SendMessage', { to: 'a1', message: 'look again' });
+      b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: 'found it' });
+    }).filter((row): row is Message => row.kind === 'agent_message');
+    expect(rows.map((row) => row.direction)).toEqual(['to_child', 'from_child']);
+    for (const [row, gutter, body] of [[rows[0]!, 'out', 'look again'], [rows[1]!, 'in', 'found it']] as const) {
+      const { container, actions } = renderRow(row, { storeKey: A });
+      expect(drawn(container)).toEqual({ gutter, who: 'Survey notes', body });
+      fireEvent.click(screen.getByRole('button', { name: 'Survey notes' }));
+      expect(actions.openSubagent).toHaveBeenCalledWith(expect.objectContaining({ name: 'Survey notes' }));
+      cleanup();
+    }
+  });
+});
+
+describe('the message’s words', () => {
+
+  it('draws its two lines without Markdown’s marks, what is code as code, and the opened message as it was written', () => {
+    const text = `**Queued**: the \`edited.py\` half, see [the plan](/r/plan.md)\n\`\`\`\nrun --all\n\`\`\`\n${LONG}`;
+    const { container } = renderRow(inbound(text), { storeKey: A });
+    expect(drawn(container).body).toBe(`Queued: the edited.py half, see the plan\nrun --all\n${LONG}`);
+    expect([...container.querySelectorAll('.transcript-peer-body code')].map((code) => code.textContent)).toEqual(['edited.py', 'run --all']);
+    fireEvent.click(opens()!);
+    expect(drawn(container).body).toBe(text);
+  });
+
+  it('offers the whole of one line longer than two lines of a narrow column hold, a Korean letter as wide as two', () => {
+    for (const [text, offered] of [['a'.repeat(80), false], ['a'.repeat(81), true], ['가'.repeat(40), false], ['가'.repeat(41), true]] as const) {
+      renderRow(inbound(text), { storeKey: A });
+      expect(opens() !== null, `${text.length} of ${text[0]}`).toBe(offered);
+      cleanup();
+    }
+  });
+
+  it('leaves out the tags a sender’s tools put around them', () => {
+    const { container } = renderRow(inbound('<system-note>\nThe index is stale.\n</system-note>'), { storeKey: A });
+    expect(drawn(container).body).toBe('The index is stale.');
   });
 });
 
@@ -216,7 +264,7 @@ describe('the owners of a message from another session', () => {
 
   it('draws nothing when you alone own the sender’s session, nor for a frame that names no owner', () => {
     renderRow(labelled('sam@example.com'), { storeKey: A });
-    expect(screen.getByText('@repo-b')).toBeTruthy();
+    expect(screen.getByText('repo-b')).toBeTruthy();
     expect(owners()).toBeNull();
     cleanup();
     renderRow(inbound(), { storeKey: A });
@@ -226,15 +274,56 @@ describe('the owners of a message from another session', () => {
   it('names you first when you share it, the member when you don’t own it, and a name the store doesn’t hold as written', () => {
     const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
     expect(owners()?.textContent).toBe('you, Ana');
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('@repo-b (you, Ana): hello from B'); // after the name, in parentheses
-    expect(accessibleDescription(owners()!.closest('button')!)).toBe(`${B} · you <sam@example.com>, Ana <ana@example.com>`); // ticket 815: after the address, in the line's tip
+    expect(container.querySelector('.transcript-peer-who')!.nextElementSibling).toBe(owners()); // after the name
+    expect(accessibleDescription(owners()!)).toBe('you <sam@example.com>, Ana <ana@example.com>'); // ticket 815: every owner with its email, in the label's tip
     cleanup();
     renderRow(labelled('ana@example.com'), { storeKey: A });
     expect(owners()?.textContent).toBe('Ana');
     cleanup();
     renderRow(labelled('zed@example.com, mem-ana'), { storeKey: A });
     expect(owners()?.textContent).toBe('zed@example.com, Ana');
-    expect(accessibleDescription(owners()!.closest('button')!)).toBe(`${B} · zed@example.com, Ana <ana@example.com>`);
+    expect(accessibleDescription(owners()!)).toBe('zed@example.com, Ana <ana@example.com>');
+  });
+});
+
+describe('a message sent to another session, and a subagent’s report', () => {
+  it('says that it did not get there, and why under the line; one on its way says so; one that got there says nothing', () => {
+    const rows = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'SendMessage', { to: 'nobody', message: 'hi' });
+      b.result('s1', '{}', { structured: { success: false, message: "No agent named 'nobody' is reachable." } });
+      b.toolUse('s2', 'SendMessage', { to: 'peer-c', message: 'waiting' });
+      b.toolUse('s3', 'SendMessage', { to: 'peer-d', message: 'hello' });
+      b.result('s3', '{"success":true}', { structured: { success: true } });
+    }).filter((row): row is Message => row.kind === 'agent_message');
+    const { container } = renderRow(rows[0]!, { storeKey: A });
+    expect(drawn(container)).toEqual({ gutter: 'out', who: 'nobody', body: 'hi' });
+    const state = screen.getByText('not delivered');
+    expect(state.closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBe('bad');
+    expect(container.querySelector('.transcript-peer-error')?.textContent).toBe("No agent named 'nobody' is reachable.");
+    cleanup();
+    renderRow(rows[1]!, { storeKey: A });
+    expect(screen.getByText('sending')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+    cleanup();
+    const sent = renderRow(rows[2]!, { storeKey: A });
+    expect(sent.container.querySelector('.transcript-peer-state')).toBeNull();
+  });
+
+  it('to two sessions, one of them not reached: one row that names both, counts the one, and opened says who got it and why not', () => {
+    const [row] = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'MessageAgent', { to: ['@planner', '@builder'], message: 'Freeze the table format.' });
+      b.result('s1', 'planner: sent\nbuilder: not sent: its session has ended');
+    }).filter((one): one is Message => one.kind === 'agent_message');
+    const { container } = renderRow(row!, { storeKey: A });
+    expect(drawn(container)).toEqual({ gutter: 'out', who: 'planner and builder', body: 'Freeze the table format.' });
+    expect(screen.getByText('1 not delivered').closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBe('bad');
+    expect(accessibleDescription(screen.getByText('1 not delivered'))).toBe('its session has ended');
+    expect(screen.queryByRole('list', { name: 'Who got it' })).toBeNull();
+    fireEvent.click(opens()!);
+    const parties = within(screen.getByRole('list', { name: 'Who got it' })).getAllByRole('listitem');
+    expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['sent', '✓planner'], ['failed', '✕builderits session has ended']]);
   });
 });
 

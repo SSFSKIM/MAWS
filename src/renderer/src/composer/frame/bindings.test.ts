@@ -5,7 +5,7 @@ import type { SetupIntentHook, SetupProject } from '../setup-intent';
 import { MESSAGE_HELD, STARTING } from '../submit/submit-state';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set';
 import { gitAnswerOf } from '../../sessions/branch-label';
-import { endedBindings, intentBindings, liveBindings, workspaceDirectoriesOf, type LiveReads } from './bindings';
+import { endedBindings, intentBindings, liveBindings, withLastRun, workspaceDirectoriesOf, type LiveReads } from './bindings';
 
 const APP = 'app-1';
 
@@ -54,9 +54,9 @@ describe('the frame binds its chips to the setup intent or to the live session',
     const b = intentBindings(unknown, { starting: false }, { model: null, effortLevel: null, defaultMode: null });
     expect([b.model.label, b.model.name, b.mode.autoUnavailable]).toEqual(['Model', null, null]);
     const known = intentBindings({ ...unknown, options: { ...unknown.options, defaults: { model: null, effortLevel: null, defaultMode: null } } }, { starting: false });
-    expect([known.model.label, known.mode.autoUnavailable]).toEqual(['Haiku', 'This model does not support auto mode']); // the default's model, once known
+    expect([known.model.label, known.mode.autoUnavailable]).toEqual(['Haiku 4.5', 'This model does not support auto mode']); // the default's model, once known
     const picked = intentBindings({ ...unknown, intent: { ...unknown.intent, model: 'haiku' } }, { starting: false });
-    expect([picked.model.label, picked.mode.autoUnavailable]).toEqual(['Haiku', 'This model does not support auto mode']);
+    expect([picked.model.label, picked.mode.autoUnavailable]).toEqual(['Haiku 4.5', 'This model does not support auto mode']);
   });
 
   it('New chat: the project row carries the hook’s project facts and writes through them', async () => {
@@ -301,14 +301,14 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings(s, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5');
     expect(liveBindings({ ...s, effort: 'max' }, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5 Max');
     expect(liveBindings({ ...s, model: { requested: 'claude/sol', resolved: 'claude/sol' } }, record(APP), { modelNames: catalogue, effort: 'xhigh' }).model.label).toBe('sol Extra high');
-    expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue, effort: null }).model.label).toBe('haiku');
+    expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue, effort: null }).model.label).toBe('Haiku 4.5');
   });
 
   it('a live session says Fast while the engine’s status has fast mode on, and gives the chip its parts', () => {
     const s = { ...status(APP), model: { requested: null, resolved: 'claude-opus-5-5[1m]' }, effort: null };
     const on = liveBindings({ ...s, fastMode: { state: 'on', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model;
     expect(on.label).toBe('Opus 5.5 Fast High');
-    expect(on.name).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5 (1M context)', alias: 'opus' });
+    expect(on.name).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5', alias: 'opus' });
     expect(liveBindings({ ...s, fastMode: { state: 'cooldown', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model.label).toBe('Opus 5.5 High');
     expect(liveBindings(null, record(APP, { model: { requested: null, resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue }).model.name?.fast).toBe(false); // no status: none
     expect(liveBindings({ ...s, model: { requested: null, resolved: null } }, record(APP, { model: { requested: null, resolved: null } }), { modelNames: catalogue }).model.name).toBeNull();
@@ -330,7 +330,7 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), { modelNames: catalogue }).model.requested).toBe(false);
     expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue }).model.requested).toBe(false);
     // `default` with no catalogue to say what it runs: nothing to compare, so the reported model, unmarked (never "default")
-    expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), {}).model).toMatchObject({ label: 'opus', requested: false });
+    expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), {}).model).toMatchObject({ label: 'Opus 5.5', requested: false });
     // nothing reported yet (a launch before its first turn): the model asked for, marked until the engine reports it
     expect(liveBindings({ ...s, model: { requested: 'fable', resolved: null } }, record(APP), { modelNames: catalogue }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
     // nothing asked and nothing reported: no model to name, nothing marked
@@ -338,6 +338,21 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings({ ...s, model: none }, record(APP, { model: none }), { modelNames: catalogue }).model).toMatchObject({ label: 'Model', requested: false });
     // a record with no process reads the same way: what it asked for, marked while its last run reported another
     expect(liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
+  });
+
+  // A session a terminal ran and nothing runs now: its record names no model and no mode, its transcript does
+  it('what a session last ran names its chips where nothing nearer does, and never a model still being asked for', () => {
+    const last = { model: 'claude-opus-5-5[1m]', effort: 'medium' as const, foreign: true, mode: { value: 'plan' as const, at: '2026-12-01T10:00:00.000Z' }, at: '2026-12-01T10:00:00.000Z' };
+    const none = record(APP, { model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'auto', effective: 'auto', refusal: null } });
+    const atRest = withLastRun(liveBindings(null, none, { modelNames: catalogue }), last, catalogue);
+    expect(atRest.model).toMatchObject({ label: 'Opus 5.5 Medium', requested: false });
+    expect(atRest.mode, 'what the next message starts it in').toMatchObject({ value: 'auto' });
+    const held = { ...none, holder: { kind: 'terminal' as const, pid: 42 } };
+    expect(withLastRun(liveBindings(null, held, { modelNames: catalogue }, undefined, 'foreign_held'), last, catalogue).mode).toMatchObject({ value: 'plan', reportedAt: Date.parse(last.at) });
+    expect(withLastRun(endedBindings(), last, []).model.label).toBe('Opus 5.5 Medium');
+    const asked = liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue });
+    expect(withLastRun(asked, last, catalogue).model).toBe(asked.model);
+    expect(withLastRun(asked, null, catalogue)).toBe(asked);
   });
 
   // The review of S-chip: the chip reads the request the selector holds (widgets/model.ts), so a choice in flight and an
@@ -350,7 +365,7 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings(null, record(APP, { model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: rows, asked: { value: 'fable' } }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
     // Default asked for while Haiku runs: the status's requested is null either way; the held request tells them apart
     const onHaiku = { ...status(APP), model: { requested: null, resolved: 'claude-haiku-5-5' }, effort: null };
-    expect(liveBindings(onHaiku, record(APP), { modelNames: rows }).model).toMatchObject({ label: 'Haiku', requested: false });
+    expect(liveBindings(onHaiku, record(APP), { modelNames: rows }).model).toMatchObject({ label: 'Haiku 5.5', requested: false });
     const asked = liveBindings(onHaiku, record(APP), { modelNames: rows, asked: { value: null } }).model;
     expect(asked).toMatchObject({ label: 'Opus 5.5', requested: true }); // what Default runs, never "default"
     expect(asked.value.model).toBeNull();

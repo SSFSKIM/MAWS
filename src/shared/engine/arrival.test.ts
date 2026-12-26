@@ -32,6 +32,8 @@ function said(arrival: Arrival): string {
       return `own ${arrival.via}: ${first(arrival.words)}`;
     case 'wake':
       return 'wake';
+    case 'plugin':
+      return `plugin ${arrival.name}: ${first(arrival.text)}`;
     case 'sheet': // the question sheet's C3 M5: read by its own table (sheet-carrier.test.ts); none of these carriers holds one
       return `sheet: ${arrival.deliveries.flatMap((delivery) => delivery.keys).join(', ')}`;
     case 'consent':

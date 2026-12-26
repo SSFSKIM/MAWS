@@ -13,6 +13,8 @@ import { spaceKeyOf, toolInView, toolRefs, type PlaceName } from '../stores/spac
 import { available, focusSurfaceStop, sideSurfaceOf } from '../keymap/shell-navigation'; // UX wave U6b-5a
 import { usePanes, openPaneTab } from '../engine-surface/panes';
 import { lastInViewOf, panelHost, requestFocus, usePanelHost } from './host';
+import type { PanelTool } from './tool';
+import { PAGES } from '../pages/copy';
 import { COPY } from './copy';
 import { SPACE_COPY } from '../shell/copy';
 import { sideGroups, surfaceRefs, surfaceSession, surfaceTabs } from './surface-model';
@@ -167,17 +169,25 @@ function giveKeyboardBack(): void {
   });
 }
 
-// The Session cards icon and its menu row: off when the column is shown, else shown (UX wave U8b: read from its one source).
+// The Session cards icon and its menu row (UX wave U8b: read from their one source). With no tab in view: off when the
+// column is shown, else shown. With one: the cards stand beside it or behind the line over it, and the press moves them
+// between the two where both fit, else opens and closes them over the tab (the right sidebar's spec, Binding 1); the tab stays.
 // UX wave U7b (M6, decision 6): with a page open it only shows: the page is left, and a column placed behind it is shown
 // again by that alone.
 export function toggleSessionCards() {
   const state = useLayout.getState();
-  const { session, sessionTab, placed, shown } = cardColumnNow(state, window.innerWidth);
+  const { session, sessionTab, place, shown, roomBeside } = cardColumnNow(state, window.innerWidth);
   if (session === null || !sessionTab) return;
   if (pageOpen(state)) {
     state.closeDestination();
-    if (placed) return;
-  } else if (shown) {
+    if (place !== null) return;
+  }
+  if (!state.regions.panel.collapsed && surfaceTabs(state, surfaceSession(state)).length > 0) {
+    if (roomBeside) useShellView.setState((view) => ({ cardsFolded: !view.cardsFolded, cardsOver: null }));
+    else useShellView.setState((view) => ({ cardsOver: view.cardsOver === session ? null : session }));
+    return;
+  }
+  if (shown) {
     state.setPanel({ collapsed: true });
     return;
   }
@@ -198,6 +208,11 @@ function Shortcut({ action }: { action?: ActionId }) {
   return chord ? <span aria-hidden className="ml-auto pl-4 text-ui-sm text-fg-muted">{chord}</span> : null;
 }
 
+// Drawn as the menu opens, which is when a tool is asked whether there is anything to open.
+function Offered({ tools, children }: { tools: readonly PanelTool<unknown, unknown>[]; children(offered: readonly PanelTool<unknown, unknown>[]): ReactNode }) {
+  return children(tools.filter((tool) => tool.offered?.() !== false));
+}
+
 export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons?: number; overflowControls?: ReactNode }) {
   const state = useLayout();
   const session = surfaceSession(state);
@@ -209,10 +224,22 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
   const ids = candidates.slice(0, maxIcons);
   const cardsIcon = maxIcons > ids.length;
   const overflow = [...new Set([...candidates.filter((id) => !ids.includes(id)), ...[...tools.values()].filter((tool) => tool.menu !== false && !ids.includes(tool.id)).map((tool) => tool.id)])].map((id) => tools.get(id)!);
-  const { sessionTab: hasSessionTab, shown: cards } = useCardColumn();
+  const column = useCardColumn();
+  const hasSessionTab = column.sessionTab;
+  const cardsOver = useShellView((s) => s.cardsOver);
+  const cards = column.shown || (column.place === 'line' && cardsOver === column.session);
+  const item = (tool: (typeof overflow)[number]) => (
+    <SurfaceContext key={tool.id} toolId={tool.id}>
+      <DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} textValue={tool.title} onSelect={() => toggleSurface(tool.id)}>
+        <tool.icon className="size-4 text-fg-muted" />
+        {tool.title}
+        <Shortcut action={SURFACE_ACTIONS[tool.id]} />
+      </DropdownMenu.Item>
+    </SurfaceContext>
+  );
   return (
     <div data-surface-row role="toolbar" aria-label="Session surfaces" className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-      {cardsIcon && <IconButton label="Session cards" action="panel.toggle" pressed={cards} unavailable={hasSessionTab ? null : COPY.cardsNoSession} onClick={toggleSessionCards}><CardsIcon /></IconButton>}
+      {cardsIcon && <span data-cards-icon="" className="contents"><IconButton label="Session cards" action="panel.toggle" pressed={cards} unavailable={hasSessionTab ? null : COPY.cardsNoSession} onClick={toggleSessionCards}><CardsIcon /></IconButton></span>}
       {ids.map((id) => {
         const tool = tools.get(id)!;
         const ToolIcon = tool.icon;
@@ -226,15 +253,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
         <DropdownMenu.Trigger asChild><IconButton label="More surfaces"><MoreIcon /></IconButton></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} onCloseAutoFocus={keepHandOver} className={MENU}>
           <DropdownMenu.Label className="px-2 py-1.5 text-ui-sm font-medium text-fg-muted">Session tools</DropdownMenu.Label>
-          {overflow.map((tool) => (
-            <SurfaceContext key={tool.id} toolId={tool.id}>
-              <DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} textValue={tool.title} onSelect={() => toggleSurface(tool.id)}>
-                <tool.icon className="size-4 text-fg-muted" />
-                {tool.title}
-                <Shortcut action={SURFACE_ACTIONS[tool.id]} />
-              </DropdownMenu.Item>
-            </SurfaceContext>
-          ))}
+          <Offered tools={overflow.filter((tool) => !tool.page)}>{(offered) => offered.map(item)}</Offered>
           {!cardsIcon && <DropdownMenu.Item disabled={!hasSessionTab} className={ITEM} onSelect={toggleSessionCards} textValue="Session cards"><CardsIcon className="size-4 text-fg-muted" />Session cards<Shortcut action="panel.toggle" /></DropdownMenu.Item>}
           {overflowControls}
           {held.filter((tab) => !tools.has(tab.toolId)).map((tab) => <DropdownMenu.Sub key={tab.id}>
@@ -247,6 +266,11 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
           </DropdownMenu.Sub>)}
           {panes.length > 0 && <DropdownMenu.Separator className="my-1 h-px bg-border" />}
           {panes.map((pane) => <DropdownMenu.Item key={pane.id} className={ITEM} onSelect={() => session && openPaneTab(session, pane.id)}>{pane.title || pane.id}<span className="ml-auto text-fg-muted">{pane.plugin}</span></DropdownMenu.Item>)}
+          {session !== null && <Offered tools={overflow.filter((tool) => tool.page)}>{(pages) => pages.length > 0 && <>
+            <DropdownMenu.Separator className="my-1 h-px bg-border" />
+            <DropdownMenu.Label className="px-2 py-1.5 text-ui-sm font-medium text-fg-muted">{PAGES.heading}</DropdownMenu.Label>
+            {pages.map(item)}
+          </>}</Offered>}
           {overflow.length === 0 && panes.length === 0 && <DropdownMenu.Item disabled className={ITEM}>No other surfaces</DropdownMenu.Item>}
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>

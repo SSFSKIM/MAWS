@@ -16,7 +16,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import { HostCommandError, type HostEmit, type HostOn } from '@shared/host/runtime';
 import { OpLedger } from '@shared/host/op-ledger'; // P5 O10 M7
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O10 M7
-import { captureShellEnvironment, SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
+import { captureShellEnvironment, shellEnvironment, SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
 import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
 import type { C3_ENGINE_COMMANDS } from '@shared/ipc/schema/engine';
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
@@ -25,6 +25,7 @@ import type { C3_SESSION_COMMANDS, R2_SESSION_COMMANDS, EventsSnapshot } from '@
 import type { PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { notAskedMessage, RENDER_SITE_ONLY, SURFACE_CLIENT_ID, type ClientAddress } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
+import { withEffectiveWindows } from './context-window';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
 import * as controls from './controls';
 import { tellAgent } from './tell'; // the direct tell
@@ -68,7 +69,7 @@ import type { commands as HostCommands } from '@shared/ipc/schema/host'; // E11
 // E3 end
 // C10 start
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models';
-import { catalogueKey, effectiveBaseUrl, ModelsCache, modelsKey } from './models-cache';
+import { catalogueKey, effectiveBaseUrl, ModelsCache, modelsKey, type SettingsFiles } from './models-cache';
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 // C10 end
 // E8 start
@@ -191,6 +192,9 @@ export interface EngineIpcDeps {
   // perf-under-load M12's confirming review: the transcript the session is bound to now (FsService.transcriptOf), which a
   // still-reading cursor names. Absent, no transcript is named, and a rebind is not seen.
   diskTranscript?: (appSessionId: AppSessionId) => string | null;
+  // Whether the transcript's history before a cursor of `diskEvents` or `diskSeam` holds a message to the person
+  // (FsService.messageBefore): the answer's `olderMessage`. Absent, no answer says so.
+  diskMessageBefore?: (appSessionId: AppSessionId, cursor: EventId) => boolean;
   // C4 end
   // W7: whether a foreign process holds the app session's engine session now, or held it at or after `since` (C4's
   // registry); absent, never
@@ -294,7 +298,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const relayCheck = deps.checkRelay ?? ((force: boolean) => checkRelayHealth(RELAY_URL, undefined, { force }));
   const relayCached = deps.cachedRelay ?? (() => cachedRelayHealth(RELAY_URL)); // ticket 851 (the xhigh panel, scalpel-3 finding 5)
   const captureEnv = deps.captureEnv ?? (() => captureShellEnvironment());
-  const binaryProbe = deps.binaryProbe ?? createBinaryProbe({ captureEnv }); // W13: the installed binary, per call
+  const binaryProbe = deps.binaryProbe ?? createBinaryProbe({ captureEnv, ...(deps.captureEnv === undefined && { shellAnswered: () => shellEnvironment().answered() }) }); // W13: the installed binary, per call
   // E8 start: the engine's plugin CLI, run by the binary a launch would run under the captured environment; after a
   // successful mutation it reloads every ready session, applying each answer to that session's status (D-4, D-13)
   const plugins = new PluginsRunner({
@@ -639,7 +643,18 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
   };
-  handle('session.events', async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional }) => {
+  // An answer that names older history says whether that history holds a message to the person, so a window that shows
+  // none still knows. Left off a bounded answer it would put past its bound.
+  const withOlderMessage = (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null): EventsSnapshot => {
+    if (page.earlier === undefined || deps.diskMessageBefore?.(id, page.earlier) !== true) return page;
+    const answer: EventsSnapshot = { ...page, olderMessage: true };
+    return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
+  };
+  handle('session.events', async (input) => {
+    const page = await eventsOf(input);
+    return withOlderMessage(input.appSessionId as AppSessionId, page, input.maxBytes ?? null);
+  });
+  const eventsOf = async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional }: CommandInput<'session.events'>): Promise<EventsSnapshot> => {
     await adopted(appSessionId); // P5 O16 M4
     notHidden(appSessionId); // ticket 851, M2's review
     const id = appSessionId as AppSessionId;
@@ -671,7 +686,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const agent = request.agentId ?? null;
     if (agent !== null) return { ...page, events: agentSlice(page.events, agent, null) };
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
-  });
+  };
   handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row
@@ -930,11 +945,21 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl }) =>
     bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId).client, { serverName, callbackUrl }), { ok: true as const }))),
   );
+  // Each row with the context window a session in `cwd` would run it with (context-window.ts), worked out at every answer
+  // and never cached: the settings it comes from change under a list that does not.
+  const windowed = async <M extends { value: string }>(models: readonly M[], cwd: string | null, files?: SettingsFiles): Promise<M[]> => {
+    try {
+      return await withEffectiveWindows(models, { env: await captureEnv(), cwd, systemRoot: deps.systemRoot, files });
+    } catch (error) {
+      log(`the models' context windows were not worked out (${error instanceof Error ? error.message : String(error)})`);
+      return [...models];
+    }
+  };
   // C10 start: every list_models answer also refreshes the catalogue cache
   handle('session.listModels', async (input) => {
     const answer = await read('list_models')(input);
     updateModels(input.appSessionId as AppSessionId, answer.models);
-    return answer;
+    return { ...answer, models: await windowed(answer.models, sessionOf(input.appSessionId).status().cwd) };
   });
   // C10 end
   handle('session.getSessionCost', read('get_session_cost'));
@@ -953,17 +978,19 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // its launch is keyed), and while that cannot be resolved the direct one without a gateway model (no gateway list).
   handleC10('engine.models', async (input): Promise<ModelCatalogue> => {
     const { refresh, cwd } = input;
-    const machine = input.route === 'machine' ? await effectiveBaseUrl({ env: await captureEnv(), cwd: cwd ?? null, systemRoot: deps.systemRoot }).catch(() => null) : null;
+    const files: SettingsFiles = new Map(); // each settings file parsed once for this answer
+    const machine = input.route === 'machine' ? await effectiveBaseUrl({ env: await captureEnv(), cwd: cwd ?? null, systemRoot: deps.systemRoot, files }).catch(() => null) : null;
     const gateway = input.route === undefined ? input.gateway : input.route !== 'machine' ? input.route : machine?.kind === 'resolved' ? legacyRouteOf(machine.baseUrl, RELAY_URL) : 'direct';
-    const catalogue = await answerModels(refresh, gateway, cwd);
-    return input.route === 'machine' && machine?.kind !== 'resolved' ? { ...catalogue, models: catalogue.models.filter((model) => !isGatewayModel(model.value)) } : catalogue;
+    const catalogue = await answerModels(refresh, gateway, cwd, files);
+    const listed = input.route === 'machine' && machine?.kind !== 'resolved' ? catalogue.models.filter((model) => !isGatewayModel(model.value)) : catalogue.models;
+    return { ...catalogue, models: await windowed(listed, cwd ?? null, files) };
   });
-  const answerModels = async (refresh: boolean, gateway: 'gateway' | 'direct' | undefined, cwd: string | undefined): Promise<ModelCatalogue> => {
+  const answerModels = async (refresh: boolean, gateway: 'gateway' | 'direct' | undefined, cwd: string | undefined, files?: SettingsFiles): Promise<ModelCatalogue> => {
     await modelsLoaded;
     // W13: the version the next launch would run, as the binary probe answers it (the tested one while none answers)
     const version = gateway === undefined ? TESTED_ENGINE_VERSION : ((await binaryProbe()).version ?? TESTED_ENGINE_VERSION);
     const route = gateway === undefined ? undefined : modelsKey(version, gateway);
-    const key = gateway === undefined || cwd === undefined ? route : await catalogueKey(version, gateway, { env: await captureEnv(), cwd });
+    const key = gateway === undefined || cwd === undefined ? route : await catalogueKey(version, gateway, { env: await captureEnv(), cwd, files });
     const ready = await Promise.all(
       table
         .list()

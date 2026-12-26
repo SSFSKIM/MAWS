@@ -478,7 +478,7 @@ export type BoardUnreadableRead = Extract<BoardRead, { ok: false }>;
 export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unavailable' | 'failed' }) {
   if ('trouble' in props) return <InPlace note={props.trouble} first={props.trouble === 'unavailable' ? W.servicesDown : W.noAnswer} />;
   const { read } = props;
-  return <InPlace note={read.why} first={W.unreadable[read.why]} second={read.why === 'unreadable' || read.why === 'failed' ? read.detail : null} />;
+  return <InPlace note={read.why} first={W.unreadable[read.why]} second={read.why === 'unreadable' || read.why === 'failed' || read.why === 'not-runnable' ? read.detail : null} />;
 }
 
 // A part's lines at the list's head (H7's KS3, KS10, S17): nothing is kept of it, or its copy is behind and its tasks

@@ -18,7 +18,7 @@
 // register runs once the host holds that directory's lock; a utility host has none and answers every op unavailable.
 import { idleCollector } from '@shared/host/idle-collect';
 import { hostPing, type HostRegister } from '@shared/host/runtime';
-import { captureShellEnvironment, invalidateShellEnvironment } from '@shared/host/shell-env';
+import { captureShellEnvironment, invalidateShellEnvironment, shellEnvironment } from '@shared/host/shell-env';
 import { baseEnvironment, terminalEnvironment } from './env';
 import { openPtyOpsLedger, ptyOps } from './ops';
 import { createPtyTable, type PtyTable } from './table';
@@ -45,6 +45,8 @@ export function ptyHostRegister({ hostVersion, capture = captureShellEnvironment
     // the start's entry, once its login-shell capture is behind it (no pty can live before: a spawn waits on it)
     void start.catch(() => {}).then(() => idle.set(ptys.quiet()));
     table = ptys;
+    // a shell too slow for the start's environment, or for a recapture's: the next terminal has its own once it answers
+    shellEnvironment().onAnswer(() => ptys.setEnvironment(environment()));
     on('pty.ping', async () => hostPing(hostVersion));
     on('pty.spawn', (input) => ptys.spawn(input));
     on('pty.write', async (input) => ptys.write(input));
@@ -63,7 +65,7 @@ export function ptyHostRegister({ hostVersion, capture = captureShellEnvironment
     on('pty.idle', (input) => ptys.idle(input));
     // P5 O2 M4: answered at once; the capture runs (within its own bound) behind it
     on('pty.recaptureEnv', async () => {
-      invalidateShellEnvironment(); // the cached capture is the start's; this one is fresh
+      invalidateShellEnvironment(); // the answer held is the start's; this one is fresh
       ptys.setEnvironment(environment());
     });
   };

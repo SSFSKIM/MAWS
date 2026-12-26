@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createChannelsService, type ChannelsService } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const FAKE = join(__dirname, '..', '..', '..', 'test', 'support', 'fake-sminos-fleet.mjs');
 const PARENT = '6d000000-0000-4000-8000-0000000000ee';
@@ -45,7 +46,7 @@ const runs = (): Array<{ argv: string[]; home: string; parent: string | null; in
 function make(): ChannelsService {
   service = createChannelsService({
     home: Promise.resolve(join(root, 'sminos')),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_FLEET: files, CLAUDE_CODE_SESSION_ID: PARENT }),
+    shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_FLEET: files, CLAUDE_CODE_SESSION_ID: PARENT }),
     env: { MAWS_SMINOS_CLI: command },
     configHome: Promise.resolve(join(root, 'claude')),
     locate: { underTest: true },

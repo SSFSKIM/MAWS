@@ -36,6 +36,7 @@ export function binaryInfoOf(check: BinaryCheck): BinaryInfo {
 export interface BinaryProbeDeps {
   run?: (path: string, timeoutMs: number, env: Record<string, string> | undefined) => Promise<string>; // the stdout of `<path> --version` in env (undefined: the host's own)
   captureEnv?: () => Promise<Record<string, string>>; // the login shell's environment: the PATH lookup's and `--version`'s; without it, the host's own
+  shellAnswered?: () => boolean; // whether that is the shell's own answer yet; absent, it is
   home?: string;
   env?: Record<string, string | undefined>; // the host's own: MAWS_E2E, MAWS_E2E_ENGINE_BIN
   now?: () => number;
@@ -60,6 +61,7 @@ async function candidateOf(deps: {
   home: string;
   env: Record<string, string | undefined>;
   shellEnv: () => Promise<Record<string, string> | undefined>;
+  shellAnswered: () => boolean;
 }): Promise<{ path: string } | { path: string; error: string }> {
   const { binaryPath } = getBinaryConfig();
   if (binaryPath !== null) return { path: binaryPath };
@@ -74,6 +76,7 @@ async function candidateOf(deps: {
     const onPath = join(dir, 'claude');
     if (await executable(onPath)) return { path: onPath };
   }
+  if (!deps.shellAnswered()) return { path: installed, error: 'MAWS is still reading your shell’s settings, which say where Claude Code is. Try again in a moment.' };
   return { path: installed, error: `Claude Code is not installed: nothing at ${installed} and no claude on your login shell's PATH. Install it, or choose a binary in Settings › Engine.` };
 }
 
@@ -90,7 +93,7 @@ export function createBinaryProbe(deps: BinaryProbeDeps = {}): () => Promise<Bin
     const fail = (path: string, error: string): BinaryCheck => ({ path, testedVersion: TESTED_ENGINE_VERSION, version: null, ok: false, error, declaresSystemPromptSnapshot: false /* P2-C */, declaresAwaitInitialize: false /* P5 O16 */ });
     let captured: Promise<Record<string, string> | undefined> | undefined; // read at most once a call, only when needed
     const shellEnv = () => (captured ??= deps.captureEnv ? deps.captureEnv() : Promise.resolve(undefined));
-    const candidate = await candidateOf({ home, env, shellEnv });
+    const candidate = await candidateOf({ home, env, shellEnv, shellAnswered: deps.shellAnswered ?? (() => true) });
     if ('error' in candidate) return fail(candidate.path, candidate.error);
     let path: string;
     let key: string;

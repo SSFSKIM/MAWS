@@ -15,10 +15,10 @@ import type { TranscriptEntry } from '../../../stores/transcript';
 import { findPartsOf, type CallLineOf } from '../../model/find';
 import type { Row } from '../../model/rows';
 import { asksAsRun } from '../../surface/adapters';
-import { heldAlone, runOfOneWords } from '../../surface/Tools';
+import { heldAlone } from '../../surface/Tools';
 import { blockedStateOf, cellLineWords, drawnCell, waitsForApproval } from '../cells/CellLine';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type TranscriptContextValue } from '../context';
-import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow';
+import { RelayedMessageRow, ToHumanMessageRow } from '../../../owner/to-human/MessageRow';
 import { assistantPresentation } from '../../../owner/to-human/Presenter';
 import { ReportOnly } from '../../../owner/view/Message';
 import { AssistantDrawing } from '../../surface/Rows';
@@ -45,6 +45,7 @@ function ownDrawing(row: Row): ReactNode {
     case 'assistant_text':
       return createElement(ReportOnly, { value: row.reportOnly === true }, row.cut ? createElement(CutTextRow, { row }) : createElement(AssistantDrawing, { row, presentation: assistantPresentation(row.markdown), forHuman: false }));
     case 'to_human': return createElement(ToHumanMessageRow, { row });
+    case 'relayed': return createElement(RelayedMessageRow, { row });
     case 'local_command': return createElement(LocalCommandRow, { row });
     default: return null; // no other kind has a part read from its drawing
   }
@@ -78,13 +79,13 @@ export interface CallLineContext {
   variant: 'session' | 'child';
 }
 /** A call's drawn line as `CellLine` draws it, through the selectors it reads: its blocked state, whether it waits, and,
- *  for a call alone that is read as its run, its run of one's words (held or not). */
+ *  for a call alone in its run, whether it is held. */
 export function callLineOf({ entry, attention, session, variant }: CallLineContext): CallLineOf {
   const waitingCalls: ReadonlyMap<ToolUseId, AttentionItem> = session === null ? new Map() : selectWaitingByCall(attention, session);
   return (model, peers, standalone) => {
     const cell = drawnCell(model, blockedStateOf(entry, model));
     const alone = standalone && asksAsRun(model) ? (model as Extract<Row, { kind: 'cell' }>) : null;
     const held = alone !== null && alone.turnId !== null && heldAlone(alone, variant, waitingCalls, entry?.state.turns.get(alone.turnId));
-    return cellLineWords(cell, peers, { waiting: waitsForApproval(attention, session, cell), label: alone === null ? undefined : runOfOneWords(alone, held) }).text;
+    return cellLineWords(cell, peers, { waiting: waitsForApproval(attention, session, cell), held }).text;
   };
 }

@@ -7,6 +7,8 @@
 // - A read is watched while a surface shows it (`watchLibrary*`, or the `useLibrary*` hooks), read at its first watch
 //   and again at every change. A failed read keeps the last good answer beside the refusal's message, so a list does not
 //   empty while the index is briefly unavailable; the next change, or `refreshLibrary` (a Retry), reads again.
+// - A read the machine was too busy to answer goes again by itself while a surface watches it, after a pause that grows,
+//   and says nothing meanwhile: the failure stands until an answer comes.
 // - Each read takes a ticket: an answer lands only when no newer read of the same key started after it.
 // - A read nobody watches keeps its last answer, shown at once (and read again) when a surface watches it again, so
 //   switching back to a view does not flash empty; past UNWATCHED_KEPT such reads the oldest is forgotten.
@@ -24,6 +26,7 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactKey } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
+import { busyPause } from '../ipc/busy';
 
 const UNWATCHED_KEPT = 16;
 
@@ -73,28 +76,54 @@ export const instructionsKey = (machine: MachineRef = ipc.localMachine): string 
 
 // ---- reads -------------------------------------------------------------------------------------------------------------
 
-type Reader = (client: MawsBridge) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }>;
+type Reader = (client: MawsBridge) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string; code?: string } }>;
 
 const readers = new Map<string, Reader>(); // every key read, how to read it again
 const machineOfKey = new Map<string, MachineRef>();
 const watchers = new Map<string, number>();
 const unwatched: string[] = []; // keys nobody watches, oldest first
 const tickets = new Map<string, number>();
+const tries = new Map<string, { failures: number; timer: ReturnType<typeof setTimeout> | null }>(); // reads the machine was too busy to answer
 let lastTicket = 0;
 
 function setRead(key: string, next: (read: LibraryRead<unknown>) => LibraryRead<unknown>): void {
   library.setState((s) => ({ reads: new Map(s.reads).set(key, next(s.reads.get(key) ?? IDLE)) }));
 }
 
-function read(key: string, client: MawsBridge): void {
+function rest(key: string): void {
+  const held = tries.get(key);
+  if (held?.timer != null) clearTimeout(held.timer);
+  tries.delete(key);
+}
+function againLater(key: string, client: MawsBridge): void {
+  const failures = (tries.get(key)?.failures ?? 0) + 1;
+  rest(key);
+  if (!watchers.has(key)) return;
+  const wait = () => setTimeout(() => {
+    const held = tries.get(key);
+    if (held === undefined) return;
+    if (document.visibilityState === 'hidden') held.timer = wait(); // nobody looks: not asked, and looked at again after the same pause
+    else {
+      held.timer = null;
+      read(key, client, true);
+    }
+  }, busyPause(failures));
+  tries.set(key, { failures, timer: wait() });
+}
+
+// `quiet`: a try of its own, which the surface is not told of
+function read(key: string, client: MawsBridge, quiet = false): void {
   const reader = readers.get(key);
   if (!reader) return;
+  if (!quiet) rest(key);
   const ticket = ++lastTicket;
   tickets.set(key, ticket);
-  setRead(key, (r) => ({ ...r, status: 'reading' }));
+  if (!quiet) setRead(key, (r) => ({ ...r, status: 'reading' }));
   void reader(client).then((result) => {
     if (tickets.get(key) !== ticket || !readers.has(key)) return;
     setRead(key, (r) => (result.ok ? { status: 'ready', value: result.value, error: null } : { ...r, status: 'error', error: result.error.message }));
+    if (!result.ok && result.error.code === 'timeout') againLater(key, client);
+    else rest(key);
   });
 }
 
@@ -130,6 +159,7 @@ function watch(key: string, reader: Reader, on: MachineRef, client: MawsBridge):
       return;
     }
     watchers.delete(key);
+    rest(key);
     unwatched.push(key);
     while (unwatched.length > UNWATCHED_KEPT) forget(unwatched.shift() as string);
   };
@@ -263,5 +293,6 @@ export function resetLibrary(): void {
   watchers.clear();
   unwatched.length = 0;
   tickets.clear();
+  for (const key of [...tries.keys()]) rest(key);
   library.setState({ reads: new Map() });
 }

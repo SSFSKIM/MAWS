@@ -31,7 +31,7 @@ import { createSession, focusedProject, useSessionCreatorRegistered } from '../k
 import { prefillComposer, type Prefill } from '../stores/composer';
 import { placeOf, useLayout } from '../stores/layout';
 import { useSettings } from '../stores/settings';
-import { createArtifact, openArtifactTab } from './actions';
+import { createArtifact, useOpenArtifact } from './actions';
 import { askClaudePrefill, GROUP_COPY, KIND_BLURBS, KIND_LABELS, LIBRARY_PAGE as P, SPACE_COPY, untitledTitle } from './copy';
 import { toastFailure } from './dialogs';
 import { QuietSpinner, WaitingWords } from '../ui/spinner';
@@ -64,18 +64,19 @@ const CheckIcon = () => (
 );
 
 // Made, then opened in a tab when its kind has an editor to show it.
-async function make(input: Parameters<typeof createArtifact>[0]): Promise<void> {
+type Open = ReturnType<typeof useOpenArtifact>;
+async function make(open: Open, input: Parameters<typeof createArtifact>[0]): Promise<void> {
   const result = await createArtifact(input);
   if (!result.ok) return toastFailure(result.error.message);
-  if (artifactEditorFor(result.value.kind)) openArtifactTab(result.value.id, undefined, ipc.localMachine);
+  if (artifactEditorFor(result.value.kind)) open(result.value.id, ipc.localMachine);
 }
 
-async function addFile(spaceId: string | null): Promise<void> {
+async function addFile(open: Open, spaceId: string | null): Promise<void> {
   const picked = await ipc.invoke('layout.pickFiles', { kind: 'files', directory: null, multiple: false, pathsOnly: true });
   if (!picked.ok) return toastFailure(picked.error.message);
   const file = picked.value.files[0];
   if (!file) return; // cancelled
-  await make({ kind: 'file', title: file.name, content: { path: file.path }, ...(spaceId !== null && { spaceId }) });
+  await make(open, { kind: 'file', title: file.name, content: { path: file.path }, ...(spaceId !== null && { spaceId }) });
 }
 
 // The opening words, then one pasted chip carrying the Space's instructions (§E.3).
@@ -164,6 +165,7 @@ function KindCard(props: { kind: (typeof CARD_KINDS)[number]; spaceId: string | 
   const { kind, spaceId, space, spaceKnown, system, instructions } = props;
   const editor = useArtifactEditor(kind);
   const creator = useSessionCreatorRegistered();
+  const open = useOpenArtifact();
   const [starting, setStarting] = useState(false);
   const ids = useId();
   const label = KIND_LABELS[kind];
@@ -200,7 +202,7 @@ function KindCard(props: { kind: (typeof CARD_KINDS)[number]; spaceId: string | 
           type="button"
           disabled={!spaceKnown}
           aria-label={P.blankOf(kind)}
-          onClick={() => void make({ kind, title: untitledTitle(kind), ...(spaceId !== null && { spaceId }), ...(system && { designSystemId: system.id }) })}
+          onClick={() => void make(open, { kind, title: untitledTitle(kind), ...(spaceId !== null && { spaceId }), ...(system && { designSystemId: system.id }) })}
           className="absolute top-3 right-2 inline-flex h-6 items-center rounded-sm px-1.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-active hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent"
         >
           {P.blank}
@@ -215,6 +217,7 @@ function KindCard(props: { kind: (typeof CARD_KINDS)[number]; spaceId: string | 
 function More({ spaceId, space, spaceKnown, instructions }: { spaceId: string | null; space: LibrarySpace | undefined; spaceKnown: boolean; instructions: string | undefined }) {
   const canAsk = useSessionCreatorRegistered() && spaceKnown;
   const systemEditor = useArtifactEditor('design_system');
+  const open = useOpenArtifact();
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
@@ -243,7 +246,7 @@ function More({ spaceId, space, spaceKnown, instructions }: { spaceId: string | 
                   <DropdownMenu.Item
                     disabled={!spaceKnown}
                     className={MENU_ITEM}
-                    onSelect={() => void make({ kind: 'design_system', title: untitledTitle('design_system'), ...(spaceId !== null && { spaceId }) })}
+                    onSelect={() => void make(open, { kind: 'design_system', title: untitledTitle('design_system'), ...(spaceId !== null && { spaceId }) })}
                   >
                     {P.blank}
                   </DropdownMenu.Item>
@@ -255,7 +258,7 @@ function More({ spaceId, space, spaceKnown, instructions }: { spaceId: string | 
             <KindIcon kind="html" className="size-3.5 text-fg-muted" />
             {KIND_LABELS.html}
           </DropdownMenu.Item>
-          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void addFile(spaceId)}>
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void addFile(open, spaceId)}>
             <KindIcon kind="file" className="size-3.5 text-fg-muted" />
             {P.addFile}
           </DropdownMenu.Item>

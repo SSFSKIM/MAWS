@@ -43,8 +43,8 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import type { ChannelEvent, ChannelHost, ChannelMachine, ChannelRecipients, ChannelSession, ChannelWord, OrgMember } from '@shared/ipc/schema/org';
 import { noticeSender } from 'org-protocol';
-import { waitsOnAnswer } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
+import { waitingRequests } from '@shared/attention/waiting';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SheetSummary } from '@shared/sheet/model';
@@ -281,7 +281,7 @@ export function waitingFor(input: ProjectSessions & { bySession: ReadonlyMap<App
   const out: AttentionItem[] = [];
   for (const [appSessionId, items] of input.bySession) {
     if (!holds(appSessionId)) continue;
-    out.push(...items.filter((item) => waitsOnAnswer(item) && (!input.greyed.has(appSessionId) || input.answerable?.has(item.id) === true)));
+    out.push(...waitingRequests(items).filter((item) => !input.greyed.has(appSessionId) || input.answerable?.has(item.id) === true));
   }
   return out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 }

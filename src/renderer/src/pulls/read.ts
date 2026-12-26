@@ -30,8 +30,10 @@ export function usePullsChanged(): void {
 
 const SHOWN = { staleTime: 10_000, refetchOnMount: 'always', refetchOnWindowFocus: true, refetchIntervalInBackground: false } as const;
 
-export const useList = (finished: boolean, also: string[]) =>
-  useCommand('pulls.list', { finished, also, again: false }, { ...SHOWN, refetchInterval: EVERY_MS, placeholderData: keepPreviousData });
+export const useList = (finished: boolean, also: string[]) => {
+  const enabled = useShown(); // as `useView`: the list is a tab too
+  return useCommand('pulls.list', { finished, also, again: false }, { ...SHOWN, enabled, refetchInterval: EVERY_MS, placeholderData: keepPreviousData });
+};
 
 /** This Mac's projects and their repositories, from their folders alone: for a view that stands without the list. */
 export const useProjects = (enabled: boolean) => useCommand('pulls.projects', {}, { enabled, staleTime: EVERY_MS });

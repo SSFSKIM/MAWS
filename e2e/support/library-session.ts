@@ -83,7 +83,7 @@ export async function startSessionCase(build: (cwd: string) => SideJournal[], en
     const parent = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
     value(await invoke(page, 'session.intent.patch', { appSessionId: parent, patch: { gateway: 'direct' } }));
     value(await invoke(page, 'session.start', { appSessionId: parent, message: { content: FIRST_PROMPT, display: FIRST_PROMPT }, options: {} }));
-    await expect(page.locator('[data-region="main"]').getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-region="main"] [data-transcript-scroller]').getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
     await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: parent as never })).turn, { timeout: 10_000 }).toBeNull();
     return { maws, page, repo, parent, cleanup };
   } catch (error) {

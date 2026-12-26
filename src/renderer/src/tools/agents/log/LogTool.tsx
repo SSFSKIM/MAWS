@@ -8,6 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
 import { Mark } from '../../../ui/Mark';
 import { NamedGlyph } from '../../../ui/glyph';
+import { Standing } from '../../../ui/standing';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
 import { agentWorkClient } from '../client';
@@ -123,8 +124,8 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
   const suffix = s.restored ? null : s.path !== null ? basename(s.path) : s.title;
   useEffect(() => setTitle(suffix), [setTitle, suffix]);
 
-  if (s.restored) return <Note>{LOG_COPY.notRestored}</Note>;
-  if (s.path === null) return <Note>{LOG_COPY.noFile}</Note>;
+  if (s.restored) return <Standing state={{ kind: 'nothing', title: LOG_COPY.notRestored }} />;
+  if (s.path === null) return <Standing state={{ kind: 'nothing', title: LOG_COPY.noFile }} />;
   const refused = s.error !== null && s.window === null;
   return (
     <div data-log className="flex h-full min-h-0 flex-col">
@@ -148,13 +149,13 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
         </div>
         <PathLine path={s.path} />
       </header>
-      {refused ? <p className="p-3.5 text-ui text-danger">{LOG_COPY.refused(s.error!)}</p> : <Pages state={state} snapshot={s} />}
+      {s.window !== null ? (
+        <Pages state={state} snapshot={s} />
+      ) : (
+        <Standing state={refused && !s.loading ? { kind: 'failed', title: LOG_COPY.failed, reason: s.error, retry: () => void state.loadMore() } : { kind: 'reading', what: LOG_COPY.reading }} className="flex-1" />
+      )}
     </div>
   );
-}
-
-function Note({ children }: { children: string }) {
-  return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{children}</p>;
 }
 
 // The copy button's tooltip says what the last copy did, then returns to `Copy path` after a moment. A clipboard that

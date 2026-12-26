@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,12 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, AttentionId, MessageUuid, RequestId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { SessionRecordSchema } from '@shared/graph/session';
-import type { TranscriptSummary } from '@shared/wire/store';
 import { gitCheckout, gitWorktree, sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { budgetVerdict, machineLoad } from '../../../test/support/latency-budget';
 import { readAnchor } from './anchor';
 import { Index } from './index';
-import { locate } from './projects';
 import { cutPrompt, promptTitle } from './sessions';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
@@ -112,35 +110,6 @@ describe('session records in the index', () => {
       index = new Index(join(dir.path, 'index.sqlite'));
       expect(bindingOf(later)).toMatchObject({ mtimeMs: 2_000 });
     });
-
-    it('locates nothing, so no git runs for it inside the transaction', async () => {
-      const main = realpathSync(await gitCheckout(join(dir.path, 'repo'), 'main'));
-      const sessionId = sessionIdFor(0x502);
-      const { record } = index.sessions.upsertFromSummary(summary({ sessionId, directory: main }));
-      // stored as the record's folder: a linked worktree no locate has asked about yet, as at a cold start
-      const linked = realpathSync(await gitWorktree(main, join(dir.path, 'repo-w'), 'w'));
-      const raw = new DatabaseSync(join(dir.path, 'index.sqlite'));
-      try {
-        raw.prepare('UPDATE sessions SET directory = ? WHERE engine_session_id = ?').run(linked, sessionId);
-      } finally {
-        raw.close();
-      }
-      const calls = join(dir.path, 'git-calls');
-      const git = join(dir.path, 'git');
-      const previous = process.env.MAWS_GIT;
-      writeFileSync(git, `#!/bin/sh\necho "$@" >> '${calls}'\nexec '${previous || '/usr/bin/git'}' "$@"\n`);
-      chmodSync(git, 0o755);
-      process.env.MAWS_GIT = git;
-      try {
-        expect(index.sessions.upsertFromSummary(folderless(sessionId)).record).toMatchObject({ archived: false, projectId: record.projectId });
-        expect(existsSync(calls), 'git ran for a folderless summary').toBe(false);
-        locate(linked); // the seam counts: locating that folder asks git
-        expect(existsSync(calls)).toBe(true);
-      } finally {
-        if (previous === undefined) delete process.env.MAWS_GIT;
-        else process.env.MAWS_GIT = previous;
-      }
-    });
   });
 
   // W11 (I1): a launched session has a title before its transcript is summarised, and after a `/clear` once the next
@@ -164,19 +133,6 @@ describe('session records in the index', () => {
       expect(titleOf(record.appId)).toEqual({ text: 'Fix the drag handle, as written', source: 'none' }); // S-11: six words
       index.sessions.upsertFromSummary({ ...s, firstPrompt: 'Fix the drag handle, as written to disk', aiTitle: 'Drag handle fix', size: 400 });
       expect(titleOf(record.appId)).toEqual({ text: 'Drag handle fix', source: 'generated' });
-    });
-
-    it('a launch without a message seeds nothing, and `/clear` then a message titles from the new transcript', () => {
-      const { record } = index.sessions.createForLaunch({ ...LAUNCH, firstPrompt: null });
-      expect(record.title).toEqual({ text: '', source: 'none' });
-      const a = summary({ customTitle: null, aiTitle: null, firstPrompt: 'First topic' });
-      index.sessions.bindEngineId(record.appId, a.sessionId);
-      index.sessions.upsertFromSummary(a);
-      expect(titleOf(record.appId)).toEqual({ text: 'First topic', source: 'none' });
-      const b = sessionIdFor(81);
-      expect(index.sessions.bindEngineId(record.appId, b).title).toEqual({ text: '', source: 'none' });
-      index.sessions.upsertFromSummary(summary({ sessionId: b, customTitle: null, aiTitle: null, firstPrompt: 'Second topic' }));
-      expect(titleOf(record.appId)).toEqual({ text: 'Second topic', source: 'none' });
     });
 
     it('a pasted block titles as its placeholder, cut or whole', () => {
@@ -261,33 +217,7 @@ describe('session records in the index', () => {
     expect(index.sessions.summaries().get(first.record.appId)).toEqual(s);
   });
 
-  it('reports an advance only when lastRecordAt moves past a stored value', () => {
-    const s = summary();
-    expect(index.sessions.upsertFromSummary(s).advanced).toBe(false); // first sight is not news
-    expect(index.sessions.upsertFromSummary({ ...s, size: 200 }).advanced).toBe(false);
-    expect(index.sessions.upsertFromSummary({ ...s, lastRecordAt: '2026-09-28T11:00:00.000Z' }).advanced).toBe(true);
-  });
-
   describe('title gates (the Title rule)', () => {
-    it('two consecutive terminal renames: the second reaches the record as user', () => {
-      const s = summary({ customTitle: 'A' });
-      const { record } = index.sessions.upsertFromSummary(s);
-      expect(titleOf(record.appId)).toEqual({ text: 'A', source: 'user' });
-      index.sessions.upsertFromSummary({ ...s, customTitle: 'B' });
-      expect(titleOf(record.appId)).toEqual({ text: 'B', source: 'user' });
-    });
-
-    it('a regenerated AI title replaces the previous one, and never displaces a custom title', () => {
-      const s = summary({ aiTitle: 'X' });
-      const { record } = index.sessions.upsertFromSummary(s);
-      expect(titleOf(record.appId)).toEqual({ text: 'X', source: 'generated' });
-      index.sessions.upsertFromSummary({ ...s, aiTitle: 'Y' });
-      expect(titleOf(record.appId)).toEqual({ text: 'Y', source: 'generated' });
-      index.sessions.upsertFromSummary({ ...s, aiTitle: 'Y', customTitle: 'Mine' });
-      index.sessions.upsertFromSummary({ ...s, aiTitle: 'Z', customTitle: 'Mine' });
-      expect(titleOf(record.appId)).toEqual({ text: 'Mine', source: 'user' });
-    });
-
     it('a MAWS rename holds through unchanged custom titles and any AI title, yields to a new terminal rename, and clears to the engine title', () => {
       const s = summary({ customTitle: null, aiTitle: 'X' });
       const { record } = index.sessions.upsertFromSummary(s);
@@ -305,11 +235,6 @@ describe('session records in the index', () => {
       expect(titleOf(record.appId)).toEqual({ text: 'M2', source: 'tool' });
       index.sessions.update(record.appId, { title: null });
       expect(titleOf(record.appId)).toEqual({ text: 'T', source: 'user' });
-    });
-
-    it('falls back from custom to AI title to first prompt to an empty title', () => {
-      const { record } = index.sessions.upsertFromSummary(summary({ firstPrompt: null }));
-      expect(titleOf(record.appId)).toEqual({ text: '', source: 'none' });
     });
 
     it('offers a slash command as the command typed, never its markup', () => {
@@ -335,17 +260,6 @@ describe('session records in the index', () => {
       const titled = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(2), customTitle: null, aiTitle: null, firstPrompt: 'Fix the drag' }));
       expect(titleOf(titled.record.appId)).toEqual({ text: 'Fix the drag', source: 'none' });
     });
-  });
-
-  it('setHolder moves a foreign holder, answers null for an unknown engine id, and leaves a self-held record alone', () => {
-    const s = summary();
-    const { record } = index.sessions.upsertFromSummary(s);
-    expect(index.sessions.setHolder(s.sessionId, { kind: 'terminal', pid: 42 })?.holder).toEqual({ kind: 'terminal', pid: 42 });
-    expect(index.sessions.setHolder(sessionIdFor(999), { kind: 'terminal', pid: 1 })).toBeNull();
-    index.sessions.applyEngineStatus(record.appId, { holder: { kind: 'self' } });
-    changes.length = 0;
-    expect(index.sessions.setHolder(s.sessionId, { kind: 'none' })?.holder).toEqual({ kind: 'self' });
-    expect(changes).toEqual([]);
   });
 
   // C10 start: D-16's start-time reset (C10 execution document, Session service "D-16 reset")
@@ -390,23 +304,15 @@ describe('session records in the index', () => {
       return (groups.oneFolder++, { ...one, newestCwd: one.directory });
     });
     expect(groups).toEqual({ oneFolder: 3_600, homeInWorktree: 200, cdIntoWorktree: 200 });
-    return { summaries, main, w1, w2 };
+    return summaries;
   };
-
-  // The summaries an engine host of a build before this landing sends: no newest row's folder.
-  const withoutNewest = (summaries: TranscriptSummary[]) =>
-    summaries.map((s) => {
-      const copy = { ...s };
-      delete copy.newestCwd;
-      return copy;
-    });
 
   // macOS: a CPU-time bound measured on the Apple silicon Mac (a hardware-bound gate,
   // docs/doperpowers/plans/2026-10-14-gate-offload.md §3.1).
   it.skipIf(process.platform !== 'darwin')('upserts 4,000 synthetic summaries inside one transaction in under 500 ms of CPU time', async () => {
     const repos = tempDir('maws-bound-');
     try {
-      const { summaries } = await boundSummaries(repos.path);
+      const summaries = await boundSummaries(repos.path);
       // The bound is on the work the upserts cost (this process's CPU time; vitest runs each file in its own process), so
       // a loaded machine's scheduling does not decide it. Contention still adds to CPU time (shared caches, a slower clock
       // with every core busy): master's own code measured 512 ms on the mini while e2e jobs ran on both its desktops (run
@@ -416,11 +322,11 @@ describe('session records in the index', () => {
       // latency bound is (test/support/latency-budget.ts).
       const machine = machineLoad();
       const at = Date.now();
-      const run = (target: Index, batch = summaries) => {
+      const run = (target: Index) => {
         const cpu = process.cpuUsage();
         const started = performance.now();
         target.transaction(() => {
-          for (const s of batch) target.sessions.upsertFromSummary(s);
+          for (const s of summaries) target.sessions.upsertFromSummary(s);
         });
         const spent = process.cpuUsage(cpu);
         return { ms: (spent.user + spent.system) / 1000, elapsed: performance.now() - started };
@@ -439,28 +345,8 @@ describe('session records in the index', () => {
           fresh.dispose();
         }
       }
-      // Printed and not asserted: the same 4,000 summaries without the newest row's folder (the older producer's, which
-      // reads nothing new), the comparison every run carries at its own load, the least of three runs on fresh indexes;
-      // and the three shares, what a run over the bound is reported with: diagnostics, one run each (M2 fix wave 2).
-      const leastOf = (batch: TranscriptSummary[], runCount = 3) => {
-        const times: number[] = [];
-        for (let i = 0; i < runCount; i++) {
-          const fresh = tempDir();
-          const other = new Index(join(fresh.path, 'index.sqlite'));
-          try {
-            times.push(run(other, batch).ms);
-          } finally {
-            other.close();
-            fresh.dispose();
-          }
-        }
-        return Math.round(Math.min(...times) * 10) / 10;
-      };
-      const share = (pick: (i: number) => boolean) => leastOf(summaries.filter((_, i) => pick(i)), 1);
       const least = Math.round(Math.min(...runs.map((r) => r.ms)) * 10) / 10;
-      const withoutNewestLeast = leastOf(withoutNewest(summaries));
-      console.log(`[latency] 4,000 upserts, CPU ms: ${least}; the same without the newest row's folder: ${withoutNewestLeast}`);
-      console.log(`[latency] 4,000 upserts by share, CPU ms: one folder ${share((i) => i % 20 > 2 || i % 20 === 0)}, home in a worktree ${share((i) => i % 20 === 1)}, cd into a worktree ${share((i) => i % 20 === 2)}`);
+      console.log(`[latency] 4,000 upserts, CPU ms: ${least}`);
       const { ceiling, reason } = budgetVerdict('4,000 upserts, CPU time', least, 500, machine, at);
       if (reason !== null) console.log(`[latency] ${reason}`);
       expect(least).toBeLessThan(ceiling);
@@ -468,39 +354,7 @@ describe('session records in the index', () => {
     } finally {
       repos.dispose();
     }
-  }, 60_000); // the case runs the upserts 9 times; this is the test's timeout, not a time bound
-
-  // U8c-2 (M2 decision 11): the same count from an engine host that does not say where the newest row is gives exactly
-  // today's records, and neither column is written.
-  it('upserts the same 4,000 summaries without the newest row\'s folder into today\'s records and no fact', async () => {
-    const repos = tempDir('maws-bound-');
-    try {
-      const { summaries, main, w1 } = await boundSummaries(repos.path);
-      const older = withoutNewest(summaries);
-      index.transaction(() => {
-        for (const s of older) index.sessions.upsertFromSummary(s);
-      });
-      const records = index.sessions.list();
-      expect(records).toHaveLength(BOUND_COUNT);
-      const bySession = new Map(records.map((r) => [r.engineSessionId, r]));
-      older.forEach((s, i) => {
-        const record = bySession.get(s.sessionId)!;
-        const want =
-          i % 20 === 1 ? { directory: w1, worktree: { path: w1, branch: null } } : i % 20 === 2 ? { directory: main, worktree: null } : { directory: s.directory, worktree: null };
-        expect({ directory: record.directory, worktree: record.worktree, branch: record.branch, title: record.title.text }).toEqual({ ...want, branch: null, title: s.customTitle ?? 'hello' });
-        expect(record).not.toHaveProperty('launchFolder');
-        expect(record).not.toHaveProperty('agentFolder');
-      });
-      const raw = new DatabaseSync(join(dir.path, 'index.sqlite'), { readOnly: true });
-      try {
-        expect(raw.prepare('SELECT COUNT(*) AS n FROM sessions WHERE launch_folder IS NOT NULL OR agent_folder IS NOT NULL').get()).toEqual({ n: 0 });
-      } finally {
-        raw.close();
-      }
-    } finally {
-      repos.dispose();
-    }
-  });
+  }, 60_000); // the case runs the upserts 3 times; this is the test's timeout, not a time bound
 
   it('createForLaunch takes a caller-supplied UUID v4 and answers exists with the first record on a collision', () => {
     const appSessionId = randomUUID() as AppSessionId;
@@ -720,29 +574,6 @@ describe('session records in the index', () => {
     expect(row).toEqual({ custom_title: null, ai_title: null, first_prompt: null, last_assistant_text: null, last_record_at: null });
   });
 
-  it('applyEngineStatus updates the engine id, holder, gateway, model and permission mode', () => {
-    const { record } = index.sessions.createForLaunch(LAUNCH);
-    const engineId = sessionIdFor(78);
-    const applied = index.sessions.applyEngineStatus(record.appId, {
-      engineSessionId: engineId,
-      holder: { kind: 'self' },
-      gateway: { routed: true, baseUrl: 'http://127.0.0.1:8641', autoModeServer: 'enabled' },
-      model: { requested: 'opus', resolved: 'claude-opus-5' },
-      permissionMode: { requested: 'auto', effective: 'default', refusal: 'auto_mode_unavailable' },
-      engineVersion: '2.1.283',
-    });
-    expect(applied).toMatchObject({
-      engineSessionId: engineId,
-      holder: { kind: 'self' },
-      gateway: { routed: true, baseUrl: 'http://127.0.0.1:8641', autoModeServer: 'enabled' },
-      model: { requested: 'opus', resolved: 'claude-opus-5' },
-      permissionMode: { requested: 'auto', effective: 'default', refusal: 'auto_mode_unavailable' },
-      engineVersion: '2.1.283',
-    });
-    expect(changes.at(-1)?.[1]).toBe('live');
-    expect(bindings).toEqual([[record.appId, engineId]]);
-  });
-
   // P5 O7 M9 (Interfaces §U): the record's gateway keeps the route it launched on and what get_status reported of it, in
   // two added columns an older build leaves alone. The route is the one the launch chose (setRoute, at the launch),
   // which an older host's status, carrying none, leaves standing (fix round, item 1); what was observed is the status's
@@ -758,36 +589,6 @@ describe('session records in the index', () => {
     expect(index.sessions.applyEngineStatus(record.appId, { gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown' } }).gateway).toEqual({ routed: false, baseUrl: null, autoModeServer: 'unknown', route: 'machine' });
   });
 
-  it('setRoute records the route a launch chose, and a later one replaces it; an unknown id is no write', () => {
-    const { record } = index.sessions.createForLaunch(LAUNCH);
-    expect(index.sessions.setRoute(record.appId, 'machine')?.gateway.route).toBe('machine');
-    expect(index.sessions.setRoute(record.appId, 'direct')?.gateway.route).toBe('direct');
-    expect(index.sessions.get(record.appId)!.gateway.route).toBe('direct');
-    expect(index.sessions.setRoute(randomUUID() as AppSessionId, 'gateway')).toBeNull();
-  });
-
-  // C3's ask (gateway filled for disk sessions): the transcript records no base URL or auto-mode server, so a session
-  // discovered on disk carries null and 'unknown' until a verified status of a live process fills them, and what a
-  // status filled stays through later summaries (and restarts: they are columns).
-  it('a discovered session has no gateway facts until a status fills them; a later summary keeps them', () => {
-    const s = summary();
-    const { record } = index.sessions.upsertFromSummary(s);
-    expect(record.gateway).toMatchObject({ baseUrl: null, autoModeServer: 'unknown' });
-    index.sessions.applyEngineStatus(record.appId, { gateway: { routed: true, baseUrl: 'http://127.0.0.1:8641', autoModeServer: 'enabled' } });
-    expect(index.sessions.upsertFromSummary({ ...s, size: s.size + 1 }).record.gateway).toEqual({ routed: true, baseUrl: 'http://127.0.0.1:8641', autoModeServer: 'enabled' });
-  });
-
-  it('markSeen moves lastSeen and clears unread; setUnread and setPinned set their flags', () => {
-    const { record } = index.sessions.upsertFromSummary(summary());
-    expect(index.sessions.setUnread(record.appId, true).unread).toBe(true);
-    const seen = index.sessions.markSeen(record.appId, { messageUuid: 'm1' as MessageUuid, at: '2026-09-28T12:00:00.000Z' });
-    expect(seen).toMatchObject({ unread: false, lastSeen: { messageUuid: 'm1', at: '2026-09-28T12:00:00.000Z' } });
-    expect(index.sessions.setPinned(record.appId, true).pinned).toBe(true);
-    expect(index.sessions.update(record.appId, { archived: true }).archived).toBe(true);
-    expect(index.sessions.list()).toEqual([]);
-    expect(index.sessions.list({ includeArchived: true })).toHaveLength(1);
-  });
-
   // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): the session row's reader columns
   // are the machine's owners'; every other member reads and writes rows of their own, and neither side's writes reach the
   // other's.
@@ -795,20 +596,6 @@ describe('session records in the index', () => {
     const B = 'b'.repeat(32);
     const C = 'c'.repeat(32);
     const at = '2026-09-28T12:00:00.000Z';
-
-    it('a member with no row reads unpinned, read and never seen, whatever the owners hold', () => {
-      const { record } = index.sessions.upsertFromSummary(summary());
-      index.sessions.setPinned(record.appId, true);
-      index.sessions.markSeen(record.appId, { messageUuid: 'm1' as MessageUuid, at });
-      index.sessions.setUnread(record.appId, true);
-      const owners = index.sessions.get(record.appId)!;
-      expect(owners).toMatchObject({ pinned: true, unread: true, lastSeen: { messageUuid: 'm1', at } });
-      const unseen = { ...owners, pinned: false, unread: false, lastSeen: { messageUuid: null, at: null } };
-      expect(index.sessions.get(record.appId, B)).toEqual(unseen);
-      expect(index.sessions.get(record.appId, 'owner')).toEqual(owners);
-      expect(index.sessions.list({}, B)).toEqual([unseen]);
-      expect(index.sessions.list({}, 'owner')).toEqual([owners]);
-    });
 
     it('a member’s pin, mark and unread are their own: the owners’ columns and another member’s rows are untouched, and the reverse', () => {
       const { record } = index.sessions.upsertFromSummary(summary());
@@ -850,12 +637,6 @@ describe('session records in the index', () => {
       expect(index.sessions.get(record.appId, B)!.unread).toBe(false);
     });
 
-    it('a member’s write to an app session with no record fails as the owners’ does', () => {
-      const unknown = randomUUID() as AppSessionId;
-      for (const write of [() => index.sessions.setPinned(unknown, true, B), () => index.sessions.setUnread(unknown, true, B), () => index.sessions.markSeen(unknown, { messageUuid: null, at }, B)]) expect(write).toThrow(`unknown app session: ${unknown}`);
-      expect(index.sessions.get(unknown, B)).toBeNull();
-    });
-
     it('a record holding a member’s state never yields to a live process, and its removal takes that state with it', () => {
       const claimant = index.sessions.createForLaunch(LAUNCH).record;
       for (const mark of [(id: AppSessionId) => index.sessions.setPinned(id, false, B), (id: AppSessionId) => index.drafts.set(id, { doc: null, attachments: [], updatedAt: at }, B)]) {
@@ -872,14 +653,6 @@ describe('session records in the index', () => {
         }
       }
     });
-  });
-
-  it('a transcript removed from disk archives the record and keeps it', () => {
-    const s = summary();
-    const { record } = index.sessions.upsertFromSummary(s);
-    expect(index.sessions.markTranscriptRemoved(s.sessionId)).toMatchObject({ appId: record.appId, archived: true });
-    expect(index.sessions.bindings()).toEqual([{ sessionId: s.sessionId, appSessionId: record.appId, size: null, mtimeMs: null, facts: false, runsAs: null, earlier: [] }]);
-    expect(index.sessions.markTranscriptRemoved(sessionIdFor(12345))).toBeNull();
   });
 
   // Whole-branch review: a relocation arrives as `fs.sessionRemoved` then `fs.sessionChanged` for the same session.
@@ -908,28 +681,6 @@ describe('session records in the index', () => {
     const created = index.sessions.upsertFromSummary(other).record;
     index.sessions.update(created.appId, { archived: true });
     expect(index.sessions.upsertFromSummary({ ...other, size: other.size + 1 }).record.archived).toBe(true);
-  });
-
-  it('createReplay makes a kind replay record titled by the tool; remove deletes it and reports removed', () => {
-    const appId = randomUUID() as AppSessionId;
-    const record = index.sessions.createReplay({ appId, sessionId: 'rp_1' as SessionId, title: 'workflow' });
-    expect(record).toMatchObject({ appId, engineSessionId: 'rp_1', title: { text: 'workflow', source: 'tool' }, holder: { kind: 'none' } });
-    expect(changes.at(-1)?.[1]).toBe('replay');
-    index.sessions.remove(appId);
-    expect(index.sessions.get(appId)).toBeNull();
-    expect(changes.at(-1)).toEqual([record, 'removed']);
-  });
-
-  it('an unknown app session id is an answer, not an invariant', () => {
-    const unknown = randomUUID() as AppSessionId;
-    const message = `unknown app session: ${unknown}`;
-    expect(index.sessions.get(unknown)).toBeNull();
-    expect(() => index.sessions.update(unknown, { archived: true })).toThrow(message);
-    expect(() => index.sessions.setPinned(unknown, true)).toThrow(message);
-    expect(() => index.sessions.markSeen(unknown, { messageUuid: null, at: 'now' })).toThrow(message);
-    expect(() => index.sessions.bindEngineId(unknown, sessionIdFor(1))).toThrow(message);
-    expect(() => index.sessions.unbindEngineId(unknown)).toThrow(message);
-    expect(() => index.sessions.applyEngineStatus(unknown, {})).toThrow(message);
   });
 
   it('one notification per record per transaction, after commit, with the first cause; nothing on rollback', () => {

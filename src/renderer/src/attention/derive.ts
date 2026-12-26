@@ -6,6 +6,7 @@ import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { ForeignHolder, SessionRecord } from '@shared/graph/session';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
+import { askedOnce } from '@shared/attention/waiting';
 import { displayTitle, listedTitle } from '../sessions/title';
 
 // The kinds and the one predicate of waiting are shared with main's notifier and dock badge (`@shared/attention/kinds`,
@@ -52,7 +53,7 @@ const oldestOf = (items: AttentionItem[]) => items.reduce((a, b) => (at(b) < at(
 // The item a session's Needs-you row stands for: the oldest open item of its highest tier (actionable before held
 // messages), with the tier and the open count; null when nothing is open. The sidebar's tree row shows the same item.
 export function waitingItem(items: AttentionItem[]): Omit<NeedsYouRow, 'appSessionId'> | null {
-  const open = items.filter(waits);
+  const open = askedOnce(items.filter(waits));
   if (open.length === 0) return null;
   const actionable = open.filter(isActionable);
   const tier = actionable.length > 0 ? 1 : 2;

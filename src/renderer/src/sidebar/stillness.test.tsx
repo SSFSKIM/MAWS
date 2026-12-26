@@ -1,8 +1,9 @@
 // The sidebar's lists while someone is in them (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The
 // sidebar"): what is on screen when the pointer comes in stays where it is, whoever had left the keyboard in the list; the
 // row the keyboard is on is never lost; and a second ⌃X means the session the first one did. The rules one by one are
-// `arrange.test.ts`'s ("holding still").
+// `arrange.test.ts`'s ("holding still"). And while nobody touches it: what sessions write draws only what it changes.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -126,6 +127,15 @@ describe('the pointer that comes to a list the keyboard was left in', () => {
   });
 });
 
+it('the projects opened from elsewhere, the pointer at rest on the list, are all there and in their order', () => {
+  const projects = Array.from({ length: 18 }, (_, n) => project(`plot-${pad(n)}`, n, { createdAt: hoursAgo(100 + n) }));
+  start(projects.map((one, n) => record(`in-${n}`, { projectId: one.id, createdAt: hoursAgo(300), updatedAt: hoursAgo(1 + n) })), projects);
+  asks('in-17');
+  fireEvent.pointerOver(screen.getByTestId('sidebar-tree')); // below its rows, where nothing goes with the view
+  act(() => openInSidebar(null));
+  expect(projectRows()).toEqual([...projects.slice(0, 15).map((one) => one.name), 'plot-17']);
+});
+
 describe('the row the keyboard is on', () => {
   it('stays in the list when it comes to need the person elsewhere and the keyboard goes to it there', () => {
     start([session('apple'), session('pear')]);
@@ -221,4 +231,53 @@ it('opens another machine’s session through its lane, whether this window hold
   expect(useLayout.getState().main, 'the opener opens it').toBe(before);
   fireEvent.click(within(list('working')).getByRole('treeitem', { name: 'apple' }));
   expect(useLayout.getState().main).not.toBe(before);
+});
+
+it('a project opened under the pointer lists a session that started elsewhere meanwhile', () => {
+  start([]);
+  act(() => openInSidebar(null));
+  fireEvent.pointerOver(row('orchard'));
+  started('plum');
+  fireEvent.click(within(row('orchard')).getByText('orchard'));
+  expect(row('plum')).toBeDefined();
+  started('fig');
+  expect(screen.queryByRole('treeitem', { name: 'fig' }), 'a list on screen holds still').toBeNull();
+});
+
+// Forty terminals write a few lines a second between them, and the window stays open beside them all day
+describe('what a running session writes', () => {
+  const busy = (id: string, over: Partial<SessionRecord> = {}) => session(id, { holder: { kind: 'terminal', pid: 7 }, held: { state: 'busy', since: null, what: null }, ...over });
+  let drawn = 0;
+  const begin = () => {
+    const sessions = [busy('apple'), busy('pear', { updatedAt: hoursAgo(2) }), session('fig', { updatedAt: hoursAgo(3) }), session('old', { updatedAt: hoursAgo(96), createdAt: hoursAgo(200) })];
+    fillStores({ projects: [orchard], sessions, digests: sessions.map((one) => digest(one.appId, { phase: 'foreign', lastTurnEndedAt: one.updatedAt })), attention: [], engine: [], timeline: [] });
+    render(<Profiler id="sidebar" onRender={() => { drawn += 1; }}><Sidebar /></Profiler>);
+  };
+  const writes = (id: string, hours: number, over: Partial<SessionRecord> = {}) => act(() => {
+    const held = useSessions.getState().records.get(at(id) as AppSessionId)!;
+    const revision = useSessions.getState().revision + 1;
+    useSessions.getState().applyChanged({ record: { ...held, updatedAt: hoursAgo(hours), ...over }, cause: 'facts', revision }, TEST_MACHINE);
+    useSessions.getState().applyDigest(digest(at(id), { phase: 'foreign', lastTurnEndedAt: hoursAgo(hours), revision }), TEST_MACHINE);
+  });
+
+  it('draws nothing while its list is closed, whichever of them wrote last', () => {
+    begin();
+    open('attention');
+    expect(heading('Working').getAttribute('aria-label')).toBe('Working, 3, 2 running');
+    drawn = 0;
+    for (const [id, hours] of [['apple', 0.9], ['pear', 0.8], ['apple', 0.7], ['pear', 0.6]] as const) writes(id, hours);
+    expect(drawn).toBe(0);
+    writes('pear', 0.5, { held: { state: 'idle', since: null, what: null } });
+    expect(heading('Working').getAttribute('aria-label'), 'its turn’s end is drawn').toBe('Working, 3, 1 running');
+  });
+
+  it('is in the order of the projects’ views once one of them is drawn', () => {
+    begin();
+    writes('pear', 0.1);
+    act(() => openInSidebar(at(orchard.id)));
+    act(() => useLayout.getState().setSidebar({ sort: 'recency' }));
+    expect(rowsIn(row('orchard')).slice(0, 3)).toEqual(['pear', 'apple', 'fig']);
+    writes('apple', 0);
+    expect(rowsIn(row('orchard')).slice(0, 3)).toEqual(['apple', 'pear', 'fig']);
+  });
 });

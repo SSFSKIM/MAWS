@@ -1,9 +1,9 @@
 import type { AppSessionId } from '@shared/graph/ids';
-import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
+import { FRESHNESS, useDrivenContext, useRestingContext } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
-import { contextOfUsage, useLaneAUsage } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+import { CONTEXT_POPOVER } from '../../statusline/copy';
 import { tokens } from '../../statusline/format';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { num } from '../../widgets/parts';
@@ -13,8 +13,8 @@ import { Sources, useHasSources } from './Sources';
 const sessionsStore = readable(useSessions); // perf-under-load M7: the store as `useWhileShown` reads it
 
 // UX wave U8b (O-10): Details… alone under the figures (compaction is the composer's /compact, and running work has its
-// own cards), and a Sources part only while there is a source to list. The word cut: a session that reported nothing
-// leaves the heading's summary empty (P52) and the figure a dash (P174); a session not running says how old its reading
+// own cards), and a Sources part only while there is a source to list. A session that reported nothing
+// has no card; a session not running says how old its reading
 // is, "as of 2h ago", and nothing when that is not known (P55). Details… says what it opens in its tooltip; greyed, it
 // keeps the keyboard and its reason is the tooltip and the description (ticket 815; Connectors' buttons alike).
 const DETAILS = `${actionClass} ${UNAVAILABLE_LOOK} aria-disabled:border-transparent`;
@@ -24,24 +24,30 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   // perf-under-load M7 (board 951): the samples hold still while the card is not shown, and are read once on return
   const live = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId)?.process === 'ready');
   const sampled = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId)?.context ?? null);
-  const observed = useObservedFacts(appSessionId, { enabled: !live }).facts?.contextUsage ?? null;
-  const usage = live ? sampled : (observed?.value ?? sampled);
-  // a terminal session's bridge reports the live fill, as the composer's ring draws it (ContextRing.tsx), with no token count
-  const bridged = contextOfUsage(useLaneAUsage(appSessionId));
+  const resting = useRestingContext(appSessionId, { enabled: !live, sampled });
+  // a terminal session's is what its engine says through the bridge, as the composer's ring draws it (ContextRing.tsx); its
+  // tokens alone while the window in force is not known
+  const bridged = useDrivenContext(appSessionId);
   const driven = live ? null : bridged;
+  const said = driven ?? resting;
+  const figures = said ? (said.window ? { totalTokens: said.totalTokens, ...said.window } : null) : live ? sampled : null;
+  const at = driven ? null : (resting?.at ?? null);
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);
   const detailsTip = hasComposer ? 'Context breakdown' : DETAILS_UNAVAILABLE;
+  if (said === null && figures === null) return null; // nothing reported it: no card, and no dash
+  const last = live || driven ? '' : ' · last';
   return (
-    <FloatingCard title="Context" summary={driven ? `${Math.round(driven.percent)}%` : usage ? `${Math.round(usage.percent)}%${live ? '' : ' · last'}` : null} {...fold}>
-      {driven ? (
-        <p>{Math.round(driven.percent)}% of {tokens(driven.maxTokens)} used</p>
-      ) : usage ? (
+    <FloatingCard title="Context" summary={figures ? `${Math.round(figures.percent)}% of ${tokens(figures.maxTokens)}${last}` : `${tokens(said!.totalTokens)} tokens used`} {...fold}>
+      {figures ? (
         <>
-          <p>{num(usage.totalTokens)} of {num(usage.maxTokens)} tokens</p>
-          {usage.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(usage.autoCompactThreshold)} tokens</p>}
-          {!live && observed && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(observed.at)}</p>}
+          <span aria-hidden className="block h-[3px] overflow-hidden rounded-full bg-bg-active"><span className="block h-full rounded-full bg-border-strong" style={{ width: `${Math.min(100, Math.round(figures.percent))}%` }} /></span>
+          <p>{num(figures.totalTokens)} of {num(figures.maxTokens)} tokens</p>
+          {figures.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(figures.autoCompactThreshold)} tokens</p>}
         </>
-      ) : <p className="text-ui-sm text-fg-muted">{FRESHNESS.unknown}</p>}
+      ) : (
+        <p>{CONTEXT_POPOVER.used(num(said!.totalTokens))}</p>
+      )}
+      {at !== null && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(at)}</p>}
       <div className="flex flex-wrap gap-1.5">
         <Tip content={detailsTip} description={detailsTip} {...unavailableClickProps(hasComposer ? null : DETAILS_UNAVAILABLE)}>
           <button type="button" className={DETAILS} onClick={() => openComposerWidget(appSessionId, 'context', '')}>Details…</button>

@@ -6,8 +6,11 @@ export const TERMINAL = {
   // P5 O7 M3: a terminal of another machine's session
   lostOnMachine: (machine: string) => `Previous shell no longer runs on ${machine}`, // a restored tab its machine listed no pty for (T269)
   lostRemote: (machine: string) => `Terminal lost, this Mac can no longer reach it on ${machine}`, // the grant withdrawn, the link gone, the stream refused for good
-  reconnecting: 'Reconnecting…', // a restored tab looking for its shell on its machine (the word cut, T268)
-  pending: 'Open a session to start a terminal',
+  // the right sidebar's five states: what fills the tab while it has no terminal, and where one could not be opened
+  reconnecting: 'Looking for the shell this tab had', // a restored tab, on its session's machine
+  opening: 'Opening the terminal',
+  standing: { subject: 'The terminal', open: 'Open a session to start a terminal', none: 'A terminal needs one to start in.' }, // StandingWords
+  failed: 'Could not open the terminal',
   lostAtQuitLabel: 'previous shell',
   dismiss: 'Dismiss',
 };

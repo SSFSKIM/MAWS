@@ -13,6 +13,9 @@ import { EffortSchema } from './launch-spec';
 // The facts' shapes drop keys they do not know (z.object) rather than refuse them, so a newer build's addition inside a
 // fact never turns it unknown here.
 const fact = <T extends z.ZodType>(value: T) => z.object({ value, at: z.string(), launchId: z.string() });
+// The launch of a fact read from the session's transcript, which a terminal wrote and no launch of MAWS's reported
+// (src/services/sessions/transcript-facts.ts). `launches` never holds it: it lists MAWS's own.
+export const TRANSCRIPT_LAUNCH = 'transcript';
 export type Fact<T> = { value: T; at: string; launchId: string } | null;
 
 export const ObservedPluginSchema = z.object({ name: z.string(), path: z.string(), source: z.string().nullable(), version: z.string().nullable() });
@@ -25,6 +28,7 @@ export const ObservedPluginsSchema = z.object({ plugins: z.array(ObservedPluginS
 export type ObservedPlugins = z.infer<typeof ObservedPluginsSchema>;
 // a get_context_usage answer, mapped as the digest's context is (src/main/sessions/digest.ts, `context.sample`)
 export const ObservedContextUsageSchema = z.object({ percent: z.number(), totalTokens: z.number().int(), maxTokens: z.number().int(), autoCompactThreshold: z.number().int().nullable() });
+// `maxTokens` 0: the window is not known, and the tokens stand alone (a terminal session's, read from its transcript)
 export type ObservedContextUsage = z.infer<typeof ObservedContextUsageSchema>;
 
 // The fact fields, each parsed on its own by the reader.

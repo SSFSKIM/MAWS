@@ -107,7 +107,7 @@ import { remoteDaemonStatus, type DaemonStatus } from '@shared/ipc/schema/daemon
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
 import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
-import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
+import { holdsArtifact, holdsLinked, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
 import { isMark, marksFor, viewsMarked } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
@@ -437,7 +437,8 @@ export class Calls {
     const by = () => (decision.askedAt ?? this.ctx.now()) + (this.ctx.acquireWithinMs ?? ACQUIRE_WITHIN_MS);
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
     let run: Promise<Result | Step>;
-    if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
+    if (decision.missing === true) run = Promise.resolve({ ok: false, code: 'internal', message: failureMessage(`cannot change to '${(m.input as { directory: string }).directory}': No such file or directory`) }); // git's own words there, git not run
+    else if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
     else if (row?.target === 'sheet') run = this.#sheet(dispatch, channel, m);
     else if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);
     else if (row?.target === 'each-session') run = this.#eachSession(dispatch, channel, m);
@@ -454,6 +455,7 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
+    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
     else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
@@ -702,6 +704,12 @@ export class Calls {
     return this.#forward(dispatch, 'engine-host', { ...m, input: { ...(m.input as object), ...(route === 'machine' ? { gateway: legacy, route } : { gateway: route }) } });
   }
 
+  /** 2026-12-23: a terminal session's record, while it is still that session's: one that moved on after the decision is not answered. */
+  async #terminalRecord(dispatch: EndpointServices['dispatch'], m: CallMessage, session: string): Promise<Result> {
+    const result = await this.#forward(dispatch, 'machine', m);
+    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : result;
+  }
+
   /** A read its executor answers raw: the engine host's, or the machine's services', a failure with its message (M8). */
   async #forward(dispatch: EndpointServices['dispatch'], owner: 'engine-host' | 'machine', m: CallMessage): Promise<Result> {
     const response = await dispatch(owner, m.name, m.input === null ? undefined : m.input);
@@ -766,7 +774,7 @@ export class Calls {
         if (owner) return true;
         const placement = isObject(receipt) && isText(receipt.artifactId, 128) ? placed.get(receipt.artifactId) : undefined;
         if (placement === undefined || !placement.current() || placement.resolved.kind !== 'artifact') return false;
-        return holdsArtifact(placement.resolved, false, (session) => ranks.holds(session, 'view'));
+        return holdsArtifact(placement.resolved, false, (session) => holdsLinked(ranks, session, 'view'));
       };
       return { ok: true, output: { ...(result.output as Fields), receipts: receipts.filter(viewable) } };
     };
@@ -850,7 +858,7 @@ export class Calls {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
-      const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
+      const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsLinked(ranks, placement, grade) : ranks.holds(placement, grade)));
       const keptMark = (id: string | null) => id !== null && seen(id).every((placement) => viewsMarked(ranks, placement, admits === VIEWED));
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other

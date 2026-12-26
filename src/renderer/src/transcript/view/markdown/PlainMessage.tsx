@@ -2,7 +2,7 @@
 // (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md, G7) and the local page's Messages. The
 // transcript's Markdown, whose parser keeps HTML written in a message as its text, mounted with no diagram where the
 // surface says so (a closed `mermaid` fence is then its code). A link to a file on the Mac shows as its plain name and
-// leads nowhere, unless the surface opens files (`fileLink`, the Messages page's); a web link is kept, opened apart. An
+// leads nowhere, unless the surface opens files (`fileLink`, the Messages page's and the Inbox's, each saying which paths it can open); a web link is kept, opened apart. An
 // image shows as its words: nothing a message names is fetched by the page. Bold italics, an ask of the person, are
 // tinted where they stand.
 import { createContext, createElement, useContext, type ComponentProps, type ComponentType, type ReactNode } from 'react';
@@ -12,6 +12,7 @@ import { Markdown } from './Markdown';
 
 const WEB = /^https?:\/\//i;
 const CHIP = /^maws-(?:path|image):/;
+const SCHEME = /^[a-z][a-z\d+.-]*:/i; // a picture by its address
 
 export type FileLink = ComponentType<{ path: string; line?: number; children?: ReactNode }>;
 const FileLinkContext = createContext<FileLink | null>(null);
@@ -30,7 +31,7 @@ function MessageLink({ href, children }: ComponentProps<'a'> & ExtraProps) {
   }
   const words = typeof children === 'string' ? plainName(children) : children;
   const { path, line } = pathOf((href ?? '').replace(CHIP, ''));
-  if (fileLink !== null && href !== undefined && CHIP.test(href) && /^~?\//.test(path)) {
+  if (fileLink !== null && href !== undefined && CHIP.test(href) && path !== '' && !SCHEME.test(path)) {
     return createElement(fileLink, { path, line }, words || plainName(path));
   }
   return <span data-message-file-link="">{words}</span>;

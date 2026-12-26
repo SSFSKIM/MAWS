@@ -3,6 +3,7 @@
 // passes them on as JSON, and the page holds each answer to its schema before it uses it.
 import * as z from 'zod';
 import { LINKED_KINDS } from '../attached-files/linked';
+import { ProjectIdSchema } from '../graph/ids';
 import type { SessionRecord } from '../graph/session';
 import { QUIET_MS } from '../triage/place';
 
@@ -43,6 +44,23 @@ export const MessagesReadSchema = z.union([
   z.strictObject({ project: z.string().min(1).max(200), through: At }),
 ]);
 export type MessagesRead = z.infer<typeof MessagesReadSchema>;
+// The app's Inbox (docs/doperpowers/specs/2026-12-25-inbox-design.md) files a message as the app files its session: under
+// sminos's project where a folder of the app is known to be it, else under the session's own folder (`folder`), since
+// sminos has one project for every folder that is no repository. `id` names either, and is what a list and a mark ask by.
+export const InboxPlaceSchema = MessagesProjectSchema.extend({ folder: ProjectIdSchema.nullable() });
+export type InboxPlace = z.infer<typeof InboxPlaceSchema>;
+export const InboxOverviewSchema = z.strictObject({ projects: z.array(InboxPlaceSchema) }); // the last spoken first
+export type InboxOverview = z.infer<typeof InboxOverviewSchema>;
+// Two of them can be one row of the app's, so it asks for several at once; null is every one
+export const MessagesProjectsSchema = z.array(z.string().min(1).max(200)).max(1_000).nullable();
+export const MessagesMarkSchema = z.union([
+  z.strictObject({ ids: z.array(z.string().regex(/^[1-9]\d{0,15}$/)).min(1).max(READ_MAX) }),
+  z.strictObject({ projects: z.array(z.strictObject({ id: z.string().min(1).max(200), through: At })).min(1).max(1_000) }), // each up to the newest the window knew of it
+]);
+export type MessagesMark = z.infer<typeof MessagesMarkSchema>;
+export type FiledMessage = ToldMessage & { project: string }; // the place's id
+export interface MessagesList { messages: FiledMessage[]; more: boolean } // newest first
+
 export const MessagesOpenSchema = z.strictObject({ session: z.string().min(1).max(200) });
 
 // A file a message links (docs/doperpowers/specs/2026-12-25-page-files-design.md), asked for by the message and the

@@ -137,6 +137,7 @@ function PrRow({ appSessionId, directory, branch }: { appSessionId: AppSessionId
       <Tip content={signedOut} description={signedOut}>
         <span data-testid="pr-line" tabIndex={signedOut ? 0 : undefined} className={`block truncate rounded-sm outline-accent focus-visible:outline-2 ${line.kind === 'pr' ? '' : 'text-fg-muted'}`}>
           {line.kind === 'untrusted' && SUMMARY_COPY.prUntrusted}
+          {line.kind === 'gh_unsure' && SUMMARY_COPY.ghUnsure[line.why]}
           {line.kind === 'gh_missing' && (
             <>
               {`${SUMMARY_COPY.ghMissing} · `}

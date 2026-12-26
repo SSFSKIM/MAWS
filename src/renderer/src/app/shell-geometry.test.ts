@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { cardColumnShown, narrowAutomatic, shellGeometry } from './shell-geometry';
+import { CARD_COLUMN_WIDTH, cardsPlace, CHAT_BESIDE_CARDS, narrowAutomatic, shellGeometry, type CardsFacts } from './shell-geometry';
 import { shellGeometryOf } from './shell-view';
 import { useLayout } from '../stores/layout';
 import { A, mainShowing, ref, resetPanelStores } from '../test-support/panel';
@@ -93,24 +93,35 @@ describe('the optional surface geometry', () => {
 });
 
 // UX wave U8b (UC-9; its execution document, Interfaces §C.2): the card column's one predicate, a pure function of its facts.
-describe('whether the card column is shown', () => {
-  const base = { sessionTab: true, tabsInView: 0, collapsed: false, room: 960, opened: false, pageOpen: false };
-  it('is shown for a session tab with nothing in view, the right side open and room for it', () => {
-    expect(cardColumnShown(base)).toBe(true);
+describe('where a session’s cards are', () => {
+  const base: CardsFacts = { speaks: true, tabsInView: 0, collapsed: false, room: 960, panel: 0, panes: 1, mainOnScreen: true, opened: false, folded: false };
+  const beside: CardsFacts = { ...base, tabsInView: 1, room: 1200, panel: 1200 - CARD_COLUMN_WIDTH - CHAT_BESIDE_CARDS };
+
+  it('a column of their own with no tab in view and room for it, else over the chat once the person opens them', () => {
+    expect(cardsPlace(base)).toBe('column');
+    expect(cardsPlace({ ...base, room: 959 })).toBeNull();
+    expect(cardsPlace({ ...base, room: 400, opened: true })).toBe('over');
   });
-  it.each([
-    ['no session tab in front', { sessionTab: false }],
-    ['a tab in view', { tabsInView: 1 }],
-    ['two tabs in view', { tabsInView: 2 }],
-    ['the right side collapsed', { collapsed: true }],
-    ['a page open', { pageOpen: true }],
-    ['too little room, not opened', { room: 959 }],
-  ])('is not shown with %s', (_, facts) => {
-    expect(cardColumnShown({ ...base, ...facts })).toBe(false);
+
+  it('a tab never takes them away: a column beside it while the chat keeps 540 px, else a line over it', () => {
+    expect(cardsPlace(beside)).toBe('column');
+    expect(cardsPlace({ ...beside, panel: beside.panel + 1 })).toBe('line');
+    expect(cardsPlace({ ...beside, panes: 2 }), 'a split: each pane is a chat').toBe('line');
+    expect(cardsPlace({ ...beside, panes: 2, room: beside.room + CHAT_BESIDE_CARDS })).toBe('column');
+    expect(cardsPlace({ ...beside, folded: true })).toBe('line');
+    expect(cardsPlace({ ...beside, mainOnScreen: false })).toBe('line');
+    expect(cardsPlace({ ...base, tabsInView: 2, room: 400, panel: 400, opened: true })).toBe('line');
   });
-  it('opened by the person, it is shown in too little room, but never over a page or a tab in view', () => {
-    expect(cardColumnShown({ ...base, room: 400, opened: true })).toBe(true);
-    expect(cardColumnShown({ ...base, room: 400, opened: true, pageOpen: true })).toBe(false);
-    expect(cardColumnShown({ ...base, room: 400, opened: true, tabsInView: 1 })).toBe(false);
+
+  it('a wide tab at 1440 px leaves the line', () => {
+    const g = shellGeometry(regions, 1440, true, true, AUTO);
+    expect(cardsPlace({ ...base, tabsInView: 1, room: 1440 - g.sidebar, panel: g.panel })).toBe('line');
+  });
+
+  it('are nowhere with the right side closed, or with no session they can speak of', () => {
+    for (const facts of [base, beside, { ...beside, folded: true }]) {
+      expect(cardsPlace({ ...facts, collapsed: true })).toBeNull();
+      expect(cardsPlace({ ...facts, speaks: false })).toBeNull();
+    }
   });
 });
