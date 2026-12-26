@@ -162,3 +162,31 @@ it('ends every watch of a session whose access was taken away, and answers no mo
   expect(said.slice(-2)).toEqual(['ended removed', 'view none']);
   lane.stop();
 });
+
+// RW6: a tab closed and opened again finds what became of the message it sent, however long after it settled
+it('says a message is being asked about while it is, and keeps its end until a window has seen it', async () => {
+  const link = new FakeLink();
+  let state: LaneAState | null = null;
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'laneA.changed' && (state = (payload as { state: LaneAState | null }).state)) });
+  const ctx = { client: { id: 'w1', onGone: () => () => {} } } as never;
+  const open = async () => {
+    const { value } = (await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx)) as unknown as { value: { watch: string } };
+    const sub = link.open().at(-1)!;
+    sub.sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+    sub.sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+    return value.watch;
+  };
+  const deliveries = () => state?.deliveries.map((d) => [d.state, d.code]);
+  const watch = await open();
+  void lane.dispatch(link, 'laneA.send', { appSessionId: S, text: 'hello' }, ctx);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(deliveries()).toEqual([['queued', undefined]]);
+  link.acts[0].move('unknown');
+  expect(deliveries()).toEqual([['queued', 'checking']]);
+  await lane.dispatch(link, 'laneA.unwatch', { appSessionId: S, watch }, ctx);
+  link.acts[0].settle({ state: 'done', result: { submitted: true } });
+  await vi.advanceTimersByTimeAsync(600_000);
+  await open();
+  expect(deliveries()).toEqual([['unconfirmed', 'handed-over']]);
+  lane.stop();
+});
