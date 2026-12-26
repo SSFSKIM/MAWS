@@ -23,8 +23,10 @@ export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:strin
     if (machine?.state !== 'up') return null;
     if (mark) bench.mark(ref);
     const transitions = bench.transitions(ref);
+    // an app launched with its route cut, whose first channel nobody saw, is no proof (watch-main.cjs)
+    const watched = (globalThis as {__rwWatched?:Set<string>}).__rwWatched;
     return {carrier:machine.carrier,stable:!transitions.length,
-      switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
+      switched:watched?.has(ref) === false || transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
   },{ref,name,mark});
 }
 

@@ -6,11 +6,13 @@ if (process.env.RW_WATCH_LINKS === '1') {
   let bench;
   Object.defineProperty(globalThis,'__maws_remote_bench',{configurable:true,get:() => bench,set(next) {
     bench = next;
-    const marked = new Set();
+    const met = new Set();
+    const watched = globalThis.__rwWatched = new Set(); // the links met before any channel (route.ts, `link`)
     const poll = setInterval(() => {
-      for (const {ref} of next.machines()) if (!marked.has(ref)) {
-        marked.add(ref);
+      for (const {ref,carrier} of next.machines()) if (!met.has(ref)) {
+        met.add(ref);
         next.mark(ref);
+        if (!carrier) watched.add(ref);
       }
     },5);
     setTimeout(() => clearInterval(poll),60_000).unref();
