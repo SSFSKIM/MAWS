@@ -91,6 +91,7 @@
 - [x] (2026-12-24) **C11 landed**: doperpowers #985 and MAWS #1259. Recordings on questions are on again too, for engine 2.1.357 (doperpowers #986, sminos 1.136.1), after a day in which the engine had moved past the probe.
 - [x] (2026-12-25) **A dismissal is silent**, at the owner's word of 2026-12-24 (§5.2; Acceptance 5): doperpowers #995 (sminos 1.140.0, the set at version 8), and MAWS's pin with it. Before, the agent was told with its next delivery. Today's sminos tool, §7's fallback, still tells it.
 - [x] (2026-12-25) **The older tool's questions on the local page**, asked for by the owner that day ("some sessions didn't fully switched to the sheet tool yet"): listed with the sheet's, marked, and answered there (§8; `docs/doperpowers/specs/2026-12-25-other-questions-design.md`).
+- [x] (2026-12-26) **The new default is seen in an installed app.** In MAWS Staging 15 (master `7d73e320bc`, engine 2.1.358), a new chat that MAWS runs is offered the sheet's tool and no `ask`; the engine's own question tool, asked for by name, refuses and names the sheet's. A question put on the sheet was answered in the app, the answer reached the agent, and the question is kept in the record's `closed/`. Ticket #600 closes with it.
 - [x] Children: see the Tracking Map.
 
 ## Terms
@@ -879,4 +880,4 @@ Tickets are on MAWS's board, children of #600; C8's and C10's are on doperpowers
 
 - *A change of default is also a change under what is already running.* The flip as first landed was checked for what a new session would do, and its own ledger recorded that a resumed one is rendered anew; nobody read that as a cost until the owner asked about their running sessions. A default is checked on the sessions that exist, beside the ones that will.
 
-**Open:** nothing of this unit's. Logged and shipped: a copy prompted through its bridge learns one request late that its sheet is empty; a session begun on today's tool and resumed under the sheet is still offered today's form, so its model never sees `context`, `references`, revise or withdraw; one mix of versions at a `/background` (MAWS #989).
+**Open:** nothing of this unit's; its ticket, #600, closed on 2026-12-26 after the look at an installed app (Progress). Logged and shipped: a copy prompted through its bridge learns one request late that its sheet is empty; a session begun on today's tool and resumed under the sheet is still offered today's form, so its model never sees `context`, `references`, revise or withdraw; one mix of versions at a `/background` (MAWS #989).
