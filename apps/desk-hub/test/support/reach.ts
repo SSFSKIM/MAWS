@@ -9,7 +9,7 @@ import type { LogEvent } from '../../src/protocol/log';
 import type { DownFrame, Refusal } from '../../src/protocol/machine';
 import type { LocalHub } from './local';
 import { memberId, newDevice, type TestDevice } from './org';
-import { TestOrg, type Rl1Machine } from './rl1';
+import { Rl1Machine, TestOrg } from './rl1';
 
 export const AUDIENCE = ['audience'];
 
@@ -61,6 +61,10 @@ export const say = (machine: Rl1Machine, project: string, session: string, seq: 
 /** The `unlisted` notice of `session` at `policyRev`, withdrawing `withdrawn`. */
 export const unlisted = (machine: Rl1Machine, project: string, session: string, seq: number, policyRev: number, withdrawn: string[]) =>
   event(machine, project, session, seq, { kind: 'unlisted', session, policyRev }, withdrawn);
+
+/** The session's `moved` to `to` as its `home`th home, in its audience's stream when it has one. */
+export const moved = (machine: Rl1Machine, project: string, session: string, seq: number, to: Rl1Machine | { name: string; ref: string }, home: number, audience?: string[], fields: Record<string, unknown> = {}) =>
+  event(machine, project, session, seq, { kind: 'moved', session, thread: 't-1', home, to: { machine: to.name, ref: to instanceof Rl1Machine ? to.machine.ref : to.ref }, op: `op-${home}`, ...fields }, audience);
 
 /** Uploads `events` and answers the refusals the hub sent for them, once it has applied them. */
 export async function upload(machine: Rl1Machine, project: string, events: LogEvent[]): Promise<Refusal[]> {

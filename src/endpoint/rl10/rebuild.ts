@@ -6,6 +6,10 @@
 // project again from its first page at the next connection, from the first project not done; a page unanswered within
 // `ANSWER_MS` is asked again. Only an sminos whose hello advertises `audience` holds the responder; with any other, the
 // rebuild never starts and nothing waits on it (the hub's registry is the backstop).
+//
+// The pages of an sminos whose hello advertises `moved` carry every `moved` event of the project beside the snapshots
+// (docs/doperpowers/plans/2026-12-27-session-transfer.md). A project read back without them is read once more from such
+// an sminos, after every project not done; nothing waits on that second reading.
 import { randomUUID } from 'node:crypto';
 import type { PolicyCache } from './policy-cache';
 
@@ -22,6 +26,8 @@ export type RebuildContext = {
   projects(): readonly string[];
   /** Whether sminos advertised `audience` (it answers `snapshots?`). */
   enabled(): boolean;
+  /** Whether its pages carry the projects' `moved` events (its hello's `moved`). */
+  moves(): boolean;
   /** A project was read back whole: what waited on the cache may be decided now. */
   progressed(): void;
   log(line: string): void;
@@ -30,7 +36,7 @@ export type RebuildContext = {
 
 export class Rebuild {
   readonly #ctx: RebuildContext;
-  #asking: { id: string; project: string; after: string | undefined; timer: ReturnType<typeof setTimeout> } | null = null;
+  #asking: { id: string; project: string; moves: boolean; after: string | undefined; timer: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(ctx: RebuildContext) {
     this.#ctx = ctx;
@@ -41,10 +47,12 @@ export class Rebuild {
     return this.#ctx.enabled() && this.#ctx.projects().some((project) => !this.#ctx.cache.done(project));
   }
 
-  /** Asks for the first project not done, unless a page is being asked already. */
+  /** Asks for the first project not done, else the first read back without its moves, unless a page is being asked already. */
   kick(): void {
     if (this.#asking !== null || !this.#ctx.enabled()) return;
-    const project = this.#ctx.projects().find((p) => !this.#ctx.cache.done(p));
+    const { cache } = this.#ctx;
+    const projects = this.#ctx.projects();
+    const project = projects.find((p) => !cache.done(p)) ?? (this.#ctx.moves() ? projects.find((p) => !cache.doneWithMoves(p)) : undefined);
     if (project !== undefined) this.#ask(project, undefined);
   }
 
@@ -56,7 +64,7 @@ export class Rebuild {
     this.#asking = null;
     await this.#ctx.take(asking.project, frame.events);
     if (frame.done === true) {
-      this.#ctx.cache.markDone(asking.project);
+      this.#ctx.cache.markDone(asking.project, asking.moves);
       this.#ctx.log(`endpoint: the policy cache read project ${asking.project} back from sminos's log`);
       this.#ctx.progressed();
       return this.kick();
@@ -84,7 +92,7 @@ export class Rebuild {
       delay > 0 ? delay : (this.#ctx.pageMs ?? PAGE_MS),
     );
     timer.unref?.();
-    this.#asking = { id, project, after, timer };
+    this.#asking = { id, project, moves: this.#ctx.moves(), after, timer };
     if (delay === 0) this.#ctx.send({ t: 'snapshots?', id, project, ...(after === undefined ? {} : { after }) });
   }
 }

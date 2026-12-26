@@ -231,6 +231,17 @@ describe('the rebuild', () => {
     expect(up[0].audience).toBeUndefined();
   });
 
+  it('tells a sminos that moves sessions that its hub takes no `moved`, when the hub is an older one', async () => {
+    const o = await served(scratch());
+    await start(o);
+    const state = JSON.parse(fs.readFileSync(join(o.dir, 'rl10.json'), 'utf8')) as { socket: string; token: string };
+    const sminos = await FakeSminos.open(state.socket);
+    closers.push(() => sminos.close());
+    sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: ['audience', 'moved'], token: state.token, sminos: { version: 'move' }, policy: { read_only: false, ceiling: 'settings' } });
+    expect((await sminos.next((f) => f.t === 'welcome', 'the welcome')).capabilities).toContain('moved');
+    expect(await sminos.next((f) => f.t === 'org', 'the org')).toMatchObject({ hub_takes_moved: false });
+  });
+
   it('asks nothing of an sminos whose hello lacks `audience`, and holds nothing for it', async () => {
     const o = await served(scratch());
     await start(o);
