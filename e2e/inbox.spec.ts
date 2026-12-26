@@ -75,6 +75,15 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       value(await invoke(page, 'messages.read', { projects: [{ id: other.id, through: other.lastAt }] }));
       await expect(unread(page)).toHaveText(String(3 - other.unread), { timeout: 5_000 });
 
+      // a question told in a message is answered under Questions, and the message leads to its card there
+      await kind(page, 'Messages').click();
+      await project(page, 'All projects').click();
+      await inbox(page).locator('[data-message]').filter({ hasText: 'Which rows should be picked first?' }).getByRole('button', { name: 'Answer it under Questions' }).click();
+      const led = cards(page).filter({ hasText: 'What should the crates be labelled with' });
+      await expect(led.locator('[data-sheet-question]').first()).toBeFocused({ timeout: 10_000 });
+      await expect(led).toBeInViewport();
+      await kind(page, 'All').click();
+
       // a session stopped at its terminal opens there; the page comes back at its project
       await project(page, 'harbour').click();
       await cards(page).filter({ hasText: STOPPED }).getByRole('button', { name: `Open ${STOPPED}`, exact: true }).last().click();

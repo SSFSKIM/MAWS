@@ -5,7 +5,7 @@
 // Its address is the board's (`taskBoard` in the stored layout, with the task whose card shows), which an older build
 // reads too; the project and the kind are how the page is left (./left.ts). Where there is no room for the projects beside
 // the list, they give way to it, with a way back; likewise a task's card to the list it was opened from.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BoardTask } from '@shared/task-board/model';
 import { ShownProvider } from '../app/shown';
@@ -69,7 +69,9 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
     questions: countOf(here.filter((item) => kindOf(item) === 'questions')),
     tasks: countOf(here.filter((item) => kindOf(item) === 'tasks')),
   };
-  const go = (next: Partial<InboxLeft>) => {
+  const [led, setLed] = useState<string | null>(null); // the question a message led to, until the person goes on
+  const go = (next: Partial<InboxLeft>, to: string | null = null) => {
+    setLed(to);
     store.setState({ project, ...next });
     if (task !== null) place.go(LIST);
   };
@@ -119,7 +121,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         {/* opened from the list, a card comes over it: the list stands as it was left */}
         {listed !== 'tasks' && (
           <ShownProvider shown={kind !== 'tasks'}>
-            <InboxList key={`${project} ${listed}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={listed} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} placeOf={(id) => rows.find((each) => each.ids.includes(id))?.key ?? NO_PROJECT} />
+            <InboxList key={`${project} ${listed}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={listed} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} placeOf={(id) => rows.find((each) => each.ids.includes(id))?.key ?? NO_PROJECT} led={led} onLead={(item) => go({ kind: 'questions' }, item)} />
           </ShownProvider>
         )}
       </section>

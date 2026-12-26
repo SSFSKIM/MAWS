@@ -33,6 +33,7 @@ export const INBOX = {
   notTaken: 'The session did not take it.',
   settled: { questions: 'Answered', stopped: 'Settled', task: 'Closed' },
   answerAbove: 'Answer it above',
+  answerThere: 'Answer it under Questions',
   stillOpen: 'Waiting for your answer', // a question told in a message that is not on the list to be answered
   noRecord: 'MAWS has no record of this session.',
   allTasks: 'All tasks', // the ways back, from a task's card
