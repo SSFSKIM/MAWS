@@ -48,12 +48,20 @@ export function standingList(wanted: (item: WaitingItem) => boolean): StandingLi
       const sight = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
           const id = target.getAttribute('data-inbox-item')!;
+          if (watched.get(id) !== target) continue;
           if (isIntersecting) seen.add(id);
           else seen.delete(id);
         }
         if (store.getState().items.some(({ item, settled }) => settled && !seen.has(item.id))) change();
       }, { root });
       const watch = () => {
+        // An incarnation has its own row. Don't keep a removed card (and its text) for the life of the list.
+        for (const [id, element] of watched) {
+          if (root.contains(element)) continue;
+          sight.unobserve(element);
+          watched.delete(id);
+          seen.delete(id);
+        }
         for (const element of root.querySelectorAll('[data-inbox-item]')) {
           const id = element.getAttribute('data-inbox-item')!;
           if (watched.get(id) === element) continue;
