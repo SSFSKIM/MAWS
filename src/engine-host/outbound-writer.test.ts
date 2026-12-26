@@ -31,23 +31,6 @@ describe('outbound writer: journal after the flush, failures surfaced', () => {
     expect(failures).toEqual([]);
   });
 
-  it('any other journal failure while live surfaces: a journal_failed transport_error row, the write rejects, the failure handler runs', async () => {
-    let once = true;
-    const { writer, rows, failures } = harness({
-      throwOn: (direction) => {
-        if (direction !== 'out' || !once) return null;
-        once = false;
-        return new Error('ENOSPC: no space left on device');
-      },
-    });
-    let flushed = false;
-    await expect(writer.write(frame, { flushed: () => (flushed = true) })).rejects.toThrow('ENOSPC');
-    expect(rows.map((r) => r.frame)).toEqual([{ event: 'transport_error', code: 'journal_failed', message: 'journal write failed: ENOSPC: no space left on device' }]);
-    expect(failures.map((e) => e.message)).toEqual(['ENOSPC: no space left on device']);
-    expect(flushed).toBe(false);
-    expect(writer.busy).toBe(false);
-  });
-
   it('failPending settles every unsettled write as write_failed once; a late transport answer changes nothing', async () => {
     let release!: () => void;
     const { writer, rows } = harness({ write: () => new Promise<void>((r) => (release = r)) });

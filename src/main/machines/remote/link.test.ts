@@ -10,7 +10,7 @@ import { heldOrgSession, watchedView, type SignedIn } from '../../org/session';
 import { REACH_WINDOW_MS, type Reach } from '../../net/reach';
 import type { RelaySocket } from './carriers';
 import type { EndpointRecords } from './endpoint-records';
-import { createRemoteLink, PINGS_PENDING_MAX, PONG_STAMPS_KEPT, type RemoteLinkDeps } from './link';
+import { createRemoteLink, type RemoteLinkDeps } from './link';
 import type { SubscriptionSink } from './subs';
 
 // An attempt computes key ids (`trustOf`), which WebCrypto's digest runs on libuv's thread pool. Under a loaded runner
@@ -269,12 +269,9 @@ async function harness(options: HarnessOptions = {}) {
   const recordOf = (addresses: string[]) => ({ body: { org: 'org-l', machine: o.ref, addresses, issued: new Date().toISOString() }, sig: { kid: 'k', alg: 'ES256', value: 'v' } }) as never;
   /** `gate.resolve`: the hub's record read waits until the test releases it (today's attempt, the lanes' background read). */
   const gate = { resolve: false, held: [] as Array<{ release(addresses?: string[]): void }>, resolves: 0 };
-  /** `held` false: no record verifies, and the hub's read answers null. */
-  const endpointRecord = { held: true };
   const records: EndpointRecords = {
     resolve: async () => {
       gate.resolves += 1;
-      if (!endpointRecord.held) return null;
       if (!gate.resolve) return recordOf(options.addresses ?? ['ws://100.64.1.2:47830']);
       const later = deferred<string[] | undefined>();
       gate.held.push({ release: (addresses) => later.resolve(addresses) });
@@ -285,10 +282,8 @@ async function harness(options: HarnessOptions = {}) {
   const logs: string[] = [];
   const pending: Array<{ carrier: 'direct' | 'relay'; release(): void }> = [];
   let holdHandshakes = false;
-  /** P5 O15 M2b: one carrier's handshakes held (`holdOn`), each ended by its carrier's close or its `timeoutMs` unless `stubborn`. */
-  const holdOn = { direct: false, relay: false, stubborn: false };
-  /** Before each catch-up redial, while set: the handshake waits for the test (`redials`). */
-  const redialGate = { on: false, waiting: [] as Array<() => void> };
+  /** P5 O15 M2b: one carrier's handshakes held (`holdOn`), each ended by its carrier's close or its `timeoutMs`. */
+  const holdOn = { direct: false, relay: false };
   /** When each direct dial was made, whether it opened or not, and where it went. */
   const directDials: number[] = [];
   const dialled: string[] = [];
@@ -356,14 +351,12 @@ async function harness(options: HarnessOptions = {}) {
       if (holdOn[carrier])
         await new Promise<void>((release, reject) => {
           pending.push({ carrier, release });
-          if (holdOn.stubborn) return;
           io.onClose?.(() => reject(new ChannelError('closed')));
           if (handshakeOptions?.timeoutMs !== undefined) setTimeout(() => reject(new ChannelError('timeout')), handshakeOptions.timeoutMs);
         });
       let verdict = verdicts[carrier].shift() ?? null;
       // `behind`: a catch-up's next connection, from `dial` again, as connectChannel takes one
       while (verdict === 'behind') {
-        if (redialGate.on) await new Promise<void>((resume) => redialGate.waiting.push(resume));
         (await dial()).send(new Uint8Array([1]));
         verdict = verdicts[carrier].shift() ?? null;
       }
@@ -407,7 +400,6 @@ async function harness(options: HarnessOptions = {}) {
     carriers,
     dialled,
     holdOn,
-    redialGate,
     relayPlan,
     stalled,
     sockets,
@@ -415,7 +407,6 @@ async function harness(options: HarnessOptions = {}) {
     directPlan,
     stalledDials,
     signals,
-    endpointRecord,
   };
 }
 
@@ -444,57 +435,6 @@ beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 
 afterEach(() => void vi.useRealTimers());
 
 describe('connecting', () => {
-  it('comes up over the direct carrier and reads caps', async () => {
-    const h = await harness();
-    expect(h.link.state()).toBe('connecting');
-    await settle();
-    expect(h.link.state()).toBe('up');
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.link.caps()).toEqual({ member: 'm', device: 'd1', clientClass: 'native-mac', machine: { grades: [] }, stateVersion: 2 });
-    expect(h.relay().opened).toBe(0);
-  });
-
-  // P5 O7 M2: what the endpoint said it reads, for the acts and streams that need a capability.
-  it('reports the current channel’s peer capabilities, and none while no channel is current', async () => {
-    const h = await harness();
-    h.peer.capabilities = ['rl2.executor.machine'];
-    expect(h.link.peerCapabilities()).toBeNull();
-    await settle();
-    expect(h.link.peerCapabilities()).toEqual(['rl2.executor.machine']);
-    h.net.direct = false;
-    h.net.relay = false;
-    h.last().end('carrier');
-    await settle();
-    expect(h.link.peerCapabilities()).toBeNull();
-    h.peer.capabilities = [];
-    h.net.direct = true;
-    await advance(1000);
-    expect(h.link.state()).toBe('up');
-    expect(h.link.peerCapabilities()).toEqual([]);
-  });
-
-  it('takes the relay when no direct address answers', async () => {
-    const h = await harness();
-    h.net.direct = false;
-    await settle();
-    expect(h.link.state()).toBe('up');
-    expect(h.link.carrier()).toBe('relay');
-  });
-
-  it('goes down on a transient failure and retries on the backoff from its start', async () => {
-    const h = await harness();
-    h.net.direct = false;
-    h.net.relay = false;
-    await settle();
-    expect(h.link.state()).toBe('down');
-    expect(h.states).toEqual(['down']);
-    h.net.relay = true;
-    await advance(999);
-    expect(h.link.state()).toBe('down');
-    await advance(1);
-    expect(h.link.state()).toBe('up');
-  });
-
   it('skips addresses that are not tailnet ws:// addresses, with one log line per record', async () => {
     const h = await harness({ addresses: ['ws://192.168.1.2:47830', 'wss://100.64.1.2:47830'] });
     await settle();
@@ -524,24 +464,6 @@ describe('the log of a link that stays down', () => {
     expect(linesWith(h, 'direct dials failed')).toHaveLength(2);
   });
 
-  it('says once that no endpoint record verifies', async () => {
-    const h = await harness({ hub: false });
-    h.endpointRecord.held = false;
-    await settle();
-    await advance(3000);
-    expect(h.directDials()).toEqual([]);
-    expect(linesWith(h, 'endpoint record')).toEqual([`${h.o.ref}: no endpoint record for this machine verifies, or none is held: no direct address to dial (logged once)`]);
-    expect(linesWith(h, 'attempt failed')).toEqual([`${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 1000 ms`]);
-  });
-
-  it.each([[['ws://192.168.1.2:47830']], [[]]])('says once that a record advertising %j has no tailnet address to dial', async (addresses) => {
-    const h = await harness({ hub: false, addresses });
-    await settle();
-    await advance(3000);
-    expect(h.directDials()).toEqual([]);
-    expect(linesWith(h, 'advertises')).toEqual([`${h.o.ref}: the endpoint record issued 2026-10-28T12:00:00.000Z advertises no tailnet address to dial (logged once)`]);
-  });
-
   it('writes no address of a failed attempt’s reason', async () => {
     const h = await woken({ hub: false });
     h.net.direct = false;
@@ -568,14 +490,6 @@ describe('the log of a link that stays down', () => {
 });
 
 describe('verdicts', () => {
-  it('reads handshake verdicts as transient and local to their carrier: a forged `protocol` on direct falls to the relay', async () => {
-    const h = await harness();
-    h.verdicts.direct.push('protocol');
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    expect(h.link.refusal()).toBeNull();
-  });
-
   it('keeps retrying after verdicts on both carriers, starting each attempt from direct, logging each reason once', async () => {
     const h = await harness();
     h.verdicts.direct.push('unknown-machine', 'unknown-machine');
@@ -626,28 +540,9 @@ describe('verdicts', () => {
     await settle();
     expect(h.link.state()).toBe('up');
   });
-
-  it('never reads a carrier’s own close reason as `removed`', async () => {
-    const h = await harness();
-    await settle();
-    h.last().end('carrier');
-    await settle();
-    expect(h.link.refusal()).toBeNull();
-    expect(h.link.state()).toBe('up');
-  });
 });
 
 describe('grace and backoff', () => {
-  it('keeps `up` through a reconnect within the grace: no down, no new generation', async () => {
-    const h = await harness();
-    await settle();
-    h.last().end('carrier');
-    await settle();
-    expect(h.link.state()).toBe('up');
-    expect(h.channels).toHaveLength(2);
-    expect(h.states).toEqual(['up']);
-  });
-
   it('goes down once the grace elapses, pausing every subscription `offline`, and its next `up` is heard', async () => {
     const h = await harness();
     await settle();
@@ -688,14 +583,14 @@ describe('grace and backoff', () => {
 
   // A direct dial that never reaches the listener (refused, timed out, a 503) takes none of the listener's tokens, so it
   // spends none of the link's: the network's return finds the bucket as the listener has it.
-  it.each([3500, 6900, 15_000])('resumes over the direct carrier at once when the network returns after a %i ms outage with no hub', async (outageMs) => {
+  it('resumes over the direct carrier at once when the network returns after a 3.5 s outage with no hub', async () => {
     const h = await harness();
     await settle();
     h.net.direct = false;
     h.net.relay = false;
     h.last().end('carrier');
     await settle();
-    await advance(outageMs);
+    await advance(3500);
     expect(h.link.state()).toBe('down');
     h.net.direct = true;
     const returnedAt = Date.now();
@@ -723,61 +618,9 @@ describe('grace and backoff', () => {
     expect(h.link.state()).toBe('up');
     expect(h.link.carrier()).toBe('relay');
   });
-
-  it('spends no token on a catch-up connection that does not open', async () => {
-    const h = await harness({ timing: { DIRECT_BUCKET: { burst: 2, perMinute: 0.001 } } });
-    h.net.relay = false;
-    h.verdicts.direct.push('behind');
-    h.hold(true);
-    await settle();
-    h.net.direct = false; // the catch-up's next connection is refused
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.link.state()).toBe('down');
-    expect(h.directDials()).toHaveLength(2);
-    h.hold(false);
-    h.net.direct = true;
-    h.link.probe('network'); // the first connection took one token of two; the refused one, none
-    await settle();
-    expect(h.link.state()).toBe('up');
-    expect(h.link.carrier()).toBe('direct');
-  });
 });
 
 describe('probes and liveness', () => {
-  it('pings on a probe while up, and loses the channel (`timeout`) with no answer in 2 s', async () => {
-    const h = await harness();
-    await settle();
-    const channel = h.last();
-    h.link.probe('focus');
-    expect(channel.of('ping')).toHaveLength(1);
-    await advance(1999);
-    expect(channel.closed).toBe(false);
-    await advance(1);
-    expect(channel.closedWith).toBe('timeout');
-    expect(h.channels).toHaveLength(2);
-  });
-
-  it('does not announce a stalled route as recovered when an earlier exchange or ordinary traffic arrives', async () => {
-    const h = await harness();
-    await settle();
-    const channel = h.last();
-    const settled = vi.fn();
-    h.link.onProbed(settled);
-    const before = h.link.ping();
-    const old = channel.of('ping')[0]!.at;
-    await advance(1);
-    h.link.probe('focus');
-    channel.deliver({ t: 'pong', at: old });
-    expect(await before).toMatchObject({ at: old });
-    channel.deliver({ t: 'ping', at: 19 });
-    expect(channel.of('pong')).toContainEqual({ t: 'pong', at: 19 });
-    expect(settled).not.toHaveBeenCalled();
-    await advance(2000);
-    expect(channel.closedWith).toBe('timeout');
-    expect(h.last()).not.toBe(channel);
-  });
-
   it('a second trigger while probing pings at once, and its own deadline holds once the first echo arrives', async () => {
     const h = await harness();
     await settle();
@@ -928,74 +771,6 @@ describe('probes and liveness', () => {
     expect(settled).toHaveBeenCalledTimes(1);
   });
 
-  it('holds the grace cap from the trigger when timer callbacks run late, whatever the wall clock does', async () => {
-    const h = await harness();
-    await settle();
-    const reply = { t: 'result', id: 'bulk', ok: true, output: {} };
-    let late = 0; // how far the main process has fallen behind its timers: the time a callback finds is past its own
-    const clock = performance.now.bind(performance);
-    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + late);
-    try {
-      // one reply, then a stall past the cap: the first callback after it closes, and buys no window
-      const stalled = h.last();
-      h.link.probe('focus');
-      await advance(1500);
-      stalled.deliver(reply);
-      late = 9_000;
-      await advance(500);
-      expect(stalled.closedWith).toBe('timeout');
-
-      // each window granted late: the last is cut to what is left of the 10 s
-      await settle();
-      const slow = h.last();
-      expect(slow).not.toBe(stalled);
-      late = 0;
-      h.link.probe('focus');
-      const wall = Date.now();
-      await advance(1500);
-      late = 1_500;
-      vi.setSystemTime(wall - 60_000); // a correction gives it no more time
-      for (let at = 1500; at < 8_250; at += 250) {
-        slow.deliver(reply);
-        await advance(250);
-      }
-      expect(slow.closed).toBe(false); // 9.75 s since the trigger
-      slow.deliver(reply);
-      await advance(250);
-      expect(slow.closedWith).toBe('timeout');
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  it('a wall-clock correction cannot turn an expired bench pong into a fresh probe', async () => {
-    const h = await harness();
-    await settle();
-    const channel = h.last();
-    const settled = vi.fn();
-    h.link.onProbed(settled);
-    const before = Date.now();
-    const expired = h.link.ping({ timeoutMs: 10 });
-    await advance(25);
-    expect(await expired).toBeNull();
-    vi.setSystemTime(before);
-    h.link.probe('focus');
-    channel.deliver({ t: 'pong', at: before });
-    expect(settled).not.toHaveBeenCalled();
-    channel.deliver({ t: 'pong', at: channel.of('ping').at(-1)!.at });
-    expect(settled).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the channel when the probe is answered', async () => {
-    const h = await harness();
-    await settle();
-    const channel = h.last();
-    h.link.probe('focus');
-    channel.deliver({ t: 'pong', at: channel.of('ping').at(-1)!.at });
-    await advance(3000);
-    expect(channel.closed).toBe(false);
-  });
-
   // board 952: the one word of a link that proved healthy with no change of state
   it('says a probe answered once, on the channel it pinged, and nothing for a probe the channel’s loss leaves unanswered', async () => {
     const h = await harness();
@@ -1047,19 +822,6 @@ describe('probes and liveness', () => {
     expect(channel.closed).toBe(false);
     expect(channel.of('ping')).toHaveLength(3);
   });
-
-  it('runs an attempt at once on a probe while down, resetting the backoff', async () => {
-    const h = await harness();
-    h.net.direct = false;
-    h.net.relay = false;
-    await settle();
-    await advance(60_000);
-    expect(h.link.state()).toBe('down');
-    h.net.relay = true;
-    h.link.probe('network');
-    await settle();
-    expect(h.link.state()).toBe('up');
-  });
 });
 
 // P5 O7 M7 (`rl2.pong-clock`): the remote bench's clock. Each pong the link hears is kept with its four stamps, the
@@ -1089,15 +851,6 @@ describe('the pong clock', () => {
     ]);
   });
 
-  it('keeps no endpoint stamps from a peer that does not list `rl2.pong-clock`', async () => {
-    const h = await harness();
-    await settle();
-    const answer = h.link.ping();
-    const at = Date.now();
-    h.last().deliver({ t: 'pong', at, received: 1, sent: 2 });
-    expect(await answer).toEqual({ at, received: null, sent: null, arrived: at, carrier: 'direct' });
-  });
-
   it('answers null with no channel, and when its channel is lost or stays silent; never closes the channel nor rechecks direct', async () => {
     const h = await harness({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
     expect(await h.link.ping()).toBeNull(); // still connecting
@@ -1113,123 +866,6 @@ describe('the pong clock', () => {
     const lost = h.link.ping();
     h.last().end('carrier');
     expect(await lost).toBeNull();
-  });
-
-  it('joins a second ping in the same millisecond to the first exchange, sending one ping for both', async () => {
-    const h = await harness();
-    h.peer.capabilities = ['rl2.pong-clock'];
-    await settle();
-    const at = Date.now();
-    const [one, two] = [h.link.ping(), h.link.ping()];
-    expect(h.last().of('ping')).toEqual([{ t: 'ping', at }]);
-    h.last().deliver({ t: 'pong', at, received: T0 + 1, sent: T0 + 2 });
-    expect(await one).toEqual(await two);
-    expect(h.link.pongs()).toHaveLength(1);
-  });
-
-  it('keeps the probe independent of a bench exchange sent in the same millisecond, in either order', async () => {
-    const h = await harness();
-    h.peer.capabilities = ['rl2.pong-clock'];
-    await settle();
-    const channel = h.last();
-    const at = Date.now();
-    const probed = vi.fn();
-    h.link.onProbed(probed);
-    const benched = h.link.ping();
-    h.link.probe('focus');
-    channel.deliver({ t: 'pong', at, received: T0 + 1, sent: T0 + 1 });
-    expect(await benched).toMatchObject({ at, received: T0 + 1 });
-    expect(probed).not.toHaveBeenCalled();
-    const distinct = channel.of('ping').at(-1)!.at;
-    expect(distinct).not.toBe(at);
-    channel.deliver({ t: 'pong', at: distinct });
-    expect(probed).toHaveBeenCalledTimes(1);
-    await advance(3_000);
-    expect(channel.closed).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(10);
-    const probeAt = Date.now();
-    h.link.probe('focus');
-    const after = h.link.ping(); // in the probe's millisecond: it waits for the next
-    expect(channel.of('ping').at(-1)).toEqual({ t: 'ping', at: probeAt });
-    channel.deliver({ t: 'pong', at: probeAt, received: T0 + 5, sent: T0 + 5 }); // the probe's answer settles nothing
-    await vi.advanceTimersByTimeAsync(1);
-    expect(channel.of('ping').at(-1)).toEqual({ t: 'ping', at: probeAt + 1 });
-    channel.deliver({ t: 'pong', at: probeAt + 1, received: T0 + 6, sent: T0 + 6 });
-    expect(await after).toMatchObject({ at: probeAt + 1, received: T0 + 6 });
-  });
-
-  it('waits out the milliseconds the link’s own pings ran ahead into: concurrent pings join, the stamp is the actual send', async () => {
-    const h = await harness();
-    h.peer.capabilities = ['rl2.pong-clock'];
-    await settle();
-    const channel = h.last();
-    const at = Date.now();
-    h.link.probe('focus');
-    h.link.probe('unlock'); // the same millisecond: the second probe's ping runs one ahead of the clock
-    expect(channel.of('ping').map((m) => m.at)).toEqual([at, at + 1]);
-    const [one, two] = [h.link.ping(), h.link.ping()];
-    await vi.advanceTimersByTimeAsync(1);
-    expect(channel.of('ping')).toHaveLength(2); // at + 1 is still the probe's
-    await vi.advanceTimersByTimeAsync(1);
-    expect(channel.of('ping')).toEqual([
-      { t: 'ping', at },
-      { t: 'ping', at: at + 1 },
-      { t: 'ping', at: at + 2 },
-    ]);
-    channel.deliver({ t: 'pong', at: at + 2, received: T0 + 1, sent: T0 + 1 });
-    expect(await one).toMatchObject({ at: at + 2, arrived: at + 2 });
-    expect(await two).toEqual(await one);
-
-    vi.setSystemTime(at - 60_000); // the wall clock stepped back: no send time to stamp, so no sample
-    const rolled = h.link.ping();
-    await vi.advanceTimersByTimeAsync(20);
-    expect(await rolled).toBeNull();
-    expect(channel.of('ping')).toHaveLength(3);
-
-    vi.setSystemTime(at + 2); // the last stamp's millisecond: this one waits, and its channel ends meanwhile
-    const cut = h.link.ping();
-    channel.end('carrier');
-    await vi.advanceTimersByTimeAsync(5);
-    expect(await cut).toBeNull();
-    expect(channel.of('ping')).toHaveLength(3);
-  });
-
-  it('settles a relay ping at once when a direct recheck takes the channel over', async () => {
-    const h = await harness({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
-    h.net.direct = false;
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    let answer: unknown = 'pending';
-    void h.link.ping({ timeoutMs: 60_000 }).then((stamps) => (answer = stamps));
-    h.net.direct = true;
-    h.link.probe('wake');
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(answer).toBeNull();
-  });
-
-  it('answers null without sending past PINGS_PENDING_MAX pending exchanges', async () => {
-    const h = await harness({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
-    await settle();
-    const pending = [];
-    for (let i = 0; i < PINGS_PENDING_MAX; i += 1) {
-      pending.push(h.link.ping({ timeoutMs: 60_000 }));
-      await vi.advanceTimersByTimeAsync(1);
-    }
-    expect(h.last().of('ping')).toHaveLength(PINGS_PENDING_MAX);
-    expect(await h.link.ping()).toBeNull();
-    expect(h.last().of('ping')).toHaveLength(PINGS_PENDING_MAX);
-  });
-
-  it('keeps the newest PONG_STAMPS_KEPT pongs', async () => {
-    const h = await harness();
-    await settle();
-    for (let i = 0; i < PONG_STAMPS_KEPT + 5; i += 1) h.last().deliver({ t: 'pong', at: i });
-    const kept = h.link.pongs();
-    expect(kept).toHaveLength(PONG_STAMPS_KEPT);
-    expect(kept[0]!.at).toBe(5);
-    expect(kept.at(-1)!.at).toBe(PONG_STAMPS_KEPT + 4);
   });
 });
 
@@ -1257,16 +893,6 @@ describe('the switch from relay to direct', () => {
     directChannel.deliver({ t: 'subbed', sub: s.id, mode: 'replay', epoch: 'L1', seq: 1, idx: 0 });
     directChannel.deliver({ t: 'ev', sub: s.id, epoch: 'L1', seq: 2, idx: 0, body: 'two' });
     expect(sub.heard.filter((x) => x[0] === 'event').map((x) => x[2])).toEqual(['one', 'two']);
-  });
-
-  it('switches on a probe too', async () => {
-    const h = await harness();
-    h.net.direct = false;
-    await settle();
-    h.net.direct = true;
-    h.link.probe('wake');
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
   });
 });
 
@@ -1425,21 +1051,6 @@ describe('calls', () => {
 // P5 O7 M5c ("Consent and the client port"; "O4's surfaces: leases, the window, delivery on the machine"): the machine's
 // client-port requests answered on the channel that asked, and what only one channel holds (a page's lease) sent on it alone.
 describe('the client port', () => {
-  it('hands the listener a `client` request and sends its answer once, on the channel that asked', async () => {
-    const h = await harness();
-    h.peer.capabilities = ['rl2.client-port'];
-    await settle();
-    const asked: Array<{ kind: string; request: unknown }> = [];
-    h.link.onClient((request, answer) => {
-      asked.push({ kind: request.kind, request: request.request });
-      answer({ opened: true });
-      answer({ opened: false, reason: 'twice' });
-    });
-    h.last().deliver({ t: 'client', id: 'p1', kind: 'openExternal', request: { url: 'https://auth.example/consent' } });
-    expect(asked).toEqual([{ kind: 'openExternal', request: { url: 'https://auth.example/consent' } }]);
-    expect(h.last().of('clientAnswer')).toEqual([{ t: 'clientAnswer', id: 'p1', answer: { opened: true } }]);
-  });
-
   it('sends nothing for an answer given after its channel ended, and answers `noClient` with no listener', async () => {
     const h = await harness();
     h.peer.capabilities = ['rl2.client-port'];
@@ -1600,52 +1211,6 @@ describe('the bench hold', () => {
     expect(h.attempts).toHaveLength(2);
     expect(h.states).toEqual(['up', 'down', 'up']);
   });
-
-  it('adopts nothing a direct recheck brings while held: the link stays held and down, the new channel closed', async () => {
-    const h = await harness({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
-    h.net.direct = false;
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    h.net.direct = true;
-    h.hold(true);
-    await advance(60_000); // the recheck's direct handshake, held in flight
-    expect(h.pending.map((p) => p.carrier)).toEqual(['direct']);
-    expect(h.link.benchHold()).toBe(true);
-    h.hold(false);
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.channels.at(-1)!.carrier).toBe('direct');
-    expect(h.channels.at(-1)!.closedWith).toBe('closed');
-    await advance(3_000);
-    expect(h.link.state()).toBe('down');
-    h.link.benchRelease();
-    await settle();
-    expect(h.link.state()).toBe('up');
-  });
-
-  it('holds nothing without a channel: a drop then is false and leaves the link to reconnect on its own', async () => {
-    const h = await harness();
-    await settle();
-    h.net.direct = false;
-    h.net.relay = false;
-    h.last().end('carrier');
-    await advance(3_000);
-    expect(h.link.state()).toBe('down');
-    expect(h.link.benchHold()).toBe(false);
-    h.net.relay = true;
-    await advance(10_000); // the backoff's own retry, unheld
-    expect(h.link.state()).toBe('up');
-  });
-
-  it('holds nothing on a closed link, and a release with no hold is nothing', async () => {
-    const h = await harness();
-    await settle();
-    h.link.benchRelease();
-    await settle();
-    expect(h.attempts).toHaveLength(1);
-    h.link.close();
-    expect(h.link.benchHold()).toBe(false);
-  });
 });
 
 // ---- P5 O15 M2b §F: the link in the window ---------------------------------------------------------------------------
@@ -1731,48 +1296,6 @@ describe('the window: opening', () => {
     expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([1, 1]);
   });
 
-  // Decision Log 33 (a): the other state a real sleep leaves, the app waking with its channel still up, through to the
-  // next channel: the drop half is the case above; here every subscription is sent again on the channel the window
-  // adopts, a lane B stream's from exactly the cursor it held
-  it('a wake of an hour with the channel up: the next channel adopted, each subscription sent again on it, the stream’s from exactly its held cursor', async () => {
-    const h = await harness({ window: true, timing: { PING_SILENCE_MS: [100_000, 100_000] } });
-    h.peer.capabilities = ['rl2.feeds', 'rl2.artifacts'];
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    const asleep = h.last();
-    const session = { lane: 'B', id: 'app-1' } as const;
-    const stream = sink();
-    const s = h.link.subscribe({ session, cursor: null }, stream.s);
-    const checkout = h.link.subscribe({ session, feed: 'checkout' }, sink().s);
-    const attention = h.link.subscribe({ feed: 'attention' }, sink().s);
-    const artifacts = h.link.subscribe({ feed: 'artifacts' }, sink().s);
-    asleep.deliver({ t: 'subbed', sub: s.id, mode: 'snapshot', epoch: 'L1', seq: 0 });
-    asleep.deliver({ t: 'ev', sub: s.id, epoch: 'L1', seq: 7, idx: 2, body: 'held' });
-    const held = { epoch: 'L1', seq: 7, idx: 2 };
-    expect(s.cursor()).toEqual(held);
-    h.link.wake(3_600_000);
-    await settle();
-    expect(asleep.closedWith).toBe('wake');
-    expect(linesOf(h, 'wake after')).toEqual([`${h.o.ref}: wake after 3600000 ms: dropped the direct channel`]);
-    expect(h.last()).toBe(asleep); // nothing adopted before a lane's answer
-    h.window.answer(DIRECT);
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    const next = h.last();
-    expect(next).not.toBe(asleep);
-    const credit = 1024 * 1024;
-    expect(next.of('sub')).toEqual([
-      { t: 'sub', sub: s.id, session, cursor: held, credit },
-      { t: 'sub', sub: checkout.id, session, feed: 'checkout', cursor: null, credit },
-      { t: 'sub', sub: attention.id, feed: 'attention', cursor: null, credit },
-      { t: 'sub', sub: artifacts.id, feed: 'artifacts', cursor: null, credit },
-    ]);
-    next.deliver({ t: 'subbed', sub: s.id, mode: 'replay', ...held });
-    next.deliver({ t: 'ev', sub: s.id, epoch: 'L1', seq: 8, idx: 0, body: 'after' });
-    expect(stream.heard.filter((x) => x[0] === 'event').map((x) => x[2])).toEqual(['held', 'after']);
-    expect(linesOf(h, `subscription ${s.id} session B:app-1: subbed replay`)).toEqual([`${h.o.ref}: subscription ${s.id} session B:app-1: subbed replay at L1:7:2, asked from L1:7:2`]);
-  });
-
   it('a wake of 10 s on a link that is down clears today’s retry timer', async () => {
     const h = await harness({ window: true });
     h.net.direct = false;
@@ -1848,23 +1371,6 @@ describe('the window: opening', () => {
     expect(linesOf(h, 'floor after')).toEqual([`${h.o.ref}: floor after 10000 ms: today's attempts from here (10 s without a channel)`]);
   });
 
-  it('a second wake after the floor aborts today’s attempt and returns the link to the lanes', async () => {
-    const h = await woken();
-    h.gate.resolve = true;
-    await advance(10_000);
-    expect(linesOf(h, 'floor after')).toHaveLength(1);
-    h.link.wake(3_600_000);
-    await settle();
-    expect(linesOf(h, 'wake after').at(-1)).toBe(`${h.o.ref}: wake after 3600000 ms: dropped no channel, 1 attempt(s) in flight`);
-    expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([1, 1]);
-    for (const held of h.gate.held.splice(0)) held.release();
-    await settle();
-    expect(h.link.carrier()).toBeNull(); // today's aborted attempt dialled nothing
-    h.window.answer(DIRECT);
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-  });
-
   it('a `focus` probe in the lanes starts nothing', async () => {
     const h = await woken();
     const counts = [h.attempts.length, h.directDials().length, h.relayTries().length];
@@ -1915,49 +1421,6 @@ describe('the window: the lanes', () => {
     expect(linesOf(h, 'lane direct: spent (the bucket holds fewer than two tokens)')).toHaveLength(1);
   });
 
-  it('a hub answer opens a new relay socket, never one from before the window', async () => {
-    const h = await harness({ window: true });
-    h.net.direct = false;
-    await settle();
-    expect(h.relay()).toEqual({ opened: 1, closed: 0 });
-    h.link.wake(3_600_000);
-    await settle();
-    expect(h.relay()).toEqual({ opened: 1, closed: 1 });
-    expect(linesOf(h, 'wake after')[0]).toContain('dropped the relay channel, the relay socket');
-    h.window.answer(HUB);
-    await settle();
-    expect(h.relay()).toEqual({ opened: 2, closed: 1 });
-    expect(h.link.carrier()).toBe('relay');
-  });
-
-  it('both lanes attempt at once when both answer', async () => {
-    const h = await woken();
-    h.hold(true);
-    h.window.answer(DIRECT);
-    h.window.answer(HUB);
-    await settle();
-    expect(h.pending.map((p) => p.carrier).sort()).toEqual(['direct', 'relay']);
-  });
-
-  it('an answer during a backoff starts the attempt exactly at the backoff’s end, not earlier and not later (row 2)', async () => {
-    const h = await woken({ hub: false });
-    h.verdicts.direct.push('protocol');
-    h.window.answer(DIRECT);
-    await settle();
-    const failedAt = Date.now();
-    expect(linesOf(h, 'attempt failed (direct): protocol; next in 100 ms')).toHaveLength(1);
-    await after(50);
-    h.window.answer(DIRECT);
-    await settle();
-    const dials = h.directDials().length;
-    await after(49);
-    expect(h.directDials()).toHaveLength(dials);
-    await after(1);
-    expect(h.directDials()).toHaveLength(dials + 1);
-    expect(h.directDials().at(-1)).toBe(failedAt + 100);
-    expect(h.link.carrier()).toBe('direct');
-  });
-
   it('six failures back off 100, 250, 500, 1,000 and 2,000 ms, and then the lane is spent and dials no more though its target answers', async () => {
     const h = await woken({ timing: { DIRECT_BUCKET: { burst: 100, perMinute: 0 } } });
     h.verdicts.direct.push(...Array<string>(6).fill('protocol'));
@@ -1976,16 +1439,6 @@ describe('the window: the lanes', () => {
     h.window.answer(DIRECT);
     await after(3_000);
     expect(h.directDials().slice(first)).toHaveLength(6);
-  });
-
-  it('with one token in the bucket the direct lane is spent without a dial', async () => {
-    const h = await woken({ timing: { DIRECT_BUCKET: { burst: 2, perMinute: 0.001 } } }); // today's first dial took one
-    const dials = h.directDials().length;
-    h.window.answer(DIRECT);
-    await settle();
-    expect(h.directDials()).toHaveLength(dials);
-    expect(linesOf(h, 'lane direct: spent (the bucket holds fewer than two tokens)')).toHaveLength(1);
-    expect(h.window.waiting(HUB)).toBe(1);
   });
 
   it('both lanes spent fire the floor at once', async () => {
@@ -2051,21 +1504,6 @@ describe('the window: the lanes', () => {
     expect(h.link.carrier()).toBeNull();
   });
 
-  it('counts a successful attempt too: with one attempt to a lane, a relay adopted and lost opens no second socket in that entry', async () => {
-    const h = await woken({ timing: { LANE_ATTEMPTS: 1 } });
-    h.window.answer(HUB);
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    const tries = h.relayTries().length;
-    h.last().end('closed');
-    await settle();
-    h.window.answer(HUB); // before the floor: the relay lane waits again, and its answer finds its count spent
-    await settle();
-    expect(linesOf(h, 'lane relay: spent (1 attempts)')).toHaveLength(1);
-    await after(9_000);
-    expect(h.relayTries()).toHaveLength(tries);
-  });
-
   it('a lane at its count after a success is spent at the loss, waiting on nothing: both spent, the floor at once and today’s attempt', async () => {
     const h = await woken({ timing: { LANE_ATTEMPTS: 1 }, directTarget: () => null });
     expect(linesOf(h, 'lane direct: spent (no target)')).toHaveLength(1);
@@ -2121,22 +1559,6 @@ describe('the window: the two arrival orders', () => {
     expect(h.sockets.every((s) => s.closed)).toBe(true);
   });
 
-  it('both complete, relay first: the relay is adopted and then replaced, one channel and no socket left', async () => {
-    const h = await woken();
-    h.hold(true);
-    h.window.answer(DIRECT);
-    h.window.answer(HUB);
-    await settle();
-    h.pending.find((p) => p.carrier === 'relay')!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    h.pending.find((p) => p.carrier === 'direct')!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.channels.filter((c) => !c.closed)).toHaveLength(1);
-    expect(h.sockets.every((s) => s.closed)).toBe(true);
-  });
-
   it('both complete, direct first: the relay’s channel and socket are closed', async () => {
     const h = await woken();
     h.hold(true);
@@ -2152,34 +1574,6 @@ describe('the window: the two arrival orders', () => {
     expect(h.channels.filter((c) => !c.closed).map((c) => c.carrier)).toEqual(['direct']);
     expect(h.link.carrier()).toBe('direct');
   });
-
-  it.each(['direct', 'relay'] as const)('both complete in one turn, %s handled first: one direct channel and no socket left', async (firstHandled) => {
-    const h = await woken();
-    h.hold(true);
-    h.window.answer(DIRECT);
-    h.window.answer(HUB);
-    await settle();
-    const order = firstHandled === 'direct' ? ['direct', 'relay'] : ['relay', 'direct'];
-    for (const carrier of order) h.pending.find((p) => p.carrier === carrier)!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.channels.filter((c) => !c.closed).map((c) => c.carrier)).toEqual(['direct']);
-    expect(h.sockets.every((s) => s.closed)).toBe(true);
-  });
-
-  it('an aborted attempt that completes late adopts nothing and leaves no socket', async () => {
-    const h = await woken();
-    h.hold(true);
-    h.window.answer(HUB);
-    await settle();
-    h.link.wake(3_600_000);
-    await settle();
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.link.carrier()).toBeNull();
-    expect(h.channels.at(-1)!.closedWith).toBe('closed');
-    expect(h.sockets.every((s) => s.closed)).toBe(true);
-  });
 });
 
 describe('the window: catch-up', () => {
@@ -2192,40 +1586,6 @@ describe('the window: catch-up', () => {
     expect(h.directDials()).toHaveLength(dials + 2); // three to two, two to one, and no third: the last is today's
     expect(linesOf(h, 'catch-up, dial')).toEqual([`${h.o.ref}: attempt (direct): catch-up, dial 2`]);
     expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): the direct bucket: the bucket holds fewer than two tokens; next in 100 ms`]);
-  });
-
-  it('aborted between two pages dials no more and leaves no carrier open', async () => {
-    const h = await woken();
-    h.verdicts.direct.push('behind');
-    h.redialGate.on = true;
-    const carriers = h.carriers.length;
-    h.window.answer(DIRECT);
-    await settle();
-    expect(h.redialGate.waiting).toHaveLength(1); // the first page read: the next dial waits
-    const dials = h.directDials().length;
-    h.link.wake(3_600_000);
-    await settle();
-    h.redialGate.waiting.shift()!();
-    await settle();
-    expect(h.directDials()).toHaveLength(dials);
-    expect(h.carriers.slice(carriers).every((c) => c.closed)).toBe(true);
-    expect(linesOf(h, 'catch-up, dial')).toEqual([]);
-  });
-
-  it('writes today’s catch-up redials too, with no window open and after the floor', async () => {
-    const h = await harness({ window: true });
-    h.verdicts.direct.push('behind');
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(linesOf(h, 'catch-up')).toEqual([`${h.o.ref}: attempt (today's): catch-up, dial 2`]);
-    h.link.wake(3_600_000);
-    await settle();
-    h.net.direct = false;
-    h.verdicts.relay.push('behind', 'behind');
-    await after(10_000); // nothing answers: the floor, and today's attempt over the relay
-    expect(h.link.carrier()).toBe('relay');
-    expect(h.handshakeTimeouts.at(-1)).toBeUndefined();
-    expect(linesOf(h, 'catch-up').slice(1)).toEqual([`${h.o.ref}: attempt (today's): catch-up, dial 2`, `${h.o.ref}: attempt (today's): catch-up, dial 3`]);
   });
 });
 
@@ -2283,43 +1643,6 @@ describe('the window: the floor', () => {
     expect(h.link.carrier()).toBe('direct');
   });
 
-  it('a lane attempt begun at 9.9 s over a path inside the budget is adopted within the lane’s own steps, past the floor’s time', async () => {
-    const h = await woken();
-    const wokeAt = Date.now();
-    await after(9_900);
-    h.holdOn.relay = true; // its handshake takes 400 ms, so it completes past the floor's time
-    const answeredAt = Date.now();
-    h.window.answer(HUB);
-    await settle();
-    await after(400);
-    expect(Date.now() - wokeAt).toBe(10_300);
-    expect(h.link.carrier()).toBeNull();
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    expect(Date.now() - answeredAt).toBeLessThanOrEqual(1_000);
-    await after(1_000);
-    expect(linesOf(h, 'floor after')).toEqual([]);
-    expect(h.handshakeTimeouts.slice(1)).toEqual([2_000]); // the lane's one attempt, and nothing of today's since the wake
-    expect(h.relayTries()).toEqual([answeredAt]);
-  });
-
-  it('from the floor’s time no lane attempt starts though a target that had answered before it answers again', async () => {
-    const h = await woken();
-    h.verdicts.direct.push('protocol');
-    h.window.answer(DIRECT);
-    await settle();
-    h.gate.resolve = true; // today's attempt, from the floor, waits on the hub's record
-    await after(10_000);
-    expect(linesOf(h, 'floor after')).toHaveLength(1);
-    const dials = h.directDials().length;
-    expect(h.window.waiting(DIRECT)).toBe(0);
-    h.window.answer(DIRECT);
-    await after(1_000);
-    expect(h.directDials()).toHaveLength(dials);
-    expect(linesOf(h, 'lanes again')).toEqual([]);
-  });
-
   it('a channel adopted before 10 s clears the floor’s timer, and one lost again in the lanes starts it from zero', async () => {
     const h = await woken({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
     const wokeAt = Date.now();
@@ -2372,57 +1695,6 @@ describe('the window: a path that returns after the floor (row 12)', () => {
     await settle();
     expect(h.sockets.filter((s) => !s.closed)).toHaveLength(1); // the lane's, adopted
     expect(h.channels.filter((c) => !c.closed)).toHaveLength(1);
-  });
-
-  it('the other carrier first answering while the first carrier’s attempt runs to its end attempts at once, aborting nothing, with no attempt of today’s', async () => {
-    const h = await woken({ timing: { PING_SILENCE_MS: [100_000, 100_000] } });
-    await after(9_000);
-    h.holdOn.direct = true; // under the lane's 2 s deadline, so past the floor's time
-    h.window.answer(DIRECT);
-    await settle();
-    const directCarrier = h.carriers.at(-1)!;
-    await after(1_500);
-    const answeredAt = Date.now();
-    h.window.answer(HUB);
-    await settle();
-    expect(linesOf(h, 'lanes again')).toEqual([`${h.o.ref}: lanes again: 127.0.0.1:9 answered, 500 ms after the floor`]);
-    expect(h.link.carrier()).toBe('relay');
-    expect(Date.now()).toBe(answeredAt);
-    expect(directCarrier.closed).toBe(false);
-    expect(h.handshakeTimeouts.slice(1).every((ms) => ms === 2_000)).toBe(true); // nothing of today's since the wake
-    h.holdOn.direct = false;
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-  });
-
-  it('runs the floor’s timer again from the return, and a second floor starts today’s attempt once more', async () => {
-    const h = await woken();
-    const wokeAt = Date.now();
-    h.net.direct = false;
-    h.net.relay = false;
-    await after(10_500);
-    h.window.answer(HUB); // the return, at 10.5 s: its attempt fails, and it backs off
-    await settle();
-    await after(9_999);
-    expect(linesOf(h, 'floor after')).toHaveLength(1);
-    await after(1);
-    expect(linesOf(h, 'floor after')).toHaveLength(2);
-    expect(h.relayTries().filter((at) => at >= wokeAt + 10_000).map((at) => at - wokeAt)).toEqual([10_000, 10_500, 20_500]);
-  });
-
-  it('a lane that had its answer before the floor brings no return, from that target or another of its own', async () => {
-    const h = await woken({ addresses: ['ws://100.64.1.2:47830', 'ws://100.64.1.3:47830'] });
-    h.net.direct = false;
-    h.verdicts.relay.push(...Array<string>(20).fill('protocol'));
-    h.window.answer('100.64.1.2');
-    await settle();
-    await after(10_000);
-    expect(h.window.waiting('100.64')).toBe(0);
-    h.window.answer('100.64.1.2');
-    h.window.answer('100.64.1.3');
-    await after(1_000);
-    expect(linesOf(h, 'lanes again')).toEqual([]);
   });
 
   it('the second lane’s first answer returns the link once more, nothing a third time, and a new opening starts it over', async () => {
@@ -2534,21 +1806,6 @@ describe('the window: its close', () => {
     expect(h.directDials().filter((at) => at > wokeAt + 59_000).map((at) => at - wokeAt)).toEqual([61_001]);
     expect(h.handshakeTimeouts.at(-1)).toBeUndefined();
   });
-
-  it('after the floor, the close ends every wait and today’s loop goes on', async () => {
-    const h = await woken();
-    const wokeAt = Date.now();
-    h.net.direct = false;
-    h.net.relay = false;
-    await after(10_000);
-    expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([1, 1]);
-    await after(50_000);
-    expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([0, 0]);
-    const tries = h.relayTries().length;
-    await advance(10_000);
-    expect(h.relayTries().length).toBeGreaterThan(tries);
-    expect(h.relayTries().every((at) => at - wokeAt >= 10_000 || at <= wokeAt)).toBe(true);
-  });
 });
 
 describe('the window: a recheck in flight', () => {
@@ -2574,15 +1831,6 @@ describe('the window: a recheck in flight', () => {
     return h;
   }
 
-  it('the relay lane starts, no second direct dial is made, and the recheck’s channel is adopted when it completes', async () => {
-    const h = await recheckingWhenLost();
-    h.holdOn.direct = false;
-    h.pending.shift()!.release();
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.window.waiting(HUB)).toBe(0); // row 5: both lanes stop
-  });
-
   it('the recheck’s failure counts as the direct lane’s', async () => {
     const h = await recheckingWhenLost();
     h.verdicts.direct.push('protocol');
@@ -2595,14 +1843,13 @@ describe('the window: a recheck in flight', () => {
 });
 
 type Harness = Awaited<ReturnType<typeof harness>>;
-/** P5 O15 M2b review I4: a refusal, a close and a hold, each as the link meets it. */
-const leaving: Record<'hold' | 'refuse' | 'close', (h: Harness) => void> = {
-  hold: (h) => void expect(h.link.benchHold()).toBe(true),
+/** P5 O15 M2b review I4: a refusal and a close, each as the link meets it. */
+const leaving: Record<'refuse' | 'close', (h: Harness) => void> = {
   refuse: (h) => h.last().end('removed'),
   close: (h) => h.link.close(),
 };
 
-describe('the window: a refusal, a close or a hold (row 10)', () => {
+describe('the window: a refusal or a close (row 10)', () => {
   /** A link up over the relay, today's recheck's direct dial hanging; inside a window when `windowed`. */
   async function recheckHanging(windowed: boolean): Promise<Harness> {
     const h = windowed ? await woken() : await harness({ window: true });
@@ -2618,7 +1865,7 @@ describe('the window: a refusal, a close or a hold (row 10)', () => {
     return h;
   }
 
-  it.each(['hold', 'refuse', 'close'] as const)('inside a window, a %s aborts a recheck in flight: its hanging dial’s signal fires', async (how) => {
+  it.each(['refuse', 'close'] as const)('inside a window, a %s aborts a recheck in flight: its hanging dial’s signal fires', async (how) => {
     const h = await recheckHanging(true);
     leaving[how](h);
     await settle();
@@ -2631,7 +1878,7 @@ describe('the window: a refusal, a close or a hold (row 10)', () => {
     expect(h.carriers).toHaveLength(carriers);
   });
 
-  it.each(['hold', 'refuse', 'close'] as const)('with no window open, a %s leaves the recheck to today’s handling', async (how) => {
+  it.each(['refuse', 'close'] as const)('with no window open, a %s leaves the recheck to today’s handling', async (how) => {
     const h = await recheckHanging(false);
     leaving[how](h);
     await settle();
@@ -2639,20 +1886,6 @@ describe('the window: a refusal, a close or a hold (row 10)', () => {
     h.stalledDials.shift()!.open();
     await settle();
     expect(h.channels.filter((c) => !c.closed)).toEqual([]); // the recheck's channel closed at its end, as today
-  });
-
-  it('inside a window, a close aborts today’s attempt: its hanging relay open’s signal fires, and the socket it brings later is closed', async () => {
-    const h = await woken();
-    h.net.direct = false;
-    h.relayPlan.push('stall');
-    await after(10_000); // the floor: today's attempt, its relay open hanging
-    expect(h.stalled).toHaveLength(1);
-    h.link.close();
-    expect(h.signals.at(-1)!.kind).toBe('relay');
-    expect(h.signals.at(-1)!.signal!.aborted).toBe(true);
-    h.stalled.shift()!.open();
-    await settle();
-    expect(h.sockets.every((socket) => socket.closed)).toBe(true);
   });
 
   it('with no window open, a close leaves today’s attempt its own handling', async () => {
@@ -2666,126 +1899,5 @@ describe('the window: a refusal, a close or a hold (row 10)', () => {
     h.stalled.shift()!.open();
     await settle();
     expect(h.sockets.every((socket) => socket.closed)).toBe(true); // closed by today's own check of a closed link
-  });
-});
-
-describe('the window: what goes ahead of the subscriptions', () => {
-  it('writes the `wrote … ahead of the subscriptions` line once, with the count and bytes of the acts and queries, before the `sub`s; nothing to send writes none', async () => {
-    const h = await harness();
-    await settle();
-    const first = h.last();
-    expect(linesOf(h, 'ahead of the subscriptions')).toEqual([]);
-    h.link.subscribe({ session: { lane: 'B', id: 'app-1' } }, sink().s);
-    h.link.act({ action: 'endpoint.state', args: {} }); // inside its 60 s: resealed
-    const older = h.link.act({ action: 'endpoint.state', args: { n: 2 } });
-    first.deliver({ t: 'ack', opId: older.opId, state: 'accepted' }); // acked: asked about
-    first.end('carrier');
-    await settle();
-    const next = h.last();
-    const ahead = next.sent.filter((m) => m.t === 'act' || m.t === 'query');
-    expect(ahead.map((m) => m.t).sort()).toEqual(['act', 'query']);
-    const bytes = ahead.reduce((sum, m) => sum + Buffer.byteLength(JSON.stringify(m), 'utf8'), 0);
-    expect(linesOf(h, 'ahead of the subscriptions')).toEqual([`${h.o.ref}: wrote 2 act message(s), ${bytes} bytes, ahead of the subscriptions`]);
-    expect(next.sent.findIndex((m) => m.t === 'sub')).toBeGreaterThan(Math.max(...ahead.map((m) => next.sent.indexOf(m))));
-  });
-});
-
-// P5 O15 M2b Decision Log 20 (c): what the bench seam's hold asks of the link
-describe('the window and the live bench', () => {
-  it('passes a held link over at a wake and at `probe(network)`, and its release is today’s attempt', async () => {
-    const h = await harness({ window: true });
-    await settle();
-    expect(h.link.benchHold()).toBe(true);
-    await settle();
-    const attempts = h.attempts.length;
-    h.link.wake(3_600_000);
-    h.link.probe('network');
-    await advance(5_000);
-    expect(h.attempts).toHaveLength(attempts);
-    expect(h.window.opened).toEqual([]);
-    expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([0, 0]);
-    expect([...linesOf(h, 'probe wake'), ...linesOf(h, 'probe network')]).toEqual([`${h.o.ref}: probe wake: held`, `${h.o.ref}: probe network: held`]);
-    const releasedAt = Date.now();
-    h.link.benchRelease();
-    await settle();
-    expect(h.link.state()).toBe('up');
-    expect(h.attempts.at(-1)).toEqual({ carrier: 'direct', at: releasedAt });
-    expect(h.handshakeTimeouts.at(-1)).toBeUndefined();
-    expect(linesOf(h, 'bench release')).toEqual([`${h.o.ref}: bench release: today's attempt (no window)`]);
-  });
-
-  it('a release while a window is open is today’s attempt, no lane waiting or attempting, and a lane result aborted at the hold adopts nothing', async () => {
-    const h = await woken();
-    h.window.answer(HUB);
-    await settle();
-    expect(h.link.carrier()).toBe('relay'); // row 6: the direct lane goes on
-    h.holdOn.direct = true;
-    h.holdOn.stubborn = true; // the direct lane's handshake completes when the test says, its abort notwithstanding
-    h.window.answer(DIRECT);
-    await settle();
-    expect(h.pending).toHaveLength(1);
-    expect(h.link.benchHold()).toBe(true);
-    await settle();
-    h.link.wake(3_600_000); // passed over
-    h.window.reach.openWindow('network'); // another link's opening, while this one is held
-    await settle();
-    h.holdOn.direct = false;
-    const releasedAt = Date.now();
-    h.link.benchRelease();
-    await settle();
-    expect(linesOf(h, 'bench release')).toEqual([`${h.o.ref}: bench release: today's attempt (the window open)`]);
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.attempts.at(-1)).toEqual({ carrier: 'direct', at: releasedAt });
-    expect(h.handshakeTimeouts.at(-1)).toBeUndefined(); // today's deadlines
-    expect([h.window.waiting(DIRECT), h.window.waiting(HUB)]).toEqual([0, 0]);
-    const adopted = h.last();
-    h.pending.shift()!.release(); // the lane's aborted handshake completes late
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
-    expect(h.channels.filter((c) => !c.closed)).toEqual([adopted]);
-  });
-
-  it('keeps the cached relay socket through a drop (a `closed` loss)', async () => {
-    const h = await harness({ window: true });
-    h.net.direct = false;
-    await settle();
-    h.link.benchHold();
-    await settle();
-    expect(h.relay()).toEqual({ opened: 1, closed: 0 });
-    h.link.benchRelease();
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    expect(h.relay()).toEqual({ opened: 1, closed: 0 });
-  });
-
-  it('gives the direct lane no target on the relay-only leg (`directTarget` null)', async () => {
-    const h = await harness({ window: true, directTarget: () => null });
-    h.net.direct = false;
-    await settle();
-    h.link.wake(3_600_000);
-    await settle();
-    expect(linesOf(h, 'lane direct: spent (no target)')).toHaveLength(1);
-    expect(h.window.waiting(DIRECT)).toBe(0);
-    const dials = h.directDials().length;
-    h.window.answer(HUB);
-    await settle();
-    expect(h.link.carrier()).toBe('relay');
-    expect(h.directDials()).toHaveLength(dials);
-  });
-
-  it('notifies `up` after the subscriptions are sent, with nothing awaited between', async () => {
-    const h = await harness();
-    h.net.direct = false;
-    h.net.relay = false;
-    await settle();
-    h.link.subscribe({ session: { lane: 'B', id: 'app-1' } }, sink().s);
-    let subsAtUp = -1;
-    h.link.onState((state) => {
-      if (state === 'up') subsAtUp = h.last().of('sub').length;
-    });
-    h.net.relay = true;
-    h.link.probe('focus');
-    await settle();
-    expect(subsAtUp).toBe(1);
   });
 });

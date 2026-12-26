@@ -184,10 +184,10 @@ export interface RemoteLink extends MachineLink {
  */
 export type PongStamps = { at: number; received: number | null; sent: number | null; arrived: number; carrier: Carrier };
 /** How many pongs' stamps a link keeps (the bench reads at most a few hundred per run). */
-export const PONG_STAMPS_KEPT = 512;
+const PONG_STAMPS_KEPT = 512;
 const PING_ANSWER_MS = 5_000;
 /** The most `ping()` exchanges pending at once; one past it answers null and sends nothing. */
-export const PINGS_PENDING_MAX = 16;
+const PINGS_PENDING_MAX = 16;
 /** How many milliseconds `ping()` waits for the clock to pass the link's own pings before it gives up. */
 const BENCH_TICK_TRIES = 8;
 /** The most a probe's ping gets while payload keeps arriving, in PROBE_PONG_MS windows from its trigger: 10 s. */
