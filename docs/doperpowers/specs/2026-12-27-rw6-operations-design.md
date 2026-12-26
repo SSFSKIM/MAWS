@@ -78,7 +78,7 @@ Only a person's choice makes a message wait, one at a time, only plain text, onl
 
 ### Two devices, one draft
 
-A save names the version it started from, and that is never quietly replaced by a newer one. If the stored draft changed meanwhile, both versions are kept, each whole. The box keeps what was typed here, and a line says "This draft was also changed on another Mac", with a way to see that one and take it instead. The two are never merged: joined halves can say the opposite of what either person meant. Text typed before the stored draft had arrived is another matter; it stays below it, as now.
+A save names the version it started from, and that is never quietly replaced by a newer one. If the stored draft changed meanwhile, both versions are kept, each whole. The box keeps what was typed here, and a line says "This draft was also changed on another Mac", with a way to see that one and take it instead. The two are never merged: joined halves can say the opposite of what either person meant. Where the stored draft was sent or cleared elsewhere, there is only one version left: the words typed here are saved as a new draft, and a line says so (delivery 1). Text typed before the stored draft had arrived is another matter; it stays below it, as now.
 
 ### Older machines
 
