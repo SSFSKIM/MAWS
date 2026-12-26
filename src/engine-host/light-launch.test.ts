@@ -99,7 +99,14 @@ function drawnOf(state: TranscriptState, whole: TranscriptState): { rows: Row[];
   const untold = new Set([...state.turns.values()].filter((turn) => turn.state === 'open' && !turn.accepted && turn.events.some((event) => state.cut?.unread.has(event.id))).map((turn) => turn.id));
   const rows = rowsOf(withAllExpanded(state)).filter((row) => row.kind !== 'time');
   const of = rowsOf(withAllExpanded(whole)).filter((row) => row.kind !== 'time' && !(row.turnId !== null && untold.has(row.turnId)));
-  return { rows, of: of.slice(of.length - rows.length) };
+  // an agent started again in a later turn has one row in a transcript, its first; the last is drawn while that is not
+  let at = of.length;
+  const kept = rows.toReversed().filter((row) => {
+    if (row.kind === 'subagent' && row.id !== of[at - 1]?.id && of.slice(0, at).some(({ id }) => id === row.id)) return false;
+    at -= 1;
+    return true;
+  });
+  return { rows: kept.toReversed(), of: of.slice(Math.max(at, 0)) };
 }
 // Of a row whose drawn form is marked as part of the whole one, what the part tells of it
 const knownOf = (drawn: readonly Row[]) => {
@@ -155,7 +162,7 @@ describe('an opening of a made-up launch', () => {
       const cut = new Set(opened.filter(isLight).map((event) => event.id));
       const held = new Set([...whole.turns].flatMap(([id, turn]) => ([...turn.events, ...[...turn.children.values()].flat()].some((event) => cut.has(event.id)) ? [] : [id])));
       const drawn = (state: TranscriptState) => rowsOf(withAllExpanded(state)).filter((row) => row.turnId !== null && held.has(row.turnId));
-      expect(drawn(read(opened).state), name).toEqual(drawn(whole));
+      expect(drawn({ ...read(opened).state, cut: null }), name).toEqual(drawn(whole));
 
       const content = new Map(events.map((event) => [event.id, event]));
       expect(rowsOf(withAllExpanded(read(opened.map((event) => content.get(event.id)!)).state)), name).toEqual(rowsOf(withAllExpanded(whole)));
