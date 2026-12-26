@@ -33,13 +33,14 @@ const shown = (appSessionId: AppSessionId, phase: Phase | null) =>
     else stopping.delete(appSessionId);
     return { stopping };
   });
+const ends = new Map<AppSessionId, ReturnType<typeof setTimeout>>(); // the last taken Stop's TURN_END_MS, per session
 const untaken = (appSessionId: AppSessionId) => (useStops.getState().stopping.get(appSessionId) === 'taken' ? shown(appSessionId, null) : undefined);
 
 /** A failed Stop's sentence on the session's route. */
 export const stopFailedWords = (appSessionId: AppSessionId, message: string): string => (isOverRl2(appSessionId) ? message : `Not stopped: ${message}`);
 
-/** Whether a Stop may go now: none out for the session, and its machine not offline. */
-export const stopOpen = (appSessionId: AppSessionId): boolean => !out.has(appSessionId) && offlineActs(remoteStandingOf(appSessionId)) === null;
+/** Whether a Stop may go now: none out for the session or taken with its turn's end not heard yet, and its machine not offline. */
+export const stopOpen = (appSessionId: AppSessionId): boolean => !out.has(appSessionId) && !useStops.getState().stopping.has(appSessionId) && offlineActs(remoteStandingOf(appSessionId)) === null;
 
 /**
  * Makes one Stop, if one may go now (`stopOpen`), and follows it: "Stopping…" past 300 ms (at once on another machine),
@@ -51,6 +52,7 @@ export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<
   const act = interrupt();
   if (act === undefined) return;
   out.set(appSessionId, (out.get(appSessionId) ?? 0) + 1);
+  clearTimeout(ends.get(appSessionId));
   const remote = isOverRl2(appSessionId);
   const timer = remote ? undefined : setTimeout(() => (out.has(appSessionId) ? shown(appSessionId, 'out') : undefined), STOPPING_AFTER_MS);
   if (remote) shown(appSessionId, 'out');
@@ -60,8 +62,9 @@ export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<
     if (left > 0) out.set(appSessionId, left);
     else {
       out.delete(appSessionId);
-      shown(appSessionId, remote && failure === null ? 'taken' : null);
-      if (remote) setTimeout(() => untaken(appSessionId), TURN_END_MS);
+      const taken = remote && failure === null;
+      shown(appSessionId, taken ? 'taken' : null);
+      if (taken) ends.set(appSessionId, setTimeout(() => untaken(appSessionId), TURN_END_MS));
     }
     if (failure !== null) toast({ id: `stop-failed:${appSessionId}`, level: 'warning', text: stopFailedWords(appSessionId, failure), actions: [], dismissible: true });
   };

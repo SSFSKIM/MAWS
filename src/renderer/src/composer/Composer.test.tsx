@@ -3178,12 +3178,16 @@ describe('a Stop that fails says so (S-01)', () => {
     });
 
     it('reads “Stopping…” at the press, past the machine’s answer, until the turn is seen to end', async () => {
-      mount([{ index: 0, id: R }]);
+      focusOn(R);
+      mount([{ index: 0, id: R }], <ComposerAppKeys />);
       await waitFor(() => expect(primary().textContent).toBe('Stop'));
       await act(async () => primary().click());
       expect(primary().textContent).toBe('Stopping…');
       await act(() => stops.reply('session.interrupt', { stillQueued: [], cancelled: [] }));
       expect(primary().textContent, 'answered, its turn still seen to run').toBe('Stopping…');
+      act(() => editorOf().focus());
+      await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
+      expect(stops.invoked('session.interrupt'), 'nor does the shortcut ask again').toHaveLength(1);
       const turn = (running: boolean) => act(() => useSessions.setState((s) => ({ engine: new Map(s.engine).set(R, addressing.output('engine.sessions').lift([status('app-r', running ? { engineState: 'running', turn: humanTurn } : {})], OTHER_MACHINE)[0]!) })));
       turn(false);
       expect(primary().textContent).toBe('Send');
