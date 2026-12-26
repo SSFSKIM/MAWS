@@ -495,7 +495,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   };
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
-  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, waits: (flow) => current?.channel.waits(flow) === true, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
+  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, waits: (flow) => current?.channel.waits?.(flow) === true, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
   const subs = new SubTable({ send, current: () => current !== null, wentOn: () => flushCalls(), peerCapabilities, timing, log });
   const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
@@ -769,7 +769,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     mine.channel.onMessage((message) => {
       if (current === mine) receive(message);
     });
-    mine.channel.onPart((flow) => {
+    mine.channel.onPart?.((flow) => {
       if (current === mine && flow.startsWith('call:')) calls.get(flow.slice(5))?.arriving();
     });
     mine.channel.onClose((reason) => {

@@ -87,11 +87,11 @@ export interface Channel {
    */
   send(message: ChannelMessage, as?: SendAs): Promise<void>;
   /** RW7: what waits its turn here and for how long the other end has taken nothing; null where a side doesn't pace. */
-  readonly paced: { readonly held: number; readonly stalledMs: number } | null;
+  readonly paced?: { readonly held: number; readonly stalledMs: number } | null;
   /** RW7: whether something of `flow` still waits to go. */
-  waits(flow: string): boolean;
+  waits?(flow: string): boolean;
   /** RW7: a part of a message of the other end's `flow` came, and not its last. */
-  onPart(listener: (flow: string) => void): () => void;
+  onPart?(listener: (flow: string) => void): () => void;
   /** Messages arriving while no listener is subscribed wait for the next one. */
   onMessage(listener: (message: ChannelMessage) => void): () => void;
   onClose(listener: (reason: string, stateVersion?: number) => void): () => void;

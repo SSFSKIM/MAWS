@@ -204,7 +204,7 @@ class Remote implements RemoteChannel {
   }
 
   get paced(): { readonly stalledMs: number } | null {
-    return this.#channel.paced;
+    return this.#channel.paced ?? null;
   }
 
   send(message: EndpointMessage, as?: SendAs): boolean {

@@ -82,10 +82,6 @@ class FakeChannel implements Channel {
     this.sent.push(message);
     return Promise.resolve();
   }
-  readonly paced = null;
-  waits(): boolean {
-    return false;
-  }
   /** A part of a message of the endpoint's `flow` came (RW7). */
   part: (flow: string) => void = () => {};
   onPart(listener: (flow: string) => void): () => void {
