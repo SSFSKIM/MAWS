@@ -750,6 +750,7 @@ describe('a lane B subscription’s ready mark (RW4), to a device that listed it
     f.host.fail('session.status');
     expect(await subscribe(a, 's3', { lane: 'B', id: 'app-1' })).toMatchObject({ t: 'ended', reason: 'unavailable', why: 'service' });
     f.host.heal('session.status');
+    f.spine.set('app-1', f.host.session('app-1').engineSessionId!, { appId: 'app-1' }); // its record places it, with no row held
     f.host.sessions.delete('app-1');
     expect(await subscribe(a, 's4', { lane: 'B', id: 'app-1' })).toMatchObject({ t: 'ended', reason: 'unavailable', why: 'not-running' });
   });

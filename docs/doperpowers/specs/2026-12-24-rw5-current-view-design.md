@@ -76,7 +76,7 @@ Light events go only where the client, the machine's service and that machine's 
 ## Delivery
 
 1. **The host's light form**, kept and checked against the whole launch, sent to nobody.
-2. **The reader:** light events, the "Loading earlier work" line, content on demand, the ready mark. Behind the capability, not yet listed.
+2. **The reader:** light events, the "Loading earlier work" line, content on demand. Behind the capability, not yet listed. The ready mark exists: [RW4's second delivery](2026-12-24-rw4-remote-runtime-design.md) built it on the stream (`ready`, behind `rl2.ready-mark`; `src/endpoint/subscriptions.ts`), at the end of each opening and each resume, naming in `unknown` the parts the host could not read. A light opening ends with the same one, and its view is read from RW4's record.
 3. **One opening** for local and remote sessions, with the transcript and the agents panel fed from main. Then the capability is listed.
 4. **Coming back** from what main kept.
 

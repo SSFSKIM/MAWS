@@ -80,7 +80,7 @@ function createOwner(link: RemoteLink): MachineOwner {
   let state: LinkState = link.state();
   let since = Date.now();
   let ups = state === 'up' ? 1 : 0;
-  const phaseNow = () => phaseOf({ state, since: new Date(since).toISOString(), generation: ups, refusal: link.refusal() }, Date.now());
+  const phaseNow = () => phaseOf({ state, since: new Date(since).toISOString(), generation: ups, refusal: link.refusal() ?? undefined }, Date.now());
   let phase = phaseNow();
   let minute: ReturnType<typeof setTimeout> | null = null;
   const phaseListeners = new Set<(phase: LinkPhase) => void>();
@@ -103,8 +103,9 @@ function createOwner(link: RemoteLink): MachineOwner {
   /** Everything waiting runs now, what is on screen first; the rest in its turn. */
   function wake(): void {
     const waiting = [...retries].filter((retry) => retry.waiting);
-    for (const retry of waiting) if (retry.first()) retry.wake();
-    const rest = waiting.filter((retry) => retry.waiting);
+    const shown = waiting.filter((retry) => retry.first());
+    const rest = waiting.filter((retry) => !shown.includes(retry));
+    for (const retry of shown) retry.wake();
     if (rest.length === 0) return;
     const run = () => rest.forEach((retry) => retry.wake());
     if (link.turn === undefined) run();
