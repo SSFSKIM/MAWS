@@ -27,7 +27,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
 import { journeys, warm } from './journeys';
 import { runNative, type Driver, type Slot } from './rig';
-import { beginPressure, calibrate, link } from './route';
+import { beginPressure, calibrate, link, watch } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
 type Start = {project:string;cwd:string;proof:string};
@@ -217,6 +217,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     const wire = wireWindows(() => route.carrierBytes + (other?.carrierBytes ?? 0));
     let restored:ReturnType<NativeRoute['afterCut']>|undefined;
     let confirmed:Promise<boolean>|undefined;
+    let watched:Promise<void>|undefined;
     let remaining = stream.length;
     let observerLink:ReturnType<typeof link>|undefined;
     let responderLink:ReturnType<typeof link>|undefined;
@@ -242,6 +243,10 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         launches++;
         await beforeLaunch?.();
         app = await open(build);
+        if (cuts) {
+          watched = watch(app,m.pair.ref);
+          watched.catch(() => {}); // the confirmation's to report
+        }
         return app;
       },
       async transition(){
@@ -297,9 +302,9 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
           if (restored) {
             const revision = route.revision;
             const confirm = restored;
-            confirmed = observerLink.then(seen => {
+            confirmed = Promise.all([observerLink,watched]).then(([seen]) => {
               check(seen && revision === route.revision);
-              confirm({state:'up',carrier:seen.carrier});
+              confirm(seen);
               return true;
             }).catch(() => false);
           }

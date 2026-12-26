@@ -15,7 +15,7 @@ import { endpointOf } from '../../../test/support/rw/x2';
 import { B_NAME, startRemoteScene } from '../remote-scene';
 import { linkOf } from '../remote-latency-page';
 import type { Native } from './native';
-import { beginPressure, calibrate, link } from './route';
+import { beginPressure, calibrate, link, watch } from './route';
 import { isolated, scratchHome } from './source';
 
 export type Driver = {
@@ -159,6 +159,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let cut = false;
       let restored:ReturnType<NativeRoute['afterCut']> | undefined;
       let confirmed:Promise<boolean> | undefined;
+      let watched:Promise<void> | undefined;
       let reader:'attached'|'detached'|undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
@@ -180,6 +181,10 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           await beforeLaunch?.();
           app = await open();
           closed = false;
+          if (scene && !offline && (cut || restored)) {
+            watched = watch(app,scene.b.ref);
+            watched.catch(() => {}); // the confirmation's to report
+          }
           return app;
         },
         async transition(){
@@ -254,12 +259,13 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       await slot.admit?.();
       await n.recalibrate();
       // For the small run, what its route did after the action is read as the paired runner reads it.
-      const subject = slot.witnessed && scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
+      const carried = scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
+      const subject = slot.witnessed ? carried : null;
       const meter = () => ({...route!.traffic,revision:route!.revision});
       let origin:ReturnType<typeof meter>|undefined;
       let final:ReturnType<typeof meter>|undefined;
       let endLink:ReturnType<typeof link>|undefined;
-      if (subject) await expect.poll(async () => (await link(app,subject,true))?.carrier === (route!.direct ? 'direct' : 'relay'),
+      if (carried) await expect.poll(async () => (await link(app,carried,true))?.carrier === (route!.direct ? 'direct' : 'relay'),
         {timeout:60_000,message:'subject carrier before its action'}).toBe(true);
       // All ten barriers are registered before the train is emitted. They
       // share one matching five-ping calibration, not fifty independent pings.
@@ -279,9 +285,9 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
             final = meter();
             endLink = link(app,subject).catch(() => null);
           }
-          if (remote && restored && route && scene) {
+          if (remote && restored && route && carried) {
             const revision = route.revision;
-            confirmed = linkOf(app.page,scene.b.ref).then(restored)
+            confirmed = Promise.resolve(watched).then(() => link(app,carried)).then(restored)
               .then(() => route.revision === revision, () => false);
           }
           remaining--;

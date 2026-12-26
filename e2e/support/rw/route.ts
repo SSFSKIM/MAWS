@@ -14,7 +14,7 @@ type Bench = {
   transitions(ref:string):{carrier:string|null}[];
   machines():{ref:string;name:string;state:string;carrier:string|null}[];
 };
-// The app's own word on its link to one machine; `mark` starts the record of its transitions afresh.
+// The app's own word on its link to one machine, null when it isn't up; `mark` starts the record of its transitions afresh.
 export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:string;name:string},mark=false) {
   return app.evaluate((_electron,{ref,name,mark})=>{
     const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
@@ -26,6 +26,17 @@ export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:strin
     return {carrier:machine.carrier,stable:!transitions.length,
       switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
   },{ref,name,mark});
+}
+
+// An app launched while its route is cut: its link's record starts as soon as it has the link, not once that is up.
+export async function watch({app}:{app:ElectronApplication},ref:string) {
+  await app.evaluate(async (_electron,ref)=>{
+    for (const until = Date.now()+60_000; Date.now() < until; await new Promise(resolve=>setTimeout(resolve,10))) {
+      const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
+      if (bench?.machines().some(entry=>entry.ref===ref)) return bench.mark(ref);
+    }
+    throw new Error('no link to watch');
+  },ref);
 }
 
 // On restores or cold setup use another matched scene, not the disconnected
