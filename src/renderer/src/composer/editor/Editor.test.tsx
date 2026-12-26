@@ -22,6 +22,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
 import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode, type ComposerDoc } from './doc';
 import { DRAFT_DELAY_MS } from './drafts';
+import { DRAFT_REREAD_MS } from './controller';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import type { Serialized } from './serialize';
 import { UNREAD } from './unread';
@@ -559,22 +560,24 @@ describe('a stored draft that arrives after the person began', () => {
     let stored: Draft | null = kept(text);
     const saves: string[] = [];
     const reads: ((unread: boolean) => void)[] = [];
-    let again = () => {};
     const port: DraftPort = {
-      readable: (heard) => ((again = heard), () => {}),
       load: () => new Promise((resolve) => reads.push((unread) => resolve(unread ? UNREAD : stored))),
       save: async (draft) => (saves.push(textIn(draft)), (stored = draft), true),
     };
     const answer = (options: { unread?: boolean } = {}) => act(async () => reads.splice(0).forEach((read) => read(options.unread ?? false)));
-    return { port, saves, answer, stored: () => textIn(stored), back: () => act(() => again()) };
+    return { port, saves, answer, stored: () => textIn(stored) };
   }
   const textIn = (draft: Draft | null): string => (draft === null ? '' : ((draft.doc as ComposerDoc).content ?? []).map((p) => (p.content ?? []).map((n) => n.text ?? '').join('')).join('\n'));
-  const mount = (port: DraftPort, onSubmit: (s: Serialized) => Promise<boolean> = async () => true) => {
+  const mount = (port: DraftPort, onSubmit: (s: Serialized) => Promise<boolean> = async () => true, bridge = client) => {
     const handle = createRef<EditorHandle>();
-    const { unmount } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} onSubmit={onSubmit} />);
-    return { unmount, type: (text: string) => act(() => handle.current!.insertText(text)), submit: () => act(async () => handle.current!.submit()), text: () => handle.current!.serialize().display };
+    const { unmount, container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={bridge} handle={handle} onSubmit={onSubmit} />);
+    const key = (name: string, held: KeyboardEventInit = {}) => act(async () => {
+      contentOf(container).focus();
+      contentOf(container).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...held }));
+    });
+    return { unmount, key, type: (text: string) => act(() => handle.current!.insertText(text)), submit: () => act(async () => handle.current!.submit()), text: () => handle.current!.serialize().display };
   };
-  const pause = () => act(async () => void (await vi.advanceTimersByTimeAsync(DRAFT_DELAY_MS)));
+  const pause = (ms = DRAFT_DELAY_MS) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
@@ -607,7 +610,7 @@ describe('a stored draft that arrives after the person began', () => {
   it.each([[true, 'kept thought'], [false, 'kept thought\ntyped']])('outlives a message sent without it (accepted=%s)', async (accepted, left) => {
     const store = slowStore('kept thought');
     let settle!: (accepted: boolean) => void;
-    const onSubmit = vi.fn((_: Serialized) => new Promise<boolean>((resolve) => { settle = resolve; }));
+    const onSubmit = vi.fn<(s: Serialized) => Promise<boolean>>(() => new Promise((resolve) => { settle = resolve; }));
     const box = mount(store.port, onSubmit);
     box.type('typed');
     await box.submit();
@@ -619,17 +622,33 @@ describe('a stored draft that arrives after the person began', () => {
     expect(store.stored()).toBe(left);
   });
 
-  it.each(['next save', 'machine’s return'])('is read again at the %s where it could not be read', async (when) => {
+  it.each(['open', 'closed'])('is read again until it can be, for the words of a box still %s', async (box) => {
     const store = slowStore('kept thought');
-    const box = mount(store.port);
+    const { type, unmount } = mount(store.port);
+    type('typed');
+    if (box === 'closed') unmount();
+    await store.answer({ unread: true }); // its machine is away
+    await pause(DRAFT_REREAD_MS);
     await store.answer({ unread: true });
-    box.type('typed');
-    if (when === 'next save') await pause();
-    else store.back();
+    await pause(DRAFT_REREAD_MS);
     await store.answer();
-    expect(box.text()).toBe('kept thought\ntyped');
     await pause();
     expect(store.stored()).toBe('kept thought\ntyped');
+  });
+
+  it('waits while the box shows an older message in the typed words’ place', async () => {
+    const store = slowStore('kept thought');
+    const box = mount(store.port, undefined, { ...client, invoke: async (name: string) => (name === 'session.history.list' ? { ok: true, value: { entries: [{ display: 'sent before', at: '2026-10-01T00:00:00.000Z', source: 'maws', sessionId: null, pastedContents: {} }] } } : { ok: false, error: { code: 'internal', message: 'none' } }) } as unknown as MawsBridge);
+    box.type('typed');
+    await pause(); // the history is listed
+    await box.key('r', { ctrlKey: true });
+    await box.key('s');
+    expect(box.text()).toBe('sent before');
+    await store.answer();
+    expect(box.text()).toBe('sent before');
+    await box.key('Escape');
+    await pause(DRAFT_REREAD_MS);
+    expect(box.text()).toBe('kept thought\ntyped');
   });
 });
 

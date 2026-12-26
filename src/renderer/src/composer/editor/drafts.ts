@@ -8,7 +8,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { readerRowsOf } from '../../lane-b/reader-rows';
-import { dropRemoteDraftSaves, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft, whenMachineBack } from '../../lane-b/remote-drafts';
+import { dropRemoteDraftSaves, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft } from '../../lane-b/remote-drafts';
 import { markPersisted } from './attachments';
 import type { Unread } from './unread';
 import { attachmentsOf, docOf, MENTION, type ComposerDoc, type MentionAttrs } from './doc';
@@ -114,7 +114,6 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
       if (remoteDrafts.has(appSessionId) || readerRowsOf(appSessionId) === 'refused') return Promise.resolve(remembered());
       return loadRemoteDraft(client, appSessionId, remembered);
     },
-    readable: (again: () => void) => whenMachineBack(appSessionId, again),
     save: async (draft: Draft | null, replaces?: string | null) => {
       if (!remote()) return port.save(draft, replaces);
       if (readerRowsOf(appSessionId) === 'refused') {

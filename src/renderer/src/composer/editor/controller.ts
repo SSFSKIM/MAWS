@@ -45,8 +45,6 @@ export interface DraftPort {
   // UX wave U4a (decision 13; Interfaces D): `replaces`, when given, names what the save replaces (a take-back's settle
   // form, which the writer names until one save is acknowledged); the answer is whether the store took it
   save(draft: Draft | null, replaces?: string | null): Promise<boolean>;
-  // `again` is called when a store that could not be read may be read now (its machine's link came up); returns the unwatch
-  readable?(again: () => void): () => void;
   // Whether an accepted submission clears the stored draft (C4's drafts: yes). C10's intent while unstarted: no, the
   // accepted first message is C10's to hold and the intent refuses a patch while its start runs (M4).
   clearsOnSend?(): boolean;
@@ -202,6 +200,9 @@ const inlineContent = (text: string) => text.split('\n').flatMap((line, i) => [.
 export const TYPED_DECIDE_MS = 300;
 // C11 end
 
+// How long after a stored draft could not be read, or taken in, that is tried again.
+export const DRAFT_REREAD_MS = 2_000;
+
 // A pending submission belongs to the session, not the mounted tab. A remount joins its outcome and locked document;
 // only the initiating flight writes the stored draft, even if no editor remains mounted.
 // `takenIn`: the box had taken in the stored draft, so the message holds it.
@@ -253,7 +254,6 @@ export class EditorController {
   // place (a prefill, a clear) stands for it, and it is then not wanted.
   private takenIn = false;
   private stored: ComposerDoc | null | undefined = undefined; // what this mount's read found (null: none); undefined: not read
-  private reading = false;
   private revision = 0; // local edits and submission
   private mountedAt = 0; // the revision this mount began at
   private lifetime = 0;
@@ -304,15 +304,14 @@ export class EditorController {
     return Promise.resolve(saved); // a port of the suites may answer nothing at all
   }
 
-  // A save before the stored draft was taken in: an open box saves what it holds once it has, reading again what could
-  // not be read; a closed one leaves its words. A clear says only that what the box held is gone, and none of it was kept.
+  // A save before the stored draft was taken in: an open box saves what it holds once it has; a closed one leaves its
+  // words. A clear says only that what the box held is gone, and none of it was kept.
   private hold(draft: Draft | null): false {
     const doc = docOfDraft(draft);
-    if (this.live) {
-      if (this.unread) this.read();
-    } else if (doc) {
+    if (!this.live && doc) {
       leftBehind.set(this.inputs.appSessionId, doc);
       if (this.stored !== undefined) this.saveLeft(this.stored);
+      else this.read(this.lifetime).catch(() => {}); // read again until they are saved
     }
     return false;
   }
@@ -324,38 +323,50 @@ export class EditorController {
     if (typed) void this.drafts.save(draftOf(stored ? before(stored, typed) : typed, new Date().toISOString()));
   }
 
-  // Reads the stored draft for this mount, again where it could not be read before.
-  private read(): void {
-    if (this.reading) return;
-    this.reading = true;
-    const lifetime = this.lifetime;
-    this.restoring = this.drafts.load().then((loaded) => {
-      const mine = this.lifetime === lifetime;
-      if (mine) this.reading = false;
-      const doc = loaded === UNREAD ? undefined : docOfDraft(loaded);
-      const stage = loaded !== UNREAD && loaded !== null && (loaded.doc as ComposerDoc | null)?.attrs?.takeBack !== undefined;
-      if (!mine || !this.live) {
-        if (doc === undefined || stage) return;
-        if (mine) this.stored = doc;
-        return this.saveLeft(doc);
-      }
-      this.loaded = true;
-      // UX wave U6b-5a: restored as none, but not known to be none
-      this.unread = loaded === UNREAD && !this.takenIn;
-      // UX wave U4a M3 (decision 13, step 5): a stage is the take-back's to carry forward, never a draft to load
-      if (stage) {
+  // Reads the stored draft for the mount of `lifetime`. A store that could not be read is read again while the mount
+  // lives, or has left words that nothing else will save.
+  private async read(lifetime: number): Promise<void> {
+    const mounted = () => this.live && this.lifetime === lifetime;
+    let read: ComposerDoc | null | undefined;
+    try {
+      const loaded = await this.drafts.load();
+      const draft = loaded === UNREAD ? null : loaded;
+      // UX wave U4a M3 (decision 13, step 5): a stage is the take-back's to carry forward, never a draft to load. Words
+      // left by a closed box wait until it is settled.
+      const stage = (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
+      if (loaded !== UNREAD && !stage) read = docOfDraft(draft);
+      if (draft !== null && stage && mounted()) {
+        read = null;
+        this.loaded = true;
         this.takeIn(null);
-        return this.inputs.onStage?.(loaded as Draft);
+        return this.inputs.onStage?.(draft);
       }
-      this.stored = doc;
-      if (doc !== undefined && !this.busy) this.takeIn(doc); // a submission in flight holds the box: once it is answered
-    }, (error: unknown) => {
+    } finally {
       if (this.lifetime === lifetime) {
-        this.reading = false;
-        this.unread = !this.takenIn;
+        this.stored = read;
+        this.unread = read === undefined && !this.takenIn; // UX wave U6b-5a: restored as none, but not known to be none
       }
-      throw error;
-    });
+      if (read === undefined) {
+        setTimeout(() => {
+          if (!mounted() && !leftBehind.has(this.inputs.appSessionId)) return;
+          const again = this.read(lifetime);
+          if (mounted()) this.restoring = again;
+          again.catch(() => {}); // a wait on it hears it; it is read again all the same
+        }, DRAFT_REREAD_MS);
+      }
+    }
+    if (mounted()) {
+      this.loaded = true;
+      this.takeStored(lifetime);
+    } else if (read !== undefined) this.saveLeft(read);
+  }
+
+  // Takes in what was read, once the box shows the person's own words: not a message being sent, whose answer calls this
+  // again, nor one recalled or searched for, nor a composition under way.
+  private takeStored(lifetime: number): void {
+    if (!this.live || this.lifetime !== lifetime || this.takenIn || this.stored === undefined || this.busy) return;
+    if (this.search !== null || this.nav.index !== null || this.editor?.view.composing) return void setTimeout(() => this.takeStored(lifetime), DRAFT_REREAD_MS);
+    this.takeIn(this.stored);
   }
 
   // The box was given a document in the stored one's place.
@@ -532,7 +543,6 @@ export class EditorController {
     this.live = true;
     this.loaded = false;
     this.unread = false;
-    this.reading = false;
     this.takenIn = false;
     this.stored = undefined;
     this.lifetime += 1;
@@ -550,10 +560,7 @@ export class EditorController {
       this.setDoc(typed, { silently: true, caret: null });
       this.revision += 1;
     }
-    this.read();
-    const offReadable = this.drafts.readable?.(() => {
-      if (this.unread) this.read();
-    });
+    this.restoring = this.read(this.lifetime);
     void this.refreshHistory();
     if (this.inputs.tellsMods && this.editor) {
       this.liveEdits = new LiveEdits({
@@ -573,10 +580,10 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
-      offReadable?.();
       if (this.takenIn) return this.writer.flush();
       this.writer.cancel();
-      if (this.revision !== this.mountedAt && !submissions.has(appSessionId) && this.editor) this.hold(draftOf(this.editor.getJSON(), new Date().toISOString()));
+      const doc = this.search?.draft ?? this.nav.draft ?? this.editor?.getJSON(); // an older message shown is not what was typed
+      if (this.revision !== this.mountedAt && !submissions.has(appSessionId) && doc) this.hold(draftOf(doc, new Date().toISOString()));
     };
   }
 
@@ -744,7 +751,7 @@ export class EditorController {
       this.editor?.view.focus();
     }
     if (!accepted) leftBehind.delete(this.inputs.appSessionId); // left by a box that closed on this send; this one shows it
-    if (this.stored !== undefined) this.takeIn(this.stored);
+    this.takeStored(lifetime);
     this.takePrefill();
     drainComposerAttachments(this.inputs.appSessionId); // P3-G: what the queue held while this composer was busy, after a prefill (it adds to the document)
   }
