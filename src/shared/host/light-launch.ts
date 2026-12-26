@@ -2,6 +2,8 @@
 // 2026-12-24-rw5-current-view-design.md, "Cut by weight" and "What the host keeps"): every event of it, in order, with
 // its long texts cut (`shared/graph/light-event.ts`), and the newest of those it cut, whole. An opening is made from it
 // alone, so none waits for a journal. It is added to as events pass, live or in the fold of an adopted launch's journal.
+// Main keeps one too of a launch on another machine that is open here, made of what that machine's opening told and of
+// the events since (src/main/lane-b/remote-session.ts): what was light there stays light here.
 //
 // It leaves out a request to the plugin surface, and of a block of the model's that finished, the pieces between its
 // first, which places it in time, and its finished form, which says it whole. A block a turn's edge stands in is
@@ -12,6 +14,7 @@
 // twice an opening's newest part, and the cut calls still without a result, up to `WAITING_CALLS` newest parts of them.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, ToolUseId } from '@shared/graph/ids';
+import { liveEventIdOf } from '@shared/graph/event-id';
 import { answerOf, isLeftOut, isLight, isUndrawn, LARGE_HEAD, lightOf, type OpeningEvent } from '@shared/graph/light-event';
 
 /** What an opening may carry whole of the newest events that are cut in the light form, by their JSON's UTF-8 bytes. */
@@ -19,10 +22,18 @@ export const NEWEST_BYTES = 128 * 1024;
 
 const WAITING_CALLS = 8;
 
-/** Every event of a launch, each whole or light. */
+/** An event's place in its launch: its row, and its place among the row's events (-1: before the first). */
+export interface LaunchPlace {
+  seq: number;
+  idx: number;
+}
+
+/** Every event of a launch, or every one after a place in it, each whole or light. */
 export interface Opening {
   events: OpeningEvent[];
   lastSeq: number; // of the launch's last event, one left out included: where the live events go on from; 0 before the first
+  lastIdx: number; // that event's place in its row; -1 before the first
+  bytes: number; // the events' JSON
   lightThrough: number | null; // the seq of the newest event that is light for its age: the content to ask for ends there; null when none is
 }
 
@@ -50,6 +61,7 @@ const blockOf = (event: Event<'assistant.block.delta' | 'assistant.block.complet
 export class LightLaunch {
   private held: Held[] = [];
   private last = 0; // the seq of the last event passed, one it leaves out included
+  private lastId: EventId | null = null;
   private dropped = 0; // the pieces among `held`
   private readonly streaming = new Map<string, Held[]>(); // each unfinished block's pieces since the last edge
   private readonly answers = new Map<ToolUseId, string>(); // the calls whose result has a rule of its own, by their tool
@@ -60,19 +72,21 @@ export class LightLaunch {
 
   constructor(private readonly newestBytes: number = NEWEST_BYTES) {}
 
-  push(events: readonly SessionEvent[]): void {
+  /** Events in their order: as they passed, or as an opening carried them, light for their age up to its `lightThrough`. */
+  push(events: readonly OpeningEvent[], lightThrough: number | null = null): void {
     for (const event of events) {
       this.last = event.seq ?? this.last;
-      if (!isLeftOut(event)) this.add(event);
+      this.lastId = event.id;
+      if (!isLeftOut(event)) this.add(event, isLight(event) && (event.seq ?? 0) <= (lightThrough ?? 0));
     }
     this.trim();
   }
 
-  private add(event: SessionEvent): void {
+  private add(event: OpeningEvent, old: boolean): void {
     if (event.kind === 'tool.use' && answerOf(event.toolName) !== null) this.answers.set(event.toolUseId, event.toolName);
     if (isEdge(event)) this.streaming.clear();
     const calledBy = event.kind === 'tool.result' || event.kind === 'permission.resolved' ? (this.answers.get(event.toolUseId) ?? null) : null;
-    const light = lightOf(event, { calledBy });
+    const light = isLight(event) ? event : lightOf(event, { calledBy });
     const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light) };
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
@@ -83,17 +97,18 @@ export class LightLaunch {
     // an aborted one is what an interrupt had of it
     if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
     if (event.kind === 'process.exited') this.dropWaiting(0); // none of them is answered now
-    if (!isUndrawn(event)) this.addNewest(event, isLight(light), calledBy);
+    if (old && event.kind === 'tool.use') this.waiting.set(event.toolUseId, null);
+    if (!old && !isUndrawn(event)) this.addNewest(event, isLight(light), calledBy);
   }
 
-  private addNewest(event: SessionEvent, cut: boolean, calledBy: string | null): void {
+  private addNewest(event: OpeningEvent, cut: boolean, calledBy: string | null): void {
     const call = event.kind === 'tool.result' ? this.settled(event.toolUseId) : null;
     if (call === undefined || (!cut && call === null)) return; // a result whose call is no longer kept stays light, as its call
-    const larger = (of: SessionEvent) => newestOf(lightOf(of, { calledBy, head: LARGE_HEAD }));
+    const larger = (of: OpeningEvent) => newestOf(isLight(of) ? of : lightOf(of, { calledBy, head: LARGE_HEAD }));
     let entry = newestOf(event);
     if (entry.bytes > this.newestBytes || (call !== null && entry.bytes + call.bytes > this.newestBytes)) {
       entry = larger(event);
-      if (call !== null) this.resize(call, larger(JSON.parse(call.json) as SessionEvent));
+      if (call !== null) this.resize(call, larger(JSON.parse(call.json) as OpeningEvent));
     }
     if (entry.bytes + (call?.bytes ?? 0) > this.newestBytes) return; // many texts, each within the larger head: it stays as light as an old one
     this.newest.push({ ...entry, call });
@@ -151,6 +166,11 @@ export class LightLaunch {
     }
   }
 
+  /** Where the launch stands: its last event's place, one it leaves out included. */
+  get place(): LaunchPlace {
+    return { seq: this.last, idx: this.lastId === null ? -1 : indexOf(this.lastId) };
+  }
+
   /** Whether the light form has a place for the event: not a plugin's request, nor a piece of a finished block. */
   holds(event: SessionEvent): boolean {
     if (event.seq === null) return false;
@@ -166,18 +186,24 @@ export class LightLaunch {
 
   /**
    * The launch's events as an opening carries them: light, then whole from the newest on, up to its bytes of them, a
-   * call with its result. One that alone passes that has a larger head there, and does not end the newest part.
+   * call with its result. One that alone passes that has a larger head there, and does not end the newest part. After a
+   * place in the launch (`after`), those since, by the same rule: a reader that holds the rest takes them as live ones.
    */
-  opening(): Opening {
+  opening(after: LaunchPlace | null = null): Opening {
     const newest = this.newestPart();
+    const isAfter = ({ seq, id }: Held) => after === null || (seq ?? 0) > after.seq || (seq === after.seq && indexOf(id) > after.idx);
     let lightThrough: number | null = null;
+    let bytes = 0;
     const events = this.held.flatMap((held): OpeningEvent[] => {
-      if (held.json === null) return [];
-      const event = JSON.parse(newest.get(held.id) ?? held.json) as OpeningEvent;
+      if (held.json === null || !isAfter(held)) return [];
+      const json = newest.get(held.id) ?? held.json;
+      bytes += Buffer.byteLength(json) + 1;
+      const event = JSON.parse(json) as OpeningEvent;
       if (isLight(event) && !newest.has(held.id) && !isUndrawn(event)) lightThrough = held.seq;
       return [event];
     });
-    return { events, lastSeq: this.last, lightThrough };
+    const { seq: lastSeq, idx: lastIdx } = this.place;
+    return { events, lastSeq, lastIdx, bytes, lightThrough };
   }
 
   private newestPart(): Map<EventId, string> {
@@ -192,6 +218,8 @@ export class LightLaunch {
     return part;
   }
 }
+
+const indexOf = (id: EventId): number => liveEventIdOf(id)?.n ?? 0;
 
 function newestOf(event: OpeningEvent): Newest {
   const json = JSON.stringify(event);

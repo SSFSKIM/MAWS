@@ -1,5 +1,5 @@
 // What a cut leaves of a text, for whoever reads the light event itself. That the app's readers make the same present of
-// it is `src/engine-host/light-launch.test.ts`'s to hold.
+// it is `src/shared/host/light-launch.test.ts`'s to hold.
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
 import { LIGHT_HEAD, lightOf } from './light-event';

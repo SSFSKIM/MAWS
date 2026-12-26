@@ -2,7 +2,7 @@
 // `../schema/session.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`: an entry
 // added there adds its name here.
 export const commands = [
-  'session.launch', 'session.status', 'session.events', 'session.opening', 'session.content', /* RW5: a launch's every event, older ones light, and the whole ones of a range */ 'session.stop', 'session.pendingRequest', 'session.catalog',
+  'session.launch', 'session.status', 'session.events', 'session.open', 'session.content', /* RW5: a launch's every event, older ones light, told in its stream's order (`session.opened`), and the whole ones of a range */ 'session.stop', 'session.pendingRequest', 'session.catalog',
   'session.send', 'session.steer', 'session.queue.hold' /* W1 */, 'session.queue.list', 'session.queue.edit', 'session.queue.remove',
   'session.queue.promote', 'session.queue.setPaused', 'session.interrupt', 'session.answer', 'session.bash',
   'session.memoryAppend', 'session.setPermissionMode', 'session.setModel', 'session.setEffort', 'session.setThinking',
@@ -47,13 +47,15 @@ export const commands = [
 // P4-AGG M4: the engine's own MCP sign-in, main's sign-in operation alone (src/services/connectors/sign-in.ts)
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
-export const mainOnlyCommands = ['session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+// RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
+export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
   'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',
   'session.forgotten', 'session.changed', 'session.removed', 'session.projects.changed', 'session.replay.progress',
   'session.digest', 'session.catalogChanged', 'session.setup', 'session.intent.changed',
   'session.visibleChanged', // P5 O3-D
+  'session.opened', // RW5
   'session.capabilitiesChanged', // P5 O5 M5
   'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
 ] as const;

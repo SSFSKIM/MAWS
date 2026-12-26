@@ -10,7 +10,7 @@ export const grades = {
   'session.launch': 'spawn',
   'session.status': 'view',
   'session.events': 'view',
-  'session.opening': 'view', // RW5
+  'session.open': 'view', // RW5
   'session.content': 'view',
   'session.stop': 'manage',
   'session.pendingRequest': 'view',
@@ -152,6 +152,7 @@ export const grades = {
   // main-only
   'session.mcpAuthenticate': 'internal',
   'session.mcpOAuthCallback': 'internal',
+  'session.opening': 'internal', // RW5
   'session.follow': 'internal', // P5 O3-D: a local client's streams on the services front; a remote device's are plane B's
   'session.visible': 'internal', // P5 O3-D: the mirror's snapshot
   'session.engineStatuses': 'internal', // P5 O3-D M5b fix round 6: the mirror's snapshot of a scenario's statuses

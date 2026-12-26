@@ -1,7 +1,7 @@
 // The light form of a session's event (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "Cut by weight"):
 // the event with its long texts cut to a head, so that an opening can carry every event of a launch. The host makes it
 // and a reader takes it, through the same reducers as a whole event, so what the reader works out about the present
-// must not change with it. That is held by `src/engine-host/light-launch.test.ts`, over generated launches.
+// must not change with it. That is held by `src/shared/host/light-launch.test.ts`, over generated launches.
 //
 // What is cut, by what the string means:
 //  - `text`: words that are read. Cut to a head, wherever in the field's value they stand.
@@ -48,6 +48,20 @@ export function unmarked(event: LightEvent): SessionEvent {
   const bare: Partial<LightEvent> = { ...event };
   delete bare.light;
   return bare as SessionEvent;
+}
+
+/** Events as they cross: each in the shape it has everywhere, and the marks beside them, by their place in the list. */
+export function marksApart(events: readonly OpeningEvent[]): { events: SessionEvent[]; light: { at: number; cuts: [string, number][] }[] } {
+  return {
+    events: events.map((event) => (isLight(event) ? unmarked(event) : event)),
+    light: events.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : [])),
+  };
+}
+/** Events that crossed with their marks beside them, marked again. */
+export function marked(events: readonly SessionEvent[], light: readonly { at: number; cuts: readonly CutText[] }[]): OpeningEvent[] {
+  const all: OpeningEvent[] = [...events];
+  for (const { at, cuts } of light) if (all[at] !== undefined) all[at] = { ...all[at], light: cuts };
+  return all;
 }
 
 /** The kinds an opening leaves out: a request to the plugin surface is dead after 5 s, and no view draws one. */

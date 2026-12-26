@@ -337,6 +337,7 @@ export const MACHINE_EVENTS = [
   'library.changed', 'ownerChannel.changed', 'laneA.changed', 'laneA.plane',
   'mods.foldSummariesChanged', // UX wave U2b (panel finding 3): the owner channel's, after the summaries switch's write
   'machineSettings.changed', 'session.visibleChanged', 'clientPort.request', // the front's own
+  'session.opened', // RW5: the front's own, to the client that asked, in the order of that session's stream
   'git.changed', 'files.changed', 'scm.remote.output', // P5 O3-E M2: the checkouts', composed with the spine (O3 Decision Log 17)
   'render.request', 'render.exit', // P5 O5 M3: the render host's work, posted to it alone
   'render.hostGeneration', // P5 O5 M4: the engine host's link generation, to the render host alone

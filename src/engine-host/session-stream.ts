@@ -10,7 +10,7 @@
 // once the launch has exited, its ring keeps only the last EXITED_RING events (the budget's exited-history cap); older
 // ranges rebuild from the journal. P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, §L): such a
 // rebuild starts at the newest checkpoint before its cursor, not at the launch's first row. RW5: beside the ring it keeps
-// the launch's light form (light-launch.ts), which `opening` and `content` read; nothing sends either yet.
+// the launch's light form (light-launch.ts), which `opening` and `content` read.
 import { createReadStream } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,7 +27,7 @@ import type { HostEmit } from '@shared/host/runtime';
 import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
 import { JournalReader } from './journal';
-import { LightLaunch, type Opening } from './light-launch'; // RW5
+import { LightLaunch, type LaunchPlace, type Opening } from '@shared/host/light-launch'; // RW5
 import { Normalizer, type NormalizerState } from './normalizer';
 import type { SurfacePush } from './surface';
 
@@ -277,9 +277,12 @@ export class SessionStream {
   /**
    * RW5: every event of the launch, light, then whole from the newest on (`LightLaunch.opening`), from memory. Null while
    * the launch's beginning is not in it (an adopted launch whose journal was not folded): it opens by `snapshot`.
+   * With `after`, those since. What it tells has been published: a batch that waits goes first.
    */
-  opening(): Opening | null {
-    return this.lightFromStart && this.light !== null ? this.light.opening() : null;
+  opening(after: LaunchPlace | null = null): Opening | null {
+    if (!this.lightFromStart || this.light === null) return null;
+    this.flush();
+    return this.light.opening(after);
   }
 
   /**

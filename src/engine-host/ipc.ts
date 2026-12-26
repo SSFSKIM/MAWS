@@ -103,7 +103,8 @@ import { adoptedSminosHome, type AdoptedEngine } from './adopted-home'; // MAWS 
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
-import { isLight, unmarked } from '@shared/graph/light-event'; // RW5
+import { marksApart } from '@shared/graph/light-event'; // RW5
+import { OPENING_MAX_BYTES } from '@shared/ipc/schema/session'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 
@@ -731,21 +732,24 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
   };
   // RW5: a live launch's opening, with the cursor of the transcript before it as `session.events` gives one. Null wherever
-  // `session.events` would answer from the transcript, or the light form is not whole
-  handle('session.opening', async ({ appSessionId }) => {
+  // `session.events` would answer from the transcript, or there is no light form to answer with. The events it tells have
+  // all been published by then (`SessionStream.opening`), so whoever hears both hears them first.
+  handle('session.opening', async ({ appSessionId, after }) => {
     await adopted(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
     const stream = streams.get(id);
     const exited = table.get(id);
     if (stream === undefined || (exited?.lifecycle === 'exited' && deps.heldElsewhere?.(id, exited.status().exit?.at ?? null) === true)) return { opening: null };
-    const opening = stream.opening();
-    if (opening === null) return { opening: null };
+    const since = after?.launchId === stream.launchId ? { seq: after.seq, idx: after.idx } : null;
+    const opening = stream.opening(since);
+    if (opening === null || opening.bytes > OPENING_MAX_BYTES) return { opening: null };
+    const { events, light } = marksApart(opening.events);
+    const answer = { launchId: stream.launchId, events, light, lastSeq: opening.lastSeq, lastIdx: opening.lastIdx, lightThrough: opening.lightThrough };
+    if (since !== null) return { opening: { ...answer, after: since } };
     const transcript = deps.diskTranscript?.(id) ?? null;
-    const page = withOlderMessage(id, await withEarlier(id, { events: opening.events as SessionEvent[], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript), null);
-    const light = opening.events.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : []));
-    const events = opening.events.map((event) => (isLight(event) ? unmarked(event) : event));
-    return { opening: { launchId: stream.launchId, events, light, lastSeq: opening.lastSeq, lightThrough: opening.lightThrough, ...(page.earlier !== undefined && { earlier: page.earlier }), ...(page.olderMessage === true && { olderMessage: true as const }) } };
+    const { earlier, olderMessage } = withOlderMessage(id, await withEarlier(id, { events, lastSeq: opening.lastSeq, complete: true }, null, stream, transcript), null);
+    return { opening: { ...answer, ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
   });
   handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes }) => {
     await adopted(appSessionId);

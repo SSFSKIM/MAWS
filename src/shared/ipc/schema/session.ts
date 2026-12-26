@@ -124,10 +124,16 @@ export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): a launch as an opening carries it. `events` is every
 // event of the launch, in order; `light` names those whose long texts were cut, by their place in it, each with its cuts
 // (`shared/graph/light-event.ts`). The marks travel beside the events, so an event here has the shape it has everywhere.
-// `lightThrough` is where the content to ask for ends; `earlier` and `olderMessage` are `session.events`'.
+// `lightThrough` is where the content to ask for ends; `earlier` and `olderMessage` are `session.events`'. The live events
+// go on after `lastSeq` and `lastIdx`, a row and a place in it (-1: before the first; every host that lists `engine.opening` says it). One asked for `after` a place in
+// the launch the reader stood in says so, and carries the events since by the same rule, with neither of the two: the
+// reader has them. `OPENING_MAX_BYTES` of events is the most one carries, which a launch of some hundred MB would pass:
+// it opens by `session.events`, as on a host that knows no opening.
+export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+export const LaunchPlaceSchema = z.strictObject({ seq: z.number().int().nonnegative(), idx: z.number().int().min(-1) });
 export const OpeningSchema = z.strictObject({
   launchId: z.string().min(1), events: z.array(SessionEventSchema), light: z.array(z.strictObject({ at: z.number().int().nonnegative(), cuts: z.array(z.tuple([z.string(), z.number().int().positive()])).min(1) })),
-  lastSeq: z.number().int(), lightThrough: z.number().int().nullable(), earlier: EventIdSchema.optional(), olderMessage: z.literal(true).optional(),
+  lastSeq: z.number().int(), lastIdx: z.number().int().min(-1).optional(), after: LaunchPlaceSchema.optional(), lightThrough: z.number().int().nullable(), earlier: EventIdSchema.optional(), olderMessage: z.literal(true).optional(),
 });
 export type OpeningAnswer = z.infer<typeof OpeningSchema>;
 export const CONTENT_MAX_BYTES = 16 * 1024 * 1024; // the most one content read may ask for: an event past it is not carried whole
@@ -180,10 +186,11 @@ const c3Commands = {
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
   'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
   // RW5: a live launch's opening; null where there is none to give (no live stream here, or a light form that is not
-  // whole), and `session.events` answers as ever. `session.content`, the whole events of that launch after `after` up to
+  // whole, or past `OPENING_MAX_BYTES`), and `session.events` answers as ever. `after`, where the asker stands in the
+  // launch it names: it is answered with what came since, or, that launch over, with the one here. `session.content`, the whole events of that launch after `after` up to
   // `through`, paged within `maxBytes` as `session.events` is (an `omitted` row alone passes them); null once the launch
   // the reader opened is not the one here. Asked only of a host that lists `engine.opening`.
-  'session.opening': host(input({}), z.strictObject({ opening: OpeningSchema.nullable() })),
+  'session.opening': host(input({ after: LaunchPlaceSchema.extend({ launchId: z.string().min(1) }).optional() }), z.strictObject({ opening: OpeningSchema.nullable() })),
   'session.content': host(input({ launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
   // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
@@ -953,6 +960,11 @@ const o3dCommands = {
     output: z.strictObject({ streams: z.array(z.strictObject({ appSessionId: AppSessionIdSchema, mode: z.enum(['live', 'replay', 'missing']), launchId: z.string().nullable() })) }),
     owner: 'machine',
   },
+  // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): the
+  // session's launch, asked for by a window that opens it and told as `session.opened` in the order of the session's
+  // events; `opened` says that it was. Otherwise there is none to tell, and `session.events` answers as ever. The
+  // services front answers for this Mac's sessions, main for another machine's, from what it holds of its stream.
+  'session.open': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ opened: z.boolean() }), owner: 'machine' },
   // The sessions some client shows (session.setVisible's union), the mirror's snapshot of `visibleSessions`
   'session.visible': { input: z.void(), output: z.strictObject({ sessions: z.array(AppSessionIdSchema) }), owner: 'machine' },
   // M5b fix round 6: the engine statuses the spine's read model holds, for the mirror of a launch in mode `scenario`,
@@ -961,6 +973,10 @@ const o3dCommands = {
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union
+  // RW5: a launch as it stands at this place among the session's events: every event it tells came before, every later one
+  // comes after. `rows`, the app's own (`session.appEvents`). A null opening: the stream lost its place or began another
+  // launch, so who draws the session asks again (`session.open`).
+  'session.opened': z.strictObject({ appSessionId: AppSessionIdSchema, opening: OpeningSchema.nullable(), rows: z.array(SessionEventSchema) }),
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §I): what the session's agent can do on its
 // machine, per tool name (./session-capabilities.ts): answered by `mawsd`'s front cold, by main's embedded root in process

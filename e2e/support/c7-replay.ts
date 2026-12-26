@@ -73,7 +73,7 @@ function humanTurns() {
   return { rows, push, turn, uuidOf };
 }
 
-// RW5: a launch with more behind it than an opening carries whole (src/engine-host/light-launch.ts): `turns` finished
+// RW5: a launch with more behind it than an opening carries whole (src/shared/host/light-launch.ts): `turns` finished
 // turns, about 24 KB each, then one that runs, whose call answered with `largeBytes`, more than a page brings.
 export interface LongLaunch { path: string; prompts: string[]; largeCall: string; largeEnd: string }
 export function longLaunchJournal(dir: string, name: string, turns: number, largeBytes: number): LongLaunch {

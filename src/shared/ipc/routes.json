@@ -321,6 +321,7 @@
   "session.mcpToggle",
   "session.memoryAppend",
   "session.observedFacts",
+  "session.open",
   "session.opening",
   "session.operations",
   "session.pendingItems",

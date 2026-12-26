@@ -5,21 +5,21 @@
 // `LIGHT_LAUNCHES=2000` runs more by hand, and looks after every row.
 import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
-import { ev } from '../../test/support/events';
-import { FIXTURE_PASSES, listJournals, loadJournal } from '../../test/support/fixtures';
-import { launchOf, numbers } from '../../test/support/launches';
+import { ev } from '../../../test/support/events';
+import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support/fixtures';
+import { launchOf, numbers } from '../../../test/support/launches';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { ContentPage } from '@shared/ipc/schema/session';
 import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
-import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
-import { artifactTitlesOf } from '../renderer/src/transcript/model/cells';
-import { rowsOf, turnRows, withAllExpanded } from '../renderer/src/transcript/model/derive';
-import type { Row } from '../renderer/src/transcript/model/rows';
-import { applyEvents, createState, replaceEvents, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
-import { LaunchPages } from '../renderer/src/transcript/source/launch';
-import { HistoryPager } from '../renderer/src/transcript/source/older';
+import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
+import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
+import { rowsOf, turnRows, withAllExpanded } from '../../renderer/src/transcript/model/derive';
+import type { Row } from '../../renderer/src/transcript/model/rows';
+import { applyEvents, createState, replaceEvents, runningTurn, type TranscriptState } from '../../renderer/src/transcript/model/reduce';
+import { LaunchPages } from '../../renderer/src/transcript/source/launch';
+import { HistoryPager } from '../../renderer/src/transcript/source/older';
 import { LightLaunch, NEWEST_BYTES, type Opening } from './light-launch';
-import { Normalizer } from './normalizer';
+import { Normalizer } from '../../engine-host/normalizer';
 
 interface Reading { state: TranscriptState; graph: TaskGraph }
 const read = (events: readonly OpeningEvent[], before: Reading = { state: createState(null, null), graph: emptyGraph() }): Reading => ({
