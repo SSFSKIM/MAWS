@@ -654,7 +654,7 @@ export function replaceEvents(previous: TranscriptState, events: readonly Sessio
   }
   const { unread, heads } = previous.cut;
   const read = (ids: ReadonlySet<EventId>) => new Set([...ids].filter((id) => !given.has(id)));
-  state.cut = withCut({ unread: read(unread), heads: read(heads) }, events.filter((event) => unread.has(event.id) || heads.has(event.id)));
+  state.cut = withCut({ unread: read(unread), heads: read(heads) }, [...given.values()].filter((event) => unread.has(event.id) || heads.has(event.id)));
   return state;
 }
 

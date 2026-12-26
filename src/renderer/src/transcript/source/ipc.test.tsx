@@ -3202,9 +3202,12 @@ describe('a launch that opens light', () => {
     const source = ipcSourceOver(fake.client, APP);
     const one = launch('one');
     // the block's pieces, which the opening leaves out, under the ids the engine host gives them
-    const events = one.whole.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` as never }));
+    const events = one.whole.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` as EventId }));
     const opening = (one.answer as { value: { opening: { events: SessionEvent[] } } }).value.opening;
-    const pieces = ['Here', ' it is'].map((textDelta, n) => ev('assistant.block.delta', { apiMessageId: 'one-m1', blockIndex: 0, blockType: 'text', textDelta, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null } as never, { id: `${APP}:one:3:${n + 1}` as never, seq: 3 }));
+    const pieces = ['Here', ' it is'].map((textDelta, n) => {
+      const piece = builder().emit('assistant.block.delta', { apiMessageId: 'one-m1', blockIndex: 0, blockType: 'text', textDelta, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null } as never);
+      return { ...(piece as SessionEvent), id: `${APP}:one:3:${n + 1}` as EventId, seq: 3 };
+    });
     const answer = { ok: true, value: { opening: { ...opening, events: opening.events.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` })) } } } as never;
 
     let appEvents!: () => void;
