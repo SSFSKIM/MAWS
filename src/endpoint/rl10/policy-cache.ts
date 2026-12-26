@@ -41,10 +41,11 @@ export type Snapshot = CachedPolicy & { session: string };
 export type MoveTold = { from: string; to: string; home: number };
 type Policy = Omit<CachedPolicy, 'machine'>;
 /** A `moved` of this machine's own the hub has not answered for yet: its session, its place in the log, and the policy it was signed with (null: none held). */
-export type Offer = { session: string; move: MoveTold; policy: Policy | null; project: string; writer: string; seq: number };
+export type Offer = { session: string; move: MoveTold; policy: Policy | null; project: string; writer: string; seq: number; hash: string };
 /**
- * What an entry was told (see the header): `root`, the machine it was first bound to; `seen`, each machine's newest
- * snapshot; `read`, the machines besides the root whose snapshots a rebuild read; `moves`. `bound`: what it settles to,
+ * What an entry was told (see the header): `root`, the machine whose snapshot first arrived for it, null for none; `seen`,
+ * each machine's newest snapshot; `read`, the machines whose snapshots a rebuild read, and this one where the hub took a
+ * move of its own; `moves`. `bound`: what it settles to,
  * null for unbound, `policy` null while no machine of its chain has said one. `sealed`: found unbound by a build that
  * kept nothing of why, so only a rebuild tells it anything.
  */
@@ -66,7 +67,7 @@ const isRev = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numb
 const isText = (v: unknown): v is string => typeof v === 'string';
 const isPolicy = (v: unknown): v is Policy => isObject(v) && isAudienceValue(v.audience) && isRev(v.policyRev) && isText(v.created) && Array.isArray(v.owners) && v.owners.every(isText);
 const isMoveTold = (v: unknown): v is MoveTold => isObject(v) && isText(v.from) && isText(v.to) && isRev(v.home) && v.home > 0;
-const isOffer = (v: unknown): v is Offer => isObject(v) && isText(v.session) && isMoveTold(v.move) && (v.policy === null || isPolicy(v.policy)) && isText(v.project) && isText(v.writer) && isRev(v.seq);
+const isOffer = (v: unknown): v is Offer => isObject(v) && isText(v.session) && isMoveTold(v.move) && (v.policy === null || isPolicy(v.policy)) && isText(v.project) && isText(v.writer) && isRev(v.seq) && isText(v.hash);
 const policyOf = ({ audience, policyRev, created, owners }: Policy): Policy => ({ audience, policyRev, created, owners: [...owners] });
 
 /** An entry read from the file, or null for none; one that holds only its policy was told that machine's snapshot alone. */
@@ -105,23 +106,22 @@ function follow(root: string, moves: readonly MoveTold[]): { machine: string; th
 }
 
 /**
- * `entry` with what it was told settled: bound where the moves lead from its root, its policy the newest any machine on
- * the way said; unbound when a machine a rebuild read is not on the way, unless the moves join them all from another of
- * those machines, which is then the root (a rebuild reads them in any order).
+ * `entry` with what it was told settled. Every machine it has a snapshot of by right, the one first bound (`root`) and
+ * those a rebuild read, must lie on one chain of moves, which starts at one of them (a rebuild reads them in any order);
+ * else it is unbound. It is bound where that chain leads. Its policy is the newest any machine on the way said, from the
+ * root on where it has one: what a machine before that said is no word on a session first met later.
  */
 function settle(entry: Entry): Entry {
   entry.bound = null;
-  if (entry.root === null) return entry;
-  const told = [entry.root, ...[...entry.read].sort()];
-  for (const root of told) {
-    const { machine, through } = follow(root, entry.moves);
+  const told = [...(entry.root === null ? [] : [entry.root]), ...[...entry.read].sort()];
+  for (const start of told) {
+    const { machine, through } = follow(start, entry.moves);
     if (!told.every((m) => through.has(m))) continue;
     let policy: Policy | null = null;
-    for (const m of through) {
+    for (const m of entry.root === null ? through : follow(entry.root, entry.moves).through) {
       const said = entry.seen.get(m);
       if (said !== undefined && (policy === null || newer(said, policy))) policy = said;
     }
-    entry.root = root;
     entry.bound = { machine, policy, through };
     return entry;
   }
@@ -187,8 +187,8 @@ export class PolicyCache {
     return this.#tell(session, rebuild, (entry) => {
       const held = entry.seen.get(machine);
       const news = held === undefined || newer(snapshot, held);
-      const first = entry.root === null;
-      const reads = rebuild && !first && entry.root !== machine && !entry.read.has(machine);
+      const first = !rebuild && entry.root === null && entry.read.size === 0;
+      const reads = rebuild && !entry.read.has(machine);
       if (first) entry.root = machine;
       if (news) entry.seen.set(machine, policyOf(snapshot));
       if (reads) entry.read.add(machine);
@@ -207,23 +207,25 @@ export class PolicyCache {
     return moved;
   }
 
-  /** This machine's own `moved` kept until the hub answers for it (see the header); one it answered for already is no news. */
+  /** This machine's own `moved` kept until the hub answers for it (see the header), the latest told of its place; one it
+   * answered for already is no news. */
   offer(offer: Offer): void {
     const entry = this.#load().get(offer.session);
     if (entry?.moves.some((m) => m.from === offer.move.from && m.home === offer.move.home && m.to === offer.move.to)) return;
-    if (this.#offers.some((o) => o.project === offer.project && o.writer === offer.writer && o.seq === offer.seq)) return;
-    this.#offers.push(offer);
+    const held = this.#offers.find((o) => o.project === offer.project && o.writer === offer.writer && o.seq === offer.seq);
+    if (JSON.stringify(held) === JSON.stringify(offer)) return;
+    this.#offers = [...this.#offers.filter((o) => o !== held), offer];
     this.#save();
   }
 
   /**
-   * What the hub's `have` says of each move offered in `project`: `of` answers whether it took the one at that place,
-   * withheld it, or has not reached it. One taken binds its session where it leads, whatever the entry was first bound
+   * What the hub's `have` says of each move offered in `project`: `of` answers whether it took the one offered,
+   * holds something else at its place (a tombstone, another event), or says nothing of it yet. One taken binds its session where it leads, whatever the entry was first bound
    * to: the hub's binding was this machine's. The sessions it moved.
    */
-  answered(project: string, of: (writer: string, seq: number) => 'taken' | 'withheld' | null): string[] {
+  answered(project: string, of: (offer: Offer) => 'taken' | 'withheld' | null): string[] {
     this.#load();
-    const told = this.#offers.filter((o) => o.project === project).flatMap((offer) => ((verdict) => (verdict === null ? [] : [{ offer, verdict }]))(of(offer.writer, offer.seq)));
+    const told = this.#offers.filter((o) => o.project === project).flatMap((offer) => ((verdict) => (verdict === null ? [] : [{ offer, verdict }]))(of(offer)));
     if (told.length === 0) return [];
     this.#offers = this.#offers.filter((o) => !told.some(({ offer }) => offer === o));
     const moved = told.filter(({ offer: { session, move, policy }, verdict }) => verdict === 'taken' && this.#left(session, move, policy)).map(({ offer }) => offer.session);
@@ -237,9 +239,12 @@ export class PolicyCache {
       const news = policy !== null && (held === undefined || newer(policy, held));
       if (news) entry.seen.set(move.from, policyOf(policy));
       const tells = tellMove(entry, move);
-      const strays = entry.root === null || !follow(entry.root, entry.moves).through.has(move.from);
-      if (strays) entry.root = move.from;
-      return news || tells || strays;
+      const joins = (a: string, b: string) => follow(a, entry.moves).through.has(b);
+      const strays = entry.root !== null && !joins(entry.root, move.from) && !joins(move.from, entry.root);
+      if (strays) entry.root = null;
+      const reads = !entry.read.has(move.from);
+      entry.read.add(move.from);
+      return news || tells || strays || reads;
     });
   }
 

@@ -102,7 +102,7 @@ import {
 import type { LogProject } from '../hub-link';
 import { attestFor, sessionOfWriter, verifiedOwners } from './attest';
 import { contains, digestOf, knownAudience, localPolicy, meet, sameAudience, withdrawnBy, type AudienceContext } from './audiences';
-import { PolicyCache, type Audience } from './policy-cache';
+import { PolicyCache, type Audience, type Offer } from './policy-cache';
 import type { InboundIndex } from './inbound-index';
 import type { LegacyKey } from './legacy';
 import type { Members } from './members';
@@ -394,7 +394,7 @@ export class LogRelay {
     const held = this.#ctx.ledger.get(project, writer, seq);
     if (held !== null) {
       if (held.hash === hash) {
-        this.#offer(project, e, form, held);
+        this.#offer(project, e, form, hash, held);
         return this.#hubLacks(e) ? { hold: HUB_LACKS } : { event: rebuilt(form, held) };
       }
       this.#ctx.log(`endpoint: sminos uploaded another body at ${writer}:${seq} in project ${project}, where the endpoint signed one already: refused (conflict), not signed again`);
@@ -420,7 +420,7 @@ export class LogRelay {
     const signed = await signEvent({ org: org.head.org, project }, body, key.key.privateKey, key.key.pub);
     const mac = await this.#ctx.legacy.mac(project, signed);
     const kept: Signature = { ...signature, sig: signed.sig, ...(mac === null ? {} : { mac }) };
-    this.#offer(project, e, form, kept);
+    this.#offer(project, e, form, hash, kept);
     this.#ctx.ledger.put(project, writer, seq, kept);
     return { event: rebuilt(form, kept) };
   }
@@ -481,19 +481,24 @@ export class LogRelay {
 
   /** An own `moved` offered to the policy cache, as it is signed, sent again or read back. `kept`, what the ledger holds
    * of it; null, none. */
-  #offer(project: string, { writer, seq }: { writer: string; seq: number }, form: Record<string, unknown>, kept: Signature | null): void {
+  #offer(project: string, { writer, seq }: { writer: string; seq: number }, form: Record<string, unknown>, hash: string, kept: Signature | null): void {
     const move = movedOf(form);
     const own = this.#ctx.org()?.ref;
     if (move === null || own === undefined || typeof form.created !== 'string') return;
     const policy = kept === null ? null : { audience: kept.audience ?? null, policyRev: kept.policyRev ?? 0, created: form.created, owners: kept.attest?.owners ?? [] };
-    this.#ctx.cache.offer({ session: move.session, move: { from: own, to: move.to, home: move.home }, policy, project, writer, seq });
+    this.#ctx.cache.offer({ session: move.session, move: { from: own, to: move.to, home: move.home }, policy, project, writer, seq, hash });
   }
 
   /** The moves offered in `project`, each settled where the hub's latest `have` covers its place. */
   #settleMoves(project: string): void {
     const held = this.#haves.get(project);
     if (held === undefined) return;
-    const verdict = (writer: string, seq: number) => {
+    const current = this.#ctx.org()?.name;
+    const verdict = ({ writer, seq, hash }: Offer) => {
+      const signed = this.#ctx.ledger.get(project, writer, seq);
+      if (signed !== null && signed.hash !== hash) return 'withheld'; // a `void`, say, in the place of one read back unsigned
+      // The hub names what it withheld of this machine's current name alone: of a former one's it has said nothing.
+      if (current === undefined || machineNameKey(writerMachine(writer)!) !== machineNameKey(current)) return null;
       if (!((held.have[writer] as number) >= seq)) return null;
       const ranges = held.withheld[writer];
       const withheld = Array.isArray(ranges) && ranges.some((r) => (Array.isArray(r) ? r[0] <= seq && seq <= r[1] : r === seq));
@@ -634,12 +639,14 @@ export class LogRelay {
       if (!isObject(raw) || typeof raw.writer !== 'string') continue;
       const name = writerMachine(raw.writer);
       if (name === null) continue;
-      if (this.#own(org.head, org.ref, name)) {
+      // Its current name too: a machine that stands by a certificate has none in the head.
+      if (this.#own(org.head, org.ref, name) || machineNameKey(name) === machineNameKey(org.name)) {
         const form = movedOf(raw) === null ? null : uploadForm(raw);
         if (form === null || !isLogSeq(raw.seq)) continue;
         const at = { writer: raw.writer, seq: raw.seq };
         const kept = this.#ctx.ledger.get(project, at.writer, at.seq);
-        if (kept === null || kept.hash === hashOf(form)) this.#offer(project, at, form, kept);
+        const hash = hashOf(form);
+        if (hash !== null && (kept === null || kept.hash === hash)) this.#offer(project, at, form, hash, kept);
         continue;
       }
       if (!isSig(raw.sig)) continue;

@@ -730,8 +730,8 @@ export class Project extends DurableObject<Env> {
       const facts = factsOf(event);
       for (const ref of facts.refs) sessions.add(ref.session);
       if (facts.snapshot !== null) {
-        const move = facts.move === null ? {} : { move: { to: facts.move.to, home: facts.move.home, body: bodyHash(event), refs: facts.refs } };
-        const item = { ...facts.snapshot, at: { project: ctx.project, writer, seq }, ...move };
+        const move = facts.move === null ? {} : { move: { to: facts.move.to, home: facts.move.home, refs: facts.refs } };
+        const item = { ...facts.snapshot, at: { project: ctx.project, writer, seq }, body: bodyHash(event), ...move };
         bound.push({ event, session: item.session, item, sender: facts.attested });
         snapshots.push(item);
       }
@@ -2035,7 +2035,7 @@ function afterBatch(rows: PoliciesAnswer['rows'], snapshots: Snapshot[]): Record
 /** What an event states of reach: its writing session, its audience, the sessions it names, the snapshot it is (a
  * `joined`, `state` or `moved` under its session's own writer), what a `moved` hands over, the session of an `unlisted`
  * notice, and its attested owners. */
-type Facts = { own: string | null; audience: string[] | null; refs: EventSessionRef[]; snapshot: Omit<Snapshot, 'at' | 'move'> | null; move: SessionMove | null; notice: string | null; attested: string[] | null; needsRegistry: boolean };
+type Facts = { own: string | null; audience: string[] | null; refs: EventSessionRef[]; snapshot: Omit<Snapshot, 'at' | 'body' | 'move'> | null; move: SessionMove | null; notice: string | null; attested: string[] | null; needsRegistry: boolean };
 
 function factsOf(event: Record<string, unknown>): Facts {
   const own = writerSession(event.writer);
