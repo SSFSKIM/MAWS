@@ -91,6 +91,13 @@ From a hosted Mac, each light and dark, in `~/.local/share/rw-fixes/reader/shots
 | `7-nothing-earlier` | The launch's first row, with nothing above it |
 | `8-large-open` | The large result once it came: as any other |
 
+## Checked
+
+- Static checks, all unit suites, `e2e:transcript`, `e2e:requests` and the cross-build check pass on a hosted Mac at `a12e4b6d1e` (run 52007063865).
+- The reader's comparison over 200 made-up launches passes (run 52007065406); the gate runs 12. An earlier run of 1,500 found one difference that was left: a turn whose rows are all repeats of earlier ones keeps its line until the earlier ones come.
+- Two reviews at `high` found 11 and 4 things. All are fixed but one part, a message over 16 MB, which is in the debt tracker. The fixes of the second were not reviewed again; the tests cover three of the four, and not the bound on reading large results ahead.
+- Not measured: frames dropped while text streams and content comes in. Only the turns the content touches are derived again. Delivery 3's measurement on the paired rig is the place for it.
+
 ## Decided here
 
 - **Rows are drawn from the last unread event on**, not whole turn by whole turn. A row above it could be right, but one below could still be missing.
