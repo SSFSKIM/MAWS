@@ -46,7 +46,7 @@ export interface SubmitInput {
   // Board 525: why the member's words don't go to another member's session (its machine refused them at the member's
   // grade), naming whom to ask; absent or null: nothing says so
   closed?: string | null;
-  // The UX wave, U9 (S-01): a Stop for the session has been out for more than 300 ms and has not settled
+  // The UX wave, U9 (S-01): the session's Stop is on its way (lane-b/stop-act.ts says from when until when)
   stopping?: boolean;
   // The UX wave, U9 (the ticket on a pane kept through a link's loss): the session's machine is in its offline phase, with UC-7.5's sentences for Send and Stop;
   // absent or null: it is not (while it connects or reconnects main holds the act, and nothing here changes)
@@ -155,7 +155,7 @@ function decideSubmit(i: SubmitInput): Decided {
     return decide('send', 'Send', !empty);
   }
   if ((i.closed ?? null) !== null) return decide('send', 'Send', false, i.closed); // board 525: Stop too, whatever the turn
-  // The UX wave, U9 (S-01): a Stop on its way for more than 300 ms reads so, disabled, until it settles, whatever the draft
+  // The UX wave, U9 (S-01): a Stop on its way reads so, disabled, whatever the draft
   if (i.stopping) return decide('stop', STOPPING, false, STOPPING);
   // The UX wave, U9 (the ticket on a pane kept through a link's loss): in the machine's offline phase Send and Stop are closed with the phase's sentence
   const offline = i.offline ?? null;
