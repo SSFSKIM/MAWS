@@ -50,10 +50,10 @@ import type { KindRead, StoreKind } from '../store/kind';
 import { MessageJournal, type HostMessage, type JournaledReplyStream, type JournaledStream } from './journal';
 import { carriedOwners, messagePresses } from './press';
 
-/** What the kind reads of the endpoint's records (`rl10.recordOrGiven`, `rl10.members`), all of it synchronous and writing nothing. */
+/** What the kind reads of the endpoint's records (`rl10.recordOrGiven`, `rl10.projectOrGiven`, `rl10.members`), all of it synchronous and writing nothing. */
 export type MessageRecords = {
   recordOf(session: string): SessionRecord | null;
-  /** MS17: the project sminos reports `session` in, where it holds the session; else null, and its messages' is taken. */
+  /** MS17: the project sminos reports `session` in, where it holds the session, or the one a session given away left; else null. */
   projectOf(session: string): string | null;
   linked(): boolean;
   onSeen(listener: (what: SeenWhat) => void): () => void;
@@ -123,9 +123,9 @@ export class MessageKind {
       records: deps.records,
       machineOwners: () => this.#ownersRead(),
       journalReply: (reply) => {
+        const project = deps.records.projectOf(reply.session);
         const machine = deps.machineName();
         const journal = this.#journalNow();
-        const project = deps.records.projectOf(reply.session) ?? journal?.streams().find((s) => s.session === reply.session)?.project ?? null;
         if (project === null || machine === null || journal === null) return false;
         const now = deps.now();
         journal.prune(now);

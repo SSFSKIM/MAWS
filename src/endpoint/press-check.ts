@@ -90,7 +90,7 @@ export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): Pre
 
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
 // or a converse target naming none, or a channel target naming no thread or no session), `machine`, `sheet`, `channel`
-// and `session` (the standing that was not held), and `moved:<machine>` (a sheet whose session this machine gave to that
+// and `session` (the standing that was not held), and `@<machine>` (a sheet whose session this machine gave to that
 // one, its sheet gone with it). A wait's reason: `no-link`, `not-fresh`, `no-state`, `state-too-old`,
 // `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, `channel-unavailable`, `session-unavailable`, `kind-wait`. A kind's own wait on
 // `admit` is always `kind-wait`: the road logs a wait's reason and acts on `moved`, and a plain word can still carry a
@@ -305,8 +305,11 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       const verdict = standing(session, 'own');
       if (verdict.is === 'moved') return null; // prepared again, once, and every check made again on the continuation
       if (verdict.is === 'lost') {
-        const to = ctx.movedTo?.(session, press.member) ?? null;
-        return refused('not-theirs', to === null ? 'sheet' : `moved:${to}`.slice(0, 64));
+        // The sheet went with the session that kept it, so which one that was is the press's own word: it says nothing the
+        // member may not know, since only one who owned that session here is answered.
+        const kept = press.bound?.keeper;
+        const to = ctx.movedTo?.(session, press.member) ?? (typeof kept === 'string' ? ctx.movedTo?.(kept, press.member) : null) ?? null;
+        return refused('not-theirs', to === null ? 'sheet' : `@${to}`);
       }
       if (verdict.is === 'unavailable') {
         if (verdict.unread === true) unreadOnce(ctx, session, press);

@@ -400,14 +400,19 @@ export class Rl10 {
   recordOrGiven(session: string): SessionRecord | null {
     const held = this.members.recordOf(session);
     if (held !== null) return held;
-    const owners = this.cache.ownersGiven(session);
-    return owners === null ? null : { session, lane: 'A', owners, access: 'private' };
+    const given = this.cache.given(session);
+    return given === null ? null : { session, lane: 'A', owners: given.owners, access: 'private' };
+  }
+
+  /** The project sminos reports a session held here in, or the one a session given to another machine left. */
+  projectOrGiven(session: string): string | null {
+    return this.members.get(session)?.project ?? this.cache.given(session)?.project ?? null;
   }
 
   /** The name of the machine a session this one gave away lives on, to a `member` it was given away with; else null. */
   movedTo(session: string, member: string): string | null {
     const head = this.#ctx.head();
-    const at = this.cache.ownersGiven(session)?.includes(member) === true ? this.cache.get(session) : null;
+    const at = this.cache.given(session)?.owners.includes(member) === true ? this.cache.get(session) : null;
     if (head === null || at === null) return null;
     return head.state.machines.find((m) => m.ref === at.machine)?.name ?? head.certificates.certs.find((c) => c.body.machine === at.machine)?.body.name ?? null;
   }

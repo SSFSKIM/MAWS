@@ -498,7 +498,7 @@ export class Endpoint implements EndpointModule {
             door: message.door,
             records: {
               recordOf: (session) => this.rl10.recordOrGiven(session),
-              projectOf: (session) => this.rl10.members.get(session)?.project ?? null,
+              projectOf: (session) => this.rl10.projectOrGiven(session),
               linked: () => this.rl10.members.linked(),
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
