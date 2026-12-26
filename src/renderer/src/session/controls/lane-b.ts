@@ -177,7 +177,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   const interruptRemote = async (args: Parameters<SessionControls['interrupt']>[0], checking?: (words: string) => void): ReturnType<SessionControls['interrupt']> => {
     const presented = presentedNow();
     if (presented === null) return { ok: false, error: ipcError('internal', failureWords('session.interrupt', 'this window hasn’t shown that session’s turn yet; try again once it shows'), { refusal: 'not-presented' }) };
-    return untilKnown(client, 'session.interrupt', await client.invoke('session.interrupt', { appSessionId, ...args, presented }), checking);
+    return untilKnown(client, await client.invoke('session.interrupt', { appSessionId, ...args, presented }), checking);
   };
   // U1a §F: why this answer's named mode can't go, or null (none named, or this Mac's host of this build applies it)
   const modeRefusal = (answer: RequestAnswer): string | null => {
@@ -255,7 +255,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     btw: (question, options) => client.invoke('session.sideQuestion', { appSessionId, question, ...(options?.retryOf !== undefined && { retryOf: options.retryOf }) }),
     command: () => refusedHere('command'),
     // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-    compact: async (instructions) => controlResultOf(await untilKnown(client, 'session.send', await client.invoke('session.send', { appSessionId, content: instructions ? neutraliseGrant(`/compact ${instructions}`) : '/compact' }))),
+    compact: async (instructions) => controlResultOf(await untilKnown(client, await client.invoke('session.send', { appSessionId, content: instructions ? neutraliseGrant(`/compact ${instructions}`) : '/compact' }))),
     stopAgent: () => refusedHere('stop-agent'),
     tell: async (agentId, text) => {
       const tellable = capability('tell');

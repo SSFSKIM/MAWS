@@ -27,6 +27,7 @@ import { PLACEHOLDER_ENTER, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-stat
 import { useMachines } from '../stores/machines'; // P5 O7 M2
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
+import { forgetSubmissions } from './editor/controller';
 import { resetRemoteDrafts } from './editor/drafts'; // P5 O7 M2
 import { resetRemoteUploads } from './editor/remote-uploads'; // P5 O7 M4
 import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
@@ -1793,6 +1794,7 @@ describe('a lane B session on another machine', () => {
       remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.drafts.get': () => kept, 'session.drafts.set': (input: unknown) => void (kept = (input as { draft: unknown }).draft) });
       window.maws = preloadOf(remote);
     });
+    afterEach(forgetSubmissions); // the sends these leave out are not the next box's
     async function checkedOn(text = 'over there') {
       const view = mount([{ index: 0, id: R }]);
       await type(text);

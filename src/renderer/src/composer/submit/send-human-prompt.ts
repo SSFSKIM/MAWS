@@ -127,8 +127,7 @@ export async function sendWithoutAcquiring(appSessionId: AppSessionId, content: 
   // P5 O7 M8: a message naming uploads is sent (the host queues it behind a running turn): a steer carries none; UX wave
   // U4a: so is one kept for after the turn
   const how = uploads.length === 0 && options.when !== 'after' && status?.process === 'ready' && isBusy(status, entries) ? 'steer' : 'send';
-  const name = how === 'steer' ? 'session.steer' : 'session.send';
-  const result = await untilKnown(client, name, await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire), options.checking);
+  const result = await untilKnown(client, await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire), options.checking);
   if (!result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-running') return { disposition: 'refused', started: false, reason: NOT_RUNNING };
   // main's words (A4's, or that nobody can say what became of it), shown with Send again; P5 O7 M8: the refusal itself kept as the cause, so a
   // caller can tell a send refused for its uploads (`issues.uploads`)

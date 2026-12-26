@@ -232,7 +232,7 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
   const s = serialized(appSessionId, edit);
   const before = record(appSessionId);
   const dispatch: Dispatch = async () => {
-    const result = await untilKnown(client, 'session.send', await client.invoke('session.send', { appSessionId, content: s.content }));
+    const result = await untilKnown(client, await client.invoke('session.send', { appSessionId, content: s.content }));
     return result.ok ? null : sendErrorWords(result.error);
   };
   const failed = before.state === 'rewound_awaiting_send' ? { state: before.state, sendFailed: true } : before;
