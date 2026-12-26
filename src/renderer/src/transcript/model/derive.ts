@@ -136,10 +136,28 @@ function edgeOf(state: TranscriptState): Edge | null {
  */
 const facts = new WeakMap<TranscriptState['memo'], TranscriptState['memo']>();
 export function factRows(state: TranscriptState): Row[] {
-  if (state.cut === null || state.cut.unread.size === 0) return rowsOf(state);
+  return state.cut === null || state.cut.unread.size === 0 ? rowsOf(state) : rowsOf(factsOf(state));
+}
+function factsOf(state: TranscriptState): TranscriptState {
   let memo = facts.get(state.memo);
   if (memo === undefined) facts.set(state.memo, (memo = new Map()));
-  return rowsOf({ ...state, cut: null, memo });
+  return { ...state, cut: null, memo };
+}
+// A row that a turn before the edge has too, and shows there (`flatten`): of a block cut off and finished late, or an
+// agent started again. It is not drawn in its later place, which it would leave once the earlier one comes.
+const above = new WeakMap<Edge, Map<RowId, Set<TurnId>>>();
+function shownAbove(state: TranscriptState, edge: Edge, row: Row): boolean {
+  let turns = above.get(edge);
+  if (turns === undefined) {
+    above.set(edge, (turns = new Map()));
+    for (const id of state.order.slice(0, edge.turn + 1)) {
+      for (const event of state.turns.get(id)!.events) {
+        const ids = event.kind === 'assistant.block.delta' || event.kind === 'assistant.block.complete' ? [rowId.text(event.apiMessageId, event.blockIndex), rowId.think(event.apiMessageId, event.blockIndex)] : event.kind === 'subagent.started' || event.kind === 'task.started' ? [rowId.subagent(event.taskId)] : [];
+        for (const of of ids) turns.set(of, (turns.get(of) ?? new Set()).add(id));
+      }
+    }
+  }
+  return [...(turns.get(row.id) ?? [])].some((id) => id !== row.turnId && rowsOfTurn(factsOf(state), state.turns.get(id)!).some((each) => each.id === row.id));
 }
 /** RW5: the turns whose rows are drawn, all or their end: those from the one that holds the last unread event on. */
 export function drawnTurns(state: TranscriptState): readonly TurnId[] {
@@ -177,7 +195,8 @@ function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<Row
   // were all copies shows nothing, not even its divider (debt wave 4, the C8b live run's repeated rows).
   const shown = new Set<RowId>();
   const emit = (all: Row[], subject: 'human' | 'engine' | 'peer' | 'loose', separator: RowId) => {
-    const rows = all.some((row) => shown.has(row.id)) ? all.filter((row) => !shown.has(row.id)) : all;
+    const repeated = (row: Row) => shown.has(row.id) || (edge !== null && shownAbove(state, edge, row));
+    const rows = all.some(repeated) ? all.filter((row) => !repeated(row)) : all;
     if (rows !== all && rows.every((row) => row.kind === 'divider')) return;
     for (const row of rows) shown.add(row.id);
     if (rows.length === 0) return;

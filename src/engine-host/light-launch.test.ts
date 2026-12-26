@@ -13,7 +13,7 @@ import type { ContentPage } from '@shared/ipc/schema/session';
 import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../renderer/src/transcript/model/cells';
-import { rowsOf, withAllExpanded } from '../renderer/src/transcript/model/derive';
+import { rowsOf, turnRows, withAllExpanded } from '../renderer/src/transcript/model/derive';
 import type { Row } from '../renderer/src/transcript/model/rows';
 import { applyEvents, createState, replaceEvents, runningTurn, type TranscriptState } from '../renderer/src/transcript/model/reduce';
 import { LaunchPages } from '../renderer/src/transcript/source/launch';
@@ -96,17 +96,10 @@ const standingOf = (state: TranscriptState): unknown[] =>
 // The rows the reader draws of a launch it holds in part, and those of the whole launch they are to equal: the last ones,
 // but for a prompt that waits for its turn and has no text yet, and for the time above the first
 function drawnOf(state: TranscriptState, whole: TranscriptState): { rows: Row[]; of: Row[] } {
-  const untold = new Set([...state.turns.values()].filter((turn) => turn.state === 'open' && !turn.accepted && turn.events.some((event) => state.cut?.unread.has(event.id))).map((turn) => turn.id));
+  const untold = new Set([...state.turns.values()].filter((turn) => turn.state === 'open' && !turn.accepted && turn.events.some((event) => state.cut?.unread.has(event.id))).flatMap((turn) => turnRows(whole, turn.id)!.map((row) => row.id)));
   const rows = rowsOf(withAllExpanded(state)).filter((row) => row.kind !== 'time');
-  const of = rowsOf(withAllExpanded(whole)).filter((row) => row.kind !== 'time' && !(row.turnId !== null && untold.has(row.turnId)));
-  // an agent started again in a later turn has one row in a transcript, its first; the last is drawn while that is not
-  let at = of.length;
-  const kept = rows.toReversed().filter((row) => {
-    if (row.kind === 'subagent' && row.id !== of[at - 1]?.id && of.slice(0, at).some(({ id }) => id === row.id)) return false;
-    at -= 1;
-    return true;
-  });
-  return { rows: kept.toReversed(), of: of.slice(Math.max(at, 0)) };
+  const of = rowsOf(withAllExpanded(whole)).filter((row) => row.kind !== 'time' && !untold.has(row.id));
+  return { rows, of: of.slice(of.length - rows.length) };
 }
 // Of a row whose drawn form is marked as part of the whole one, what the part tells of it
 const knownOf = (drawn: readonly Row[]) => {
@@ -209,7 +202,7 @@ describe('an opening of a made-up launch', () => {
           state = applyEvents(state, rows[at]!);
           at += 1;
         } else if (act < 0.8) reads.push(Promise.resolve(pages.loadOlder()));
-        else if (act < 0.87) reads.push(pages.whole(turns.get(order[Math.floor(random() * order.length)]!)!.events.map((event) => event.id)));
+        else if (act < 0.87) reads.push(pages.whole((turns.get(order[Math.floor(random() * order.length)]!)?.events ?? []).map((event) => event.id)));
         else if (act < 0.94) pages.ahead(new Set([...(cut?.unread ?? [])].filter(() => random() < 0.3)));
         else await Promise.all(reads.splice(0));
         for (let turn = random() * 6; turn > 0; turn -= 1) await Promise.resolve();
