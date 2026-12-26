@@ -148,7 +148,7 @@ function createOwner(link: RemoteLink): MachineOwner {
       let mine: object | null = null; // the latest subscription's
       let verifies = peerLists(link, READY);
       let now: RemoteView = { state: 'unknown', reason: null, missing: [], verifies };
-      const lastKnown = (reason: ViewReason): RemoteView => ({ state: held ? 'last-known' : 'unknown', reason, missing: [], verifies });
+      const lastKnown = (reason: ViewReason | null): RemoteView => ({ state: held ? 'last-known' : 'unknown', reason, missing: [], verifies });
       /** Whether this channel's machine says when a view is current; with none current, as the last one's did. */
       const judge = () => {
         if (link.peerCapabilities() !== null) verifies = peerLists(link, READY);
