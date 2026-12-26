@@ -1515,7 +1515,7 @@ describe('the window: the lanes', () => {
     h.pending.shift()!.release();
     await settle();
     expect(h.channels.at(-1)!.closedWith).toBe('closed');
-    expect(linesOf(h, 'attempt failed (direct): a trust generation that moved; next in 250 ms')).toHaveLength(1);
+    expect(linesOf(h, 'attempt failed (direct): a trust generation that moved; next in 100 ms')).toHaveLength(1);
     expect(h.link.carrier()).toBeNull();
   });
 
@@ -1564,7 +1564,7 @@ describe('the window: the two arrival orders', () => {
     await after(1_999);
     expect(linesOf(h, 'attempt failed (direct)')).toEqual([]);
     await after(1);
-    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): timeout; next in 250 ms`]);
+    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): timeout; next in 100 ms`]);
     h.holdOn.direct = false;
     h.window.answer(DIRECT);
     await settle();
@@ -1600,7 +1600,7 @@ describe('the window: catch-up', () => {
     await settle();
     expect(h.directDials()).toHaveLength(dials + 2); // three to two, two to one, and no third: the last is kept for an attempt of its own
     expect(linesOf(h, 'catch-up, dial')).toEqual([`${h.o.ref}: attempt (direct): catch-up, dial 2`]);
-    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): the direct bucket: the bucket holds fewer than two tokens; next in 250 ms`]);
+    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): the direct bucket: the bucket holds fewer than two tokens; next in 100 ms`]);
   });
 });
 
@@ -1770,7 +1770,7 @@ describe('the window: a path that returns after the floor (row 12)', () => {
     await settle();
     expect(linesOf(h, 'lanes again')).toHaveLength(1);
     await after(500);
-    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): timeout; next in 250 ms`]);
+    expect(linesOf(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): timeout; next in 100 ms`]);
     expect(h.link.carrier()).toBeNull();
   });
 });
@@ -1849,7 +1849,7 @@ describe('the window: a recheck in flight', () => {
     h.holdOn.direct = false;
     h.pending.shift()!.release();
     await settle();
-    expect(linesOf(h, 'attempt failed (direct): no direct carrier; next in 250 ms')).toHaveLength(1);
+    expect(linesOf(h, 'attempt failed (direct): no direct carrier; next in 100 ms')).toHaveLength(1);
     expect(h.window.waiting(DIRECT)).toBe(1); // backing off, and waiting again
   });
 });
