@@ -3,7 +3,7 @@
 // through the session's controls port and hand it here, on every route. A Stop still out after 300 ms makes the button
 // read "Stopping…", disabled, until every Stop out for the session has settled: on another machine an act made while the
 // link is down waits under the link's hold for up to a minute, and a button that kept reading Stop would invite more
-// presses, each another held act. There the press shows at once (MAWS #1080, RW4), since nothing else can change before a
+// presses, each another held act. There the press shows at once (the remote workstation, RW4), since nothing else can change before a
 // round trip, and stays so past the machine's answer until the turn's end is heard, which comes after it. A failed one shows one notice per session, the mechanism End and Resume use: for a
 // session on another machine main's own sentence (UC-7.5, worded by main for the lane's interrupt, the pending sentence
 // included), on this Mac and on a socket-linked machine "Not stopped: " and the error. One decision closes every Stop,

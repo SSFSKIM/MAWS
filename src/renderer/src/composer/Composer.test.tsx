@@ -2168,6 +2168,7 @@ describe('a lane B session on another machine', () => {
     resetReaderRows(); // P5 O8 M6a
     resetRemoteUploads(); // P5 O7 M4
     resetRemoteSpawn(); // P5 O7 M4
+    resetStops();
     remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.history.append': undefined, 'session.interrupt': { stillQueued: [], cancelled: [] }, 'session.drafts.get': null, 'session.drafts.set': undefined });
     window.maws = preloadOf(remote);
   });
