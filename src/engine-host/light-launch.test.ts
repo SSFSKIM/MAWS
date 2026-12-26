@@ -115,6 +115,7 @@ const knownOf = (drawn: readonly Row[]) => {
   return (row: Row): unknown => {
     if (row.kind === 'cell') return cellOf(row);
     if (row.kind === 'divider' && ends.has(row.id)) return { id: row.id, state: row.state, startedAt: row.startedAt, endedAt: row.endedAt, usage: row.summary.usage };
+    if (row.kind === 'divider') return { ...row, outcome: { ...row.outcome, failed: row.outcome.failed.map((one) => (large.has(one.cell.replace('cell:', '') as never) ? { ...one, reason: null } : one)) } }; // why a large call failed is said once its result is read
     if (row.kind !== 'group') return row;
     const part = parts.get(row.id);
     const cells = row.cells.slice(part === undefined ? 0 : row.cells.length - part).map(cellOf);

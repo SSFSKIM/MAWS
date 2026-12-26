@@ -74,6 +74,23 @@ Export, fork, `/btw`, the unread preview, rename, the side card's delivery check
 - **An event that streamed while the opening was made was applied twice**, found by the review: its text was doubled until the block ended.
 - **A line and its rows must come in the same frame.** Content is handed over with the word that its read is over; one frame apart, the row under the reader's eyes moved. The e2e scene found it.
 
+- **A jump asked while a session is read again could freeze the window.** The source had already let go of what the rows on screen still lack, answered "whole", and the jump asked again without end. What is asked for now waits until the session is read (`bringWhole`).
+- **The exit of the launch before could end the turn that runs now**, when it was still on its way as the opening came.
+- **A rewound branch could be shown with a cut notice in it.** Its rewind line now waits for all of the branch.
+
+## The pictures
+
+From a hosted Mac, each light and dark, in `~/.local/share/rw-fixes/reader/shots/` on the MacBook. The banner about ClaudeUsage is that Mac's, which has none.
+
+| File | What it shows |
+| --- | --- |
+| `1-opened` | Opened at its latest work; a result too large to come, closed, with its size |
+| `2-large-loading`, `3-large-failed` | That result opened: its beginning while the rest is read, and when the read failed |
+| `4-earlier-failed`, `5-earlier-loading` | The line above the first row |
+| `6-earlier-came` | Earlier work in its place, the row being read where it was |
+| `7-nothing-earlier` | The launch's first row, with nothing above it |
+| `8-large-open` | The large result once it came: as any other |
+
 ## Decided here
 
 - **Rows are drawn from the last unread event on**, not whole turn by whole turn. A row above it could be right, but one below could still be missing.
