@@ -160,7 +160,7 @@ describe('who a turn addresses', () => {
     expect(refused).toMatchObject({ promptAt: stopped.timestamp, repliedAfter: first.timestamp });
     expect(refused.words?.map(({ id }) => id)).toContain('m1');
     const exit = command('/exit');
-    expect((await read([first, said('Done.'), ...exit, submitted, said('Shipped.')])).repliedAfter).toBe(exit.at(-1)!.timestamp);
+    expect((await read([first, said('Done.'), ...exit, submitted, said('Shipped.')])).repliedAfter).toBe(exit[1]!.timestamp);
     expect((await read([submitted, said('Shipped.'), typed('And stop'), said('Stopped.')])).repliedAfter).toBeUndefined();
   });
 
