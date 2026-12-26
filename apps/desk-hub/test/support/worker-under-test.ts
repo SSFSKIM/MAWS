@@ -208,7 +208,15 @@ export class Registry extends DeployedRegistry {
   /** Armed, refused as a Registry on the code before the policy registry (P5 O18), as an unreadable one fails. */
   policies(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'policies') throw new TypeError('The RPC receiver does not implement the method "policies".');
+    // Armed `moved`: the code before a binding could move, which reads a `moved` as a snapshot and says of none whether it was taken.
+    if (this.ctx.storage.kv.get<string>('lacks') === 'moved') return this.withoutMoves(request);
     return super.policies(request);
+  }
+
+  private async withoutMoves(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
+    const answer = await super.policies({ ...request, snapshots: request.snapshots.map(({ move: _, ...snapshot }) => snapshot) });
+    if (answer.ok) delete answer.value.taken;
+    return answer;
   }
 
   /** Armed `projects`, refused as a Registry on the code before projects records would refuse it. */

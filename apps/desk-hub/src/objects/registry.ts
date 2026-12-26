@@ -49,7 +49,7 @@ import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
 import { base64urlEncode, isBase64urlOf } from '../protocol/base64url';
-import { isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
+import { directoryMachines, isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
 import type { GridDown, ProjectSummary, PushNotice, RegistryDown } from '../protocol/browser';
 import { LEASE_MS } from '../protocol/machine';
 import { toWire } from '../protocol/parts';
@@ -2001,10 +2001,11 @@ export class Registry extends DurableObject<Env> {
   // ---- Session policies (P5 O18 D5, policies.ts) ------------------------------------------------------------
 
   /**
-   * One upload batch's call: `snapshots`, the `joined` and `state` snapshots of `machine`'s own sessions the batch
-   * would store, in batch order, each taken by the binding rule; answered with the policy each of `sessions` and of the
-   * snapshots' sessions held before the batch, and for each of them whether it is bound to `machine` after it. One
-   * synchronous step once the fill is done, so no other project's batch moves a row between the read and the record.
+   * One upload batch's call: `snapshots`, the `joined` and `state` snapshots and the `moved`s of `machine`'s own sessions
+   * the batch would store, in batch order, each taken by the binding rule; answered with whether each was taken, the
+   * policy each of `sessions` and of the snapshots' sessions held before the batch, and for each of them whether it is
+   * bound to `machine` after it. One synchronous step once the fill is done and the active machines a `moved` may name
+   * are read, so no other project's batch moves a row between the read and the record.
    * `503 state-unavailable` until the fill is done, the uploader then retrying.
    */
   async policies(request: { machine?: string; snapshots: Snapshot[]; sessions: string[] }): Promise<Result<PoliciesAnswer>> {
@@ -2015,14 +2016,21 @@ export class Registry extends DurableObject<Env> {
         return fail(503, 'state-unavailable', 'the policy registry is being filled: send it again');
       }
     }
+    const active = request.snapshots.some((s) => s.move !== undefined) ? await this.activeMachines() : new Set<string>();
     // A device's words (`takeHuman`) name no machine and carry no snapshot.
     const machine = request.machine === undefined ? null : { ref: this.records.refOf(request.machine), name: request.machine };
     const rows: PoliciesAnswer['rows'] = {};
     for (const session of [...request.sessions, ...request.snapshots.map((s) => s.session)]) if (!(session in rows)) rows[session] = this.sessionPolicies.policy(session);
-    if (machine !== null) for (const snapshot of request.snapshots) this.sessionPolicies.apply(machine, snapshot);
+    const taken = request.snapshots.map((s) => machine !== null && (s.move === undefined ? this.sessionPolicies.apply(machine, s) : this.sessionPolicies.transfer(machine, s, s.move, active)));
     const mine: PoliciesAnswer['mine'] = {};
     if (machine !== null) for (const session of Object.keys(rows)) mine[session] = this.sessionPolicies.boundTo(session, machine);
-    return ok({ rows, mine });
+    return ok({ rows, mine, taken });
+  }
+
+  /** The refs of the org's active machines: enrolled, or standing by a live, uncontested certificate. */
+  private async activeMachines(): Promise<Set<string>> {
+    const head = this.chain.head();
+    return new Set(head === null ? [] : (await directoryMachines(head.state, this.records.certificates(), new Date())).machines.map((m) => m.ref));
   }
 
   /** The fill: every project's newest plain snapshot per session (`Project.newestSnapshots`), the newest across
