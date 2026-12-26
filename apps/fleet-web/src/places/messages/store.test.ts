@@ -39,6 +39,7 @@ it('a mark counts while its press waits, is handed or is applied; one refused, c
     rostered: () => true,
     records: () => [record],
     read: () => true,
+    pressed: () => true,
     ask: () => {},
     presses: () => presses,
     subscribe: (listener) => ((changed = listener), () => {}),

@@ -89,6 +89,8 @@ type Held = {
   index: StoreIndex | null;
   /** The kinds read to their end at least once since their machine was held (`read`). */
   read: Set<string>;
+  /** Whether the open presses have been read, or tried, once since then (`pressed`). */
+  pressed: boolean;
   /** By kind, by record id. */
   whole: Map<string, Map<string, StoreRead>>;
   /** By kind, the deferred records asked for. */
@@ -195,6 +197,9 @@ export class LiveCopy implements StoreCopy {
   };
 
   read = (machine: string, kind: string): boolean => this.#held.get(machine)?.read.has(kind) ?? false;
+
+  /** Whether the presses still open on a machine have been read, or tried, once: before that, what they ask is not known here. */
+  pressed = (machine: string): boolean => this.#held.get(machine)?.pressed ?? false;
 
   ask = (machine: string, kind: string, ids: readonly string[]): void => {
     const held = this.#held.get(machine);
@@ -331,7 +336,7 @@ export class LiveCopy implements StoreCopy {
     for (const machine of machines) {
       const held = this.#held.get(machine.ref);
       if (held) held.machine = machine;
-      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
+      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
     }
     this.#order = machines.map((m) => m.ref);
     this.#rostered = true;
@@ -386,7 +391,7 @@ export class LiveCopy implements StoreCopy {
     let held = this.#held.get(ref);
     if (held === undefined) {
       // Pressed before the copy read its machines: held until they are read, which keeps or drops it.
-      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() };
+      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() };
       this.#held.set(ref, held);
     }
     this.#note(held, view);
@@ -441,7 +446,7 @@ export class LiveCopy implements StoreCopy {
       // A machine that left the org is no longer the member's to read: nothing of it is kept.
       if (error instanceof StoreRefused && error.error === 'not-found' && live()) {
         const held = this.#held.get(ref)!;
-        Object.assign(held, { index: null, read: new Set(), whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
+        Object.assign(held, { index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
         this.#publish();
         return false;
       }
@@ -589,7 +594,10 @@ export class LiveCopy implements StoreCopy {
     const open = presses.filter((p) => p.state !== 'answered' && !this.#lines.has(pressId(ref, p.key)) && !this.#linesAsked.has(pressId(ref, p.key)));
     await readAll(open, true);
     if (!live()) return false;
-    if (open.length > 0) this.#publish();
+    if (open.length > 0 || !held.pressed) {
+      held.pressed = true;
+      this.#publish();
+    }
     await readAll(presses.filter((p) => p.state === 'answered' && (held.fates.get(p.key)?.parts ?? -1) < p.parts).reverse(), false);
     return failed && live();
   }

@@ -94,11 +94,15 @@ test('with its Mac away a message read stays read, here, in a second browser and
       }
     };
     await staysRead();
+    // Come back to, it is one line that opens, as a message read before is
+    await page.goto(`${SITE}/messages/of-berg`);
+    await expect(message(berg, 'green').getByRole('button', { name: 'The build is green.' })).toBeVisible({ timeout: 20_000 });
     const marks = (await berg.handed()).filter(({ press }) => press.lines[0]!.act === 'read' && (press.lines[0]!.names as string[]).includes(scripted.nameOf('green')));
     expect(marks).toHaveLength(1);
     const { key, lines: [line] } = marks[0]!.press;
     await berg.answer([{ v: 1, key, at: new Date().toISOString(), part: 'receipt', receipt: { v: 1, key: line!.key, act: 'read', read: line!.names } }]);
     await staysRead(); // its head still says unread
+    await berg.inbox(oldest(bergs.map((each) => (each === green ? { ...each, unread: false } : each))));
   } finally {
     await second.context.close();
   }

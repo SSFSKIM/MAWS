@@ -35,6 +35,7 @@ function fakeCopy(machines: MachineCopy[]): LiveCopy {
     rostered: () => true,
     feedDown: () => false,
     read: () => false,
+    pressed: () => false,
     ask: () => {},
     records: () => [],
     presses: () => [],

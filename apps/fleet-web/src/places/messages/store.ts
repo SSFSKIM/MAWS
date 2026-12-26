@@ -57,7 +57,7 @@ export interface HostedMessages extends MessagesActs {
   rewrite(message: HostedMessage, reply: SentReply): void; // the words of one that was not sent, back in the box
 }
 export interface HostedDeps {
-  copy: Pick<LiveCopy, 'machines' | 'rostered' | 'records' | 'read' | 'ask' | 'presses' | 'subscribe' | 'live' | 'feedDown'>;
+  copy: Pick<LiveCopy, 'machines' | 'rostered' | 'records' | 'read' | 'pressed' | 'ask' | 'presses' | 'subscribe' | 'live' | 'feedDown'>;
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress'>;
 }
 
@@ -144,7 +144,6 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   function readProjects(machines: readonly MachineCopy[]): Map<string, Project> {
     const read = new Map<string, Project>();
     for (const machine of machines) {
-      if (!copy.read(machine.ref, INBOX_KIND)) continue;
       const mac = { ref: machine.ref, name: machine.name };
       const seen = new Set([...pressedRead(copy.presses(mac.ref, INBOX_KIND)), ...(marked.get(mac.ref) ?? [])]);
       for (const record of copy.records(mac.ref, INBOX_KIND)) {
@@ -226,7 +225,8 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     const machines = copy.machines().filter((machine) => machine.store);
     // Those whose heads the page waits for: a Mac not read yet may send them
     const sending = machines.filter((machine) => !machine.indexed || partCopyOf(machine, INBOX_KIND).on);
-    const ready = sending.filter(({ ref }) => copy.read(ref, INBOX_KIND));
+    // With what its open presses mark read, or a message read already would come on screen as an unread one
+    const ready = sending.filter(({ ref }) => copy.read(ref, INBOX_KIND) && copy.pressed(ref));
     if (!copy.rostered() || (ready.length === 0 && sending.length > 0)) state = { ...EMPTY, trouble };
     else {
       projects = readProjects(ready);

@@ -87,6 +87,7 @@ function stand(pressed: (places: PlacesState) => void = () => {}) {
     machines: () => (live ? machines : none),
     rostered: () => live,
     read: () => false,
+    pressed: () => false,
     ask: () => {},
     records: (_m: string, k: string) => (!live ? none : k === 'task' ? tasks : k === 'question' ? sheets : none),
     presses: () => none,
