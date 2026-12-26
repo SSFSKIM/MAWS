@@ -79,7 +79,7 @@ test('answers a message from the page: the session gets the words, and its other
     const row = page.locator(`[data-messages-project="${PROJECT}"]`);
     await row.getByRole('link').click({ timeout: 20_000 });
     const [newer, older] = [page.locator('[data-message]').first(), page.locator('[data-message]').last()];
-    await newer.getByRole('button', { name: 'Reply to Winter timetable import' }).click();
+    await newer.getByRole('button', { name: 'Reply' }).click();
     const field = newer.getByRole('textbox');
     await expect(field).toBeFocused();
     await field.fill('Good. Now do the same for the summer table.');

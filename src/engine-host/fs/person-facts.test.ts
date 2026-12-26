@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
+import { replyWords } from '@shared/messages/reply-words';
 import { PersonFactsReader } from './person-facts';
 import { pullTell } from '@shared/engine/pull-tell';
 import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
@@ -143,13 +144,19 @@ describe('who a turn addresses', () => {
     expect(await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), taken, answer, ended()])).toMatchObject({ promptAt: taken.timestamp, addressed: { at: answer.timestamp } });
   });
 
-  it('names the sminos message its newest prompt was, by either way one comes in, and none for one typed after it', async () => {
-    const words = (id: string) => `[sminos message from human id=${id}]\nGo on`;
-    const submitted = user(words('aa11'), { origin: { kind: 'plugin', name: 'sminos', asUser: true } });
-    const woken = user(words('bb22'), { origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true });
-    expect(await read([typed('Fix it'), said('Done.'), submitted, said('Going on.')])).toMatchObject({ promptAt: submitted.timestamp, promptSent: 'aa11' });
-    expect(await read([typed('Fix it'), said('Done.'), woken, said('Going on.')])).toMatchObject({ promptAt: woken.timestamp, promptSent: 'bb22' });
-    expect((await read([submitted, said('Going on.'), typed('And stop'), said('Stopped.')])).promptSent).toBeUndefined();
+  it('tells a reply to one message, however sminos delivered it, by when they had last prompted the session or been at it', async () => {
+    const words = `[sminos message from human id=aa11]\n${replyWords({ at: 0, kind: 'message', text: 'The import is done.' }, 'Ship it')}`;
+    const bridge = { origin: { kind: 'plugin', name: 'sminos', asUser: true } };
+    const [first, submitted, woken] = [typed('Fix it'), user(words, bridge), user(words, { origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true })];
+    expect(await read([first, said('Done.'), submitted, said('Shipped.'), woken, said('Shipped again.')])).toMatchObject({ promptAt: woken.timestamp, repliedAfter: first.timestamp });
+    // appended by the bridge as the turn ended: its words wait for the row that wakes the session
+    const appended = user([{ type: 'text', text: words }], { isMeta: true, origin: { kind: 'plugin', name: 'sminos' } });
+    const wake = user('[sminos bridge] Read the message above.', bridge);
+    const facts = await read([first, said('Done.'), ended(), appended, wake, said('Shipped.')]);
+    expect(facts).toMatchObject({ promptAt: wake.timestamp, repliedAfter: first.timestamp });
+    const exit = command('/exit');
+    expect((await read([first, said('Done.'), ...exit, submitted, said('Shipped.')])).repliedAfter).toBe(exit.at(-1)!.timestamp);
+    expect((await read([submitted, said('Shipped.'), typed('And stop'), said('Stopped.')])).repliedAfter).toBeUndefined();
   });
 
   it('takes a plugin’s row nobody claims for no prompt of the person’s', async () => {

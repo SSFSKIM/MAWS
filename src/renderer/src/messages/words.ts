@@ -8,11 +8,11 @@ export const MESSAGE = {
   replyTo: (title: string) => `Reply to ${title}`,
   replyPlaceholder: 'Reply to this session',
   replied: 'You replied',
+  replyUnsure: 'Your reply may not have arrived',
   send: 'Send',
   sending: 'Sending…',
   cancel: 'Cancel',
   notSent: (why: string) => `Not sent. ${why}`,
   noAnswer: 'MAWS did not hear back, so this may have been sent. Sending again is safe: it arrives once.',
   held: (why: string) => `Held: ${why}`,
-  mayNotHaveArrived: 'This may not have arrived.',
 } as const;

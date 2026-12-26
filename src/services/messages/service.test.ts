@@ -273,7 +273,7 @@ it('sends a reply with the message it answers, and reads that message alone once
   await service.reply({ message: b, key: KEY, text: 'Ship it.\n' });
   expect(send).toHaveBeenCalledExactlyOnceWith(sessionIdFor(1), expect.stringMatching(/^Reply to your message of \d{4}-\d\d-\d\d \d\d:\d\d:\n> The import is done\.\n\nShip it\.$/));
   // the reply is the session's newest prompt now, and what it had said before is settled there
-  session(1, { promptAt: at(0), promptSent: 'ab12cd34' });
+  session(1, { promptAt: at(0), repliedAfter: at(-120) });
   expect(page().map((message) => message.id)).toEqual([c]);
   expect(unreadInApp(id)).toBeNull();
   index.close();
@@ -282,6 +282,8 @@ it('sends a reply with the message it answers, and reads that message alone once
   expect(unread()).toBe(0);
   expect(page(false).find((message) => message.id === b)!.replies).toEqual([{ key: KEY, at: at(0), text: 'Ship it.', state: 'sent', why: null }]);
   const next = said(1, -5);
+  expect(page().map((message) => message.id)).toEqual([next]);
+  session(1, { promptAt: at(1), repliedAfter: null }); // a reading that did not reach the prompt before the reply
   expect(page().map((message) => message.id)).toEqual([next]);
   session(1, { promptAt: at(1) }); // typed in the session itself: that reads all before it
   expect(unread()).toBe(0);
@@ -294,7 +296,7 @@ it('sends one press once, and one that was refused not at all', async () => {
   expect(await service.reply({ message, key: KEY, text: 'Go on' })).toEqual({ ok: false, why: 'This session has ended.' });
   expect(page(false)[0]!.replies).toBeUndefined();
   expect(unread()).toBe(1);
-  let arrive = (_: SendOutcome) => {};
+  let arrive: (outcome: SendOutcome) => void = () => {};
   send.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
   const [first, again] = [service.reply({ message, key: KEY, text: 'Go on' }), service.reply({ message, key: KEY, text: 'Go on' })];
   arrive({ outcome: 'unknown', words: '', id: null });
@@ -302,4 +304,20 @@ it('sends one press once, and one that was refused not at all', async () => {
   expect(await again).toEqual(await first);
   expect(await service.reply({ message, key: KEY, text: 'Go on' })).toEqual(await first);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps an answered message read when the reply starts a session that had been silent for days', async () => {
+  const DAYS = 24 * 60;
+  session(1, { promptAt: at(-6 * DAYS) }, at(-4 * DAYS));
+  const message = said(1, -4 * DAYS);
+  await service.reply({ message, key: KEY, text: 'Go on' });
+  session(1, { promptAt: at(0), repliedAfter: at(-6 * DAYS) }, at(0));
+  expect(unread()).toBe(0);
+});
+
+it('answers no question that still waits', async () => {
+  session(1);
+  const question = said(1, -10, { kind: 'question', call: 'toolu_q' });
+  expect(await service.reply({ message: question, key: KEY, text: 'The second' })).toMatchObject({ ok: false });
+  expect(send).not.toHaveBeenCalled();
 });

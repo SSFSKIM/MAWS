@@ -104,6 +104,7 @@
     "src/services/index/statements.ts",
     "src/services/library/store.ts",
     "src/services/channel/journal.ts", // P5 O8 M7b: the index constructs the project channel's journal
+    "src/services/messages/replies.ts", // and the store of the person's replies to messages
     "src/services/owner/answers.ts",
     "src/services/owner/prompt-state.ts",
     "src/services/owner/store.ts",

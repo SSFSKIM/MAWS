@@ -8,11 +8,10 @@ export function Replies({ replies, when }: { replies: readonly ToldReply[]; when
   return replies.map(({ key, at, text, state, why }) => (
     <div key={key} data-reply={state} className="mt-2 border-l-2 border-border-strong pl-3">
       <p className="m-0 text-ui-sm text-fg-muted">
-        {W.replied} · <time dateTime={at}>{when(at)}</time>
+        {state === 'unsure' ? W.replyUnsure : W.replied} · <time dateTime={at}>{when(at)}</time>
       </p>
       <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
       {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
-      {state === 'unsure' && <p className="m-0 text-ui-sm text-warning">{W.mayNotHaveArrived}</p>}
     </div>
   ));
 }
@@ -32,7 +31,6 @@ export function Reply({ message: { id, session }, draft, desk }: { message: Told
       <button
         ref={button}
         type="button"
-        aria-label={W.replyTo(session.title || W.untitled)}
         onClick={() => {
           pressed.current = true;
           desk.begin(id);

@@ -30,8 +30,8 @@ export const ToldReplySchema = z.strictObject({
   at: At,
   text: z.string(),
   // `sent`: sminos has it, for a session that runs or is being started. `held`: sminos keeps it until the session runs
-  // again (`why`, in its words). `unsure`: it may not have arrived
-  state: z.enum(['sending', 'sent', 'held', 'unsure']),
+  // again (`why`, in its words). `unsure`: it may not have arrived. One on its way is not listed
+  state: z.enum(['sent', 'held', 'unsure']),
   why: z.string().nullable(),
 });
 export type ToldReply = z.infer<typeof ToldReplySchema>;
@@ -83,6 +83,10 @@ export const MessageRepliedSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), why: z.string().min(1) }), // nothing was sent, and why, in words for the person
 ]);
 export type MessageReplied = z.infer<typeof MessageRepliedSchema>;
+/** What became of a press, as a surface knows it. `unsure`: it left, and no answer came. `unreached`: this time nobody was asked, which says nothing of an earlier press. */
+export type ReplyAnswer = MessageReplied | 'unsure' | { ok: false; why: string; unreached: true };
+/** A question that still waits is answered as one: words beside it would leave it open. */
+export const takesReply = ({ kind, answer }: Pick<ToldMessage, 'kind' | 'answer'>): boolean => kind === 'message' || answer !== null;
 
 export const MessagesOpenSchema = z.strictObject({ session: z.string().min(1).max(200) });
 
@@ -110,14 +114,15 @@ type Read = Pick<SessionRecord, 'archived' | 'pinned' | 'lastSeen' | 'person' | 
 export interface Told { key: string; kind: 'message' | 'question'; at: number; answered: boolean }
 
 /**
- * When the person last prompted the session or was at its terminal. A reply to one message is a prompt that read that
- * message alone, sent from a list where the session's others may stand unread, so `beforeReply` gives for it the time
- * that stood when it was sent; null for a prompt that was no such reply.
+ * When the person last had what the session said in front of them there: at their newest prompt, or at its terminal. A
+ * reply to one message is a prompt that read that message alone, sent from a list where the session's others may stand
+ * unread, so the time before it stands (`repliedAfter`), and no less than what is `known` of it from elsewhere.
  */
-export const spokeAt = (person: SessionRecord['person'], beforeReply: number | null): number => Math.max(beforeReply ?? ms(person?.promptAt), ms(person?.presentAt));
+export const spokeAt = (person: SessionRecord['person'], known: number): number =>
+  Math.max(person?.repliedAfter === undefined ? ms(person?.promptAt) : Math.max(ms(person.repliedAfter), known), ms(person?.presentAt));
 
 /** The person's last act on the session as a whole: they looked at it, prompted it, or were at its terminal. */
-export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, beforeReply: number | null = null): number => Math.max(ms(lastSeen.at), spokeAt(person, beforeReply));
+export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, known: number): number => Math.max(ms(lastSeen.at), spokeAt(person, known));
 
 /**
  * Which of what a session told the person they have not read: said since they last met it, and not read on the page. A
@@ -127,9 +132,9 @@ export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>, b
  * One read live in the app can so be stamped after the look, and the transcript's own time (`words`) settles it. Where the
  * transcript has not been read that far, the message counts: unread once too often rather than never seen.
  */
-export function unreadOf(record: Read, movedAt: number, now: number, beforeReply: number | null = null): (told: Told) => boolean {
+export function unreadOf(record: Read, movedAt: number, now: number, known = Number.NEGATIVE_INFINITY): (told: Told) => boolean {
   if (record.archived || (!record.pinned && movedAt + QUIET_MS <= now)) return () => false;
-  const met = metAt(record, beforeReply);
+  const met = metAt(record, known);
   const read = new Set(record.readAhead);
   const words = new Map(record.person?.words?.map(({ id, at }) => [id, ms(at)]));
   return ({ key, kind, at, answered }) => !read.has(key) && !(kind === 'question' && answered) && (words.get(wordOf(key)) ?? at) > met;

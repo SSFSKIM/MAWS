@@ -5,14 +5,14 @@
 // One press is one message, whatever is lost on the way: its key stays with the same words until an answer comes, and the
 // service sends one key once. A reply no answer came for is also known by its key once a list shows it.
 import { useCallback, useSyncExternalStore } from 'react';
-import type { MessageReplied, MessageReply, ToldMessage, ToldReply } from '@shared/messages/model';
+import type { MessageReply, ReplyAnswer, ToldMessage, ToldReply } from '@shared/messages/model';
 
 export interface Draft {
   readonly text: string;
   readonly sending: boolean;
   readonly trouble: { why: string } | 'unsure' | null; // of the last press: nothing was sent, or it is not known
 }
-interface Kept extends Draft { readonly pressed: { key: string; text: string } | null }
+interface Kept extends Draft { readonly pressed: { key: string; text: string; lost: boolean } | null } // `lost`: one of its answers was
 
 export interface ReplyDesk {
   subscribe(listener: () => void): () => void;
@@ -32,7 +32,7 @@ export const withReply = <M extends ToldMessage>(message: M, reply: ToldReply): 
 const newKey = (): string =>
   '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0]! & (15 >> (Number(c) / 4)))).toString(16));
 
-export function createReplyDesk(post: (asked: MessageReply) => Promise<MessageReplied | 'unsure'>, sent: (message: string, reply: ToldReply) => void): ReplyDesk {
+export function createReplyDesk(post: (asked: MessageReply) => Promise<ReplyAnswer>, sent: (message: string, reply: ToldReply) => void): ReplyDesk {
   const listeners = new Set<() => void>();
   let drafts: ReadonlyMap<string, Kept> = new Map();
   let era = 0;
@@ -58,22 +58,25 @@ export function createReplyDesk(post: (asked: MessageReply) => Promise<MessageRe
     send(message) {
       const draft = drafts.get(message);
       if (draft === undefined || draft.sending || draft.text.trim() === '') return;
-      const pressed = draft.pressed?.text === draft.text ? draft.pressed : { key: newKey(), text: draft.text };
+      const pressed = draft.pressed?.text === draft.text ? draft.pressed : { key: newKey(), text: draft.text, lost: false };
       const at = era;
       put(message, { ...draft, sending: true, trouble: null, pressed });
-      void post({ message, ...pressed }).catch((): 'unsure' => 'unsure').then((answer) => {
+      void post({ message, key: pressed.key, text: pressed.text }).catch((): 'unsure' => 'unsure').then((answer) => {
+        if (at !== era) return;
+        if (answer !== 'unsure' && answer.ok) sent(message, answer.reply);
         const now = drafts.get(message);
-        if (at !== era || now?.pressed?.key !== pressed.key) return; // a list showed it already
-        if (answer === 'unsure') return put(message, { ...now, sending: false, trouble: 'unsure' });
-        if (!answer.ok) return put(message, { ...now, sending: false, trouble: { why: answer.why }, pressed: null });
-        put(message, null);
-        sent(message, answer.reply);
+        if (now?.pressed?.key !== pressed.key) return; // a list showed it already
+        if (answer === 'unsure') put(message, { ...now, sending: false, trouble: 'unsure', pressed: { ...pressed, lost: true } });
+        else if (answer.ok) put(message, null);
+        else if ('unreached' in answer) put(message, { ...now, sending: false, trouble: pressed.lost ? 'unsure' : { why: answer.why } });
+        else put(message, { ...now, sending: false, trouble: { why: answer.why }, pressed: null });
       });
     },
     arrived(messages) {
       for (const { id, replies } of messages) {
-        const key = drafts.get(id)?.pressed?.key;
-        if (key !== undefined && replies?.some((reply) => reply.key === key && reply.state !== 'sending')) put(id, null);
+        const draft = drafts.get(id);
+        if (draft?.pressed == null || !replies?.some(({ key }) => key === draft.pressed!.key)) continue;
+        put(id, draft.text === draft.pressed.text ? null : { ...draft, trouble: null, pressed: null }); // words written since are another reply's
       }
     },
     clear() {

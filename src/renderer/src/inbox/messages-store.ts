@@ -127,7 +127,8 @@ export function openMessages(ids: Ids): MessageList {
     const further = known !== null && last !== null && (end === null || newestFirst(last, end) > 0);
     if (!further) last = end;
     const read = [...rest.messages, ...only(known ?? [], rest.messages)].sort(newestFirst);
-    store.setState({ unread, read: only(read, unread), more: further ? held.more : rest.more, trouble: false });
+    const answered = new Map(rest.messages.map((message) => [message.id, message.replies])); // one read that keeps its place, answered since
+    store.setState({ unread: unread.map((message) => (answered.has(message.id) ? { ...message, replies: answered.get(message.id) } : message)), read: only(read, unread), more: further ? held.more : rest.more, trouble: false });
   }
   const refresh = () => void (turn = turn.then(take, take));
   const setRead = (which: (message: FiledMessage) => boolean) => {

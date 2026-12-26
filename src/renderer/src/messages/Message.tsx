@@ -8,7 +8,7 @@
 // `whole`: drawn in full; else one line that opens where it stands. Its end is a mark of its own, by which `useSeen` knows
 // that the message was read to its end.
 import { useState, type ReactNode } from 'react';
-import type { ToldMessage } from '@shared/messages/model';
+import { takesReply, type ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
@@ -46,7 +46,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
         </button>
         {kind === 'question' && <span className="transcript-badge flex-none">{W.question}</span>}
         {beside}
-        {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{W.replied}</span>}
+        {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{message.replies.some(({ state }) => state !== 'unsure') ? W.replied : W.replyUnsure}</span>}
         <time dateTime={message.at} title={fullOf(message.at)} className="ml-auto flex-none pl-2 text-ui-sm text-fg-muted tabular-nums">
           {when(message.at)}
         </time>
@@ -79,7 +79,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
         )}
         {foot}
         {open && message.replies !== undefined && <Replies replies={message.replies} when={when} />}
-        {open && message.open === null && <Reply message={message} draft={draft} desk={replies} />}
+        {open && takesReply(message) && <Reply message={message} draft={draft} desk={replies} />}
       </div>
       <span data-message-end={message.id} aria-hidden className="block h-px" />
     </li>
