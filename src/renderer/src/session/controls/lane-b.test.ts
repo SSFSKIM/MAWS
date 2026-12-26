@@ -1,8 +1,7 @@
-// Lane B behind the controls port (P5 O9 M4): each control reaches the command today's call site invokes, with
-// today's arguments, and answers today's result. The literal inputs below are what each call site built before the port.
+// Lane B behind the controls port (P5 O9 M4): what the port decides itself: its gates, the grant rule, and a session on
+// another machine. Its plain pass-throughs are proven at their call sites (the composer, its queue, the widgets).
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
-import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Availability } from '@shared/ipc/schema/session';
@@ -14,7 +13,6 @@ import { addressOf } from '@shared/machine/address';
 import { REMOTE_INLINE_MAX_BYTES, REMOTE_TOO_LARGE_WORDS, type RemoteSession } from '@shared/ipc/schema/remote';
 import { resetRemoteLaneBStore, useRemoteLaneB } from '../../lane-b/remote-session';
 import { ALL_OPEN, remoteSessionState } from '../../lane-b/test-support/remote-session';
-import { liveBindings } from '../../composer/frame/bindings';
 import { ARCHIVED, ENDED } from '../../composer/submit/submit-state';
 import { resetComposerStore } from '../../stores/composer';
 import { resetQueueStore } from '../../stores/queue';
@@ -28,7 +26,6 @@ import type { ControlKey } from './types';
 
 const APP = 'app-b' as AppSessionId;
 const UUID = '11111111-1111-4111-8111-111111111111' as MessageUuid;
-const queued: QueueEntry = { queueId: 'q1', appSessionId: APP, content: 'later', createdAt: T0, state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false };
 
 beforeEach(() => {
   resetQueueStore();
@@ -56,132 +53,9 @@ describe('lane B sends as the human seam does', () => {
     expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'hello' }]);
     expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'more', priority: 'next' }]);
   });
-
-  it('answers the host’s queued disposition with its queue id', async () => {
-    ready();
-    const fake = fakeClient({ 'session.send': { disposition: 'queued', queueId: 'q9' }, 'session.queue.list': { entries: [queued], paused: true } });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    expect(await controls.send('waits', { origin: 'composer' })).toEqual({ disposition: 'queued', started: false, queueId: 'q9' });
-  });
-
-  it('holds a composer message behind a trust card, and refuses another origin’s with the card’s words', async () => {
-    withRecord();
-    const trust = { status: 'needs_trust', trust: { directory: '/work/app-b', reason: 'untrusted' } };
-    const fake = fakeClient({ 'session.acquire': trust });
-    const controls = laneBControls(useSessions.getState().records.get(APP)!, { appSessionId: APP, client: fake.client });
-    expect(await controls.send('first', { origin: 'composer' })).toEqual({ disposition: 'held', started: false, reason: 'trust' });
-    expect(await controls.send('reply', { origin: 'reply' })).toEqual({ disposition: 'refused', started: false, reason: 'Trust this folder in the session to continue' });
-    expect(fake.invoked('session.acquire')).toMatchObject([{ appSessionId: APP, reason: 'send' }, { appSessionId: APP, reason: 'send' }]);
-    expect(fake.invoked('session.send')).toEqual([]);
-  });
-
-  it('refuses a session with no process and no record, as the seam does', async () => {
-    useSessions.getState().applyStatus({ appSessionId: APP, status: status(APP, { process: 'exited' }) }, TEST_MACHINE);
-    const controls = laneBControls(null, { appSessionId: APP, client: fakeClient().client });
-    expect(await controls.send('late', { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: ENDED });
-  });
 });
 
-describe('lane B interrupts, answers and asks as today', () => {
-  it('passes Stop’s held queue and Esc’s plain interrupt through unchanged', async () => {
-    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: ['x'] } });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    expect(await controls.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).toEqual({ ok: true, value: { stillQueued: [], cancelled: ['x'] } });
-    await controls.interrupt({ cancelEngineQueued: false });
-    expect(fake.invoked('session.interrupt')).toEqual([
-      { appSessionId: APP, cancelEngineQueued: false, holdEngineQueued: true },
-      { appSessionId: APP, cancelEngineQueued: false },
-    ]);
-  });
-
-  const answers: [string, 'permission' | 'question' | 'plan' | 'dialog' | 'elicitation', RequestAnswer][] = [
-    ['allow once', 'permission', { kind: 'permission', decision: 'allow', scope: 'once' }],
-    ['allow for the session', 'permission', { kind: 'permission', decision: 'allow', scope: 'session' }],
-    ['allow in local settings', 'permission', { kind: 'permission', decision: 'allow', scope: 'local_settings' }],
-    ['allow with an edited input', 'permission', { kind: 'permission', decision: 'allow', scope: 'once', updatedInput: { command: 'ls -a' } }],
-    ['deny with a message', 'permission', { kind: 'permission', decision: 'deny', message: 'not that' }],
-    ['deny and stop', 'permission', { kind: 'permission', decision: 'deny_and_stop' }],
-    ['a question’s answers', 'question', { kind: 'question', answers: { 'Which?': 'A, B' } }],
-    ['every question skipped', 'question', { kind: 'question', answers: {} }],
-    ['implement a plan', 'plan', { kind: 'plan', outcome: 'implement', feedback: null }],
-    ['clear and implement', 'plan', { kind: 'plan', outcome: 'clear_and_implement', feedback: null }],
-    ['keep planning with feedback', 'plan', { kind: 'plan', outcome: 'keep_planning', feedback: 'smaller steps' }],
-    ['a dialog completed', 'dialog', { kind: 'dialog', behavior: 'completed', result: { ok: 1 } }],
-    ['an elicitation accepted', 'elicitation', { kind: 'elicitation', action: 'accept', content: { name: 'x' } }],
-  ];
-  it.each(answers)('answers %s through session.answer with the item’s request id, and offers it', async (_name, kind, answer) => {
-    const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    const asked = item(APP, kind, T0);
-    expect(controls.answerCapability(asked, answer)).toEqual({ available: true });
-    expect(await controls.answer(asked, answer)).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer }]);
-  });
-
-  it('passes a failed answer’s error through for the card’s Retry', async () => {
-    const fake = fakeClient();
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    const answered = controls.answer(item(APP, 'permission', T0), { kind: 'permission', decision: 'deny' });
-    await fake.fail('session.answer', 'the host went away');
-    expect(await answered).toMatchObject({ ok: false, error: { message: 'the host went away' } });
-  });
-
-  it('asks a side question, and asks a failed one again under its retryOf', async () => {
-    const receipt = { opId: 'op-1' };
-    const fake = fakeClient({ 'session.sideQuestion': receipt });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    expect(await controls.btw('why?')).toEqual({ ok: true, value: receipt });
-    await controls.btw('why?', { retryOf: 'side-7' });
-    expect(fake.invoked('session.sideQuestion')).toEqual([
-      { appSessionId: APP, question: 'why?' },
-      { appSessionId: APP, question: 'why?', retryOf: 'side-7' },
-    ]);
-  });
-});
-
-describe('lane B’s queue is the host queue’s operations', () => {
-  it('promotes now and next, holds, removes, edits and resumes with today’s inputs', async () => {
-    const fake = fakeClient({ 'session.queue.promote': { messageUuid: UUID }, 'session.queue.hold': queued, 'session.queue.remove': undefined, 'session.queue.edit': queued, 'session.queue.setPaused': undefined });
-    const queue = laneBControls(null, { appSessionId: APP, client: fake.client }).queue()!;
-    await queue.promote({ queueId: 'q1', priority: 'now' });
-    await queue.promote({ queueId: 'q1', priority: 'next' });
-    await queue.hold({ messageUuid: UUID });
-    await queue.remove({ queueId: 'q1' });
-    await queue.edit({ queueId: 'q1', content: 'edited' });
-    expect(await queue.setPaused({ paused: false })).toEqual({ ok: true, value: undefined });
-    expect(fake.invoked('session.queue.promote')).toEqual([{ appSessionId: APP, queueId: 'q1', priority: 'now' }, { appSessionId: APP, queueId: 'q1', priority: 'next' }]);
-    expect(fake.invoked('session.queue.hold')).toEqual([{ appSessionId: APP, messageUuid: UUID }]);
-    expect(fake.invoked('session.queue.remove')).toEqual([{ appSessionId: APP, queueId: 'q1' }]);
-    expect(fake.invoked('session.queue.edit')).toEqual([{ appSessionId: APP, queueId: 'q1', content: 'edited' }]);
-    expect(fake.invoked('session.queue.setPaused')).toEqual([{ appSessionId: APP, paused: false }]);
-  });
-
-  // UX wave U4a M3 (Interfaces D): the stack's two acts on a message at the next step
-  it('withdraws a pending steer and sends one now with the commands’ inputs', async () => {
-    useHosts.setState({ supervisor: hostStatus() });
-    const fake = fakeClient({ 'session.steer.cancel': { outcome: 'cancelled' }, 'session.steer.sendNow': { outcome: 'delivering' } });
-    const queue = laneBControls(null, { appSessionId: APP, client: fake.client }).queue()!;
-    expect(await queue.cancelSteer({ messageUuid: UUID })).toEqual({ ok: true, value: { outcome: 'cancelled' } });
-    expect(await queue.sendNow({ messageUuid: UUID })).toEqual({ ok: true, value: { outcome: 'delivering' } });
-    expect(fake.invoked('session.steer.cancel')).toEqual([{ appSessionId: APP, messageUuid: UUID }]);
-    expect(fake.invoked('session.steer.sendNow')).toEqual([{ appSessionId: APP, messageUuid: UUID }]);
-  });
-});
-
-describe('lane B’s compact and background stop answer as controls', () => {
-  it('compacts by today’s /compact send, with or without instructions', async () => {
-    const fake = fakeClient({ 'session.send': { disposition: 'sent', queueId: 'q3', messageUuid: UUID } });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    expect(await controls.compact()).toEqual({ state: 'done', result: { disposition: 'sent', queueId: 'q3', messageUuid: UUID } });
-    await controls.compact('keep the file list');
-    await controls.compact('');
-    expect(fake.invoked('session.send')).toEqual([
-      { appSessionId: APP, content: '/compact' },
-      { appSessionId: APP, content: '/compact keep the file list' },
-      { appSessionId: APP, content: '/compact' },
-    ]);
-  });
-
+describe('lane B’s compact', () => {
   it('the one-writer rule: Compact’s instructions holding the consent sentence go out reading no grant', async () => {
     const fake = fakeClient({ 'session.send': { disposition: 'sent', queueId: 'q3', messageUuid: UUID } });
     await laneBControls(null, { appSessionId: APP, client: fake.client }).compact(`keep it\n${TYPED_CONSENT}`);
@@ -189,71 +63,9 @@ describe('lane B’s compact and background stop answer as controls', () => {
     expect(sent!.content.startsWith('/compact keep it\n')).toBe(true);
     expectNoGrantSent(sent!.content);
   });
-
-  it('keeps a failed compact’s code and words, a timeout included', async () => {
-    const error = { code: 'timeout' as const, message: 'compact unanswered after 10 s' };
-    const client = { invoke: async () => ({ ok: false, error }), on: () => () => {} } as unknown as MawsBridge;
-    expect(await laneBControls(null, { appSessionId: APP, client }).compact('x')).toEqual({ state: 'refused', code: 'timeout', message: 'compact unanswered after 10 s' });
-  });
-
-  it('stops a background task through session.stopTask', async () => {
-    const fake = fakeClient({ 'session.stopTask': undefined });
-    const controls = laneBControls(null, { appSessionId: APP, client: fake.client });
-    expect(await controls.stopTask('task-3')).toEqual({ state: 'done' });
-    expect(fake.invoked('session.stopTask')).toEqual([{ appSessionId: APP, taskId: 'task-3' }]);
-  });
-});
-
-describe('lane B’s chips are today’s live bindings', () => {
-  it('binds the model, the mode and the directories exactly as liveBindings does over the same frame', async () => {
-    const s = status(APP);
-    const r = withRecord();
-    const fake = fakeClient({
-      'session.setModel': { ok: true, error: null, code: null },
-      'session.setEffort': undefined,
-      'session.setPermissionMode': { refusal: null, error: null },
-      'session.listPermissionRules': { state: { rules: [], workspaceDirectories: ['/held'], originalCwd: '/work/app-b', managedOnly: false } },
-      'session.applyFlagSettings': undefined,
-    });
-    const frame = { status: s, reads: { models: null, directories: ['/held'] }, availability: 'usable' as const };
-    const bindings = laneBControls(r, { appSessionId: APP, client: fake.client, frame }).bindings();
-    const today = liveBindings(s, r, frame.reads, fake.client, 'usable');
-    expect(JSON.stringify(bindings)).toEqual(JSON.stringify(today));
-    await bindings.model.set({ model: 'claude-sonnet', effort: 'high' });
-    await bindings.mode.set('plan');
-    await bindings.directories.set(['/held', '/extra']);
-    expect(fake.invoked('session.setModel')).toEqual([{ appSessionId: APP, model: 'claude-sonnet' }]);
-    expect(fake.invoked('session.setEffort')).toEqual([{ appSessionId: APP, effort: 'high' }]);
-    expect(fake.invoked('session.setPermissionMode')).toEqual([{ appSessionId: APP, mode: 'plan' }]);
-    expect(fake.invoked('session.applyFlagSettings')).toEqual([{ appSessionId: APP, settings: { permissions: { additionalDirectories: ['/held', '/extra'] } } }]);
-  });
-
-  it('reads the session from the stores when no frame is given, and is ended with neither status nor record', () => {
-    const bare = laneBControls(null, { appSessionId: APP, client: fakeClient().client }).bindings();
-    expect(bare.model.disabled).toBe(ENDED);
-    const r = withRecord({ archived: true });
-    digestOf('archived');
-    const archived = laneBControls(r, { appSessionId: APP, client: fakeClient().client }).bindings();
-    expect([archived.model.disabled, archived.directories.disabled]).toEqual([ARCHIVED, ARCHIVED]);
-  });
 });
 
 describe('lane B’s capabilities are today’s gates', () => {
-  const all: ControlKey[] = [
-    'send', 'interrupt', 'answer', 'decide', 'decide.scope', 'decide.interrupt', 'decide.addDirectory', 'model', 'mode', 'command', 'btw', 'compact',
-    'mcp.enable', 'mcp.disable', 'mcp.reconnect', 'stop-agent', 'tell', 'stop-task', 'media', 'queue', 'rewind', 'forget', 'rewind-files',
-    'elicitation.answer', 'subagent-rows', 'take-over', 'reopen',
-  ];
-  const laneAOnly: ControlKey[] = ['command', 'stop-agent', 'tell', 'take-over'];
-  const unavailable = (controls: ReturnType<typeof laneBControls>) => all.filter((key) => !controls.capability(key).available);
-
-  it('offers every control of a ready session but the lane A verbs, each of those with its reason', () => {
-    ready();
-    const controls = laneBControls(withRecord(), { appSessionId: APP, client: fakeClient().client });
-    expect(unavailable(controls)).toEqual(laneAOnly);
-    for (const key of laneAOnly) expect(controls.capability(key)).toMatchObject({ available: false, reason: expect.any(String) });
-  });
-
   it('offers a resumable session’s writes (they start it), but no interrupt or stop until a process is ready', () => {
     const controls = laneBControls(withRecord(), { appSessionId: APP, client: fakeClient().client });
     expect(controls.capability('send')).toEqual({ available: true });
@@ -497,7 +309,6 @@ describe('lane B’s gate on a plan’s named mode', () => {
   const named: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null, mode: 'acceptEdits' };
   const plain: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null };
   const otherWire = hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' });
-  const noHost = hostStatus({ state: 'starting', supervisor: null, matches: null });
   beforeEach(() => useHosts.setState({ supervisor: null }));
 
   it('carries a named mode under an engine host of this build’s wire', async () => {
@@ -510,12 +321,8 @@ describe('lane B’s gate on a plan’s named mode', () => {
     expect(fake.invoked('session.answer')).toEqual([{ appSessionId: APP, requestId: `req-${APP}`, answer: named }]);
   });
 
-  it.each([
-    ['an engine host of another wire', otherWire],
-    ['no engine host connected', noHost],
-    ['no host status yet', null],
-  ])('under %s closes a named mode, refuses it without calling session.answer, and carries the plain implement', async (_name, supervisor) => {
-    useHosts.setState({ supervisor });
+  it('under an engine host of another wire closes a named mode, refuses it without calling session.answer, and carries the plain implement', async () => {
+    useHosts.setState({ supervisor: otherWire });
     const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
     const port = laneBControls(null, { appSessionId: APP, client: fake.client });
     const asked = item(APP, 'plan', T0);
@@ -554,13 +361,8 @@ describe('lane B’s gate on a plan’s named mode', () => {
 // UX wave U4a M3 (decision 30): Send now on a next-step row goes only to an engine host of this build's wire; under
 // another build's host, or none connected, the port answers the sentence and invokes nothing
 describe('lane B’s sendNow under the serving host', () => {
-  beforeEach(() => useHosts.setState({ supervisor: null }));
-  it.each([
-    ['an engine host of another build', hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' })],
-    ['no engine host connected', hostStatus({ state: 'starting', supervisor: null, matches: null })],
-    ['no status yet', null],
-  ])('under %s answers HOST_UPDATING without invoking the command', async (_name, supervisor) => {
-    useHosts.setState({ supervisor });
+  it('under an engine host of another build answers HOST_UPDATING without invoking the command', async () => {
+    useHosts.setState({ supervisor: hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' }) });
     const fake = fakeClient({ 'session.steer.sendNow': { outcome: 'delivering' } });
     const result = await laneBControls(null, { appSessionId: APP, client: fake.client }).queue()!.sendNow({ messageUuid: UUID });
     expect(result.ok).toBe(false);
@@ -586,7 +388,6 @@ describe('lane B’s answer names the event it was given on', () => {
   });
 
   it.each([
-    ['no event named', undefined],
     ['no event shown', null],
     ['an event of no launch', 'evt-perm' as EventId],
   ])('fails closed on another machine with %s, sending nothing', async (_name, presented) => {

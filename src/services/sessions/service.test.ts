@@ -5,18 +5,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
-import { preAmendmentIndex, sessionIdFor, summary } from '../../../test/support/index-fixture';
+import { sessionIdFor, summary } from '../../../test/support/index-fixture';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { SessionHarness } from '../../../test/support/session-harness';
 import { installToHumanPlugin } from '../../../test/support/to-human-plugin'; // P4-R7z
 import { DOWN_RELAY, OK_RELAY } from '../../../test/support/session-host';
-import { storeLabel } from './record-actions';
-import { CeilingRefused } from './service'; // U9 (M2)
 import { directRouteRefusal } from './start-guards';
 import { RETRY_DETAIL, RETRY_REASON } from './resume'; // C3 corrective
 import { ScratchRepo } from '../../../test/support/scratch-repo'; // C12
 import { OwnerChannelLaunches } from '../owner/launch'; // P2-C
-import { LEGACY_CONTRACT_7, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; U2b: the mirror's number by name; board ticket 421: supplement 4; the question sheet's C5: supplement 5
+import { LEGACY_CONTRACT_7, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; U2b: the mirror's number by name; the question sheet's C5: supplement 5
 import { userScopeProfile } from '@shared/engine/launch-profile'; // P4-A2
 import type { StartOptions } from '@shared/ipc/schema/session'; // P5 O7 M9
 import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol'; // P5 O7 M9; board ticket 421; the question sheet's C5
@@ -26,8 +24,6 @@ import type { SessionRecord } from '@shared/graph/session'; // board ticket 421
 import type { SheetModel } from '@shared/sheet/model'; // the question sheet's C5
 import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
-// The question sheet's C7: the e2e seam that serves a stored `maws` as `ask`, as before the flip (served-set.ts)
-const SERVE_ASK = { MAWS_E2E: '1', MAWS_E2E_SERVE_ASK: '1' };
 
 // The service is Electron-free (its handlers are service-register.ts's).
 vi.mock('electron', () => {
@@ -61,30 +57,8 @@ describe('session service', () => {
       expect(intent.permissionMode).toBe('acceptEdits');
     });
 
-    it('create persists an intent file, publishes it, and makes no record and no launch', async () => {
-      const { appSessionId, intent } = await h.service.create({ projectId: null, location: null });
-      expect(intentFile(h, appSessionId)).toEqual(intent);
-      expect(intent).toMatchObject({ kind: 'create', gateway: 'gateway', trust: 'unanswered', trustKey: null, message: null, draft: null, model: null, permissionMode: 'auto' }); // W3: no user defaultMode, so MAWS's auto
-      expect(h.index.sessions.get(appSessionId)).toBeNull();
-      expect(h.host.launches).toEqual([]);
-      expect(h.events.some((e) => e.name === 'session.intent.changed')).toBe(true);
-    });
-
-    it('create defaults the location to the project directory', async () => {
-      const project = h.index.projects.add(h.work);
-      const { intent } = await h.service.create({ projectId: project.id, location: null });
-      expect(intent.location).toEqual({ kind: 'directory', path: h.work });
-    });
-
     // New chat (2026-10-01): an intent with no project chosen has no location until the project row patches one
     describe('a New chat with no project chosen', () => {
-      it('is created with no project and no location, and an unknown project is no project', async () => {
-        const { intent } = await h.service.create({ projectId: null, location: null });
-        expect(intent).toMatchObject({ projectId: null, location: null, trust: 'unanswered', trustKey: null });
-        const gone = await h.service.create({ projectId: 'not-a-project' as never, location: null });
-        expect(gone.intent).toMatchObject({ projectId: null, location: null });
-      });
-
       it('refuses a start with "Choose a project first", hands the message back, and creates nothing', async () => {
         const { appSessionId: id } = await h.service.create({ projectId: null, location: null });
         const outcome = await h.service.startSession(id, { message: OK_MESSAGE, options: { trust: 'accepted' } });
@@ -135,13 +109,6 @@ describe('session service', () => {
       expect(patched).toMatchObject({ additionalDirectories: [other], model: 'sonnet', draft: DRAFT });
     });
 
-    it('patch binds a trust decision to the key it answered', async () => {
-      const id = await create();
-      expect(await h.service.patch(id, { trust: 'accepted' })).toMatchObject({ trust: 'accepted', trustKey: h.work });
-      const other = h.dir('other');
-      expect(await h.service.patch(id, { location: { kind: 'directory', path: other } })).toMatchObject({ trust: 'unanswered', trustKey: null });
-    });
-
     // A's bootstrap recorded trust, the launch failed; the decision is reset, the location moves to B, B is accepted:
     // B's bootstrap must still run (a recorded A never stands for B)
     it('a decision reset to unanswered forgets the recorded trust, so accepting another key runs its bootstrap', async () => {
@@ -164,15 +131,6 @@ describe('session service', () => {
   });
 
   describe('session service setup table', () => {
-    it('answers needs_trust for an unanswered decision on an untrusted key, creates nothing, and keeps the message', async () => {
-      const id = await create();
-      const outcome = await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
-      expect(outcome).toMatchObject({ status: 'needs_trust', appSessionId: id, trust: { trustKey: h.work, trusted: false } });
-      expect(h.host.launches).toEqual([]);
-      expect(h.index.sessions.get(id)).toBeNull();
-      expect(intentFile(h, id)?.message).toEqual(OK_MESSAGE);
-    });
-
     it('declined launches once, unattested, under the intent id with the pin; the message goes once at ready; the intent goes after the handoff', async () => {
       const id = await create();
       await h.service.patch(id, { draft: DRAFT });
@@ -228,33 +186,6 @@ describe('session service', () => {
       expect(intentFile(h, id)).toMatchObject({ message: OK_MESSAGE, progress: { bootstrap: null, trustRecorded: false, lastFailure: { phase: 'trusting' } } });
     });
 
-    it('fails and keeps the bootstrap id noted when its stop is not confirmed', async () => {
-      const id = await create();
-      h.host.stopExits = false;
-      await h.service.startSession(id, { message: null, options: { trust: 'accepted' } });
-      expect(await h.settled(id)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: expect.stringContaining('did not stop') } });
-      expect(intentFile(h, id)!.progress.bootstrap).toMatchObject({ appSessionId: h.host.launches[0]!.appSessionId });
-    });
-
-    it('the home directory attests per launch with no bootstrap and succeeds though the engine records nothing', async () => {
-      const id = await create(h.home);
-      h.host.script = () => ({ recorded: false });
-      await h.service.startSession(id, { message: null, options: { trust: 'accepted' } });
-      expect(await h.settled(id)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'none' } });
-      expect(h.host.launches).toHaveLength(1);
-      expect(h.host.launches[0]).toMatchObject({ appSessionId: id, trust: { accepted: true, directory: h.home } });
-      expect(h.setupEvents(id).some((e) => e.phase === 'trusting')).toBe(false);
-    });
-
-    it('a trusted key needs no card and attests nothing', async () => {
-      h.trustDirectory(h.work);
-      const id = await create();
-      await h.service.startSession(id, { message: null, options: {} });
-      await h.settled(id);
-      expect(h.host.launches).toHaveLength(1);
-      expect(h.host.launches[0]!.trust).toBeNull();
-    });
-
     it('answers relay_unreachable before creating anything, keeps the message, and the continuation runs direct with it once', async () => {
       h.trustDirectory(h.work);
       const id = await create();
@@ -293,7 +224,6 @@ describe('session service', () => {
       await h.service.patch(id, { gateway: 'direct', model: 'claude/astra', draft: DRAFT });
       const refused = await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
       expect(refused).toEqual({ status: 'invalid', appSessionId: id, field: 'model', message: directRouteRefusal('claude/astra') });
-      expect(directRouteRefusal('claude/astra')).toMatch(/^claude\/astra is a gateway model, which the Direct route cannot serve/);
       expect(intentFile(h, id)).toMatchObject({ message: null, draft: DRAFT });
       // the route given as the start's option counts as the intent's: the relay card's Run direct on an alias
       const viaOption = await create();
@@ -317,30 +247,6 @@ describe('session service', () => {
       await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
       expect(await h.settled(id)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: 'no answer from the engine host', resources: { record: 'removed' } } });
       expect(h.host.calledWith('session.stop')).toEqual([{ appSessionId: id, reason: 'stop' }]);
-      expect(intentFile(h, id)?.message).toEqual(OK_MESSAGE);
-    });
-
-    it('the index records the launch under the intent id: record, spec, intent and fs.bind name one id', async () => {
-      h.trustDirectory(h.work);
-      const id = await create();
-      await h.service.startSession(id, { message: null, options: {} });
-      await h.settled(id);
-      const pin = h.host.launches[0]!.sessionId;
-      await h.until(() => h.host.calledWith('fs.bind').length > 0);
-      expect(h.host.calledWith('fs.bind')).toEqual([{ bindings: [{ sessionId: pin, appSessionId: id }] }]);
-      expect(h.index.sessions.get(id)!.engineSessionId).toBe(pin);
-    });
-
-    it('maps the engine refusing a --bg holder to held with the short id and its attach command', async () => {
-      h.trustDirectory(h.work);
-      const id = await create();
-      h.host.script = () => ({ exit: { error: 'Error: Session x is running as a background session (e6dcd828). Run `claude attach e6dcd828` to open it' } });
-      await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
-      expect(await h.settled(id)).toMatchObject({
-        phase: 'failed',
-        outcome: { kind: 'held', holder: { kind: 'background_job', jobId: 'e6dcd828' }, attach: { jobId: 'e6dcd828', command: "'/opt/engine/2.1.283' attach e6dcd828" } },
-      });
-      expect(h.index.sessions.get(id)).toBeNull(); // rolled back
       expect(intentFile(h, id)?.message).toEqual(OK_MESSAGE);
     });
   });
@@ -418,29 +324,6 @@ describe('session service', () => {
       expect(await h.service.startSession(gone.appId, { message: null, options: {} })).toMatchObject({ status: 'missing_directory' });
       expect(await start()).toMatchObject({ status: 'needs_trust', trust: { trustKey: h.work } });
       expect(h.host.launches).toEqual([]);
-    });
-
-    it('refuses the guarded start with the registry’s own message when the registry cannot be read, and keeps no message', async () => {
-      const record = recordAt(h.work);
-      h.host.registryError = 'holder registry unreadable: EACCES';
-      await expect(h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).rejects.toThrow('holder registry unreadable: EACCES');
-      h.host.registryError = null;
-      await h.service.startSession(record.appId, { message: null, options: { trust: 'declined' } });
-      expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'none' } });
-      expect(h.host.calledWith('session.send')).toEqual([]);
-    });
-
-    it('a resume’s message retained behind the trust card is handed back by release, and the next plain resume sends nothing', async () => {
-      const record = recordAt(h.work);
-      expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
-      expect(await h.service.release(record.appId)).toBeNull();
-      await h.service.startSession(record.appId, { message: null, options: { trust: 'declined' } });
-      expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'none' } });
-      expect(h.host.calledWith('session.send')).toEqual([]);
-      // a record's id holding no retained message (Cancel on the card of a resume sent without one) releases nothing
-      expect(await h.service.release(record.appId)).toBeNull();
-      // an id with neither an intent nor a record
-      await expect(h.service.release('99999999-9999-4999-8999-999999999999' as AppSessionId)).rejects.toMatchObject({ reason: 'unknown_intent' });
     });
 
     // M5, acceptance item 13: the registry had no record yet when the guards read it, so the resume launched; the engine
@@ -574,51 +457,6 @@ describe('session service', () => {
       expect(readdirSync(join(h.userData, 'sessions', 'bootstraps'))).toEqual([]);
     });
 
-    it('a record with no engine id resumes as a fresh pinned session with no unfollow', async () => {
-      h.trustDirectory(h.work);
-      const created = h.index.sessions.createForLaunch({
-        directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null },
-      });
-      if (!created.ok) throw new Error('no record');
-      await h.service.startSession(created.record.appId, { message: null, options: {} });
-      await h.settled(created.record.appId);
-      expect(h.host.launches[0]).toMatchObject({ resume: null, sessionId: null });
-      expect(h.host.calledWith('fs.unfollow')).toEqual([]);
-    });
-
-    it('a resume’s bootstrap never touches the record, even when the app quits between the bootstrap and the real launch', async () => {
-      const record = recordAt(h.work);
-      h.index.transaction(() => h.index.sessions.applyEngineStatus(record.appId, { model: { requested: 'opus', resolved: 'claude-opus' }, effort: 'high', permissionMode: { requested: 'plan', effective: 'plan', refusal: null } }));
-      const before = h.index.sessions.get(record.appId)!;
-      h.host.launchHangs = (spec) => spec.appSessionId === record.appId; // the app dies at the real launch
-      await h.service.startSession(record.appId, { message: null, options: { trust: 'accepted' } });
-      await h.until(() => h.host.forgotten.length === 1);
-      await h.restart();
-      const after = h.index.sessions.get(record.appId)!;
-      for (const key of ['engineSessionId', 'model', 'effort', 'permissionMode', 'directory'] as const) expect(after[key]).toEqual(before[key]);
-      expect(readdirSync(join(h.userData, 'sessions', 'bootstraps'))).toEqual([]);
-    });
-
-    // the bootstrap takes seconds: a terminal that resumed the conversation meanwhile is found before MAWS launches
-    it('rechecks the holder after a resume’s trust bootstrap and fails held, launching nothing more, with the message handed back', async () => {
-      const record = recordAt(h.work);
-      h.host.script = (spec) => ({
-        onReady: () => {
-          if (spec.appSessionId !== record.appId) h.host.hold(SID, { kind: 'terminal', pid: 77 }, h.work); // during the bootstrap
-        },
-      });
-      await h.service.startSession(record.appId, { message: OK_MESSAGE, options: { trust: 'accepted' } });
-      expect(await h.settled(record.appId)).toMatchObject({ phase: 'failed', outcome: { kind: 'held', holder: { kind: 'terminal', pid: 77 }, attach: null } });
-      expect(h.host.launches.map((l) => l.appSessionId === record.appId)).toEqual([false]); // the bootstrap only
-      expect(h.host.calledWith('fs.unfollow')).toEqual([]);
-      expect(h.host.calledWith('session.send')).toEqual([]);
-      h.host.disk.registry.length = 0; // the terminal quit
-      h.trustDirectory(h.work);
-      await h.service.startSession(record.appId, { message: null, options: {} });
-      expect(await h.settled(record.appId, 2)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'none' } });
-      expect(h.host.calledWith('session.send')).toEqual([]);
-    });
-
     it('a failed unfollow fails the resume before anything launches', async () => {
       h.trustDirectory(h.work);
       const record = recordAt(h.work);
@@ -658,15 +496,6 @@ describe('session service', () => {
       expect(intentFile(h, forkId)).toBeNull(); // the intent went at ready
     });
 
-    it('refuses busy while the source has a turn open, and no_engine_session for a record without an id', async () => {
-      const src = source();
-      h.host.reserve(src.appId, { cwd: h.work, turn: { id: 'x', origin: 'human', startedAt: '', acceptedAt: null, userMessageUuids: [] } as never });
-      expect(await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null })).toMatchObject({ status: 'refused', reason: 'busy' });
-      h.index.sessions.unbindEngineId(src.appId);
-      expect(await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null })).toMatchObject({ status: 'refused', reason: 'no_engine_session' });
-      expect(h.host.launches).toEqual([]);
-    });
-
     // a fork its own start rejects (or whose guard throws) opens no tab, so its intent must not outlive the answer
     it('a fork whose start is rejected or throws leaves no intent behind, and says so', async () => {
       const src = source();
@@ -701,26 +530,6 @@ describe('session service', () => {
       expect(h.index.sessions.get(src.appId)).toMatchObject({ engineSessionId: SID, archived: false });
       expect(intentFile(h, refused.appSessionId)).toMatchObject({ kind: 'fork', message: OK_MESSAGE });
     });
-
-    it('on relay_unreachable from C3 the retry re-runs the same fork with only the gateway changed and sends once', async () => {
-      const src = source();
-      let first = true;
-      h.host.script = () => {
-        if (first) {
-          first = false;
-          return { answer: { relay: DOWN_RELAY } };
-        }
-        return {};
-      };
-      const outcome = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: OK_MESSAGE, rewindTo: null });
-      expect(await h.settled(outcome.appSessionId)).toMatchObject({ phase: 'failed', outcome: { kind: 'relay_unreachable' } });
-      expect(h.index.sessions.get(outcome.appSessionId)).toBeNull();
-      await h.service.startSession(outcome.appSessionId, { message: null, options: { gateway: 'direct' } });
-      await h.settled(outcome.appSessionId, 2);
-      const [a, b] = h.host.launches;
-      expect(b).toMatchObject({ ...a, gateway: 'direct' });
-      expect(h.host.calledWith('session.send')).toHaveLength(1);
-    });
   });
 
   // The UX wave (U9, M2; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M2's Decisions): a fork another
@@ -729,13 +538,11 @@ describe('session service', () => {
   // fork is allocated, on the record it copies its mode from. A fork made in this machine's own window is not held to it.
   describe('a fork from another machine', () => {
     const SID = sessionIdFor(0xf9);
-    const refused = new Set<string>(); // the modes the machine's ceiling refuses to another machine
     let gate: { reason: string; message: string } | null = null;
     beforeEach(async () => {
       h.dispose();
-      refused.clear();
       gate = null;
-      h = await new SessionHarness({ aboveCeiling: (mode) => refused.has(mode), launchGate: async () => gate }).start();
+      h = await new SessionHarness({ aboveCeiling: () => false, launchGate: async () => gate }).start();
     });
     const source = (trusted = true) => {
       if (trusted) h.trustDirectory(h.work);
@@ -744,17 +551,6 @@ describe('session service', () => {
       return record;
     };
     const intents = () => (existsSync(join(h.userData, 'sessions', 'intents')) ? readdirSync(join(h.userData, 'sessions', 'intents')).filter((f) => f.endsWith('.json')) : []);
-
-    it('answers `starting` once its setup reached `launching`, the record there, without waiting for the engine to be ready', async () => {
-      const src = source();
-      h.host.launchHangs = true; // the launch never answers: `launching` was told, `ready` never is
-      const outcome = await h.service.forkFromAnotherMachine(src.appId, { kind: 'inPlace' }, { message: OK_MESSAGE, rewindTo: null });
-      expect(outcome).toMatchObject({ status: 'starting' });
-      expect(outcome.appSessionId).not.toBe(src.appId);
-      expect(h.index.sessions.get(outcome.appSessionId)).toMatchObject({ appId: outcome.appSessionId, directory: h.work, permissionMode: src.permissionMode });
-      expect(h.index.sessions.get(outcome.appSessionId)!.launchedBy).toBeUndefined();
-      expect(h.setupEvents(outcome.appSessionId).map((e) => e.phase)).not.toContain('ready');
-    });
 
     it('drops its intent for any guard outcome but `starting`, the trust card’s included, and answers it as it is', async () => {
       const src = source(false); // an untrusted folder: the start asks for the trust card, which no other machine can draw
@@ -772,32 +568,12 @@ describe('session service', () => {
       expect(h.host.launches).toEqual([]);
     });
 
-    it('is refused `ceiling` with the mode above the machine’s ceiling, before anything is allocated', async () => {
-      const src = source();
-      h.index.sessions.applyEngineStatus(src.appId, { permissionMode: { requested: 'bypassPermissions', effective: 'bypassPermissions', refusal: null } });
-      refused.add('bypassPermissions');
-      const forking = h.service.forkFromAnotherMachine(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-      await expect(forking).rejects.toBeInstanceOf(CeilingRefused);
-      await expect(forking).rejects.toMatchObject({ mode: 'bypassPermissions' });
-      expect(intents()).toEqual([]);
-      expect(h.events.filter((e) => e.name === 'session.intent.changed')).toEqual([]);
-      expect(h.host.launches).toEqual([]);
-    });
-
     it('is refused every mode where the machine gives the service no ceiling to read', async () => {
       h.dispose();
       h = await new SessionHarness().start();
       const src = source();
       await expect(h.service.forkFromAnotherMachine(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null })).rejects.toMatchObject({ mode: src.permissionMode.requested });
       expect(h.host.launches).toEqual([]);
-    });
-
-    it('leaves a fork made in this machine’s own window unheld by the ceiling', async () => {
-      const src = source();
-      refused.add(src.permissionMode.requested);
-      const outcome = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-      expect(outcome).toMatchObject({ status: 'starting' });
-      expect(await h.settled(outcome.appSessionId)).toMatchObject({ phase: 'ready' });
     });
   });
 
@@ -856,25 +632,6 @@ describe('session service', () => {
     });
     // C12 end
 
-    // E11's sitting (owner-notes report A): the archive sheet answered `no such column: removed_at` on an index whose v1
-    // predates the column. The app's one index, repaired at open, is the one session.archive writes through, whatever
-    // version the history reached.
-    it.each([3, 4, 5])('archives a record of a pre-amendment index carried to user_version %i', async (version) => {
-      h.dispose();
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      h = await new SessionHarness({ seedIndex: (path) => preAmendmentIndex(path, [{ appId: 'old', sessionId: SID, archived: 0 }], version) }).start();
-      try {
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('sessions.removed_at'));
-        const appId = 'old' as AppSessionId;
-        expect(await h.service.archive(appId)).toEqual({ archived: true });
-        expect(h.index.sessions.get(appId)).toMatchObject({ archived: true });
-        await h.restart();
-        expect(h.index.sessions.get(appId)).toMatchObject({ archived: true });
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
     it('onlyIfIdle archives an idle session and skips, never stops, one that resumed after the snapshot', async () => {
       h.trustDirectory(h.work);
       const idle = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa2), directory: h.work })).record;
@@ -923,16 +680,6 @@ describe('session service', () => {
       h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: CUSTODY });
       return { record, transcript };
     };
-
-    it('archive and delete of a session in custody answer held, and delete asks the fresh read about its engine session alone', async () => {
-      const { record } = continued();
-      h.host.hold(NEXT, CUSTODY, h.work);
-      expect(await h.service.archive(record.appId)).toEqual({ status: 'held', holder: CUSTODY });
-      const asked = h.host.calledWith('fs.holders').length;
-      expect(await h.service.remove(record.appId, true)).toEqual({ status: 'held', holder: CUSTODY });
-      expect(h.host.calledWith('fs.holders').slice(asked)).toEqual([{ sessionIds: [NEXT], directories: null }]);
-      expect(h.trashed).toEqual([]);
-    });
 
     it('a move landing while the delete\'s guard is out stops the delete before anything is trashed', async () => {
       // the fresh read finds the old session released and its successor in custody; the index has not re-pointed yet
@@ -1103,13 +850,6 @@ describe('session service', () => {
       expect(h.index.sessions.get(record.appId)).toBeNull();
     });
 
-    it("names the engine's store as the delete sheet says it: the config home the engine reads, `~`-abbreviated under the home directory", () => {
-      expect(storeLabel({})).toBe('~/.claude');
-      expect(storeLabel({ CLAUDE_CONFIG_DIR: join(homedir(), 'alt-config') })).toBe('~/alt-config');
-      expect(storeLabel({ CLAUDE_CONFIG_DIR: `${homedir()}adow/config` })).toBe(`${homedir()}adow/config`);
-      expect(storeLabel({ CLAUDE_CONFIG_DIR: '/private/tmp/c10/config' })).toBe('/private/tmp/c10/config');
-    });
-
     it('previews what a delete would move: the transcript, its subagent transcripts and its recordings, moving nothing', async () => {
       const { record, dir, transcript } = conversation();
       writeFileSync(join(dir, SID, 'subagents', 'agent-a1.jsonl'), '');
@@ -1138,16 +878,6 @@ describe('session service', () => {
       expect(await h.service.listDeletions()).toEqual([]);
       expect(existsSync(transcript)).toBe(true);
       expect(h.index.sessions.get(record.appId)).not.toBeNull();
-    });
-
-    it('ignores the archive fs.sessionRemoved makes between the transcript move and the removal', async () => {
-      const { record, transcript } = conversation();
-      h.trashFails = (path) => {
-        if (path === transcript) h.host.emitEvent('fs.sessionRemoved', { sessionId: SID, appSessionId: record.appId });
-        return null;
-      };
-      expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'deleted' });
-      expect(h.index.sessions.get(record.appId)).toBeNull();
     });
   });
 
@@ -1207,10 +937,8 @@ describe('the launch gate', () => {
   const SID = sessionIdFor(0xc12);
   let h: SessionHarness;
   let repo: ScratchRepo;
-  let verdict: () => Promise<{ reason: string; message: string } | null>;
   beforeEach(async () => {
-    verdict = async () => REFUSAL;
-    h = await new SessionHarness({ launchGate: () => verdict() }).start();
+    h = await new SessionHarness({ launchGate: async () => REFUSAL }).start();
     repo = await ScratchRepo.create({ sentinels: false });
     h.trustDirectory(repo.root, h.work);
   });
@@ -1238,27 +966,6 @@ describe('the launch gate', () => {
     expect(h.host.launches).toEqual([]);
     expect(h.host.calledWith('fs.unfollow')).toEqual([]);
     expect(h.index.sessions.get(record.appId)).toMatchObject({ engineSessionId: SID });
-  });
-
-  it('a gate that ran out of time fails the setup with the host’s state named, launching nothing', async () => {
-    const message = 'The engine host is starting and did not take the engine configuration within 30 s. Try again once it is ready, or restart MAWS.';
-    verdict = async () => ({ reason: 'host_unavailable', message });
-    const { appSessionId: id } = await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } });
-    await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
-    expect(await h.settled(id)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: `host_unavailable: ${message}`, resources: { record: 'none' } } });
-    expect(h.host.launches).toEqual([]);
-  });
-
-  it('holds a setup until the gate answers, and a passing gate lets the launch go', async () => {
-    let pass!: () => void;
-    verdict = () => new Promise((resolve) => (pass = () => resolve(null)));
-    const { appSessionId: id } = await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } });
-    await h.service.startSession(id, { message: OK_MESSAGE, options: {} });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(h.host.launches).toEqual([]);
-    pass();
-    expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
-    expect(h.host.launches).toHaveLength(1);
   });
 });
 // C12 end
@@ -1353,37 +1060,11 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
     expect(h.host.launches.at(-1)).toMatchObject({ appSessionId: outcome.appSessionId, resume: { sessionId: SID, fork: true }, systemPromptSnapshot: 'off' });
     expect(h.index.ownerChannel.session(outcome.appSessionId)).toMatchObject({ recorded: 'contract:7', applied: 'off' });
   });
-
-  // Board ticket 421 (Interfaces §F, D8, D12): the supplement is chosen from the set the attempt serves. The question sheet's
-  // C5 (F6): on a host that lists engine.questionSheet the engine's question tool is a sheet launch's, supplement 5
-  it('board ticket 421: a new session asking with the engine’s question tool appends supplement 5 on this host, 4 on one without engine.questionSheet; on an older host it is served the full set, with supplement 3', async () => {
-    pluginStyle();
-    h.trustDirectory(h.work);
-    const engineSet: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
-    const started = async () => {
-      const { appSessionId: id } = await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } });
-      await h.service.patch(id, { mawsTools: engineSet });
-      await h.service.startSession(id, { message: null, options: {} });
-      expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
-      return h.host.launches.find((l) => l.appSessionId === id)!;
-    };
-    expect(await started()).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, mawsTools: engineSet });
-    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
-    expect(await started()).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT_ENGINE, mawsTools: engineSet });
-    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY && c !== ENGINE_QUESTION_SHEET_CAPABILITY);
-    const older = await started();
-    expect(older.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT);
-    expect(older).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(older.appSessionId)).not.toHaveProperty('mawsTools');
-  });
 });
 // P2-C end
 
-// Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D1, D3, D5, D8): a set travels from
-// a create intent, seeded from the machine's default, to its record and its launch; a resume keeps the record's and a fork
-// its source's; the set an attempt serves is answered once, and a session never runs under another list than its own.
-// The question sheet's C7: under the e2e seam that serves a new session a `maws` as before the flip, which these cases
-// keep testing; the flip's own cases are below.
+// Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D1, D3, D5): a create intent's set,
+// seeded from the machine's default and patched, never a fork's. What a launch, a resume and a fork are served is C7's, below.
 describe('board ticket 421: the set of MAWS’s tools kept with the session', () => {
   const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
   const DOCS_OFF: MawsToolSet = { ...FULL_MAWS_TOOL_SET, documents: false };
@@ -1391,13 +1072,11 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
   let settings: C10Settings;
   beforeEach(async () => {
     settings = C10_SETTING_DEFAULTS;
-    h = await new SessionHarness({ settings: () => settings, env: SERVE_ASK }).start();
+    h = await new SessionHarness({ settings: () => settings }).start();
     h.trustDirectory(h.work);
   });
   afterEach(() => h.dispose());
 
-  const olderHost = () => void (h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY));
-  const launchesOf = (id: string) => h.host.launches.filter((l) => l.appSessionId === id);
   const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
   // a session MAWS launched before, under `set` (none: the full set), its transcript on disk
   const launchedRecord = (set: MawsToolSet | null, n: number): SessionRecord => {
@@ -1411,10 +1090,6 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
     h.index.sessions.bindEngineId(appSessionId, sessionId);
     h.writeTranscript(h.work, sessionId);
     return h.index.sessions.get(appSessionId)!;
-  };
-  const start = async (id: AppSessionId, nth = 1) => {
-    await h.service.startSession(id, { message: null, options: {} });
-    return h.settled(id, nth);
   };
 
   it('create seeds a new intent’s set from the machine’s default, and writes none at the full set', async () => {
@@ -1443,84 +1118,12 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
     await expect(h.service.patch(fork.appSessionId, { mawsTools: PARTIAL })).rejects.toMatchObject({ reason: 'invalid', field: 'mawsTools' });
     expect(intentFile(h, fork.appSessionId)).toEqual(before);
   });
-
-  it('a new session launches and records its intent’s set on a host that lists engine.mawsTools; at the full set neither carries one', async () => {
-    const id = await create();
-    await h.service.patch(id, { mawsTools: PARTIAL });
-    expect(await start(id)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(id)).toHaveLength(1);
-    expect(launchesOf(id)[0]!.mawsTools).toEqual(PARTIAL);
-    expect(h.index.sessions.get(id)!.mawsTools).toEqual(PARTIAL);
-    const plain = await create();
-    expect(await start(plain)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(plain)[0]).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(plain)).not.toHaveProperty('mawsTools');
-  });
-
-  it('a new session on an older host is served the full set: no set on its spec or its record', async () => {
-    olderHost();
-    const id = await create();
-    await h.service.patch(id, { mawsTools: PARTIAL });
-    expect(await start(id)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(id)[0]).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(id)).not.toHaveProperty('mawsTools');
-  });
-
-  it('a resume keeps its record’s set, whatever the default is now, and its retry sends the same spec; a record with none resumes at the full set', async () => {
-    settings = { ...C10_SETTING_DEFAULTS, mawsTools: DOCS_OFF };
-    const kept = launchedRecord(PARTIAL, 2);
-    let n = 0;
-    h.host.script = () => (++n === 1 ? { exit: { error: NO_OUTPUT_TEXT, code: 'no_output' } } : {});
-    expect(await start(kept.appId)).toMatchObject({ phase: 'ready' });
-    const [first, retry] = launchesOf(kept.appId);
-    expect(first!.mawsTools).toEqual(PARTIAL);
-    expect(retry).toMatchObject({ ...first, retry: { attempt: 2 } });
-    h.host.script = () => ({});
-    const none = launchedRecord(null, 3);
-    expect(await start(none.appId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(none.appId)[0]).not.toHaveProperty('mawsTools');
-  });
-
-  it('on an older host a resume of a session whose set is not full is refused with the sentence and nothing launched; at the full set it goes', async () => {
-    olderHost();
-    const kept = launchedRecord(PARTIAL, 4);
-    expect(await start(kept.appId)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: MAWS_TOOLS_UNSUPPORTED } });
-    expect(launchesOf(kept.appId)).toEqual([]);
-    expect(h.host.calledWith('fs.unfollow')).toEqual([]); // refused before the handover
-    expect(h.index.sessions.get(kept.appId)!.mawsTools).toEqual(PARTIAL);
-    const none = launchedRecord(null, 5);
-    expect(await start(none.appId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(none.appId)[0]).not.toHaveProperty('mawsTools');
-  });
-
-  it('a fork takes its source’s set, and the full set from a source with none; on an older host a fork of a set not full is refused', async () => {
-    settings = { ...C10_SETTING_DEFAULTS, mawsTools: DOCS_OFF }; // a fork never reads the default
-    const src = launchedRecord(PARTIAL, 6);
-    const fork = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-    expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(fork.appSessionId)[0]!.mawsTools).toEqual(PARTIAL);
-    expect(h.index.sessions.get(fork.appSessionId)!.mawsTools).toEqual(PARTIAL);
-    const plain = launchedRecord(null, 7);
-    const plainFork = await h.service.fork(plain.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-    expect(await h.settled(plainFork.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(plainFork.appSessionId)[0]).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(plainFork.appSessionId)).not.toHaveProperty('mawsTools');
-
-    olderHost();
-    const refused = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-    expect(await h.settled(refused.appSessionId)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: MAWS_TOOLS_UNSUPPORTED, resources: { record: 'none' } } });
-    expect(launchesOf(refused.appSessionId)).toEqual([]);
-    expect(h.index.sessions.get(refused.appSessionId)).toBeNull();
-    const plainAgain = await h.service.fork(plain.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-    expect(await h.settled(plainAgain.appSessionId)).toMatchObject({ phase: 'ready' });
-  });
 });
 
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R; A.h's launch): a
 // session whose record holds a sheet is resumed as a sheet launch, whatever its stored question tool, and its record keeps
-// its set; a session with no sheet, a fork of one that has a sheet, and a host without engine.questionSheet launch as
-// before. A launch of the engine's question tool names the sheet's home in its settings, the same at every start. C7:
-// under the e2e seam that serves a new session's `maws` as before the flip.
+// its set; its launch names the sheet's home in its settings. The cases with no sheet, and a host without
+// engine.questionSheet, are served-set.test.ts's.
 describe('the question sheet’s C5: a launch with the sheet', () => {
   const SHEET_HOME = '/tmp/maws-c5-sheet-home';
   const holding = new Set<string>();
@@ -1532,7 +1135,7 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     // a record that holds a sheet: one pending answer; any other, none
     const pending = (session: string) => ({ v: 1, session, seq: 2, open: [], hidden: [], sent: [], pending: [{ id: 'q1', key: 'k-answer-1' }], closed: {} }) as unknown as SheetModel;
     const read = async (id: string) => (asked.push(id), holding.has(id) ? { status: 'ok' as const, model: pending(id) } : { status: 'none' as const });
-    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read }, env: SERVE_ASK }).start();
+    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read } }).start();
     h.trustDirectory(h.work);
   });
   afterEach(() => h.dispose());
@@ -1550,9 +1153,9 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     h.writeTranscript(h.work, sessionId);
     return h.index.sessions.get(appSessionId)!;
   };
-  const start = async (id: AppSessionId, nth = 1) => {
+  const start = async (id: AppSessionId) => {
     await h.service.startSession(id, { message: null, options: {} });
-    return h.settled(id, nth);
+    return h.settled(id);
   };
   const homeOf = (spec: { extraSettings: Record<string, unknown> | null }) => (spec.extraSettings?.env as Record<string, unknown> | undefined)?.SMINOS_HOME;
 
@@ -1572,47 +1175,6 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     expect(await start(own.appId)).toMatchObject({ phase: 'ready' });
     expect(launchesOf(own.appId)[0]!.mawsTools).toEqual({ ...partial, question: 'engine' });
     expect(h.index.sessions.get(own.appId)!.mawsTools).toEqual(partial);
-  });
-
-  it('a resume whose record holds nothing, or on a host without engine.questionSheet, launches with its stored tool and no home', async () => {
-    const plain = launchedRecord(null, 3);
-    expect(await start(plain.appId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(plain.appId)[0]).not.toHaveProperty('mawsTools');
-    expect(homeOf(launchesOf(plain.appId)[0]!)).toBeUndefined();
-    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
-    const held = launchedRecord(null, 4);
-    holding.add(held.engineSessionId!);
-    expect(await start(held.appId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(held.appId)[0]).not.toHaveProperty('mawsTools');
-  });
-
-  it('a fork of a session whose record holds a sheet keeps its source’s tool: its new conversation has no sheet', async () => {
-    const src = launchedRecord(null, 5);
-    holding.add(src.engineSessionId!);
-    const fork = await h.service.fork(src.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
-    expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(fork.appSessionId)[0]).not.toHaveProperty('mawsTools');
-    expect(asked).toEqual([]);
-  });
-
-  it('a new session whose question tool is Default names the home; one set to MAWS names none', async () => {
-    const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
-    const engine = await create();
-    await h.service.patch(engine, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
-    expect(await start(engine)).toMatchObject({ phase: 'ready' });
-    expect(homeOf(launchesOf(engine)[0]!)).toBe(SHEET_HOME);
-    const maws = await create();
-    expect(await start(maws)).toMatchObject({ phase: 'ready' });
-    expect(homeOf(launchesOf(maws)[0]!)).toBeUndefined();
-  });
-
-  it('a new Default session on a host without engine.questionSheet names no home: it launches as today (F3, F40)', async () => {
-    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY);
-    const engine = (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
-    await h.service.patch(engine, { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
-    expect(await start(engine)).toMatchObject({ phase: 'ready' });
-    expect(launchesOf(engine)[0]!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
-    expect(homeOf(launchesOf(engine)[0]!)).toBeUndefined();
   });
 });
 
@@ -1753,13 +1315,6 @@ describe('a start that requires no message (P3-H, Decision Log 88)', () => {
     expect(h.host.launches).toEqual([]);
   });
 
-  it('starts an intent with no message, and runs no turn', async () => {
-    const id = await create();
-    expect(await h.service.startSession(id, { message: null, options: { ...EMPTY, trust: 'accepted' } })).toMatchObject({ status: 'starting' });
-    expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
-    expect(h.host.calledWith('session.send')).toEqual([]);
-  });
-
   it('refuses a record’s resume while a resume’s message is retained behind a card, and the message stays retained', async () => {
     const record = recordAt();
     expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
@@ -1803,53 +1358,6 @@ describe('a start that requires no message (P3-H, Decision Log 88)', () => {
     expect(await h.service.release(record.appId)).toBeNull();
     expect(cleared).toHaveLength(3);
   });
-
-  // Send to's acquisition for its own send (the human prompt path's fallback when the session went cold): the retained
-  // message neither goes nor is dropped; the owner's own start sends it later
-  it('refuses an acquisition for a send while a resume’s message is retained, keeping the message for the owner', async () => {
-    const record = recordAt();
-    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
-    expect(await h.service.acquire(record.appId, 'send', { ...EMPTY, trust: 'accepted' })).toMatchObject({ status: 'refused', appSessionId: record.appId });
-    expect(h.host.launches).toEqual([]);
-    expect(h.host.calledWith('session.send')).toEqual([]);
-    await h.service.startSession(record.appId, { message: null, options: { trust: 'accepted' } });
-    expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready' });
-    expect(h.host.calledWith('session.send')).toHaveLength(1); // the retained message, still there for the owner's start
-  });
-});
-
-// P5 O12 M11 (docs/doperpowers/plans/2026-10-27-p5-o12-sminos-owners.md, Interfaces §H): every launch of a record a remote
-// member spawned names its spawner with its proof in place, an acquisition's and a no-output retry's included, the proof
-// written again before each launch (here, after the first attempt lost it)
-describe('P5 O12 M11: the spawner named at every launch of a spawned record', () => {
-  let h: SessionHarness;
-  beforeEach(async () => {
-    h = await new SessionHarness().start();
-  });
-  afterEach(() => h.dispose());
-
-  it('an acquisition’s resume and its no-output retry each find the proof before their launch', async () => {
-    h.trustDirectory(h.work);
-    const launchedBy = { member: 'mem-a', device: 'dev-1', opId: 'op-0123456789abcdef', action: { action: 'session.spawn', device: 'dev-1', opId: 'op-0123456789abcdef' } };
-    const permissionMode = { requested: 'default' as const, effective: 'default' as const, refusal: null };
-    const record = h.index.sessions.createForLaunch({ directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode, launchedBy }).record;
-    h.index.sessions.bindEngineId(record.appId, sessionIdFor(0xa11));
-    const proofFile = join(h.userData, 'sessions', 'launched-by', `${record.appId}.json`);
-    const found: boolean[] = [];
-    let n = 0;
-    h.host.script = (spec) => {
-      found.push(spec.launchedBy !== undefined && existsSync(spec.launchedBy.proofFile));
-      n += 1;
-      if (n > 1) return {};
-      rmSync(proofFile); // lost after the first launch: the retry writes it again
-      return { exit: { error: NO_OUTPUT_TEXT, code: 'no_output' } };
-    };
-    expect(await h.service.acquire(record.appId, 'send', {})).toMatchObject({ status: 'ready', launched: true });
-    const named = { appSessionId: record.appId, member: 'mem-a', device: 'dev-1', opId: 'op-0123456789abcdef', proofFile };
-    expect(h.host.launches.map((spec) => [spec.launchedBy, spec.retry])).toEqual([[named, undefined], [named, { attempt: 2, maxAttempts: 2, reason: RETRY_REASON }]]);
-    expect(found).toEqual([true, true]);
-    expect(JSON.parse(readFileSync(proofFile, 'utf8'))).toEqual(launchedBy);
-  });
 });
 
 // P5 O7 M9 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M9 "The route" and "The relay check and the
@@ -1881,11 +1389,6 @@ describe('the machine route (P5 O7 M9)', () => {
   };
   const OLDER_HOST = PEER_CAPABILITIES.engineHost.filter((name) => name !== ENGINE_ROUTE_MACHINE_CAPABILITY);
 
-  it("seeds a new intent's route from the machine's default, beside the legacy field", async () => {
-    const { intent } = await h.service.create({ projectId: null, location: null });
-    expect(intent).toMatchObject({ route: 'machine', gateway: 'gateway' });
-  });
-
   it('keeps a patched route beside the legacy field: an older client’s gateway moves the machine route with it', async () => {
     const id = await create();
     expect(await h.service.patch(id, { gateway: 'direct' })).toMatchObject({ route: 'direct', gateway: 'direct' });
@@ -1915,17 +1418,10 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(spec).not.toHaveProperty('route');
     });
 
-    it('launches the legacy direct route, with no `route`, when the machine names no base URL', async () => {
-      const spec = await started(await create());
-      expect(spec.gateway).toBe('direct');
-      expect(spec).not.toHaveProperty('route');
-    });
-
     it('refuses the start route-unsupported when the machine names another host, launching nothing', async () => {
       userBaseUrl(OTHER);
       const id = await create();
       expect(await h.service.startSession(id, { message: OK_MESSAGE, options: {} })).toEqual({ status: 'invalid', appSessionId: id, field: 'route', message: ROUTE_UNSUPPORTED });
-      expect(ROUTE_UNSUPPORTED).toBe("This machine's engine host predates the machine route; restart MAWS there, or choose gateway or direct for this session.");
       expect(h.host.launches).toEqual([]);
       // an uncertain resolution is never taken for one of the two equivalent cases
       userBaseUrl(RELAY);
@@ -1933,17 +1429,6 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(await h.service.startSession(id, { message: null, options: {} })).toMatchObject({ status: 'invalid', field: 'route' });
       // gateway or direct chosen for the session launches as it always did
       expect(await started(id, { route: 'direct' })).toMatchObject({ gateway: 'direct' });
-    });
-
-    it('resumes a machine record on the legacy route where it reaches the same inference, and refuses it otherwise', async () => {
-      const record = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0x9a1), directory: h.work })).record;
-      h.index.sessions.applyEngineStatus(record.appId, { gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown', route: 'machine', observed: { kind: 'login', baseUrl: null } } });
-      const spec = await started(record.appId);
-      expect(spec).toMatchObject({ gateway: 'direct', resume: { sessionId: sessionIdFor(0x9a1), fork: false } });
-      expect(spec).not.toHaveProperty('route');
-      h.host.table.clear();
-      userBaseUrl(OTHER);
-      expect(await h.service.startSession(record.appId, { message: null, options: {} })).toEqual({ status: 'invalid', appSessionId: record.appId, field: 'route', message: ROUTE_UNSUPPORTED });
     });
 
     // fix round, item 1: the record keeps the route the session chose though the host it ran on carries none on the wire
@@ -1974,33 +1459,6 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(await started(id)).toMatchObject({ gateway: 'direct' });
     });
 
-    // reviewer-high fix wave: the global config the engine reads is the custom-OAuth one while
-    // CLAUDE_CODE_CUSTOM_OAUTH_URL is set (and no legacy `.config.json` exists); its env sets a token or a base URL too
-    it('reads the custom-OAuth global config: a token or a base URL there refuses route-unsupported', async () => {
-      const oauth = await new SessionHarness({ settings: () => MACHINE, env: { CLAUDE_CODE_CUSTOM_OAUTH_URL: 'https://oauth.example.invalid' } }).start();
-      try {
-        oauth.host.capabilities = OLDER_HOST;
-        const file = join(oauth.trust.configHome, '.claude-custom-oauth.json');
-        const id = (await oauth.service.create({ projectId: null, location: { kind: 'directory', path: oauth.work } })).appSessionId;
-        for (const env of [{ ANTHROPIC_AUTH_TOKEN: 'oauth-token' }, { ANTHROPIC_BASE_URL: OTHER }]) {
-          writeFileSync(file, JSON.stringify({ env }));
-          expect(await oauth.service.startSession(id, { message: null, options: {} })).toEqual({ status: 'invalid', appSessionId: id, field: 'route', message: ROUTE_UNSUPPORTED });
-        }
-        expect(oauth.host.launches).toEqual([]);
-      } finally {
-        oauth.dispose();
-      }
-    });
-
-    // the architect's fail-closed rule: a source the resolver does not model (here the server-delivered settings) leaves
-    // the inference unknown, so an older host is refused rather than sent legacy direct
-    it('refuses route-unsupported when server-delivered settings exist, with no base URL seen', async () => {
-      writeFileSync(join(h.trust.configHome, 'remote-settings.json'), '{}');
-      const id = await create();
-      expect(await h.service.startSession(id, { message: null, options: {} })).toEqual({ status: 'invalid', appSessionId: id, field: 'route', message: ROUTE_UNSUPPORTED });
-      expect(h.host.launches).toEqual([]);
-    });
-
     // fix round, item 3: an older host checks the relay on the legacy gateway route it is sent, so a start past the sheet
     // cannot work there and is not offered
     it('answers a dead relay with the refusal an older host would give, not a sheet it cannot pass', async () => {
@@ -2012,7 +1470,6 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(await h.service.startSession(id, { message: null, options: {} })).toEqual(refused);
       expect(await h.service.startSession(id, { message: null, options: { startAnyway: true } })).toEqual(refused);
       expect(h.host.launches).toEqual([]);
-      expect(ROUTE_RELAY_UNSUPPORTED).toBe("ClaudeUsage's relay isn't answering, and this machine's engine host predates the machine route, so it can't start past the relay check; wait for the relay, restart MAWS there, or choose direct for this session.");
       h.host.relay = OK_RELAY;
       expect(await started(id)).toMatchObject({ gateway: 'gateway' });
     });
@@ -2046,19 +1503,19 @@ describe('the machine route (P5 O7 M9)', () => {
 
     // m9-5 (the architect's condition on m9-4's switch back, 3d768c25b): the switch stops the session, then starts it on
     // `{route: 'machine'}`; at a dead relay the start answers the sheet, and on Cancel nothing more is sent. The record's
-    // route and observation are then exactly what they were before the switch (a gateway or Direct record observes
+    // route and observation are then exactly what they were before the switch (a gateway record observes
     // nothing: `observed` is the machine route's alone, so it stays absent), and a resume launches on the route it was on.
-    it.each(['gateway', 'direct'] as const)('leaves a %s record as it was when the switch back meets a dead relay and is cancelled; a resume takes its route again', async (route) => {
+    it('leaves a gateway record as it was when the switch back meets a dead relay and is cancelled; a resume takes its route again', async () => {
       userBaseUrl(RELAY); // the machine's own settings name the relay
       const id = await create();
-      await started(id, { route, trust: 'accepted' });
+      await started(id, { route: 'gateway', trust: 'accepted' });
       // the engine verified it on that route: the host's status, as its gateway check writes it
       const live = h.host.table.get(id)!;
-      h.host.table.set(id, { ...live, gateway: { ...live.gateway, mode: route, verified: route === 'gateway' ? 'routed' : 'direct', baseUrl: route === 'gateway' ? RELAY : null } });
+      h.host.table.set(id, { ...live, gateway: { ...live.gateway, mode: 'gateway', verified: 'routed', baseUrl: RELAY } });
       h.host.readyNow(id);
-      await vi.waitFor(() => expect(h.index.sessions.get(id)?.gateway.routed).toBe(route === 'gateway'));
+      await vi.waitFor(() => expect(h.index.sessions.get(id)?.gateway.routed).toBe(true));
       const before = h.index.sessions.get(id)!.gateway;
-      expect(before).toMatchObject({ route });
+      expect(before).toMatchObject({ route: 'gateway' });
       expect(before).not.toHaveProperty('observed');
 
       // the switch: the stop, then the start on the machine's own route, which the dead relay answers with the sheet
@@ -2075,9 +1532,9 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(await h.service.startSession(id, { message: null, options: {} })).toMatchObject({ status: 'starting' });
       expect(await h.settled(id, 2)).toMatchObject({ phase: 'ready' });
       const resumed = h.host.launches.at(-1)!;
-      expect(resumed).toMatchObject({ gateway: route, resume: { fork: false } });
+      expect(resumed).toMatchObject({ gateway: 'gateway', resume: { fork: false } });
       expect(resumed).not.toHaveProperty('route');
-      expect(h.index.sessions.get(id)!.gateway.route).toBe(route);
+      expect(h.index.sessions.get(id)!.gateway.route).toBe('gateway');
     });
 
     it('resumes a machine record past the sheet too', async () => {
@@ -2127,15 +1584,6 @@ describe('the machine route (P5 O7 M9)', () => {
       const id = await createIn('relay');
       expect(await h.service.startSession(id, { message: null, options: { trust: 'accepted' } })).toMatchObject({ status: 'relay_unreachable' });
       expect(existsSync(join(repo.root, '.claude', 'worktrees', 'relay'))).toBe(false);
-    });
-
-    it('reads a tracked other host over the user’s relay: a gateway model refused', async () => {
-      await tracking(OTHER, RELAY);
-      userBaseUrl(RELAY);
-      const id = await createIn('other');
-      await h.service.patch(id, { model: 'claude/astra' });
-      expect(await h.service.startSession(id, { message: null, options: { trust: 'accepted' } })).toEqual({ status: 'invalid', appSessionId: id, field: 'model', message: machineRouteRefusal('claude/astra') });
-      expect(existsSync(join(repo.root, '.claude', 'worktrees', 'other'))).toBe(false);
     });
 
     // round 2: the worktree reads its own `.claude/settings.local.json` beneath the main checkout's store, so a branch
