@@ -1944,14 +1944,14 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
 });
 
 // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): the one path no unit test walks, the page's own
-// open of a session whose host answers it light (MAWS_E2E_OPENING), with the content reads held, failed and let through
+// open of a session whose host answers it light, with the content reads held, failed and let through
 // where main takes them.
 test('a long session opens at its latest work: what is above says it is loading, or that it did not load, and takes its place without moving what is read; a result too large to come shows its beginning until it is opened', async () => {
   test.setTimeout(180_000);
   const TURNS = 14;
   const scratch = scratchProject({ titles: ['Release checks'], label: 'rw5-reader' });
   try {
-    const s = await launchScene(scratch, undefined, { MAWS_E2E_OPENING: '1' });
+    const s = await launchScene(scratch);
     try {
       const { page, pane, maws } = s;
       const id = s.ids[0]!;
@@ -1990,6 +1990,8 @@ test('a long session opens at its latest work: what is above says it is loading,
       await toggle.click();
       await expect(large).toHaveAttribute('data-state', 'loading');
       await expect(large).toContainText('The beginning of 1.5 MB');
+      const heightOf = () => cell.evaluate((el) => el.getBoundingClientRect().height);
+      const loadingHeight = await heightOf();
       await content('fail');
       await expect(large).toContainText('Couldn’t load the full result');
 
@@ -2027,6 +2029,7 @@ test('a long session opens at its latest work: what is above says it is loading,
       await page.mouse.wheel(0, 200_000); // the row, still open, reads its result again as it comes back into view
       await expect(large).toHaveCount(0);
       await expect(cell).toContainText(long.largeEnd);
+      expect(Math.abs((await heightOf()) - loadingHeight), 'the finished card is as high as the one that said it was loading').toBeLessThanOrEqual(2);
     } catch (error) {
       await s.maws.cleanup();
       throw error;
