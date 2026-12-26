@@ -33,7 +33,7 @@ export interface StretchLabels {
 
 type Turns = ReadonlyMap<TurnId, TurnState> | undefined;
 
-// The work the labels do, counted for tests, which count it rather than time it (as `noticeIndexBuilds` does): the turns
+// The work the labels do, counted for tests, which count it rather than time it: the turns
 // whose rows are placed, the rows whose ids are read, the turns whose events are indexed for their calls.
 const work = { turnsPlaced: 0, rowsRead: 0, turnsIndexed: 0 };
 /** What the labels have done so far, cumulatively. */

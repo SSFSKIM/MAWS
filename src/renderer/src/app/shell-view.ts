@@ -35,8 +35,8 @@ export function useShellGeometry() {
 }
 
 // UX wave U8b (UC-9, §C.2): the cards now, from the one place their rule's inputs are gathered. The shell's column, the
-// line over a tab, the Session cards icon, `toggleSessionCards` and `useCardColumnShown` read this and nothing else, so
-// none of them can say the cards are drawn while another says they are not. `session`: the session they speak of
+// line over a tab, the Session cards icon and `toggleSessionCards` read this and nothing else, so none of them can say
+// the cards are drawn while another says they are not. `session`: the session they speak of
 // (`cardColumnSession`); `place`: where they are (`cardsPlace`), as if no page were open; `placed`, whether the column
 // keeps its place (the shell mounts it and pads the main area by it: UX wave U7b, M5, decision 4); `shown`, whether that
 // column is drawn: a page hides it without taking its place (decision 2). `roomBeside`: with a tab in view, whether the
@@ -83,8 +83,6 @@ export function useCardColumn(): CardColumn {
   const folded = useShellView((s) => s.cardsFolded);
   return cardColumnNow(state, width, { known, opened, folded, pageOpen: pageOpen(state) });
 }
-// For U4: whether the card column is drawn now, so its card can place itself when it is not (§C.1).
-export const useCardColumnShown = (): boolean => useCardColumn().shown;
 
 export function showSidebar() {
   useLayout.getState().setSidebar({ collapsed: false });

@@ -476,14 +476,10 @@ export function noticeCarrier(row: RowOf<'notice'>, turn: TurnState): NoticeCarr
 // the list untouched builds nothing for it.
 export interface NoticeCarrier { carrier: UserMessageEvent; ids: RowId[] }
 const noticeIndexMemo = new WeakMap<readonly SessionEvent[], ReadonlyMap<RowId, NoticeCarrier>>();
-let indexBuilds = 0;
-/** How many times a turn's notice-to-carrier index was built: for tests, which count builds rather than time them. */
-export const noticeIndexBuilds = (): number => indexBuilds;
 
 function noticeIndex(events: readonly SessionEvent[]): ReadonlyMap<RowId, NoticeCarrier> {
   const memo = noticeIndexMemo.get(events);
   if (memo !== undefined) return memo;
-  indexBuilds += 1;
   const index = new Map<RowId, NoticeCarrier>();
   for (const e of events) {
     if (e.kind !== 'user.message' || !e.isSynthetic || e.arrival === undefined) continue;

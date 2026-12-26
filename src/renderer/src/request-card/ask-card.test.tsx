@@ -1,5 +1,5 @@
-// The main request card opens a blocking MAWS ask's sheet with the event's data. The answering hover placement is
-// exercised in e2e/maws-tools.spec.ts.
+// The main request card opens a blocking MAWS ask's sheet with the event's data. The answering hover placement
+// is tools/maws/ask/AskSheetTool.test.tsx's.
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';

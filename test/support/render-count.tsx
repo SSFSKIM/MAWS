@@ -6,7 +6,7 @@
 // The app is mounted whole (`App.tsx`), so every store, every connection and every `session.eventBatch` listener the
 // product registers is the product's own; only main is stood in for. Its answers are the shapes main gives a scratch
 // profile: this Mac alone, no org, no terminal, nothing waiting. A command it does not answer is refused (`internal`),
-// as main refuses a command no handler takes, and counted in `unanswered`, which the gate holds empty.
+// as main refuses a command no handler takes.
 import { Profiler, type ComponentType, type ReactNode } from 'react';
 import { ARTIFACT_KINDS } from '../../src/shared/artifacts/entity';
 import type { SessionEvent } from '../../src/shared/graph/events';
@@ -301,8 +301,6 @@ export interface SceneMain {
   frames(id: string, count: number, opts: { shell: boolean; missed?: boolean; structural?: boolean }): Sent[][];
   /** The rows and the queued text the last `structural` frames added, as the page draws them. */
   lastStructural(): { textRow: string; toolRow: string; text: string; queued: string } | null;
-  /** The commands the page asked that main does not answer here, with how often. */
-  unanswered: Map<string, number>;
 }
 
 const GIT_STATUS = {
@@ -407,16 +405,12 @@ export function sceneMain(root: string): SceneMain {
   const engineSide = engine.bridge();
   const listeners = new Map<string, Set<Listener>>();
   const journal = new Map<string, SessionEvent[]>(); // each session's events delivered, in order
-  const unanswered = new Map<string, number>();
   const bridge = {
     localMachine: TEST_MACHINE,
     invoke: async (name: string, input: unknown) => {
       const answer = answers[name];
       if (answer === undefined && engineAnswers.has(name)) return engineSide.invoke(name as never, input as never, TEST_MACHINE);
-      if (answer === undefined) {
-        unanswered.set(name, (unanswered.get(name) ?? 0) + 1);
-        return { ok: false, error: { code: 'internal', message: `the render-count scene does not answer ${name}` } };
-      }
+      if (answer === undefined) return { ok: false, error: { code: 'internal', message: `the render-count scene does not answer ${name}` } };
       return { ok: true, value: answer(input as never) };
     },
     on: (name: string, listener: Listener) => {
@@ -461,5 +455,5 @@ export function sceneMain(root: string): SceneMain {
     for (const listener of heard) listener(payload);
     return heard.length;
   };
-  return { bridge, unanswered, send, frames, lastStructural: () => structural };
+  return { bridge, send, frames, lastStructural: () => structural };
 }
