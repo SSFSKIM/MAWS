@@ -140,6 +140,8 @@ type Entry = {
   /** A copy may have reached the executing side without its answer reaching the link. */
   ambiguous: boolean;
   acked: boolean;
+  /** A copy went out on the current channel, and neither its answer nor the ledger's word on it has come. */
+  here: boolean;
   /** A query is out on the current channel. */
   querying: boolean;
   queryAttempt: number;
@@ -189,11 +191,11 @@ export class ActTable {
   }
 
   /**
-   * Whether the current channel's end would take something from an act: the answer of a copy out on it, or anything of an
-   * act bound to it. An ambiguous act's answer is the ledger's already, asked again on any channel.
+   * Whether the current channel's end would take something from an act: the answer of a copy that went out on it, or
+   * anything of an act bound to it. An act the ledger said it holds is asked about on any channel.
    */
   get busy(): boolean {
-    return [...this.#entries.values()].some((entry) => entry.oneChannel || (entry.outstanding && !entry.ambiguous));
+    return [...this.#entries.values()].some((entry) => entry.oneChannel || entry.here);
   }
 
   /** A new act; `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
@@ -315,6 +317,7 @@ export class ActTable {
       outstanding: false,
       ambiguous: false,
       acked: false,
+      here: false,
       querying: false,
       queryAttempt: 0,
       progress: 'waiting',
@@ -376,6 +379,7 @@ export class ActTable {
       outstanding: true,
       ambiguous: true,
       acked: true,
+      here: false,
       querying: false,
       queryAttempt: 0,
       progress: 'unknown',
@@ -452,6 +456,7 @@ export class ActTable {
     for (const entry of this.#entries.values()) {
       if (entry.settled) continue;
       entry.querying = false;
+      entry.here = false;
       this.#clearTimers(entry);
       if (entry.oneChannel) entry.strayed = true;
       // P5 O7 M5c (the review's finding 2): a copy of a channel-bound act went out on the channel that ended: its caller
@@ -499,6 +504,7 @@ export class ActTable {
     }
     if (entry.ambiguous) return this.#query(entry);
     entry.outstanding = false;
+    this.#left(entry);
     if (refusal === 'step-up' && entry.mode === 'if-asked' && !entry.signed) return void this.#sign(entry);
     this.#settle(entry, { state: 'refused', reason: refusal });
   }
@@ -530,9 +536,19 @@ export class ActTable {
         return this.#settle(entry, { state: 'not-sent' });
       case 'expired':
         return this.#settle(entry, { state: 'unknown', reason: 'expired' });
-      default: // in-progress, unavailable
+      case 'in-progress':
+        this.#left(entry);
+        return this.#requery(entry);
+      default: // unavailable
         return this.#requery(entry);
     }
+  }
+
+  /** Nothing of the act waits on the current channel any more. */
+  #left(entry: Entry): void {
+    if (!entry.here) return;
+    entry.here = false;
+    this.#deps.eased?.();
   }
 
   async #sign(entry: Entry): Promise<void> {
@@ -615,12 +631,12 @@ export class ActTable {
       return;
     }
     entry.outstanding = true;
+    entry.here = true;
     entry.acked = false;
     this.#progress(entry, entry.ambiguous ? 'unknown' : 'sent');
     this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, () => {
       entry.ambiguous = true;
       this.#query(entry);
-      this.#deps.eased?.();
     });
   }
 

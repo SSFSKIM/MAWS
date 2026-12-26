@@ -104,6 +104,8 @@ type Entry = {
   controls: Array<Record<string, unknown>>;
   /** This side's bytes sent and not yet refunded: taken by the endpoint, or not. */
   untaken: number;
+  /** A terminal's output its opening named and still owes. */
+  owed: number;
   /** A refund given before the stream opened. */
   refund: number;
   /** The credit this side granted the endpoint that it hasn't yet spent: the open's, plus each refund sent, less its chunks. */
@@ -127,10 +129,12 @@ export class StreamTable {
 
   /**
    * Whether the current channel's end would lose a stream something. A terminal's loses nothing once the endpoint has
-   * taken what was typed: its consumer opens it again from its offsets, and the pty's ring holds what it printed meanwhile.
+   * taken what was typed and holds no output back (its opening's, or for want of credit): its consumer opens it again from
+   * its offsets, and the pty's ring holds what it printed meanwhile.
    */
   get busy(): boolean {
-    return [...this.#entries.values()].some((entry) => entry.state !== 'waiting' && !(entry.request.kind === 'pty' && entry.state === 'opened' && entry.queued + entry.untaken === 0));
+    const quiet = (entry: Entry) => entry.request.kind === 'pty' && entry.state === 'opened' && entry.queued + entry.untaken + entry.owed === 0 && entry.inbound > 0;
+    return [...this.#entries.values()].some((entry) => entry.state !== 'waiting' && !quiet(entry));
   }
 
   #drop(entry: Entry): void {
@@ -141,7 +145,7 @@ export class StreamTable {
   /** `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
   open(request: StreamRequest, sink: StreamSink, ended: 'removed' | 'closed' | null): RemoteStream {
     const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-    const entry: Entry = { id, request, sink, state: 'waiting', credit: 0, offset: request.pty?.inputFrom ?? 0, outbox: [], queued: 0, controls: [], untaken: 0, refund: 0, inbound: 0 };
+    const entry: Entry = { id, request, sink, state: 'waiting', credit: 0, offset: request.pty?.inputFrom ?? 0, outbox: [], queued: 0, controls: [], untaken: 0, owed: 0, refund: 0, inbound: 0 };
     const stream: RemoteStream = {
       id,
       send: (bytes) => {
@@ -208,12 +212,14 @@ export class StreamTable {
         entry.state = 'opened';
         entry.credit = message.credit;
         const { pty, http, browser } = message;
+        if (pty !== undefined) entry.owed = Math.max(0, pty.nextOffset - Math.max(pty.ringStart, entry.request.pty?.from ?? 0));
         entry.sink.opened({ ...(pty === undefined ? {} : { pty }), ...(http === undefined ? {} : { http }), ...(browser === undefined ? {} : { browser }), credit: message.credit });
         if (this.#entries.get(entry.id) !== entry) return;
         for (const control of entry.controls.splice(0)) this.#deps.send({ t: 'streamControl', id: entry.id, control });
         if (entry.refund > 0) this.#refund(entry, entry.refund);
         entry.refund = 0;
-        return this.#flush(entry);
+        this.#flush(entry);
+        return this.#deps.eased?.();
       }
       case 'streamRefused':
         this.#drop(entry);
@@ -228,6 +234,7 @@ export class StreamTable {
           return entry.sink.closed('malformed');
         }
         entry.inbound -= bytes.byteLength;
+        entry.owed = Math.max(0, entry.owed - bytes.byteLength);
         entry.sink.data(message.offset, bytes);
         return this.#deps.eased?.();
       }
@@ -263,6 +270,7 @@ export class StreamTable {
   #refund(entry: Entry, bytes: number): void {
     entry.inbound += bytes;
     for (let left = bytes; left > 0; left -= STREAM_CREDIT_MAX) this.#deps.send({ t: 'streamCredit', id: entry.id, bytes: Math.min(left, STREAM_CREDIT_MAX) });
+    this.#deps.eased?.();
   }
 
   /** What waits goes out, in chunks, within the endpoint's credit. */

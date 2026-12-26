@@ -233,6 +233,8 @@ type HarnessOptions = {
   directTarget?: RemoteLinkDeps['directTarget'];
   /** The fake reach's window opened (by another link, say) before the link is created. */
   openBeforeCreation?: boolean;
+  /** RW4: a direct address that takes a connection and ends it. */
+  bad?: string;
   /** RW4: the reach honours the links' own openings, and these targets' paths answer from the start. */
   races?: string[];
 };
@@ -325,7 +327,7 @@ async function harness(options: HarnessOptions = {}) {
         signal?.addEventListener('abort', () => later.reject(signal.reason), { once: true });
         await later.promise;
       }
-      if (!net.direct) throw new Error(net.directError);
+      if (!net.direct || url === options.bad) throw new Error(net.directError);
       return duplex('direct');
     },
     openRelay: async (_url, _headers, signal): Promise<RelaySocket> => {
@@ -1979,8 +1981,36 @@ describe('every connection races its routes', () => {
     expect(h.directDials()).toHaveLength(dials + 1);
   });
 
-  it('meets a machine that ends each channel as it comes with a pace, not a loop', async () => {
-    const h = await harness({ races: [HUB], timing: still });
+  it('a cached address that takes connections and ends them holds up no other of the machine’s', async () => {
+    const [bad, good] = ['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'];
+    const h = await harness({ races: ['100.64.1.'], cached: [bad], addresses: [bad, good], bad, hub: false, timing: still });
+    await after(300);
+    expect(h.link.carrier()).toBe('direct');
+    expect(h.dialled).toEqual([bad, good]);
+  });
+
+  it('a direct route that first answers past the floor with no handshake left is taken once the next has come', async () => {
+    const h = await harness({ races: [DIRECT], timing: { ...still, DIRECT_BUCKET: { burst: 1, perMinute: 5 } } });
+    await settle();
+    h.window.routes();
+    h.net.relay = false;
+    const lostAt = Date.now();
+    h.last().end('timeout');
+    await after(10_500); // the floor: today's attempt, which skips the direct route, hangs on the hub
+    h.relayPlan.push('stall');
+    await after(1_000);
+    h.net.direct = true;
+    h.window.routes(DIRECT);
+    await tookUntil(() => h.link.carrier() === 'direct', 20_000);
+    expect(h.link.carrier()).toBe('direct');
+    expect(Date.now() - lostAt).toBeLessThanOrEqual(12_300);
+  });
+
+  it.each([
+    ['', ['ws://100.64.1.2:47830']],
+    [' that no direct address is known of', []],
+  ])('meets a machine%s that ends each channel as it comes with a pace, not a loop', async (_what, addresses) => {
+    const h = await harness({ races: [HUB], addresses, timing: still });
     h.net.direct = false;
     for (let i = 0; i < 100; i++) {
       await after(100);
@@ -2048,7 +2078,27 @@ describe('the winner stays', () => {
     expect(relayChannel.closedWith).toBe('closed');
   });
 
-  it('a terminal moves at a quiet moment: not while it prints, nor before its input is taken', async () => {
+  it('an act sent again on the relay after a loss holds the link there until its answer', async () => {
+    const h = await onRelay();
+    h.window.answer(HUB);
+    await settle();
+    const act = h.link.act({ action: 'endpoint.state', args: {} });
+    h.last().end('carrier');
+    await settle();
+    h.window.answer(HUB);
+    await settle();
+    const relayChannel = h.last();
+    expect([relayChannel.carrier, relayChannel.of('act').length]).toEqual(['relay', 1]);
+    h.window.answer(DIRECT);
+    await after(5_000);
+    expect(h.link.carrier()).toBe('relay');
+    relayChannel.deliver({ t: 'done', opId: act.opId, outcome: { state: 'done', result: null } });
+    await after(500);
+    await settle();
+    expect(h.link.carrier()).toBe('direct');
+  });
+
+  it('a terminal moves at a quiet moment: not before its opening’s output, while it prints, nor before its input is taken', async () => {
     const h = await onRelay();
     h.window.answer(HUB);
     await settle();
@@ -2056,8 +2106,10 @@ describe('the winner stays', () => {
     const closed: string[] = [];
     const pty = { ptyId: 'p-1', from: 0, inputEpoch: 'AAAAAAAAAAAAAAAAAAAAAA', inputFrom: 0 };
     const stream = h.link.openStream({ kind: 'pty', op: 'op-1', pty }, { opened: () => {}, data: () => {}, credit: () => {}, closed: (reason) => void closed.push(reason) });
-    relayChannel.deliver({ t: 'streamOpened', id: stream.id, kind: 'pty', credit: 1024, pty: { info: {}, ringStart: 0, nextOffset: 0 } });
+    relayChannel.deliver({ t: 'streamOpened', id: stream.id, kind: 'pty', credit: 1024, pty: { info: {}, ringStart: 0, nextOffset: 20 } });
     h.window.answer(DIRECT);
+    await after(1_000);
+    expect(h.link.carrier()).toBe('relay');
     for (let i = 0; i < 20; i++) {
       relayChannel.deliver({ t: 'streamData', id: stream.id, offset: i, data: 'YQ' });
       await after(100);

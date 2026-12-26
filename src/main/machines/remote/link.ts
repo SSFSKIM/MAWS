@@ -44,6 +44,7 @@
 // and is made again after LANE_RETRY_MS, uncounted; one that was answered and failed backs off and counts. Neither lane
 // waits for the other: one past its count goes on at its last backoff while the other seeks, and the direct lane spends the
 // listener's last token on an attempt with today's patient deadlines, then waits for the next token, the floor with it.
+// Channels that each lived less than the floor are met by the lanes' counts, then today's backoff.
 //
 // The winner stays (RW4). A relay channel is moved to the direct route by choice only when nothing on it would be lost
 // (`carriesWork`): subscriptions resume from their cursors and a terminal from its offsets, input taken (remote-pty.ts), but
@@ -289,6 +290,8 @@ type Lane = {
   backoff: ReturnType<typeof setTimeout> | null;
   /** Row 2: a target that answered during the backoff. */
   kept: LaneTarget | null;
+  /** RW4: the last target attempted: a path can answer TCP and nothing above it, so another that answers goes before it. */
+  failed: LaneTarget | null;
   /** RW4: the backoff is the direct lane's wait for the listener's next token. */
   tokenless: boolean;
 };
@@ -424,6 +427,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let recheck: InFlight | null = null; // today's recheck in flight
   let held = false; // P5 O7 M7: the bench seam's hold (`benchHold`)
   let failures = 0;
+  let flaps = 0; // the channels lost in a row that had each lived less than the floor
   let lossAt = now();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -948,7 +952,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     const next = takeReady();
     if (next !== null) return adopt(next); // a direct channel was ready, waiting for this one's work: it is the reconnect
     if (reason === 'wake') return seek(); // `open` entered the lanes already
-    race('loss', was !== null && performance.now() - was.since < WINDOW_FLOOR_MS);
+    flaps = was !== null && performance.now() - was.since < WINDOW_FLOOR_MS ? flaps + 1 : 0;
+    race('loss', flaps > 0);
   }
 
   function refuse(reason: string): void {
@@ -1053,7 +1058,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
         if (held) return void result.channel.close('closed'); // the bench's hold: a held link adopts nothing
         if (state === 'closed' || state === 'refused' || generation !== trustGeneration || result.trust.generation !== trustGeneration) {
           result.channel.close('closed');
-          if (state !== 'closed' && state !== 'refused') seek();
+          if (current !== null) armRecheck(); // the relay channel stands: nothing to reconnect
+          else if (state !== 'closed' && state !== 'refused') seek();
           return;
         }
         if (current === null) {
@@ -1197,7 +1203,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   // ---- The window: its opening, the lanes and the floor (P5 O15 M2b §F) ----------------------------------------------
 
-  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null, tokenless: false });
+  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null, failed: null, tokenless: false });
   const lanes: Record<Carrier, Lane> = { direct: newLane('direct'), relay: newLane('relay') };
   const bothLanes = () => [lanes.direct, lanes.relay];
   let phase: Phase = 'today';
@@ -1295,6 +1301,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       l.spent = false;
       if (!flapping) l.count = l.attempt === null ? 0 : 1; // an attempt in flight across the entry (row 12's other lane's) is its first
       l.targets = [];
+      l.failed = null;
     }
     if (current !== null) return;
     armFloor(); // first, so a floor that row 4 brings at once counts from here
@@ -1381,6 +1388,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /** A target's answer: true at its first connect, false when the window closed (a cancelled wait is no one's). */
   function onAnswer(l: Lane, wait: AbortController, target: LaneTarget, ok: boolean): void {
     if (l.wait !== wait) return;
+    if (ok && phase === 'lanes' && l.backoff !== null && target === l.failed && l.targets.length > 1) {
+      // the one that just failed: until the delay is over another's answer goes before it
+      hadAnswer[l.name] = true;
+      l.kept = target;
+      return;
+    }
     l.wait = null;
     wait.abort(); // the lane's other targets' waits
     if (!ok) return windowClosed();
@@ -1429,6 +1442,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     }
     l.count += 1;
     l.attempt = attempt;
+    l.failed = target;
     l.kept = null;
     void laneConnect(l.name, target, attempt).then(
       (result) => laneDone(l, attempt, result),
@@ -1481,9 +1495,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     }
     reached = left === null;
     // the attempt's own socket until its adoption: closed at its abort or its failure
-    socket.onClose(() => {
-      if (relay === socket) relay = null;
-    });
+    if (left === null)
+      socket.onClose(() => {
+        if (relay === socket) relay = null;
+      });
     signal.addEventListener('abort', () => socket.close(), { once: true });
     try {
       const channel = await handshake(
@@ -1592,7 +1607,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       const kept = l.kept;
       l.kept = null;
       if (!reach.windowOpen()) return windowClosed();
-      if (kept !== null && seeking(l)) attemptOn(l, kept);
+      if (kept !== null && seeking(l)) {
+        const wait = l.wait;
+        l.wait = null;
+        wait?.abort();
+        attemptOn(l, kept);
+      }
       else if (floorDue) floor(FLOOR_TIME);
     }, delay);
   }
@@ -1609,7 +1629,16 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /** Row 12: past the floor, a lane's first answer on a link with no channel returns it to the lanes, today's attempt aborted. */
   function returnToLanes(l: Lane, target: LaneTarget): void {
     if (current !== null || state === 'closed' || state === 'refused' || held) return;
-    if (l.name === 'direct' && !bucket.holds()) return spend(l, 'the bucket holds no token'); // today's attempt has it, or waits as this would
+    if (l.name === 'direct' && !bucket.holds()) {
+      // today's attempt has the last token, or skips the route as this would: asked again once the next has come
+      hadAnswer.direct = false;
+      l.backoff = clear(l.backoff);
+      l.backoff = setTimeout(() => {
+        l.backoff = null;
+        resume(l);
+      }, bucket.until(1));
+      return;
+    }
     const after = now() - (floorAt ?? now());
     abortToday();
     closeRelay();
@@ -1663,7 +1692,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     phase = 'probing';
     if (current !== null || state === 'closed' || state === 'refused' || held) return;
     log(`floor after ${now() - floorFrom} ms: today's attempts from here (${floorWhy})`);
-    startAttempt();
+    if (flaps > 0 && floorWhy !== FLOOR_TIME) {
+      failures = flaps; // the lanes' counts are what short-lived channels left: their pace goes on here
+      scheduleRetry();
+    } else startAttempt();
   }
 
   /** The link is today's; from the lanes with no channel, today's backoff starts now (row 9). */
