@@ -116,6 +116,8 @@ it('tells each window its own watch’s view, and judges an answer by the window
   link.open()[0].sink.event({ epoch: 'e', seq: 2 }, { project: 'p', machine: 'mini', session: S, kind: 'raised', sub: null, n: null, body: { session: S, mac: 'm', request: 'rq-1', tool: 'Bash', input: { command: 'ls' } } });
   expect(pending).toEqual(['rq-1']);
   expect(await answer('w1')).toMatchObject({ value: { outcome: 'refused', code: 'offline' } });
-  expect(await answer('w2')).not.toMatchObject({ value: { outcome: 'not_pending' } });
+  link.onAct = (act) => act.settle({ state: 'refused', reason: 'offline' });
+  await answer('w2');
+  expect(link.acts.map((act) => act.request.action), 'the request it shows is the one it answers').toEqual(['sminos.decide']);
   lane.stop();
 });
