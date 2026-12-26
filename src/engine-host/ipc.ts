@@ -331,9 +331,14 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const models = new ModelsCache(deps.userData, { warn: log });
   const modelsLoaded = models.load();
   const modelKeys = new Map<AppSessionId, Promise<string>>();
+  const modelWrites = new Set<Promise<void>>(); // lists on their way to the file, which `shutdown` waits out
+  const keepModels = (key: Promise<string>, list: readonly unknown[]) => {
+    const write = Promise.all([key, modelsLoaded]).then(([resolved]) => models.update(resolved, list)).finally(() => modelWrites.delete(write));
+    modelWrites.add(write);
+  };
   const updateModels = (id: AppSessionId, list: readonly unknown[]) => {
     const key = modelKeys.get(id);
-    if (key !== undefined) void Promise.all([key, modelsLoaded]).then(([resolved]) => models.update(resolved, list));
+    if (key !== undefined) keepModels(key, list);
   };
   // C10 end
   // P2-A (X17): the observed facts, written by each launch's recorder and recovered from the journal on a read
@@ -388,7 +393,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     session.on('models', (list) => {
       if (wire.stream) return updateModels(id, list);
       wire.models = list;
-      void Promise.all([prestartKey, modelsLoaded]).then(([key]) => models.update(key, list));
+      keepModels(prestartKey, list);
     });
     session.on('paneShow', (request) => void (wire.stream && emit('maws.pane.show', request)));
     session.on('artifactCapture', (request) => void (wire.stream && emit('maws.artifact.capture', request)));
@@ -498,6 +503,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const shutdown = async (graceMs: number, mode: 'stop' | 'detach' = 'stop') => {
     await prestarts.settled(); // M2's review, finding 8: a promotion out is answered before any row is stopped
     const [result] = await Promise.all([table.shutdown({ graceMs, mode }), plugins.stop(SHUTDOWN_KILL_GRACE_MS), deps.duringShutdown?.() /* P3-HD M2 */, ops.settled?.()]);
+    await Promise.allSettled([...modelWrites]); // a list an engine answered just before the stop is kept
     deps.afterShutdown?.(); // P3-A: the artifact store, once the sessions writing to it are gone
     return result;
   };
