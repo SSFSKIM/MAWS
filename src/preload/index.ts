@@ -8,7 +8,6 @@ import { forwardDocPorts } from './doc-port'; // P3-A M4
 import { exposeProcessMemory } from './process-memory'; // P3-E (E2 M6)
 import { exposeLoadProbeSwitch } from './load-probe'; // perf-under-load M0
 import { exposeEventFreeze } from './event-freeze'; // perf-under-load M3
-import { exposeLightOpening } from './light-opening'; // RW5
 
 // C7: webUtils for pathForFile; P5 O6 M2: the local machine's ref, which main passed in the window's arguments
 contextBridge.exposeInMainWorld('maws', createBridge(ipcRenderer, localMachineFromArgv(process.argv), webUtils));
@@ -20,5 +19,3 @@ exposeProcessMemory(process.env, contextBridge, () => process.getProcessMemoryIn
 exposeLoadProbeSwitch(process.env, contextBridge);
 // perf-under-load M3: whether an e2e launch's page freezes the event values its client shares (./event-freeze.ts)
 exposeEventFreeze(process.env, contextBridge);
-// RW5: whether an e2e launch's page opens sessions light (./light-opening.ts)
-exposeLightOpening(process.env, contextBridge);

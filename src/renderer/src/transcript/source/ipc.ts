@@ -24,6 +24,7 @@ import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
 import { remoteLaneBStateOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
+import { onLaunchMoved, openLaunch } from '../../lane-b/open-launch'; // RW5
 import { launchPages } from './launch'; // RW5
 import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
 import type { TranscriptSource } from './types';
@@ -483,10 +484,10 @@ function remoteAdoptionsEnded(client: MawsBridge, machine: MachineRef, stale: ()
 // writes it; the live stream is not its history any more. When the record turns foreign-live (a terminal or job holds
 // it) after this attachment saw the live form, the source resets, and the hydration reads the transcript from disk,
 // which C3 then answers (src/engine-host/ipc.ts), followed read-only from there.
-// RW5: whether a session's events are asked light, with their content after (launch.ts): one of this Mac's, where the
-// engine host would list ENGINE_OPENING_CAPABILITY. None does yet: an e2e launch that asks for it alone (src/preload/light-opening.ts).
-const opensLight = (client: MawsBridge, appSessionId: AppSessionId): boolean => (globalThis as { __maws_lightOpening?: unknown }).__maws_lightOpening === true && machineOf(appSessionId) === client.localMachine;
-
+// RW5: the launch of a session that runs is opened light, told in its place among the session's events, its content after
+// (lane-b/open-launch.ts, launch.ts). What was held of the live form until then it tells too, and goes with it; every
+// other batch held stands. While the key is drawn, main can tell what came since in the same way (a link that was away),
+// or that it can't (`session.opened`, null), and the key is read again.
 const isTurnEvent = (event: SessionEvent) => event.kind === 'turn.started' || event.kind === 'turn.ended'; // P5 O7 M8
 
 function sessionSource(client: MawsBridge, appSessionId: AppSessionId): TranscriptSource {
@@ -504,6 +505,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     running: SessionEvent | null; // E10: the latest live-form event since the last exit the subscription delivered
     gapped: boolean; // P5 O7 M8: a gap was told and no live turn event arrived since (`remote.gap`'s healing, below)
     followed: boolean; // tail-first: the follow reported `following` while this subscription's snapshot was on its way
+    opening: boolean; // RW5: its launch is asked for, and what is told of it meanwhile, the opening tells
+    moved: boolean; // RW5: the launch moved on, not an event at a time, while its history was read
   }
   let latest: Subscription | null = null;
   const track = (subscription: Subscription, events: SessionEvent[]) => {
@@ -585,7 +588,26 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       for (const listener of [...resets]) listener();
     }),
   );
-  const launch = opensLight(client, appSessionId) ? launchPages(pager, client, appSessionId) : null; // RW5
+  const launch = launchPages(pager, client, appSessionId); // RW5
+  // The session's history as `session.events` answers it: of one nobody runs, its transcript; of one on an older host, all
+  // of its launch.
+  const readHistory = async (subscription: Subscription | null): Promise<{ answer: Pick<CommandOutput<'session.events'>, 'events' | 'earlier' | 'olderMessage' | 'cronHistory' | 'provisional'>; app: SessionEvent[] }> => {
+    const machine = machineOf(appSessionId);
+    // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
+    // round trip. No stream brings another machine's app events, so one posted between the two answers draws at the
+    // next hydration, as one posted after the open does; an answer older than the history's by a re-ask's step is
+    // asked for again. Main asks a failed one again itself, so its last word stands, and is waited for.
+    const askedAt = generationOf(machine);
+    const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
+    const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
+    if (subscription?.ended.signal.aborted) return { answer: { events: [] }, app: [] };
+    const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
+    const heard = performance.now();
+    const early = await beside;
+    if (early !== null && !early.result.ok && unreachable(early.result)) readAgainAtReturn(appSessionId, machine, askedAt);
+    const app = valueOf(early !== null && (!early.result.ok || heard - early.at < UNREACHABLE_REASK_MS[0]) ? early.result : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
+    return { answer, app };
+  };
   // W7: a subscription that has the live form while its record is foreign-live starts over from disk, once.
   const resetIfOverturned = (subscription: Subscription) => {
     if (!subscription.live || !subscription.foreign) return;
@@ -603,11 +625,13 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         running: null, // E10
         gapped: false, // P5 O7 M8
         followed: false, // tail-first
+        opening: false, // RW5
+        moved: false,
         held: [],
         batch: null,
         ended: new AbortController(),
         pass(batch) {
-          const events = (launch?.untold(batch) ?? batch).filter((event) => { // RW5
+          const events = batch.filter((event) => {
             if (liveForm(event)) subscription.live = true;
             return shown(event);
           });
@@ -673,6 +697,13 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         subscription.batch?.();
         if (subscription.held) subscription.held.push(batch.events);
         else subscription.pass(provisional ? batch.events.filter((event) => !diskForm(event)) : batch.events); // tail-first
+      });
+      const offMoved = onLaunchMoved(client, appSessionId, ({ opening, rows }) => { // RW5
+        if (subscription.opening) return;
+        if (subscription.held !== null) return void (subscription.moved = true);
+        const events = opening === null ? null : launch.goesOn(opening);
+        if (events === null) reread([]);
+        else subscription.pass(withAppEvents(rows, events));
       });
       // tail-first: the follow has read the transcript through (or failed to start: a read again says so); a provisional
       // window gives way to its window
@@ -762,6 +793,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       });
       return () => {
         off();
+        offMoved();
         offFollowing();
         offChanged();
         offReleased();
@@ -786,22 +818,25 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         pager.asking();
         stale = false; // this read follows the transcript again
         tooLarge.delete('newest');
-        const machine = machineOf(appSessionId);
-        // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
-        // round trip. No stream brings another machine's app events, so one posted between the two answers draws at the
-        // next hydration, as one posted after the open does; an answer older than the history's by a re-ask's step is
-        // asked for again. Main asks a failed one again itself, so its last word stands, and is waited for.
-        const askedAt = generationOf(machine);
-        const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
-        const light = launch === null ? null : await launch.open(() => (latest === subscription ? (subscription?.held ?? []).flat() : null)); // RW5: null for a launch with no light form to give, which opens as ever
+        launch.forget(); // RW5
+        const history = () => readHistory(subscription);
+        // RW5: one its record says nobody runs has no launch to open, and its transcript is asked for in the same turn
+        const holder = useSessions.getState().records.get(appSessionId)?.holder.kind ?? 'self';
+        const beside = holder === 'self' ? null : history();
+        beside?.catch(() => {}); // read below, or not at all
+        const opened: Awaited<ReturnType<typeof history>>[] = [];
+        if (subscription !== null) subscription.opening = true;
+        await openLaunch(client, appSessionId, ({ opening, rows }) => {
+          if (latest !== subscription || subscription?.ended.signal.aborted) return;
+          const told = launch.opened(opening);
+          if (told === null) return;
+          opened.push({ answer: { events: told, ...(opening.earlier !== undefined && { earlier: opening.earlier }), ...(opening.olderMessage === true && { olderMessage: true }) }, app: rows });
+          if (subscription?.held) subscription.held = subscription.held.flatMap((batch) => (batch.some(liveForm) ? [batch.filter((event) => !liveForm(event))] : [batch]));
+        });
+        if (subscription !== null) subscription.opening = false;
         if (subscription?.ended.signal.aborted) return [];
-        const read = light ?? valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
+        const { answer, app } = opened.at(0) ?? (await (beside ?? history()));
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
-        const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
-        const heard = performance.now();
-        const early = await beside;
-        if (early !== null && !early.result.ok && unreachable(early.result)) readAgainAtReturn(appSessionId, machine, askedAt);
-        const app = valueOf(early !== null && (!early.result.ok || heard - early.at < UNREACHABLE_REASK_MS[0]) ? early.result : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
         const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));
@@ -815,9 +850,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // would be its older window, and the next older page's rebuild would drop what the current one has shown.
         if (latest === subscription && !subscription?.ended.signal.aborted) {
           appAside = app.filter((event) => !placed.includes(event));
-          if (light !== null) events = launch!.asRead(events); // RW5: what the reader asked for while the app's events were waited for
           pager.started(events, earlier, answer.cronHistory, answer.olderMessage);
-          provisional = read.provisional === true; // tail-first
+          provisional = answer.provisional === true; // tail-first
           provisionalAt = pager.state.getState().revision;
         }
       }
@@ -830,6 +864,10 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         for (const batch of waiting) subscription.pass(batch);
         if (provisional && latest === subscription && subscription.followed) swapIn(); // tail-first: it read through meanwhile
         resetIfOverturned(subscription); // W7: a turn to foreign-live heard while this snapshot was on its way
+        if (subscription.moved) { // RW5: read again, once this history is in
+          subscription.moved = false;
+          queueMicrotask(() => latest === subscription && pager.refresh());
+        }
       }
       return events;
     },
@@ -838,8 +876,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       return () => resets.delete(listener);
     },
     onRebuild: (listener) => pager.onRebuild(listener),
-    older: launch ?? pager,
-    ...(launch !== null && { onContent: (listener: (events: SessionEvent[]) => void) => launch.onContent(listener) }), // RW5
+    older: launch, // RW5: the pager's behind the launch's own
+    onContent: (listener) => launch.onContent(listener),
   };
 }
 

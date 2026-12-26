@@ -12,6 +12,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { waitForHumanPromptDelivery } from '../../composer/submit/human-prompt-delivery';
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { ipc } from '../../ipc/client';
+import { watchLaunch } from '../../lane-b/open-launch'; // RW5
 
 export const DELIVERY_RETRY_MS = [1_000, 5_000] as const;
 
@@ -51,12 +52,7 @@ function queuedDelivery(child: AppSessionId, queueId: string, signal: AbortSigna
     };
     if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
-    off = client.onSessionEvents({ appSessionId: child, kinds: ['queue.transition'] }, (batch) => observe(batch.events));
-    void client.invoke('session.events', { appSessionId: child, afterSeq: null, limit: null }).then((result) => {
-      if (inner.signal.aborted) return;
-      if (result.ok) observe(result.value.events);
-      else fail(new Error(result.error.message));
-    }, fail);
+    off = watchLaunch(client, child, ['queue.transition'], observe, fail);
   });
 }
 

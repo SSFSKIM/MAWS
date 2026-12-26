@@ -3119,7 +3119,7 @@ describe('a history read of a session on this Mac that failed for a transport re
 });
 
 // RW5 (launch.ts): what is drawn of a launch held in part, and that its content comes to equal the whole, is
-// src/engine-host/light-launch.test.ts'; here, its reads through the store: what a failed one and a relaunch leave
+// src/shared/host/light-launch.test.ts'; here, its reads through the store: what a failed one and a relaunch leave
 describe('a launch that opens light', () => {
   const LONG = 'word '.repeat(200);
   const launch = (name: string) => {

@@ -3,7 +3,7 @@
 // output in place of the wire preview. The word cut (T18): the copy controls are glyphs named by their words: Copy all
 // in the footer, and Copy command and Copy output beside what they copy, shown on pointing or with focus inside (T20: the
 // session's own folder is not named; T22: a successful exit reads its time alone).
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { sameFile } from '../../../tools/code/files/tree';
 import { CLOSE_MOTION, useDisclosureMotion } from '../../../ui/disclosure';
 import { truncationOf } from '../../model/cells';
@@ -44,13 +44,20 @@ const lastLines = (text: string, count: number): string => {
   for (let i = 0; i < count && at !== -1; i += 1) at = at === 0 ? -1 : whole.lastIndexOf('\n', at - 1);
   return at === -1 ? whole : whole.slice(at + 1);
 };
+const firstLines = (text: string, count: number): string => {
+  let at = -1;
+  for (let i = 0; i < count; i += 1) if ((at = text.indexOf('\n', at + 1)) === -1) return text;
+  return text.slice(0, at);
+};
 // The last lines of what was printed, the error stream's after the other's as they are drawn
 function tailOf(stdout: string, stderr: string): { stdout: string; stderr: string } {
   const errors = Math.min(TAIL, linesIn(stderr));
   return { stdout: errors === TAIL || stdout === '' ? '' : lastLines(stdout, TAIL - errors), stderr: errors === 0 ? '' : lastLines(stderr, errors) };
 }
 
-export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
+// `rest` (RW5): only the beginning of it is here, drawn in the place its last lines take, over what becomes of the rest;
+// nothing of it is copied.
+export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell; rest?: ReactNode }) {
   const actions = useActions();
   const [fullCommand, toggleCommand] = useDisclosure(`command:${cell.id}`);
   const longCommand = detail.command.split('\n').length > 8 || detail.command.length > 800;
@@ -78,7 +85,7 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
   const allLines = isRead(detail.spill) !== flipped; // who loaded the whole result asked for all of it
   const lines = linesIn(output);
   const long = lines > TAIL + 2;
-  const folded = long && !allLines;
+  const folded = rest === undefined && long && !allLines;
   const tail = folded ? tailOf(stdout, detail.stderr) : { stdout, stderr: detail.stderr };
   const footer = cell.status === 'done' || cell.status === 'error' || cell.status === 'stopped' ? shellFooter(cell.status, detail.exitCode, durationOf(cell)) : null;
   const foot = cell.status === 'error' && detail.exitCode !== null ? duration(durationOf(cell)) : footer; // the code is beside the command
@@ -88,7 +95,7 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
       <div className="transcript-shell-heading">
         <code ref={command} className="transcript-shell-command" data-bounded={bounded ? '' : undefined}>$ {detail.command}</code>
         {(cell.status === 'error' || cell.status === 'done') && detail.exitCode !== null && detail.exitCode !== 0 && <span className="transcript-shell-exit">{DETAIL.exit(detail.exitCode)}</span>}
-        <CopyGlyph label={DETAIL.copyCommand} text={detail.command} onHover />
+        {rest === undefined && <CopyGlyph label={DETAIL.copyCommand} text={detail.command} onHover />}
       </div>
       {longCommand && <button type="button" aria-expanded={fullCommand} onClick={toggleCommand}>{fullCommand ? DETAIL.showLess : DETAIL.showMore}</button>}
       {where && (
@@ -98,8 +105,8 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
       )}
       {output.length > 0 && (
         <div className="transcript-shell-output">
-          <pre className={`transcript-output${folded ? '' : ' transcript-output-faded'}`} data-tail={folded ? '' : undefined}>
-            {folded ? (
+          <pre className={`transcript-output${folded || rest !== undefined ? '' : ' transcript-output-faded'}`} data-tail={folded || rest !== undefined ? '' : undefined} data-beginning={rest === undefined ? undefined : ''}>
+            {rest !== undefined ? firstLines(output, TAIL + 1) : folded ? (
               <>
                 <span className="transcript-omitted">{DETAIL.linesAbove(lines - TAIL)}</span>
                 {'\n'}
@@ -118,20 +125,21 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
               </>
             )}
           </pre>
-          <CopyGlyph label={DETAIL.copyOutput} text={output} onHover />
+          {rest === undefined && <CopyGlyph label={DETAIL.copyOutput} text={output} onHover />}
         </div>
       )}
-      {long && <button type="button" className="transcript-shell-lines" aria-expanded={allLines} onClick={toggleLines}>{allLines ? DETAIL.lastLines : DETAIL.allLines(lines)}</button>}
-      {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
+      {rest}
+      {rest === undefined && long && <button type="button" className="transcript-shell-lines" aria-expanded={allLines} onClick={toggleLines}>{allLines ? DETAIL.lastLines : DETAIL.allLines(lines)}</button>}
+      {rest === undefined && detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
       <div className="transcript-shell-footer">
         <span>{foot}</span>
         <span>
-          {(detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
+          {rest === undefined && (detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
             <button type="button" onClick={() => actions.openFullLog(cell)}>
               {DETAIL.openFullLog}
             </button>
           )}
-          <CopyGlyph label={DETAIL.copyAll} text={all} />
+          {rest === undefined && <CopyGlyph label={DETAIL.copyAll} text={all} />}
         </span>
       </div>
     </div>

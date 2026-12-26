@@ -1,41 +1,50 @@
-// RW5: the opened detail of a call that is too large to have come whole (model/cut.ts): its beginning, how much there is,
-// and the rest on its way, which opening it asked for. Once it is here the cell is as any other and its own detail draws it.
-import { resultText } from '../../model/cells';
+// RW5: the opened detail of a call that is too large to have come whole (model/cut.ts): the detail it will be, with the
+// beginning of what the call gave in it, how much there is, and the rest on its way, which opening it asked for. Those
+// words stand where the finished detail has something else as high, or over the end of a list that scrolls, so nothing
+// around it moves when the rest is here. A picture or a file change is not drawn until then: half of one shows nothing.
+import type { ReactNode } from 'react';
 import { LARGE } from '../../model/copy';
 import type { Cell } from '../../model/rows';
 import { QuietSpinner } from '../../../ui/spinner';
 import { useTranscriptContext } from '../context';
 import { useWhole } from '../whole';
-import { Fields, fieldsOf } from './Fields';
-import { Output } from './Truncated';
+import { GenericDetail } from './GenericDetail';
+import { McpDetail } from './McpDetail';
+import { ReadDetail } from './ReadDetail';
+import { SearchDetail } from './SearchDetail';
+import { ShellDetail } from './ShellDetail';
+import { WebDetail } from './WebDetail';
 
 type Large = NonNullable<Cell['large']>;
 
-// The beginning of what the call gave, as text; none of a picture or of a file change, half of which shows nothing
-function headOf({ detail }: Cell): string {
+function Beginning({ cell, rest }: { cell: Cell; rest: ReactNode }) {
+  const { detail } = cell;
   switch (detail.kind) {
-    case 'shell': return detail.stdout || detail.stderr;
-    case 'read': return detail.preview ?? '';
-    case 'search': case 'web': return detail.output;
-    case 'mcp': case 'generic': return typeof detail.result === 'string' || detail.result.every((block) => block.type === 'text') ? resultText(detail.result) : '';
-    default: return '';
+    case 'shell': return <ShellDetail cell={cell} detail={detail} rest={rest} />;
+    case 'mcp': return <McpDetail cell={cell} detail={detail} rest={rest} />;
+    case 'generic': return <GenericDetail cell={cell} detail={detail} rest={rest} />;
+    case 'read': return <><ReadDetail detail={detail} />{rest}</>;
+    case 'search': return <><SearchDetail detail={detail} />{rest}</>;
+    case 'web': return <><WebDetail detail={detail} />{rest}</>;
+    default: return rest;
   }
 }
 
 export function LargeDetail({ cell, large }: { cell: Cell; large: Large }) {
   const { storeKey } = useTranscriptContext();
   const { state, retry } = useWhole(storeKey, large.events);
-  const head = headOf(cell);
   return (
-    <div className="transcript-generic" data-testid="large-result" data-state={state}>
-      {(cell.detail.kind === 'mcp' || cell.detail.kind === 'generic') && <Fields fields={fieldsOf(cell.detail.input)} />}
-      {cell.detail.kind === 'shell' && <Output text={cell.detail.command} />}
-      {head !== '' && <Output text={head} />}
-      <div className="transcript-spill" data-error={state === 'failed' ? '' : undefined}>
-        <span>{state === 'failed' ? LARGE.failed : state === 'too_large' ? LARGE.tooLarge(large.length) : LARGE.head(large.length)}</span>
-        {state === 'loading' && <QuietSpinner label={LARGE.loading} />}
-        {state === 'failed' && <button type="button" onClick={retry}>{LARGE.retry}</button>}
-      </div>
+    <div className="transcript-large" data-kind={cell.detail.kind} data-testid="large-result" data-state={state}>
+      <Beginning
+        cell={cell}
+        rest={
+          <div className="transcript-spill" data-error={state === 'failed' ? '' : undefined}>
+            <span>{state === 'failed' ? LARGE.failed : state === 'too_large' ? LARGE.tooLarge(large.length) : LARGE.head(large.length)}</span>
+            {state === 'loading' && <QuietSpinner label={LARGE.loading} />}
+            {state === 'failed' && <button type="button" onClick={retry}>{LARGE.retry}</button>}
+          </div>
+        }
+      />
     </div>
   );
 }

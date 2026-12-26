@@ -4,19 +4,18 @@
 // the top, and through the launch's first row on into the transcript's own pages (`HistoryPager`). What it has read
 // takes the light events' place in the store by id (`onContent`; reduce.ts `replaceEvents`), so nothing is hydrated again.
 //
-// It reads through `LaunchReads`, an opening and a range of content: `launchPages` answers them with the engine host's two
-// commands, for a session of this Mac, and what holds a session's view in main can answer the same two.
+// What was opened, and what came of the launch since where that could not be told an event at a time, is handed to it
+// (`opened`, `goesOn`) by the source, which hears both in their place among the session's events (lane-b/open-launch.ts).
 //
 // A call or a result too large for an opening or a page is a *head* (`model/cut.ts`): its cell is drawn and is not
 // waited for, and its rest is read once the reader opens it (`whole`). What else is too large for a page, a message with
 // a picture in it, is read by itself.
 import { createStore } from 'zustand/vanilla';
-import { CONTENT_MAX_BYTES, type ContentPage, type EventsSnapshot, type OpeningAnswer } from '@shared/ipc/schema/session';
+import { CONTENT_MAX_BYTES, type ContentPage, type OpeningAnswer } from '@shared/ipc/schema/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
-import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
-import { isLight, isUndrawn, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+import { isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
@@ -26,19 +25,17 @@ import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './typ
 /** How much content one step back asks for, and the most of a running turn read ahead of the reader. */
 export const CONTENT_STEP = 1024 * 1024;
 
-export interface LaunchReads {
-  /** The launch the session's host has, light, with the live events after `lastSeq` on their way; null when there is none to open so. */
-  opening(): Promise<OpeningAnswer | null>;
-  /** The whole events after `after` up to `through`, whole rows within `maxBytes`; null when the launch is not there any more. */
-  content(range: { launchId: string; after: number; through: number; maxBytes: number }): Promise<ContentPage | null>;
-}
+/** The whole events after `after` up to `through`, whole rows within `maxBytes`; null when the launch is not there any more. */
+export type ReadContent = (range: { launchId: string; after: number; through: number; maxBytes: number }) => Promise<ContentPage | null>;
+
+/** How many steps of what came while nobody could be told of it are read without being asked for: the reader had come that far. */
+const MISSED_STEPS = 4;
 
 const STALE = Symbol('the launch was opened again');
 
 export class LaunchPages implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
   private launchId: string | null = null; // null: the key was not opened light, and its pages are the pager's alone
-  private lastSeq = -1; // the last row of the launch its opening told
   private unread = new Map<EventId, LightEvent>(); // whose content is on its way, or will be, in order
   private heads = new Map<EventId, LightEvent>();
   private launch: readonly OpeningEvent[] = []; // as it was opened: where a message stands in it
@@ -54,55 +51,16 @@ export class LaunchPages implements OlderPages {
 
   constructor(
     private readonly pager: HistoryPager,
-    private readonly source: LaunchReads,
+    private readonly read: ReadContent,
     private readonly step = CONTENT_STEP,
   ) {
     pager.state.subscribe(() => this.tell());
   }
 
-  /**
-   * The key is read again: the launch's events as the store takes them, what was read of it before or came whole
-   * meanwhile (`live`) in the place of its light form, and the heads marked. Null when `session.events` is to answer:
-   * there is no light form to give, or the read failed, which that one asks again and says. `live` answers null once the
-   * hydration that asked is over: a late answer is not the key's.
-   */
-  async open(live: () => readonly SessionEvent[] | null): Promise<EventsSnapshot | null> {
-    this.forget(); // what is on its way belongs to the history this answer replaces
-    const { generation } = this;
-    const opening = await this.source.opening().catch(() => null);
-    const arrived = live();
-    if (opening === null || generation !== this.generation || arrived === null) return null;
-    const { launchId, lightThrough, light, ...answer } = opening;
-    const events: OpeningEvent[] = [...opening.events];
-    for (const { at, cuts } of light) if (events[at] !== undefined) events[at] = { ...events[at], light: cuts };
-    if (launchId === this.unreadable || events.some((event) => isLight(event) && event.seq === null)) return null;
-    this.lastSeq = answer.lastSeq;
-    return { ...answer, events: this.started(launchId, events, lightThrough, arrived), complete: true };
-  }
-
-  /**
-   * The live events the opening did not tell already. One that streamed while it was made comes again here, and what the
-   * opening leaves out of a finished block, its pieces, must not follow the block's end. Nor must the last of the launch
-   * before this one, its exit, which would end what runs now.
-   */
-  untold(events: readonly SessionEvent[]): SessionEvent[] {
-    const first = this.launch[0];
-    return events.filter((event) => {
-      const of = event.seq === null || this.launchId === null ? null : liveEventIdOf(event.id);
-      if (of === null) return true;
-      return of.launchId === this.launchId ? event.seq! > this.lastSeq : first === undefined || Date.parse(event.at) >= Date.parse(first.at);
-    });
-  }
-
-  /** The opening's events with what was read since in their place, for whoever keeps them after a wait of its own. */
-  asRead(events: readonly SessionEvent[]): SessionEvent[] {
-    return events.map((event) => (isLight(event) ? (this.kept?.events.get(event.id) ?? (this.heads.has(event.id) ? asHead(event) : event)) : event));
-  }
-
-  private forget(): void {
+  /** The key is read again: what is on its way belongs to the history the answer replaces, and until one is `opened` its pages are the pager's alone. */
+  forget(): void {
     this.generation += 1;
     this.launchId = null;
-    this.lastSeq = -1;
     this.brought = [];
     this.unread = new Map();
     this.heads = new Map();
@@ -113,16 +71,39 @@ export class LaunchPages implements OlderPages {
     this.tell();
   }
 
-  private started(launchId: string, opened: OpeningEvent[], lightThrough: number | null, live: readonly SessionEvent[]): SessionEvent[] {
+  /**
+   * The launch as it was opened: its events as the store takes them, what was read of it before in the place of its light
+   * form, and the heads marked. Null for one whose content could not be read, which `session.events` answers.
+   */
+  opened(opening: OpeningAnswer): SessionEvent[] | null {
+    const { launchId } = opening;
+    if (launchId === this.unreadable) return null;
     this.launchId = launchId;
-    this.launch = opened;
     if (this.kept?.launchId !== launchId) this.kept = { launchId, events: new Map() };
-    const { events: kept } = this.kept;
-    const arrived = new Map(live.map((event) => [event.id, event]));
+    return this.taken(opening);
+  }
+
+  /** What came of the launch after what the key holds, as `opened` gives it; null when the key holds another, or one that was not opened so. */
+  goesOn(opening: OpeningAnswer): SessionEvent[] | null {
+    if (this.launchId !== opening.launchId) return null;
+    const events = this.taken(opening);
+    void this.missed();
+    return events;
+  }
+
+  private async missed(): Promise<void> {
+    for (let steps = 0; steps < MISSED_STEPS && this.unread.size > 0; steps += 1) {
+      if ((await this.bring(() => this.newest([...this.unread.values()]), false)) !== 'read') return;
+    }
+  }
+
+  private taken({ events: all, light, lightThrough }: OpeningAnswer): SessionEvent[] {
+    const opened = marked(all, light);
+    this.launch = [...this.launch, ...opened];
     for (const event of opened) if (event.kind === 'tool.use') this.tools.set(event.toolUseId, event.toolName);
     const events = opened.map((event): SessionEvent => {
       if (!isLight(event) || isUndrawn(event)) return event;
-      const whole = kept.get(event.id) ?? arrived.get(event.id);
+      const whole = this.kept?.events.get(event.id);
       if (whole !== undefined) return whole;
       // the light events after `lightThrough` are light for their size, not their age
       if (event.seq! > (lightThrough ?? -1) && this.canStandAsHead(event)) return this.stand(event);
@@ -277,7 +258,7 @@ export class LaunchPages implements OlderPages {
   private async page(after: number, through: number, maxBytes: number): Promise<ContentPage> {
     const { generation, launchId } = this;
     if (launchId === null) throw STALE;
-    const page = await this.source.content({ launchId, after, through, maxBytes });
+    const page = await this.read({ launchId, after, through, maxBytes });
     if (generation !== this.generation) throw STALE;
     if (page === null || page.historyUnavailable === true) {
       if (page !== null) this.unreadable = launchId; // its journal is gone or unreadable: `session.events` answers what is left, and says what is not
@@ -331,17 +312,11 @@ function bytesOf(event: LightEvent): number {
   return cutLength(event) * (new TextEncoder().encode(held).length / held.length);
 }
 
-/** The pages of a session of this Mac, whose engine host has its launch. */
-export function launchPages(pager: HistoryPager, client: Pick<MawsBridge, 'invoke'>, appSessionId: AppSessionId): LaunchPages {
-  return new LaunchPages(pager, {
-    async opening() {
-      const result = await client.invoke('session.opening', { appSessionId });
-      return result.ok ? result.value.opening : null;
-    },
-    async content(range) {
-      const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value.page;
-    },
+/** The pages of an app session. */
+export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke'>, appSessionId: AppSessionId): LaunchPages =>
+  new LaunchPages(pager, async (range) => {
+    const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
+    if (result.ok) return result.value.page;
+    if (result.error.code === 'unknown_command') return null; // an engine host of an older build took the session over: it opens as one does there
+    throw new Error(result.error.message);
   });
-}

@@ -399,6 +399,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       w.remote = false;
       const client = agentWorkClient();
       w.offs.push(client.onEventBatch(id, ({ events }) => onBatch(id, events)));
+      w.offs.push(client.onLaunchLost(id, () => w.wire && startWire(id))); // RW5
       // The current status first, the launch check among it, so a relaunch while nobody watched resets the cursor
       // before any snapshot is read.
       w.initializing = true;

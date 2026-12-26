@@ -903,6 +903,12 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-spill button { padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--fg); }
 .transcript-spill button:hover { background: var(--bg-hover); }
 .transcript-spill[data-error] span { color: var(--danger); }
+/* RW5: a large result's beginning, each as high as what the whole one shows (LargeDetail.tsx) */
+.transcript-shell .transcript-output[data-beginning] { min-height: calc(11lh + 11px); overflow: hidden; }
+.transcript-shell > .transcript-spill { margin-bottom: 4px; padding: 3px 11px; }
+.transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]):has(.transcript-output) { position: relative; }
+.transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]) .transcript-output { min-height: 144px; }
+.transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]):has(.transcript-output) > .transcript-spill { position: absolute; inset: auto 1px 1px; padding: 4px 11px; border-radius: 0 0 var(--radius) var(--radius); background: var(--bg-raised); }
 
 /* A history that could not be loaded */
 .transcript-failed {
