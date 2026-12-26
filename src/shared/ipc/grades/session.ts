@@ -10,6 +10,8 @@ export const grades = {
   'session.launch': 'spawn',
   'session.status': 'view',
   'session.events': 'view',
+  'session.opening': 'view', // RW5
+  'session.content': 'view',
   'session.stop': 'manage',
   'session.pendingRequest': 'view',
   'session.pendingItems': 'view', // P5 O10 M8: the broker's items, as `session.pendingRequest` reads one

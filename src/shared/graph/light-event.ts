@@ -43,6 +43,12 @@ export type LightEvent = SessionEvent & { light: readonly CutText[] };
 export type OpeningEvent = SessionEvent | LightEvent;
 
 export const isLight = (event: OpeningEvent): event is LightEvent => 'light' in event;
+/** A light event without its mark, which crosses to a reader beside the events (`OpeningSchema`). */
+export function unmarked(event: LightEvent): SessionEvent {
+  const bare: Partial<LightEvent> = { ...event };
+  delete bare.light;
+  return bare as SessionEvent;
+}
 
 /** The kinds an opening leaves out: a request to the plugin surface is dead after 5 s, and no view draws one. */
 type LeftOut = 'plugin.ask';

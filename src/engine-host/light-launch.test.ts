@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { ev } from '../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../test/support/fixtures';
 import { launchOf } from '../../test/support/launches';
-import type { SessionEvent } from '@shared/graph/events';
-import { isLight, LARGE_HEAD, LIGHT_HEAD, type OpeningEvent } from '@shared/graph/light-event';
+import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
+import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../renderer/src/transcript/model/cells';
 import { rowsOf, withAllExpanded } from '../renderer/src/transcript/model/derive';
@@ -103,6 +103,7 @@ describe('an opening of a made-up launch', () => {
       const light = new LightLaunch(4096);
       light.push(events);
       const { events: opened } = light.opening();
+      for (const event of opened) expect(() => SessionEventSchema.parse(isLight(event) ? unmarked(event) : event), `${name}: ${event.kind} crosses as an event`).not.toThrow();
       const whole = read(events).state;
       expect(standingOf(read(opened).state), name).toEqual(standingOf(whole));
       const called = (state: TranscriptState) => [...state.turns.values()].map((turn) => [...artifactTitlesOf(turn.events)]); // which a later turn's rows read

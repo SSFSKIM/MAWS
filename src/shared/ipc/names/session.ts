@@ -42,6 +42,7 @@ export const commands = [
   'session.steer.sendNow', // UX wave U4a: a message that waits at the next step, sent now through the engine's own request
   'session.tellAgent', // the direct tell: the person's text to one of the session's agents, through the built-in mod
   'session.intent.prestart', 'session.intent.prestart.withdraw', // ticket 851, M3: the window's prestart of a New chat's engine
+  'session.opening', 'session.content', // RW5: a launch's every event, older ones light, and the whole ones of a range
 ] as const;
 
 // P4-AGG M4: the engine's own MCP sign-in, main's sign-in operation alone (src/services/connectors/sign-in.ts)
