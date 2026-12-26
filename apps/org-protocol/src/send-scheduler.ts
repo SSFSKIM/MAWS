@@ -4,7 +4,7 @@
 // the bytes wait here, in flows, and go to the connection only as fast as the other end says it took them.
 //
 // Classes. `live` (text, terminal bytes, the opening of what is on screen) goes before `bulk` (history, diffs, uploads,
-// forwarded bytes), and bulk has a turn after every LIVE_TURNS of live, so neither stops. Within a class the flows take
+// forwarded bytes), and bulk has its part after every LIVE_PARTS of live, so neither stops. Within a class the flows take
 // turns, each of about one part. What is small and no stream's (a control, an act, a receipt) never comes here
 // (sealed-channel.ts): it goes at once.
 //
@@ -35,10 +35,10 @@ export const PART_MIN = 8 * 1024;
 export const PART_MAX = 128 * 1024;
 /** The messages of one class part sent at once, at most: the other end holds what has come of each. */
 export const BEGUN_MAX = 8;
-/** Past the window, what live may still send: a keystroke's echo doesn't wait for bulk's bytes to be taken. */
+/** Past the window and a part over it, what live may still send: a keystroke's echo doesn't wait for bulk's bytes to be taken. */
 const LIVE_BEYOND = 16 * 1024;
-/** Bulk that waits gets a turn after this many of live. */
-const LIVE_TURNS = 4;
+/** Bulk that waits gets its turn after this many parts' bytes of live. */
+const LIVE_PARTS = 4;
 /** The shortest time is kept for this long to twice this long: a route may change under a connection. */
 const SHORTEST_MS = 10_000;
 
@@ -60,7 +60,8 @@ export class SendScheduler {
   readonly #later: (run: () => void, ms: number) => void;
   readonly #flows = new Map<string, Flow>();
   readonly #turns: Record<SendClass, Turns> = { live: { flows: [], begun: 0 }, bulk: { flows: [], begun: 0 } };
-  #liveTurns = 0;
+  /** The bytes of live that went since bulk had a turn. */
+  #liveBytes = 0;
   #held = 0;
   #nextId = 0;
   #ended = false;
@@ -185,19 +186,21 @@ export class SendScheduler {
     const { live, bulk } = this.#turns;
     const now = this.#now();
     const due = this.#due;
+    const part = Math.min(PART_MAX, Math.max(PART_MIN, Math.floor(this.#window / 16)));
     due.bytes = this.#pace === Infinity ? Infinity : Math.min(this.#pace * TARGET_MS, due.bytes + (now - due.at) * this.#pace);
     due.at = now;
     while (live.flows.length > 0 || bulk.flows.length > 0) {
-      const next = bulk.flows.length > 0 && (live.flows.length === 0 || this.#liveTurns >= LIVE_TURNS) ? 'bulk' : 'live';
-      const beyond = next === 'live' ? LIVE_BEYOND : 0;
+      const next = bulk.flows.length > 0 && (live.flows.length === 0 || this.#liveBytes >= LIVE_PARTS * part) ? 'bulk' : 'live';
+      const beyond = next === 'live' ? LIVE_BEYOND + part : 0;
       if (this.#sent - this.#taken >= (this.#draining ? this.#window / 4 : this.#window) + beyond) {
         this.#round.limited = true;
         return;
       }
       if (due.bytes <= -beyond) return this.#wake((1 - beyond - due.bytes) / this.#pace);
       const sent = this.#sent;
-      this.#turn(next);
+      this.#turn(next, part);
       due.bytes -= this.#sent - sent;
+      this.#liveBytes = next === 'live' ? this.#liveBytes + this.#sent - sent : 0;
     }
   }
 
@@ -212,12 +215,10 @@ export class SendScheduler {
   }
 
   /** One flow's turn: about a part of its messages, while they are of this class; then it goes behind the others. */
-  #turn(as: SendClass): void {
+  #turn(as: SendClass, part: number): void {
     const turns = this.#turns[as];
-    const part = Math.min(PART_MAX, Math.max(PART_MIN, Math.floor(this.#window / 16)));
     const fits = ({ queue: [{ bytes, at }] }: Flow) => at > 0 || bytes.length <= part || turns.begun < BEGUN_MAX;
     const [flow] = turns.flows.splice(turns.flows.findIndex(fits), 1); // one always does: what is begun is of a flow here
-    this.#liveTurns = as === 'live' ? this.#liveTurns + 1 : 0;
     for (let left = part; flow.queue[0]?.as === as && (left === part || flow.queue[0].bytes.length <= left); ) left -= this.#piece(flow, turns, left);
     if (flow.queue.length === 0) this.#flows.delete(flow.name);
     else this.#turns[flow.queue[0].as].flows.push(flow);
