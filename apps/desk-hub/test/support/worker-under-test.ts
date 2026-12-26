@@ -214,7 +214,7 @@ export class Registry extends DeployedRegistry {
   }
 
   private async withoutMoves(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
-    const answer = await super.policies({ ...request, snapshots: request.snapshots.map(({ move: _, ...snapshot }) => snapshot) });
+    const answer = await super.policies({ ...request, snapshots: request.snapshots.map((snapshot) => ({ ...snapshot, move: undefined })) });
     if (answer.ok) delete answer.value.taken;
     return answer;
   }

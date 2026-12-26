@@ -94,7 +94,7 @@ describe('what a build before moves kept', () => {
   };
 
   it("heals when the log is read back with its moves: a session left at the old machine, and one left unbound; a live snapshot binds neither", () => {
-    const { session: _, ...policy } = snap(A, 1);
+    const policy = { machine: A, audience: ['m'], policyRev: 1, created: at(1), owners: ['m'] };
     for (const kept of [policy, { unbound: true }]) {
       const cache = new PolicyCache(written({ [S]: kept }, ['p']), () => {});
       expect([cache.done('p'), cache.doneWithMoves('p')]).toEqual([true, false]);
