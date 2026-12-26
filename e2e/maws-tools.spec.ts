@@ -195,7 +195,7 @@ test('show_pane opens the Terminal in the panel, and the retired artifact pane a
     // record above here, and at the end of the case
     const words = (await chip('Linked plan').boundingBox())!;
     const y = words.y + words.height / 2;
-    await s.page.mouse.move(words.x + 4, y);
+    await s.page.mouse.move(words.x + 12, y); // past the first letter: Chromium starts no selection from its left half, whose caret is before the link
     await s.page.mouse.down();
     await s.page.mouse.move(words.x + words.width - 4, y, { steps: 6 });
     await s.page.mouse.up();
