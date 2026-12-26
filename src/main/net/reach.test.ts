@@ -333,6 +333,26 @@ describe('the reach (§E)', () => {
     expect(lines.slice(0, 2)).toEqual(['[reach] window open for 60 s (wake)', '[reach] window open for 60 s (network)']);
   });
 
+  it('opens the links’ own window for a launch or a loss: a wait through `links` is probed in it, and no other', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const { live, reach: subject } = reach();
+    subject.links.openWindow('loss');
+    expect([subject.windowOpen(), subject.links.windowOpen()]).toEqual([false, true]);
+    expect(await settled(subject.reachable(MACHINE))).toBe(false);
+    const link = subject.links.reachable(MACHINE);
+    vi.advanceTimersByTime(30_000);
+    subject.openWindow('wake');
+    const feed = subject.reachable(MACHINE);
+    vi.advanceTimersByTime(REACH_WINDOW_MS - 1); // the links' own closed at 60 s: the wake's still holds both
+    expect([await settled(link), await settled(feed)]).toEqual(['pending', 'pending']);
+    subject.links.openWindow('loss');
+    vi.advanceTimersByTime(1); // the wake's closes
+    expect([await settled(link), await settled(feed)]).toEqual(['pending', false]);
+    vi.advanceTimersByTime(REACH_WINDOW_MS);
+    expect(await settled(link)).toBe(false);
+    expect(live()).toEqual([]);
+  });
+
   it('answers its waiters false and destroys its probes at close(), and opens no window after it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { live, reach: subject } = reach();

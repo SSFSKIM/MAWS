@@ -7,7 +7,8 @@
 // - `pty.spawn`, `pty.attach`, `pty.kill` and `pty.listFor` are acts under the pty host's ledger (executor `pty-host`),
 //   built from the command's input; step-up is the link's `if-asked`, so a non-owner with a `shell` grant confirms each.
 // - A spawn or an attach that ran opens the pty's stream under its opId. The stream lives across the link's channels: one
-//   lost with its channel is opened again on the next from its offsets, under the same act, asking nothing; one refused
+//   lost with its channel is opened again on the next from its offsets, under the same act, asking nothing (so the link
+//   moves a quiet terminal between its routes: streams.ts' `busy`); one refused
 //   or closed `unavailable` or `busy` is opened again on a backoff; one the endpoint closed `behind` (this app took too
 //   little of its output) is opened again from its last offset once the renderer has taken what it was given; one whose
 //   act the machine no longer knows (`unknown`) runs a fresh `pty.attach` (a non-owner confirms again). `removed` (the
