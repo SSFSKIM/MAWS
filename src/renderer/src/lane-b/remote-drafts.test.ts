@@ -379,19 +379,33 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     expect(kept()).toBe('theirs, taken up');
   });
 
-  it('a draft sent or cleared there is not brought back, though something else here read what is kept meanwhile', async () => {
+  it('words typed over a draft sent or cleared there are saved as a new one, which a quit keeps, and said once', async () => {
     const { store, open, save, kept } = setup();
     store.put(doc('first'));
     await open();
     store.put(null);
     await readRemoteDraft(store.client, id);
     await save(draft('first, and ours'));
-    expect(kept()).toBeNull();
+    await save(draft('first, and more of ours'));
     expect(said()).toEqual([REMOTE_DRAFT_WORDS.clearedThere]);
+    relaunch(); // a quit: this window's memory and storage are gone
+    expect(await open()).toBe('first, and more of ours');
+    store.put(null);
+    await save(null); // cleared on both
+    expect(kept()).toBeNull();
+    expect(said()).toHaveLength(1);
+  });
+
+  it('a draft that appears between the clear there and the save here is refused all the same, and stays', async () => {
+    const { store, open, save, kept } = setup();
+    store.put(doc('first'));
+    await open();
+    store.put(null);
+    store.afterNextRead(() => store.put(doc('theirs'))); // the read that finds none
+    await save(draft('first, and ours'));
+    expect(kept()).toBe('theirs');
+    expect(said()).toEqual([REMOTE_DRAFT_WORDS.changedThere]);
     expect(await open()).toBe('first, and ours');
-    await save(null);
-    await save(draft('the next message'));
-    expect(kept()).toBe('the next message');
   });
 
   it('a send from here does not clear what another device wrote over the draft it sent', async () => {

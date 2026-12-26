@@ -82,7 +82,7 @@ describe('a session on another machine (finding 4)', () => {
   });
 
   // RW6, "Two devices, one draft"
-  it('with words here that another device’s draft must not be replaced by, puts the block with them and leaves that draft whole', async () => {
+  it.each(['wrote over', 'cleared'] as const)('with unsaved words here and a draft another device %s, leaves that one whole, or saves both where none is kept', async (elsewhere) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const store = over();
     store.put(EARLIER);
@@ -92,8 +92,9 @@ describe('a session on another machine (finding 4)', () => {
     void port.save({ doc: docOf([paragraph(textNode('newer words'))]), attachments: [], updatedAt: '2026-11-17T10:30:00.000Z' });
     await settle();
     await store.held(SET)[0]!.answer(TIMEOUT); // never landed
-    store.put(docOf([paragraph(textNode('from another device'))]));
-    expect(await attach(store).done).toEqual(refused('unsaved'));
+    store.put(elsewhere === 'cleared' ? null : docOf([paragraph(textNode('from another device'))]));
+    expect(await attach(store).done).toEqual(elsewhere === 'cleared' ? added : refused('unsaved'));
+    if (elsewhere === 'cleared') return holdsOnce(store.doc(), 'newer words');
     expect(textOf(store.doc())).toBe('from another device');
     const here = (await port.load()) as Draft;
     holdsOnce(here.doc as ComposerDoc, 'newer words');

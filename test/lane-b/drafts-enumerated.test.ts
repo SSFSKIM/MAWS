@@ -25,8 +25,10 @@
 // RW6 ("Two devices, one draft"): every order of up to four of those and two more, another device of the member's
 // writing over what is kept (`theirs`) and sending or clearing it (`theirClear`), with at least one of the two in it.
 // Then, whatever comes:
-//   (iii) what the other device left is what is kept, until this window has shown it (a `read` that loads it), and
-//   (iv) the newest typed here is kept there, or was (so the other device saw it), or is still this window's own.
+//   (iii) a draft the other device left is what is kept, until this window has shown it (a `read` that loads it); where
+//   it sent or cleared the draft, what is kept is none or the newest typed here; and
+//   (iv) the newest typed here outlives a quit: it is kept there, or was as the other device wrote or cleared (so that
+//   device saw it). Only under a draft the other device left may it be this window's own instead.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,7 +147,6 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
       held = attachmentsOf(loaded === UNREAD ? null : loaded); // a draft not read restores nothing, as the composer does
       if (loaded === UNREAD) return;
       tookRemoteDraft(app, loaded);
-      if (loaded === null) fromNone = true;
       if (other === undefined || textOf(loaded) !== other) return;
       newest = other; // the box shows what the other device left
       other = undefined;
@@ -156,8 +157,7 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   let typed = 0;
   let cleared = false;
   let other: string | null | undefined; // what the other device left there and this window hasn't shown
-  let fromNone = false; // what is typed here starts from no draft: the box was cleared, or opened on none, and none of its text was kept since
-  const wereKept = new Set<string | null>(['kept there']);
+  const seen = new Set<string | null>(); // what was kept as the other device wrote or cleared
   await port.load(); // the composer opens
   await settle();
   for (const event of events) {
@@ -168,11 +168,11 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
     } else if (event === 'clear') {
       newest = null;
       cleared = true;
-      fromNone = true;
       held = [];
       port.save(null);
     } else if (event === 'theirs' || event === 'theirClear') {
       typed += 1;
+      seen.add(textOf(index.drafts.get(bare, READER)));
       other = event === 'theirs' ? `theirs ${typed}` : null;
       index.drafts.set(bare, other === null ? null : draftOf(other, typed), READER);
     } else if (event === 'read') await port.load();
@@ -187,9 +187,6 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
       await m.land();
     }
     await settle();
-    const now = textOf(index.drafts.get(bare, READER));
-    wereKept.add(now);
-    if (now !== null && now === newest) fromNone = false;
   }
   // every act lands: those out on time (and what the queue sends after them), then the late ones, then what the queue
   // sends again once its retry is due, until nothing is out
@@ -210,12 +207,10 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   const keptText = textOf(kept);
   const violations: string[] = [];
   if (events.some((event) => (THEIRS as readonly Event[]).includes(event))) {
-    const here = unsavedRemoteDraft(app);
-    // none here and none there is one version, whoever cleared last: what is typed on it replaces nothing
-    const agreed = other === null && fromNone && keptText === newest;
-    if (other !== undefined && keptText !== other && !agreed) violations.push(`(iii) kept ${JSON.stringify(keptText)}, theirs ${JSON.stringify(other)}`);
+    const here = typeof other === 'string' ? textOf(unsavedRemoteDraft(app)) : null; // a quit ends it
+    if (other !== undefined && keptText !== other && !(other === null && keptText === newest)) violations.push(`(iii) kept ${JSON.stringify(keptText)}, theirs ${JSON.stringify(other)}`);
     if (other === undefined && keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
-    if (newest !== null && keptText !== newest && !wereKept.has(newest) && textOf(here) !== newest) violations.push(`(iv) ${JSON.stringify(newest)} is nowhere`);
+    if (newest !== null && keptText !== newest && !seen.has(newest) && here !== newest) violations.push(`(iv) ${JSON.stringify(newest)} is nowhere`);
     return violations;
   }
   if (keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
