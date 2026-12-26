@@ -184,7 +184,10 @@ export const REQUEST_RETRY_MS = 1_000; // the wait before a failed `attention.re
 
 // RW1: an item's id names its request alone (`${app}:${requestId}`), which a replacement (a later launch asking again)
 // reuses; the moment it was raised tells one incarnation from the next, and stays the same however often a list says it.
-export const incarnationOf = (item: AttentionItem): string => JSON.stringify([item.id, item.createdAt, item.request.toolUseId]);
+// Desk web also uses the question stepper. Its bridge cards have only an id, already scoped to machine,
+// session and request. Keep that key distinct from a MAWS request even if their ids are identical.
+export const incarnationOf = (item: AttentionItem | Pick<AttentionItem, 'id'>): string =>
+  'request' in item ? JSON.stringify([item.id, item.createdAt, item.request.toolUseId]) : JSON.stringify([item.id]);
 
 // An answer can be uncertain even with a definite refusal on the next try. Keep the previous possibility, not
 // a chain of retries. "unsure" is retryable (lane A, or asked again); RW1's "unconfirmed" is not.
