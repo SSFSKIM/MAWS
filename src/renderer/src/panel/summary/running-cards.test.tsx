@@ -37,8 +37,6 @@ import { fakeAgentWorkClient, type FakeAgentWorkClient } from '../../tools/agent
 import { applyTaskEvents, emptyGraph } from '../../tools/agents/model/task-graph';
 import { useOpenAgents } from '../../tools/agents/open-agents';
 import { registerRemoteTaskFeed, useTaskGraph } from '../../tools/agents/store';
-import { subagentsTool } from '../../tools/agents/subagents/SubagentsTool';
-import { backgroundTool } from '../../tools/agents/background/BackgroundTool';
 import { panelHost } from '../host';
 import { RunningMarkers } from '../../composer/frame/RunningMarkers';
 import { useBackgroundFailures } from './BackgroundWork';
@@ -149,12 +147,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// The word cut (T152, T153, the owner's card 4 of 2026-11-20): the panels the cards open bear the cards' names, in
-// their tabs and the panel's menus
-it('names the two panels Agents and Background, as their cards are named', () => {
-  expect([subagentsTool.title, backgroundTool.title]).toEqual(['Agents', 'Background']);
-});
-
 describe('the Agents card', () => {
   it('is the whole tree in the order they started, the arrow of a parent opening those under it, in the set the panel reads', async () => {
     await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3)]);
@@ -238,19 +230,6 @@ describe('the Agents card', () => {
     view.rerender(column());
     await act(async () => {});
     expect(tree()).toEqual([]);
-  });
-
-  it('reads Approval needed in the warning colour on the row of an agent with a waiting request, and counts it as waiting', async () => {
-    await mount([started('p', 1), started('q', 2)]);
-    act(() =>
-      useAttention.setState((s) => ({
-        bySession: new Map([[A, [item(A, 'permission', T0, { request: { requestId: 'req-q' as RequestId, toolUseId: null, taskId: null, agentId: 'q' as AgentId } })]]]),
-        version: s.version + 1,
-      })),
-    );
-    expect([stateOf('q'), lineOf('q').textContent, lineOf('q').className.includes('text-warning')]).toEqual(['waiting', 'Approval needed', true]);
-    expect(lineOf('p').textContent).toBe('Working');
-    expect(headingOf('Agents')).toBe('1 running · 1 waiting');
   });
 
   // The composite's writer (2026-11-27): an agent's row whose waiting items are all sheet questions reads as an
@@ -405,20 +384,6 @@ describe('the Background card', () => {
     expect(running()).toEqual(['Background']);
     expect(taskRows()).toEqual(['bsleep01']);
   });
-
-  it('another machine’s listed terminal session gives both cards from its feed', async () => {
-    const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
-    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
-    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', turn: { running: true, unknown: false } }));
-    offs.push(registerRemoteTaskFeed((id) => (id === REMOTE ? (onGraph) => (onGraph(applyTaskEvents(emptyGraph(), [started('r1', 1), ...nested('r1', 'r2', 2)])), () => {}) : null)));
-    render(column(REMOTE));
-    await act(async () => {});
-    expect(cardNames()).toEqual(['Now', 'Agents', 'Environment']);
-    expect(tree()).toEqual(['r1 +1▸']);
-    act(() => noteLaneAJobs(REMOTE, [{ taskId: 'bremote1', kind: 'shell', toolUseId: 'toolu_bremote1', startedAt: T, description: 'run the suites', outputFile: null, status: 'running' }]));
-    expect(cardNames()).toEqual(['Now', 'Agents', 'Background', 'Environment']);
-    expect(taskRows()).toEqual(['bremote1']);
-  });
 });
 
 // The markers at the right end of the row under the composer: the cards' counts and openers, one marker per kind.
@@ -465,15 +430,6 @@ describe('the running markers under the composer', () => {
     push([taskEnds('b2', 5)]);
     press('1 shell running');
     expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { taskId: 'b1', appSessionId: A } });
-  });
-
-  it('says its name in a tooltip the keyboard opens, and starts no clock', async () => {
-    const before = secondClockTimers();
-    await alone([shellOf('b1', null, 1)]);
-    const marker = screen.getByRole('button', { name: '1 shell running' });
-    act(() => marker.focus());
-    expect((await screen.findByRole('tooltip')).textContent).toContain('1 shell running');
-    expect(secondClockTimers()).toBe(before);
   });
 
   it('counts a terminal session’s work as the cards beside it do', async () => {

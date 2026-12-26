@@ -2,11 +2,11 @@
 // built here behind C3's handshake prelude, as C7's `c7-replay.ts` builds its turns, but under a session id of the
 // case's own, so a parent, its side thread and a promoted thread bind distinct ids (M3's replay seam pins the id the
 // journal's spawn row and `system/init` name). The frames are the probes' own, re-addressed: the init of
-// `pass2/auto-routed`, the assistant text and result of `pass2/bash-context-echoed`, the open tool call and its result of
-// `pass3/steer-next` (the shape a `next` steer is delivered into), and the side questions of
+// `pass2/auto-routed`, the assistant text and result of `pass2/bash-context-echoed`, a tool call and its result of
+// `pass3/steer-next`, and the side questions of
 // `pass3/p1-side-question-session` copied whole. The replay matches a `user` write by type and a control request by
 // its request, so what MAWS writes as a prompt is its own, and `rename_session` is recorded exactly as `finishBinding`
-// writes it. `seedTranscript` writes what the engine itself would leave in its store, for the disk-only cases.
+// writes it. `seedTranscript` writes what the engine itself would leave in its store.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -195,16 +195,6 @@ export class SideJournal {
     this.push('in', { type: 'control_response', response: { subtype: 'success', request_id: requestId } });
   }
 
-  // A Bash call the turn is waiting on (`pass3/steer-next` seq 38): a turn is running until its result arrives.
-  toolCall(prompt: string): void {
-    this.push('in', swapped(frameOf(STEER_NEXT, 38), { [RECORDED.steer.session]: this.sessionId, [RECORDED.steer.prompt]: prompt }));
-  }
-
-  // The tool's result (seq 44), which is the tool boundary a `next` steer is folded in at.
-  toolResult(): void {
-    this.push('in', swapped(frameOf(STEER_NEXT, 44), { [RECORDED.steer.session]: this.sessionId }));
-  }
-
   // P2-E1 (M2): a tool call the engine asks permission for, allowed: the assistant's `tool_use` (seq 38's frame, its
   // tool, id and input swapped), the engine's `can_use_tool` and the host's `allow` the replay holds at (the shapes of
   // `pass3/p1-maws-artifacts` seq 154 and 157; the replay compares the response's request id and behaviour), then the
@@ -220,19 +210,6 @@ export class SideJournal {
     const result = swapped(frameOf(STEER_NEXT, 44), { [RECORDED.steer.session]: this.sessionId }) as Frame & { message: Frame };
     this.push('in', { ...result, uuid: this.uuid(), message: { role: 'user', content: [{ tool_use_id: toolUseId, type: 'tool_result', content: output, is_error: false }] }, tool_use_result: { stdout: output, stderr: '', interrupted: false, isImage: false, noOutputExpected: false } });
     return toolUseId;
-  }
-
-  // The question sheet's C6.2 (M4): a call of sminos's tool in the sheet's form, which the engine runs without asking
-  // MAWS anything (sminos's own MCP server answers it): the assistant's `tool_use` of `mcp__sminos__AskUserQuestion` with
-  // `input` (seq 38's frame, its tool, id and input swapped, as `permission` makes it), then its result, `result` as the
-  // tool's text (seq 44's frame), which the transcript's row reads for the ids it confirmed ("Added q1, q2.").
-  sheetCall(prompt: string, toolUseId: string, input: Record<string, unknown>, result: string): void {
-    const call = swapped(frameOf(STEER_NEXT, 38), { [RECORDED.steer.session]: this.sessionId, [RECORDED.steer.prompt]: prompt }) as Frame & { message: Frame };
-    const use = { type: 'tool_use', id: toolUseId, name: 'mcp__sminos__AskUserQuestion', input, caller: { type: 'direct' } };
-    this.push('in', { ...call, uuid: this.uuid(), message: { ...call.message, content: [use] }, wire_tool_inputs: { [toolUseId]: input } });
-    const done = swapped(frameOf(STEER_NEXT, 44), { [RECORDED.steer.session]: this.sessionId }) as Frame & { message: Frame };
-    const text = [{ type: 'text', text: result }];
-    this.push('in', { ...done, uuid: this.uuid(), message: { role: 'user', content: [{ tool_use_id: toolUseId, type: 'tool_result', content: text }] }, tool_use_result: text });
   }
 
   // P2-E1 (M5): a call of the `maws` server's tool `name`, asked and allowed as `permission` asks, then served by the
@@ -297,21 +274,13 @@ export class SideJournal {
     };
   }
 
-  // A `next` steer written into the running turn (seq 46's shape), and the engine's `queued` for it.
-  steer(): string {
-    const uuid = this.uuid();
-    this.push('out', { type: 'user', uuid, message: { role: 'user', content: '(written by MAWS)' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'next' });
-    this.push('in', { type: 'command_lifecycle', command_uuid: uuid, state: 'queued', uuid: this.uuid(), session_id: this.sessionId });
-    return uuid;
-  }
-
   // Rows of `pass3/p1-side-question-session`, whole, under this journal's session id (their request ids are remapped by
-  // the transport); `answers` swaps a recorded string for a scene's own (UX wave U6b-4b: an answer that holds a path).
-  sideQuestions(seqs: number[], answers: Record<string, string> = {}): void {
+  // the transport).
+  sideQuestions(seqs: number[]): void {
     const rows = rowsOf(SIDE_QUESTIONS);
     for (const seq of seqs) {
       const row = rows.find((r) => r.seq === seq)!;
-      this.push(row.direction, swapped(row.frame, { ...answers, [RECORDED.side.session]: this.sessionId }));
+      this.push(row.direction, swapped(row.frame, { [RECORDED.side.session]: this.sessionId }));
     }
   }
 

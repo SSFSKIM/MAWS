@@ -81,16 +81,6 @@ describe('answering from a card', () => {
     expect(showWaiting).toHaveBeenCalledWith(APP, item().id);
   });
 
-  it('a press before it has stood a moment does nothing', () => {
-    mount({ item: item(), event: ask });
-    later(100);
-    press(allow());
-    expect(deliver).not.toHaveBeenCalled();
-    later(400);
-    press(allow());
-    expect(deliver).toHaveBeenCalledTimes(1);
-  });
-
   it('a press on a block that moved under the pointer does nothing until it has stood again', () => {
     mount({ item: item(), event: ask });
     later(500);

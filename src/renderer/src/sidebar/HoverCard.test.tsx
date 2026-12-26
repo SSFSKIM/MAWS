@@ -358,10 +358,11 @@ describe('answering a waiting question from the hover card', () => {
     return screen.findByRole('dialog', { name: title });
   };
 
-  it('keeps the question draft when the card closes, sharing it with the question sheet', async () => {
+  it('offers no reply field, which would queue a message and leave the question waiting; keeps the draft when the card closes, sharing it with the question sheet', async () => {
     applyAskEvents(id, [event]);
     let card = await open();
     await userEvent.click(await within(card).findByRole('radio', { name: 'Blue' }));
+    expect(within(card).queryByRole('button', { name: 'Send reply' })).toBeNull();
     await userEvent.type(within(card).getByRole('textbox', { name: 'What title?' }), 'Keep this answer');
     await userEvent.click(screen.getByRole('searchbox'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull());

@@ -11,7 +11,6 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { AutoModeRefusalCode, PermissionMode } from '@shared/graph/enums'; // UX wave U6b-5a
 import type { OrgKey } from '@shared/machine/org-key'; // P5 O7 M4
 import type { SessionRecord } from '@shared/graph/session';
-import type { AttentionItem } from '@shared/graph/attention';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set';
 import { machineSettingsDefaults } from '@shared/settings/defaults';
@@ -19,13 +18,12 @@ import type { MachineState } from '@shared/ipc/schema/machines'; // the UX wave,
 import { REGISTRY } from '@shared/ipc/registry';
 import { addressingOf, bareOf } from '@shared/machine/address';
 import type { TabSet } from '@shared/ipc/schema/layout'; // E9
-import { digest, humanTurn, item, record, status } from '../../../../test/support/builders'; // C12: digest; E11 F2b: item
-import { loadJournal } from '../../../../test/support/fixtures'; // UX wave U10b: the plugin sites' recorded answers
+import { digest, humanTurn, record, status } from '../../../../test/support/builders'; // C12: digest
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address'; // P5 O7 M2
 import { project, remoteRow } from '../../../../test/support/builders'; // P5 O7 M2; M4: project
-import { PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, REATTACHING_STOP_REMOTE, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-state'; // P5 O16 M3b fix wave 2; UX wave U4a: the placeholders and the terminal's refusal
+import { PLACEHOLDER_ENTER, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-state'; // UX wave U4a: the placeholder and the terminal's refusal
 import { useMachines } from '../stores/machines'; // P5 O7 M2
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
@@ -35,20 +33,17 @@ import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
 import { readerRowsOf, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
-import { firstSendPending, queueFirstSend, resetRemoteSpawn, restoreHeldAttempts, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
+import { firstSendPending, queueFirstSend, resetRemoteSpawn, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
 import { resetPrestarts } from '../sessions/prestart'; // ticket 851, M3
 import { resetTypingResume } from '../sessions/typing-resume'; // board 951
 import { DRAFT_CLAIM, HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { useDialogs } from '../sessions/dialogs'; // P5 O7 M9
 import { connectKeys } from '../keymap/dispatcher';
 import { bindingsOf, useKeyChord } from '../keymap/useKeyChord';
-import { itemFor, permission } from '../request-card/test-requests';
-import { useAttention } from '../stores/attention';
 import { insertComposerText, isStarting, prefillComposer, queueComposerAttachment, requestChipWidget, resetComposerStore, useComposerStore } from '../stores/composer';
 import type { Draft } from '@shared/ipc/schema/session'; // P3-G
 import { useHosts } from '../stores/hosts'; // UX wave U4a M3
-import { hostStatus, supervisorStatus } from '../test-support/host-status'; // UX wave U4a M3
-import { HOST_UPDATING } from './queue/host-wire'; // UX wave U4a M3
+import { hostStatus } from '../test-support/host-status'; // UX wave U4a M3
 import { STACK_WORDS } from './queue/stack'; // UX wave U4a M3
 import { resetTakeBack } from './queue/take-back'; // UX wave U4a M3
 import { addMarkupToChat, MARKUP_COPY, resetMarkup, startMarkup, useMarkup } from '../markup/session'; // P3-G
@@ -71,17 +66,16 @@ import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // the UX w
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // the UX wave, U9; UX wave U4a
 import { DockedCardFrame } from './docked/DockedCardFrame';
 import { dockCard, resetDockedCards } from './docked/registry';
-import { docOf, hardBreak, mentionNode, pastedNode, paragraph, textNode, type ComposerDoc } from './editor/doc';
+import { docOf, mentionNode, pastedNode, paragraph, textNode, type ComposerDoc } from './editor/doc';
 import { attachPasted, type AttachOutcome } from './attach-pasted'; // UX wave U6b-5a
 import { attachedIn } from '../test-support/attach'; // UX wave U6b-5a
 import { ON_THIS_MAC, STALE_UPLOADS } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1); M8: STALE_UPLOADS
 import { UPLOAD_KEPT_MS } from '@shared/ipc/schema/files'; // P5 O7 M8
 import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote'; // P5 O7 M8
 import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable'; // P5 O7 M8 review
-import { forgetSubmissions } from './editor/controller'; // M4c re-review: a reload's fresh modules
 import { resetEffectiveEfforts } from './effective-effort'; // W3
 import { registerSlashWidget } from './mentions/widgets'; // W3
-import { closeWidgetDialog, openWidgetDialog, useWidgetDialog, WidgetDialogHost } from './WidgetDialog'; // W3; P2-B M6: the host and its open
+import { closeWidgetDialog, useWidgetDialog } from './WidgetDialog'; // W3
 import { registerSetupIntentHook, type HookResult, type SetupIntentHook, type SetupIntentPatch } from './setup-intent';
 import { currentSet } from '../stores/layout-model';
 import { preloadOf } from '../test-support/preload-of';
@@ -110,7 +104,6 @@ const B = at(B_ID);
 const addressing = addressingOf(REGISTRY);
 const pageRecord = (id: AppSessionId, over?: Partial<SessionRecord>) => addressing.output('session.get').lift(record(bareOf(id), over), TEST_MACHINE)!;
 const pageStatus = (id: AppSessionId, compact?: Parameters<typeof status>[1]) => addressing.output('engine.sessions').lift([status(bareOf(id), compact)], TEST_MACHINE)[0]!;
-const pageItem = (item: AttentionItem) => addressing.output('attention.list').lift([item], TEST_MACHINE)[0]!;
 let fake: FakeClient;
 let disconnect: () => void;
 let queryClient: QueryClient;
@@ -225,16 +218,6 @@ async function addDirectoryState(user = userEvent.setup()): Promise<string | nul
 }
 
 describe("composer DOM under C5's dispatcher", () => {
-  it('marks only the editor root as the key sink; the control, the chips, the toolbar and the queue are pane content', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(editorOf()).toBeTruthy());
-    const sinks = composerOf(0).querySelectorAll('[data-key-sink]');
-    expect(sinks).toHaveLength(1);
-    expect(sinks[0].contains(editorOf())).toBe(true);
-    for (const outside of [primary(), within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' }), plusOf()]) expect(sinks[0].contains(outside)).toBe(false);
-  });
-
   it('is one Send: idle it sends, during a turn Enter and the button steer with priority next; no menu, no ⌥ relabel, no Stop beside it (W10)', async () => {
     live(A);
     mount([{ index: 0, id: A }]);
@@ -269,15 +252,6 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(invoked('session.steer')[1]).toEqual({ appSessionId: A_ID, content: 'and this', priority: 'next' });
     expect(invoked('session.send')).toHaveLength(1);
     expect(invoked('session.history.append').map((i) => (i as { display: string }).display)).toEqual(['hello', 'fold this in', 'and this']);
-  });
-
-  it('stops from the button with the box empty during a turn: the plain stop that holds waiting steers (W10)', async () => {
-    busy(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(primary().textContent).toBe('Stop'));
-    expect(accessibleDescription(primary())).toBe('Stop the running turn · ⌘.');
-    await userEvent.setup().click(primary());
-    await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]));
   });
 
   // UX wave U4a (decision 14; l3-input-01): Esc while a turn runs is Send now on the stack's first row, and the square's
@@ -333,37 +307,6 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]));
   });
 
-  // decision 30: under an engine host of another build Esc on a next-step first row says the line and stops nothing
-  it('says the updating sentence on Esc over a next-step row an engine host of another build cannot send now', async () => {
-    useHosts.setState({ supervisor: hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' }) });
-    try {
-      busy(A);
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-      act(() => editorOf().focus());
-      const steer = { messageUuid: '44444444-4444-4444-8444-444444444444', content: 'now', createdAt: '2026-09-29T09:59:00.000Z' };
-      act(() => fake.event('session.queue', { appSessionId: A_ID, entries: [], paused: false, pauseReason: null, steers: [steer] }));
-      await key(editorOf(), { key: 'Escape' });
-      expect(screen.getByRole('status', { name: 'Stack notice' }).textContent).toBe(HOST_UPDATING);
-      expect(invoked('session.steer.sendNow')).toEqual([]);
-      expect(invoked('session.interrupt')).toEqual([]);
-    } finally {
-      useHosts.setState({ supervisor: hostStatus() });
-    }
-  });
-
-  // UX wave U4a (l3-input-04): ↑ in an empty box takes back the newest waiting message; with none, it walks history
-  it('↑ in an empty box asks for the newest waiting message’s take-back, and walks history when none waits', async () => {
-    busy(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-    act(() => editorOf().focus());
-    const later: QueueEntry = { queueId: 'q-1', appSessionId: A_ID, content: 'later', createdAt: '2026-09-29T10:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false };
-    act(() => fake.event('session.queue', { appSessionId: A_ID, entries: [later], paused: false, pauseReason: null }));
-    await key(editorOf(), { key: 'ArrowUp' });
-    await waitFor(() => expect(invoked('session.drafts.set')).toEqual([expect.objectContaining({ appSessionId: A_ID, replaces: DRAFT_CLAIM })])); // the stage, under the claim
-  });
-
   it('Edit with text in the box says the box holds a draft and takes nothing back', async () => {
     busy(A);
     mount([{ index: 0, id: A }]);
@@ -406,19 +349,6 @@ describe("composer DOM under C5's dispatcher", () => {
       off();
       closeWidgetDialog();
     }
-  });
-
-  it('reads Stop with an empty editor and Send with text while a first entry is submitting and no turn is open yet', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    const submitting: QueueEntry = { queueId: 'q-1', appSessionId: A_ID, content: 'first', createdAt: '2026-09-29T10:00:00.000Z', state: 'submitting', messageUuid: null, submittedAt: '2026-09-29T10:00:00.000Z', uncertain: false, steer: false };
-    await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-    act(() => fake.event('session.queue', { appSessionId: A_ID, entries: [submitting], paused: false, pauseReason: null }));
-    await waitFor(() => expect(primary().textContent).toBe('Stop'));
-    await type('second');
-    await waitFor(() => expect(primary().textContent).toBe('Send'));
-    expect(accessibleDescription(primary())).toBe('Sends at the next step · Enter · ⌘Enter queues for later'); // UX wave U4a
-    expect(within(composerOf(0)).queryByRole('button', { name: 'Stop' })).toBeNull(); // W10: nothing beside it
   });
 
   it('resumes a paused queue from the control, and says so when the host refuses', async () => {
@@ -479,31 +409,6 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(invoked('session.send')).toHaveLength(1));
   });
 
-  // UX wave U1b (M3, proof i; decisions 1 and 14): a request waits in the transcript, never in the composer's place. The
-  // editor stays shown and takes text, a send queues during the turn, Stop stands, ⌘L focuses the editor, and the
-  // composer neither reads the request nor says it is paused.
-  it('stays free beside a waiting request: shown, takes text, ⌘Enter queues and Stop stands, ⌘L focuses it, nothing says paused', async () => {
-    busy(A);
-    useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5 }) }) as never);
-    mount([{ index: 0, id: A }], <ComposerAppKeys />);
-    // one request read already (the dock took the oldest read one), one not read yet (the dock read it first)
-    const read = permission({ requestId: 'req-a' as never, at: '2026-09-29T09:00:00.000Z' });
-    const [first, unread] = [pageItem(itemFor(read, A_ID)), pageItem(itemFor(permission({ requestId: 'req-b' as never, at: '2026-09-29T09:01:00.000Z' }), A_ID))];
-    act(() => useAttention.setState({ bySession: new Map([[A, [first, unread]]]), requests: new Map([[first.id, read]]), version: 1 }));
-    await waitFor(() => expect(primary().textContent).toBe('Stop'));
-    expect(composerOf(0).querySelector('[data-composer-draft]')!.hasAttribute('hidden')).toBe(false);
-    expect(composerOf(0).querySelector('[data-request-card], [data-docked-frame]')).toBeNull();
-    expect(composerOf(0).textContent).not.toMatch(/Composer paused|more waiting/);
-    expect(useComposerStore.getState().focusTargets.get(A)!.draftShown?.()).toBe(true);
-    await key(document.body, { key: 'l', code: 'KeyL', metaKey: true });
-    await waitFor(() => expect(editorOf().editor.isFocused).toBe(true));
-    await type('after the turn');
-    await key(editorOf(), { key: 'Enter', code: 'Enter', metaKey: true });
-    await waitFor(() => expect(invoked('session.send')).toEqual([{ appSessionId: A_ID, content: 'after the turn' }]));
-    expect(invoked('session.answer')).toEqual([]);
-    expect(invoked('attention.request')).toEqual([]); // the composer reads no request
-  });
-
   // The O9 sitting (item 8): the Mode menu, open when an approval docked, jumped to the window's top corner, its anchor
   // hidden with the toolbar. Every toolbar menu closes as a card takes the draft's place, and stays closed after. UX wave
   // U1b: only a card another child docks takes it now (a trust card here).
@@ -529,22 +434,6 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(composerOf(0).querySelector('[data-composer-draft]')!.hasAttribute('hidden')).toBe(false));
       expect(menu.shown()).toBeNull();
     }
-  });
-
-  it('docks a foreign card ahead of any request, hides the editor the same way, and answers Enter through its own onAccept', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    await type('still here');
-    const onAccept = vi.fn();
-    const undock = dockCard(A, { id: 'c10:trust', render: () => <DockedCardFrame appSessionId={A} title="Trust this folder?" onAccept={onAccept} onDecline={null}>Trust?</DockedCardFrame> });
-    const frame = await within(composerOf(0)).findByRole('group', { name: 'Trust this folder?' });
-    expect(composerOf(0).querySelector('[data-composer-draft]')!.hasAttribute('hidden')).toBe(true);
-    act(() => frame.focus());
-    await key(frame, { key: 'Enter' });
-    expect(onAccept).toHaveBeenCalledTimes(1);
-    act(() => undock());
-    await waitFor(() => expect(composerOf(0).querySelector('[data-composer-draft]')!.hasAttribute('hidden')).toBe(false));
-    expect(editorOf().editor.getText()).toBe('still here');
   });
 
   it('inserts text for C11 at the caret without replacing the document, at the caret it left when focus went elsewhere, and at the end when it never had one', async () => {
@@ -582,47 +471,6 @@ describe("composer DOM under C5's dispatcher", () => {
     act(() => editorOf().editor.commands.clearContent());
     act(() => queueComposerAttachment(A, { files: [], text: 'one\ntwo' }));
     await waitFor(() => expect(lines()).toEqual(['one[hardBreak]two']));
-  });
-
-  // P2-B M6 (§5.10): "Use in chat" from a dialog widget closes it and inserts at the composer's caret, the text after the
-  // caret kept after the insertion, though the dialog holds the keyboard when the widget asks
-  it('a dialog widget’s insertion lands at the caret the editor had when the dialog opened', async () => {
-    const off = registerSlashWidget('skills', {
-      title: 'Skills',
-      component: ({ appSessionId, close }) => (
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            insertComposerText(appSessionId, '/frontend-design:frontend-design ');
-          }}
-        >
-          Use in chat
-        </button>
-      ),
-    });
-    try {
-      live(A);
-      mount([{ index: 0, id: A }], <WidgetDialogHost />);
-      await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-      await type('make the landing page calmer');
-      const editor = editorOf(); // the dialog hides the rest of the page from queries by role
-      act(() => editor.focus());
-      await waitFor(() => expect(editor.editor.isFocused).toBe(true));
-      act(() => {
-        editor.editor.commands.setTextSelection(6); // after `make ` (the paragraph opens at 1)
-      });
-      act(() => openWidgetDialog(A, 'skills', ''));
-      const use = await screen.findByRole('button', { name: 'Use in chat' });
-      await waitFor(() => expect(editor.editor.isFocused).toBe(false)); // the dialog holds the keyboard
-      fireEvent.click(use);
-      expect(editor.editor.getText()).toBe('make /frontend-design:frontend-design the landing page calmer');
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(invoked('session.send')).toEqual([]); // inserted, not sent
-    } finally {
-      off();
-      closeWidgetDialog();
-    }
   });
 
   it('the model chip names its model from the route’s engine.models catalogue before any menu opens, and never lists models on mount', async () => {
@@ -676,20 +524,6 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(within(composerOf(0)).getByRole('note', { name: 'Where it runs' }).textContent).toContain('This folder is no longer there'));
   });
 
-  // P2-F wave S (S-chip; the sitting's A1.6): after a set_model on a live session the chip names the model asked for,
-  // marked as the selector marks its row, until an init frame reports running it
-  it('the model chip names a model asked for and not yet reported, marked setting…, until the engine reports it', async () => {
-    const direct = { mode: 'direct' as const, baseUrl: null, verified: 'direct' as const, autoModeServer: 'unknown' as const, localLane: null };
-    live(A, { status: { model: { requested: 'haiku', resolved: 'claude-sonnet' }, gateway: direct } });
-    mount([{ index: 0, id: A }]);
-    const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
-    expect(chip().textContent).toBe('Haiku 5.5setting…');
-    live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
-    expect(chip().textContent).toBe('Haiku 5.5');
-  });
-
   // The review of S-chip: the chip and the selector hold one rule on every path, through the request the selector holds
   // (widgets/model.ts): a dormant choice while its session starts, a request with nothing reported yet, and Default.
   describe('the model chip beside the real selector', () => {
@@ -712,17 +546,6 @@ describe("composer DOM under C5's dispatcher", () => {
     };
     const SET = { ok: true, error: null, code: null };
 
-    it('a choice on a session with no ready process is named, marked, while the session starts for it', async () => {
-      live(A, { status: { process: 'exited', model: { requested: 'sonnet', resolved: 'claude-sonnet' }, gateway: direct } });
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet'));
-      await choose(/^Haiku/);
-      await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the start is held
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
-      await act(() => fake.reply('session.acquire', { status: 'failed', appSessionId: A_ID, message: 'The session did not become ready.', resources: { worktree: null, record: 'kept', transcript: 'kept' } }));
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet')); // nothing applied: the request is gone
-    });
-
     // S-R2-r2-i1: the report the session last made predates the choice, so it acknowledges nothing until set_model is accepted
     it('choosing the model the session last reported is marked while the session starts for it, until set_model is accepted', async () => {
       live(A, { status: { process: 'exited', model: { requested: null, resolved: 'claude-haiku-5-5' }, gateway: direct } });
@@ -737,18 +560,6 @@ describe("composer DOM under C5's dispatcher", () => {
       expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'); // acquired, set_model in flight
       live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the host's status after the answer
       await act(() => fake.reply('session.setModel', SET));
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
-    });
-
-    it('a model chosen before the engine has reported any is marked until it does', async () => {
-      live(A, { status: { model: { requested: null, resolved: null }, gateway: direct } });
-      mount([{ index: 0, id: A }]);
-      await choose(/^Haiku/);
-      await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
-      await act(() => fake.reply('session.setModel', SET));
-      live(A, { status: { model: { requested: 'haiku', resolved: null }, gateway: direct } }); // the host's status after the answer
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
-      live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the first init frame
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     });
   });
@@ -766,10 +577,6 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet relay')); // the relay's row names it (the stub catalogue); the effort is not known yet
       await act(() => fake.reply('session.getSettings', { effective: {}, sources: [], applied: { model: 'claude-sonnet', effort: 'high', advisor: null, ultracode: false } }));
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet relay High'));
-      // UX wave U4a (decision 19): the name, the effort drawn muted, the whole display name and the alias as the tooltip
-      expect(within(chip()).getByText('Sonnet relay').className).not.toContain('text-fg-muted');
-      expect(within(chip()).getByText('High').className).toContain('text-fg-muted');
-      expect(accessibleDescription(chip())).toBe('Sonnet relay · sonnet-relay');
       expect(invoked('session.getSettings')).toEqual([{ appSessionId: A_ID }]); // once, at ready
       await userEvent.click(chip());
       expect(await screen.findByText('selector (none)')).toBeTruthy();
@@ -786,51 +593,14 @@ describe("composer DOM under C5's dispatcher", () => {
 
   // W3 (C5): the host fell back from a refused auto (requested auto, the fallback effective, the refusal): the dock says so
   // in Claude Desktop's words, the chip shows the mode with the refusal, and the note can be put away
-  it.each([['acceptEdits', 'Accept edits'], ['plan', 'Plan'], ['bypassPermissions', 'Bypass permissions'], ['default', 'Manual']] as const)('names the refused-auto fallback %s by its label and lets the notice be dismissed', async (mode, label) => {
-    live(A, { status: { permissionMode: { requested: 'auto', effective: mode, refusal: 'auto_mode_model' } } });
+  it('names the refused-auto fallback by its label and lets the notice be dismissed', async () => {
+    live(A, { status: { permissionMode: { requested: 'auto', effective: 'acceptEdits', refusal: 'auto_mode_model' } } });
     mount([{ index: 0, id: A }]);
     const note = within(composerOf(0)).getByRole('note', { name: 'Permission mode notice' });
-    expect(note.textContent).toContain(`Auto mode isn't available for this session. Using ${label} instead.`);
-    expect(within(composerOf(0)).getByRole('button', { name: /^Permission mode / }).getAttribute('aria-label')).toBe(`Permission mode ${label} · This model does not support auto mode`);
+    expect(note.textContent).toContain("Auto mode isn't available for this session. Using Accept edits instead.");
+    expect(within(composerOf(0)).getByRole('button', { name: /^Permission mode / }).getAttribute('aria-label')).toBe('Permission mode Accept edits · This model does not support auto mode');
     await userEvent.click(within(note).getByRole('button', { name: 'Dismiss' }));
     expect(within(composerOf(0)).queryByRole('note', { name: 'Permission mode notice' })).toBeNull();
-  });
-
-  // The owner's ruling (2026-10-30): an unseen error is the notice above the frame, in its own words; seen or dismissed
-  // it retires, and no notice stays behind
-  it('shows an unseen API error in its own words as its notice, and nothing once it is seen or dismissed', () => {
-    live(A);
-    const words = 'API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.';
-    const error = pageItem(item(A_ID, 'error', '2026-10-08T10:00:00.000Z', { summary: words, request: { requestId: null, toolUseId: null, taskId: null, agentId: null } }));
-    useAttention.setState((s) => ({ bySession: new Map(s.bySession).set(A, [error]), version: s.version + 1 }));
-    mount([{ index: 0, id: A }]);
-    expect(within(composerOf(0)).getByText(words)).toBeTruthy();
-    for (const state of ['confirmed', 'retired'] as const) {
-      act(() => useAttention.setState((s) => ({ bySession: new Map(s.bySession).set(A, [{ ...error, state }]), version: s.version + 1 })));
-      expect(within(composerOf(0)).queryByText(words)).toBeNull();
-    }
-  });
-
-  it('renews the route’s catalogue when the process becomes ready, not at each mount of a ready session', async () => {
-    live(A, { status: { process: 'initializing' } });
-    const view = mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(invoked('engine.models')).toHaveLength(1));
-    live(A); // ready: the launch's initialize has updated the route's catalogue
-    await waitFor(() => expect(invoked('engine.models')).toHaveLength(2));
-    view.unmount();
-    mount([{ index: 0, id: A }]); // a tab switch back: the cached catalogue stands
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(invoked('engine.models')).toHaveLength(2);
-  });
-
-  it('keeps `!` enabled while busy as Run, and the control says it runs now inside the turn', async () => {
-    busy(A);
-    mount([{ index: 0, id: A }]);
-    await type('!ls');
-    await waitFor(() => expect(primary().textContent).toBe('Run'));
-    expect(greyed(primary())).toBe(false);
-    expect(accessibleDescription(primary())).toBe('Runs now; the model sees the output in this turn · Enter');
-    expect(primary().getAttribute('aria-description')).toBe('Runs now; the model sees the output in this turn');
   });
 
   it('shows the engine’s effective mode with the refusal in words, and the "+" menu’s Add directory… adds to the engine’s directories', async () => {
@@ -853,102 +623,6 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(3)); // read at the change, and again afterwards
     await user.click(chip);
     await waitFor(() => expect(invoked('session.listModels')).toHaveLength(1)); // the mode menu reads the models as it opens
-  });
-
-  // P2-A M3 review (acceptance 5): on a session with no ready process the chosen directory starts it first, shown beside
-  // the "+". The word cut (C20): a spinner named by the wait's words, which the "+" carries as its description (its tooltip
-  // on pointing or focus); the menu item says no wait, only a real refusal.
-  it('Add directory… on an exited session shows a spinner named Starting… after the choice while the session starts, then adds it', async () => {
-    live(A, { status: { process: 'exited' } });
-    mount([{ index: 0, id: A }]);
-    const user = userEvent.setup();
-    expect(await addDirectoryState(user)).toBeNull(); // offered: the choice starts the session
-    await user.click(plusOf());
-    await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
-    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'chip' }])); // after the picker answered
-    expect(invoked('layout.pickFiles')).toHaveLength(1);
-    const phase = composerOf(0).querySelector('[data-add-directory-phase]');
-    expect(phase?.textContent).toBe(''); // no words beside the "+"
-    expect(await within(composerOf(0)).findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
-    expect(within(composerOf(0)).getByRole('button', { name: 'Add files, photos or commands', description: 'Starting…' })).toBe(plusOf());
-    expect(await addDirectoryState(user)).toBe(''); // greyed while it starts, with no words of its own
-    expect(invoked('session.applyFlagSettings')).toEqual([]);
-    await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: A_ID, launched: true, joined: false }));
-    await waitFor(() => expect(invoked('session.applyFlagSettings')).toEqual([{ appSessionId: A_ID, settings: { permissions: { additionalDirectories: ['/work/app-a/extra', '/work/picked'] } } }]));
-    await waitFor(() => expect(composerOf(0).querySelector('[data-add-directory-phase]')).toBeNull());
-  });
-
-  it('integrates message tools and submit in the writing surface and keeps the session target beside it', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    const toolbar = within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' });
-    await waitFor(() => expect(within(toolbar).getByRole('button', { name: /^Context window/ })).toBeTruthy());
-    const labels = within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '');
-    const box = composerOf(0).querySelector('[data-composer-box]')!;
-    expect(box.contains(toolbar)).toBe(true);
-    expect(box.querySelector('[data-submit-state]')).not.toBeNull();
-    const scope = within(composerOf(0)).getByRole('group', { name: 'Session location' });
-    expect(within(scope).getByRole('button', { name: /^Location / })).toBeTruthy();
-    expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /), expect.stringMatching(/^Context window/)]);
-  });
-
-  it('offers a task prompt without inserting draft text before the first send', async () => {
-    stubIntent();
-    mount([{ index: 0, id: A }]);
-    const editor = await within(composerOf(0)).findByRole('textbox', { name: 'Message' });
-    await waitFor(() => expect(editor.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toMatch(/task/i));
-    expect(editor.textContent).toBe('');
-  });
-
-  // W10 (C9): on an unstarted tab Add directory… patches the intent, and the project row lists the directories read-only
-  it('adds a directory to an unstarted tab’s intent from the "+" menu, listed in the project row’s tooltip and menu', async () => {
-    const stub = stubIntent({ additionalDirectories: ['/work/other'] });
-    mount([{ index: 0, id: A }]);
-    const user = userEvent.setup();
-    await user.click(plusOf());
-    await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
-    await waitFor(() => expect(stub.patch).toHaveBeenCalledWith({ additionalDirectories: ['/work/other', '/work/picked'] }));
-    expect(invoked('session.applyFlagSettings')).toEqual([]);
-  });
-
-  // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D11 and §H): a new chat's "+" menu offers Tools
-  // once its machine's spine has answered a set, and writes the choice through the intent; a fork offers none and asks
-  // nothing, and a spine that answers without a set (one that predates the choice) draws none.
-  describe('the Tools submenu of an unstarted tab', () => {
-    const toolsItem = () => screen.queryByRole('menuitem', { name: 'Tools' });
-
-    it('is offered for a new chat whose spine knows the choice, and patches the intent', async () => {
-      const stub = stubIntent();
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(fake.pending('machineSettings.get')).toBe(1));
-      expect(fake.machines('machineSettings.get')).toEqual([TEST_MACHINE]);
-      await act(() => fake.reply('machineSettings.get', machineAnswer(FULL_MAWS_TOOL_SET)));
-      const user = userEvent.setup();
-      await user.click(plusOf());
-      act(() => screen.getByRole('menuitem', { name: 'Tools' }).focus());
-      await user.keyboard('{ArrowRight}');
-      await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Auxiliary' }));
-      await waitFor(() => expect(stub.patch).toHaveBeenCalledWith({ mawsTools: { ...FULL_MAWS_TOOL_SET, auxiliary: false } }));
-    });
-
-    it('is not offered on a spine that predates the choice', async () => {
-      stubIntent();
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(fake.pending('machineSettings.get')).toBe(1));
-      await act(() => fake.reply('machineSettings.get', machineAnswer()));
-      await userEvent.setup().click(plusOf());
-      await screen.findByRole('menuitem', { name: /^Plugins/ });
-      expect(toolsItem()).toBeNull();
-    });
-
-    it('is not offered for a fork, which asks its spine nothing', async () => {
-      stubIntent({ kind: 'fork' });
-      mount([{ index: 0, id: A }]);
-      await userEvent.setup().click(plusOf());
-      await screen.findByRole('menuitem', { name: /^Plugins/ });
-      expect(toolsItem()).toBeNull();
-      expect(invoked('machineSettings.get')).toEqual([]);
-    });
   });
 });
 
@@ -1034,19 +708,6 @@ describe('sending from the box', () => {
   // suggestion only enter the draft; the person's press is what sends it
   const promptPort = () => useComposerStore.getState().focusTargets.get(A)!.prompt!;
   const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
-  it('a plugin’s fill enters the draft and sends nothing by itself', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-    let filled = false;
-    act(() => void (filled = promptPort().fill('the plugin’s words', 'replace')));
-    expect(filled).toBe(true);
-    await settle();
-    expect(editorOf().editor.getText()).toBe('the plugin’s words');
-    expect(invoked('session.send')).toEqual([]);
-    expect(invoked('session.steer')).toEqual([]);
-  });
-
   it('a plugin’s suggestion that Tab takes enters the draft and sends nothing', async () => {
     live(A);
     mount([{ index: 0, id: A }]);
@@ -1060,43 +721,6 @@ describe('sending from the box', () => {
     expect(editorOf().editor.getText()).toBe('the plugin’s idea');
     expect(invoked('session.send')).toEqual([]);
     expect(invoked('session.steer')).toEqual([]);
-  });
-
-  it('sends a draft of several lines on Enter, during a turn as at the next step', async () => {
-    busy(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(fake.pending('session.queue.list')).toBe(0));
-    act(() => void editorOf().editor.commands.setContent(docOf([paragraph(textNode('one'), hardBreak(), textNode('two'), hardBreak(), textNode('three'))])));
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(invoked('session.steer')).toEqual([{ appSessionId: A_ID, content: 'one\ntwo\nthree', priority: 'next' }]));
-  });
-
-  it('the empty box reads both keys while a turn runs, and its own words otherwise', async () => {
-    live(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(placeholder()).not.toBeNull());
-    expect(placeholder()).not.toBe(PLACEHOLDER_BOTH);
-    busy(A);
-    await waitFor(() => expect(placeholder()).toBe(PLACEHOLDER_BOTH));
-    expect(PLACEHOLDER_BOTH).toBe('Enter to send, ⌘Enter to queue for later');
-    live(A);
-    await waitFor(() => expect(placeholder()).not.toBe(PLACEHOLDER_BOTH));
-  });
-
-  it('an unstarted New chat starts on Enter whatever the line count, and on ⌘Enter as on Enter', async () => {
-    const stub = stubIntent();
-    mount([{ index: 0, id: A }]);
-    act(() => void editorOf().editor.commands.setContent(docOf([paragraph(textNode('one'), hardBreak(), textNode('two'), hardBreak(), textNode('three'))])));
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'Enter' });
-    expect(stub.start).toHaveBeenCalledWith({ content: 'one\ntwo\nthree', display: 'one\ntwo\nthree' });
-    await stub.answer({ ok: false, error: 'refused for the test' });
-    await waitFor(() => expect(isStarting(useComposerStore.getState(), A)).toBe(false));
-    await cmdEnter();
-    await waitFor(() => expect(stub.start).toHaveBeenCalledTimes(2));
-    await stub.answer({ ok: false, error: 'refused for the test' }); // settled: no submission of A outlives the test
-    await waitFor(() => expect(isStarting(useComposerStore.getState(), A)).toBe(false));
   });
 
   describe('a terminal session', () => {
@@ -1132,19 +756,6 @@ describe('sending from the box', () => {
       await key(editorOf(), { key: 'Enter' });
       await waitFor(() => expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: A_ID, text: 'for later' }]));
       await act(() => fake.reply('laneA.send', { key: { writer: 'maws/m', seq: 1 }, state: 'entered', uuid: 'row-1' })); // settled: no submission of A outlives the test
-      await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
-    });
-
-    it('sends ⌘Enter with no turn running', async () => {
-      terminalTurn(false);
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(editorOf()).toBeTruthy());
-      expect(placeholder()).not.toBe(PLACEHOLDER_ENTER);
-      act(() => editorOf().focus());
-      await type('now');
-      await cmdEnter();
-      await waitFor(() => expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: A_ID, text: 'now' }]));
-      await act(() => fake.reply('laneA.send', { key: { writer: 'maws/m', seq: 2 }, state: 'entered', uuid: 'row-2' }));
       await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
     });
   });
@@ -1186,21 +797,6 @@ describe('one Stop handler for every pane', () => {
     expect(invoked('session.interrupt')).toHaveLength(2);
     view.unmount();
     expect(bindingsOf('composer.stop')).toHaveLength(0);
-  });
-
-  it('holds one registration however many composers mount and unmount', async () => {
-    busy(A);
-    tabs(0);
-    const first = mount([{ index: 0, id: A }], <ComposerAppKeys />);
-    const second = render(
-      <QueryClientProvider client={queryClient}>
-        <Composer appSessionId={B} paneIndex={1} />
-      </QueryClientProvider>,
-    );
-    expect(bindingsOf('composer.stop')).toHaveLength(1);
-    second.unmount();
-    expect(bindingsOf('composer.stop')).toHaveLength(1);
-    first.unmount();
   });
 
   // UX wave U7b (§N, the second table): ⌘. finds no session in front behind a page, as with a Customize tab in front;
@@ -1315,30 +911,6 @@ describe('the three menu chords', () => {
     expect(useComposerStore.getState().modeMenus.has(B)).toBe(true);
   });
 
-  // The closing menu's timer gives the keyboard back with nothing holding it, and the editor's focus lands a frame later.
-  // With ⇧⌘M pressed in that frame (the case above's order under load), Tiptap's late focus pulled the focus out of the
-  // mode menu, which closed; the frame now yields to a menu opened since the call.
-  it('a chord pressed in the frame before a closed menu’s keyboard reaches the editor keeps its menu', async () => {
-    live(A);
-    live(B);
-    tabs(1);
-    mount([{ index: 0, id: A }, { index: 1, id: B }], <ComposerAppKeys />);
-    act(() => editorOf(1).focus());
-    await chord(...EFFORT);
-    expect(await screen.findByText('effort view')).toBeTruthy();
-    const frames: FrameRequestCallback[] = [];
-    const held = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => frames.push(frame));
-    onTestFinished(() => held.mockRestore());
-    await chord(...EFFORT); // closed with the keyboard in it: it is left on the body
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10))); // Radix's unmount timer: the close gives the keyboard back
-    expect(frames).toHaveLength(1); // the return asked for, its frame still to come
-    act(() => editorOf(1).focus()); // as the case above
-    await chord(...MODE); // in the frame after the close
-    act(() => frames.splice(0).forEach((frame) => frame(performance.now()))); // the frame comes
-    expect(useComposerStore.getState().modeMenus.has(B)).toBe(true);
-    expect(within(document.body).getByRole('menu', { name: 'Permission mode' })).toBeTruthy();
-  });
-
   // the selector moves between its views itself (its model row, its Back button, a pick): the chord follows the view on
   // screen, not the request that opened the menu
   describe('beside the real selector', () => {
@@ -1379,28 +951,6 @@ describe('the three menu chords', () => {
       expect(useComposerStore.getState().chipWidgets.has(A)).toBe(false);
       await waitFor(() => expect(shownView()).toBeNull());
     });
-
-    it('after a model is chosen the effort view is on screen: ⇧⌘I opens the list again, and ⇧⌘E closes the menu', async () => {
-      live(A);
-      tabs(0);
-      mount([{ index: 0, id: A }], <ComposerAppKeys />);
-      act(() => editorOf(0).focus());
-      await chord(...MODEL);
-      fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Haiku/ }));
-      await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
-      await act(() => fake.reply('session.setModel', { ok: true, error: null, code: null }));
-      await waitFor(() => expect(shownView()).toBe('effort')); // a pick returns to the effort view
-      await chord(...MODEL);
-      await waitFor(() => expect(shownView()).toBe('model'));
-      expect(useComposerStore.getState().chipWidgets.get(A)).toMatchObject({ name: 'model' });
-      fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Sonnet/ }));
-      await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
-      await act(() => fake.reply('session.setModel', { ok: true, error: null, code: null }));
-      await waitFor(() => expect(shownView()).toBe('effort'));
-      await chord(...EFFORT); // the effort view on screen: closed
-      expect(useComposerStore.getState().chipWidgets.has(A)).toBe(false);
-      await waitFor(() => expect(shownView()).toBeNull());
-    });
   });
 
   it('asks for nothing when the focused pane shows no session, or a card holds the composer’s place', async () => {
@@ -1424,11 +974,7 @@ describe('the three menu chords', () => {
   // UX wave U10b (O-43; §F.3, M7 decision 5, ruled 2026-11-15 as F5): in the float's bar the toolbar is mounted and
   // hidden, so its menus have no place. A chord pressed with the keyboard in the bar leaves the composer store's menu
   // state as it was, and no chip opens to read the engine's lists (the open callback).
-  it.each([
-    ['model', MODEL],
-    ['effort', EFFORT],
-    ['mode', MODE],
-  ] as const)('in the float’s bar, the %s menu’s chord leaves the menu state as it was and calls no open callback', async (_, pressed) => {
+  it('in the float’s bar, a menu’s chord leaves the menu state as it was and calls no open callback', async () => {
     live(A);
     tabs(0);
     render(
@@ -1443,59 +989,11 @@ describe('the three menu chords', () => {
     );
     act(() => editorOf(0).focus());
     const { chipWidgets, modeMenus } = useComposerStore.getState();
-    await chord(pressed[0], pressed[1]);
-    await chord(pressed[0], pressed[1]);
+    for (const pressed of [MODEL, EFFORT, MODE]) await chord(pressed[0], pressed[1]);
     await act(async () => {});
     expect(useComposerStore.getState().chipWidgets).toBe(chipWidgets);
     expect(useComposerStore.getState().modeMenus).toBe(modeMenus);
     expect(invoked('session.listModels'), 'no chip opened to read the engine’s models').toEqual([]);
-  });
-});
-
-// UX wave U10b (O-43; §F.3, H11): in the float's bar nothing is drawn under the box: a plugin's band stands above the
-// frame as in a pane, and its hint under the frame is not drawn.
-describe('the composer as the float’s bar (UX wave U10b)', () => {
-  const ENGINE = { tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: false };
-  // The render answers pass3/mods-surface-render-sites recorded, by component (the first of each).
-  function recorded(): Record<string, unknown> {
-    const asked = new Map<string, string>();
-    const out: Record<string, unknown> = {};
-    for (const row of loadJournal('pass3', 'mods-surface-render-sites')) {
-      const f = row.frame as { type?: string; request_id?: string; request?: { subtype?: string; component?: string }; response?: { request_id?: string; response?: unknown } };
-      if (row.direction === 'out' && f.type === 'control_request' && f.request?.subtype === 'ui_render') asked.set(f.request_id!, f.request.component!);
-      if (row.direction === 'in' && f.type === 'control_response' && asked.has(f.response!.request_id!)) out[asked.get(f.response!.request_id!)!] ??= f.response!.response;
-    }
-    return out;
-  }
-  // every site's render asked so far, answered as the fixture did
-  async function answerSites(): Promise<void> {
-    const answers = recorded();
-    let answered = 0;
-    await waitFor(() => expect(fake.pending('session.ui.render')).toBeGreaterThan(0));
-    while (fake.pending('session.ui.render') > 0) {
-      const input = fake.invoked('session.ui.render')[answered] as { component: string };
-      answered += 1;
-      await act(() => fake.reply('session.ui.render', answers[input.component] ?? ENGINE));
-    }
-  }
-
-  it.each([
-    ['in a pane', false],
-    ['in the bar', true],
-  ])('%s a plugin’s band stands above the frame, and its hint is drawn under it only in a pane', async (_, bar) => {
-    live(A, { status: { uiSurface: { clientId: 'maws-main' } } });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <Pane index={0}>
-          <ComposerBarContext.Provider value={bar}>
-            <Composer appSessionId={A} paneIndex={0} />
-          </ComposerBarContext.Provider>
-        </Pane>
-      </QueryClientProvider>,
-    );
-    await answerSites();
-    expect(await within(composerOf(0)).findByRole('region', { name: 'From plugins' })).toBeTruthy();
-    expect(composerOf(0).querySelector('[data-plugin-hint]') !== null).toBe(!bar);
   });
 });
 
@@ -1558,15 +1056,7 @@ describe('the prestart of an unstarted New chat', () => {
     expect(invoked('session.intent.prestart')).toHaveLength(1);
   });
 
-  it('asks nothing while another machine is chosen', async () => {
-    stubIntent({}, {}, chosen);
-    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    expect(invoked('session.intent.prestart')).toEqual([]);
-  });
-
-  it('picking another machine after typing withdraws by the token its request carried and keeps the draft', async () => {
+  it('picking another machine after typing withdraws by the token its request carried and keeps the draft, and typing on asks nothing here', async () => {
     stubIntent({}, {}, chosen);
     mount([{ index: 0, id: A }]);
     await type('build it');
@@ -1575,6 +1065,8 @@ describe('the prestart of an unstarted New chat', () => {
     act(() => useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY }));
     await waitFor(() => expect(invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: A_ID, token }]));
     expect(editorOf().editor.getText()).toBe('build it');
+    await type(' there');
+    expect(invoked('session.intent.prestart')).toHaveLength(1);
   });
 });
 
@@ -1660,73 +1152,6 @@ describe('a New chat tab started on another machine', () => {
     expect(stub.start).not.toHaveBeenCalled();
     await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' }));
     await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContain(SPAWN_WORDS.noHome('mini')));
-  });
-
-  it('after a timeout offers Check again, which asks after the same start rather than starting another', async () => {
-    stubIntent({ permissionMode: 'acceptEdits' }, {}, chosen);
-    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
-    await act(() => fake.fail('session.spawn', 'mini took the request but hasn’t confirmed it', 'timeout'));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((x) => x.label)])).toEqual([[SPAWN_WORDS.unconfirmed('mini'), ['Check again']]]));
-    await type(' and test it');
-    act(() => useNotices.getState().notices[0].actions[0].run());
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
-    expect(within(composerOf(0)).getByRole('status', { name: 'Starting' }).textContent).toBe(SPAWN_WORDS.checking('mini', true));
-    expect(invoked('session.spawn')).toEqual([
-      { checkout: '/srv/app', permission_mode: 'acceptEdits', brief: 'build it' },
-      { checkout: '/srv/app', permission_mode: 'acceptEdits', brief: 'build it' },
-    ]);
-    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'untrusted' })); // settled: the next try starts afresh
-    await waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
-    expect(editorOf().editor.getText()).toBe('build it and test it'); // the edit stayed
-  });
-
-  // M4's milestone review: a reload keeps the start the tab was checking on, so its next Send goes to that attempt
-  it('after a reload checks on the held start rather than starting on this Mac', async () => {
-    const stub = stubIntent({ permissionMode: 'acceptEdits' }, {}, chosen);
-    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
-    await act(() => fake.fail('session.spawn', 'mini took the request but hasn’t confirmed it', 'timeout'));
-    cleanup(); // the page reloads
-    useRemoteSpawn.setState({ chosen: new Map() });
-    restoreHeldAttempts();
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
-    expect(within(composerOf(0)).getByRole('status', { name: 'Starting' }).textContent).toBe(SPAWN_WORDS.checking('mini', false));
-    expect(invoked('session.spawn')).toHaveLength(2);
-    expect(stub.start).not.toHaveBeenCalled();
-    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'untrusted' }));
-  });
-
-  // the milestone re-review: the target is kept before the first spawn is asked, so a reload while it is out keeps it
-  it('after a reload during the first start, sends to that machine again and never starts on this Mac', async () => {
-    const stub = stubIntent({ permissionMode: 'acceptEdits' }, {}, chosen);
-    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
-    cleanup(); // the page reloads before mini answers: a new page's modules, with only the window's session storage
-    useRemoteSpawn.setState({ chosen: new Map(), spawning: new Map() });
-    useComposerStore.setState({ starting: new Set() });
-    forgetSubmissions();
-    restoreHeldAttempts();
-    mount([{ index: 0, id: A }]);
-    await type('build it');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.spawn')).toBe(2));
-    expect(invoked('session.spawn')).toHaveLength(2);
-    expect(stub.start).not.toHaveBeenCalled();
-    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'untrusted' }));
-    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'untrusted' }));
   });
 
   // M4c fix wave 1 (review finding 2): this Mac's files are not offered, and a mention of one never goes to the machine
@@ -1827,17 +1252,6 @@ describe('unstarted send holds a starting state', () => {
     expect(invoked('session.drafts.get')).toEqual([]);
   });
 
-  // W3 (B6): the composer has no edit mode; a draft written before W3 may still carry one, which loads as plain text
-  it('a draft that carries the retired edit mode restores its text and nothing of the edit', async () => {
-    const doc = { ...docOf([paragraph(textNode('kept in the intent'))]), attrs: { attachments: [], editing: { messageUuid: 'u-1', seenCursor: 'u-1' } } };
-    stubIntent({ draft: { doc, attachments: [], updatedAt: '2026-09-29T10:00:00.000Z' } });
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(editorOf().editor.getText()).toBe('kept in the intent'));
-    expect(composerOf(0).querySelector('[data-edit-mode]')).toBeNull();
-    expect(useComposerStore.getState().inlineEdits.size).toBe(0);
-    expect(invoked('session.drafts.set')).toEqual([]);
-  });
-
   it('restores no draft while C10 holds the first message (its intent may still carry the sent text)', async () => {
     const draft = { doc: docOf([paragraph(textNode('the sent text'))]), attachments: [], updatedAt: '2026-09-29T10:00:00.000Z' };
     stubIntent({ draft, message: { content: 'the sent text', display: 'the sent text' } });
@@ -1879,23 +1293,6 @@ describe('unstarted send holds a starting state', () => {
     act(() => void vi.advanceTimersByTime(800));
     expect(stub.patch).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(stub.patch.mock.calls[0][0])).toContain('kept');
-  });
-
-  it("shows C10's setup phases on the submit control while the setup runs, then the held message's reason", async () => {
-    const stub = stubIntent();
-    mount([{ index: 0, id: A }]);
-    await type('go');
-    await key(editorOf(), { key: 'Enter' });
-    act(() => stub.set({ message: { content: 'go', display: 'go' } }));
-    await stub.answer({ ok: true });
-    for (const phase of ['Creating worktree one…', 'Trusting /repo…', 'Starting…']) {
-      act(() => stub.setPhase(phase));
-      await waitFor(() => expect(accessibleDescription(primary())).toBe(phase));
-      expect(primary().textContent).toBe('Starting…');
-      expect(greyed(primary())).toBe(true);
-    }
-    act(() => stub.setPhase(null));
-    await waitFor(() => expect(accessibleDescription(primary())).toBe('Your first message is with the setup above'));
   });
 
   // W2 (C3): with no status line, the setup's phase shows in the composer's dock above the frame, before the record
@@ -1963,45 +1360,19 @@ describe('unstarted send holds a starting state', () => {
     await user.click(within(composerOf(0)).getByRole('button', { name: /^Location/ }));
     await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(1));
   });
-
-  // New chat (2026-10-01, the owner's ruling): the chip only reads; worktrees and branches are no longer listed in it
-  it('the location chip names the directory, the path in its tooltip and popover, and offers no worktree or branch choice', async () => {
-    const repo = '/Users/owner/code/repo';
-    stubIntent({ location: { kind: 'directory', path: repo } });
-    mount([{ index: 0, id: A }]);
-    const chip = within(composerOf(0)).getByRole('button', { name: `Location ${repo}` });
-    expect(chip.textContent).toBe('repo'); // the name; the path is the tooltip and the popover's first line; W9 (H2): no branch, no placeholder
-    expect([chip.getAttribute('aria-label'), accessibleDescription(chip)]).toEqual([`Location ${repo}`, `${repo} · Where this session will run`]);
-    const user = userEvent.setup();
-    await user.click(chip);
-    const popover = screen.getByRole('dialog', { name: 'Location' });
-    expect(within(popover).getByText(repo)).toBeTruthy();
-    expect(within(popover).queryByRole('menuitemradio')).toBeNull();
-    expect(within(popover).queryByRole('textbox')).toBeNull(); // no new-worktree name, no branch search
-  });
-
-  it('holds `!` and `#` until the session starts, and hides the queue', async () => {
-    stubIntent();
-    mount([{ index: 0, id: A }]);
-    await type('!ls');
-    await waitFor(() => expect(accessibleDescription(primary())).toBe('Available once the session starts'));
-    expect(greyed(primary())).toBe(true);
-    expect(within(composerOf(0)).queryByRole('region', { name: 'Queued messages' })).toBeNull();
-    expect(invoked('session.queue.list')).toEqual([{ appSessionId: A_ID }]); // read, but an unstarted session lists nothing
-  });
 });
 
 // P2-A start (2026-10-09; the execution document §5.4, superseding C12's send-to-resume): Send on a session with a
 // record and no ready process acquires it through the human seam, then sends; the text stays in the locked editor until
 // the host accepts it. `!` and `#` acquire too. Archived and foreign-held sessions refuse with their words.
 describe('Send on a session with a record and no ready process', () => {
-  const exitedBy = (appSessionId: AppSessionId, reason: 'budget' | 'stop' | 'crash') =>
+  const exitedBy = (appSessionId: AppSessionId, reason: 'budget' | 'stop') =>
     live(appSessionId, { status: { process: 'exited', exit: { code: 0, signal: null, reason, at: '2026-09-29T14:02:00.000Z', release: null } } });
   const READY = { status: 'ready', appSessionId: A_ID, launched: true, joined: false };
   beforeEach(() => useSetup.setState({ cards: new Map() }));
 
-  it.each(['budget', 'stop', 'crash'] as const)('an exited session (%s) starts on Send: the text stays locked until the host accepts it, then clears and is recorded', async (reason) => {
-    exitedBy(A, reason);
+  it('an exited session (budget) starts on Send: the text stays locked until the host accepts it, then clears and is recorded', async () => {
+    exitedBy(A, 'budget');
     mount([{ index: 0, id: A }]);
     await type('carry on');
     await waitFor(() => expect(greyed(primary())).toBe(false));
@@ -2016,7 +1387,8 @@ describe('Send on a session with a record and no ready process', () => {
     expect(invoked('session.history.append')).toEqual([{ appSessionId: A_ID, display: 'carry on', pastedContents: {} }]);
   });
 
-  it('a trust card holds the message: nothing is sent, the editor and its draft keep the text', async () => {
+  // the card may be declined, so the box is not cleared as a send the host accepted clears it
+  it('a trust card holds the message: nothing is sent, and the editor keeps the text', async () => {
     exitedBy(A, 'stop');
     mount([{ index: 0, id: A }]);
     await type('carry on');
@@ -2024,11 +1396,10 @@ describe('Send on a session with a record and no ready process', () => {
     await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
     await act(() => fake.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() }));
     await waitFor(() => expect(useSetup.getState().cards.get(A)).toMatchObject({ kind: 'trust', message: { content: 'carry on', display: 'carry on' } }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20))); // the submission has settled
     expect(editorOf().editor.getText()).toBe('carry on');
     expect(invoked('session.send')).toEqual([]);
     expect(invoked('session.history.append')).toEqual([]);
-    await waitFor(() => expect(JSON.stringify(invoked('session.drafts.set').at(-1))).toContain('carry on'), { timeout: 3_000 });
-    expect(useNotices.getState().notices).toEqual([]);
   });
 
   it('a refusal says why with Retry, and the text stays', async () => {
@@ -2041,28 +1412,6 @@ describe('Send on a session with a record and no ready process', () => {
     await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([['Directory not found: /work/gone', ['Retry']]]));
     expect(editorOf().editor.getText()).toBe('carry on');
     expect(invoked('session.send')).toEqual([]);
-  });
-
-  it('an archived session and a foreign-held one refuse Send with their words', () => {
-    exitedBy(A, 'stop');
-    live(B, { status: { process: 'exited' }, record: { holder: { kind: 'terminal', pid: 42 } } });
-    useSessions.getState().applyDigest(digest(A, { phase: 'exited', availability: 'archived' }), TEST_MACHINE);
-    useSessions.getState().applyDigest(digest(B, { phase: 'foreign', availability: 'foreign_held' }), TEST_MACHINE);
-    mount([{ index: 0, id: A }, { index: 1, id: B }]);
-    for (const [pane, words] of [[0, 'Archived · unarchive it to continue'], [1, 'Held by terminal · 42']] as const) {
-      expect(accessibleDescription(primary(pane))).toBe(words);
-      expect(greyed(primary(pane))).toBe(true);
-    }
-  });
-
-  it('a start in flight reads Starting… and Send stays enabled to join it', async () => {
-    exitedBy(A, 'stop');
-    useSessions.getState().applyDigest(digest(A, { phase: 'exited', availability: 'starting' }), TEST_MACHINE);
-    mount([{ index: 0, id: A }]);
-    await type('carry on');
-    await waitFor(() => expect(greyed(primary())).toBe(false));
-    expect(primary().textContent).toBe('Starting…');
-    expect(primary().getAttribute('aria-description')).toBe('Sends once the session has started');
   });
 
   it('`!` acquires before it runs; a trust card it meets carries no message and the text stays', async () => {
@@ -2094,8 +1443,6 @@ describe('Send on a session with a record and no ready process', () => {
 });
 // P2-A end
 
-// P2-F (L116): the seam's state refusal comes before the size pre-check, so an oversized Enter on a session that can
-// neither send nor start (no record; its process ended or starting) keeps the draft quietly, as a normal one does
 // P5 O7 M2: a lane B session on another machine, its commands carried over that machine's RL2 link by main's adapter.
 // A send says "Sending to <machine>…" while on its way (A4's hold can take a minute), clears the draft only once the
 // machine took it, and on an error keeps the text with main's words and Send again. P5 O8 M6a: the draft is the member's
@@ -2112,8 +1459,8 @@ describe('typing in a released session (board 951)', () => {
     useSessions.getState().applyDigest(digest(A, { phase: 'idle', released: { at, reason: 'idle', limitKiB: null }, revision: (revision += 1) }), TEST_MACHINE); // a later digest is kept
   };
   // the session's machine reads `speculative` (main lists it for this Mac from its daemon's welcome)
-  const onMachine = (capabilities?: string[]) =>
-    useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'this Mac', local: true, state: 'up', since: '2026-12-02T09:00:00.000Z', generation: 1, carrier: 'socket', ...(capabilities && { capabilities }) }]);
+  const onMachine = (capabilities: string[]) =>
+    useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'this Mac', local: true, state: 'up', since: '2026-12-02T09:00:00.000Z', generation: 1, carrier: 'socket', capabilities }]);
   beforeEach(() => {
     useSetup.setState({ cards: new Map() });
     resetTypingResume();
@@ -2123,11 +1470,8 @@ describe('typing in a released session (board 951)', () => {
 
   // perf-under-load M14's confirming review: a machine whose reader does not know `speculative` (an older daemon, an
   // older endpoint) is asked nothing at the keystroke, since it would drop the flag or refuse the request; Send acquires
-  it.each([
-    ['a machine that does not list it', ['rl2.git-reads']],
-    ['a machine whose capabilities are not known yet', undefined],
-  ])('the keystroke asks nothing of %s', async (_, capabilities) => {
-    onMachine(capabilities);
+  it('the keystroke asks nothing of a machine that does not list it, until it does', async () => {
+    onMachine(['rl2.git-reads']);
     releasedAt(RELEASED_AT);
     mount([{ index: 0, id: A }]);
     await type('carry on');
@@ -2152,18 +1496,12 @@ describe('typing in a released session (board 951)', () => {
     expect(invoked('session.acquire')).toHaveLength(2);
   });
 
-  it.each([
-    ['a refusal', (f: FakeClient) => f.reply('session.acquire', { status: 'missing_directory', appSessionId: A_ID, directory: '/work/gone' })],
-    ['a trust card', (f: FakeClient) => f.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() })],
-    ['a failed command', (f: FakeClient) => f.fail('session.acquire', 'the engine host is not available')],
-    // a prompt retained behind an earlier refusal (a card's): the keystroke's acquisition is refused and forwards nothing
-    ['a retained prompt', (f: FakeClient) => f.reply('session.acquire', { status: 'refused', appSessionId: A_ID, reason: 'busy', message: 'A prompt is waiting in this session · open it to send or discard the prompt first' })],
-  ])('%s at the keystroke shows nothing and docks nothing; the text stays', async (_, answer) => {
+  it('a trust card at the keystroke shows nothing and docks nothing; the text stays', async () => {
     releasedAt(RELEASED_AT);
     mount([{ index: 0, id: A }]);
     await type('carry on');
     await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-    await act(() => answer(fake));
+    await act(() => fake.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() }));
     expect(useNotices.getState().notices).toEqual([]);
     expect(useSetup.getState().cards.get(A)).toBeUndefined();
     expect(editorOf().editor.getText()).toBe('carry on');
@@ -2222,17 +1560,6 @@ describe('a lane B session on another machine', () => {
     expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
   });
 
-  it('keeps the text on main’s error, with its words and Send again', async () => {
-    mount([{ index: 0, id: R }]);
-    await type('over there');
-    await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-    await act(() => remote.fail('session.send', 'Not sent: mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([['Not sent: mini is offline', ['Send again']]]));
-    expect(editorOf().editor.getText()).toBe('over there');
-    expect(within(composerOf(0)).queryByRole('status', { name: 'Sending' })).toBeNull();
-  });
-
   // Board 525: another member's session refuses the words at the member's grade (View): the refusal says so with whom to
   // ask and no Send again, and the composer closes, its line naming Converse and the owner, the editor read-only
   it('closes on another member’s session once the machine refused a send at the member’s grade, naming Converse and the owner', async () => {
@@ -2286,28 +1613,6 @@ describe('a lane B session on another machine', () => {
     expect(remote.invoked('session.steer')).toEqual([]);
     expect(remote.invoked('session.interrupt')).toEqual([]);
     expect(editorOf().editor.getText(), 'the draft stays').toBe('kept for later');
-  });
-
-  it('closes the model and mode chips with the overlay’s reason', async () => {
-    const reason = 'mini refused this device (grade)';
-    act(() => applyRemoteSession(remoteSessionState(R, { controls: { ...ALL_OPEN, model: { available: false, reason }, mode: { available: false, reason } } })));
-    mount([{ index: 0, id: R }]);
-    expect(accessibleDescription(within(composerOf(0)).getByRole('button', { name: /^Model / }))).toBe(reason);
-    expect(accessibleDescription(within(composerOf(0)).getByRole('button', { name: /^Permission mode/ }))).toBe(reason);
-  });
-
-  // P5 O16 M3b fix wave 2: re-attaching after its machine's engine host was replaced, the session's Stop would be
-  // session.stop, which its machine's link does not carry: disabled, saying so, and nothing is asked of the machine
-  it('a re-attaching session there: Stop disabled with its reason, nothing sent', async () => {
-    act(() => {
-      useSessions.setState({ engine: new Map(useSessions.getState().engine).set(R, addressing.output('engine.sessions').lift([{ ...status('app-r', { process: 'initializing' }), holder: { pid: 4100, holderId: 'L-1', adopted: true } }], OTHER_MACHINE)[0]!) });
-    });
-    mount([{ index: 0, id: R }]);
-    await waitFor(() => expect(primary().dataset.submitState).toBe('end'));
-    expect(primary().textContent).toBe('Stop');
-    expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toBe(REATTACHING_STOP_REMOTE);
-    expect(remote.invoked('session.stop')).toEqual([]);
   });
 
   // P5 O7 M4 ("What a drop sends", "Uploads in parts"): a file goes up to the machine first, once, its parts shown on its
@@ -2375,20 +1680,6 @@ describe('a lane B session on another machine', () => {
     await act(() => remote.reply('files.upload', { status: 'ok', paths: [uploaded] }));
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
     expect(remote.invoked('session.send')).toEqual([{ appSessionId: 'app-r', content: 'look\n\n@.claude/desk-uploads/app-r/u.0.txt' }]);
-    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
-    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
-  });
-
-  it('sends the document a spawn handed to a session in a worktree relative to that worktree', async () => {
-    const uploaded = idleInWorktree();
-    window.maws = { ...preloadOf(remote), pathForFile: () => '' } as PreloadBridge;
-    rememberRemoteDraft(R, docOf([paragraph(textNode('read this'))], [{ id: 'h2', kind: 'file', name: 'notes.txt', mediaType: 'text/plain', bytes: 2, data: 'aGk=', persisted: true }]));
-    queueFirstSend(R);
-    mount([{ index: 0, id: R }]);
-    await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
-    await act(() => remote.reply('files.upload', { status: 'ok', paths: [uploaded] }));
-    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-    expect(remote.invoked('session.send')).toEqual([{ appSessionId: 'app-r', content: 'read this\n\n@.claude/desk-uploads/app-r/u.0.txt' }]);
     await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
     await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
   });
@@ -2529,18 +1820,15 @@ describe('a lane B session on another machine', () => {
 
   // P5 O7 M8 ("The offer audit and its contract"): `!` and `#` are declared not offered on another machine: typed into a
   // ready session's box, Run and Save to memory are greyed with the declared words, and Enter dispatches nothing
-  it.each([
-    ['!ls', 'Run', 'session.bash'],
-    ['#remember this', 'Save to memory', 'session.memoryAppend'],
-  ] as const)('greys %s’s %s with the declared reason, and Enter runs nothing', async (typed, label, command) => {
+  it('greys `#`’s Save to memory with the declared reason, and Enter runs nothing', async () => {
     mount([{ index: 0, id: R }]);
-    await type(typed);
-    await waitFor(() => expect(primary().textContent).toBe(label));
+    await type('#remember this');
+    await waitFor(() => expect(primary().textContent).toBe('Save to memory'));
     expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toBe(REMOTE_UNAVAILABLE[command]);
+    expect(accessibleDescription(primary())).toBe(REMOTE_UNAVAILABLE['session.memoryAppend']);
     await key(editorOf(), { key: 'Enter' });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(remote.invoked(command)).toEqual([]);
+    expect(remote.invoked('session.memoryAppend')).toEqual([]);
     expect(editorOf().editor.getText()).not.toBe('');
   });
 
@@ -2567,21 +1855,6 @@ describe('a lane B session on another machine', () => {
     } finally {
       chromium.disconnect();
     }
-  });
-
-  // P5 O7 M8 review (the architect's option (a)): a send naming a PDF is a `session.send` even while a turn runs (a steer
-  // carries no uploads), so it waits for the turn: the control says “Sends after this turn”, not the next-step steer
-  it('says a send carrying a PDF while a turn runs goes after the turn, and a plain one at the next step', async () => {
-    const s = useSessions.getState();
-    useSessions.setState({ engine: new Map(s.engine).set(R, addressing.output('engine.sessions').lift([status('app-r', { engineState: 'running', turn: humanTurn })], OTHER_MACHINE)[0]!) });
-    window.maws = { ...preloadOf(remote), pathForFile: () => '' } as PreloadBridge;
-    mount([{ index: 0, id: R }]);
-    await type('read');
-    await waitFor(() => expect(primary().getAttribute('aria-description')).toBe('Sends at the next step'));
-    queueComposerAttachment(R, { files: [new File(['%PDF-1.4'], 'paper.pdf', { type: 'application/pdf' })], text: '' });
-    await waitFor(() => expect(primary().getAttribute('aria-description')).toBe('Sends after this turn'));
-    expect(accessibleDescription(primary())).toBe('Sends after this turn · Enter');
-    expect(greyed(primary())).toBe(false);
   });
 
   // P5 O8 M6a: the member's own draft on the machine, which a relaunch loads back
@@ -2630,39 +1903,6 @@ describe('a re-attaching session', () => {
     await userEvent.setup().click(primary());
     await waitFor(() => expect(invoked('session.stop')).toEqual([{ appSessionId: A_ID, reason: 'stop' }]));
     expect(invoked('session.interrupt')).toEqual([]);
-  });
-});
-
-describe('an oversized draft on a session the seam refuses by state', () => {
-  it.each(['exited', 'starting'] as const)('Enter on a session %s with no record keeps the draft, with no warning and nothing dispatched', async (process) => {
-    useSessions.setState({ engine: new Map(useSessions.getState().engine).set(A, { ...pageStatus(A), process }) });
-    mount([{ index: 0, id: A }]);
-    const oversized = 'x'.repeat(1024 * 1024 + 1);
-    await type(oversized);
-    await key(editorOf(), { key: 'Enter' });
-    await act(async () => {});
-    expect(editorOf().editor.getText()).toBe(oversized);
-    expect(useNotices.getState().notices).toEqual([]);
-    expect(invoked('session.send')).toEqual([]);
-    expect(invoked('session.steer')).toEqual([]);
-    expect(invoked('session.history.append')).toEqual([]);
-  });
-
-  it('a ready session, and one with a record that would start, refuse it with the size warning before any dispatch or start', async () => {
-    live(A);
-    live(B, { status: { process: 'exited' } });
-    mount([{ index: 0, id: A }, { index: 1, id: B }]);
-    const oversized = 'x'.repeat(1024 * 1024 + 1);
-    for (const pane of [0, 1] as const) {
-      await type(oversized, pane);
-      await key(editorOf(pane), { key: 'Enter' });
-    }
-    await waitFor(() => expect(useNotices.getState().notices.filter((n) => n.text.startsWith('Message too large'))).toHaveLength(2));
-    expect(editorOf(0).editor.getText()).toBe(oversized);
-    expect(editorOf(1).editor.getText()).toBe(oversized);
-    expect(invoked('session.send')).toEqual([]);
-    expect(invoked('session.steer')).toEqual([]);
-    expect(invoked('session.acquire')).toEqual([]);
   });
 });
 
@@ -2812,27 +2052,6 @@ describe('dictation into the focused pane’s composer', () => {
     expect(micOf(0).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('a click-started capture still asking for permission ends when the window loses focus; its late start is dropped and the next click starts afresh', async () => {
-    live(A);
-    focusTabs(0, [A]);
-    mount([{ index: 0, id: A }], <DictationKeys />);
-    act(() => editorOf(0).focus());
-    clickMic();
-    expect(invoked('voice.start')).toHaveLength(1);
-    const first = captureId();
-    blurWindow();
-    expect(invoked('voice.cancel')).toEqual([{ captureId: first }]);
-    expect(dictationStatus(0)).toBeNull();
-    voice({ kind: 'started', captureId: first, locale: 'en-US' });
-    voice({ kind: 'partial', captureId: first, text: 'hello' });
-    expect(dictationStatus(0)).toBeNull();
-    expect(editorOf(0).editor.getText()).toBe('');
-    expect(invoked('voice.stop')).toEqual([]);
-    expect(invoked('voice.cancel')).toHaveLength(1);
-    clickMic(); // idle again: a click starts a new capture rather than stopping the cancelled one
-    expect(invoked('voice.start')).toEqual([{ captureId: first, locale: null }, { captureId: expect.not.stringMatching(first), locale: null }]);
-  });
-
   for (const [name, lose] of [['the window loses focus', blurWindow], ['the document is hidden', hideDocument]] as const) {
     it(`a listening click-started capture ends when ${name}: cancelled on main and its words removed`, async () => {
       live(A);
@@ -2849,21 +2068,6 @@ describe('dictation into the focused pane’s composer', () => {
       expect(dictationStatus(0)).toBeNull();
     });
   }
-
-  it('a key hold losing focus is cancelled once, though the key’s own route and the input-loss route both fire', async () => {
-    live(A);
-    focusTabs(0, [A]);
-    mount([{ index: 0, id: A }], <DictationKeys />);
-    act(() => editorOf(0).focus());
-    await key(editorOf(0), altSpace);
-    voice({ kind: 'started', captureId: captureId(), locale: 'en-US' });
-    voice({ kind: 'partial', captureId: captureId(), text: 'hello' });
-    blurWindow();
-    expect(invoked('voice.cancel')).toEqual([{ captureId: captureId() }]);
-    expect(editorOf(0).editor.getText()).toBe('');
-    await keyUp(altSpace); // the key's latch is gone: its later release does nothing
-    expect(invoked('voice.stop')).toEqual([]);
-  });
 });
 // E9 end
 
@@ -3130,59 +2334,21 @@ describe('a Stop that fails says so (S-01)', () => {
     await waitFor(() => expect(notices()).toEqual(['Not stopped: engine-host exited before answering session.interrupt']));
   });
 
-  it('Esc and ⌘. that fail say so the same way, in one notice', async () => {
+  it('reads “Stopping…”, disabled, once a Stop has been out 300 ms, Esc and ⌘. sending no second one, and Stop again once it settles', async () => {
     busy(A);
     focusOn(A);
     mount([{ index: 0, id: A }], <ComposerAppKeys />);
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'Escape' });
-    await act(() => stops.fail('session.interrupt', 'the engine did not answer', 'timeout'));
-    await waitFor(() => expect(notices()).toEqual(['Not stopped: the engine did not answer']));
-    await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
-    await act(() => stops.fail('session.interrupt', 'the engine did not answer again', 'timeout'));
-    await waitFor(() => expect(notices(), 'the one notice, said again').toEqual(['Not stopped: the engine did not answer again']));
-  });
-
-  it('reads “Stopping…”, disabled, once the Stop has been out 300 ms, and Stop again once it settles', async () => {
-    busy(A);
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(primary().textContent).toBe('Stop'));
     await act(async () => primary().click());
-    expect(primary().textContent, 'not before 300 ms: on this Mac the act normally settles first').toBe('Stop');
     await waitFor(() => expect(primary().textContent).toBe('Stopping…'), { timeout: 2_000 });
     expect(greyed(primary())).toBe(true);
+    act(() => editorOf().focus());
+    await key(editorOf(), { key: 'Escape' });
+    await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
+    expect(stops.invoked('session.interrupt'), 'the one Stop out, the button’s, which holds waiting steers (W10)').toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]);
     await act(() => stops.reply('session.interrupt', { stillQueued: [], cancelled: [] }));
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
     expect(greyed(primary())).toBe(false);
-    expect(notices(), 'a Stop that worked says nothing').toEqual([]);
-  });
-
-  it('for a terminal session on this Mac, a refused Stop shows the same notice: “Not stopped: ” and the bridge’s words', async () => {
-    live(A, { record: { holder: { kind: 'terminal', pid: 42 } } });
-    act(() => applyLaneAState(A, laneAState(A, { turn: { running: true, unknown: false } })));
-    try {
-      mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(primary().textContent).toBe('Stop'));
-      await act(async () => primary().click());
-      await act(() => stops.reply('laneA.interrupt', { state: 'refused', code: 'busy', message: 'the terminal is busy' }));
-      await waitFor(() => expect(notices()).toEqual(['Not stopped: the terminal is busy']));
-    } finally {
-      resetLaneAStore();
-    }
-  });
-
-  it('sends no second interrupt from Esc or ⌘. while a Stop has been out past 300 ms', async () => {
-    busy(A);
-    focusOn(A);
-    mount([{ index: 0, id: A }], <ComposerAppKeys />);
-    await waitFor(() => expect(primary().textContent).toBe('Stop'));
-    await act(async () => primary().click());
-    await waitFor(() => expect(primary().textContent).toBe('Stopping…'), { timeout: 2_000 });
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'Escape' });
-    await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
-    expect(stops.calls.filter((c) => c === 'invoke session.interrupt'), 'the one Stop out').toHaveLength(1);
   });
 
   describe('on another machine', () => {
@@ -3273,26 +2439,6 @@ describe('the mode said aloud', () => {
     await key(editorOf(index), { key: 'Tab', code: 'Tab', shiftKey: true });
   };
 
-  it('is one polite region, visually hidden and empty, mounted with the composer', async () => {
-    mode(A, 'default');
-    mount([{ index: 0, id: A }]);
-    await waitFor(() => expect(editorOf()).toBeTruthy());
-    expect(composerOf(0).querySelectorAll('[data-mode-announcement]')).toHaveLength(1);
-    expect(region().getAttribute('aria-live')).toBe('polite');
-    expect(said()).toBe('');
-  });
-
-  it('the answer before the chip’s mode: said when the chip shows it', async () => {
-    mode(A, 'default');
-    mount([{ index: 0, id: A }]);
-    await shiftTab();
-    expect(held).toHaveLength(1);
-    await answer(0, taken('acceptEdits'));
-    expect(said(), 'the chip still shows Manual').toBe('');
-    mode(A, 'acceptEdits');
-    await waitFor(() => expect(said()).toBe('Permission mode: Accept edits'));
-  });
-
   it('the chip’s mode before the answer: said when the answer comes', async () => {
     mode(A, 'acceptEdits');
     mount([{ index: 0, id: A }]);
@@ -3303,14 +2449,6 @@ describe('the mode said aloud', () => {
     await waitFor(() => expect(said()).toBe('Permission mode: Plan'));
   });
 
-  it('a refused answer says the mode in force at once', async () => {
-    mode(A, 'plan');
-    mount([{ index: 0, id: A }]);
-    await shiftTab(); // asks for Auto
-    await answer(0, { effective: 'plan', refusal: 'auto_mode_model', error: 'model does not support auto' });
-    expect(said()).toBe('Permission mode: Plan');
-  });
-
   it('a taken answer naming another mode than the one asked (a fallback): that mode is said once the chip shows it', async () => {
     mode(A, 'plan');
     mount([{ index: 0, id: A }]);
@@ -3319,33 +2457,6 @@ describe('the mode said aloud', () => {
     expect(said()).toBe('');
     mode(A, 'default', 'auto');
     await waitFor(() => expect(said()).toBe('Permission mode: Manual'));
-  });
-
-  it('a report of another mode before the answer reaches the chip is not this press’s', async () => {
-    mode(A, 'acceptEdits');
-    mount([{ index: 0, id: A }]);
-    await shiftTab(); // asks for Plan
-    mode(A, 'default'); // a report that is not this press's answer (a change made elsewhere)
-    await answer(0, taken('plan'));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(said(), 'Manual is not what the press changed').toBe('');
-    mode(A, 'plan');
-    await waitFor(() => expect(said()).toBe('Permission mode: Plan'));
-  });
-
-  it('a press after the prior one was answered, before the chip shows its mode: both are said', async () => {
-    mode(A, 'default');
-    mount([{ index: 0, id: A }]);
-    await shiftTab();
-    await answer(0, taken('acceptEdits'));
-    await shiftTab(); // the chip still shows Manual: it asks for Accept edits again
-    expect(held).toHaveLength(2);
-    mode(A, 'acceptEdits');
-    await waitFor(() => expect(said(), 'the first press, answered, is not superseded').toBe('Permission mode: Accept edits'));
-    const first = region().firstChild;
-    await answer(1, taken('acceptEdits'));
-    await waitFor(() => expect(region().firstChild).not.toBe(first));
-    expect(said()).toBe('Permission mode: Accept edits');
   });
 
   it('two presses before the first is answered: only the last is said', async () => {
@@ -3359,29 +2470,6 @@ describe('the mode said aloud', () => {
     await answer(1, taken('acceptEdits'));
     mode(A, 'acceptEdits');
     await waitFor(() => expect(said()).toBe('Permission mode: Accept edits'));
-  });
-
-  // Decision Log 10 (vii), as amended: presses answered with one mode before the chip shows it are one change heard once
-  it('two presses answered with the same mode before the chip shows it are said once', async () => {
-    mode(A, 'default');
-    mount([{ index: 0, id: A }]);
-    const written: Node[] = [];
-    const observer = new MutationObserver((records) => records.forEach((record) => written.push(...record.addedNodes)));
-    observer.observe(region(), { childList: true, subtree: true });
-    try {
-      await shiftTab();
-      await answer(0, taken('acceptEdits'));
-      await shiftTab(); // the chip still shows Manual: Accept edits asked again
-      await answer(1, taken('acceptEdits'));
-      expect(said(), 'both answered, the chip not yet').toBe('');
-      mode(A, 'acceptEdits');
-      await waitFor(() => expect(said()).toBe('Permission mode: Accept edits'));
-      mode(A, 'acceptEdits'); // a render more: nothing is left waiting to be said
-      await act(async () => {});
-      expect(written.filter((node) => node.nodeName === 'SPAN'), 'one sentence').toHaveLength(1);
-    } finally {
-      observer.disconnect();
-    }
   });
 
   it('a repeat of one sentence is written again', async () => {

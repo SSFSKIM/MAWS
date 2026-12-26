@@ -74,6 +74,12 @@ describe('a block of HTML (Y28, Y29, K35)', () => {
     expect(notRun(view.container).map((element) => element.querySelector('code')!.textContent)).toEqual(['<div>one</div>', '<svg viewBox="0 0 2 2">\n<circle r="1"/>\n</svg>']);
     expect(view.container.querySelector('svg circle')).toBeNull();
   });
+
+  it('runs 12 frames a body, a further block its source under "Not run here." (K37)', async () => {
+    const { view } = await draw(Array.from({ length: 13 }, (_, i) => `<div>block ${i + 1}</div>`).join('\n\n'));
+    expect(frames(view.container)).toHaveLength(12);
+    expect(notRun(view.container).map((element) => element.querySelector('code')!.textContent)).toEqual(['<div>block 13</div>']);
+  });
 });
 
 describe('a tag in a sentence (Y28, Y29, K36)', () => {

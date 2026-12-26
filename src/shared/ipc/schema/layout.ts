@@ -147,7 +147,7 @@ const RegionsShape = {
   panel:   PanelRegionSchema,
   overview: OverviewRectSchema.nullable(),
   floatingCard: z.record(z.string(), FloatingCardSizeSchema) };
-export const LayoutRegionsSchema = z.strictObject({ version: z.literal(5), ...RegionsShape });                // key `regions`
+const LayoutRegionsSchema = z.strictObject({ version: z.literal(5), ...RegionsShape });                // key `regions`
 export type LayoutRegions = z.infer<typeof LayoutRegionsSchema>;
 const RegionsV4Schema = z.strictObject({ version: z.literal(4), ...RegionsShape });
 const RegionsV3Schema = z.strictObject({ version: z.literal(3),
@@ -603,7 +603,7 @@ const PanelSurfacesShape = {
   pinnedTools: z.array(z.string()),
   contexts: z.record(z.string(), AppSessionIdSchema),
 };
-export const PanelSurfacesSchema = z.strictObject({ version: z.literal(2), ...PanelSurfacesShape });
+const PanelSurfacesSchema = z.strictObject({ version: z.literal(2), ...PanelSurfacesShape });
 export type PanelSurfaces = z.infer<typeof PanelSurfacesSchema>;
 export const NO_SESSION_SCOPE = '@none'; // a `stacks` key: the panel while no session is in view
 export const storedPanelSurfacesSchema = (local: MachineRef) => {
@@ -830,7 +830,6 @@ export type PickedFile = z.infer<typeof PickedFileSchema>;
 // E11: `pathsOnly` answers every file by path alone, its bytes never read (the Question sheet keeps only paths)
 export const PickFilesInputSchema = z.strictObject({ kind: z.enum(['files', 'photos', 'directory']), directory: z.string().nullable(), multiple: z.boolean(), pathsOnly: z.boolean().optional() });
 export type PickFilesInput = z.infer<typeof PickFilesInputSchema>;
-export const UsageBannersSchema = z.array(z.string()).max(50);
 const c7Commands = {
   'layout.pickFiles': { input: PickFilesInputSchema, output: z.strictObject({ files: z.array(PickedFileSchema) }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
@@ -858,7 +857,7 @@ export const BusyReportSchema = z.strictObject({ midTurn: z.number().int().nonne
   unsavedFiles: z.array(z.string()),
   // E5 end
 });
-export const QuitWaitSchema = z.strictObject({ waiting: BusyReportSchema.nullable() });
+const QuitWaitSchema = z.strictObject({ waiting: BusyReportSchema.nullable() });
 export type QuitWait = z.infer<typeof QuitWaitSchema>;
 const c12Commands = {
   'layout.quitWait': { input: z.void(), output: QuitWaitSchema, owner: 'main' },
@@ -947,7 +946,7 @@ const u6b2Commands = {
 // A UTF-8 encoding takes 1 to 3 bytes for each UTF-16 code unit. So a string longer than the bound is refused by its
 // length alone, one whose every unit could take 3 bytes and still fit is taken by its length alone, and only a string
 // between the two is encoded and counted: no oversize document is ever encoded.
-export function fitsSealedDocument(document: string): boolean {
+function fitsSealedDocument(document: string): boolean {
   if (document.length > SEALED_DOCUMENT_MAX) return false;
   if (document.length * 3 <= SEALED_DOCUMENT_MAX) return true;
   return new TextEncoder().encode(document).length <= SEALED_DOCUMENT_MAX;

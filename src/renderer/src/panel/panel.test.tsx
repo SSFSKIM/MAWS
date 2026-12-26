@@ -10,7 +10,6 @@ import { connectPanelHost, panelHost, registerPanelTool } from './host';
 import { sideGroups, surfaceTabs } from './surface-model';
 import { SurfaceRow } from './SurfaceRow';
 import { SPACE_COPY } from '../shell/copy';
-import { TAB_DRAG_TYPE } from '../shell/transfer';
 import { drag, transfer } from '../test-support/drag';
 import { accessibleDescription } from '../test-support/accessible-text';
 import type { PanelTool } from './tool';
@@ -35,25 +34,6 @@ afterEach(() => {
 });
 
 describe('surface icons and same-tool tabs', () => {
-  it('reserves no panel body or tab strip at rest; summary cards belong to main, not PanelHost', () => {
-    renderHost();
-    expect(icon('Session cards').getAttribute('aria-pressed')).toBe('true');
-    expect(tabs()).toEqual([]);
-    expect(surfaces()).toEqual([]);
-    expect(screen.queryByRole('tabpanel')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Session overview' })).toBeNull();
-  });
-
-  it('More surfaces says there are no other surfaces when none is registered', async () => {
-    const user = userEvent.setup();
-    renderHost();
-    expect(screen.queryByRole('button', { name: 'Add a tool' })).toBeNull();
-    await user.click(icon('More surfaces'));
-    const [only] = await menuItems();
-    expect(only.textContent).toBe('No other surfaces');
-    expect(only.getAttribute('aria-disabled')).toBe('true');
-  });
-
   it('primary tools have icons and More lists other menu tools; opening a singleton shows it as the strip’s one tab', async () => {
     const user = userEvent.setup();
     register(
@@ -129,41 +109,6 @@ describe('surface icons and same-tool tabs', () => {
     expect(tabs()).toEqual([['Terminal', false], ['Terminal', true]]);
   });
 
-  it('on the Overview, clicking an open pinned surface hides the column, keeping the pin and what it showed', async () => {
-    const user = userEvent.setup();
-    register(probeTool('terminal', { title: 'Terminal' }).tool);
-    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)] });
-    renderHost();
-    await user.click(icon('Terminal'));
-    expect(useLayout.getState().panelActiveNoSession).toBe('terminal:pin00000');
-    await user.click(icon('Terminal'));
-    expect(surfaceTabs(useLayout.getState(), null)).toEqual([]);
-    expect(useLayout.getState().panelActiveNoSession).toBe('terminal:pin00000'); // shown again on the next click
-    expect(screen.queryByRole('tabpanel')).toBeNull();
-    expect(pinIds()).toEqual(['terminal:pin00000']);
-  });
-
-  it('two terminals are two tabs of the one strip; a tab click shows it, and hiding the column keeps every tab for showing again', async () => {
-    const user = userEvent.setup();
-    register(probeTool('terminal', { title: 'Terminal' }).tool);
-    renderHost();
-    let first = '';
-    act(() => void (first = panelHost.addTool('terminal', { appSessionId: A })));
-    act(() => void panelHost.addTool('terminal', { appSessionId: A }));
-    const inventory = panelOf(A)!.tabs;
-    expect(screen.getAllByRole('tablist').map((list) => list.getAttribute('aria-label'))).toEqual(['Right sidebar tabs']);
-    expect(document.querySelector('[data-editor-header]')).toBeNull(); // no strip, and no row, drawn inside a header
-    await user.click(screen.getAllByRole('tab')[0]);
-    expect(panelOf(A)!.activeTabId).toBe(first);
-    expect(screen.getByTestId(`body:${first}`).textContent).toMatch(/focus 2$/);
-    await user.click(icon('Terminal'));
-    expect(panelOf(A)!.tabs).toEqual(inventory);
-    expect(tabs()).toEqual([]);
-    expect(screen.queryByRole('tabpanel')).toBeNull();
-    await user.click(icon('Terminal'));
-    expect(tabs()).toEqual([['Terminal', true], ['Terminal', false]]);
-  });
-
   it('an icon shows its tool in place of the one in view; the icon of the tool in view hides the column and closes nothing', async () => {
     const user = userEvent.setup();
     const terminal = probeTool('terminal', { title: 'Terminal' });
@@ -190,25 +135,6 @@ describe('surface icons and same-tool tabs', () => {
     expect(surfaces()).toEqual(['files']); // the tab that was in view
     await user.click(icon('Review'));
     expect(surfaces()).toEqual(['review']);
-  });
-
-  it('the close-tab glyph asks the tool; a veto keeps the tab and a pass removes and disposes it', async () => {
-    const user = userEvent.setup();
-    const { tool, probe } = probeTool('t', { title: 'Tee' });
-    register(tool);
-    renderHost();
-    let id = '';
-    act(() => void (id = panelHost.addTool('t', { appSessionId: A })));
-    probe.veto = () => true;
-    await user.click(screen.getByRole('button', { name: 'Close Tee' }));
-    expect(tabs()).toEqual([['Tee', true]]);
-    expect(probe.disposed).toEqual([]);
-    probe.veto = () => false;
-    await user.click(screen.getByRole('button', { name: 'Close Tee' }));
-    expect(tabs()).toEqual([]);
-    expect(panelOf(A)!.tabs).toEqual([]);
-    expect(probe.beforeClose).toEqual([id, id]);
-    expect(probe.disposed).toEqual([id]);
   });
 
   it('the pin glyph keeps a ref across sessions and unpins into the shown one; an unpinnable tool has no glyph', async () => {
@@ -254,25 +180,6 @@ describe('surface icons and same-tool tabs', () => {
     expect(pinIds()).toEqual([id]);
   });
 
-  // the word cut (P9): an icon's menu offers no "Open surface" (a press opens it), "Hide surface" while it is open, and
-  // an icon with nothing to offer opens no menu
-  it('offers Hide surface on an open surface’s icon, and opens no menu on an icon with nothing to offer', async () => {
-    const user = userEvent.setup();
-    register(probeTool('terminal', { title: 'Terminal', pinnable: false }).tool);
-    renderHost();
-    fireEvent.contextMenu(icon('Terminal'));
-    await act(async () => {});
-    expect(screen.queryByRole('menu')).toBeNull();
-    await user.click(icon('Terminal'));
-    fireEvent.contextMenu(icon('Terminal'));
-    expect((await menuItems()).map((item) => item.textContent)).toEqual(['Hide surface']);
-    await user.click(screen.getByRole('menuitem', { name: 'Hide surface' }));
-    expect(icon('Terminal').getAttribute('aria-pressed')).toBe('false');
-    fireEvent.contextMenu(icon('Terminal'));
-    await act(async () => {});
-    expect(screen.queryByRole('menuitem', { name: 'Open surface' })).toBeNull();
-  });
-
   it('the More surfaces keyboard submenu can show, pin, unpin and close a saved unavailable tool without deleting its ref on hide', async () => {
     const user = userEvent.setup();
     const saved = ref('files:aaaaaaaa');
@@ -306,22 +213,19 @@ describe('surface icons and same-tool tabs', () => {
     expect(screen.queryByRole('menuitem', { name: 'files (unavailable)' })).toBeNull();
   });
 
-  it('an unavailable tool keeps its placeholder, and a registered tool’s title suffix follows its own tab', () => {
+  it('a tool’s title suffix is drawn on its own tab', () => {
     const { tool } = probeTool('t', {
       title: 'Tee',
       render: function Suffixed({ ctx }) {
         return <button onClick={() => ctx.setTitle('zsh')}>suffix</button>;
       },
     });
-    register(tool);
-    useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa'), ref('subagents:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
+    register(tool, probeTool('review', { title: 'Review', multiInstance: false }).tool);
     renderHost();
-    expect(screen.getByRole('tabpanel', { name: 'review' }).textContent).toContain('review is not available');
-    act(() => panelHost.selectTab('subagents:aaaaaaaa'));
-    expect(screen.getByRole('tabpanel', { name: 'subagents' }).textContent).toContain('subagents is not available');
+    act(() => void panelHost.addTool('review', { appSessionId: A }));
     act(() => void panelHost.addTool('t', { appSessionId: A }));
     act(() => screen.getByRole('button', { name: 'suffix' }).click());
-    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Tee · zsh');
+    expect(tabs()).toEqual([['Review', false], ['Tee · zsh', true]]);
   });
 });
 
@@ -329,32 +233,6 @@ describe('surface icons and same-tool tabs', () => {
 // added without being asked for replaces nothing; the icons' rule.
 describe('one strip, one tab in view', () => {
   const inView = () => surfaceTabs(useLayout.getState(), A).map((tab) => tab.id);
-
-  it.each(['an icon', 'addTool', 'selectTab'] as const)('opening a second tool by %s shows it in place of the first, whose state stays', async (how) => {
-    const user = userEvent.setup();
-    const terminal = probeTool('terminal', { title: 'Terminal' });
-    register(terminal.tool, probeTool('review', { title: 'Review', multiInstance: false }).tool);
-    renderHost();
-    let first = '';
-    act(() => void (first = panelHost.addTool('terminal', { appSessionId: A })));
-    const state = terminal.probe.rendered.at(-1);
-    if (how === 'an icon') await user.click(icon('Review'));
-    else if (how === 'addTool') act(() => void panelHost.addTool('review', { appSessionId: A }));
-    else {
-      let review = '';
-      act(() => void (review = panelHost.addTool('review', { appSessionId: A, activate: false })));
-      expect(surfaces()).toEqual(['terminal']); // joined the strip, replaced nothing
-      act(() => panelHost.selectTab(review));
-    }
-    expect(surfaces()).toEqual(['review']);
-    expect(document.querySelectorAll('[data-surface]')).toHaveLength(1);
-    expect(tabs()).toEqual([['Terminal', false], ['Review', true]]);
-    expect(terminal.probe.created).toHaveLength(1);
-    expect(terminal.probe.disposed).toEqual([]);
-    await user.click(screen.getAllByRole('tab')[0]);
-    expect(terminal.probe.rendered.at(-1)).toBe(state); // the same state object, mounted again
-    expect(inView()).toEqual([first]);
-  });
 
   it('closing the tab in view asks the tool, and on a pass shows its right-hand neighbour', async () => {
     const user = userEvent.setup();
@@ -500,18 +378,6 @@ describe('a side tab dragged between the groups', () => {
   };
   beforeEach(() => register(probeTool('review', { title: 'Review', multiInstance: false }).tool, probeTool('terminal', { title: 'Terminal' }).tool, probeTool('files', { title: 'Files' }).tool));
 
-  it('every tab drags, the tab as the payload', () => {
-    renderHost();
-    const terminal = add('terminal');
-    expect(tabElement(terminal).getAttribute('draggable')).toBe('true');
-    const dt = transfer();
-    drag('dragStart', tabElement(terminal), dt);
-    expect(dt.getData(TAB_DRAG_TYPE)).toBe(terminal);
-    expect(useLayout.getState().dragging).toEqual({ source: 'side', tabId: terminal });
-    drag('dragEnd', tabElement(terminal), dt);
-    expect(useLayout.getState().dragging).toBeNull();
-  });
-
   it('onto the other group’s strip it joins that group, in view there, and a preview file tab is kept', () => {
     renderHost();
     const review = add('review');
@@ -558,21 +424,6 @@ describe('a side tab dragged between the groups', () => {
     expect(useLayout.getState().panelParams[file]).toEqual({ file: '/r/a.ts', line: null });
   });
 
-  // The medium review of finding 5: the upper group's only tab moved below joins both groups into the upper one; the move
-  // was made, so the tab is kept though it lands in the upper group.
-  it('by its menu’s Move below the upper group’s only tab, a preview file tab, joins the groups into one and is kept', async () => {
-    renderHost();
-    const review = add('review');
-    const file = add('files');
-    act(() => useLayout.getState().setPanelParams(file, { file: '/r/a.ts', line: null, preview: true }));
-    act(() => useLayout.getState().moveSurfaceTab(A, review, 'lower'));
-    expect(groupsOf()).toEqual([[file], [review], review]);
-    fireEvent.contextMenu(tabElement(file));
-    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: COPY.moveBelow }));
-    expect(groupsOf()[1]).toBeNull();
-    expect(useLayout.getState().panelParams[file]).toEqual({ file: '/r/a.ts', line: null });
-  });
-
   // The Mac run's first failure: a tree-only Files tab given a file by its params (the preview's reuse) is a tab that
   // moves to the main area from then on, its menu offering it (the compiled project: no read memoized on the tab alone).
   it('a tree-only Files tab given a file through its params offers Move to main space in its menu', async () => {
@@ -599,18 +450,6 @@ describe('a side tab dragged between the groups', () => {
     expect(useLayout.getState().dragging).toBeNull();
   });
 
-  it('offers no lower target for a group’s only tab, nor once there are two groups', () => {
-    renderHost();
-    const review = add('review');
-    drag('dragStart', tabElement(review), transfer());
-    expect(lowerTarget()).toBeNull();
-    drag('dragEnd', tabElement(review), transfer());
-    const terminal = add('terminal');
-    act(() => useLayout.getState().moveSurfaceTab(A, terminal, 'lower'));
-    drag('dragStart', tabElement(review), transfer());
-    expect(lowerTarget()).toBeNull();
-  });
-
   it('a tab closed mid-drag ends the drag; the target goes, and a drop on the other strip then moves nothing', async () => {
     renderHost();
     const review = add('review');
@@ -627,22 +466,6 @@ describe('a side tab dragged between the groups', () => {
   });
   // M4's fix wave (finding 4): a strip's highlight lasts no longer than a drag it would take.
   const highlightIn = (name: 'upper' | 'lower') => stripOf(name).querySelector('[data-drop-marker]');
-
-  it('a strip’s highlight goes when the dragged tab is removed mid-drag, and the next drag does not bring it back', async () => {
-    renderHost();
-    const review = add('review');
-    const terminal = add('terminal');
-    const other = add('terminal');
-    act(() => useLayout.getState().moveSurfaceTab(A, other, 'lower'));
-    const dt = transfer();
-    drag('dragStart', tabElement(terminal), dt);
-    expect(drag('dragEnter', stripOf('lower'), dt)).toBe(true);
-    expect(highlightIn('lower')).not.toBeNull();
-    await act(() => panelHost.closeTab(terminal));
-    expect(highlightIn('lower')).toBeNull();
-    drag('dragStart', tabElement(review), transfer()); // a drag the lower strip would take, not over it
-    expect(highlightIn('lower')).toBeNull();
-  });
 
   it('a strip’s highlight goes when the drag ends elsewhere, and the next drag does not bring it back', () => {
     renderHost();

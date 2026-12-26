@@ -33,7 +33,7 @@ export const NO_PAGES: LogPages = { chain: [], pages: new Map(), window: null, b
 
 // The window after showing page `index`: grown to include it, then trimmed from the side away from it to
 // LOG_WINDOW_PAGES (Load more at the end drops `from`; Show earlier at the top drops `to`).
-export function pageWindow(window: PageWindow | null, index: number): PageWindow {
+function pageWindow(window: PageWindow | null, index: number): PageWindow {
   if (window === null) return { from: index, to: index };
   let from = Math.min(window.from, index);
   let to = Math.max(window.to, index);

@@ -91,7 +91,6 @@ import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-r
 import { lineEntry, probing, timed } from '@shared/perf/load-probe'; // perf-under-load M0
 import { countInboundFrame, countStatusOut, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
-export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
 export { LADDER_MS, type ExitReason, type ExitSummary, type StopResult } from './session-ladder';
 // How long stdout's end waits for a write still in flight before failing it and ending the process (M3 re-review 3).
@@ -126,7 +125,6 @@ export interface EngineSessionOptions {
   spawn: (plan: LaunchPlan) => EngineTransport; // spawnEngine, or a replay transport under test and MAWS_ENGINE_REPLAY
   journal: SessionJournal;
   store?: SessionStateStore; // the queue, the grant snapshot and the last launch spec (FileSessionStateStore in production; in memory by default)
-  hooks?: HostHookRegistry;
   grants?: GrantSnapshot; // the snapshot to re-apply on a resume; loaded from the store when absent
   onGrants?: (snapshot: GrantSnapshot) => void; // every change, after it was handed to the store
   reconnect?: boolean; // journal session.reconnect rows; default: a non-fork resume
@@ -271,7 +269,7 @@ export class EngineSession {
   private readonly toolSet: MawsToolSet;
   private readonly journal: SessionJournal;
   private readonly store: SessionStateStore;
-  private readonly hooks: HostHookRegistry;
+  private readonly hooks = new HostHookRegistry();
   private readonly normalizer: Normalizer;
   private readonly broker: PermissionBroker;
   private readonly tracker: SessionStatusTracker;
@@ -418,7 +416,6 @@ export class EngineSession {
     this.toolSet = opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET;
     this.journal = opts.journal;
     this.store = opts.store ?? new MemorySessionStateStore();
-    this.hooks = opts.hooks ?? new HostHookRegistry();
     this.grants = opts.grants ?? EMPTY_GRANTS;
     this.requestedModel = opts.spec.model;
     this.requestedEffort = opts.spec.effort;

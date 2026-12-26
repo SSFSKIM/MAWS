@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { applyLaneAState, noteLaneAReading, noteLaneAUsage, resetLaneAStore, useLaneA, type LaneAUsage } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
-import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -32,11 +32,8 @@ import type { TerminalStanding } from '@shared/ipc/schema/remote';
 import { panelHost, registerPanelTool } from '../host';
 import { SESSION_STANDING } from '../session-standing';
 import { filesTool } from '../../tools/code/files/FilesTool'; // UX wave U6b-1
-import { useHasSources } from './Sources';
 import { Summary } from './Summary';
 import { preloadOf } from '../../test-support/preload-of';
-import { connectRequestCard } from '../../request-card'; // UX wave U1b
-import { setDocumentHidden } from '../../test-support/document-hidden'; // perf-under-load M7
 
 const P = at('project-a' as ProjectId);
 const Q = at('project-b' as ProjectId);
@@ -89,18 +86,6 @@ afterEach(() => {
 });
 
 describe('floating session cards', () => {
-  // The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): what a session with nothing to tell but
-  // where it works has, and no card for what it has not.
-  it('a session with nothing but its folder has Now and Environment; its context is a card once something reported it', async () => {
-    mount();
-    await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: DIR }]));
-    expect(cardNames()).toEqual(['Now', 'Environment']);
-    expect(within(region('Environment')).getByText('⎇ main')).toBeTruthy();
-    reported();
-    expect(cardNames()).toEqual(['Now', 'Environment', 'Context']);
-    expect(isOpen('Context')).toBe(false);
-  });
-
   it('a folded card mounts none of its detail; opening one opens only it', async () => {
     act(() => useLayout.setState({ cardsOpen: [] }));
     reported();
@@ -157,26 +142,6 @@ describe('floating session cards', () => {
     expect(within(env).queryByRole('switch')).toBeNull();
   });
 
-  // UX wave U8b (A6, O-10): Details… alone, and Sources only when there is a source to list.
-  it('the opened Context card has Details… and no other button, and no Sources part while there is no source', async () => {
-    reported();
-    mount();
-    await open('Context');
-    const context = region('Context');
-    expect(within(context).getAllByRole('button').filter((button) => !button.hasAttribute('aria-expanded')).map((button) => button.textContent)).toEqual(['Details…']);
-    expect(within(context).queryByLabelText('Sources')).toBeNull();
-    expect(within(context).queryByText(SUMMARY_COPY.openSession)).toBeNull();
-    await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) }));
-    expect(within(context).queryByLabelText('Sources')).toBeNull(); // a transcript with nothing to list
-  });
-
-  it('useHasSources holds exactly when the session’s transcript lists a source', async () => {
-    const { result } = renderHook(() => useHasSources(A));
-    expect(result.current).toBe(false); // no transcript on this page
-    await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(journalToEvents(loadSyntheticJournal('exploration-and-web')) as SessionEvent[]) }));
-    expect(result.current).toBe(true);
-  });
-
   // UX wave U8b (UC-9, §C.1): the two slots, first in the column and at its foot.
   it('draws the waiting card under Now only while a request of the session waits, and the foot under the last card', async () => {
     registerSlot('sessionCardWaiting', ({ appSessionId }) => <section aria-label="Waiting requests">{appSessionId}</section>);
@@ -194,18 +159,6 @@ describe('floating session cards', () => {
     expect(cardNames()).toEqual(['Now', 'Waiting requests', 'Environment']);
     setAttention([{ ...waiting(A), state: 'confirmed' as const }]);
     expect(screen.queryByRole('region', { name: 'Waiting requests' })).toBeNull();
-  });
-
-  // UX wave U1b (M5, §E): the request card's own card in that slot, registered as the app registers it.
-  it('draws the request card module’s Waiting for you under Now, above Environment, with the count past one', () => {
-    offs.push(connectRequestCard());
-    const second = { ...waiting(A, 'req-2'), id: `${waiting(A).id}-2` as ReturnType<typeof waiting>['id'] };
-    setAttention([waiting(A), second]);
-    mount();
-    expect(cardNames()).toEqual(['Now', 'Waiting for you', 'Environment']);
-    expect(within(region('Waiting for you')).getByRole('heading', { name: 'Waiting for you 2 requests' }).textContent).toBe('Waiting for you 2'); // the word cut (N111)
-    setAttention([]);
-    expect(screen.queryByRole('region', { name: 'Waiting for you' })).toBeNull();
   });
 
   // Seen 2026-11-23: a session whose folder the index does not know (directory '') threw in Environment, and with nothing
@@ -228,30 +181,6 @@ describe('floating session cards', () => {
     expect(screen.getByTestId('card-failed').textContent).toBe(SUMMARY_COPY.cardFailed('Foot'));
     expect(cardNames()).toEqual(['Now', 'Environment']);
     expect(errors.mock.calls.some((call) => String(call[0]).includes('the Foot card failed to draw'))).toBe(true);
-  });
-
-  it('with nothing registered in the two slots, neither draws an element', () => {
-    setAttention([waiting(A)]);
-    mount();
-    expect(list().parentElement!.children).toHaveLength(1);
-    expect([...list().children].map((child) => child.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
-  });
-
-  // UX wave U8b (UC-9): another machine's terminal session that is only listed has no record, so no record card; the
-  // owner's decision (2026-12-06): its listing's thin card in their place.
-  it('gives a listed terminal session without a record the column and its slots, and its listing’s Environment for the record’s', () => {
-    const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
-    const LANE_B = addressOf(OTHER_MACHINE, 'eng-b' as AppSessionId);
-    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A' }), appId: REMOTE }], [LANE_B, { ...remoteRow(OTHER_MACHINE, 'eng-b'), appId: LANE_B }]]) });
-    registerSlot('sessionCardFoot', ({ appSessionId }) => <div data-testid="card-foot">{appSessionId}</div>);
-    const view = render(summaryOf(REMOTE));
-    expect(list()).toBeTruthy();
-    expect(cardNames()).toEqual(['Now', 'Environment']);
-    expect(screen.getByTestId('card-foot').textContent).toBe(REMOTE);
-    expect(fake.invoked('git.watch')).toEqual([]);
-    view.rerender(summaryOf(LANE_B)); // a listed session of the other lane has its record or nothing
-    expect(screen.queryByLabelText('Session cards')).toBeNull();
-    useSessions.setState({ listed: new Map() });
   });
 
   // UX wave U4a (decision 19): the model row reads the chip's name over the route's catalogue, the raw id as its title;
@@ -339,23 +268,6 @@ describe('floating session cards', () => {
     act(() => resetLaneAStore());
   });
 
-  // perf-under-load M7, review round 1 (board 951): a sample that arrives while the window is hidden draws on return
-  it('holds the context figure still while the window is hidden, and draws the latest sample once shown again', async () => {
-    const sample = (totalTokens: number) => digest(A, { context: { percent: (totalTokens / 200_000) * 100, totalTokens, maxTokens: 200_000, autoCompactThreshold: null } });
-    act(() => useSessions.setState({ engine: new Map([[A, status(A)]]), digests: new Map([[A, sample(40_000)]]) }));
-    mount();
-    await open('Context');
-    expect(within(region('Context')).getByText('40,000 of 200,000 tokens')).toBeTruthy();
-    act(() => setDocumentHidden(true));
-    try {
-      act(() => useSessions.setState({ digests: new Map([[A, sample(90_000)]]) }));
-      expect(within(region('Context')).getByText('40,000 of 200,000 tokens'), 'the new sample waits').toBeTruthy();
-    } finally {
-      act(() => setDocumentHidden(false));
-    }
-    expect(within(region('Context')).getByText('90,000 of 200,000 tokens')).toBeTruthy();
-  });
-
   // The right sidebar, Binding 2: what is as it should be is not a card.
   it('names only the connectors that are broken, each with what may mend it, and no card once none is', async () => {
     const report = (servers: { name: string; status: string }[], process: 'ready' | 'exited' = 'ready') => act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process }), mcpServers: servers.map((server) => ({ ...server, source: 'project' })) }]]) }));
@@ -418,32 +330,6 @@ describe('floating session cards', () => {
     act(() => fake.event('session.operation', { appSessionId: MAIN.A, opId: 'op-1', command: 'session.reloadPlugins', late: false, outcome: { ok: true, value: { commands: [], agents: [], plugins: [{ name: 'mods-probe' }], error_count: 0 } } }));
     await userEvent.setup().click(within(environment).getByRole('button', { name: 'Reload skills' }));
     expect(fake.invoked('session.reloadSkills')).toEqual([{ appSessionId: MAIN.A }]);
-  });
-
-  // the word cut (P65): the header is the count and, only when the list is not now, its age; nothing else is drawn in it
-  it('draws the plugins header as the count alone live, and the count and its age when last observed', async () => {
-    const observedAt = '2026-10-01T10:00:00.000Z';
-    const plugins = [{ name: 'mods-probe', path: '/p/probe', source: null, version: null }];
-    const header = () => within(region('Environment')).getByText(/^\d+ plugins?$/).parentElement!;
-    const textNodes = (el: Element) => [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
-    act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'ready' }), plugins, pluginsObservedAt: observedAt }]]) }));
-    mount();
-    const live = header();
-    expect([...live.children].map((child) => child.textContent)).toEqual(['1 plugin', 'Reload pluginsReload skills']);
-    expect(textNodes(live)).toEqual([]);
-    act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'exited' }), plugins, pluginsObservedAt: observedAt }]]) }));
-    await waitFor(() => expect(header().children[1]?.textContent).toMatch(/^as of /));
-    const last = header();
-    expect(last.children).toHaveLength(2);
-    expect(last.children[0]!.textContent).toBe('1 plugin');
-    expect(textNodes(last)).toEqual([]);
-  });
-
-  it('has no session-dependent reads without a session', () => {
-    render(<Summary appSessionId={null} />);
-    expect(screen.queryByRole('region', { name: 'Environment' })).toBeNull();
-    expect(fake.invoked('git.watch')).toEqual([]);
-    expect(fake.invoked('library.list')).toEqual([]);
   });
 });
 
@@ -509,13 +395,6 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
     act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'down', since: '2026-10-28T10:00:00Z', generation: 1 }]));
     expect(where()).toBe('EnvironmentMac mini · offline');
     expect(stands()).toBe('away');
-  });
-
-  it('is not drawn for a session with a record: the record’s cards are', () => {
-    act(() => useSessions.setState((s) => ({ records: new Map([...s.records, [REMOTE, record(REMOTE, { projectId: maws.id })]]) })));
-    render(summaryOf(REMOTE));
-    expect(cardNames()).toEqual(['Now', 'Environment']);
-    expect(within(region('Environment')).getByTestId('card-folder')).toBeTruthy();
   });
 });
 

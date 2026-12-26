@@ -49,9 +49,7 @@ export async function expectScratchCustody(run: Run, scene: ConnectorScene): Pro
   return { mockKeychain, profile: 'scene' };
 }
 
-// The same check for any launch on the scratch profile `userData` (P5 O4 M4: cross-build's scenes seal a grant with no
-// connector scene around them).
-export async function expectMockCustody(app: ElectronApplication, userData: string): Promise<{ mockKeychain: boolean }> {
+async function expectMockCustody(app: ElectronApplication, userData: string): Promise<{ mockKeychain: boolean }> {
   const facts = await app.evaluate(({ app }) => ({ mockKeychain: app.commandLine.hasSwitch('use-mock-keychain'), userData: app.getPath('userData'), scratch: process.env.MAWS_USER_DATA ?? null }));
   const problems = custodyProblems({ mockKeychain: facts.mockKeychain, userData: canonical(facts.userData), scratch: canonical(facts.scratch), expected: canonical(userData), tmp: canonical(tmpdir()) });
   expect(problems, 'main runs on the mock keychain with the scene’s own scratch profile').toEqual([]);

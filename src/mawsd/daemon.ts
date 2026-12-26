@@ -367,7 +367,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const permanentClient = options.permanentClient ?? false;
   // P5 O17 M7 fix 2: `host.browserWork` with it too, since only the permanent link sends the snapshots
   const engineHello = permanentClient ? PEER_CAPABILITIES.daemonToEngineHost : PEER_CAPABILITIES.daemonToEngineHost.filter((name) => name !== ATTACHMENT_CAPABILITY && name !== CONNECTORS_CAPABILITY && name !== HOST_BROWSER_WORK_CAPABILITY);
-  const engineIdentity = appIdentity(options.modules.engineHost, env, 'detached', engineHello); // the e2e seams stand in, as for main
+  const engineIdentity = appIdentity(options.modules.engineHost, env, 'detached', engineHello); // the e2e's build id stands in, as for main
   // P5 O3-D M5a (§L): off until M5b; the second signal under it, behind its own switch until its probe answers (D21)
   const claimSpine = options.claimSpine ?? false;
   const singletonSignal = options.singletonSignal ?? SINGLETON_LOCK_SIGNAL_DEFAULT;

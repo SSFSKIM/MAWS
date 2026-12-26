@@ -53,7 +53,7 @@ export interface SpineTiming {
   stopSettleMs: number; // the daemon's exit waits this long in all for a load, a release or the root's work, then leaves them to the exit
   provisionalYieldMs: number; // a yield on D21's second signal is confirmed when the named app's hello has not come by then
 }
-export const SPINE_TIMING: SpineTiming = { refusalRetryMs: 60_000, yieldCheckMs: 5_000, yieldSettleMs: 60_000, settleLogMs: 30_000, stopSettleMs: 5_000, provisionalYieldMs: HELLO_HOLD_MS };
+const SPINE_TIMING: SpineTiming = { refusalRetryMs: 60_000, yieldCheckMs: 5_000, yieldSettleMs: 60_000, settleLogMs: 30_000, stopSettleMs: 5_000, provisionalYieldMs: HELLO_HOLD_MS };
 
 export interface LazySpineOptions {
   profileDir: string;

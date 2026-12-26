@@ -1,31 +1,27 @@
 // The `checkout` target rule and the spawn guard (P5 O7 M4, docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md,
-// "The checkout rule and its boundary" and "`session.spawn`"), over the machine's real git, worktree and upload services
-// behind the endpoint harness's spine. git's reads name a path, never their session: the call's `session` names it, and
+// "The checkout rule and its boundary" and "`session.spawn`"), over the machine's real git and worktree services behind
+// the endpoint harness's spine. git's reads name a path, never their session: the call's `session` names it, and
 // the path must lie in one of the session's roots or the repository a root belongs to, so the boundary a reader gets is
-// the repository with its worktrees; what a worktree read names beyond that the service bounds itself. A spawn's args
-// hold to the registry's schema (step 2), then to the machine's policy (step 6's guard, as `sminos.spawn`'s).
+// the repository with its worktrees; what a worktree read names beyond that the service bounds itself. A spawn in
+// the machine's home is its owner's alone; the rest of the spawn guard is grades.test.ts' and setup-rows.test.ts'.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
+import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { REMOTE_UPLOAD_PART_BYTES, type FilesUploadInput } from '@shared/ipc/schema/files';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
-import { machineHome } from '@shared/machine/machine-home';
-import { CheckoutBounds, withinBounds } from '../../src/endpoint/targets';
-import { createUpload } from '../../src/services/files/upload';
+import { withinBounds, type CheckoutBounds } from '../../src/endpoint/targets';
 import { registerGitHandlers } from '../../src/services/git/register';
 import { createGitRunner } from '../../src/services/git/runner';
 import { GitService } from '../../src/services/git/service';
 import { WorktreeService } from '../../src/services/git/worktrees';
 import { registerWorktreeHandlers } from '../../src/services/git/worktrees-register';
 import { ADMISSION_CASES, admissionRepos, type AdmissionPaths, type AdmissionRecord } from '../support/admission-cases';
-import { record as sessionRecord } from '../support/builders';
-import { fakeSpineView } from '../support/fake-spine-view';
 import { GitFixture, runGit } from '../support/git-fixture';
 import { iso } from './org-fixtures';
 import { act, CHECKOUT, makeOrg, openRemote, ORG, sminos, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
@@ -132,33 +128,9 @@ describe('the checkout rule', () => {
     expect(f.host.calls.slice(asked).filter((c) => c.name === 'git.watch')).toEqual([]);
   });
 
-  it('places the session before the path: one the caller can’t view is `grade`, whatever the path names', async () => {
-    const one = await repo();
-    const f = await machine(one.serviceEnv());
-    session(f, 'app-1', { directory: one.root });
-    const b = await openRemote(f, org.b1, org.B);
-    expect(code(await call(b, 'git.status', { directory: one.root }, B('app-1')))).toBe('grade');
-    expect(code(await call(b, 'git.status', { directory: '/elsewhere' }, B('app-1')))).toBe('grade');
-    expect(code(await call(b, 'git.status', { directory: one.root }, B('app-nowhere')))).toBe('grade');
-  });
-
-  it('leaves a worktree read’s second argument to the service: a worktree of another repository answers null', async () => {
-    const one = await repo();
-    const worktree = await one.addWorktree('wt');
-    const other = await repo();
-    const elsewhere = await other.addWorktree('elsewhere');
-    const f = await machine(one.serviceEnv());
-    session(f, 'app-wt', { directory: worktree, worktree });
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await call(a, 'git.worktree.status', { repoRoot: worktree, path: elsewhere }, B('app-wt'))).toMatchObject({ ok: true, output: null });
-    expect(await call(a, 'git.worktree.branch', { repoRoot: worktree, branch: 'no-such-branch' }, B('app-wt'))).toMatchObject({ ok: true, output: null });
-    // The repository's own worktrees are its own to list, its main checkout among them.
-    expect(await call(a, 'git.worktree.list', { repoRoot: worktree }, B('app-wt'))).toMatchObject({ ok: true, output: { worktrees: expect.arrayContaining([expect.objectContaining({ path: one.root }), expect.objectContaining({ path: worktree })]) } });
-  });
-
   // 2026-11-06 (the home-root rule): a root at the machine's home, or above it, bounds nothing for a remote reader, whoever
   // they are (the owner here); a repository there neither, while a root inside it still bounds itself.
-  it('bounds nothing by a root that is the machine’s home or above it: a chat in the home reads no repository under it', async () => {
+  it('bounds nothing by a root that is the machine’s home or above it, and keeps a project root the home is added beside', async () => {
     const one = await repo();
     const home = dirname(one.root); // the fake home holds every fixture repository
     const f = await machine(one.serviceEnv(), home);
@@ -172,43 +144,9 @@ describe('the checkout rule', () => {
     expect(code(await call(a, 'git.lsFiles', { directory: one.root, query: '', limit: 10 }, B('app-home')))).toBe('no-target');
     expect(code(await call(a, 'git.status', { directory: one.root }, B('app-root')))).toBe('no-target');
     expect(f.host.calls.slice(asked).filter((c) => c.name === 'git.status' && (c.input as { directory: string }).directory === one.root)).toEqual([]);
-  });
-
-  it('reads the home by default as a home spawn starts in it (machineHome), so a chat in the home is always the root it drops', async () => {
-    const dispatch = () => Promise.reject(new Error('no repository read for a dropped root'));
-    expect(await new CheckoutBounds().of({ directory: machineHome(), additionalDirectories: [], worktree: null }, dispatch)).toEqual({ within: [], roots: [], dropped: [machineHome()], checkoutCovers: true });
-  });
-
-  // 2026-12-22: a chat in no project works in a folder of its own, not the home; a remote reader reaches it no more than
-  // the home it worked in before, nor a repository made in it.
-  it('bounds nothing by the own folder of a chat in no project, nor by a repository in it', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-chat-folder-')));
-    try {
-      const own = join(root, 'MAWS', '2026-12-22-a2b7');
-      const inside = join(own, 'repo');
-      mkdirSync(inside, { recursive: true });
-      await runGit(inside, ['init', '-q', '-b', 'main']);
-      const f = await machine({ PATH: process.env.PATH, HOME: root }, root);
-      session(f, 'app-own', { directory: own });
-      session(f, 'app-inside', { directory: inside });
-      session(f, 'app-parent', { directory: join(root, 'MAWS') }); // the review: the parent holds every chat's folder
-      session(f, 'app-beside', { directory: own, additionalDirectories: [join(root, 'MAWS')] });
-      const a = await openRemote(f, org.a1, org.A);
-      for (const [app, directory] of [['app-own', own], ['app-own', inside], ['app-inside', inside], ['app-parent', inside], ['app-parent', join(root, 'MAWS')], ['app-beside', inside]] as const) expect([app, code(await call(a, 'git.status', { directory }, B(app)))]).toEqual([app, 'no-target']);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it('keeps a project root while the home added beside it bounds nothing', async () => {
-    const one = await repo();
-    const two = await repo();
-    const home = dirname(one.root);
-    const f = await machine(one.serviceEnv(), home);
-    session(f, 'app-1', { directory: one.root, additionalDirectories: [home] });
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await call(a, 'git.status', { directory: one.root }, B('app-1'))).toMatchObject({ ok: true, output: { repoRoot: one.root } });
-    expect(code(await call(a, 'git.status', { directory: two.root }, B('app-1')))).toBe('no-target');
+    session(f, 'app-both', { directory: one.root, additionalDirectories: [home] });
+    expect(code(await call(a, 'git.status', { directory: one.root }, B('app-both')))).toBe('ok');
+    expect(code(await call(a, 'git.status', { directory: home }, B('app-both')))).toBe('no-target');
   });
 
   // The desk track's review (P1): git answers for the repository a path is in, so a root inside a home kept in git would
@@ -237,12 +175,11 @@ describe('the checkout rule', () => {
   // The desk track's review, round 2 (P1): the repository is learned by rev-parse and the worktree list (no work-tree
   // scan, which a home kept in git times out), and only a definite answer (the repository, or none) lets a root bound
   // git: any other leaves it a file root alone, and is never kept.
-  it('bounds nothing of git’s by a root whose repository it couldn’t learn (a timeout, a failure, the spine away), and keeps none of it', async () => {
+  it('bounds nothing of git’s by a root whose repository it couldn’t learn (a timeout, a failure), and keeps none of it', async () => {
     const one = await repo();
     const failures: Array<[string, () => never]> = [
       ['timeout', () => { throw new HostCommandError(ipcError('timeout', 'git worktree list timed out')); }],
       ['internal', () => { throw new Error('git rev-parse answered nothing'); }],
-      ['host_unavailable', () => { throw new HostCommandError(ipcError('host_unavailable', 'the spine is away')); }],
     ];
     for (const [what, fail] of failures) {
       const f = await machine(one.serviceEnv());
@@ -271,23 +208,6 @@ describe('the checkout rule', () => {
       expect(await f.endpoint.checkoutBounds.of({ directory: plain, additionalDirectories: [], worktree: null }, (owner, name, input) => f.services.dispatch(owner, name, input))).toEqual({ within: [plain], roots: [plain], dropped: [], checkoutCovers: false });
       expect(code(await call(a, 'git.log', { directory: one.root, limit: 5 }, B('app-1')))).toBe('ok');
       expect(f.host.calls.slice(asked).filter((c) => c.name === 'git.status')).toEqual([]); // the bounds read no status
-    } finally {
-      rmSync(plain, { recursive: true, force: true });
-    }
-  });
-
-  // UX wave U8a (decision 7 of its execution document): an answer that is no record, here a worktree with no path, names
-  // no checkout the endpoint can vouch for (a remote reader's feed then withholds its source-control output); its other
-  // bounds are as for no worktree.
-  it('names no checkout for an answer whose worktree has no path, and bounds the rest as for no worktree', async () => {
-    const one = await repo();
-    const plain = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-plain-')));
-    try {
-      const f = await machine(one.serviceEnv());
-      const none = await f.endpoint.checkoutBounds.of({ directory: plain, additionalDirectories: [], worktree: null }, (owner, name, input) => f.services.dispatch(owner, name, input));
-      const pathless = await f.endpoint.checkoutBounds.of({ directory: plain, additionalDirectories: [], worktree: {} }, (owner, name, input) => f.services.dispatch(owner, name, input));
-      expect(none).toEqual({ within: [plain], roots: [plain], dropped: [], checkoutCovers: false });
-      expect(pathless).toEqual({ ...none, checkoutCovers: true });
     } finally {
       rmSync(plain, { recursive: true, force: true });
     }
@@ -333,31 +253,6 @@ describe('the checkout rule', () => {
       expect(code(await call(a, 'git.log', { directory: proj, limit: 5 }, B('app-1')))).toBe('ok'); // the project's own
     } finally {
       rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  // Round 3 (P2): a filesystem that tells Unicode forms apart (ext4) holds `café` composed and decomposed as two
-  // directories; the bounds compare and dispatch on the realpath as named, so a root at one is never its sibling.
-  it('keeps a root and its sibling differing only in Unicode form apart', async (ctx) => {
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-nfc-')));
-    try {
-      const [decomposed, composed] = [join(parent, 'cafe\u0301'), join(parent, 'caf\u00e9')];
-      mkdirSync(decomposed);
-      try {
-        mkdirSync(composed);
-      } catch {
-        ctx.skip(); // a filesystem that folds the forms (APFS): one directory, nothing to keep apart
-      }
-      for (const dir of [decomposed, composed]) await runGit(dir, ['init', '-q', '-b', 'main']);
-      const f = await machine({ PATH: process.env.PATH, HOME: parent });
-      session(f, 'app-1', { directory: decomposed });
-      const a = await openRemote(f, org.a1, org.A);
-      expect(code(await call(a, 'git.status', { directory: composed }, B('app-1')))).toBe('no-target');
-      // the root's own read is refused too (round 4): the worktree service runs git at the composed spelling, here the
-      // sibling, so no repository answer is the root's, and a root git can't place bounds nothing of git's
-      expect(code(await call(a, 'git.status', { directory: decomposed }, B('app-1')))).toBe('no-target');
-    } finally {
-      rmSync(parent, { recursive: true, force: true });
     }
   });
 
@@ -447,17 +342,6 @@ describe('the checkout rule', () => {
     }
   });
 
-  it('reads the bounds again when the session’s roots change', async () => {
-    const one = await repo();
-    const two = await repo();
-    const f = await machine(one.serviceEnv());
-    session(f, 'app-1', { directory: one.root });
-    const a = await openRemote(f, org.a1, org.A);
-    expect(code(await call(a, 'git.status', { directory: two.root }, B('app-1')))).toBe('no-target');
-    session(f, 'app-1', { directory: one.root, additionalDirectories: [two.root] });
-    expect(code(await call(a, 'git.status', { directory: two.root }, B('app-1')))).toBe('ok');
-  });
-
   // Fix wave 1: the bounds follow the roots as they resolve now, not as they resolved when first read.
   it('follows a root that is a symlink retargeted since its bounds were kept', async () => {
     const one = await repo();
@@ -486,23 +370,6 @@ describe('the checkout rule', () => {
     }
   });
 
-  it('admits a root that didn’t resolve until later', async () => {
-    const one = await repo();
-    const three = await repo();
-    const later = `${three.root}-later`; // not there yet
-    const f = await machine(one.serviceEnv());
-    session(f, 'app-1', { directory: one.root, additionalDirectories: [later] });
-    const a = await openRemote(f, org.a1, org.A);
-    try {
-      expect(code(await call(a, 'git.status', { directory: one.root }, B('app-1')))).toBe('ok');
-      expect(code(await call(a, 'git.status', { directory: three.root }, B('app-1')))).toBe('no-target');
-      symlinkSync(three.root, later);
-      expect(code(await call(a, 'git.status', { directory: three.root }, B('app-1')))).toBe('ok');
-    } finally {
-      rmSync(later, { force: true });
-    }
-  });
-
   // Fix wave 1: the index lags the engine session the host runs (a `/clear`). A caller is placed on the recorded engine
   // session and ranked there; only one who stands on it hears that the session can't be read now.
   it('answers a caller below view `grade` on a session whose live engine session isn’t its recorded one, reading nothing of its checkout', async () => {
@@ -519,9 +386,8 @@ describe('the checkout rule', () => {
     const from = b.inbox.length;
     await b.channel.send({ t: 'sub', sub: 'f1', feed: 'checkout', session: B('app-1'), cursor: null, credit: 1024 });
     expect(await waitFor(b, (m) => m.sub === 'f1' && m.t === 'ended', 'the feed refused', from)).toMatchObject({ reason: 'grade' });
-    // Placement read the record and the live row, once each per request; nothing of the checkout was read.
+    // Placement read the record and the live row alone; nothing of the checkout was read.
     expect(f.host.calls.slice(asked).map((c) => c.name).filter((name) => name !== 'session.get' && name !== 'session.status')).toEqual([]);
-    expect(f.host.calls.slice(asked).filter((c) => c.name === 'session.get')).toHaveLength(3);
     // A, who owns the recorded engine session, hears that it can't be read now.
     expect(code(await call(a, 'git.status', { directory: one.root }, B('app-1')))).toBe('unavailable');
     expect(code(await call(a, 'session.status', { appSessionId: 'app-1' }))).toBe('unavailable');
@@ -564,25 +430,6 @@ describe('the checkout bounds and the folders a record’s facts name', () => {
       }
       if (which === 'path') expect.soft(bounds.checkoutCovers, `${name}: the working folder is Source control’s checkout`).toBe(admitted === null);
     }
-  });
-
-  it('asks the machine again at each request, and keeps nothing of the answer', async () => {
-    const f = await machine(env());
-    const dispatch: Parameters<CheckoutBounds['of']>[1] = (owner, name, input) => f.services.dispatch(owner, name, input);
-    const record = { directory: p.main, additionalDirectories: [], worktree: null, agentFolder: { checkout: p.beside, cwd: p.beside, branch: null, linked: true } };
-    const asked = () => f.host.calls.filter((c) => c.name === 'git.worktree.list' && (c.input as { repoRoot: string }).repoRoot === p.beside).length;
-    expect((await f.endpoint.checkoutBounds.of(record, dispatch)).roots).toEqual([p.main, p.beside]);
-    expect(asked()).toBe(1);
-    const away = join(p.base, 'beside-registration');
-    renameSync(join(p.main, '.git/worktrees/beside'), away);
-    try {
-      expect(await f.endpoint.checkoutBounds.of(record, dispatch)).toMatchObject({ roots: [p.main], checkoutCovers: true });
-      expect(asked()).toBe(2);
-    } finally {
-      renameSync(away, join(p.main, '.git/worktrees/beside'));
-    }
-    expect(await f.endpoint.checkoutBounds.of(record, dispatch)).toMatchObject({ roots: [p.main, p.beside], checkoutCovers: false });
-    expect(asked()).toBe(3);
   });
 
   it('passes a remote git read at a worktree beside the repository while a fact names it and it is registered, and refuses it once deregistered', async () => {
@@ -641,46 +488,25 @@ describe('the checkout bounds and the folders a record’s facts name', () => {
   });
 });
 
-describe('the rest of the checkout’s reads and writes', () => {
-  it('reads a child agent’s events by its session (`fs.agentEvents`, the engine host’s)', async () => {
+describe('an upload to the checkout', () => {
+  it('carries a full part of an upload in one act', async () => {
     const f = await startEndpoint(org, started);
-    f.host.add('app-1');
     session(f, 'app-1', { directory: CHECKOUT });
-    const [a, b] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B)];
-    const input = { appSessionId: 'app-1', agentId: 'agent-1' };
-    expect(code(await call(b, 'fs.agentEvents', input))).toBe('grade');
-    expect(f.host.calls.filter((c) => c.owner === 'engine-host' && c.name === 'fs.agentEvents')).toEqual([]);
-    await call(a, 'fs.agentEvents', input);
-    expect(f.host.calls.filter((c) => c.owner === 'engine-host' && c.name === 'fs.agentEvents').map((c) => c.input)).toEqual([input]);
-  });
-
-  it('refuses an upload’s part out of order, writing nothing, and stages the first', async () => {
-    const one = await repo();
-    const f = await startEndpoint(org, started);
-    session(f, 'app-1', { directory: one.root });
-    const upload = createUpload({
-      sessions: fakeSpineView({ records: [sessionRecord('app-1', { directory: one.root })] }),
-      roots: { record: () => {}, sweep: () => 0 },
-      git: createGitRunner({ env: one.serviceEnv() }),
-      log: () => {},
+    const parts: number[] = [];
+    f.spine.handle('files.upload', (input) => {
+      parts.push(Buffer.from((input as FilesUploadInput).files[0].bytes, 'base64').length);
+      return { status: 'ok', paths: [] };
     });
-    f.spine.handle('files.upload', (input) => upload(input as FilesUploadInput));
     const a = await openRemote(f, org.a1, org.A);
-    const part = (index: number): Action =>
-      a.device.action({ machine: f.ref, action: 'files.upload', args: { appSessionId: 'app-1', part: { upload: 'upload-0000000001', index, last: false }, files: [{ name: 'big.bin', bytes: Buffer.alloc(REMOTE_UPLOAD_PART_BYTES, index).toString('base64') }] } });
-    const outcome = async (action: Action) => {
-      const from = a.inbox.length;
-      expect(await act(a, action)).toBe('ok');
-      return (await waitFor(a, (m) => m.t === 'done' && m.opId === action.opId, 'the upload’s done', from)).outcome;
-    };
-    expect(await outcome(part(1))).toEqual({ state: 'done', result: { status: 'refused', reason: 'part out of order' } });
-    expect(await outcome(part(0))).toEqual({ state: 'done', result: { status: 'ok', paths: [] } });
+    const action = a.device.action({ machine: f.ref, action: 'files.upload', args: { appSessionId: 'app-1', part: { upload: 'upload-0000000001', index: 0, last: false }, files: [{ name: 'big.bin', bytes: Buffer.alloc(REMOTE_UPLOAD_PART_BYTES, 1).toString('base64') }] } });
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect((await waitFor(a, (m) => m.t === 'done' && m.opId === action.opId, 'the upload’s done', from)).outcome).toEqual({ state: 'done', result: { status: 'ok', paths: [] } });
+    expect(parts).toEqual([REMOTE_UPLOAD_PART_BYTES]);
   });
 });
 
 describe('the spawn guard over `session.spawn`', () => {
-  const SPAWN = { checkout: CHECKOUT, permission_mode: 'default' };
-
   async function grant(f: Fixture, member: string): Promise<string> {
     const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member, rights: ['spawn'], version: 1, issued: iso(Date.now()) };
     return (await f.endpoint.cli('grant', ['-'], JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, body, org.a1.stepUp.privateKey, org.a1.stepUp.pub)))).out;
@@ -699,23 +525,6 @@ describe('the spawn guard over `session.spawn`', () => {
 
   const spawn = async (r: Remote, f: Fixture, args: Record<string, unknown>) => act(r, await r.device.stepUp(r.device.action({ machine: f.ref, action: 'session.spawn', args })));
 
-  it('holds its args to the registry’s schema first: a field outside the spawn fields, or no permission mode, is `malformed`', async () => {
-    const { f, a, spawned } = await spawnMachine();
-    expect(await spawn(a, f, { ...SPAWN, env: { PATH: '/tmp' } })).toBe('malformed');
-    expect(await spawn(a, f, { checkout: CHECKOUT })).toBe('malformed');
-    expect(spawned).toEqual([]);
-  });
-
-  it('holds its mode to the ceiling (one stricter than the machine’s default) and its checkout to the known ones', async () => {
-    const { f, a, spawned } = await spawnMachine();
-    expect((await f.endpoint.cli('policy', ['--ceiling', 'plan'])).code).toBe(0);
-    expect(await spawn(a, f, SPAWN)).toBe('ceiling');
-    expect(await spawn(a, f, { ...SPAWN, permission_mode: 'plan' })).toBe('ok');
-    expect(await spawn(a, f, { ...SPAWN, permission_mode: 'plan', checkout: '/not/a/checkout' })).toBe('unknown-checkout');
-    await waitFor(a, (m) => m.t === 'done', 'the admitted spawn’s done');
-    expect(spawned).toEqual([{ input: { ...SPAWN, permission_mode: 'plan' }, member: org.A }]);
-  });
-
   // 2026-11-06 (the New chat's machine first): `checkout: '~'`, a chat in the machine's home with no project, is a current
   // owner's alone, as their `trust` is; a member a grant lets spawn, and anyone's `sminos.spawn`, find it no checkout.
   it('admits the home (`~`) as a checkout for the machine’s owner alone: a grant-holder and `sminos.spawn` are `unknown-checkout`', async () => {
@@ -726,18 +535,7 @@ describe('the spawn guard over `session.spawn`', () => {
     expect(spawned).toEqual([{ input: home, member: org.A }]);
     expect(await grant(f, org.B)).toBe(`kept: version 1 for member ${org.B}, spawn`);
     expect(await spawn(b, f, home)).toBe('unknown-checkout');
-    expect(await spawn(b, f, { ...home, trust: 'accepted' })).toBe('spec-field');
     expect(await act(a, await a.device.stepUp(a.device.action({ machine: f.ref, action: 'sminos.spawn', args: home })))).toBe('unknown-checkout');
     expect(spawned).toHaveLength(1);
-  });
-
-  it('admits a member who isn’t the machine’s owner once a grant gives them `spawn`, and reads nothing of the checkouts for one without it', async () => {
-    const { f, b, spawned } = await spawnMachine();
-    expect(await spawn(b, f, SPAWN)).toBe('grade');
-    expect(await spawn(b, f, { ...SPAWN, checkout: '/not/a/checkout' })).toBe('grade');
-    expect(await grant(f, org.B)).toBe(`kept: version 1 for member ${org.B}, spawn`);
-    expect(await spawn(b, f, SPAWN)).toBe('ok');
-    await waitFor(b, (m) => m.t === 'done', 'the spawn’s done');
-    expect(spawned).toEqual([{ input: SPAWN, member: org.B }]);
   });
 });

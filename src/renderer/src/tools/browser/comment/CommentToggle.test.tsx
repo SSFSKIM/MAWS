@@ -1,6 +1,7 @@
 // E4d (Task 3.1): the chrome's Comment toggle (E4d execution document, Design §2): greyed with its reason while there is
 // no page, pressed by the page's confirmation whatever answer follows it, and no Escape but a plain one in the chrome
-// leaving the mode. Arming, disarming, the agent's hold and the chrome's Escape are e2e/browser-comment.spec.ts's.
+// leaving the mode. Arming, disarming and the chrome's Escape are e2e/browser-comment.spec.ts's; main's half of the
+// agent's hold is src/main/browser/comment/mode.test.ts's.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BrowserTab } from '@shared/browser/tab';

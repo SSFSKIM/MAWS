@@ -91,9 +91,8 @@ env:
   # e2e job's last step sweeps every `dev.maws.mawsd.e2e-*` after it, as the overlay's does on a hosted Mac.
   # P5 O3-B (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md, O3-B): every group runs on the daemon shape, a private
   # mawsd on its scratch profile. P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): no group
-  # launches the embedded shape any more, its two sentinel groups deleted; e2e:cross-build alone still runs a peer build
-  # on it, since the peer's own code decides its shape. render-host (P5 O5 M3) is the render host started alone against
-  # a fake mawsd.
+  # launches the embedded shape any more, its two sentinel groups deleted. render-host (P5 O5 M3) is the render host
+  # started alone against a fake mawsd.
   # remote (P5 O7 M2): remote lane B over RL2, the app on one profile and a second profile's enrolled mawsd on a local org;
   # it proves behaviour and carries no wall-clock bound (e2e:remote-latency, measured, holds those). It joins
   # HOSTED_MAC_E2E only by the rule below (three green `Lane: hosted` runs on one tree), CI-opt's call.
@@ -134,8 +133,7 @@ env:
   # agents-live MAWS_C8B_LIVE. Each script names its cap, and, where
   # its spec reads test/support/engine-pin, the installer's ~/.local/bin/claude as MAWS_E2E_ENGINE_BIN, so every group runs
   # the engine a fresh install of MAWS finds (the one the others resolve themselves), never the fixtures' retained pin.
-  # Their own logs go under test-results/, which --evidence uploads. agents-live builds out/ with the renderer's
-  # development surface (e2e/support/dev-surface.vite.config.mjs).
+  # Their own logs go under test-results/, which --evidence uploads.
   # ask-interrupt-live is E11 S1, an interrupt during a blocking maws ask: a vitest file of the `live` project, skipped
   # by its gate unless MAWS_LIVE is 1, its spend held to its own US$0.15 over three attempts, its log under test-results/.
   # board-live is the Task Board's B2 M5 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md): a terminal
@@ -246,9 +244,8 @@ env:
   # Wave 3 (V4, CI-opt): deliverables, browser, browser-comment, browser-import, agents, c12, available,
   # design-systems, browser-chrome, composer and layout were 3/3 green on maws-vm-golden-20261024a in guest runs
   # 40140642786, 40146601191 and 40157558847. composer and layout are not class-1 groups (default's bare set collects
-  # their specs), so they take the guest only when a run names them. In the guest, agents' stop-settle bound, browser's
-  # 200 ms palette cover and browser-comment's 200 ms disarm are held to LOADED_CEILING (test/support/latency-budget.ts),
-  # as on a loaded host.
+  # their specs), so they take the guest only when a run names them. In the guest, browser's 200 ms palette cover is
+  # held to LOADED_CEILING (test/support/latency-budget.ts), as on a loaded host.
   # Wave 4 (V4, CI-opt): delivery, connectors-oauth, artifacts and browser-cua were 3/3 green on maws-vm-golden-20261025
   # in guest runs 40200261879, 40212720841 and 40216462062. connectors and connectors-direct joined after the scratch
   # cleanup fix (detached engines with their cwd in the scratch are killed too, PR #149) passed 3/3 in guest runs

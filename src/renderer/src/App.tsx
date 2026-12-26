@@ -83,7 +83,7 @@ import { connectCatalogEvents } from './customize/discover/read';
 import { connectSignInEvents } from './customize/connectors/sign-in';
 // C8b start
 import { connectAgentWorkEvents } from './ipc/events';
-import { agentsDevSurface, agentTranscriptActions, registerAgentTools } from './tools/agents';
+import { agentTranscriptActions, registerAgentTools } from './tools/agents';
 import { registerPeersTool } from './tools/peers'; // Peers M2: beside the agent tools
 import { connectThreadStanding } from './sessions/thread-standing'; // Peers M3: the guard before a thread Peers showed is started
 // C8b end
@@ -297,16 +297,13 @@ export function App() {
   // C8b start: the agent tools (Subagents, Background work and the Log). Registration is never undone (a registration's
   // disposer closes the tool's tabs, which StrictMode's effect replay would do); the transcript's subagent rows open
   // Subagents (a workflow's, Background work) and its "Open full log" opens the Log (openFullLog); a task list changed
-  // on disk refreshes its checklist; development builds expose the stores the live acceptance reads.
+  // on disk refreshes its checklist.
   useEffect(() => registerAgentTools(), []);
   useEffect(() => registerPeersTool(), []); // Peers M2 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): after Agents
   useEffect(() => connectThreadStanding(), []); // Peers M3 (§9): the command client asks where a thread Peers showed stands before starting it
   useEffect(() => registerTranscriptActions(agentTranscriptActions), []);
   useEffect(() => registerTranscriptActions({ known: { open: openKnownSession, newSessionOn } }), []); // the sessions and machines a row names
   useEffect(() => connectAgentWorkEvents(), []);
-  useEffect(() => {
-    if (import.meta.env.DEV) window.__maws_agents = agentsDevSurface();
-  }, []);
   // C8b end
   // C11 start: Settings… and Open ClaudeUsage in the action table (W6: Usage is the usage popover's); the relay
   // monitor's app-wide banner while a routed session is live; a widget for every name of the slash palette
