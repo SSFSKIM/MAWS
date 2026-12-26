@@ -1,97 +1,94 @@
 # The current view of an app session
 
-> **Parent:** RW5 of [One workstation across machines](2026-12-20-remote-workstation-design.md), the view half of contract X4. **Status:** approved by the owner on 2026-12-26 ("Yes, everywhere": sessions on this Mac and on other machines) as of `0207a4817d`. One architectural review was folded in before; what it changed is read once more before building. **Evidence:** [the open study](../ledgers/2026-12-24-rw4-open-study.md). The [baseline](../ledgers/2026-12-26-rw3-small-baseline.md) does not price it: its sessions are short.
+> **Parent:** RW5 of [One workstation across machines](2026-12-20-remote-workstation-design.md), the view half of contract X4. **Status:** what a person sees was approved by the owner on 2026-12-26 ("Yes, everywhere": sessions on this Mac and on other machines). The mechanism below replaced the one in that draft (`0207a4817d`) the same day, after a second review; nothing the owner was asked about changed. **Evidence:** [the open study](../ledgers/2026-12-24-rw4-open-study.md), "Cut by weight". The [baseline](../ledgers/2026-12-26-rw3-small-baseline.md) does not price it: its sessions are short.
 
 ## Purpose
 
 Opening an app session should cost the same whether its agent has worked for a minute or a week. Today the cost grows with the launch: every open carries everything since the process started, three times over for a remote session, and rebuilds it from disk once the host's memory no longer holds it. The person sees one screen of it.
 
-**What changes for the person.** The latest work, what is running, and what waits for them are drawn after one exchange with the host. Earlier work arrives behind it, and scrolling up works as it does now.
+**What changes for the person.** The latest work, what is running, and what waits for them are drawn at the same speed however long the agent has worked. "Loading earlier work" can stand above the first row for a moment. A very large result shows its beginning and its size, and the rest loads when they open it. Scrolling up works as it does now.
 
-**Scope.** Sessions whose agent process is running and is MAWS's own. A session read from its transcript (stopped and released, or held by a terminal) already opens by its newest page and keeps that path; when a launch starts, its view starts over from a window, as now.
+**Scope.** Launches the engine host has: a running one, and one that ended and is still kept there. A session read from its transcript (released, or held by a terminal) already opens by its newest page and keeps that path.
 
 ## Design
 
+### Cut by weight, not by time
+
+A launch is heavy because of its text, not because of how much happened in it. On this Mac's journals the largest launch, 47.8 MB, has a structure of 0.9 MB, 150 KB compressed.
+
+**[binding]** An opening carries **every event of the launch**, in order, each whole or *light*. Only its content can be missing, and an event with missing content says so.
+
+- The newest events, up to 128 KB, are whole, and so is the call that a whole result belongs to.
+- Older ones are light: each string over a small bound (256 characters to start) is cut to its head and its length. Ids, numbers, flags, links and times are never cut, nor is anything said to or by MAWS's own tools (questions, answers, deliveries), since the reader takes facts from that text.
+- A finished text block keeps its first piece, which places it in time, and its finished form; the pieces between are left out. An interrupted block keeps all of them.
+- Requests to the plugin surface are left out. They are dead after 5 s and no view draws them. They were 40,028 of one launch's 40,563 events.
+
+So the reader derives what is running, waiting, abandoned or finished exactly as it does from a whole launch, because it holds the whole launch's structure. It needs no list of what was open and no rule for events that name something from before.
+
+*Weighed, and tried in two drafts:* a window of the newest rows, first with the original events still open, then with a record of what is outstanding. Each review found further cases where a reader that lacks the beginning draws a wrong present: a late end that closes the wrong turn, a task that outlives its call, a rewind past the window, a summary that undoes a restart. The cut was the cause. *Also weighed:* finished rows from the host. Exact as well, but it moves the whole transcript model across a version boundary.
+
+*Its limit:* the opening still grows, by some 2–3% of a large launch's weight. A launch ten times the largest here would open with about 1.5 MB compressed.
+
+### What a person is shown
+
+Rows whose events are whole are drawn. Above them stands "Loading earlier work", and no light row is drawn as if it were complete: its text, its counts, how calls are grouped and what came of them can depend on what was cut. A turn's summary shows no total until the turn's content is held. Status, approvals and running work do not wait for content.
+
+After the first paint the client asks for the content of the running turn, up to 1 MB, at background priority. The rest waits for a scroll or a search. Content comes by position in the launch, from memory or from the journal starting at its nearest checkpoint, and replaces the light event of the same id. At the launch's first row, paging goes on into the transcript as today.
+
+A single result too large for the newest part travels light there too, with a larger head. Its row says how large it is, claims no outcome the head cannot show, and fetches the rest when it is opened.
+
 ### One opening instead of three reads
 
-Opening a session is one subscription. Its answer carries the session's record, its state (status, queue, waiting requests, catalogue), what is **outstanding**, the **window** of rows with the app's own rows among them (side threads), and then live events. Today the record is fetched before the subscription and the rest beside it.
+Opening a session is one subscription: today's stream from the launch's first event, with light events. Its answer also carries the session's record and the app's own rows (side threads), which today are fetched before and beside it. The events travel compressed.
 
-**[proposed as binding]** All of it is true at one point in the session, which the answer names. The view is shown as current, and its cursor is kept, only from that point: a connection that drops between two parts of the answer starts the opening again. A part the host could not read is sent as unknown, not left out.
+Main holds the view for the machine's session. The transcript and the agents panel read it from there, and neither asks the host for the launch. A local session opens the same way from the engine host, so there is one path to keep right.
 
-Main holds that view for the machine's session. The renderer's transcript and agents panel read it from main; neither asks the host for the launch. A local session uses the same opening from the engine host, so there is one path to keep right.
+**[binding]** The host ends an opening, and every resume, with a **ready mark**, sent after the events and after each part of the state that changed meanwhile, side threads included. Only then is the view current and are its actions offered; a request answered elsewhere during the opening is gone by then. A part the host could not read is sent as unknown, and what depends on it stays closed. The cursor is kept from the events themselves, as today.
 
-*Weighed:* bounding `session.events` alone. It is smaller, but it leaves the subscription's replay of the whole launch and a second exchange.
+### What the host keeps
 
-### What is outstanding
-
-A window that starts mid-launch cannot say what is still going on, because that may have begun long before. So the host says it: a small record, kept as events pass, of everything **a later event may still name**.
-
-- a turn whose end has not been reported, also one already interrupted;
-- a task still running, also when the call that started it has returned;
-- a question still open, also when the agent went on;
-- a call without a result, a running hook, a block still being written with its text so far;
-- the latest value of each fact that is replaced whole (a plugin's status line).
-
-Each entry has its original id, its owner's, and enough to draw one row, within a bound for each and for all.
-
-**[proposed as binding]** What is current comes from this record, never from what the held rows seem to say. An event that names something the view does not hold goes to that entry, or waits aside; it never falls to whatever happens to be current. As earlier pages arrive, their rows take the entries' place.
-
-*Weighed:* sending the original events that are still open, with no new vocabulary. It was this draft's first choice, and the review broke it. When a turn is interrupted and the next one starts, the first one's end arrives late; without its turn in view, today's reader closes the turn that is running. The set of events that prevents every such case has no rule but a list. *Also weighed:* the host sending finished rows instead of events. It is the smallest answer and the most exact, but it moves the whole transcript model across a version boundary.
-
-### The window
-
-The newest whole journal rows that fit a byte budget, 128 KB to start. A row comes with the call it belongs to.
-
-A large result travels as its head and its size, and the rest is asked for when the person opens it. This belongs to the first version: results reach 1.3 MB, and one of them alone would fill the budget and show nothing readable.
-
-Left out of a window: requests to the plugin surface, whose time is past, and the pieces of a text block whose finished text is in the window. An interrupted block has no finished text, so its pieces stay. The host's memory keeps its complete replay for older readers.
-
-### Saying what is not there
-
-The window starts mid-turn more often than not. So the reader is told where the hole is, and draws "Loading earlier work" between the prompt and the first row it holds. A turn's summary line does not show a total until the turn is whole.
-
-After the first paint the client asks for the pages before the window, at background priority, until the running turn is whole or 1 MB is held. Anything earlier waits for a scroll or a search.
-
-### Earlier pages
-
-Pages before the window come from the same launch, by position, from memory or from the journal starting at its nearest checkpoint. At the launch's first row they continue into the transcript through the cursor that exists today.
-
-A page belongs to one launch, one conversation and one branch of it. A relaunch or `/clear` starts the view over from a new window, and a page asked for before it is dropped. After a rewind, rows the person went back over are marked as abandoned by the host on every page, so they stay folded even before the message they went back to has been loaded.
-
-*Weighed:* paging from the transcript file straight away. It needs no journal read, but approvals, answered questions and deliveries live only in the journal, so scrolling up would drop rows the live session had shown.
-
-### The agents panel
-
-Running agents and tasks are in the outstanding record. For those finished earlier in the launch, the panel asks the host for its summary while it is open. A filter of task events would not do: their names, output files and reports come from other events. The summary is of a named point and replaces what the panel holds.
+The engine host keeps the light form of each launch it runs, added to as events pass: about 1 MB for the largest here. It is a function of one event at a time, except for the pieces of a finished block. After a restart the pass that already re-reads the journal builds it again. So an open never waits for a journal, on this Mac either. The replay memory for live readers and for older versions stays as it is.
 
 ### Coming back to a session
 
 Switching between open tabs keeps an app session's stream, today and here. This is about the views that have none: a terminal session's tab once left, an app session whose last tab was closed, and any view after a lost link.
 
-Main keeps the rows it held and their cursor in memory, for a bounded number of sessions. Coming back draws them at once as last known and resubscribes from the cursor. If more than a window has passed, the host answers with a new window instead of a long replay. What is kept follows the owner's cache ruling: memory only, and gone at sign-out, loss of access or a change of owner.
+Main keeps what it held and its cursor in memory, for a bounded number of sessions. Coming back draws it at once as last known and resubscribes from the cursor; a long gap arrives light, by the same rule. What is kept follows the owner's cache ruling: memory only, and gone at sign-out, loss of access or a change of owner. A relaunch or `/clear` starts the view over.
 
 ### States a view can be in
 
-*Unknown* (nothing held), *last known* (rows held, no live continuation), *catching up* (an opening or replay on its way), *current* (past the point its answer named, with a live stream). A connected machine is none of these. Actions need *current*. The rules are the parent's "Authority versus availability"; the place that states them is [RW4's](2026-12-24-rw4-remote-runtime-design.md).
+*Unknown* (nothing held), *last known* (rows held, no live continuation), *catching up* (before the ready mark), *current* (after it, with a live stream). A connected machine is none of these. The rules are the parent's "Authority versus availability"; the place that states them is [RW4's](2026-12-24-rw4-remote-runtime-design.md).
 
 ### Older versions
 
-The opening is used only where the client, the machine's service and that machine's engine host all list it; an engine host can be older than the service in front of it. Otherwise the open is today's: whole launch, parallel reads. Nothing in an old answer is read as a window.
+Light events go only where the client, the machine's service and that machine's engine host all list them; an engine host can be older than the service in front of it, and one can be replaced while a view is open. Otherwise the open is today's. A light event is never sent to a reader that did not ask for one.
 
 ## Acceptance
 
-1. A long launch open on the paired rig reaches the parent's target on both routes, by the frame in the page and with earlier pages held back: the latest work readable, the controls right. No journey of the baseline is slower beyond noise.
-2. Launches of 0.3, 3 and 30 MB open within 20% of each other, direct and relay, on the quick and the impaired profile. All bytes before the first paint are counted, the outstanding record included. One case ends in an oversized result and one has many tasks running.
-3. For any launch, any cut, **after every later event and every page**: the running turn, running tasks, open questions and waiting requests are what the whole launch gives, and once all pages are held so is every row. Checked over generated launches that include late ends, tasks and questions that outlive their call, interrupted blocks and rewinds; and once over real journals kept private.
-4. The link cut between any two parts of the answer loses and repeats nothing. A request answered on another device during the opening is never offered as open.
-5. A relaunch, rewind, `/clear`, lost link and host restart during an open or a page end in one correct view, or in an explicit gap. Nothing abandoned shows as part of the conversation at any step.
-6. Each mix of an old and a new client, service and engine host opens as today.
+1. A long launch open on the paired rig reaches the parent's target on both routes, by the frame in the page: the latest work readable, the controls right. No journey of the baseline is slower beyond noise.
+2. Launches of 0.3, 3 and 30 MB open within 20% of each other, direct and relay, on the quick and the impaired profile, and on this Mac. All bytes before the first paint are counted. One case ends in an oversized result and one in tens of thousands of plugin requests.
+3. For any launch, at any point and after every later event: turn order and states, the running turn, waiting requests, open questions, the agents panel's tasks and their standing, and which rows are abandoned are what the whole launch gives. Rows drawn as whole equal the whole launch's; with all content held, every row does. Checked over generated launches (late ends, tasks and questions that outlive their call, interrupted blocks, rewinds, restarts of a finished agent) and once over real journals kept private.
+4. The link cut at any point of an opening loses and repeats nothing. A request answered on another device before the ready mark is never offered as open; a side thread that changed while the view was away is right after a resume.
+5. A relaunch, rewind, `/clear`, lost link and host restart during an open or a content read end in one correct view, or in an explicit gap.
+6. Each mix of an old and a new client, service and engine host opens as today, also when one is replaced under an open view.
 7. Closing a session's last tab lets its host park on time while its rows are still kept here; opening it again draws them and continues from the cursor.
+
+## Delivery
+
+1. **The host's light form**, kept and checked against the whole launch, sent to nobody.
+2. **The reader:** light events, the "Loading earlier work" line, content on demand, the ready mark. Behind the capability, not yet listed.
+3. **One opening** for local and remote sessions, with the transcript and the agents panel fed from main. Then the capability is listed.
+4. **Coming back** from what main kept.
+
+Each lands on its own, after `doperpowers:review-code` at `high`; the third gets the panel (`xhigh`), since every app session passes through it. The first two do not depend on RW4; the third takes its view states from it.
+
+## Progress
+
+- 2026-12-26: approved; the mechanism replaced after the second review and a check over real journals.
 
 ## Open questions
 
-- The budget: 128 KB is about 10 ms at 100 Mbit/s and 100 ms at 10 Mbit/s, but often holds only a few recent calls. Measure 64, 128 and 256 KB on the impaired profile, by what a person can read at first paint.
-- How long a page from the journal takes behind a busy engine host, and whether the outstanding record must survive the host's own restart or be rebuilt by its journal fold.
+- The bounds: 128 KB whole, 256 characters light. Measure 64 to 256 KB on the impaired profile, by what a person can read at first paint.
 - A tab counts as open in every pane and space, seen or not. Whether a hidden one should let its host park after a while.
-- Which other readers of whole launches (the unread preview, the side card's delivery check, launch setup) should take a window or a filtered read.
+- Which other readers of whole launches (the unread preview, the side card's delivery check, launch setup) should take light events.
 - Terminal sessions: whether a smaller first snapshot is worth a sminos change. The evidence so far says it matters only on slow links.
