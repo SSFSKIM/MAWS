@@ -26,7 +26,7 @@
 // While the ledger is closed every answer says why (`ledger`), as the others do. A utility pty host (forked by main,
 // which no endpoint reaches) has no directory and no ledger: every op is `unavailable`.
 import { thrownError } from '@shared/host/runtime';
-import { OpLedger } from '@shared/host/op-ledger';
+import { namedAnswer, OpLedger } from '@shared/host/op-ledger';
 import { ipcError, type IpcError } from '@shared/ipc/errors';
 import { PtyOpAttachSchema, type CommandInput, type CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
@@ -95,8 +95,7 @@ export function ptyOps(deps: { ledger: OpLedger | null; table: PtyOpsTable }): {
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
     if (ledger === null) return { state: 'unavailable' };
-    const answer = ledger.query(opId, opCreated, tombstoneIfAbsent);
-    return closedSaid(ledger, ledger.name === null ? answer : { ...answer, ledgerName: ledger.name });
+    return closedSaid(ledger, namedAnswer(ledger, ledger.query(opId, opCreated, tombstoneIfAbsent)));
   }
 
   return { op, opQuery };

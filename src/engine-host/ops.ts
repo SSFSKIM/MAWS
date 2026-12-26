@@ -31,7 +31,7 @@
 // reopens it.
 import { fromWire } from '@shared/host/json-bytes';
 import { thrownError, type HostOn } from '@shared/host/runtime';
-import type { OpLedger } from '@shared/host/op-ledger';
+import { namedAnswer, type OpLedger } from '@shared/host/op-ledger';
 import { requestDigestOf, type RequestDigest } from '@shared/host/request-digest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { HandlerContext } from '@shared/ipc/client';
@@ -163,8 +163,7 @@ export function opCommands(deps: OpsDeps): {
   }
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
-    const answer = ledger.query(opId, opCreated, tombstoneIfAbsent);
-    return closedSaid(ledger.name === null ? answer : { ...answer, ledgerName: ledger.name });
+    return closedSaid(namedAnswer(ledger, ledger.query(opId, opCreated, tombstoneIfAbsent)));
   }
 
   /** An answer, with why the ledger is closed while it is. */

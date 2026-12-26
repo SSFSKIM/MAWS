@@ -169,7 +169,7 @@ export const HostOpQueryOutputSchema = z.strictObject({
   target: z.string().nullable().optional(), // the appSessionId the op acts on; P5 O7 M5a: a host.artifactOp's `artifact:` target
   name: z.string().optional(), // the command it ran
   ledger: z.string().optional(), // on any state: why the ledger is closed (op-ledger.ts's word)
-  ledgerName: z.string().optional(), // RW6: the ledger's own name, while it answers
+  ledgerName: z.string().optional(), // RW6: on `not-received`, the name of the ledger that says it
 });
 
 const host = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'engine-host' as const });

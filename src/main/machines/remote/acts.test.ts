@@ -59,7 +59,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
   });
   const acts = () => sent.filter((m): m is Extract<DeviceMessage, { t: 'act' }> => m.t === 'act');
   const queries = () => sent.filter((m) => m.t === 'query');
-  const answer = (message: EndpointMessage) => table.receive(message);
+  const answer = (message: EndpointMessage) => (message.t === 'ledgers' ? table.told(message.names) : table.receive(message));
   const drop = () => {
     channel.current = false;
     table.onLost();

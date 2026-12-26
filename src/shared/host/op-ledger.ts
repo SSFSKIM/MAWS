@@ -85,6 +85,12 @@ function isClaim(value: unknown): value is OpClaim {
   );
 }
 
+/** RW6: a query's answer from `ledger`, a `not-received` naming it: another ledger's is no word on an op this one never saw. */
+export function namedAnswer(ledger: OpLedger, answer: OpQueryAnswer): OpQueryAnswer & { ledgerName?: string } {
+  const name = answer.state === 'not-received' ? ledger.name : null;
+  return name === null ? answer : { ...answer, ledgerName: name };
+}
+
 export class OpLedger {
   readonly #path: string;
   readonly #dir: string;

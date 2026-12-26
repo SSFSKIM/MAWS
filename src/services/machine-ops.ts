@@ -24,7 +24,7 @@
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
 import { fromWire } from '@shared/host/json-bytes';
 import { thrownError } from '@shared/host/runtime';
-import type { OpLedger } from '@shared/host/op-ledger';
+import { namedAnswer, type OpLedger } from '@shared/host/op-ledger';
 import type { HandlerContext, HandlerOp } from '@shared/ipc/client';
 import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -95,8 +95,7 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
   }
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
-    const answer = ledger.query(opId, opCreated, tombstoneIfAbsent);
-    return closedSaid(ledger.name === null ? answer : { ...answer, ledgerName: ledger.name });
+    return closedSaid(namedAnswer(ledger, ledger.query(opId, opCreated, tombstoneIfAbsent)));
   }
 
   /** An answer, with why the ledger is closed while it is. */

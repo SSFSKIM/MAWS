@@ -105,7 +105,7 @@ describe('host.op', () => {
     expect(await h.op(stop('op-stop-000000001', { launchId: 'launch-1', turnId: 'app-1:launch-1:2:0' }), CTX)).toEqual({ state: 'refused', reason: 'context' });
     expect(await h.op(stop('op-stop-000000002', { launchId: 'launch-0', turnId }), CTX)).toEqual({ state: 'refused', reason: 'context' });
     expect(stopped).toEqual([]);
-    expect(h.opQuery({ opId: 'op-stop-000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    expect(h.opQuery({ opId: 'op-stop-000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     expect(await h.op(stop('op-stop-000000003', { launchId: 'launch-1', turnId }), CTX)).toEqual({ state: 'done', result: { ok: true, value: { stillQueued: [], cancelled: [] } } });
     // null says no turn was open: refused while one is, never taken as "whatever turn runs now"
     expect(await h.op(stop('op-stop-000000004', { launchId: 'launch-1', turnId: null }), CTX)).toEqual({ state: 'refused', reason: 'context' });
@@ -224,7 +224,7 @@ describe('host.artifactOp (an act on no session)', () => {
     expect(await h.artifactOp(save({ input: { artifactId: ARTIFACT_ID, label: 'Draft', extra: 1 } }), CTX)).toEqual({ state: 'refused', reason: 'malformed' });
     expect(h.ran).toEqual([]);
     expect(h.statusReads).toEqual([]);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     // and host.op still runs an artifact command only on a session: with a context it is `unavailable`, as before
     expect(await h.op(op({ name: 'artifacts.saveVersion', input: { artifactId: ARTIFACT_ID, label: 'Draft' } }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' });
   });
