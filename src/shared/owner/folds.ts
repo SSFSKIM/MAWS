@@ -8,7 +8,7 @@
 // summaries. MAWS never writes, moves or removes the file, and names no release, model or price of the mod.
 import * as z from 'zod';
 
-export const FOLDS_SHAPE = 2; // the contract's shape (§I item 12)
+const FOLDS_SHAPE = 2; // the contract's shape (§I item 12)
 export const FOLD_SUMMARIES_ENV = 'TO_HUMAN_FOLD_SUMMARIES'; // §I item 10; the one value MAWS writes is 'off'
 export const FOLD_SUMMARIES_OFF = 'off';
 export const FOLDS_FILE_MAX_BYTES = 4 * 1024 * 1024; // a file past it reads as none

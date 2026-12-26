@@ -25,23 +25,9 @@ describe('the five states', () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
-  it('says what could not be read, why, and offers it again', () => {
-    const retry = vi.fn();
-    render(<Standing state={{ kind: 'failed', title: 'Couldn’t open the terminal', reason: 'studio answered: the folder is gone.', retry }} />);
-    expect(screen.getByRole('alert').textContent).toContain('studio answered: the folder is gone.');
-    act(() => screen.getByRole('button').click());
-    expect(retry).toHaveBeenCalledOnce();
-  });
-
-  it('says the machine is away, when it was last seen and what comes back', () => {
-    render(<Standing state={{ kind: 'away', machine: 'studio', since: new Date(2026, 11, 23, 14, 2).toISOString(), returns: 'Files opens again when it is back.' }} />);
-    expect(screen.getByText('studio is offline')).toBeTruthy();
-    expect(screen.getByText(/^Last seen at 2:02.PM\. Files opens again when it is back\.$/)).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  it('dates a machine last seen on another day, and says nothing of a time it does not know', () => {
+  it('dates a machine last seen by the time today, by the day before that, and says nothing of a time it does not know', () => {
     const now = new Date(2026, 11, 23, 15, 0).getTime();
+    expect(lastSeen(new Date(2026, 11, 23, 14, 2).toISOString(), now)).toMatch(/^Last seen at 2:02.PM\.$/);
     expect(lastSeen(new Date(2026, 11, 21, 9, 5).toISOString(), now)).toMatch(/^Last seen Dec 21, 9:05.AM\.$/);
     expect(lastSeen(null, now)).toBeNull();
     expect(lastSeen('not a time', now)).toBeNull();

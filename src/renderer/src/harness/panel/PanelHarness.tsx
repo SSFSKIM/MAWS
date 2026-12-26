@@ -1,7 +1,6 @@
 // The `#panel` harness page (C8a execution document, M1; Interfaces *Harness bootstrap*): the product's panel host in
 // C5's real `PanelRegion`, inside C5's grid, over the two fake sessions of the harness scenario, with C9's real
-// Terminal tool, stub tools standing in for the other siblings' tools, and (M4) the harness-only `child` tool that
-// mounts C6's child transcript inside the region for R7, beside the width and maximize controls. The page composes
+// Terminal tool and the harness-only stub and editor tools, beside the width and maximize controls. The page composes
 // itself as `App.tsx` does, in this order: the slot, the shell actions (the region's maximize and hide),
 // `persistLayout`, `connectPanelHost` (persistence first: the barrier writes inside the hydration notification), the
 // summary's `connectPanelEvents`, then hydration over the profile's real layout.json, all inside TanStack Query's
@@ -21,24 +20,24 @@ import { registerSlot } from '../../app/slots';
 import { ipc } from '../../ipc/client';
 import { connectPanelEvents } from '../../ipc/events';
 import { queryClient } from '../../ipc/query';
-import { connectPanelHost, instanceIds, instanceOf, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
+import { connectPanelHost, instanceIds, instanceOf, panelHost, pendingAdds, registerPanelTool, shownSession, usePanelHost } from '../../panel/host';
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
 import { panelWidthClass, useLayout } from '../../stores/layout';
 import { persistLayout } from '../../stores/layout-persist';
 import { activeTab, sessionOfTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
-import { useSettings } from '../../stores/settings';
 import { useHarnessTheme } from '../terminal/useHarnessTheme';
-import type { FakeSessionId, PanelHarnessApi } from './api';
-import { childProbes, childTranscriptTool } from './childTranscriptTool';
+import type { PanelHarnessApi } from './api';
 import { editorProbe, editorTool } from './editorTool'; // P3-G
-import { FAKE_IDS, FAKE_RECORDS, fakeId, seedFakeSessions } from './fakeSessions';
-import { stubProbe, stubTool } from './stubTool';
+import { FAKE_IDS, FAKE_RECORDS, fakeId, seedFakeSessions, type FakeId } from './fakeSessions';
+import { stubTool } from './stubTool';
 import { summaryProbes } from './summaryProbes';
 // C9 start
-import { openTerminal, TERMINAL_TOOL_ID, terminalTool } from '../../tools/terminal';
-import { adoptTerminals, connectTerminalProbes, createPanelTerminalsApi, inputGuard, keysApi, TerminalControls, TerminalDebugRows, terminalOf } from './terminalProbes';
+import { connectKeys } from '../../keymap/dispatcher';
+import { openTerminal, terminalTool } from '../../tools/terminal';
+import { terminalsApi } from '../terminal/terminals-api';
+import { adoptTerminals, inputGuard, TerminalDebugRows, terminalOf } from './terminalProbes';
 // C9 end
 // C8c start
 import { connectCodeEvents } from '../../ipc/events';
@@ -55,24 +54,18 @@ import { agentsProbes } from '../agents/agentsProbes';
 import { sessionInfoTool } from '../../tools/session-info';
 // C11 end
 
-// Registered once per page load, never on an effect's cleanup: a registration's disposer closes its tool's tabs.
-const disposers = new Map<string, () => void>();
-
+// Registered once per page load, never on an effect's cleanup: a registration's disposer closes its tool's tabs. The
+// real Session info and Terminal as App.tsx registers them, then the harness-only tools.
 function registerHarnessTools(): void {
-  // C11 start: the real Session info, registered as App.tsx registers it, so the stand-in below yields to it
-  if (!panelHost.tools().some((t) => t.id === sessionInfoTool.id)) registerPanelTool(sessionInfoTool);
-  // C11 end
   const tools = [
-    terminalTool, // C9's, registered here as App.tsx registers it (the stand-in fold, ruling O2)
-    stubTool('harness-stub', { title: 'Stub' }), // the harness-only probe tool
-    stubTool('harness-single', { title: 'Single', multiInstance: false, menu: false }), // C11: the single-instance probe, in place of Session info's stand-in (C11's real tool, registered above)
-    stubTool('log', { title: 'Log', menu: false, pinnable: false }), // the transient case
-    childTranscriptTool, // harness-only: C6's child transcript inside the region (R7, M4)
-    editorTool, // P3-G (M3): harness-only, registers a full X32 registration for the header's e2e
+    sessionInfoTool, // C11
+    terminalTool, // C9's (the stand-in fold, ruling O2)
+    stubTool, // a tool that registers nothing with the header
+    editorTool, // P3-G (M3): registers a full X32 registration for the header's e2e
   ];
   for (const tool of tools) {
-    if (disposers.has(tool.id) || panelHost.tools().some((t) => t.id === tool.id)) continue; // a real tool of that id wins
-    disposers.set(tool.id, registerPanelTool(tool as Parameters<typeof registerPanelTool>[0]));
+    if (panelHost.tools().some((t) => t.id === tool.id)) continue; // registered by an earlier mount
+    registerPanelTool(tool as Parameters<typeof registerPanelTool>[0]);
   }
 }
 
@@ -91,8 +84,8 @@ function registerCodeHarness(): () => void {
 
 function bootstrap(): () => void {
   registerSlot('panelHost', PanelHost);
-  // C8b start: Subagents, Background work and the Log registered before the page's own tools, so the page's `log` stub
-  // yields to the real Log; the fake agent-work client and the drill-in's child source installed with them.
+  // C8b start: Subagents, Background work and the Log registered, the fake agent-work client and the drill-in's child
+  // source installed with them.
   installAgentsHarness();
   // C8b end
   registerHarnessTools();
@@ -101,7 +94,7 @@ function bootstrap(): () => void {
     persistLayout(ipc),
     connectPanelHost(),
     connectPanelEvents(), // the summary's git.changed and fs.workflowChanged (M2)
-    connectTerminalProbes(), // C9: after the shell's actions, so the page's `tab.next` wins
+    connectKeys(), // C9: C5's key dispatcher, as the app mounts it
     // C8c start
     registerCodeHarness(),
     // C8c end
@@ -131,21 +124,16 @@ function tabTitle(tabId: string, toolId: string): string {
   return suffix ? `${title} · ${suffix}` : title;
 }
 
+// A session's space as it was left; null, the home space.
+const switchSession = (id: FakeId | null) => useLayout.getState().goTo(id === null ? null : fakeId(id));
+
 const api: PanelHarnessApi = {
-  switchSession(id) {
-    useLayout.getState().goTo(id === null ? null : fakeId(id)); // null: the home space
-  },
-  showChat(id) {
-    useLayout.getState().goToChat(fakeId(id));
-  },
   addTool(toolId, opts = {}) {
     const appSessionId = opts.appSessionId === undefined ? surfaceSession(useLayout.getState()) : opts.appSessionId === null ? null : fakeId(opts.appSessionId);
     return panelHost.addTool(toolId, { appSessionId, params: opts.params, pin: opts.pin, activate: opts.activate });
   },
   selectTab: (tabId) => (tabId === null || tabId === 'review' ? panelHost.showSummary() : panelHost.selectTab(tabId)),
   closeTab: (tabId) => panelHost.closeTab(tabId),
-  pin: (tabId) => togglePinned(tabId),
-  showSummary: () => panelHost.showSummary(),
   tabs() {
     const layout = useLayout.getState();
     const shown = surfaceSession(layout);
@@ -163,19 +151,11 @@ const api: PanelHarnessApi = {
         terminalId: terminalOf(t.id),
       }));
   },
-  stub: (toolId) =>
-    stubProbe(toolId, () => {
-      disposers.get(toolId)?.();
-      disposers.delete(toolId);
-    }),
   setWidth: (px) => {
     useLayout.getState().setPanel({ collapsed: false, maximized: false });
     useLayout.getState().setPanelWidth(px); // UX wave U8b: the width of the class in view, as the region's bar writes it
   },
-  collapseSidebar: (on) => useLayout.getState().setSidebar({ collapsed: on }),
   maximize: (on) => useLayout.getState().setPanel(on ? { maximized: true, collapsed: false } : { maximized: false }),
-  collapse: (on) => useLayout.getState().setPanel(on ? { collapsed: true, maximized: false } : { collapsed: false }),
-  setTheme: (theme) => void useSettings.getState().setTheme(theme),
   hydrated: () =>
     new Promise<void>((resolve) => {
       if (useLayout.getState().hydrated) return resolve();
@@ -185,8 +165,7 @@ const api: PanelHarnessApi = {
         resolve();
       });
     }),
-  ...summaryProbes, // M2: setSession, setStatus, setDigest, loadTranscript, transcript
-  child: childProbes, // M4: R7
+  ...summaryProbes, // M2: setSession, setStatus, loadTranscript, transcript
   editor: editorProbe, // P3-G (M3)
   // C9 start
   async ready() {
@@ -194,20 +173,10 @@ const api: PanelHarnessApi = {
     await nextFrame(); // the restored tabs' instances are created before paint
     return adopted;
   },
-  session: () => surfaceSession(useLayout.getState()),
   sessions: { A: fakeId('A'), B: fakeId('B') },
   inputGuard,
   // C9 end
 };
-
-// C9 start
-const terminalsApi = createPanelTerminalsApi({
-  ready: () => api.ready(),
-  addTerminal: (command) => api.addTool(TERMINAL_TOOL_ID, command ? { params: { command } } : {}),
-  selectTab: api.selectTab,
-  closeTab: api.closeTab,
-});
-// C9 end
 
 export function PanelHarness() {
   const geometry = useShellGeometry();
@@ -220,7 +189,6 @@ export function PanelHarness() {
       // C9 start
       page: 'panel',
       terminals: terminalsApi,
-      keys: keysApi,
       openTerminal,
       // C9 end
       // C8c start
@@ -268,15 +236,14 @@ function Controls() {
         <span className="text-ui font-medium text-fg">#panel</span>
         <div role="group" aria-label="session" className="flex gap-1">
           {FAKE_IDS.map((id) => (
-            <button key={id} type="button" aria-pressed={shown === fakeId(id)} className={buttonClass} onClick={() => api.switchSession(id as FakeSessionId)}>
+            <button key={id} type="button" aria-pressed={shown === fakeId(id)} className={buttonClass} onClick={() => switchSession(id)}>
               Session {id}
             </button>
           ))}
-          <button type="button" aria-pressed={shown === null} className={buttonClass} onClick={() => api.switchSession(null)}>
+          <button type="button" aria-pressed={shown === null} className={buttonClass} onClick={() => switchSession(null)}>
             Overview
           </button>
         </div>
-        <TerminalControls /> {/* C9 */}
         <span className="flex-1" />
         <WidthControls />
         <button type="button" className={buttonClass} onClick={() => useLayout.getState().setPanel({ collapsed: !collapsed })}>
@@ -342,7 +309,7 @@ function DebugStrip({ hidden }: { hidden: boolean }) {
       ))}
       <p>no-session selection: {noSession ?? 'none'}</p>
       <TerminalDebugRows /> {/* C9 */}
-      {/* C8b start: the fed transcript with the agent tools' hand-offs, and the agent-tab stand-in */}
+      {/* C8b start: the fed transcript with the agent tools' hand-offs */}
       <AgentsHarnessBlock />
       {/* C8b end */}
     </aside>

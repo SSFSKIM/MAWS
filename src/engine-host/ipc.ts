@@ -449,6 +449,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       if (stage) return wireHidden(session, plan, spec, stage); // ticket 851, M2
       const stream = openStream(session, plan, spec, historyThrough);
       session.on('events', (events) => stream.events(events));
+      session.on('folded', (events) => stream.folded(events)); // RW5
       session.on('status', (status) => stream.status(status));
       session.on('queue', (queue) => stream.queue(queue));
       session.on('brokerItems', (items) => stream.brokerItems(items));

@@ -1,8 +1,8 @@
 // UX wave U3, first landing (docs/doperpowers/plans/2026-11-12-ux-wave-U3a-arrivals.md, M5; Acceptance 8): in a session
 // whose mods surface is attached, the row of a message from another session and of a task's end from a replayed frame
 // ask the engine's UserMessage site, and a message the agent sent asks ToolUse, so that a mod can fold or draw them as
-// it does in the terminal; with a hook that keeps the engine's drawing, MAWS's line stands. The asks' props, and the
-// rows that ask nothing, are adapters.test.ts's. Every word is invented.
+// it does in the terminal; with a hook that keeps the engine's drawing, MAWS's line stands. The asks' props, and
+// that a line the host made and a jump's target ask nothing, are adapters.test.ts's. Every word is invented.
 import { act, cleanup, fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArrivalEntry } from '@shared/engine/arrival-schema';

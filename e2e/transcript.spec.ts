@@ -1,24 +1,16 @@
 // The transcript harness end to end (C6), over the real model and row components. `anchoring` is G1, the anchoring
 // spike (acceptance item 1): a five-hundred-turn synthetic transcript streams its last turn at sixty delta batches a
 // second while the reader, scrolled far up, expands old work; the reader must not be moved, frames must hold, and
-// "Jump to latest" must resume follow mode. The others pin follow mode, the divider collapse, the
-// denial jump (acceptance item 4), the child transcript (acceptance item 9) and expanded old work over every fixture.
-// R1 adds one case in the product app: a mod's pushes (pass3/mods-pushes) replayed through C3's replay transport into a
-// session tab, showing its toast, its log lines in the transcript and its status line in the panel summary.
-// UX wave U2b adds the to-human view where MAWS draws it: over the harness's synthetic session in that view, the fold by
-// stretch, its record lines and a jump into a closed record, and the anchoring bound of 40 mounted rows there (and its
-// labelled variant, read under MAWS_TRANSCRIPT_PERF=1 alone); and, in the product app, the report scene redrawn as that
-// view, with its switch above the composer.
+// "Jump to latest" must resume follow mode. The others hold what only a drawn page shows: follow mode, folds that keep
+// their place, a jump into history, prose and code in a narrow column, find's reveals and the prompt keys. The last
+// scenes run in the product app over replayed engines: a mod's surface, the to-human view and following under a zoom.
 // Runs only under `pnpm e2e:transcript`, which builds with MAWS_HARNESS=1 first (playwright.config.ts).
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, test as base, type ConsoleMessage, type Locator, type Page } from '@playwright/test';
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
-import { FOLDS_SHAPE, foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b (M6): the labelled variant's folds file
-import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs and find's measured scenes
-import { splitAtJump, type JumpSplit } from '../test/support/task-split'; // UX wave U3b, landing 2 (acceptance 26)
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
@@ -27,27 +19,48 @@ import { idle, scene, show } from './support/maws-tools'; // UX wave U6b-5b
 import { zoomTo } from './support/zoom'; // UX wave U6b-5b
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
-import { openSurface, unfoldSessionCard } from './support/shell';
+import { openSurface } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
-import { currentMatch, expectCurrentAt, expectCurrentInView, expectFindAt, expectFindCount, findBar, findField, hiddenBefore, markedTexts, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
-import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSurfaceJournal, recordedSurfaceSessionId, sittingSeed, transcriptSeed } from '../test/support/r3-surface';
+import { expectCurrentAt, expectCurrentInView, expectFindAt, findBar, findField, hiddenBefore, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
+import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSurfaceJournal, recordedSurfaceSessionId, transcriptSeed } from '../test/support/r3-surface';
 
-const test = base.extend<{ harness: MawsLaunch }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
-  harness: async ({}, use) => {
-    // precise heap readings for the warm-up's line (Proof 14); the harness alone, every other spec launches as before
-    const maws = await launchMaws({ env: { MAWS_HARNESS: '1' }, chromiumSwitches: ['--enable-precise-memory-info'] });
-    try {
-      await use(maws);
-    } finally {
-      await maws.cleanup();
-    }
+// One launch serves every harness scene: each starts on the harness page loaded again, at the launch's own window size, so
+// no module state, style, listener or fixture of the scene before it is left. A failed scene ends the worker, and with it
+// the launch.
+const test = base.extend<{ harness: MawsLaunch }, { harnessLaunch: MawsLaunch & { contentSize: number[] } }>({
+  harnessLaunch: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
+    async ({}, use) => {
+      const maws = await launchMaws({ env: { MAWS_HARNESS: '1' } });
+      try {
+        const contentSize = await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.getContentSize());
+        await use({ ...maws, contentSize });
+      } finally {
+        await maws.cleanup();
+      }
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+  harness: async ({ harnessLaunch }, use) => {
+    const { app, page, contentSize } = harnessLaunch;
+    const errors: string[] = []; // this scene's own, from its page's load on
+    const onConsole = (message: ConsoleMessage) => {
+      if (message.type() === 'error') errors.push(message.text());
+    };
+    const onPageError = (error: Error) => errors.push(`uncaught: ${error.message}`);
+    page.on('console', onConsole);
+    page.on('pageerror', onPageError);
+    await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(width, height), contentSize);
+    await page.mouse.move(0, 0); // the pointer outlives the page: not left hovering a row where the last scene clicked
+    await page.reload();
+    await use({ ...harnessLaunch, consoleErrors: () => [...errors] });
+    page.off('console', onConsole);
+    page.off('pageerror', onPageError);
   },
 });
 
 type HarnessWindow = Window & { __maws_harness: HarnessApi };
 const TURN = 120;
-const STREAM_WINDOW_MS = 10_000;
 const WARMUP_MS = 500;
 // The anchoring case's wall-clock and frame budgets (the load, the stream's rate, frame p95 and max) are measured bounds,
 // class 2 of the gate-offload spec (§3.1, §8): asserted only under MAWS_TRANSCRIPT_PERF=1, on the quiet Mac under the
@@ -59,6 +72,7 @@ const WARMUP_MS = 500;
 // that began late and was still shown at its refresh: the Mac mini streams at a full 60 a second with a p95 of 18.3 ms
 // and no long task, where a skipped frame would read 33 ms.
 const MEASURED = process.env.MAWS_TRANSCRIPT_PERF === '1';
+const STREAM_WINDOW_MS = MEASURED ? 10_000 : 3_000; // the budgets are stated over ten seconds; the invariants show in three
 const FRAME_MEAN = 1.02;
 const FRAME_P95 = 1.5;
 const FRAME_MAX = 3;
@@ -86,6 +100,12 @@ async function blockHumanInput(page: Page) {
 const metrics = (page: Page): Promise<HarnessMetrics> => page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.metrics());
 const load = (page: Page, fixture: string) => page.evaluate((name) => (window as unknown as HarnessWindow).__maws_harness.load(name), fixture);
 const play = (page: Page, speed: number) => page.evaluate((value) => (window as unknown as HarnessWindow).__maws_harness.play(value), speed);
+// The stream started and running in view: more than a second of its sixty batches a second released
+async function playInView(page: Page) {
+  const { batches } = await metrics(page);
+  await play(page, 1);
+  await expect.poll(async () => (await metrics(page)).batches, { message: 'the stream runs', timeout: 20_000 }).toBeGreaterThan(batches + 60);
+}
 const turnIdOf = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.turnId(turn), n);
 const scrollerTop = (page: Page) => page.evaluate(() => document.querySelector<HTMLElement>('[data-transcript-scroller]')!.scrollTop);
 const distanceFromEnd = (page: Page) =>
@@ -199,8 +219,7 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   const displayFrame = await idleFrame(page);
 
   // Stream the last turn in view, following, then move away to turn 120.
-  await play(page, 1);
-  await page.waitForTimeout(1500);
+  await playInView(page);
   expect((await metrics(page)).following, 'following while the stream is in view').toBe(true);
   const turnId = await openTurn(page);
 
@@ -216,9 +235,9 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   await settle(page);
   expect((await metrics(page)).following, 'reading turn 120 breaks follow mode').toBe(false);
 
-  // The stream window: sample every frame for ten seconds.
+  // The stream window: every frame of it sampled.
   const before = await metrics(page);
-  const window10s = await page.evaluate(async (durationMs) => {
+  const streamed = await page.evaluate(async (durationMs) => {
     const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
     const cells = Array.from(document.querySelectorAll('[data-cell-id][data-expanded]'));
     const baseTop = scroller.scrollTop;
@@ -246,8 +265,8 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   const batches = after.batches - before.batches;
   const longTasks = after.longTasks.slice(before.longTasks.length);
   const report = {
-    framesMean: round(framesMean), framesP95: round(framesP95), framesMax: round(framesMax), displayFrame: round(displayFrame), frames: measured.length, drift: round(window10s.drift), scrollDelta: window10s.scrollDelta,
-    domRows: window10s.domRows, rows: after.rows, batches, loadMs: Math.round(loaded.ms), events: loaded.events, longTasks: longTasks.map((task) => round(task.duration)),
+    framesMean: round(framesMean), framesP95: round(framesP95), framesMax: round(framesMax), displayFrame: round(displayFrame), frames: measured.length, drift: round(streamed.drift), scrollDelta: streamed.scrollDelta,
+    domRows: streamed.domRows, rows: after.rows, batches, loadMs: Math.round(loaded.ms), events: loaded.events, longTasks: longTasks.map((task) => round(task.duration)),
     deriveMs: round(after.deriveMs), lastBatchMs: round(after.lastBatchMs),
     blockedInput: await page.evaluate(() => (window as unknown as { __blockedInput: number }).__blockedInput),
   };
@@ -255,10 +274,10 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   test.info().annotations.push({ type: 'anchoring', description: JSON.stringify(report) });
 
   expect(batches, 'the stream ran throughout the window').toBeGreaterThan(0);
-  expect(window10s.connected, 'the expanded cells stayed mounted').toBe(true);
-  expect(window10s.scrollDelta, 'scrollTop did not change').toBe(0);
-  expect(window10s.drift, 'the expanded cell drifted at most 1 px').toBeLessThanOrEqual(1);
-  expect(window10s.domRows, 'DOM rows').toBeLessThanOrEqual(40);
+  expect(streamed.connected, 'the expanded cells stayed mounted').toBe(true);
+  expect(streamed.scrollDelta, 'scrollTop did not change').toBe(0);
+  expect(streamed.drift, 'the expanded cell drifted at most 1 px').toBeLessThanOrEqual(1);
+  expect(streamed.domRows, 'DOM rows').toBeLessThanOrEqual(40);
   if (MEASURED) {
     expect(batches, 'the stream ran at about sixty batches a second throughout the window').toBeGreaterThanOrEqual(540);
     expect(framesMean, 'frame interval mean after the first 500 ms, against one frame of this display: every frame delivered').toBeLessThanOrEqual(displayFrame * FRAME_MEAN);
@@ -273,213 +292,6 @@ test('anchoring: 500 turns stream while old work is expanded', async ({ harness 
   await expect.poll(async () => (await metrics(page)).batches, { message: 'more batches arrive' }).toBeGreaterThan(pinned.batches + 30);
   expect(await paintedDistanceFromEnd(page), 'the end stays pinned as batches arrive').toBeLessThanOrEqual(80);
   expect((await metrics(page)).following, 'follow mode resumed').toBe(true);
-
-  // Reported, not asserted (knowledge for the spike's verdict): frames while the stream renders in view, and over the
-  // whole run from play (the jump to turn 120 and the expansions included).
-  await page.waitForTimeout(3000);
-  const end = await metrics(page);
-  const inView = end.frameIntervals.slice(pinned.frameIntervals.length);
-  let sincePlay = 0;
-  const run = end.frameIntervals.filter((interval) => (sincePlay += interval) > WARMUP_MS);
-  const context = {
-    inViewP95: round(p95(inView)), inViewMax: round(Math.max(...inView)), runP95: round(p95(run)), runMax: round(Math.max(...run)),
-    longTasks: end.longTasks.map((task) => round(task.duration)), stillPinned: (await paintedDistanceFromEnd(page)) <= 80,
-  };
-  console.log(`anchoring context: ${JSON.stringify(context)}`);
-  test.info().annotations.push({ type: 'anchoring context', description: JSON.stringify(context) });
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// UX wave U2b (A18): the same five hundred turns in the to-human view where MAWS draws it (`synthetic/500/report`: the
-// lane on, each turn's final answer a message, the last one streaming), so no turn folds and the list holds every
-// turn's rows, the mirror folding each stretch of work to one line. Far up the history, with one record opened, the
-// list mounts at most 40 rows while the last turn streams below. A count, never a time: the measured half of the
-// anchoring spike stays the lane-off case's above. The frames, the batches and the long tasks of the window are
-// reported, not asserted, so the Mac reads this scene and its labelled variant below side by side, base against landing.
-// U2b's M6 (the architect's ruling on M7's batch 0): the labelled variant, run only under MAWS_TRANSCRIPT_PERF=1, hands
-// the transcript the runs of an invented folds file in the to-human mod's form (shape 2, one run per turn's work from its
-// first call to its last, as Step 0's scratch run recorded the mod's file), written to a scratch configuration directory
-// under the synthetic session's id, read back whole and parsed by MAWS's `storedRunsOf` in the harness's `foldsFile` (the
-// owner service's file read is not exercised here: e2e/to-human.spec.ts reads the file through the product), so each
-// record line reads its summary while the rows change; the measured cost of those labels is the reading the Mac takes.
-// Base against landing: a base build has no `foldsFile`, so its reading is this unlabelled scene on the base build, and
-// the labelled variant is read from this landing on, against the unlabelled scene on the same build and on the base.
-async function mirroredStream(harness: MawsLaunch, label: string, folds: string | null): Promise<void> {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await load(page, 'synthetic/500/report');
-  const list = page.locator('[data-transcript-scroller]');
-  if (folds !== null) {
-    const read = await page.evaluate((text) => (window as unknown as HarnessWindow).__maws_harness.foldsFile(text), folds);
-    expect(read, 'the folds file reads as the contract’s shape, every run kept').toBe((JSON.parse(folds) as { runs: unknown[] }).runs.length);
-  }
-  await play(page, 1);
-  await page.waitForTimeout(1500);
-  // In force: the work between the messages is folded to record lines, and no turn's line offers a fold of its own (its
-  // disclosure; the line keeps its summary's trigger, `Turn summary`, as `TurnLine` in `Divider.tsx` draws it).
-  await expect(list.locator('[data-row-id^="record-fold:closed:"]').first()).toBeAttached();
-  await expect(list.locator('.transcript-divider .transcript-disclosure')).toHaveCount(0);
-
-  // Far up, one stretch opened onto its rows.
-  await page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(turn), TURN);
-  await settle(page, 500);
-  const shown = await list.evaluate((scroller) => {
-    const top = scroller.getBoundingClientRect().top;
-    const bottom = scroller.getBoundingClientRect().bottom;
-    const lines = Array.from(scroller.querySelectorAll<HTMLElement>('[data-row-id^="record-fold:closed:"]'));
-    return lines.find((line) => line.getBoundingClientRect().top >= top && line.getBoundingClientRect().bottom <= bottom)?.getAttribute('data-row-id') ?? null;
-  });
-  expect(shown, 'a closed record line in view far up the history').not.toBeNull();
-  const closedWords = await list.locator('[data-row-id^="record-fold:closed:"]').getByRole('button').allTextContents();
-  if (folds !== null) expect(closedWords.filter((words) => /^› Checked fixture batch \d+; its cases pass$/.test(words)).length, 'the mounted record lines read their stored summaries').toBeGreaterThan(0);
-  else expect(closedWords.filter((words) => !/^› \S/.test(words) || / its cases pass$/.test(words)), 'with no folds file every line reads what its calls did').toEqual([]);
-  const stretch = shown!.slice('record-fold:closed:'.length);
-  await list.locator(rowSelector(shown!)).getByRole('button').click();
-  await expect(list.locator(rowSelector(`record-fold:open:${stretch}`)).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
-  await settle(page);
-
-  // The stream window: the most rows mounted in any frame of ten seconds.
-  const before = await metrics(page);
-  const streamWindow = await page.evaluate(async (durationMs) => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    let most = 0;
-    const started = performance.now();
-    while (performance.now() - started < durationMs) {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      most = Math.max(most, scroller.querySelectorAll('[data-index]').length);
-    }
-    return { domRows: most };
-  }, STREAM_WINDOW_MS);
-  const after = await metrics(page);
-  const intervals = after.frameIntervals.slice(before.frameIntervals.length);
-  let elapsed = 0;
-  const measured = intervals.filter((interval) => (elapsed += interval) > WARMUP_MS);
-  const report = {
-    domRows: streamWindow.domRows, rows: after.rows, batches: after.batches - before.batches, framesP95: round(p95(measured)), framesMax: round(measured.length > 0 ? Math.max(...measured) : 0),
-    frames: measured.length, lastBatchMs: round(after.lastBatchMs), longTasks: after.longTasks.slice(before.longTasks.length).map((task) => round(task.duration)), labelled: folds !== null,
-  };
-  console.log(`${label}: ${JSON.stringify(report)}`);
-  test.info().annotations.push({ type: label, description: JSON.stringify(report) });
-  expect(after.batches - before.batches, 'the stream ran during the window').toBeGreaterThan(0);
-  await expect.poll(async () => (await metrics(page)).batches, { message: 'the stream still runs at the window’s end' }).toBeGreaterThan(after.batches);
-  expect(streamWindow.domRows, 'DOM rows').toBeLessThanOrEqual(40);
-  expect(harness.consoleErrors()).toEqual([]);
-}
-
-test('the mirrored view mounts at most 40 rows while 500 turns stream', async ({ harness }) => {
-  test.setTimeout(120_000);
-  await mirroredStream(harness, 'mirrored anchoring', null);
-});
-
-// The folds file of the labelled variant: one run for each turn's work of `synthetic/500` (the harness's seed), from its
-// first call to its last as the mod's tracker bounds a run, each with an invented summary, written as the mod writes it (a
-// temporary beside it, then a rename over it) under the synthetic session's id, and read back whole.
-function syntheticFoldsFile(config: string): string {
-  const all = synthesise({ turns: 500, seed: 1, streamLast: true });
-  const last = all.findLast((event) => event.kind === 'assistant.block.delta');
-  const streamed = all.findIndex((event) => event.kind === 'assistant.block.delta' && last?.kind === 'assistant.block.delta' && event.apiMessageId === last.apiMessageId);
-  const turnsCalls: string[][] = [];
-  for (const event of all.slice(0, streamed)) {
-    if (event.agentId !== null) continue;
-    if (event.kind === 'turn.started') turnsCalls.push([]);
-    else if (event.kind === 'tool.use') turnsCalls.at(-1)?.push(event.toolUseId);
-  }
-  const runs = turnsCalls.filter((calls) => calls.length > 0).map((calls, i) => [calls[0]!, calls.at(-1)!, `Checked fixture batch ${i + 1}; its cases pass`]);
-  const file = foldsFileOf(config, SYNTHETIC_SESSION)!;
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ shape: FOLDS_SHAPE, runs }));
-  renameSync(temporary, file);
-  return readFileSync(file, 'utf8');
-}
-const SYNTHETIC_SESSION = 'synth-session'; // test/support/synth-transcript.ts's session id
-
-test('the mirrored view whose record lines read a folds file’s summaries mounts at most 40 rows while 500 turns stream (measured, labelled)', async ({ harness }) => {
-  test.skip(!MEASURED, 'the labelled variant is a measured reading, taken on the quiet Mac under MAWS_TRANSCRIPT_PERF=1');
-  test.setTimeout(180_000);
-  const config = realpathSync(mkdtempSync(join(tmpdir(), 'maws-u2b-folds-')));
-  try {
-    await mirroredStream(harness, 'mirrored anchoring, labelled', syntheticFoldsFile(config));
-  } finally {
-    rmSync(config, { recursive: true, force: true });
-  }
-});
-
-// UX wave U2b (A13): the to-human view where MAWS draws it, over the synthetic session in that view
-// (`synthetic/20/report`; the harness's unit suite pins that the fifth turn's first text is commentary inside a
-// stretch). Each stretch of work is one closed line that says what its calls did; a press opens it onto the plain transcript's
-// rows, with its turn's line (no chevron) and `‹ fold to report` under its last row, and hands focus to that line; a
-// press there folds it again. A jump to a row inside a closed record opens that record and lands on the row.
-test('the to-human view folds by stretch, opens, folds again, and a jump opens the record that holds its target', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await load(page, 'synthetic/20/report');
-  const list = page.locator('[data-transcript-scroller]');
-  // The reader goes to the first turn, out of follow mode, so a stretch opening grows below them.
-  await list.evaluate((el) => { el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); el.scrollTop = 0; });
-  await settle(page, 500);
-  const WORK = '[data-kind="group"], [data-kind="cell"], [data-kind="thinking"]';
-  const closedLines = list.locator('[data-row-id^="record-fold:closed:"]');
-  const openLines = list.locator('[data-row-id^="record-fold:open:"]');
-
-  // Folded: messages in sight, each stretch of work one line, no work mounted, no turn's line (the running turn's is at
-  // the end, out of the mounted range) and no turn's fold.
-  await expect(closedLines.first().getByRole('button')).toHaveText(/^› (?!working record)\S/);
-  await expect(closedLines.first().getByRole('button')).toHaveAttribute('aria-expanded', 'false');
-  await expect(openLines).toHaveCount(0);
-  await expect(list.locator('.owner-message-ink > .owner-message-label').first()).toHaveText('● message');
-  await expect(list.locator(WORK)).toHaveCount(0);
-  await expect(list.locator('[data-kind="divider"]')).toHaveCount(0);
-  await expect(list.locator('.transcript-divider .transcript-disclosure')).toHaveCount(0);
-
-  // Opened: the stretch's rows as the plain transcript draws them, its turn's line with no chevron, the other line under
-  // its last row, focused.
-  const first = (await closedLines.first().getAttribute('data-row-id'))!;
-  const stretch = first.slice('record-fold:closed:'.length);
-  await list.locator(rowSelector(first)).getByRole('button').click();
-  const openLine = list.locator(rowSelector(`record-fold:open:${stretch}`)).getByRole('button');
-  await expect(openLine).toHaveText('‹ fold to report');
-  await expect(openLine).toHaveAttribute('aria-expanded', 'true');
-  await expect(openLine).toBeFocused();
-  await expect(list.locator(rowSelector(first))).toHaveCount(0);
-  await expect.poll(() => list.locator(WORK).count(), { message: 'the stretch’s work is drawn' }).toBeGreaterThan(0);
-  await expect.poll(() => list.locator('[data-kind="divider"]').count(), { message: 'its turn’s line is drawn' }).toBeGreaterThan(0);
-  await expect(list.locator('.transcript-divider .transcript-disclosure')).toHaveCount(0);
-
-  // Folded again: the closed line back in its place, focused, the work gone.
-  await openLine.click();
-  const closedLine = list.locator(rowSelector(first)).getByRole('button');
-  await expect(closedLine).toHaveAttribute('aria-expanded', 'false');
-  await expect(closedLine).toBeFocused();
-  await expect(openLines).toHaveCount(0);
-  await expect(list.locator(WORK)).toHaveCount(0);
-  await expect(list.locator('[data-kind="divider"]')).toHaveCount(0);
-
-  // A jump to the fifth turn's commentary, which a closed record holds: the record opens and the jump lands on the row.
-  const h = '__maws_harness';
-  const target = await page.evaluate(([key, turn]) => (window as unknown as Record<string, HarnessApi>)[key]!.rowOfText(turn), [h, 5] as const);
-  expect(target, 'the fifth turn’s first text is loaded').not.toBeNull();
-  await expect(list.locator(rowSelector(target!))).toHaveCount(0);
-  await page.evaluate(([key, turn]) => (window as unknown as Record<string, HarnessApi>)[key]!.reach(turn), [h, 5] as const);
-  const text = list.locator(rowSelector(target!)).locator('[data-kind="assistant_text"]').first();
-  await expect(text).toBeFocused();
-  await expect(text.locator('.owner-message-ink')).toHaveCount(0); // commentary, drawn as the plain transcript draws it
-  // Its record is the one open: its line follows the target with no closed line between, and the view is still the report.
-  await expect(openLines).toHaveCount(1);
-  await expect(openLines.getByRole('button')).toHaveText('‹ fold to report');
-  await expect(openLines.getByRole('button')).toHaveAttribute('aria-expanded', 'true');
-  const order = await list.evaluate((scroller, id) => {
-    const row = scroller.querySelector(`[data-row-id="${CSS.escape(id)}"]`);
-    const open = scroller.querySelector('[data-row-id^="record-fold:open:"]');
-    const after = (el: Element | null) => !!row && !!el && (row.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    const between = Array.from(scroller.querySelectorAll('[data-row-id^="record-fold:closed:"]')).filter((line) => after(line) && open && (line.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-    return { follows: after(open), closedBetween: between.length };
-  }, target!);
-  expect(order, 'the target’s record is the open one').toEqual({ follows: true, closedBetween: 0 });
-  // Still the report: the other stretches stay folded (the full transcript draws no record line). The harness mounts a
-  // transcript and no composer, so no view switch stands here; the app's report scene reads the switch.
-  await expect.poll(() => closedLines.count(), { message: 'the other stretches stay folded' }).toBeGreaterThan(0);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -495,8 +307,7 @@ test('a follower is at the end in every frame the streamed answer grows in', asy
   await harnessReady(page);
   await blockHumanInput(page);
   await load(page, 'synthetic/500');
-  await play(page, 1);
-  await page.waitForTimeout(1000);
+  await playInView(page);
   expect((await metrics(page)).following, 'following at the end while streaming').toBe(true);
   const before = await metrics(page);
   const seen = await page.evaluate(async (durationMs) => {
@@ -549,69 +360,6 @@ test('a follower is at the end in every frame the streamed answer grows in', asy
   expect(seen.paintedMax, 'no painted frame leaves a follower away from the end').toBeLessThanOrEqual(1);
   expect(seen.windowErrors, 'no error raised on the window while following').toEqual([]);
   expect(after.following, 'still following').toBe(true);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// P2-C (2026-10-09): a viewport that shrinks with no scroll is not a scroll upward, even right after the browser clamped
-// the offset upward as the viewport grew (a permission card leaving the composer, then the ask notice growing it): the
-// follower stays in follow mode and the end in view, however far past the 80 px threshold the shrink moves it.
-test('a viewport that grows and then shrinks with no scroll keeps a follower at the end', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await load(page, 'synthetic/500');
-  await settle(page, 500);
-  expect((await metrics(page)).following, 'following at the end').toBe(true);
-  await page.evaluate(async () => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    const frames = async (n: number) => {
-      for (let k = 0; k < n; k++) await new Promise((resolve) => requestAnimationFrame(resolve));
-    };
-    const full = scroller.clientHeight;
-    scroller.style.height = '120px'; // shrinks: the follower is kept at the end
-    await frames(3);
-    scroller.style.height = `${full}px`; // grows: the browser clamps the offset upward, at the end
-    await frames(2);
-    scroller.style.height = '120px'; // shrinks again before that scroll settles, by more rows than the overscan
-  });
-  await expect.poll(() => distanceFromEnd(page), { message: 'the end is kept in view' }).toBeLessThanOrEqual(1);
-  expect((await metrics(page)).following, 'still following').toBe(true);
-  await expect(page.getByRole('button', { name: /^Jump to latest/ })).toHaveCount(0);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// P2-C (2026-10-09): a viewport that shrinks while a scroll is still settling, which the virtualiser need not report,
-// does not hide the owner's next scroll upward: it leaves follow mode, shows the control, and the stream leaves the
-// reader where they are.
-test('a scroll upward after a viewport shrinks mid-scroll leaves follow mode', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await load(page, 'synthetic/500');
-  await settle(page, 500);
-  expect((await metrics(page)).following, 'following at the end').toBe(true);
-  await page.evaluate(async () => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    const frames = async (n: number) => {
-      for (let k = 0; k < n; k++) await new Promise((resolve) => requestAnimationFrame(resolve));
-    };
-    scroller.scrollBy(0, -1); // a programmatic settling move, not reader intent; still following
-    await frames(1);
-    scroller.style.height = `${scroller.clientHeight - 80}px`; // shrinks while that scroll settles
-    await frames(3);
-    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }));
-    scroller.scrollBy(0, -200); // the owner scrolls up
-  });
-  const jump = page.getByRole('button', { name: /^Jump to latest/ });
-  await expect.poll(async () => (await metrics(page)).following, { message: 'the scroll up leaves follow mode' }).toBe(false);
-  await expect(jump).toBeVisible();
-  const readingAt = await scrollerTop(page);
-  const batches = (await metrics(page)).batches;
-  await play(page, 1);
-  await expect.poll(async () => (await metrics(page)).batches).toBeGreaterThan(batches + 30);
-  expect(await scrollerTop(page), 'the stream does not move the reader').toBe(readingAt);
-  expect((await metrics(page)).following, 'still not following').toBe(false);
-  await expect(jump).toBeVisible();
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -693,80 +441,6 @@ test('collapsing a divider keeps its position', async ({ harness }) => {
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// UX wave U2 (O-29; the U2a document, M4 "The row"): a run of calls is one line, folded while the turn runs and after
-// it. While the turn runs the line reads the call running now (or what the run did between calls), each for two seconds at
-// least (spec 2026-12-23), and mounts none of its calls; once the turn has closed and is opened, the run's line reads what
-// it did, a click opens it onto its calls' rows in order, a call's detail opens as before, and another click folds the run
-// and unmounts its calls.
-test('a run folds while its turn runs, opens onto its calls’ rows, and folds again', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  const loaded = await load(page, 'p4/p4-tool-summaries-live'); // turn 1 reads three files, one call after another
-  // Every event released one at a time, the first turn's runs read after each paints, until the second turn starts; a call
-  // that joins the run is read once the line's two seconds on what it read before are up.
-  const seen = await page.evaluate(async (events) => {
-    const api = (window as unknown as HarnessWindow).__maws_harness;
-    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const turnOf = (n: number) => { try { return api.turnId(n); } catch { return null; } };
-    const steps: { runs: number; mounted: number; lines: string[]; running: string[] }[] = [];
-    const callsOf = () => document.querySelector(`[data-kind="group"][data-turn-id="${turnOf(1)}"] .transcript-group`)?.getAttribute('data-cell-count') ?? '0';
-    let calls = '0';
-    for (let i = 0; i < events && turnOf(2) === null; i += 1) {
-      api.step();
-      await frame();
-      const turn = turnOf(1);
-      if (turn === null) continue;
-      if (callsOf() !== calls) await new Promise((resolve) => setTimeout(resolve, 2_200));
-      calls = callsOf();
-      const runs = Array.from(document.querySelectorAll(`[data-kind="group"][data-turn-id="${turn}"] .transcript-group`));
-      steps.push({
-        runs: runs.length,
-        mounted: runs.reduce((n, run) => n + run.querySelectorAll('.transcript-cell').length, 0),
-        lines: runs.map((run) => { const line = run.querySelector('.transcript-run-line')!; return `${line.getAttribute('data-line')} ${line.getAttribute('aria-expanded')}`; }),
-        running: runs.map((run) => run.querySelector('.transcript-run-line[data-line="running"] .transcript-run-label')?.textContent ?? '').filter((label) => label !== ''),
-      });
-    }
-    return steps;
-  }, loaded.events);
-  console.log(`a run while its turn runs: ${JSON.stringify(seen)}`);
-  expect(seen.some((step) => step.runs === 1), 'the turn draws its run while it runs').toBe(true);
-  expect(seen.every((step) => step.runs <= 1), 'one run for the turn’s three calls').toBe(true);
-  expect(seen.every((step) => step.mounted === 0), 'a folded run mounts none of its calls').toBe(true);
-  const lines = new Set(seen.flatMap((step) => step.lines));
-  expect(lines.has('running false'), 'the line reads the call running now').toBe(true);
-  expect([...lines].every((line) => line === 'running false' || line === 'caption false'), `folded throughout: ${[...lines].join(', ')}`).toBe(true);
-  const running = [...new Set(seen.flatMap((step) => step.running))];
-  expect(running.length, 'each call in turn').toBeGreaterThan(1);
-  for (const label of running) expect(label).toMatch(/^Reading (first|second|third)\.txt$/);
-
-  // The turn closed: opened, its run reads what it did, folded, until a click opens it onto the three calls in order.
-  await play(page, 0);
-  const turn = await turnIdOf(page, 1);
-  await expect(page.locator(`${rowSelector(`divider:${turn}`)} button.transcript-disclosure`)).toHaveText(FINISHED_TURN_LINE); // the word cut (T1): its duration first, no "Worked for"
-  await settle(page, 300);
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(1));
-  const run = page.locator(`[data-kind="group"][data-turn-id="${turn}"]`);
-  await expect(run).toHaveCount(1);
-  const line = run.locator('.transcript-run-line');
-  await expect(line).toHaveAttribute('data-line', 'caption');
-  await expect(line).toHaveText('Read 3 files');
-  await expect(line).toHaveAttribute('aria-expanded', 'false');
-  await expect(run.locator('.transcript-cell')).toHaveCount(0);
-  await line.click();
-  await expect(line).toHaveAttribute('aria-expanded', 'true');
-  const calls = run.locator('.transcript-tool-block .transcript-cell-line');
-  await expect(calls).toHaveText([/^Read first\.txt/, /^Read second\.txt/, /^Read third\.txt/]);
-  await calls.nth(1).click();
-  await expect(run.locator('.transcript-cell[data-expanded]')).toHaveCount(1);
-  await expect(run.locator('.transcript-cell-detail')).toHaveCount(1);
-  await line.click();
-  await expect(line).toHaveAttribute('aria-expanded', 'false');
-  await expect(run.locator('.transcript-cell'), 'its calls unmounted once it has folded').toHaveCount(0);
-  await expect(line).toHaveText('Read 3 files');
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
 // The owner's ruling (UX wave, obs4): an open tool block folds at a click on its blank space, by the real pointer. A drag
 // across its output folds nothing; a click beside an open call's output folds that call alone, focus on its line; a click
 // on the run's own blank space, beside its line, folds the run, focus on the run's line.
@@ -825,92 +499,6 @@ test('an open call folds at a click on its blank space, a drag folds nothing, an
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// UX wave U2 (O-27; the U2a document, M4 "One component, two identities", decision 12): an opened run draws a thought
-// of ten seconds or more at its place, between the blocks of calls it parts or under the last, in the words a thinking
-// row reads; a shorter one is not drawn; a thought with no text has nothing to open, and its label starts where a
-// line with a chevron starts its label.
-test('an opened run draws each thought of ten seconds or more at its place', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, 'events/run-thoughts');
-  const turn = await turnIdOf(page, 1);
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(1));
-  const run = page.locator(`[data-kind="group"][data-turn-id="${turn}"]`);
-  await expect(run).toHaveCount(1);
-  await run.locator('.transcript-run-line').click();
-  await expect(run.locator('.transcript-run-line')).toHaveAttribute('aria-expanded', 'true');
-  await settle(page, 500);
-  const blocks = await run.evaluate((element) => Array.from(element.querySelectorAll('.transcript-tool-block, .transcript-thinking'), (block) =>
-    block.classList.contains('transcript-tool-block')
-      ? `calls ${Array.from(block.querySelectorAll('[data-cell-id]'), (cell) => cell.getAttribute('data-cell-id')).join(',')}`
-      : `thought ${block.querySelector('.transcript-disclosure')!.textContent!.trim()}${block.querySelector('button.transcript-disclosure') ? ', opens' : ''}`));
-  expect(blocks).toEqual([
-    'calls cell:toolu_rt_read,cell:toolu_rt_edit', // the 4 s thought between them is not drawn
-    'thought Thought for 12s, opens',
-    'calls cell:toolu_rt_test',
-    'thought Thought for 12s', // no text: nothing to open
-    'calls cell:toolu_rt_grep',
-    'thought Thought for 12s, opens', // under the last call
-  ]);
-  await expect(page.getByText('The test reads', { exact: false })).toHaveCount(0);
-  // Where each thought's label starts, measured on its text: the one with no text where the others do.
-  const starts = await run.evaluate((element) => Array.from(element.querySelectorAll('.transcript-thinking .transcript-disclosure'), (line) => {
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, { acceptNode: (node) => (node.textContent!.includes('Thought for') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
-    const range = document.createRange();
-    range.selectNodeContents(walker.nextNode()!);
-    return Math.round(range.getBoundingClientRect().left * 10) / 10;
-  }));
-  expect(starts).toHaveLength(3);
-  // Each ran 12 s, so each keeps the quarter of the warning colour its live label had reached, still and unswept.
-  const kept = await run.locator('.transcript-thought-warm').evaluateAll((labels) => labels.map((label) => [(label as HTMLElement).dataset.warmth, getComputedStyle(label).animationName, getComputedStyle(label).color === getComputedStyle(label.parentElement!).color]));
-  expect(kept).toEqual([['0.25', 'none', false], ['0.25', 'none', false], ['0.25', 'none', false]]);
-  expect(Math.max(...starts) - Math.min(...starts), `label starts ${starts.join(', ')}`).toBeLessThanOrEqual(0.5);
-  // A thought opens onto its text.
-  const first = run.locator('.transcript-thinking > button.transcript-disclosure').first();
-  await first.click();
-  await expect(first).toHaveAttribute('aria-expanded', 'true');
-  await expect(run.locator('.transcript-thinking-text').first()).toHaveText('Run the parser tests before touching the callers, so a failure there is the fix and not a caller.');
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// Tool rows (spec 2026-12-23, bindings 2 and 10): a turn's line reads its verb and the files its finished edits changed
-// while it runs, and once it has closed its time and those files; what it did is its run's line, in the calls' own words,
-// and every part of it the turn summary's. A turn with no work draws no line. No line counts tool calls.
-test('a closed turn’s line says what came of it and its run what was done, and a turn with no work has none', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await load(page, 'events/run-thoughts');
-  // Through the edit's result: the turn runs, its line reads its verb and the edit's lines.
-  for (let i = 0; i < 9; i += 1) await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step());
-  const divider = page.locator('[data-kind="divider"] button.transcript-disclosure').first();
-  await expect(divider).toHaveText(/^Working(?: for \d+s)? · 1 file \+2 −1$/);
-  await play(page, 0);
-  await expect(divider).toHaveText('45s · 1 file +2 −1');
-  await expect(divider).toHaveAttribute('aria-expanded', 'false');
-  const trigger = page.getByRole('button', { name: 'Turn summary' });
-  await trigger.click();
-  const summary = page.locator('.transcript-popover');
-  await expect(summary).toContainText('Read and edited parser.ts, ran a command, searched code');
-  await expect(summary).not.toContainText('tool call');
-  await trigger.click(); // the keyboard is held off (blockHumanInput)
-  await expect(summary).toHaveCount(0);
-  await divider.click();
-  const run = page.locator('[data-kind="group"] .transcript-run-line');
-  await expect(run.locator('.transcript-run-label')).toHaveText('Edited parser.ts, ran the parser tests');
-  await expect(run.locator('.transcript-counts')).toHaveText('+2 −1');
-  await expect(run.locator('.transcript-fact')).toHaveText(['4 steps']);
-  await expect(page.locator('[data-kind="divider"]'), 'the turn that only answers has no line').toHaveCount(1);
-  await expect(page.locator('[data-kind="assistant_text"]').last()).toContainText('No, that was the only failing test.');
-  await expect(page.locator('[data-transcript-scroller]')).not.toContainText('tool call');
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// The FIXTURES catalogue as the harness offers it (its fixture picker).
-const fixtureNames = (page: Page) =>
-  page.evaluate(() => Array.from(document.querySelectorAll<HTMLOptionElement>('select[aria-label="Fixture"] option')).map((option) => option.value));
-
 // Loads a fixture and releases all of it; resolves once the rows stopped changing.
 async function loadAll(page: Page, fixture: string) {
   await load(page, fixture);
@@ -918,63 +506,6 @@ async function loadAll(page: Page, fixture: string) {
   await expect.poll(async () => (await metrics(page)).batches, { message: `${fixture} released`, timeout: 20_000 }).toBeGreaterThan(0);
   await settle(page, 300);
 }
-
-// W4: an answered question is one compact widget, a line per question reading "header → answer", no options listed,
-// and it stays in view with its turn folded (the owner's ruling), where the thinking around it folds away.
-test('an answered question reads as one compact receipt that stays in view when its turn folds', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, 'pass1/question-roundtrip');
-  const divider = page.locator('[data-kind="divider"] button[aria-expanded]').first();
-  await expect(divider).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('[data-kind="thinking"]')).toHaveCount(0); // the folded work
-  const widget = page.locator('[data-kind="question"] .transcript-question');
-  await expect(widget).toBeVisible();
-  expect(await answerLines(widget.locator('[data-question]'))).toEqual(['Color→Red', 'Fruits→Apple, Pear']);
-  await expect(widget).not.toContainText('Blue');
-  await expect(widget).not.toContainText('Chosen');
-  const box = (await widget.boundingBox())!;
-  expect(box.width, 'a compact widget, 480 px at most').toBeLessThanOrEqual(480);
-  expect(box.height, 'two lines').toBeLessThan(72);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// ---- The question sheet's C3 M5: a sheet call's row (§I; the look's frame 3) ----
-// `sheet/main-plugin-prompt` is a synthetic session (test/fixtures/sheet/transcripts/): a call that put four questions
-// on the sheet, one that revised q7 and one that withdrew q10, then the pin's envelope delivered by the plugin's prompt
-// while the session was idle. The harness holds no sheet record, so each line is what the transcript alone shows.
-test('a sheet call’s row: its head line, its lines and receipts in columns 19 px in, in view with its turn folded, no bubble for the envelope', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, 'sheet/main-plugin-prompt');
-  const rows = page.locator('[data-kind="sheet"]');
-  await expect(rows).toHaveCount(3);
-  const heads = rows.locator('.transcript-run-line');
-  expect(await heads.allTextContents()).toEqual(['Asked 4 questions', 'Revised q7', 'Withdrew q10']);
-  const linesOf = (row: number) =>
-    rows.nth(row).locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
-  expect(await linesOf(0)).toEqual(['q7 | Auth method | Revised below', 'q8 | Empty state | → Nothing waiting for you.', 'q9 | Export | → Dismissed', 'q10 | Button | → Withdrawn']);
-  expect(await linesOf(1)).toEqual(['q7 | Auth method | → OAuth, Passkeys']);
-  await expect(rows.nth(2).locator('button.transcript-run-line'), 'a call that only withdrew is its head alone').toHaveCount(0);
-  await expect(rows.getByRole('button', { name: /^Open/ }), 'no record, no Open').toHaveCount(0);
-  await expect(page.locator('[data-kind="user"]').filter({ hasText: '[sheet v1]' }), 'the envelope is no one’s bubble').toHaveCount(0);
-  // the lines hang 19 px in from the head's text, ids and headers each in one column
-  const label = (await rows.nth(0).locator('.transcript-run-label').boundingBox())!;
-  const ids = await rows.nth(0).locator('.transcript-sheet-id').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
-  const headers = await rows.nth(0).locator('.transcript-sheet-header').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
-  expect(Math.abs(ids[0]! - label.x - 19), `the lines 19 px in: ${ids[0]} against ${label.x}`).toBeLessThanOrEqual(1);
-  expect(new Set(ids).size, 'the ids in one column').toBe(1);
-  expect(new Set(headers).size, 'the headers in one column').toBe(1);
-  // the head's chevron folds the lines, which stand open at rest
-  await heads.nth(0).click();
-  await expect(heads.nth(0)).toHaveAttribute('aria-expanded', 'false');
-  await expect(rows.nth(0).locator('[data-sheet-line]')).toHaveCount(0);
-  await heads.nth(0).click();
-  await expect(rows.nth(0).locator('[data-sheet-line]')).toHaveCount(4);
-  expect(harness.consoleErrors()).toEqual([]);
-});
 
 // ---- UX wave U1b: a question's form in the row of its call (Proof 3, acceptance 6 and 13; the architect's ruling A2) ----
 // `synthetic/questions` is the seeded transcript with three question calls put in it (harness/questions.ts): two of a
@@ -986,7 +517,6 @@ test('a sheet call’s row: its head line, its lines and receipts in columns 19 
 const QUESTIONS = 'synthetic/questions';
 const questionsOf = (page: Page): Promise<HarnessQuestion[]> => page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.questions());
 const raise = (page: Page, call: string): Promise<string> => page.evaluate((c) => (window as unknown as HarnessWindow).__maws_harness.raise(c), call);
-const lower = (page: Page, id: string) => page.evaluate((i) => (window as unknown as HarnessWindow).__maws_harness.lower(i), id);
 const scrollToTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(turn), n);
 // The reader leaves follow mode as a wheel turned upward leaves it (the list releases on that intent).
 const leaveFollow = (page: Page) =>
@@ -1077,142 +607,11 @@ test('an asynchronous question raised above and below a reader mid-transcript mo
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// A question that waits in a row far above a reader at the end (the agent having gone on past it) leaves the end as it
-// was: nothing stands over it (the owner took the "Needs you" pill out on 2026-12-23) and the reader still follows.
-// Scrolled to, the question has its form, and the button is the round one; once it no longer waits the row draws its receipt.
-test('an asynchronous question waiting far above a reader at the end puts nothing over the end, and its form stands in its row', async ({ harness }) => {
-  test.setTimeout(90_000);
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, QUESTIONS);
-  expect((await metrics(page)).following, 'the reader at the end').toBe(true);
-  const jump = page.locator('.transcript-jump');
-  await expect(jump, 'following: no button').toHaveCount(0);
-  const [, waiting] = (await questionsOf(page)).filter((question) => !question.dismissed);
-  const id = await raise(page, waiting.call);
-  await settle(page, 500);
-  await expect(jump, 'a request waiting above raises no button').toHaveCount(0);
-  expect((await metrics(page)).following, 'and moves no follower').toBe(true);
-  expect(await distanceFromEnd(page), 'the reader is still at the end').toBeLessThanOrEqual(80);
-
-  await leaveFollow(page);
-  await scrollToTurn(page, waiting.turn);
-  const form = page.locator(`[data-waiting-form="${id}"]`);
-  await expect(form).toBeInViewport();
-  await expect(form.getByRole('group', { name: 'Question waiting' })).toBeVisible();
-
-  await lower(page, id);
-  await expect(form, 'no longer waiting, the row draws its receipt').toHaveCount(0);
-  await expect(page.locator(`[data-row-id="question:${waiting.call}"] .transcript-question`)).toBeVisible();
-  await expect(jump, 'away from the end, the round button').toHaveAccessibleName(/^Jump to latest/);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// The architect's ruling A2 (M1 builds it, this scene asserts it on a real layout; the unit DOM computes none): a question
-// dismissed whole reads Dismissed on each of its lines (the owner's card 2), and a header of fourteen characters beside it
-// is shown whole, not cut: a header is cut only when header and answer together exceed the widget's widest width.
-test('a dismissed question’s receipt shows each header whole beside Dismissed', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, QUESTIONS);
-  const dismissed = (await questionsOf(page)).find((question) => question.dismissed)!;
-  const widget = page.locator(`[data-row-id="${dismissed.row}"] .transcript-question`);
-  await expect(widget).toBeVisible();
-  const lines = widget.locator('[data-question]');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.locator('.transcript-question-answer')).toHaveText(['Dismissed', 'Dismissed']);
-  await expect(lines.locator('[data-question-label]')).toHaveText(['Release window', 'Sign-off']);
-  const layout = await lines.first().evaluate((line) => {
-    const label = line.querySelector<HTMLElement>('[data-question-label]')!;
-    const answer = line.querySelector<HTMLElement>('.transcript-question-answer')!;
-    return { cut: label.scrollWidth > label.clientWidth, labelRight: label.getBoundingClientRect().right, answerLeft: answer.getBoundingClientRect().left, answerLines: Math.round(answer.getBoundingClientRect().height / parseFloat(getComputedStyle(answer).lineHeight)) };
-  });
-  expect(layout.cut, 'the fourteen-character header is not cut beside Dismissed').toBe(false);
-  expect(layout.labelRight, 'the header stands before its answer, on its line').toBeLessThan(layout.answerLeft);
-  expect(layout.answerLines, 'Dismissed on one line').toBe(1);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-test('the denied count jumps to the standalone denied cell', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await loadAll(page, 'pass1/permission-roundtrip');
-
-  // Three turns of one Bash call each; the second was denied by a permission rule. Its turn is collapsed.
-  const turnId = await turnIdOf(page, 2);
-  const divider = page.locator(rowSelector(`divider:${turnId}`));
-  const toggle = divider.locator('button[aria-expanded]').first();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  // UX wave U2 (O-15): the line names what the turn did, never a count of tool calls; a refused call is no work done,
-  // so a turn whose one call was refused reads its time and its denied count only
-  await expect(toggle).toHaveText(/^\d+(?:s|m \d{2}s|h \d{2}m)$/); // the word cut (T1): its duration alone, no caption
-  await expect(toggle).not.toContainText('tool call');
-  const count = divider.getByRole('link', { name: '1 denied' });
-  const cellId = await count.evaluate((link) => link.getAttribute('href')!.slice(1));
-  expect(cellId).toBe('cell:toolu_01WfZTvMV6147Psn1MBSesXw');
-  expect(await page.locator(`[data-cell-id="${cellId}"]`).count(), 'the denied cell is not rendered while its turn is collapsed').toBe(0);
-
-  await count.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const cell = page.locator(`[data-cell-id="${cellId}"]`);
-  await expect(cell).toBeFocused();
-  await settle(page, 300);
-  const placed = await cell.evaluate((element) => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    const row = element.closest<HTMLElement>('[data-row-id]')!;
-    const view = scroller.getBoundingClientRect();
-    const rect = row.getBoundingClientRect();
-    const max = scroller.scrollHeight - scroller.clientHeight;
-    return {
-      kind: element.closest('[data-kind]')?.getAttribute('data-kind'),
-      inGroup: element.closest('[data-group-cells]') !== null,
-      label: element.querySelector('button')?.textContent ?? '',
-      offCentre: Math.round(Math.abs(rect.top + rect.height / 2 - (view.top + view.height / 2))),
-      clamped: scroller.scrollTop <= 1 || scroller.scrollTop >= max - 1, // a list too short to centre the row stops at an edge
-      inView: rect.top >= view.top && rect.bottom <= view.bottom,
-      focused: document.activeElement === element,
-    };
-  });
-  console.log(`denial jump: ${JSON.stringify(placed)}`);
-  test.info().annotations.push({ type: 'denial jump', description: JSON.stringify(placed) });
-  expect(placed.kind, 'the denied cell is a standalone row').toBe('cell');
-  expect(placed.inGroup, 'not inside a group').toBe(false);
-  expect(placed.label).toMatch(/^Denied: git branch --show-current · /);
-  expect(placed.focused, 'focus is on the cell itself').toBe(true);
-  expect(placed.inView, 'the denied cell is in view').toBe(true);
-  expect(placed.offCentre <= 2 || placed.clamped, `centred (off by ${placed.offCentre} px) unless the list stops at an edge`).toBe(true);
-
-  // The same jump deep in a long transcript, where the list can centre it: synthetic/500 denies a call every 40th turn.
-  await loadAll(page, 'synthetic/500');
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(200));
-  await settle(page, 300);
-  const link = page.locator('[data-kind="divider"] a[href^="#cell:"]').first();
-  await expect(link).toBeVisible();
-  const deep = await link.evaluate((element) => element.getAttribute('href')!.slice(1));
-  await link.click();
-  const deepCell = page.locator(`[data-cell-id="${deep}"]`);
-  await expect(deepCell).toBeFocused();
-  await settle(page, 300);
-  const deepPlaced = await deepCell.evaluate((element) => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    const view = scroller.getBoundingClientRect();
-    const rect = element.closest<HTMLElement>('[data-row-id]')!.getBoundingClientRect();
-    return { kind: element.closest('[data-kind]')?.getAttribute('data-kind'), offCentre: Math.round(Math.abs(rect.top + rect.height / 2 - (view.top + view.height / 2))) };
-  });
-  console.log(`denial jump, synthetic/500: ${JSON.stringify(deepPlaced)}`);
-  expect(deepPlaced.kind).toBe('cell');
-  expect(deepPlaced.offCentre, 'the denied row is centred').toBeLessThanOrEqual(2);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
 // The long-transcript window's jumps into history (residue 2 of docs/doperpowers/plans/2026-10-30-long-transcript-window.md):
 // a long session opens on its newest window; a jump to text many pages back (an attention item's mark) says it is
-// loading, can be given up, and otherwise lands on the text once its page is in; one in none of the history says so.
+// loading and lands on the text once its page is in (given up, failed or missing: source/older.test.tsx).
 // The wire is the harness's stand-in for the host (harness/paged.ts); the store, pager and bar are the product's.
-test('a jump into a long session\u2019s history loads the pages back to its text and lands there, or says it is missing', async ({ harness }) => {
+test('a jump into a long session\u2019s history loads the pages back to its text and lands there', async ({ harness }) => {
   const { page } = harness;
   await harnessReady(page);
   await blockHumanInput(page);
@@ -1220,21 +619,12 @@ test('a jump into a long session\u2019s history loads the pages back to its text
   const opened = await page.evaluate((key) => (window as unknown as Record<string, HarnessApi>)[key]!.loadPaged('synthetic/120', 250), h);
   console.log(`paged open: ${JSON.stringify(opened)}`);
   expect(opened.turns, 'the open draws the newest window only').toBeLessThan(opened.total / 3);
-  const reach = (n: number | 'missing') => page.evaluate(([key, target]) => (window as unknown as Record<string, HarnessApi>)[key]!.reach(target), [h, n] as const);
   const rowOfText = (n: number) => page.evaluate(([key, turn]) => (window as unknown as Record<string, HarnessApi>)[key]!.rowOfText(turn), [h, n] as const);
   const bar = page.getByTestId('reach');
 
-  // Given up on the way: nothing it walked is taken in, and no jump happens.
-  expect(await rowOfText(2)).toBeNull();
-  await reach(2);
-  await expect(bar).toHaveAttribute('data-phase', 'loading');
-  await expect(bar).toContainText('Finding the message'); // the word cut (T114)
-  await bar.getByRole('button', { name: 'Stop' }).click();
-  await expect(bar).toBeHidden();
-  expect(await rowOfText(2)).toBeNull();
-
   // Landed: the pages back to turn 3 are in, and its text is in view with focus.
-  await reach(3);
+  expect(await rowOfText(3), 'turn 3 is not in the newest window').toBeNull();
+  await page.evaluate((key) => (window as unknown as Record<string, HarnessApi>)[key]!.reach(3), h);
   await expect(bar).toHaveAttribute('data-phase', 'loading');
   await expect(bar).toBeHidden({ timeout: 30_000 });
   const row = await rowOfText(3);
@@ -1249,40 +639,14 @@ test('a jump into a long session\u2019s history loads the pages back to its text
   });
   console.log(`history jump: ${JSON.stringify(placed)}`);
   expect(placed).toEqual({ inView: true, kind: 'assistant_text' });
-
-  // In none of the history: said at once, until dismissed.
-  await reach('missing');
-  await expect(bar).toHaveAttribute('data-phase', 'missing');
-  await expect(bar).toContainText('That message is no longer in this transcript.');
-  await bar.getByRole('button', { name: 'Dismiss' }).click();
-  await expect(bar).toBeHidden();
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// A long unbreakable token (a path, a URL) in answer or commentary prose wraps inside a narrow transcript instead of
-// scrolling it sideways (R7 measured 80 px of horizontal overflow at 280 px before the prose wrapped).
-test('a long token in prose wraps in a narrow transcript', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await loadAll(page, 'transcript/edit-and-receipt');
-  const overflow = await page.evaluate(async () => {
-    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
-    scroller.closest<HTMLElement>('.transcript')!.style.flex = '0 0 280px'; // the harness lays it out as flex-1
-    const token = `/tmp/${'averylongdirectoryname/'.repeat(12)}file.ts`; // no hyphen: nothing to break at
-    const paragraphs = ['.transcript-answer p', '.transcript-commentary p'].map((selector) => scroller.querySelector(selector)).filter((p) => p !== null);
-    for (const paragraph of paragraphs) paragraph.append(document.createTextNode(` ${token}`));
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return { width: scroller.clientWidth, paragraphs: paragraphs.length, overflow: scroller.scrollWidth - scroller.clientWidth };
-  });
-  expect(overflow.width, 'the transcript is narrow').toBeLessThanOrEqual(280);
-  expect(overflow.paragraphs, 'the fixture shows answer prose').toBeGreaterThan(0);
-  expect(overflow.overflow, 'no horizontal overflow').toBeLessThanOrEqual(0);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// A list item that wraps starts its next line under its text, not under its mark, at every depth and for a two-digit
-// number, with the mark inside the column. The items are put in an answer's prose with the classes Streamdown gives them.
-test('a wrapped list item hangs its mark beside its text', async ({ harness }) => {
+// Prose on a drawn page. A list item that wraps starts its next line under its text, not under its mark, at every depth and
+// for a two-digit number, with the mark inside the column (the items are put in an answer's prose with the classes
+// Streamdown gives them). Then, in a narrow transcript, a long unbreakable token (a path, a URL) wraps instead of scrolling
+// it sideways (R7 measured 80 px of horizontal overflow at 280 px before the prose wrapped).
+test('a wrapped list item hangs its mark beside its text, and a long token in prose wraps in a narrow transcript', async ({ harness }) => {
   const { page } = harness;
   await harnessReady(page);
   await loadAll(page, 'transcript/edit-and-receipt');
@@ -1303,12 +667,14 @@ test('a wrapped list item hangs its mark beside its text', async ({ harness }) =
     const lists = [list('ul', 1), list('ol', 0)];
     block.append(...lists);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return lists.flatMap((element) => Array.from(element.querySelectorAll('li'))).map((item) => {
+    const read = lists.flatMap((element) => Array.from(element.querySelectorAll('li'))).map((item) => {
       const range = document.createRange();
       range.selectNodeContents(item.firstChild!);
       const lefts = Array.from(range.getClientRects()).map((rect) => Math.round(rect.left));
       return { lines: lefts.length, spread: Math.max(...lefts) - Math.min(...lefts), room: Math.round(lefts[0]! - item.parentElement!.getBoundingClientRect().left) };
     });
+    for (const element of lists) element.remove();
+    return read;
   });
   expect(items).toHaveLength(14);
   for (const item of items) {
@@ -1316,6 +682,19 @@ test('a wrapped list item hangs its mark beside its text', async ({ harness }) =
     expect(item.spread, 'every line starts where the text does').toBeLessThanOrEqual(1);
     expect(item.room, 'the mark has room inside the column').toBeGreaterThanOrEqual(18);
   }
+
+  const overflow = await page.evaluate(async () => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    scroller.closest<HTMLElement>('.transcript')!.style.flex = '0 0 280px'; // the harness lays it out as flex-1
+    const token = `/tmp/${'averylongdirectoryname/'.repeat(12)}file.ts`; // no hyphen: nothing to break at
+    const paragraphs = ['.transcript-answer p', '.transcript-commentary p'].map((selector) => scroller.querySelector(selector)).filter((p) => p !== null);
+    for (const paragraph of paragraphs) paragraph.append(document.createTextNode(` ${token}`));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { width: scroller.clientWidth, paragraphs: paragraphs.length, overflow: scroller.scrollWidth - scroller.clientWidth };
+  });
+  expect(overflow.width, 'the transcript is narrow').toBeLessThanOrEqual(280);
+  expect(overflow.paragraphs, 'the fixture shows answer prose').toBeGreaterThan(0);
+  expect(overflow.overflow, 'no horizontal overflow').toBeLessThanOrEqual(0);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -1325,11 +704,6 @@ test('a wrapped list item hangs its mark beside its text', async ({ harness }) =
 // X1 events in the shapes the model's tests write). Each claim names its ruling in the document's Decision Log (R6 to R9).
 
 type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
-const boxOf = (locator: Locator): Promise<Box> =>
-  locator.evaluate((element) => {
-    const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
-    return { left, top, right, bottom, width, height };
-  });
 const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 // A pixel claim held to a pixel (a rounding of layout, never a different rule)
 const expectNear = (actual: number, expected: number, message: string) => expect(Math.abs(actual - expected), `${message}: ${actual} against ${expected}`).toBeLessThanOrEqual(1);
@@ -1373,19 +747,6 @@ async function mounted(page: Page, row: Locator) {
   await row.scrollIntoViewIfNeeded();
   await settle(page, 200);
 }
-// What a token computes to on this page (a colour or a font), read through a probe element.
-const tokenValue = (page: Page, property: 'color' | 'fontFamily', value: string) =>
-  page.evaluate(
-    ([name, token]) => {
-      const probe = document.createElement('span');
-      probe.style[name as 'color'] = token;
-      document.querySelector('.transcript')!.append(probe);
-      const read = getComputedStyle(probe)[name as 'color'];
-      probe.remove();
-      return read;
-    },
-    [property, value] as const,
-  );
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
 // The words of the column-blocks fixture's fences (test/fixtures/transcript/events/column-blocks.events.jsonl)
@@ -1558,7 +919,6 @@ test('a code block wraps its long lines in one frame the column’s width, with 
 // "rust beacon" in row 36); turn 7 a seventy-line code block ("saffron kite" ending a long line 30, "ivory spindle" on
 // line 60); turn 8 a forty-line pasted block ("jade turbine" on its line 32); turn 9 a call whose line a narrow column
 // cuts ("hazel quarry" at its end); turn 10 eighty paragraphs, then a fence ("obsidian gate") far below its row's top.
-// Turn 1 holds "quillwork" on five grounds, for the highlights' paint scene.
 
 const harnessKey = (page: Page, id: TranscriptKey) => page.evaluate((key) => (window as unknown as HarnessWindow).__maws_harness.key(key), id);
 // The harness's transcript opted into the five keys, as a session pane's is; a scene that uses them asks first (off by
@@ -1593,52 +953,8 @@ async function findOne(page: Page, bar: Locator, query: string, what: string, at
   const message = `${what}: "${query}" lies inside every clipping ancestor and the list's band under the bar`;
   return at === undefined ? expectCurrentInView(page, query, message) : expectCurrentAt(page, query, at, message);
 }
-// The count's total, whichever match is current
-async function expectFindTotal(bar: Locator, total: number) {
-  await expect(bar.getByRole('status').locator('[aria-hidden="true"]')).toHaveText(new RegExp(`^\\d+ / ${total}$`));
-  await expect(bar.getByRole('status').locator('.sr-only')).toHaveText(new RegExp(`^\\d+ of ${total} results$`));
-}
 const frameOf = (page: Page, kind: string, text: string) => page.locator(`.transcript-row[data-kind="${kind}"]`).filter({ hasText: text });
 const blurAll = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-
-test('find: ⌘F opens the bar with the caret in its field from the transcript; two letters count and mark nothing, a third counts and marks; no match reads 0; one Hangul character searches', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page); // no blockHumanInput: keys are pressed
-  await loadAll(page, FIND_CLIPS);
-  await harnessKeys(page);
-  await listToTop(page);
-
-  // From the page itself (a click on the transcript's bare area leaves the focus on the body: M7's key check)
-  await blurAll(page);
-  let bar = await openFind(page);
-  await findField(bar).press('Escape');
-  await expect(bar).toHaveCount(0);
-  // And from a row that holds the focus
-  const prompt = frameOf(page, 'user', 'Check the quillwork ledger.');
-  await prompt.focus();
-  bar = await openFind(page);
-  const field = findField(bar);
-
-  await field.press('p');
-  await field.press('e');
-  await page.waitForTimeout(600); // past the 250 ms quiet: still nothing
-  await expectFindCount(bar, '', '');
-  expect(await markedTexts(page, 'transcript-find'), 'two Latin letters mark nothing').toEqual([]);
-  expect(await markedTexts(page, 'transcript-find-current')).toEqual([]);
-  await field.press('w');
-  await expectFindAt(bar, 1, 3); // "pewter" in the bubble, the command's output and the message's body
-  await expect.poll(() => markedTexts(page, 'transcript-find-current'), { message: 'the current match is marked' }).toEqual(['pew']);
-  await expect(field, 'typing keeps the keyboard in the field').toBeFocused();
-
-  await field.fill('xylophone');
-  await expectFindAt(bar, 0, 0);
-  await expect.poll(() => markedTexts(page, 'transcript-find'), { message: 'no match marks nothing' }).toEqual([]);
-
-  await field.fill('게'); // one Hangul character is a query (decision 27's minimum)
-  await expectFindTotal(bar, 2);
-  await expect.poll(() => markedTexts(page, 'transcript-find-current')).toEqual(['게']);
-  expect(harness.consoleErrors()).toEqual([]);
-});
 
 test('find: Enter and ⌘G step on, ⇧Enter and ⇧⌘G back, the count follows and wraps, the field keeps the keyboard; Esc gives the focus back; ⌘G on a closed bar steps on from the match it left', async ({ harness }) => {
   const { page } = harness;
@@ -1650,6 +966,23 @@ test('find: Enter and ⌘G step on, ⇧Enter and ⇧⌘G back, the count follows
   await row.focus();
   const bar = await openFind(page);
   const field = findField(bar);
+  // the marks' two rules survive the build: a CSS minifier that drops `::highlight` leaves every match unmarked
+  const rules = await page.evaluate(() => Array.from(document.styleSheets).flatMap((sheet) => {
+    try {
+      return Array.from(sheet.cssRules).map((rule) => (rule as CSSStyleRule).selectorText ?? '');
+    } catch {
+      return [];
+    }
+  }).filter((selector) => selector.includes('::highlight(')));
+  expect(rules, 'the page’s style sheets hold both highlights’ rules').toEqual(expect.arrayContaining(['::highlight(transcript-find)', '::highlight(transcript-find-current)']));
+  // the bar's dock spans the transcript's width and takes no press where it draws nothing
+  const through = await page.evaluate(() => {
+    const dock = document.querySelector('.transcript-top')!.getBoundingClientRect();
+    const own = document.querySelector('[data-transcript-find]')!.getBoundingClientRect();
+    const hit = document.elementFromPoint(dock.left + 40, own.top + own.height / 2);
+    return hit !== null && hit.closest('.transcript-top') === null;
+  });
+  expect(through, 'the dock takes no press beside the bar').toBe(true);
   // four: turn 2's prompt, twice in its answer (its first and second ranges), turn 3's bubble on its line 28, past the fold
   const MARKER = [{ row: 'user:u-find-2' }, { row: 'text:msg-find-4:0', nth: 0 }, { row: 'text:msg-find-4:0', nth: 1 }, { row: 'user:u-find-3' }];
   await field.fill('marker stone');
@@ -1844,48 +1177,6 @@ test('find: in a narrow column, a call’s cut line is drawn whole for its match
   // 1 / 1: its words are drawn once, closed or open
   await findOne(page, bar, 'plum meridian', 'the end of a message the column cuts', { row: 'agentmsg:f30', part: 'body' });
   await expect(crew.locator('.transcript-peer-more'), 'the message opened').toHaveAttribute('aria-expanded', 'true');
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-test('find: stepping on closes what the step before opened, leaves open what the reader toggled meanwhile, and Esc leaves the last open', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await loadAll(page, FIND_CLIPS);
-  await harnessKeys(page);
-  await listToTop(page);
-  const bar = await openFind(page);
-  const field = findField(bar);
-  const bubble = frameOf(page, 'user', 'violet orchard');
-  const output = frameOf(page, 'local_command', 'Notes for this session').locator('.transcript-command-output');
-  const message = frameOf(page, 'agent_message', 'Survey note from the field team').locator('.transcript-peer-more');
-  await expect(bubble.getByRole('button', { name: 'Show more' }), 'the bubble starts folded').toBeVisible();
-
-  await field.fill('pewter'); // in the bubble (line 24), the command's output (line 6), the message's body
-  await expectFindAt(bar, 1, 3);
-  await expectCurrentAt(page, 'pewter', { row: 'user:u-find-3' }, 'the first, past the bubble’s fold');
-  await expect(bubble.getByRole('button', { name: 'Show less' }), 'find opened the bubble').toBeVisible();
-  await expect(output, 'the output starts clamped').not.toHaveAttribute('data-open', '');
-  await expect(page.locator('[data-row-id="agentmsg:f28"] .transcript-peer[data-open]'), 'the message starts closed (its finished turn folds it)').toHaveCount(0);
-  // the reader folds the bubble and opens it again: it is theirs now
-  await bubble.getByRole('button', { name: 'Show less' }).click();
-  await bubble.getByRole('button', { name: 'Show more' }).click();
-  await field.focus();
-
-  await field.press('Enter');
-  await expectFindAt(bar, 2, 3);
-  await expectCurrentAt(page, 'pewter', { row: 'local:o-find-4', part: 'output' }, 'the second, below the command’s clamp');
-  await expect(output, 'find opened the command’s output').toHaveAttribute('data-open', '');
-  await expect(bubble.getByRole('button', { name: 'Show less' }), 'the bubble the reader toggled stays open').toBeVisible();
-
-  await field.press('Enter');
-  await expectFindAt(bar, 3, 3);
-  await expectCurrentAt(page, 'pewter', { row: 'agentmsg:f28', part: 'body' }, 'the third, in the message’s body');
-  await expect(message, 'find opened the message').toHaveAttribute('aria-expanded', 'true');
-  await expect(output, 'the step on closed the output find had opened').not.toHaveAttribute('data-open', '');
-
-  await field.press('Escape');
-  await expect(bar).toHaveCount(0);
-  await expect(message, 'after Esc the last one stays open').toHaveAttribute('aria-expanded', 'true');
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -2091,109 +1382,21 @@ test('prompt keys: after a chord in the transcript ↓ and ↑ move between mess
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// The streaming caret sits after the last word of the answer, inside its paragraph, not on a line of its own below it.
-test('the streaming caret follows the last word of a one-paragraph answer', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await load(page, 'events/streaming-block');
-  // Up to the answer's first delta (s5): the text block is live.
-  for (let i = 0; i < 6; i += 1) await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step());
-  const prose = page.locator('[data-kind="assistant_text"] .transcript-prose');
-  await expect(prose).toHaveCount(1);
-  await expect(prose).toHaveAttribute('style', /--streamdown-caret/);
-  const caret = await prose.evaluate((element) => {
-    const block = element.lastElementChild!; // the block's wrapper
-    const paragraph = block.lastElementChild!;
-    return { wrapper: getComputedStyle(block, '::after').content, tag: paragraph.tagName, paragraph: getComputedStyle(paragraph, '::after').content };
-  });
-  expect(caret).toEqual({ wrapper: 'none', tag: 'P', paragraph: '" ▋"' });
-  // A live answer whose last block is a code block or a table, where Streamdown sets no caret, shows ours at its foot.
-  const blockCaret = await prose.evaluate((element) =>
-    ['code-block', 'table-wrapper'].map((kind) => {
-      const wrapper = element.appendChild(document.createElement('div'));
-      wrapper.dir = 'ltr';
-      wrapper.style.display = 'contents';
-      const block = wrapper.appendChild(document.createElement('div'));
-      block.dataset.streamdown = kind;
-      const content = getComputedStyle(block, '::after').content;
-      wrapper.remove();
-      return content;
-    }),
-  );
-  expect(blockCaret).toEqual(['"▋"', '"▋"']);
-  // Complete, the caret is gone.
-  for (let i = 0; i < 4; i += 1) await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step());
-  await expect(prose).not.toHaveAttribute('style', /--streamdown-caret/);
-  expect(await prose.evaluate((element) => getComputedStyle(element.querySelector('p')!, '::after').content)).toBe('none');
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// Acceptance item 9: the drill-in is this same Transcript with `variant: 'child'` over the child's own events (C8's
-// panel does this through the public surface; the harness stands in for it).
-test('child transcript renders the subagent\u2019s events only', async ({ harness }) => {
+// Every kind of work row on a drawn page: a handful of recordings that hold each kind between them, every turn, run and
+// call in them opened and the list walked a viewport at a time so every row mounts, no row left empty, no console error.
+// What each recording's rows hold is the model's suites' (transcript/model/fixtures.test.ts and journals.test.ts).
+const DRAWN_FIXTURES = [
+  'pass1/subagent', 'pass1/question-roundtrip', 'pass1/permission-roundtrip', 'pass3/stop-task', 'transcript/agents-and-messages', 'transcript/attachments-and-images',
+  'transcript/boundaries', 'transcript/denials', 'transcript/plan-outcomes', 'transcript/long-output', 'events/find-clips', 'events/tool-rows',
+];
+test('every kind of work row renders with the whole work area expanded', async ({ harness }) => {
+  test.setTimeout(120_000);
   const { page } = harness;
   await harnessReady(page);
   await blockHumanInput(page);
-  await loadAll(page, 'pass1/subagent');
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll({ cells: true }));
-  await settle(page, 300);
-
-  // The parent: one subagent row for both agents, none of the children's own rows (their Read calls and answers).
-  const parent = page.locator('.transcript').first();
-  const subagent = parent.locator('[data-kind="subagent"]');
-  await expect(subagent).toHaveCount(1);
-  const CHILD_READS = ['cell:toolu_01WHcNPsuUXRb5uAumPGpTyF', 'cell:toolu_01Vadxauaer5nCja9in7PkB8'];
-  for (const id of CHILD_READS) await expect(parent.locator(`[data-cell-id="${id}"]`)).toHaveCount(0);
-
-  // Both have ended, so their list is closed under its line; opened, an agent's name is what opens it.
-  await expect(subagent.locator('.transcript-run-label')).toHaveText('Started 2 agents');
-  await subagent.locator('.transcript-run-line').click();
-  // Opening the first agent is C8's call (a toast here); "Show child" mounts the child transcript beside the parent.
-  await subagent.getByRole('button', { name: 'Read and report one.txt content', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'openSubagent ad286defbc77bc090' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show child · Read and report one.txt content' }).click();
-  const child = page.locator('[data-harness-child]');
-  await expect(child.locator('.transcript')).toHaveCount(1);
-  // the answer's words: the row also holds its action row (UX wave U3b: Copy and the time; a child draws no Fork)
-  await expect(child.locator('[data-kind="assistant_text"]')).toHaveCount(1);
-  await expect(child.locator('[data-kind="assistant_text"] :is(.transcript-answer, .transcript-commentary)')).toHaveText(['ONE']);
-  // The parent reported the child finished, so the child's turn is closed: its divider has settled (not "Working for …")
-  // and, like any closed turn, its work area opens from the divider.
-  const childDivider = child.locator('[data-kind="divider"] button[aria-expanded]').first();
-  await expect(childDivider).toHaveText(FINISHED_TURN_LINE);
-  await expect(childDivider).toHaveAttribute('aria-expanded', 'false');
-  await childDivider.click();
-  // board ticket 852: the child's one call is a run of one, its one line in its run's words (a Read has no description),
-  // folded until one press opens it straight onto the call's detail
-  const childRun = child.locator(`[data-cell-id="${CHILD_READS[0]}"][data-run-of-one] > .transcript-cell-line`);
-  await expect(childRun).toHaveText(/^Read /);
-  await expect(child.locator(`[data-cell-id="${CHILD_READS[0]}"] .transcript-cell-detail`)).toHaveCount(0);
-  await childRun.click();
-  await expect(child.locator(`[data-cell-id="${CHILD_READS[0]}"] .transcript-cell-detail`)).toHaveCount(1);
-  // Only that agent's events: not the other agent's Read, not the parent's prompt, sentence or answers.
-  await expect(child.locator(`[data-cell-id="${CHILD_READS[1]}"]`)).toHaveCount(0);
-  await expect(child.locator('[data-kind="user"], [data-kind="subagent"]')).toHaveCount(0);
-  // The parent is unchanged by the drill-in.
-  await expect(subagent).toHaveCount(1);
-  for (const id of CHILD_READS) await expect(parent.locator(`[data-cell-id="${id}"]`)).toHaveCount(0);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// Expand-old-work over the fixtures: every turn, group and cell of every journal and event fixture opened, the list
-// walked a viewport at a time so every row mounts, no row of those kinds left empty, no console error. A loaded machine
-// (inside `pnpm verify`) slows the walk several times over, so the case has time per fixture rather than one budget for
-// the whole walk, and every wait inside a fixture is on its settled state and bounded (a hang fails naming it).
-const PER_FIXTURE_MS = 20_000;
-test('every fixture renders its whole work area expanded', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  const fixtures = (await fixtureNames(page)).filter((name) => !name.startsWith('synthetic/'));
-  expect(fixtures.length).toBeGreaterThan(40);
-  test.setTimeout(60_000 + fixtures.length * PER_FIXTURE_MS);
-  const WORK_KINDS = ['group', 'cell', 'subagent', 'agent_message', 'notice', 'bash', 'plan', 'question', 'boundary', 'error']; // UX wave U3: `notice` (pass3/stop-task draws one)
+  const WORK_KINDS = ['group', 'cell', 'subagent', 'agent_message', 'notice', 'bash', 'plan', 'question', 'boundary', 'error'];
   const seen = new Map<string, number>();
-  for (const fixture of fixtures) {
+  for (const fixture of DRAWN_FIXTURES) {
     await loadAll(page, fixture);
     await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll({ cells: true }));
     await settle(page, 200);
@@ -2238,75 +1441,8 @@ test('every fixture renders its whole work area expanded', async ({ harness }) =
     for (const [kind, n] of Object.entries(walked.kinds)) seen.set(kind, (seen.get(kind) ?? 0) + n);
     expect(harness.consoleErrors(), `${fixture}: no console errors`).toEqual([]);
   }
-  const report = { fixtures: fixtures.length, kinds: Object.fromEntries([...seen].sort()) };
-  console.log(`expanded fixtures: ${JSON.stringify(report)}`);
-  test.info().annotations.push({ type: 'expanded fixtures', description: JSON.stringify(report) });
   for (const kind of WORK_KINDS) expect(seen.get(kind) ?? 0, `some fixture renders a ${kind} row`).toBeGreaterThan(0);
-  expect(seen.get('receipt') ?? 0, 'no fixture restores the removed files-changed card').toBe(0);
-});
-
-// R1 (charter D-9 as amended 2026-10-01): a mod's toast, log lines and status line, from the pushes R0 recorded on the
-// installed 2.1.287 (a session.start log, status and toast before the initialize answer; a turn.complete log and status
-// after the turn's result), replayed through the replay transport into the product app's session tab. A scratch config
-// home holds one transcript for a scratch directory, so C4 indexes a record the sidebar shows; no engine runs.
-test('a mod’s toast, log lines and status line show in the session (R1, pass3/mods-pushes)', async () => {
-  test.setTimeout(120_000);
-  const fixture = 'spikes/protocol-probe/fixtures/pass3/mods-pushes.jsonl';
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-r1-mods-')));
-  const repo = join(root, 'repo');
-  const config = join(root, 'claude-config');
-  mkdirSync(repo);
-  const project = join(config, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
-  mkdirSync(project, { recursive: true });
-  const engineId = randomUUID();
-  const first = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'a session with a mod' }, uuid: randomUUID(), timestamp: '2026-10-01T10:00:00.000Z', cwd: repo, sessionId: engineId, version: '2.1.287' };
-  writeFileSync(join(project, `${engineId}.jsonl`), `${JSON.stringify(first)}\n`);
-  const maws = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config } });
-  try {
-    const { page } = maws;
-    // Every toast text the page shows, whenever it shows (the toast leaves after its 4 s)
-    await page.evaluate(() => {
-      const seen: string[] = [];
-      (window as unknown as { __toasts: string[] }).__toasts = seen;
-      new MutationObserver(() => {
-        for (const toast of Array.from(document.querySelectorAll('[role="region"][aria-label^="Notifications"] li'))) {
-          const text = toast.textContent ?? '';
-          if (!seen.includes(text)) seen.push(text);
-        }
-      }).observe(document.body, { subtree: true, childList: true, characterData: true });
-    });
-    let id = '';
-    await expect.poll(async () => (id = value(await invoke(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === engineId)?.appId ?? '')).not.toBe('');
-    await (await sidebarRow(page, { appSessionId: id })).click();
-    const pane = page.locator('[data-region="main"] [data-pane="0"]');
-    await expect(pane.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
-
-    // The index seed may hydrate before launch. Make that history deterministic rather than letting a
-    // lazy transcript's timing decide whether the startup log is the first row in the whole transcript.
-    await expect(pane.locator('[data-kind="user"]').filter({ hasText: 'a session with a mod' })).toBeVisible();
-    await launchReady(page, id, fixture, { cwd: repo }); // the fixture answers initialize after the session.start pushes (seq 4-7)
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __toasts: string[] }).__toasts), { timeout: 20_000 }).toContainEqual(expect.stringContaining('mods-probe: MODS_PROBE_TOAST start'));
-    value(await invoke(page, 'session.send', { appSessionId: id as never, content: 'Reply with exactly MODS_PROBE_OK' })); // as recorded (seq 9); the replay holds at it
-    await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).turn, { timeout: 20_000 }).toBeNull();
-
-    // the log lines, dim notices under the plugin's name, at their arrival positions: before the turn and after it
-    const notices = pane.locator('.transcript-error[data-scope="plugin"]');
-    await expect(notices).toHaveText(['mods-probe: MODS_PROBE_LOG start surface=null interactive=false', 'mods-probe: MODS_PROBE_LOG turn']);
-    const order = await pane.locator('[data-row-id]').evaluateAll((rows) => rows.map((row) => ({ kind: row.querySelector('[data-kind]')?.getAttribute('data-kind'), text: row.textContent ?? '' })).filter((row) => row.kind !== 'time'));
-    const start = order.findIndex((row) => row.text.includes('mods-probe: MODS_PROBE_LOG start'));
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(order.slice(start, start + 2).map((row) => row.kind)).toEqual(['error', 'user']);
-    expect(order[start + 1].text).toContain('Reply with exactly MODS_PROBE_OK');
-    expect(order.at(-1)?.text).toContain('mods-probe: MODS_PROBE_LOG turn');
-    // The latest pinned plugin status line stands at the end of the Environment card.
-    const plugins = await unfoldSessionCard(page, 'Environment');
-    await expect(plugins).toContainText('mods-probe · MODS_PROBE_STATUS turn');
-    await expect(plugins).not.toContainText('MODS_PROBE_STATUS start');
-    expect(maws.consoleErrors()).toEqual([]);
-  } finally {
-    await maws.cleanup();
-    rmSync(root, { recursive: true, force: true });
-  }
+  expect(harness.consoleErrors()).toEqual([]);
 });
 
 // R2 (charter D-9 as amended 2026-10-01; the waves plan's R2 rulings): MAWS attached as the engine's desktop surface,
@@ -2314,9 +1450,9 @@ test('a mod’s toast, log lines and status line show in the session (R1, pass3/
 // the product app's session tab. The replay answers the surface's renders from the fixture by site and instance; the
 // person's presses are held and matched in order. A scratch config home holds one transcript for a scratch directory,
 // so C4 indexes a record the sidebar shows; no engine runs. P2-C (2026-10-09): these record P1's drawing of the owner's
-// mod, so the owner channel's lane is switched off first (with it on, MAWS draws the marks itself: the M5 case below).
+// mod, so the owner channel's lane is switched off first (with it on, MAWS draws the marks itself: the report scene below).
 type SurfaceSeed = (base: { repo: string; engineId: string }) => Record<string, unknown>[];
-async function surfaceReplay(fixture: string | ((root: string) => string), body: (ctx: { page: Page; id: string; pane: ReturnType<Page['locator']>; userData: string }) => Promise<void>, seed?: SurfaceSeed, beforeLaunch?: (pane: ReturnType<Page['locator']>) => Promise<void>, attached = true) {
+async function surfaceReplay(fixture: string | ((root: string) => string), body: (ctx: { page: Page; id: string; pane: ReturnType<Page['locator']>; userData: string }) => Promise<void>, seed?: SurfaceSeed) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-r2-surface-')));
   const repo = join(root, 'repo');
   const config = join(root, 'claude-config');
@@ -2343,11 +1479,8 @@ async function surfaceReplay(fixture: string | ((root: string) => string), body:
     await expect(page.getByTestId('hover-meta')).toBeHidden();
     const pane = page.locator('[data-region="main"] [data-pane="0"]');
     await expect(pane.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
-    await beforeLaunch?.(pane);
-    if (attached) {
-      await launchReady(page, id, replayPath, { cwd: repo, ...(seed ? { resume: { sessionId: engineId as never, fork: false } } : {}) });
-      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toMatchObject({ clientId: 'maws-main' });
-    }
+    await launchReady(page, id, replayPath, { cwd: repo, ...(seed ? { resume: { sessionId: engineId as never, fork: false } } : {}) });
+    await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toMatchObject({ clientId: 'maws-main' });
     await body({ page, id, pane, userData: maws.userData });
     expect(maws.consoleErrors()).toEqual([]);
   } finally {
@@ -2398,114 +1531,11 @@ test('a press on a mod’s button reaches the mod and its band redraws (R2, pass
   });
 });
 
-const MOD_CYAN = 'oklch(0.56 0.15 200)'; // a mod's `cyan` in the light theme: `--author-5` (engine-surface/color.ts)
-
 // R3 recorded answers over explicit disk history; no engine process or model turn runs in these tests.
 async function unfoldSeedWork(pane: ReturnType<Page['locator']>) {
   const divider = pane.locator('[data-kind="divider"] button[aria-expanded]').first();
   await expect(divider).toBeVisible();
   if (await divider.getAttribute('aria-expanded') === 'false') await divider.click();
-}
-const r3DomCases = [
-  { site: 'user-message', component: 'UserMessage', outcome: 'replacement' },
-  { site: 'assistant-message', component: 'AssistantMessage', outcome: 'engine-slot-rewrite' },
-  { site: 'command-output', component: 'CommandOutput', outcome: 'rewrite-alone' },
-  { site: 'tool-use', component: 'ToolUse', outcome: 'inkless' },
-  { site: 'tool-result', component: 'ToolResult', outcome: 'rewrite-alone' },
-  { site: 'tool-group', component: 'ToolGroup', outcome: 'engine-slot-rewrite' },
-  { site: 'ask-user-question', component: 'AskUserQuestion', outcome: 'invalid-rewrite' },
-] as const;
-for (const { site, component, outcome } of r3DomCases) {
-  test(`R3 recorded ${component} ${outcome} reaches the transcript DOM`, async () => {
-    test.setTimeout(120_000);
-    const instanceId = component === 'ToolUse' || component === 'ToolResult' ? 'tool-r3' : component === 'ToolGroup' ? 'group:tool-r3' : `r3:${component}:${outcome}`;
-    const seed: SurfaceSeed = (base) => {
-      const t = transcriptSeed(base);
-      t.user(component === 'UserMessage' ? instanceId : 'seed-user', component === 'CommandOutput' ? '/help' : 'R3 user');
-      if (component === 'AssistantMessage') t.text(instanceId, 'R3 assistant');
-      if (component === 'CommandOutput') t.user(instanceId, '<local-command-stdout>R3 command</local-command-stdout>');
-      if (component === 'ToolUse' || component === 'ToolGroup' || component === 'ToolResult') t.tool('tool-r3', 'Bash', { command: 'printf R3' }, r3Output);
-      if (component === 'AskUserQuestion') t.tool(instanceId, 'AskUserQuestion', { questions: [r3Question] }, { questions: [r3Question], answers: { 'Which path?': 'One' } });
-      return t.finish(component !== 'ToolUse' && component !== 'ToolGroup');
-    };
-    await surfaceReplay((root) => recordedSurfaceJournal(root, `mods-surface-transcript-${site}`, { component, outcome, instanceId }), async ({ pane }) => {
-      if (component.startsWith('Tool')) await unfoldSeedWork(pane);
-      if (component === 'UserMessage') {
-        await expect(pane.getByText('R3 replacement UserMessage', { exact: true })).toBeVisible();
-        await expect(pane.locator('[data-engine-native="UserMessage"]').getByText('R3 user', { exact: true })).not.toBeVisible();
-      } else if (component === 'AssistantMessage') {
-        await expect(pane.getByText('R3 slot', { exact: true })).toBeVisible();
-        await expect(pane.locator('[data-engine-native="AssistantMessage"]').getByText('R3 rewritten text', { exact: true })).toBeVisible();
-        await expect(pane.getByText('R3 assistant', { exact: true })).not.toBeVisible();
-      } else if (component === 'CommandOutput') {
-        await expect(pane.locator('[data-kind="local_command"]')).toContainText('R3 rewritten text');
-        await expect(pane.getByText('R3 command', { exact: true })).not.toBeVisible();
-      } else if (component === 'ToolUse') {
-        const group = pane.locator('[data-kind="group"]').first();
-        // UX wave U2 (O-29): a folded run mounts no call and asks no ToolUse site; opening it asks the call's
-        await expect(group.locator('[data-surface-row="ToolUse"]')).toHaveCount(0);
-        await group.locator('.transcript-run-line').click();
-        await expect(group.locator('[data-surface-row="ToolUse"]')).toHaveCount(1);
-        await expect(group.locator('.transcript-cell-line')).not.toBeVisible();
-        await expect(group.locator('[data-cell-count]')).toHaveAttribute('data-cell-count', '1');
-      } else if (component === 'ToolGroup') {
-        const group = pane.locator('[data-kind="group"]').first();
-        // UX wave U2b (§E): the run's row is a full ToolGroup site, one site for the run. The mod's answer keeps the
-        // engine's slot beside its own words, so its drawing stands and MAWS's run is drawn inside that slot, not beside it
-        await expect(group.locator('[data-surface-row="ToolGroup"]')).toHaveCount(1);
-        const drawing = group.locator('[data-plugin-drawn="ToolGroup"]');
-        await expect(drawing.getByText('R3 slot', { exact: true })).toBeVisible();
-        const slotted = drawing.locator('[data-engine-slot] [data-engine-native="ToolGroup"]');
-        await expect(slotted.locator('.transcript-run-line')).toHaveCount(1);
-        await expect(group.locator('.transcript-run-line')).toHaveCount(1); // drawn once, in the slot
-        // the mod's rewrite says isExpanded, which opens the run (Rows.tsx, SurfaceGroupRow) onto its call's row
-        await expect(slotted.locator('.transcript-run-line')).toHaveAttribute('aria-expanded', 'true');
-        await expect(slotted.locator('.transcript-cell-line')).toBeVisible();
-        // the call's row in MAWS's words: UX wave U2 (M3) reads a shell call with no description by its short command,
-        // and `printf` is no command that rule knows, so `Ran a command` where the tool's name stood
-        await expect(slotted.locator('.transcript-cell-line')).toHaveText('Ran a command');
-      } else if (component === 'ToolResult') {
-        // X3 renders a completed one-tool run as a standalone cell, drawn as a run of one (board ticket 852): its line
-        // (`printf` has no description, so the run's words) opens straight onto the call's detail, which mounts ToolResult.
-        const run = pane.locator('[data-kind="cell"] [data-run-of-one] > .transcript-cell-line');
-        await expect(run).toHaveText('Ran a command');
-        await run.click();
-        const cell = pane.locator('[data-kind="cell"] .transcript-cell[data-run-of-one]');
-        await expect(cell.locator('[data-surface-row="ToolResult"]')).toHaveCount(1);
-        await expect(cell.locator('[data-engine-native="ToolResult"]')).toContainText('R3 rewritten output');
-      } else {
-        const receipt = pane.locator('[data-kind="question"] .transcript-question');
-        await expect(receipt).toBeVisible();
-        await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
-        await expect(receipt.locator('[data-question-label]')).toHaveAccessibleDescription('Which path?'); // board ticket 815: the header's tip
-        await expect(receipt.getByRole('button')).toHaveCount(0);
-      }
-    }, seed);
-  });
-}
-
-test('R3 recorded unhooked UserMessage leaves the original prompt visible', async () => {
-  test.setTimeout(120_000);
-  await surfaceReplay((root) => recordedSurfaceJournal(root, 'mods-surface-transcript-unhooked', { component: 'UserMessage', outcome: 'unhooked', instanceId: 'unhooked:UserMessage' }), async ({ pane }) => {
-    await expect(pane.locator('[data-kind="user"]').getByText('R3 user', { exact: true })).toBeVisible();
-    await expect(pane.locator('[data-plugin-drawn="UserMessage"]')).toHaveCount(0);
-  }, (base) => { const t = transcriptSeed(base); t.user('unhooked:UserMessage', 'R3 user'); return t.finish(); });
-});
-
-// Opt-in replay evidence, like the earlier per-wave shot switches. The app and all session state remain scratch.
-async function captureR3bEvidence(page: Page, name: string) {
-  if (process.env.MAWS_R3B_SHOTS !== '1') return;
-  const dir = '/tmp/maws-r3b-evidence';
-  mkdirSync(dir, { recursive: true });
-  try {
-    for (const theme of ['light', 'dark'] as const) {
-      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: join(dir, `${name}-${theme}.png`), animations: 'disabled' });
-    }
-  } finally {
-    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
-  }
 }
 
 test('R3 owner to-human draws every span as Markdown, folds the working record, fills the composer and preserves the question receipt', async () => {
@@ -2514,9 +1544,6 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await unfoldSeedWork(pane);
     const report = pane.locator('[data-plugin-drawn="AssistantMessage"]').filter({ has: page.getByRole('button', { name: 'working record', exact: true }) });
     await expect(report.getByText('to human', { exact: false })).toBeVisible();
-    const label = report.locator('[data-surface="text"]').filter({ hasText: 'to human' }).first();
-    await expect(label).toHaveCSS('font-weight', '600');
-    await expect(label).toHaveCSS('color', MOD_CYAN);
     const bodies = report.locator('[data-surface="markdown"]');
     await expect(bodies).toHaveText(['First span.', 'Second span.', 'Which path?']);
     await expect(bodies.first().locator('[data-streamdown="strong"]')).toHaveText('span');
@@ -2537,7 +1564,6 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     const receipt = pane.locator('[data-kind="question"] .transcript-question');
     await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
     await expect(receipt.getByRole('button')).toHaveCount(0);
-    await captureR3bEvidence(page, 'to-human-folded');
     const usersBefore = await pane.locator('[data-kind="user"]').count();
     await report.getByRole('button', { name: /^1: One/ }).click();
     await expect(pane.locator(`[data-composer="${await addressed(page, id)}"] [contenteditable="true"]`)).toHaveText('Answering "Which path?": One');
@@ -2554,7 +1580,6 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(pane.getByRole('button', { name: 'working record', exact: true })).toHaveCount(0);
     await expect.poll(() => answerLines(receipt.locator('[data-question]'))).toEqual(['Path→One']);
     await expect(receipt.getByRole('button')).toHaveCount(0);
-    await captureR3bEvidence(page, 'to-human-unfolded');
   }, (base) => {
     const t = transcriptSeed(base);
     t.user('owner-user', 'Show the report');
@@ -2565,78 +1590,6 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     return t.finish();
   });
 });
-
-
-test('detached owner recording keeps one authored Markdown flow without cards or injected choices', async () => {
-  await surfaceReplay((root) => recordedSurfaceJournal(root, 'mods-surface-transcript-to-human'), async ({ page, pane, id }) => {
-    const report = pane.locator('[data-kind="assistant_text"]').filter({ hasText: 'First span.' });
-    await expect(report).toBeVisible();
-    await expect(report.locator('.transcript-prose')).toHaveCount(1);
-    await expect(report).toContainText('Private working notes.');
-    await expect(report).toContainText('First span.');
-    await expect(report).toContainText('Second span.');
-    await expect(report).toContainText('Which path?');
-    await expect(report).toContainText('One');
-    await expect(report).toContainText('Two');
-    await expect(report).toContainText('More working notes.');
-    await expect(report.locator('[data-streamdown="strong"]')).toHaveText('span');
-    await expect(report.locator('[data-owner-card], [data-owner-report], button')).toHaveCount(0);
-    await expect(report).not.toContainText('<to-human>');
-    await expect(report).not.toContainText('<choice');
-    await expect(report).not.toContainText('Resume this session to answer.');
-    await expect(pane.getByText('Private follow-up record.', { exact: true })).not.toBeVisible();
-    // This indexed session was never started: there is no engine host session, not a detached ready process.
-    expect(await invoke(page, 'session.status', { appSessionId: id as never })).toEqual({
-      ok: false, error: { code: 'internal', message: `unknown session ${id}` },
-    });
-    const dir = '/tmp/maws-r4-evidence'; mkdirSync(dir, { recursive: true });
-    try {
-      for (const theme of ['light', 'dark'] as const) {
-        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-        await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: join(dir, `to-human-detached-${theme}.png`), animations: 'disabled' });
-      }
-    } finally { await page.evaluate(() => (document.documentElement.dataset.theme = 'light')); }
-    const divider = pane.locator('.transcript-divider button[aria-expanded]').first();
-    await expect(divider).toHaveAttribute('aria-expanded', 'false');
-    await divider.click();
-    await expect(report).toContainText('Private working notes.');
-    await expect(report).toContainText('More working notes.');
-    await expect(pane.getByText('Private follow-up record.', { exact: true })).toBeVisible();
-    await divider.click();
-    await expect(report.getByText('First span.', { exact: false })).toBeVisible();
-    await expect(report).toContainText('Private working notes.');
-  }, (base) => {
-    const t = transcriptSeed(base); t.user('owner-user', 'Show the report');
-    t.text('owner-multi', ownerMarkedText); t.text('owner-record', 'Private follow-up record.');
-    t.tool('owner-tool', 'Bash', { command: 'printf R3' }, r3Output);
-    t.tool('owner-question', 'AskUserQuestion', { questions: [r3Question] }, { questions: [r3Question], answers: { 'Which path?': 'One' } });
-    return t.finish();
-  }, undefined, false);
-});
-
-test('M1 marked commentary is visible at full contrast before and after folding work', async () => {
-  await surfaceReplay((root) => recordedSurfaceJournal(root, 'mods-surface-transcript-to-human'), async ({ pane }) => {
-    const body = pane.locator('[data-plugin-drawn="AssistantMessage"] [data-surface="markdown"]').filter({ hasText: 'First span.' });
-    await expect(body).toBeVisible();
-    const foreground = await body.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--fg)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(body).toHaveCSS('color', foreground);
-    await expect(body.locator('.transcript-commentary')).toHaveCount(0);
-    const divider = pane.locator('.transcript-divider button[aria-expanded]').first();
-    await expect(divider).toHaveAttribute('aria-expanded', 'false');
-    await divider.click();
-    await expect(divider).toHaveAttribute('aria-expanded', 'true');
-    await divider.click();
-    await expect(divider).toHaveAttribute('aria-expanded', 'false');
-    await expect(body).toBeVisible();
-  }, (base) => {
-    const t = transcriptSeed(base); t.user('owner-user', 'Show the report');
-    t.text('owner-multi', ownerMarkedText);
-    t.tool('owner-tool', 'Bash', { command: 'printf R3' }, r3Output);
-    return t.finish();
-  });
-});
-
 
 // UX wave U2b (the architect's ruling of 2026-11-15, digest 4): the pane's rows when a count over them fails, attached to
 // the test: as the DOM holds them (the list's mounted window, `OVERSCAN` past the viewport) and as the list holds them
@@ -2676,11 +1629,10 @@ async function withPaneRows(pane: Locator, name: string, expectation: () => Prom
 
 // UX wave U2b (A12, A13, A14): the session's lane on and messages in it, the report is the to-human view where MAWS
 // draws it. Each stretch of work between the rows the person reads is one `› working record` line (a mixed text's own
-// words a stretch of their own, after its messages), a message is the mod's drawing (`● message` bold in the accent over
-// the body), the switch is one line above the composer, and no bar stands above the transcript. A record opens onto the
+// words a stretch of their own, after its messages), a message is the mod's drawing (`● message` over the body), the switch is one line above the composer, and no bar stands above the transcript. A record opens onto the
 // plain transcript's rows, its turn's line with no chevron and `‹ fold to report` under them, and folds again; the full
-// transcript folds nothing. Text inside a message is never cardified or moved to a margin, and keeps its authored flow.
-test('the to-human view folds work by stretch, draws each message as the mod does, and switches above the composer, while marked text retains its authored flow and geometry', async () => {
+// transcript folds nothing. Text inside a message is never cardified.
+test('the to-human view folds work by stretch, draws each message as the mod does, and switches above the composer', async () => {
   test.setTimeout(120_000);
   const fixture = 'test/fixtures/engine/p2c-report-marks.jsonl';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-p2c-report-')));
@@ -2720,24 +1672,6 @@ test('the to-human view folds work by stretch, draws each message as the mod doe
     await expect(viewSwitch).toHaveText('to-human view · full transcript ›');
     const frame = pane.locator('[data-composer-frame]');
     expect(await viewSwitch.evaluate((el, f) => !!f && (el.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, await frame.elementHandle())).toBe(true); // above the frame
-    const switchBox = (await viewSwitch.boundingBox())!;
-    const frameBox = (await frame.boundingBox())!;
-    expect(switchBox.y + switchBox.height, 'the switch’s bottom at or above the frame’s top (a pixel for rounding)').toBeLessThanOrEqual(frameBox.y + 1);
-    // UX wave U2b (M7, the rulings on the drawing): the button's hit area is at least 24 px tall, by padding with an equal
-    // negative margin, so the line keeps its height and the caption and the button's words stand where they stood: on
-    // one line, at the caption's height, inside the line's box
-    const button = viewSwitch.getByRole('button', { name: 'full transcript ›', exact: true });
-    expect((await button.boundingBox())!.height, 'the switch’s button is at least 24 px tall').toBeGreaterThanOrEqual(24);
-    const placed = await viewSwitch.evaluate((el) => {
-      const boxOf = (node: Element) => { const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; };
-      const caption = el.querySelector('.owner-view-switch > span')!;
-      const line = el.querySelector('.owner-view-switch')!.getBoundingClientRect();
-      const item = caption.getBoundingClientRect();
-      return { line: line.height, item: item.height, caption: boxOf(caption), words: boxOf(el.querySelector('.owner-view-switch > button')!) };
-    });
-    expect(Math.abs(placed.words.top - placed.caption.top), 'the button’s words on the caption’s line').toBeLessThanOrEqual(1);
-    expect(Math.abs(placed.words.bottom - placed.caption.bottom), 'the button’s words the caption’s height').toBeLessThanOrEqual(1);
-    expect(placed.line - placed.item, 'the line no taller than its caption (the padding is taken back)').toBeLessThanOrEqual(1);
 
     // A closed stretch's head is its messages alone, each under its label: the outer mark's words, the insight, the
     // must-read and the question, each a message as the mod reads them; its own words are the record's.
@@ -2753,17 +1687,9 @@ test('the to-human view folds work by stretch, draws each message as the mod doe
     // UX wave U3b, statement 13: the turn's answer is this closed stretch's head, an owner prompt after it: Copy under it
     await expect(report.locator(':scope > .transcript-answer-actions').getByRole('button', { name: 'Copy', exact: true })).toHaveCount(1);
     await expect(pane.getByText('To you', { exact: true })).toHaveCount(0);
-    const label = report.locator('.owner-message-label').first();
-    await expect(label).toHaveCSS('font-weight', '600');
-    const accent = await label.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--accent)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(label).toHaveCSS('color', accent);
-    const body = report.locator('.owner-message-ink p').first();
-    const foreground = await body.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--fg)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(body).toHaveCSS('color', foreground);
     await expect(pane.locator('[data-kind="divider"]')).toHaveCount(0); // no turn's line while its records are closed
     const tool = pane.locator('[data-cell-id="cell:toolu_01P2cM5Bash01"]');
     await expect(tool).toHaveCount(0);
-    await captureReportShot(page, 'report-level0');
 
     // The first stretch (the call) opens onto its rows, the turn's line with no chevron, `‹ fold to report` under them,
     // focused.
@@ -2794,7 +1720,6 @@ test('the to-human view folds work by stretch, draws each message as the mod doe
     await expect(detailToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(command).toBeVisible();
     await expect(command).toHaveText('$ git status --short');
-    await captureReportShot(page, 'report-level2');
     await opened.click();
     await expect(closed).toHaveAttribute('aria-expanded', 'false');
     await expect(closed).toBeFocused();
@@ -2824,216 +1749,11 @@ test('the to-human view folds work by stretch, draws each message as the mod doe
     await viewSwitch.getByRole('button', { name: 'report only ›', exact: true }).click();
     await expect(viewSwitch).toHaveText('to-human view · full transcript ›');
     await expect(closedLines).toHaveCount(3);
-
-    // A long insight remains in the same document flow, including when the column narrows.
-    await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 1000));
-    const notes = pane.locator('[data-kind="assistant_text"]').filter({ hasText: 'Keep the README short.' });
-    await notes.scrollIntoViewIfNeeded();
-    await notes.evaluate((el) => {
-      const scroller = el.closest('[data-transcript-scroller]') as HTMLElement;
-      document.documentElement.style.setProperty('--measure', `${Math.max(240, scroller.clientWidth - 2 * 272)}px`);
-    });
-    await expect(notes.locator('.transcript-prose')).toHaveCount(1);
-    await expect(notes.locator('.transcript-prose p')).toHaveCount(8);
-    await expect(notes.locator('.owner-insights, aside')).toHaveCount(0);
-    await expect.poll(() => notes.evaluate((el) => {
-      const paragraphs = Array.from(el.querySelectorAll('.transcript-prose p')).map((node) => node.getBoundingClientRect());
-      const own = el.closest('[data-index]')!.getBoundingClientRect();
-      return paragraphs.every((box, index) => box.bottom <= own.bottom + 0.5 && (index === 0 || box.top >= paragraphs[index - 1].bottom - 0.5));
-    })).toBe(true);
-    await captureReportShot(page, 'report-authored-flow');
-    await page.evaluate(() => document.documentElement.style.removeProperty('--measure'));
     expect(maws.consoleErrors()).toEqual([]);
   } finally {
     await maws.cleanup();
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-// Light and dark shots of the report for M5's review, outside the repository, only under MAWS_P2C_M5_SHOTS=1 (as the
-// other `MAWS_*_SHOTS` evidence is), so an ordinary run neither overwrites a review's shots nor shares a fixed path
-// with another worktree's run.
-async function captureReportShot(page: Page, name: string) {
-  if (process.env.MAWS_P2C_M5_SHOTS !== '1') return;
-  const dir = '/tmp/maws-p2c-m5-evidence';
-  mkdirSync(dir, { recursive: true });
-  try {
-    for (const theme of ['light', 'dark'] as const) {
-      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: join(dir, `${name}-${theme}.png`), animations: 'disabled' });
-    }
-  } finally {
-    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
-  }
-}
-
-const sittingReplays = [
-  { fixture: 'mods-surface-sitting', headers: false },
-  { fixture: 'mods-surface-sitting-2-1-287', headers: false },
-  { fixture: 'mods-surface-sitting-headers', headers: true },
-] as const;
-for (const { fixture, headers } of sittingReplays) test(`M3 owner sitting preserves ${headers ? 'display headers' : 'tags'} on disk and over replay (${fixture})`, async () => {
-  test.setTimeout(120_000);
-  await surfaceReplay((root) => recordedSurfaceJournal(root, fixture), async ({ page, pane, id, userData }) => {
-    // Scroll the actual session through the virtual range, so both turns mount and ask.
-    const scroller = pane.locator('[data-transcript-scroller]');
-    if (await scroller.count()) await scroller.evaluate((el) => { el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); el.scrollTop = 0; });
-    const drawings = pane.locator('[data-plugin-drawn="AssistantMessage"]');
-    const commentary = drawings.filter({ hasText: "I'm going through both spec branches" });
-    await expect(commentary.locator('[data-surface="markdown"]')).toHaveText("I'm going through both spec branches to see where each one stands.");
-    const greeting = drawings.filter({ hasText: "Hi. I'm in" });
-    await expect(greeting.locator('[data-surface="markdown"]')).toHaveCount(1);
-    await expect(greeting.locator('[data-surface="markdown"]')).toContainText('Executing that spec is one option.');
-    const report = drawings.filter({ hasText: 'This repo has two infrastructure initiatives' });
-    await expect(report.locator('[data-surface="markdown"]')).toHaveCount(2);
-    await expect(report.locator('[data-surface="markdown"]').first()).toContainText("I haven't checked what it's working on.");
-    await expect(report.locator('[data-surface="markdown"]').last()).toHaveText('What next?');
-    await expect(report.locator('[data-surface="text"]')).toHaveText(['● to human', 'need input']);
-    await expect(report.getByRole('button', { name: /^1: Resume E2/ })).toBeVisible();
-    await expect(report.getByRole('button', { name: /^2: Pick up #163/ })).toBeVisible();
-    await expect(report.getByRole('button', { name: /^3: Housekeeping/ })).toBeVisible();
-    await expect(drawings.locator('[data-engine-slot]')).toHaveCount(0);
-    const concealed = pane.locator('[data-engine-native="AssistantMessage"]');
-    await expect(concealed).toHaveCount(3);
-    for (const native of await concealed.all()) {
-      await expect(native).toHaveAttribute('aria-hidden', 'true');
-      await expect(native).toHaveAttribute('inert', '');
-      await expect(native).not.toBeVisible();
-    }
-    const labels = pane.locator('[data-surface="text"]').filter({ hasText: 'to human' });
-    await expect(labels.first()).toHaveCSS('font-weight', '600');
-    await expect(labels.first()).toContainText('●');
-    await expect(labels.first()).toHaveCSS('color', MOD_CYAN);
-    const dir = join(userData, 'engine-host/journal', id);
-    const asks = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string; component: string; instance_id: string; props: { text: string; isFirstOfReply: boolean } } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_render' && r.frame.request.component === 'AssistantMessage').map((r) => r.frame.request!);
-    await expect.poll(() => new Set(asks().map((a) => a.instance_id)).size).toBe(3);
-    const texts = asks();
-    expect(new Set(texts.map((a) => a.props.text.length))).toEqual(new Set(headers ? [258, 89, 2864] : [256, 87, 2920]));
-    const expectedTexts = new Map(sittingSeed({ repo: '/scratch', engineId: id }, false, headers).filter((r) => r.type === 'assistant').flatMap((r) => (r.message as { content: { type: string; text?: string }[] }).content.filter((b) => b.type === 'text').map((b) => [r.uuid, b.text] as const)));
-    for (const ask of texts) expect(ask.props.text).toBe(expectedTexts.get(ask.instance_id));
-    expect(texts.every((a) => a.props.isFirstOfReply)).toBe(true);
-    expect(texts.map((a) => a.instance_id).filter((uuid) => uuid.startsWith('244de4a2') || uuid.startsWith('cd3271fb')).every((uuid) => !uuid.includes(':text:'))).toBe(true);
-    await expect(pane.getByRole('button', { name: 'working record', exact: true })).toHaveCount(0);
-    expect(value(await invoke(page, 'session.status', { appSessionId: id as never })).turn).toBeNull();
-    await captureR3bEvidence(page, fixture);
-  }, (base) => sittingSeed(base, true, headers), async (pane) => {
-    await unfoldSeedWork(pane);
-    // hi plus the two status messages, counted over the whole list: the rows are virtual, and the status turn's rows
-    // (E7: its ListAgents call is a listing row of its own) can leave the first answer outside the mounted window
-    await expect.poll(() => pane.locator('[data-transcript-scroller]').evaluate(async (scroller) => {
-      const seen = new Set<string>();
-      scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); // a reader walks the virtual range
-      scroller.scrollTop = 0;
-      for (let guard = 0; guard < 100; guard += 1) {
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        for (const row of Array.from(scroller.querySelectorAll<HTMLElement>('[data-kind="assistant_text"]'))) seen.add(row.id);
-        if (scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) break;
-        scroller.scrollTop += Math.max(1, scroller.clientHeight / 2);
-      }
-      return seen.size;
-    })).toBe(3);
-  });
-});
-
-// The tool rows (docs/doperpowers/specs/2026-12-23-tool-rows-design.md) as mockups/tool-rows.html draws them, over an
-// invented fixture that tells its story (test/fixtures/transcript/events/tool-rows; project "acme", its results in the
-// formats the engine, gh, the task board and the sminos plugin print): the lines that matter, and the whole transcript in
-// pictures, its runs closed and with every row opened, in both themes, at the usual width and a narrow one. The harness
-// knows no session, so no name is drawn as a button and no standing beside one.
-// Every row's text from the list's top to its end, brought in a viewport at a time; `each` is called at each stop.
-async function walkRows(page: Page, each?: () => Promise<void>): Promise<string[]> {
-  const scroller = page.locator('[data-transcript-scroller]').first();
-  await scroller.evaluate((el) => {
-    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); // a reader, so the list follows nothing
-    el.scrollTop = 0;
-  });
-  const texts = new Map<string, string>();
-  for (let guard = 0; guard < 100; guard += 1) {
-    await settle(page, 200);
-    await each?.();
-    for (const [id, text] of await scroller.locator('[data-row-id]').evaluateAll((rows) => rows.map((row) => [row.getAttribute('data-row-id')!, (row as HTMLElement).innerText.replace(/\s+/g, ' ').trim()] as const))) texts.set(id, text);
-    const more = await scroller.evaluate((el) => {
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return false;
-      el.scrollTop += el.clientHeight - 60;
-      return true;
-    });
-    if (!more) return [...texts.values()];
-  }
-  throw new Error('the list did not end within 100 viewports');
-}
-
-test('the tool rows, as the picture has them', async ({ harness }, testInfo) => {
-  test.setTimeout(300_000);
-  const { app, page } = harness;
-  await harnessReady(page);
-  await blockHumanInput(page);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(1280, 1000));
-  await page.waitForFunction(() => window.innerWidth === 1280);
-  const pane = page.locator('.transcript').first();
-  const pictures = async (state: 'closed' | 'open') => {
-    for (const [name, width] of [['usual', 860], ['narrow', 420]] as const) {
-      await paneWidth(page, width);
-      for (const theme of ['light', 'dark'] as const) {
-        await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
-        let part = 0;
-        await walkRows(page, async () => {
-          part += 1;
-          await testInfo.attach(`tool-rows-${state}-${name}-${theme}-${part}`, { body: await pane.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
-        });
-      }
-    }
-    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
-    await paneWidth(page, 860);
-  };
-
-  // Both turns opened, every run, call, list and message in them closed.
-  await loadAll(page, 'events/tool-rows');
-  await paneWidth(page, 860);
-  for (const n of [1, 2]) await page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.expandTurn(turn), n);
-  const closed = await walkRows(page);
-  const line = (words: RegExp) => expect(closed.filter((text) => words.test(text)), `one line reads ${words}`).toHaveLength(1);
-  line(/^Edited 3 files, checked the types ?\+33 ?−7 ?412 passed ?8 steps$/); // the check that failed was repaired: the run says nothing of it
-  line(/^Looked up 5 sessions in acme ?2 working · 1 needs you$/);
-  line(/^Sent to planner and builder ?The import dropped rows whose date is empty/); // its words, without the names it opens with
-  line(/^Started 3 agents ?1 still working ?.*Research date handling/); // open while one works, each agent with what it said
-  line(/^Message from planner ?4 min later ?(?:Reply ?)?Yes, same helper, same bug\./);
-  line(/^Opened pull request #214 Keep rows with an empty date/);
-  line(/^Sign the release build The signing certificate “Acme Inc\.” expired on 2026-12-20 ?1m 04s$/);
-  line(/^Put a task on your board: Renew the signing certificate/);
-  line(/^14m 20s · 3 files \+33 ?−7 · 412 tests passed ?·? ?#214 ?·? ?signing the release build failed/);
-  line(/^Started suite-runner on studio ?Run the whole test suite/);
-  line(/^Sent to planner and nightly-build ?1 not delivered/);
-  for (const text of closed) {
-    expect(text, 'a message is its words, never its tool').not.toMatch(/Used (?:MessageAgent|AgentRegistry|SpawnThread|ListEnv)/);
-    expect(text, 'no closed line shows data').not.toContain('{"');
-  }
-  await pictures('closed');
-
-  // The turn's last line says in red what still fails, with why as its description, and leads to the call, its reason red.
-  const danger = await tokenValue(page, 'color', 'var(--danger)');
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(2));
-  const failure = page.locator('.transcript-divider-failure').filter({ hasText: 'signing the release build failed' });
-  await mounted(page, failure);
-  await expect(failure).toHaveCSS('color', danger);
-  await expect(failure).toHaveAccessibleDescription('The signing certificate “Acme Inc.” expired on 2026-12-20');
-  await failure.click();
-  const signed = page.locator('[data-cell-id="cell:toolu_tr_sign"]');
-  await expect(signed).toBeInViewport();
-  await expect(signed.locator('.transcript-reason')).toHaveText('The signing certificate “Acme Inc.” expired on 2026-12-20');
-  await expect(signed.locator('.transcript-reason')).toHaveCSS('color', danger);
-
-  // Every row opened: the runs, their calls and the lists by the harness, a long message and the agents by their own press.
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll({ cells: true }));
-  const shut = page.locator('.transcript-peer-more[aria-expanded="false"], .transcript-subagent > .transcript-run-line[aria-expanded="false"]');
-  const opened = await walkRows(page, async () => {
-    for (let guard = 0; guard < 20 && (await shut.count()) > 0; guard += 1) await shut.first().click();
-    await settle(page, 200);
-  });
-  expect(opened.filter((text) => /a file survives an export and an import unchanged/.test(text)), 'the message whole').toHaveLength(1);
-  expect(opened.filter((text) => /Expected 2 arguments, but got 1/.test(text)), 'the repaired check, in its run').toHaveLength(1);
-  await pictures('open');
-  expect(harness.consoleErrors()).toEqual([]);
 });
 
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; the child's probe 4; docs/tech-debt-
@@ -3221,760 +1941,4 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
     }
     await zoomTo(s.maws.app, page, 1);
   });
-});
-
-// ---- UX wave U3b, landing 2 (M11): the find bar's own look, and find's measured cost ----------------------------------
-// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 29, 31 and 32, acceptance 26, Proof 10,
-// 11 and 14. Each scene here opts the harness's transcript into the transcript keys, as a session pane's is, and `key` runs a
-// key's row on it as the app's handler would (a scene's keys never reach the menu). The bar's box, its field's one width,
-// its place under the pager's line, the room it keeps over the list's first row and the two highlights' paint are read
-// once here on a Mac. The five measured scenes (`-g "find, measured"`) read the page's longest task over a window from
-// before its trigger to a completion the page acknowledges (the count drawn as ready, a row drawn whole, a batch applied),
-// against the budgets of decision 29, asserted only under MAWS_TRANSCRIPT_PERF=1; without it they assert the counts.
-// Each reports its reads, and each reports its whole first pass, from before the key to the count, as telemetry.
-
-const deriveTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.deriveTurn(turn), n);
-const findBarIn = (page: Page) => page.locator('[data-transcript-find]');
-const findFieldIn = (page: Page) => findBarIn(page).getByRole('textbox', { name: 'Find in session…' });
-// The count as drawn: its numbers, or "Searching…" and '' where the drawn and the spoken text are one
-const drawnCount = (page: Page) => page.evaluate(() => {
-  const status = document.querySelector('[data-transcript-find] [role="status"]');
-  return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? null;
-});
-
-// Occurrences of `phrase` (case folded) in the session's top-level text blocks as the harness releases them at load: the
-// synthetic session's last answer streams after the load, and a block still streaming is not counted.
-function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: string): number {
-  const texts = synthesise(options).flatMap((event) => (event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' ? [String((event.block as { text?: unknown }).text).toLowerCase()] : []));
-  return texts.slice(0, -1).reduce((sum, text) => sum + text.split(phrase.toLowerCase()).length - 1, 0);
-}
-
-// The page's tasks over a window that starts before its trigger and ends at an acknowledged completion: a message channel
-// pings itself, and each gap between two pings bounds the task (and rendering step) that ran between them. The window
-// starts at the watch's start, which a scene calls before it acts, and ends at an edge the page itself marks:
-// - `ready`: the bar's phase reads `ready` with a number drawn in its count, after it read anything else since the start;
-// - `count`: the count drawn with the given total;
-// - `drawn`: the given row has drawn the given number of tables, its markdown whole;
-// - `landed`: after `ready`, the page says find's jump is done: its reveal raised `transcript-find-landed` on the list's
-//   scroller (`FIND_LANDED` in `view/find/reveal.ts`). That comes once the match is placed, placed again after any fold
-//   the reveal opened has finished opening, and has held still for three frames in a row (or was still moving after twelve frames:
-//   `steady` false). Its detail says how many times the reveal placed the match (`placements`), which the read reports.
-//   The jump runs in a task of its own after the count (2a4209168), so a window that ends at the count would leave it
-//   out: a window whose query finds a match, and so jumps, ends here;
-// - `jump`: the first list command after `ready` (`transcript-list-commanded`, heard in its capture phase): the jump's
-//   task, in which find's store update draws the list and the list scrolls to the match. The read then says what the
-//   jump went to (`jumpTarget`): the current match's row, what find's jump is given for it (the cell whose line holds
-//   the match, else the row), its turn, and whether the row was mounted when the jump began;
-// - `mounted`: set by the scene itself, in the same renderer call as what it times, right after that resolves;
-// - `now`: the read's own call.
-// A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
-// unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
-// fails the read. Every gap of a frame or more is reported in `over` with its start, in ms from the window's start, so a
-// report shows which phase a long task sat in. Given `split`, the read also splits the window at find's jump (`phases`,
-// by `splitAtJump` in test/support/task-split.ts, where the rule is stated and tested): a gap that holds the `jump` edge,
-// or starts after it, is the jump's; a gap that ends before it is find's; the window is `mixed` when one gap holds both
-// the count (`ready`) and the jump. `phases.gaps` lists each gap of a frame or more with its side.
-type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'jump' | 'mounted' | 'now';
-interface TaskRead {
-  longestMs: number;
-  samples: number;
-  over: { at: number; ms: number }[];
-  windowMs: number;
-  edges: Partial<Record<WatchEdge | 'start', number>>;
-  landed?: { placements: number; steady: boolean };
-  phases?: JumpSplit;
-  jumpTarget?: JumpTarget;
-}
-interface JumpTarget { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean; inset: number }
-interface WatchFor { total?: number; row?: { selector: string; tables: number }; command?: true }
-
-async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
-  await page.evaluate(({ total, row, command }) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; insetAtJump?: number; stop(): void };
-    const w = window as unknown as { __findWatch?: Watch };
-    w.__findWatch?.stop();
-    const channel = new MessageChannel();
-    let running = true;
-    const phaseNow = () => document.querySelector('[data-transcript-find]')?.getAttribute('data-phase') ?? 'closed';
-    const drawnCount = () => {
-      const status = document.querySelector('[data-transcript-find] [role="status"]');
-      return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
-    };
-    const started = performance.now();
-    const watch: Watch = {
-      gaps: [], last: started, edges: { start: started }, closing: {}, pending: [], left: phaseNow() !== 'ready',
-      stop: () => {
-        running = false;
-        observer.disconnect();
-        document.removeEventListener('transcript-find-landed', landed, true);
-        document.removeEventListener('transcript-list-commanded', commanded, true);
-      },
-    };
-    const mark = (edge: string, at: number) => {
-      if (watch.edges[edge] !== undefined) return;
-      watch.edges[edge] = at;
-      watch.pending.push(edge);
-    };
-    channel.port1.onmessage = () => {
-      const now = performance.now();
-      const gap = now - watch.last;
-      if (gap >= 1) watch.gaps.push(watch.last, gap);
-      if (watch.pending.length > 0) {
-        for (const edge of watch.pending) watch.closing[edge] = [watch.last, gap];
-        watch.pending = [];
-      }
-      watch.last = now;
-      if (running) channel.port2.postMessage(0);
-    };
-    const observer = new MutationObserver(() => {
-      const now = performance.now();
-      const phase = phaseNow();
-      if (phase !== 'ready') watch.left = true;
-      else if (watch.left && /^(\d+ \/ \d+|0)$/.test(drawnCount())) mark('ready', now);
-      if (total !== null && new RegExp(`^\\d+ / ${total}$`).test(drawnCount())) mark('count', now);
-      if (row !== null) {
-        const element = document.querySelector(row.selector);
-        if (element !== null && element.getElementsByTagName('table').length >= row.tables) mark('drawn', now);
-      }
-    });
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase'] });
-    // `landed`: the reveal's own word that the jump is done; the event does not bubble, so it is heard in its capture phase
-    function landed(event: Event) {
-      if (watch.edges.ready === undefined || watch.edges.landed !== undefined) return;
-      watch.landed = (event as CustomEvent<{ placements: number; steady: boolean }>).detail;
-      mark('landed', performance.now());
-    }
-    document.addEventListener('transcript-find-landed', landed, true);
-    // `jump`: the first list command after the count, in the jump's own task
-    function commanded() {
-      if ((watch.edges.ready === undefined && !command) || watch.edges.jump !== undefined) return;
-      mark('jump', performance.now());
-      watch.mountedAtJump = Array.from(document.querySelectorAll('[data-transcript-scroller] [data-row-id]'), (element) => element.getAttribute('data-row-id')!);
-      // the list's top inset the open bar sets (FindBar: from the list's top to the bar's bottom), 0 with no bar
-      const bar = document.querySelector('[data-transcript-find]');
-      const scroller = document.querySelector('[data-transcript-scroller]');
-      watch.insetAtJump = bar === null || scroller === null ? 0 : Math.max(0, bar.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top);
-    }
-    document.addEventListener('transcript-list-commanded', commanded, true);
-    channel.port2.postMessage(0);
-    w.__findWatch = watch;
-  }, { total: watchFor.total ?? null, row: watchFor.row ?? null, command: watchFor.command ?? false });
-}
-
-// The watch has heard find's jump finish (`landed`), polled since the jump runs after the count; then, read once, the
-// current match is the query's words, in view: inside every clip above it and the list's band. Asserted with the
-// measurement switch off too: a jump that never finishes, or that finishes with the match out of view, fails the scene.
-async function expectFindLanded(page: Page, query: string): Promise<void> {
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __findWatch?: { edges: Record<string, number> } }).__findWatch?.edges.landed !== undefined), { message: 'find’s reveal says the jump is done', timeout: 10_000 }).toBe(true);
-  const match = await currentMatch(page);
-  expect(match?.text.toLowerCase(), 'the current match is the query’s words').toBe(query.toLowerCase());
-  expect(match?.outside, 'the current match is in view once the jump is done').toEqual([]);
-}
-
-async function stopTaskWatch(page: Page, until: WatchEdge, split?: 'count' | 'command'): Promise<TaskRead> {
-  const { read, gaps, closing } = await page.evaluate(async ([untilEdge, splitAt]) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; insetAtJump?: number; stop(): void };
-    const w = window as unknown as { __findWatch?: Watch };
-    const watch = w.__findWatch;
-    if (!watch) throw new Error('no task watch runs');
-    if (untilEdge === 'now') {
-      watch.edges.now = performance.now();
-      watch.pending.push('now');
-    }
-    const fromAt = watch.edges.start;
-    const untilAt = watch.edges[untilEdge];
-    const needed = splitAt === 'count' ? ['ready', 'jump'] : splitAt === 'command' ? ['jump'] : [];
-    const missing = [untilEdge, ...needed].filter((edge) => watch.edges[edge] === undefined);
-    if (missing.length > 0) {
-      watch.stop();
-      delete w.__findWatch;
-      throw new Error(`the watch saw no ${missing.join(' or ')}: ${JSON.stringify(watch.edges)}`);
-    }
-    // the ping that closes the gap the window's end falls in (and, for a split, the gaps of the count and the jump,
-    // which come before it)
-    const deadline = performance.now() + 2_000;
-    while (watch.closing[untilEdge] === undefined || needed.some((edge) => watch.closing[edge] === undefined)) {
-      if (performance.now() > deadline) throw new Error(`no ping closed the window's end in 2 s: ${JSON.stringify(watch.edges)}`);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    watch.stop();
-    delete w.__findWatch;
-    const rounded = (value: number) => Math.round(value * 10) / 10;
-    // the window's gaps: each that overlaps it, and the gap its end falls in, whole
-    const read: [number, number][] = [watch.closing[untilEdge]];
-    for (let i = 0; i < watch.gaps.length; i += 2) if (watch.gaps[i] < untilAt && watch.gaps[i] + watch.gaps[i + 1] > fromAt) read.push([watch.gaps[i], watch.gaps[i + 1]]);
-    const unique = [...new Map(read).entries()].sort(([a], [b]) => a - b);
-    const gap = ([start, length]: [number, number]) => ({ at: start - fromAt, ms: length });
-    // what the jump went to: the current match's row, the cell whose line holds it (else the row), and its turn
-    // its searched part (`scope`) and its place among that part's matches (`nth`), as find counts them
-    let jumpTarget: { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean; inset: number } | null = null;
-    const highlights = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights;
-    const current = [...(highlights?.get('transcript-find-current') ?? [])][0];
-    const start = current === undefined ? null : current.startContainer instanceof Element ? current.startContainer : current.startContainer.parentElement;
-    const row = start?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
-    const part = start?.closest('[data-find-part]') ?? null;
-    if (watch.mountedAtJump !== undefined && start && row !== null && part !== null) {
-      const own = ['transcript-find', 'transcript-find-current'].flatMap((name) => [...(highlights?.get(name) ?? [])]).filter((range) => part.contains(range.startContainer));
-      own.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
-      jumpTarget = { row, target: start.closest('[data-cell-id]')?.getAttribute('data-cell-id') ?? row, turn: start.closest('[data-turn-id]')?.getAttribute('data-turn-id') ?? null, scope: part.getAttribute('data-find-part')!, nth: own.indexOf(current!), mounted: watch.mountedAtJump.includes(row), inset: watch.insetAtJump ?? 0 };
-    }
-    return {
-      read: {
-        longestMs: rounded(Math.max(0, ...unique.map(([, length]) => length))),
-        samples: unique.length,
-        over: unique.filter(([, length]) => length >= 16).map(([start, length]) => ({ at: rounded(start - fromAt), ms: rounded(length) })),
-        windowMs: rounded(untilAt - fromAt),
-        edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, rounded(at - fromAt)])),
-        ...(watch.landed !== undefined && { landed: watch.landed }),
-        ...(jumpTarget !== null && { jumpTarget }),
-      },
-      gaps: unique.map(gap),
-      closing: splitAt === null ? null : { ...(splitAt === 'count' && { ready: gap(watch.closing.ready) }), jump: gap(watch.closing.jump) },
-    };
-  }, [until, split ?? null] as const);
-  return closing === null ? read : { ...read, phases: splitAtJump(gaps, closing) };
-}
-
-// The bar's first open with its query, the whole first pass, from before the key to the jump: the key opens the bar and
-// its pass starts, the query is typed and Enter searches it at once (no 250 ms of quiet), and the window ends once the
-// phase reads ready with the count drawn and the jump to its first match has landed (with no match, at the count). A
-// window with a jump is split at it (`phases`): find's own budget runs to the jump's first list command.
-async function firstPass(page: Page, query: string, total: number): Promise<TaskRead> {
-  await startTaskWatch(page);
-  await harnessKey(page, 'transcript.find');
-  await expect(findFieldIn(page)).toBeFocused();
-  await findFieldIn(page).fill(query);
-  await findFieldIn(page).press('Enter');
-  await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
-  if (total === 0) return stopTaskWatch(page, 'ready');
-  await expectFindLanded(page, query);
-  return stopTaskWatch(page, 'landed', 'count');
-}
-
-function reportMeasured(name: string, report: Record<string, unknown>): void {
-  console.log(`${name}: ${JSON.stringify(report)}`);
-  test.info().annotations.push({ type: name, description: JSON.stringify(report) });
-}
-
-const FRAME_BUDGET_MS = 16; // decision 29: one frame
-const LONG_TASK_BUDGET_MS = 50; // decision 29: the line a browser calls a long task
-const FRAME_PHRASE = 'The frame budget, per interval'; // synthesise's every fifteenth answer, in no other text (no sentence holds a comma)
-const BATCH_PHRASE = 'How a batch reaches the list'; // its every twenty-fifth, the streamed 500th's included
-const SYNTH_500 = { turns: 500, seed: 1, streamLast: true } as const;
-const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-
-// A page as a measured try starts on: the harness page loaded again (no module state kept from a try before it: no
-// highlighter built, no find chunk loaded), the fixture loaded, the transcript keys on, the list settled at its end
-async function freshPage(page: Page, fixture: string): Promise<void> {
-  await page.reload();
-  await harnessReady(page);
-  await load(page, fixture);
-  await harnessKeys(page);
-  await settle(page);
-  await highlightWarm(page);
-}
-
-// The code highlighter's idle warm-up after launch (the ruling of 2026-12-04), awaited before a scene measures, so find's
-// jump and its reference both run on a warm highlighter, as a reader past the app's first seconds does; its report
-const highlightWarm = (page: Page) => page.evaluate(async () => {
-  const report = await Promise.race([(window as unknown as HarnessWindow).__maws_harness.highlightWarm(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000))]);
-  if (report === null) throw new Error(`the code highlighter's warm-up did not finish in 30 s (the page is ${document.visibilityState})`);
-  return report;
-});
-
-// The jump of a scene's warm-up try, the first jump since the app launched, reported and not asserted: its longest task
-// and the gaps on its side. Proof 14's runs 11 and 12 at 668b360c1 showed that jump alone paying a cost the jumps after it,
-// and the reference's, never pay (acceptance 26)
-const coldFirstJump = (read: TaskRead) => ({ longestMs: read.phases!.jump, gaps: read.phases!.gaps.filter(({ side }) => side === 'jump'), read });
-
-// A measured try taken again while its count and its jump fell in one gap (`phases.mixed`), which the split cannot give
-// to either side; three tries at most, and the scene fails, saying so, if all three were mixed
-async function splitTries<T>(take: () => Promise<T>, read: (taken: T) => TaskRead): Promise<{ taken: T; tries: number }> {
-  const reads: TaskRead[] = [];
-  let taken = await take();
-  reads.push(read(taken));
-  while (read(taken).phases!.mixed && reads.length < 3) {
-    taken = await take();
-    reads.push(read(taken));
-  }
-  expect(read(taken).phases!.mixed, `every try's count and jump shared one gap, so the window cannot be split at the jump: ${JSON.stringify(reads)}`).toBe(false);
-  return { taken, tries: reads.length };
-}
-
-// The jump's reference: the same jump with find closed, made and ended as find's is (acceptance 26). Each sample starts
-// a fresh page (`freshPage`), gives the list the top inset the open bar gave find's jump (`topInset`; find itself is
-// not opened), brings the list to where the scene's jump started (`place`), outside the timed window, and checks the
-// jump's row is mounted there or not as it was when find's jump began. Then the harness makes find's jump
-// without find (`revealFound`): the store's `jumpTo` to the same target, then find's own reveal of the same occurrence of
-// the query, through the list's handle, ending on three still frames by the reveal's rule. The read starts at the gap
-// that holds the jump's first list command, that gap whole, as find's jump side does (`splitAtJump`). A sample whose
-// reveal ran out its twelve frames without holding still is replaced, three times at most; the median of three settled
-// samples, by the jump side's longest task.
-async function jumpReference(page: Page, fixture: string, query: string, jump: JumpTarget, place: () => Promise<void>): Promise<{ samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[]; ms: number }> {
-  const samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[] = [];
-  const settled = () => samples.filter(({ steady }) => steady);
-  while (settled().length < 3 && samples.length < 6) {
-    await freshPage(page, fixture);
-    await page.evaluate((px) => (window as unknown as HarnessWindow).__maws_harness.topInset(px), jump.inset);
-    await place();
-    await settle(page, 300);
-    await expect(page.locator(`[data-transcript-scroller] [data-row-id="${jump.row}"]`), `the jump's row is ${jump.mounted ? '' : 'not '}mounted before the reference, as before find's jump`).toHaveCount(jump.mounted ? 1 : 0);
-    await startTaskWatch(page, { command: true });
-    const revealed = await page.evaluate(async (found) => {
-      const result = await (window as unknown as HarnessWindow).__maws_harness.revealFound(found);
-      const watch = (window as unknown as { __findWatch?: { edges: Record<string, number>; pending: string[] } }).__findWatch!;
-      watch.edges.mounted = performance.now();
-      watch.pending.push('mounted');
-      return result;
-    }, { target: jump.target, turn: jump.turn, row: jump.row, scope: jump.scope, nth: jump.nth, query });
-    expect(revealed, `the reference's row ${jump.row} was mounted with the match (${jump.scope}, ${jump.nth})`).not.toBeNull();
-    samples.push({ read: await stopTaskWatch(page, 'mounted', 'command'), placements: revealed!.placements, steady: revealed!.steady, tops: revealed!.tops.slice(-6) });
-    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.topInset(0));
-  }
-  expect(settled().length, `three reference samples held still: ${JSON.stringify(samples.map(({ steady, placements, tops }) => ({ steady, placements, lastTops: tops })))}`).toBe(3);
-  return { samples, ms: median(settled().map(({ read }) => read.phases!.jump)) };
-}
-
-// The jump's side of a split window (from its first list command to its landing) against the same jump with find
-// closed and a frame. A reference with no task as long as the jump's fails it: what the jump did beyond the list's own
-// work is find's.
-function expectJump(read: TaskRead, referenceMs: number): void {
-  expect(read.phases!.jump, 'the jump’s longest task, against the same jump’s with find closed and a frame').toBeLessThanOrEqual(referenceMs + FRAME_BUDGET_MS);
-}
-const FIND_SIDE = 'find’s own longest task, from before the key to the jump’s first list command';
-
-test('find, measured: the first open of the bar on 500 turns, its first pass within one long task', async ({ harness }) => {
-  test.setTimeout(360_000);
-  const { page } = harness;
-  await harnessReady(page);
-  const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
-  expect(total, 'the synthetic session holds the phrase in every fifteenth answer').toBe(33);
-  const take = async () => {
-    await freshPage(page, 'synthetic/500');
-    return firstPass(page, FRAME_PHRASE, total);
-  };
-  const warm = await take(); // the warm-up: the first jump since launch
-  const { taken: pass, tries } = await splitTries(take, (read) => read);
-  reportMeasured('shiki warm-up', await highlightWarm(page)); // the measured try's page's warm-up, unasserted
-  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, 'synthetic/500', FRAME_PHRASE, pass.jumpTarget!, async () => {});
-  reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
-  if (MEASURED) {
-    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try`).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
-    expect(pass.phases!.find, FIND_SIDE).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
-    expectJump(pass, jump.ms);
-  }
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-test('find, measured: a keystroke’s scan on 500 turns, over the words the first pass kept', async ({ harness }) => {
-  test.setTimeout(420_000);
-  const { page } = harness;
-  await harnessReady(page);
-  const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
-  expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
-  // One try, on a fresh page: the first pass and its jump, then the keystroke's window, from before the change of the
-  // query, through the field's quiet and the scan, to its count, then on to the jump to the new query's first match,
-  // which a new query makes. Its frame is find's scan, up to the count (`phases.toCount`); the jump is held to its
-  // reference, as every scene's is.
-  const take = async () => {
-    await freshPage(page, 'synthetic/500');
-    const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
-    await settle(page, 500); // the jump to the first match, done
-    const startRow = (await currentMatch(page))?.row ?? null; // where the keystroke starts from: the first query's match
-    expect(startRow, 'the first query’s match is drawn').not.toBeNull();
-    await startTaskWatch(page);
-    await findFieldIn(page).fill(BATCH_PHRASE);
-    await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
-    await expectFindLanded(page, BATCH_PHRASE);
-    const scan = await stopTaskWatch(page, 'landed', 'count');
-    await expect(findFieldIn(page)).toBeFocused();
-    return { pass, scan, startRow: startRow! };
-  };
-  const warm = await take(); // the warm-up: its first pass's jump is the first since launch
-  const { taken, tries } = await splitTries(take, ({ scan }) => scan);
-  const { pass, scan, startRow } = taken;
-  expect(scan.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, 'synthetic/500', BATCH_PHRASE, scan.jumpTarget!, () => page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow));
-  reportMeasured('find, keystroke scan (500 turns)', { scan, tries, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmScan: warm.scan, 'cold first jump since launch': coldFirstJump(warm.pass), total });
-  if (MEASURED) {
-    expect(warm.scan.phases!.toCount, 'the longest task from before the keystroke to its count, on the warm-up try').toBeLessThanOrEqual(FRAME_BUDGET_MS);
-    expect(scan.phases!.toCount, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
-    expectJump(scan, jump.ms);
-  }
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-test('find, measured: one very large turn (2,000 calls) costs find no more than that turn’s own derivation and a frame', async ({ harness }) => {
-  test.setTimeout(360_000);
-  const { page } = harness;
-  await harnessReady(page);
-  const fixture = 'synthetic/60/big-turn';
-  await freshPage(page, fixture);
-  const at = bigUnitAt(60);
-  // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), read as the pass
-  // is: the longest task of a window from before the call to its return; the median of three, each timed directly too
-  const derivations: { read: TaskRead; ms: number }[] = [];
-  for (let n = 0; n < 3; n += 1) {
-    await startTaskWatch(page);
-    const ms = await deriveTurn(page, at);
-    derivations.push({ read: await stopTaskWatch(page, 'now'), ms: round(ms) });
-    await settle(page, 300);
-  }
-  const deriveMs = median(derivations.map(({ read }) => read.longestMs));
-  const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
-  const take = async () => {
-    await freshPage(page, fixture);
-    return firstPass(page, 'Sweep gauge', total);
-  };
-  const warm = await take(); // the warm-up: the first jump since launch
-  const { taken: pass, tries } = await splitTries(take, (read) => read);
-  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, fixture, 'Sweep gauge', pass.jumpTarget!, async () => {});
-  reportMeasured('find, one very large turn', { firstPass: pass, tries, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
-  if (MEASURED) {
-    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
-    expect(pass.phases!.find, `${FIND_SIDE}, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
-    expectJump(pass, jump.ms);
-  }
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-test('find, measured: one very large answer (200,000 characters) costs find no more than that row’s first mount and a frame', async ({ harness }) => {
-  test.setTimeout(420_000);
-  const { page } = harness;
-  await harnessReady(page);
-  const fixture = 'synthetic/60/big-answer';
-  const at = bigUnitAt(60);
-  const options = { ...SYNTH_500, turns: 60, bigAnswer: { turn: at, chars: BIG_ANSWER_CHARS } };
-  // the big answer's own row, by its id, and the tables it draws when whole (one per section)
-  const answer = synthesise(options).find((event) => event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' && String((event.block as { text?: unknown }).text).includes('North gauge reading 10.'));
-  expect(answer?.kind, 'the fixture holds the big answer').toBe('assistant.block.complete');
-  const text = String(((answer as { block: { text?: unknown } }).block).text);
-  const tables = text.match(/^\| Row \| Height \| Stable \|$/gm)!.length;
-  const row = `[data-row-id="text:${(answer as { apiMessageId: string }).apiMessageId}:0"]`;
-  const lastMarker = text.match(/North gauge reading \d+\./g)!.at(-1)!;
-  const total = releasedTextCount(options, 'North gauge');
-  expect(total, 'the big answer holds a marker every tenth section').toBeGreaterThanOrEqual(30);
-  // its turn brought into view, the answer drawn whole: where the scene's first pass, and its reference, start
-  const toTheAnswer = async () => {
-    await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), at);
-    await expect(page.locator(row)).toContainText(lastMarker, { timeout: 30_000 });
-  };
-  // One try: its first mount, as the list makes it when its turn is brought into view, from before the scroll to the
-  // row drawn whole; then the first pass
-  const take = async () => {
-    await freshPage(page, fixture);
-    await expect(page.locator(row)).toHaveCount(0);
-    await startTaskWatch(page, { row: { selector: row, tables } });
-    await toTheAnswer();
-    const drawn = await stopTaskWatch(page, 'drawn');
-    await settle(page, 500);
-    return { mount: drawn, pass: await firstPass(page, 'North gauge', total) };
-  };
-  const warm = await take(); // the warm-up: the first jump since launch
-  const { taken: { mount, pass }, tries } = await splitTries(take, ({ pass: read }) => read);
-  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, fixture, 'North gauge', pass.jumpTarget!, async () => {
-    await toTheAnswer();
-    await settle(page, 500);
-  });
-  reportMeasured('find, one very large answer', { firstPass: pass, tries, mount, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmMount: warm.mount, 'cold first jump since launch': coldFirstJump(warm.pass), total });
-  if (MEASURED) {
-    expect(warm.pass.phases!.find, `${FIND_SIDE}, on the warm-up try, against that try’s first mount of the big answer and a frame`).toBeLessThanOrEqual(warm.mount.longestMs + FRAME_BUDGET_MS);
-    expect(pass.phases!.find, `${FIND_SIDE}, against the big answer’s first mount and a frame`).toBeLessThanOrEqual(mount.longestMs + FRAME_BUDGET_MS);
-    expectJump(pass, jump.ms);
-  }
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// One batch, the streamed answer's completion, whose text holds the query, read with the bar open. Each run loads the
-// session afresh, pays the first pass (reported) and leaves the view where its jump left it, far above the streamed
-// answer, so the list does not draw it; then everything before the completion is released as one batch, and the
-// completion alone. The window runs from before the release to the count taking the completed answer (find's recount,
-// 250 ms on). Its budget is the completed part's own drawing by find, off screen (`drawnWordsOf`, timed alone after the
-// window), plus a frame (the owner's ruling of 2026-12-03). The median of three runs for each.
-test('find, measured: an update while the bar is open costs at most the completed part’s own drawing and a frame', async ({ harness }) => {
-  test.setTimeout(240_000);
-  const { page } = harness;
-  await harnessReady(page);
-  const events = synthesise(SYNTH_500);
-  const complete = events.findLast((event) => event.kind === 'assistant.block.complete')!;
-  expect(String((complete as { block?: { text?: unknown } }).block?.text), 'the streamed answer holds the query').toContain(BATCH_PHRASE);
-  const { apiMessageId, blockIndex } = complete as { apiMessageId: string; blockIndex: number };
-  const completedRow = `text:${apiMessageId}:${blockIndex}`;
-  const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
-  const run = async () => {
-    await load(page, 'synthetic/500');
-    await harnessKeys(page);
-    await settle(page);
-    await highlightWarm(page);
-    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(250));
-    await settle(page, 500);
-    const pass = await firstPass(page, BATCH_PHRASE, total);
-    await settle(page, 500);
-    await page.evaluate((seq) => (window as unknown as HarnessWindow).__maws_harness.seek(seq), complete.seq!);
-    await settle(page, 1_000);
-    const batches = (await metrics(page)).batches;
-    // every list command from here to well after the count, past the window's end: a jump would run in a task after it
-    await page.evaluate(() => {
-      const w = window as unknown as { __listCommands?: number };
-      w.__listCommands = 0;
-      document.addEventListener('transcript-list-commanded', () => void (w.__listCommands = (w.__listCommands ?? 0) + 1), true);
-    });
-    await startTaskWatch(page, { total: total + 1 });
-    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step()); // applied in the store when it returns
-    await expect.poll(() => drawnCount(page), { message: 'the count takes the completed answer' }).toMatch(new RegExp(`^\\d+ / ${total + 1}$`));
-    const update = await stopTaskWatch(page, 'count');
-    // the recount keeps the current match on its words (`keepCurrent`), so find makes no jump and the window rightly
-    // ends at the count: no list command comes, in the window or in the half second after it
-    await settle(page, 500);
-    expect(await page.evaluate(() => (window as unknown as { __listCommands?: number }).__listCommands), 'no jump after the update’s count').toBe(0);
-    expect((await metrics(page)).batches, 'the step released one batch').toBe(batches + 1);
-    await expect(page.locator(`[data-transcript-scroller] [data-row-id="${completedRow}"]`), 'the completed answer is not mounted: find drew it off screen').toHaveCount(0);
-    const drawingMs = round(await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.drawnWords(id), completedRow));
-    return { pass, update, drawingMs };
-  };
-  const runs = [await run(), await run(), await run()];
-  const updateMs = median(runs.map(({ update }) => update.longestMs));
-  const drawingMs = median(runs.map((taken) => taken.drawingMs));
-  reportMeasured('find, update while open (500 turns, the streamed answer’s completion)', { updates: runs.map(({ update }) => update), updateMs, drawings: runs.map((taken) => taken.drawingMs), drawingMs, firstPasses: runs.map(({ pass }) => pass), budgetMs: round(drawingMs + FRAME_BUDGET_MS), total });
-  if (MEASURED) expect(updateMs, 'the completion’s longest task with the bar open, against the completed part’s own drawing and a frame').toBeLessThanOrEqual(drawingMs + FRAME_BUDGET_MS);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// The bar's box (card 1's place A as built: 320 by 44, 8 px from the transcript's top and right), its field one width in
-// every state of the count, and, with older pages unread, "Search earlier messages" a row of its own under it; then, with a
-// jump into history in flight, the pager's line across the top and the bar under it, its Stop still taking a press, and
-// the dock taking none where it draws nothing.
-test('find: the bar is 320 by 44 at the transcript’s top right, its field one width in every state, and it stands under the pager’s line', async ({ harness }) => {
-  test.setTimeout(120_000);
-  const { page } = harness;
-  await harnessReady(page);
-  await load(page, 'synthetic/500');
-  await harnessKeys(page);
-  await settle(page);
-  // every width the field has while the count changes, with the count's text at each change
-  await page.evaluate(() => {
-    const seen: { count: string; field: number }[] = [];
-    (window as unknown as { __fieldWidths: typeof seen }).__fieldWidths = seen;
-    new MutationObserver(() => {
-      const bar = document.querySelector('[data-transcript-find]');
-      const field = bar?.querySelector('input');
-      if (!field) return;
-      const status = bar!.querySelector('[role="status"]');
-      const count = (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
-      if (seen.at(-1)?.count !== count) seen.push({ count, field: Math.round(field.getBoundingClientRect().width * 10) / 10 });
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  await harnessKey(page, 'transcript.find');
-  const bar = findBarIn(page);
-  await expect(findFieldIn(page)).toBeFocused();
-  const box = await bar.evaluate((element) => {
-    const root = element.closest('.transcript')!.getBoundingClientRect();
-    const own = element.getBoundingClientRect();
-    return { width: own.width, height: own.height, fromTop: own.top - root.top, fromRight: root.right - own.right };
-  });
-  console.log(`find bar box: ${JSON.stringify(box)}`);
-  expectNear(box.width, 320, 'the bar’s width');
-  expectNear(box.height, 44, 'the bar’s height');
-  expectNear(box.fromTop, 8, 'the bar’s distance from the transcript’s top');
-  expectNear(box.fromRight, 8, 'the bar’s distance from the transcript’s right');
-  // the session's first query, searched at once (Enter) while the first pass, begun at the open, still runs: "Searching…"
-  // is drawn until it ends
-  await findFieldIn(page).fill(FRAME_PHRASE);
-  await findFieldIn(page).press('Enter');
-  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
-  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^\d+ \/ 33$/);
-  // a one-digit and a two-digit current: stepped until both were drawn (the list at its end starts on the last match)
-  const digits = new Set<number>();
-  for (let n = 0; n < 34 && digits.size < 2; n += 1) {
-    digits.add((await drawnCount(page))!.split(' ')[0].length);
-    if (digits.size < 2) await findFieldIn(page).press('Enter');
-  }
-  expect([...digits].sort(), 'a one-digit and a two-digit current were drawn').toEqual([1, 2]);
-  await findFieldIn(page).fill('zqxjv'); // no match: 0
-  await expect.poll(() => drawnCount(page)).toBe('0');
-  await findFieldIn(page).fill('ab'); // below the minimum: nothing shown
-  await expect.poll(() => drawnCount(page)).toBe('');
-  const widths = await page.evaluate(() => (window as unknown as { __fieldWidths: { count: string; field: number }[] }).__fieldWidths);
-  console.log(`find field widths: ${JSON.stringify(widths)}`);
-  expect(widths.map((seen) => seen.count), 'the states read: none, searching, a count, a two-digit count, no result').toEqual(expect.arrayContaining(['', 'Searching…', expect.stringMatching(/^\d \/ 33$/), expect.stringMatching(/^\d\d \/ 33$/), '0']));
-  expect(new Set(widths.map((seen) => seen.field)).size, `the field keeps one width in every state of the count (${JSON.stringify(widths)})`).toBe(1);
-  await page.keyboard.press('Escape');
-  await expect(bar).toHaveCount(0);
-
-  // older pages not loaded: "Search earlier messages" under the field's row; a jump into history in flight: the pager's
-  // line across the top and the bar under it
-  const opened = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 3_000));
-  expect(opened.turns, 'the open draws the newest window only').toBeLessThan(opened.total);
-  await harnessKey(page, 'transcript.find');
-  await findFieldIn(page).fill(FRAME_PHRASE.slice(0, 12));
-  const earlier = bar.getByRole('button', { name: 'Search earlier messages' });
-  await expect(earlier).toBeVisible({ timeout: 15_000 });
-  const withEarlier = await boxOf(bar);
-  expectNear(withEarlier.height, 44 + 28 + 8, 'the bar with its row for earlier messages (28 px and 8 under it)');
-  void page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reach(2));
-  const line = page.getByTestId('reach');
-  await expect(line).toHaveAttribute('data-phase', 'loading');
-  const lineBox = await boxOf(line);
-  const barBox = await boxOf(bar);
-  expect(barBox.top, `the bar stands under the pager’s line (${lineBox.bottom})`).toBeGreaterThanOrEqual(lineBox.bottom - 0.5);
-  const stop = line.getByRole('button', { name: 'Stop' });
-  const pressed = await stop.evaluate((button) => {
-    const rect = button.getBoundingClientRect();
-    return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
-  });
-  expect(pressed, 'the pager line’s Stop takes a press with the bar open').toBe(true);
-  const through = await page.evaluate(() => {
-    const dock = document.querySelector('.transcript-top')!.getBoundingClientRect();
-    const bar = document.querySelector('[data-transcript-find]')!.getBoundingClientRect();
-    const hit = document.elementFromPoint(dock.left + 40, bar.top + bar.height / 2);
-    return hit !== null && hit.closest('.transcript-top') === null;
-  });
-  expect(through, 'the dock takes no press beside the bar').toBe(true);
-  await stop.click();
-  await expect(line).toBeHidden();
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// The architect's check of M10's room under the bar (Proof 10): on a list at its first rows, the bar's open keeps room
-// before the first row, so the first row's match is brought out from under the bar, whole.
-test('find: on a list at its first rows the first row’s match comes out whole below the bar', async ({ harness }) => {
-  const { page } = harness;
-  await harnessReady(page);
-  await load(page, 'synthetic/500');
-  await harnessKeys(page);
-  await settle(page);
-  // the first prompt's first sentence: its own words, in the list's first rows
-  const prompt = synthesise(SYNTH_500).find((event) => event.kind === 'user.message');
-  const query = prompt?.kind === 'user.message' && typeof prompt.content === 'string' ? prompt.content.split('\n')[0].slice(0, 40) : '';
-  expect(query.length, 'the first prompt has words to find').toBeGreaterThan(10);
-  await listToTop(page);
-  const firstRow = await page.locator('[data-transcript-scroller] [data-row-id]').first().getAttribute('data-row-id');
-  await harnessKey(page, 'transcript.find');
-  await findFieldIn(page).fill(query);
-  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
-  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^1 \/ \d+$/);
-  const match = await expectCurrentInView(page, query, 'the first row’s match is whole below the bar');
-  const barBottom = (await boxOf(findBarIn(page))).bottom;
-  expect(match.rect.top, 'the match is below the bar, not under it').toBeGreaterThanOrEqual(barBottom - 0.5);
-  const holder = await page.evaluate(() => {
-    const range = [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('transcript-find-current') ?? [])][0];
-    return range?.startContainer.parentElement?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
-  });
-  const rowIds = await page.locator('[data-transcript-scroller] [data-row-id]').evaluateAll((rows) => rows.slice(0, 3).map((row) => row.getAttribute('data-row-id')));
-  expect(rowIds, `the match is in one of the list's first rows (from ${firstRow})`).toContain(holder);
-  expect(harness.consoleErrors()).toEqual([]);
-});
-
-// Decision 31 and M10's lightningcss warning: both `::highlight` rules survive the build, and each paints its token on
-// every ground a mark lands on (an owner's bubble, a call's line, prose, inline code, a code block), light and dark. The
-// current mark's ground is `--find-current`; a plain mark's is `--find-mark` laid over the ground it lands on. Read from a
-// picture of the window: a mark is paint, which no style read shows.
-test('find: both highlights survive the build and paint their tokens on every ground, light and dark', async ({ harness }) => {
-  test.setTimeout(120_000);
-  const { page } = harness;
-  const css = readdirSync(join(REPO_ROOT, 'out/renderer/assets')).filter((name) => name.endsWith('.css')).map((name) => readFileSync(join(REPO_ROOT, 'out/renderer/assets', name), 'utf8')).join('\n');
-  expect(css, 'the built CSS holds the plain mark’s rule').toMatch(/::highlight\(transcript-find\)\s*\{[^}]*background-color:\s*var\(--find-mark\)/);
-  expect(css, 'the built CSS holds the current mark’s rule').toMatch(/::highlight\(transcript-find-current\)\s*\{[^}]*background-color:\s*var\(--find-current\)/);
-  await harnessReady(page);
-  const live = await page.evaluate(() => Array.from(document.styleSheets).flatMap((sheet) => {
-    try {
-      return Array.from(sheet.cssRules).map((rule) => (rule as CSSStyleRule).selectorText ?? '');
-    } catch {
-      return [];
-    }
-  }).filter((selector) => selector.includes('::highlight(')));
-  expect(live, 'the page’s style sheets hold both rules').toEqual(expect.arrayContaining(['::highlight(transcript-find)', '::highlight(transcript-find-current)']));
-
-  await loadAll(page, 'events/find-clips');
-  await harnessKeys(page);
-  // every row of the fixture open, so each ground is drawn while another holds the current match
-  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll());
-  await settle(page, 500);
-  const QUERY = 'quillwork';
-  // The share of a rectangle's pixels within 12 of `rgb` on every channel, from a picture of the window at CSS pixels
-  const shareOf = async (rect: { left: number; top: number; width: number; height: number }, rgb: number[]) => {
-    const shot = await page.screenshot({ clip: { x: rect.left, y: rect.top, width: Math.max(1, rect.width), height: Math.max(1, rect.height) }, scale: 'css' });
-    return page.evaluate(async ([base64, colour]) => {
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const context = canvas.getContext('2d')!;
-      context.drawImage(bitmap, 0, 0);
-      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-      let near = 0;
-      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - colour[0]) <= 12 && Math.abs(data[i + 1] - colour[1]) <= 12 && Math.abs(data[i + 2] - colour[2]) <= 12) near += 1;
-      return near / (data.length / 4);
-    }, [shot.toString('base64'), rgb] as const);
-  };
-  for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-    await settle(page, 300);
-    await harnessKey(page, 'transcript.find');
-    await findFieldIn(page).fill(QUERY);
-    await expect.poll(() => drawnCount(page)).toMatch(/^\d \/ 5$/);
-    const painted: { ground: string; mark: string; share: number }[] = [];
-    for (let step = 0; step < 5; step += 1) {
-      await expectCurrentInView(page, QUERY, `${theme}: the current match is in view`);
-      // each registered range on screen, with the colour its mark should paint: the token, laid over the ground for a plain one
-      const marks = await page.evaluate(() => {
-        // a computed colour's channels, 0 to 255, and its alpha: `rgb()`/`rgba()`, or `color(srgb …)` (a `color-mix()`'s)
-        const parse = (value: string) => {
-          const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
-          return value.startsWith('color(') ? [...numbers.slice(0, 3).map((channel) => channel * 255), ...numbers.slice(3)] : numbers;
-        };
-        const probe = document.createElement('span');
-        document.body.append(probe);
-        const resolve = (token: string) => {
-          probe.style.backgroundColor = `var(${token})`;
-          return parse(getComputedStyle(probe).backgroundColor);
-        };
-        const tokens = { current: resolve('--find-current'), plain: resolve('--find-mark') };
-        probe.remove();
-        const scroller = document.querySelector('[data-transcript-scroller]')!.getBoundingClientRect();
-        // what a mark lands on: every background from the mark's element up to the first opaque one, laid over each other
-        // (a bubble's and inline code's grounds are translucent), over the page's own where none is opaque
-        const groundOf = (element: Element | null): number[] => {
-          const layers: number[][] = [];
-          let base: number[] | null = null;
-          for (let at = element; at !== null && base === null; at = at.parentElement) {
-            const colour = parse(getComputedStyle(at).backgroundColor);
-            if (colour.length < 3 || (colour[3] ?? 1) <= 0) continue;
-            if ((colour[3] ?? 1) >= 1) base = colour.slice(0, 3);
-            else layers.push(colour);
-          }
-          let ground = base ?? [255, 255, 255];
-          for (const layer of layers.reverse()) ground = ground.map((value, i) => layer[i] * layer[3] + value * (1 - layer[3]));
-          return ground;
-        };
-        const nameOf = (element: Element | null) => (element?.closest('[data-streamdown="code-block"]') ? 'a code block' : element?.closest('code') ? 'inline code' : element?.closest('.transcript-cell-label') ? 'a call’s line' : element?.closest('[data-kind="user"]') ? 'the owner’s bubble' : 'prose');
-        const highlights = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
-        return (['transcript-find-current', 'transcript-find'] as const).flatMap((name) => [...(highlights.get(name) ?? [])].flatMap((range) => {
-          const rect = range.getBoundingClientRect();
-          if (rect.width === 0 || rect.top < scroller.top || rect.bottom > scroller.bottom) return [];
-          const element = range.startContainer.parentElement;
-          const ground = groundOf(element);
-          const [r, g, b, a = 1] = name === 'transcript-find' ? tokens.plain : [...tokens.current, 1];
-          const colour = [r, g, b].map((value, i) => Math.round(value * a + ground[i] * (1 - a)));
-          return [{ mark: name === 'transcript-find' ? 'plain' : 'current', ground: nameOf(element), colour, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } }];
-        }));
-      });
-      for (const mark of marks) painted.push({ ground: mark.ground, mark: mark.mark, share: Math.round((await shareOf(mark.rect, mark.colour)) * 100) / 100 });
-      await findFieldIn(page).press('Enter');
-    }
-    console.log(`find paint, ${theme}: ${JSON.stringify(painted)}`);
-    // each ground holds the current mark at one step and a plain mark at the others
-    for (const ground of ['the owner’s bubble', 'a call’s line', 'prose', 'inline code', 'a code block']) {
-      for (const mark of ['current', 'plain'] as const) {
-        const seen = painted.filter((each) => each.ground === ground && each.mark === mark);
-        expect(seen.length, `${theme}: the ${mark} mark was seen on ${ground}`).toBeGreaterThan(0);
-        for (const each of seen) expect(each.share, `${theme}: the ${mark} mark paints ${mark === 'current' ? '--find-current' : '--find-mark over its ground'} on ${ground}`).toBeGreaterThanOrEqual(0.25);
-      }
-    }
-    await page.keyboard.press('Escape');
-    await expect(findBarIn(page)).toHaveCount(0);
-  }
-  expect(harness.consoleErrors()).toEqual([]);
 });

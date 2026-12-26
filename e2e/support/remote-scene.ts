@@ -358,10 +358,6 @@ export async function startRemoteScene(opts: {
           listedA.push(held);
           // the plane as sminos serves it now: a restart's restatement serves it afresh (C6.2)
           return {
-            append: (agentId, row) => held.plane.append(agentId, row),
-            end: (agentId) => held.plane.end(agentId),
-            subscribes: (agentId) => held.plane.subscribes(agentId),
-            pages: (agentId) => held.plane.pages(agentId),
             presence: (record) => held.plane.presence(record),
           };
         },

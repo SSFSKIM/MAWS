@@ -9,8 +9,8 @@
 // `window-all-closed` guard keeps the process), each page loaded through the scheme proxy from the endpoint; the
 // bridge's export and the library's, their files under the profile's store; then `render.exit` ends it with 0. The
 // render library's e2e seams moved here from the app's specs run in the render host's main, unchanged in what they
-// assert: the PDF printer's request filter (from artifacts-store.spec.ts) and a document viewport's hostile HTML (as
-// document.spec.ts drives it on the document's own export).
+// assert: the PDF printer's request filter (from artifacts-store.spec.ts) and a document viewport's hostile HTML,
+// which runs only here.
 //
 // e2e:render-host, part (b) (P5 O5 M4; acceptance 2, "the app's quit changes nothing"): the built app on the daemon shape
 // over a scratch profile, an `html` artifact made in its engine host, then the app quit while its private `mawsd` and the

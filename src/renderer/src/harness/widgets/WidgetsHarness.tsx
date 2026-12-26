@@ -4,7 +4,7 @@
 // widgets' reads from the fixture-backed widget backend over C5's scenario records, and C10's session actions and
 // sheets are registered as the app registers them (`/rename`'s dialog, Resume, the route switch's resume). Passive (C3's strict replay): the
 // engine-read widgets and the model and compact widgets mounted at once reading only the query cache and the status,
-// which the spec's scripted driver moves through `read` and `control` with exactly the fixture's recorded frames, so
+// which the spec's scripted driver moves through `read` with exactly the fixture's recorded frames, so
 // nothing on the page writes to the replay on its own.
 // Main blocks navigation, so an end-to-end test drives the page through `window.__maws_widgets`; for manual use
 // `?session=<id>` shows a session (`&driver=replay` passively), `&widget=<name>` opens a widget and `?theme=dark`.
@@ -35,8 +35,6 @@ import { useLayout } from '../../stores/layout';
 import { connectUsage } from '../../stores/usage';
 import { registerAllWidgets, WIDGETS } from '../../widgets';
 import { WIDGET_TITLE } from '../../widgets/copy';
-import { applyFlagSettings, setEffort, setModel } from '../../widgets/model';
-import { setPermissionMode } from '../../widgets/PermissionsWidget';
 import { readIntoCache, WidgetReadPolicyContext, type SessionRead } from '../../widgets/read';
 import type { WidgetsHarnessApi, WidgetsPane } from './api';
 
@@ -68,10 +66,6 @@ function RoutePane({ appSessionId }: { appSessionId: AppSessionId }) {
     </aside>
   );
 }
-
-// The widgets' own control functions, for the scripted driver (`window.__maws_widgets.control`), called with the
-// recorded arguments verbatim; nothing else calls them through this table.
-const CONTROLS: Record<string, (input: never) => Promise<unknown>> = { setModel, setEffort, applyFlagSettings, setPermissionMode };
 
 const local = (id: string): AppSessionId => addressOf(ipc.localMachine, id as AppSessionId);
 const addressedPane = (pane: WidgetsPane): WidgetsPane => pane && { ...pane, appSessionId: local(pane.appSessionId) };
@@ -165,7 +159,6 @@ export function WidgetsHarness() {
       },
       open: (name, args = '') => setOpened({ name, args }),
       read: (command, input) => readIntoCache(queryClient, command as SessionRead, addressing.input(command).lift(input, ipc.localMachine) as never),
-      control: (name, input) => (CONTROLS[name] ? CONTROLS[name]({ ...input, appSessionId: local(input.appSessionId as string) } as never) : Promise.reject(new Error(`no widget control named ${name}`))),
     };
     return () => {
       offs.forEach((off) => off());

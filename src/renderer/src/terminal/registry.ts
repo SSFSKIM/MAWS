@@ -446,7 +446,7 @@ export class TerminalRegistry {
     return result.value.idle;
   }
 
-  // Test hook (harness `terminals.setCheckpoints`): off stops both the quiescence and the pagehide checkpoints.
+  // Test hook (the harness's registry pane): off stops both the quiescence and the pagehide checkpoints.
   setCheckpoints(enabled: boolean): void {
     this.checkpoints = enabled;
     if (enabled) return;

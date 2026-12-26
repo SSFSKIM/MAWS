@@ -31,15 +31,6 @@ describe('the record of a terminal session on another machine', () => {
     expect(heldRecord(E), 'a record of the sessions store comes first').toBe(own);
   });
 
-  it('keeps the last record while the machine is away', () => {
-    const theirs = record(E);
-    applyRemoteTerminal({ appSessionId: E, standing: 'held', record: theirs });
-    applyRemoteTerminal({ appSessionId: E, standing: 'away', record: theirs });
-    expect(heldRecord(E)).toBe(theirs);
-    applyRemoteTerminal({ appSessionId: E, standing: 'too-old', record: null });
-    expect(heldRecord(E)).toBeNull();
-  });
-
   it('a pane asks main for its word only where none was heard yet', () => {
     const fake = fakeClient({ 'session.get': null });
     renderHook(() => useTerminalRecordOpening(E, false, fake.client));

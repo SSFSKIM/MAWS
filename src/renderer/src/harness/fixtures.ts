@@ -2,11 +2,10 @@
 // root journals, pass-2 and pass-3 journals (never the gitignored `private/` owner data; sidecars and `workflow-disk/`
 // are transcripts, not journals), C6's synthetic journals and the question sheet's (`sheet/<name>`), played through C3's
 // normaliser; C6's X1 event fixtures (`events/<name>`) for shapes C3 has not fixed on the wire; and the seeded synthetic
-// transcript (`synthetic/<turns>`), also in the to-human view (`synthetic/<turns>/report`, which the picker does not list).
+// transcript (`synthetic/<turns>`).
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import type { ApiMessageId } from '@shared/graph/ids';
 import { parseJournalRow } from '@shared/wire/journal';
-import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise, type SynthOptions } from '../../../../test/support/synth-transcript';
+import { synthesise } from '../../../../test/support/synth-transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { QUESTIONS_FIXTURE, questionsFixture } from './questions'; // UX wave U1b
 
@@ -22,7 +21,6 @@ const sheet = import.meta.glob<string>('../../../../test/fixtures/sheet/transcri
 export interface LoadedFixture {
   events: SessionEvent[];
   streamFrom: number | null; // seq of the first event the player streams; everything before it is released at load
-  ownerLane?: true; // the session's to-human lane is on (`synthetic/<turns>/report`)
 }
 
 type Loader = () => Promise<LoadedFixture>;
@@ -47,43 +45,12 @@ const eventFixtures: [string, Loader][] = Object.entries(events).map(([path, loa
   async () => ({ events: lines(await load()).map((row) => SessionEventSchema.parse(row)), streamFrom: null }),
 ]);
 
-// The synthetic transcript streams its last answer: everything before that answer's first delta is history. UX wave U3b,
-// landing 2 (M11, acceptance 26): `big`, one very large turn or answer at the middle turn (`synthetic/<turns>/big-turn`,
-// `synthetic/<turns>/big-answer`).
-function synthetic(turns: number, big: 'big-turn' | 'big-answer' | null = null): LoadedFixture {
-  const options: SynthOptions = { turns, seed: 1, streamLast: true };
-  if (big === 'big-turn') options.bigTurn = { turn: bigUnitAt(turns), calls: BIG_TURN_CALLS };
-  if (big === 'big-answer') options.bigAnswer = { turn: bigUnitAt(turns), chars: BIG_ANSWER_CHARS };
-  const all = synthesise(options);
+// The synthetic transcript streams its last answer: everything before that answer's first delta is history.
+function synthetic(turns: number): LoadedFixture {
+  const all = synthesise({ turns, seed: 1, streamLast: true });
   const last = all.findLast((event) => event.kind === 'assistant.block.delta');
   const first = all.find((event) => event.kind === 'assistant.block.delta' && last?.kind === 'assistant.block.delta' && event.apiMessageId === last.apiMessageId);
   return { events: all, streamFrom: first?.seq ?? null };
-}
-
-// The synthetic transcript in the to-human view (UX wave U2b, M3's scenes; `synthetic/<turns>/report`): the lane on,
-// and each turn's final answer a message to the person, its first delta opening the mark so the streamed answer is one
-// while it streams. Its commentary, thoughts and runs are the record, folded into stretches between the messages.
-function report({ events, streamFrom }: LoadedFixture): LoadedFixture {
-  const finals = new Set<ApiMessageId>();
-  let answer: ApiMessageId | null = null;
-  for (const event of events) {
-    if (event.agentId !== null) continue;
-    if (event.kind === 'turn.started') answer = null;
-    if (event.kind === 'assistant.block.complete' && event.block.type === 'text') answer = event.apiMessageId;
-    if (event.kind === 'turn.ended' && answer !== null) finals.add(answer);
-  }
-  const opened = new Set<ApiMessageId>();
-  const marked = events.map((event): SessionEvent => {
-    if (event.agentId !== null) return event;
-    const api = event.kind === 'assistant.block.delta' ? event.apiMessageId : null;
-    if (event.kind === 'assistant.block.delta' && event.textDelta !== null && api !== null && finals.has(api) && !opened.has(api)) {
-      opened.add(api);
-      return { ...event, textDelta: `<message>\n${event.textDelta}` };
-    }
-    if (event.kind === 'assistant.block.complete' && event.block.type === 'text' && finals.has(event.apiMessageId)) return { ...event, block: { ...event.block, text: `<message>\n${event.block.text}\n</message>` } };
-    return event;
-  });
-  return { events: marked, streamFrom, ownerLane: true };
 }
 
 const LOADERS = new Map<string, Loader>([
@@ -101,7 +68,7 @@ const LOADERS = new Map<string, Loader>([
 export const FIXTURES: string[] = [...LOADERS.keys()];
 
 export function loadFixture(name: string): Promise<LoadedFixture> {
-  const [, turns, view] = /^synthetic\/(\d+)(?:\/(report|big-turn|big-answer))?$/.exec(name) ?? [];
-  const loader = LOADERS.get(name) ?? (turns ? () => Promise.resolve(view === 'report' ? report(synthetic(Number(turns))) : synthetic(Number(turns), view === 'big-turn' || view === 'big-answer' ? view : null)) : null);
+  const [, turns] = /^synthetic\/(\d+)$/.exec(name) ?? [];
+  const loader = LOADERS.get(name) ?? (turns ? () => Promise.resolve(synthetic(Number(turns))) : null);
   return loader ? loader() : Promise.reject(new Error(`unknown fixture ${name}`));
 }

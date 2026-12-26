@@ -1,8 +1,7 @@
 // The question sheet's built look (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md, "The look" and M6):
-// the states of the sheet's surfaces that the owner's first look at the built app photographs. One module, so that the
-// e2e:lane-a cases that assert each state and photograph it (e2e/lane-a.spec.ts) and the words rig's launch 17
-// (e2e/words-shots.rig.ts) reach them by the same steps: the same records under the launch's sminos home, the same
-// transcripts in its engine store, the same presses. No live model and no terminal: each session is one the engine store
+// the states of the sheet's surfaces that the owner's first look at the built app photographs, and the steps that reach
+// and assert each, for the words rig's launch 17 (e2e/words-shots.rig.ts); the sheet's live rigs and e2e/lane-a.spec.ts
+// take parts of it. The records stand under the launch's sminos home, the transcripts in its engine store. No live model and no terminal: each session is one the engine store
 // lists and nothing runs, so it reads stopped. The door is the stand-in (test/support/fake-sminos-cli.mjs) behind a
 // launcher of this module's, which can refuse a Send. Every name, path and word is invented.
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,17 +10,15 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { SHEET_WORDS } from '../../src/renderer/src/sheet/copy';
 import { SHEET_ROW } from '../../src/renderer/src/transcript/model/copy';
-import { dashboardQuestion, MOCKUP_RAN, settingsQuestion, timingQuestion } from '../../test/support/sheet-html';
 import { FAKE_SMINOS, closedAnswered, closedDismissed, fixtureSession, oneCall, revised, rewriteState, seedRecord, withdrawn } from '../../test/support/sheet-records';
 import { addressed } from './address';
-import { frameDrawn } from './frame-drawn';
 import { assistantRecord, userRecord } from './lane-a';
 import type { MawsLaunch } from './launch';
 import { showSessionCards } from './shell';
 import { showView, sidebarOf, sidebarRow, waitingRow } from './sidebar';
 
-/** The words rig's window (its W and H) and theme, so a case's picture is the one the rig's launch takes. */
-export const LOOK_WINDOW = { width: 1440, height: 900 } as const;
+/** The words rig's window (its W and H) and theme. */
+const LOOK_WINDOW = { width: 1440, height: 900 } as const;
 
 /**
  * The look's sessions, by their engine ids: `sheet` holds the pin's `batch` record (two of the main conversation's
@@ -32,9 +29,9 @@ export const LOOK_SESSIONS = { sheet: fixtureSession('batch'), rows: '5eed0000-0
 /** The `rows` call's id: the record's three questions are made this call's. */
 const ROWS_CALL = 'toolu_01Look0001';
 /** The real door's own words for a line it refuses (sminos_sheet.py's `append`): what the launcher prints for a refused put. */
-export const LOOK_REFUSAL = 'sheet put: line 1 refused: a string holds a lone UTF-16 surrogate; nothing appended';
+const LOOK_REFUSAL = 'sheet put: line 1 refused: a string holds a lone UTF-16 surrogate; nothing appended';
 /** What the person types as q3's answer. */
-export const Q3_ANSWER = 'Nothing here yet. Connect a calendar to start.';
+const Q3_ANSWER = 'Nothing here yet. Connect a calendar to start.';
 /** q1's words after its asker rewrote it, while the person's draft stood. */
 const REWORDED = 'Which auth method should the beta’s login use?';
 
@@ -168,17 +165,6 @@ export async function asTheRigDraws(maws: MawsLaunch): Promise<void> {
   await expect(maws.page.locator('html')).toHaveAttribute('data-theme', 'light');
 }
 
-/** A whole-window picture as the rig takes one: the pointer at the corner, fonts and finite animations done, no caret. */
-export async function lookShot(page: Page): Promise<Buffer> {
-  await page.mouse.move(LOOK_WINDOW.width - 2, LOOK_WINDOW.height - 2);
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(700);
-  await page.evaluate(() => {
-    for (const a of document.getAnimations()) if (Number.isFinite(a.effect?.getComputedTiming().endTime)) a.finish();
-  });
-  return page.screenshot({ animations: 'disabled', caret: 'hide' });
-}
-
 // ---- the steps and what each draws -------------------------------------------------------------------------------------
 /** A session in front, by Go to session in its row's menu: a click on the row of one that waits goes to its question, and shows the sheet. */
 export async function openLookSession(page: Page, appId: string): Promise<void> {
@@ -204,7 +190,7 @@ async function calmCount(count: Locator, what: string): Promise<void> {
   await expect(count, what).toHaveAttribute('data-tone', 'calm', { timeout: 15_000 });
   await calmMark(count, what);
 }
-export async function calmMark(mark: Locator, what: string): Promise<void> {
+async function calmMark(mark: Locator, what: string): Promise<void> {
   await expect(mark, what).toBeVisible({ timeout: 15_000 });
   const tones = await mark.evaluate((el) => {
     const probe = (tone: string) => {
@@ -348,125 +334,4 @@ export async function rowForms(page: Page): Promise<void> {
   expect(await rowHeads(page)).toEqual(['Asked 2 questions', 'Revised q5, q6', SHEET_ROW.nothing, SHEET_ROW.refused]);
   await expect(sheetRows(page).nth(2)).toContainText('Not done: q3 is not open (withdrawn at 09:12).');
   await expect(sheetRows(page).nth(3)).toContainText('InputValidationError: ask[0].header is too long');
-}
-
-// ---- an option's HTML preview (the question sheet's C9, Track H; docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
-// §I7 1 to 6 and the figure) ------------------------------------------------------------------------------------------
-// The settings question (two mockups and a Markdown preview), the usage question (one mockup) and the timing question
-// (the three mockups as its options), seeded as one record's open questions; the steps below put the side sheet's card in
-// each state the owner is shown, and assert it.
-
-/** The look's three questions, in the record's stored shape. */
-export const htmlLookQuestions = (): Record<string, unknown>[] => [settingsQuestion(1), dashboardQuestion(2), timingQuestion(3)];
-const WIDE_CARD = 560; // the card's container query: from it a Markdown preview stands beside its options
-const previewIn = (page: Page, id: string): Locator => cardOf(page, id).locator('[data-sheet-preview]');
-const MOCKUP_OF = { Sidebar: 'sidebar', Tabs: 'tabs', 'Chart first': 'dashboard', Dashboard: 'dashboard' } as const;
-
-/**
- * The side column at its widest (End on its resizer), where the card is wider than the container query's 560 px, or at
- * its default width (the resizer's reset), where it is narrower; the card's top then in view.
- */
-export async function cardWidth(page: Page, id: string, width: 'wide' | 'narrow'): Promise<void> {
-  const resizer = page.getByRole('separator', { name: 'Resize right panel' });
-  await resizer.focus();
-  await page.keyboard.press(width === 'wide' ? 'End' : 'Enter');
-  const measured = () => cardOf(page, id).evaluate((card) => Math.round(card.getBoundingClientRect().width));
-  await expect.poll(async () => (width === 'wide' ? (await measured()) >= WIDE_CARD : (await measured()) < WIDE_CARD), { timeout: 10_000, message: `a ${width} card` }).toBe(true);
-  await cardOf(page, id).evaluate((card) => card.scrollIntoView({ block: 'start' }));
-}
-
-/** An option of the card picked by a press on its row: the preview shown is then its own. */
-export async function pickOption(page: Page, id: string, label: keyof typeof MOCKUP_OF): Promise<void> {
-  await cardOf(page, id).getByRole('radio', { name: new RegExp(`^${label}`) }).click();
-  await expect(previewIn(page, id), `${label}’s preview shown`).toHaveAttribute('data-sheet-preview', label);
-  await expect(cardOf(page, id).getByRole('radio', { name: new RegExp(`^${label}`) })).toHaveAttribute('aria-checked', 'true');
-}
-
-/**
- * The card shows `label`'s mockup running: in a frame at one of main's tokens, its own script run, as tall as its
- * content and drawn whole at that height (`frameDrawn`), and (unless `beside`) under the options at the card's full width.
- */
-export async function mockupShown(page: Page, id: string, label: keyof typeof MOCKUP_OF, { beside = false } = {}): Promise<void> {
-  const frame = previewIn(page, id).locator('iframe');
-  await expect(previewIn(page, id)).toHaveAttribute('data-sheet-preview', label);
-  await expect(frame, `${label}’s frame`).toHaveCount(1, { timeout: 15_000 });
-  await expect(frame).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
-  await expect(frame.contentFrame().locator(MOCKUP_RAN[MOCKUP_OF[label]]).first(), `${label}’s script ran`).toBeAttached({ timeout: 15_000 });
-  const height = () => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
-  const content = () => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
-  await expect.poll(async () => (await height()) === (await content()), { timeout: 10_000, message: `${label}’s frame as tall as its content` }).toBe(true);
-  expect(await height(), `${label}’s frame taller than its first 16 px`).toBeGreaterThan(100);
-  await frameDrawn(frame, label);
-  const options = (await cardOf(page, id).getByRole('radiogroup').boundingBox())!;
-  const preview = (await previewIn(page, id).boundingBox())!;
-  if (beside) expect(preview.x, 'the preview beside the options').toBeGreaterThanOrEqual(options.x + options.width - 1);
-  else {
-    expect(preview.y, 'the preview under the options').toBeGreaterThanOrEqual(options.y + options.height - 1);
-    expect(Math.abs(preview.x - options.x), 'at the card’s full width, where the options start').toBeLessThan(2);
-  }
-}
-
-/**
- * §I7's picture 5: the card laid out as the standing rule draws a question of Markdown previews, the preview beside the
- * options from 560 px, by giving its grid that rule's class in the page (nothing in the product does); `beside` false
- * puts the built class back.
- */
-export async function previewBeside(page: Page, id: string, beside: boolean): Promise<void> {
-  await previewIn(page, id).evaluate((preview, on) => {
-    const grid = preview.parentElement!;
-    grid.dataset.lookBuilt ??= grid.className;
-    grid.className = on ? 'grid min-w-0 gap-2 @min-[560px]:grid-cols-2 @min-[560px]:items-start' : grid.dataset.lookBuilt;
-  }, beside);
-}
-
-/** The app's theme set (Settings' own command), and drawn. */
-export async function themeOf(maws: MawsLaunch, theme: 'light' | 'dark'): Promise<void> {
-  const set = await maws.page.evaluate((t) => window.maws.invoke('settings.set' as never, { theme: t } as never), theme);
-  expect((set as { ok: boolean }).ok, `the ${theme} theme set`).toBe(true);
-  await expect(maws.page.locator('html')).toHaveAttribute('data-theme', theme);
-}
-
-// ---- a question's placed files (the question sheet's C9, Track V; docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
-// §I7 10 to 12, E19) ----------------------------------------------------------------------------------------------------
-// The question of test/support/sheet-files.ts (a picture and a recording placed in its context, a second recording in its
-// list), seeded with its files' bytes; the steps below put the side sheet's card in each state the owner is shown, and
-// assert it.
-const contextIn = (page: Page, id: string): Locator => cardOf(page, id).locator('[data-sheet-markdown]').first();
-
-/** §I7's picture 10: the picture drawn in the text at its size, the recording beside it a tile that has loaded nothing. */
-export async function placedAtRest(page: Page, id: string): Promise<void> {
-  const picture = contextIn(page, id).locator('[data-attached-as="placed"] img');
-  await expect(picture, 'the picture drawn where it was placed').toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
-  await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
-  await expect(contextIn(page, id).getByRole('button', { name: /^Play / }), 'the recording a tile where it was placed').toBeVisible();
-  await expect(contextIn(page, id).locator('video')).toHaveCount(0);
-  await cardOf(page, id).evaluate((card) => card.scrollIntoView({ block: 'start' }));
-}
-
-/**
- * §I7's picture 11: the placed recording pressed and playing, from an address the app made. The recording is a second
- * long and would end before the picture is taken, so the step sets its player to loop in the page; nothing in the
- * product does.
- */
-export async function placedPlaying(page: Page, id: string): Promise<void> {
-  await contextIn(page, id).getByRole('button', { name: /^Play / }).click();
-  const video = contextIn(page, id).locator('video');
-  await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
-  await video.evaluate((element: HTMLVideoElement) => {
-    element.loop = true;
-    return element.play();
-  });
-  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState >= 2 && element.currentTime > 0 && !element.paused), { timeout: 10_000, message: 'the recording plays' }).toBe(true);
-}
-
-/** §I7's picture 12: the row of the recording not placed, opened, its file part's tile shown and in view. */
-export async function listedOpened(page: Page, id: string): Promise<void> {
-  const row = cardOf(page, id).locator('[data-sheet-reference]');
-  await expect(row).toHaveCount(1);
-  const head = row.getByRole('button').first();
-  await expect(head).toHaveText(/^recordings\/run\.\w+\s*video$/);
-  await head.click();
-  await expect(head).toHaveAttribute('aria-expanded', 'true');
-  await expect(row.locator('[data-reference-body="video"]').getByRole('button', { name: /^Play / })).toBeVisible({ timeout: 10_000 });
-  await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
 }

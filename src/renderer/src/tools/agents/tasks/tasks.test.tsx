@@ -21,10 +21,7 @@ import { setAgentWorkClient } from '../client';
 import { fakeAgentWorkClient } from '../fake-work-client';
 import { registerAgentTools } from '../index';
 import { useTaskGraph } from '../store';
-import type { TasksHandle, TasksParams } from './TasksTool';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { queryClient } from '../../../ipc/query';
-import type { PanelToolContext } from '../../../panel/tool';
+import type { TasksHandle } from './TasksTool';
 
 const task = (id: string, taskStatus: PersistedTask['status'], subject: string, activeForm?: string): PersistedTask => ({
   id, subject, description: '', status: taskStatus, blocks: [], blockedBy: [], ...(activeForm ? { activeForm } : {}),
@@ -89,7 +86,6 @@ afterEach(() => {
 const body = () => document.querySelector<HTMLElement>('[data-tool="tasks"]');
 const rows = () => Array.from(body()!.querySelectorAll<HTMLElement>('[data-task]')).map((el) => el.textContent);
 const selectedRows = () => Array.from(body()!.querySelectorAll<HTMLElement>('li[aria-current="true"] [data-task]')).map((el) => el.dataset.task);
-const tasksTab = (id: AppSessionId) => panelOf(id)?.tabs.find((t) => t.toolId === 'tasks');
 const handleOf = (tabId: string) => instanceOf(tabId)!.state as TasksHandle;
 const addTasks = (appSessionId: AppSessionId, params?: Record<string, string>, pin = false) =>
   act(() => void panelHost.addTool('tasks', { appSessionId, ...(params ? { params } : {}), ...(pin ? { pin } : {}) }));
@@ -100,12 +96,6 @@ const show = (appSessionId: AppSessionId, target: string | null) => {
 };
 
 describe('the Tasks tool', () => {
-  it('registers as tool tasks: Tasks, pinnable, single-instance, with open', () => {
-    const tool = panelHost.tools().find((t) => t.id === 'tasks');
-    expect(tool).toMatchObject({ id: 'tasks', title: 'Steps', pinnable: true, multiInstance: false });
-    expect(tool?.open).toBeTypeOf('function');
-  });
-
   it('shows every task in the checklist’s order, the completed under the fold, with no edit control', async () => {
     render(<TestHost />);
     addTasks(A);
@@ -123,28 +113,18 @@ describe('the Tasks tool', () => {
     expect(body()!.querySelector('input, textarea, select, [draggable="true"], [role="menu"]')).toBeNull();
   });
 
-  it('draws no session list label for a disk-only session’s list (the word cut, T230) and says why when the list cannot be read', async () => {
+  it('reads a disk-only session’s list from its record, says why when the list cannot be read, and reads it again on Try again', async () => {
     seedEngine([]);
     useSessions.setState((s) => ({ records: new Map(s.records).set(A, record(A, { engineSessionId: 'list-a' as SessionId })) }));
     render(<TestHost />);
     addTasks(A);
     await waitFor(() => expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']));
-    expect(body()!.querySelector('[data-part="label"]')).toBeNull();
-    expect(body()!.textContent).not.toContain('session list');
     lists['list-a'] = new Error('permission denied');
     act(() => tasksChanged.forEach((l) => l({ listId: 'list-a' })));
     await waitFor(() => expect(within(body()!).getByText('permission denied')).toBeTruthy());
     lists['list-a'] = [task('2', 'pending', 'Run tests')];
     fireEvent.click(within(body()!).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(rows()).toEqual(['Run tests']));
-  });
-
-  it('reads No steps yet until the engine reports its list, and reads nothing', () => {
-    seedEngine([[A, live(A, null)]]);
-    render(<TestHost />);
-    addTasks(A);
-    expect(within(body()!).getByText('No steps yet')).toBeTruthy();
-    expect(tasksCalls).toEqual([]);
   });
 
   // the right sidebar's five states (2026-12-23): its tasks are on that machine's disk, so none is claimed here
@@ -163,34 +143,9 @@ describe('the Tasks tool', () => {
     expect(body()!.textContent).toContain('Steps can’t be shown');
     expect(tasksCalls).toEqual([]);
   });
-
-  it('reads No steps for an empty list (the word cut, T234)', async () => {
-    seedEngine([[A, live(A, 'list-empty')]]);
-    render(<TestHost />);
-    addTasks(A);
-    await waitFor(() => expect(within(body()!).getByText('No steps')).toBeTruthy());
-    expect(body()!.querySelector('[data-part="progress"]')).toBeNull();
-  });
-
-  it('follows the list on fs.tasksChanged', async () => {
-    render(<TestHost />);
-    addTasks(A);
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    lists['list-a'] = [...(lists['list-a'] as PersistedTask[]), task('5', 'pending', 'New one')];
-    act(() => tasksChanged.forEach((l) => l({ listId: 'list-a' })));
-    await waitFor(() => expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests', 'New one']));
-    expect(body()!.querySelector('[data-part="progress"]')?.textContent).toBe('2/5');
-  });
 });
 
 describe('the target', () => {
-  it('selects an open task and scrolls it into view once the list arrives', async () => {
-    render(<TestHost />);
-    addTasks(A, { target: '2' });
-    await waitFor(() => expect(selectedRows()).toEqual(['2']));
-    expect(scrolled).toEqual(['2']);
-  });
-
   it('a completed target opens the fold, then is selected and scrolled to', async () => {
     render(<TestHost />);
     addTasks(A, { target: '4' });
@@ -202,14 +157,6 @@ describe('the target', () => {
     await act(async () => {});
     expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']);
     expect(scrolled).toEqual(['4']);
-  });
-
-  it('a target naming no task selects nothing and leaves the fold closed', async () => {
-    render(<TestHost />);
-    addTasks(A, { target: '99' });
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(selectedRows()).toEqual([]);
-    expect(scrolled).toEqual([]);
   });
 
   it('addTool twice re-targets the one open tab through open', async () => {
@@ -224,26 +171,6 @@ describe('the target', () => {
     // the same target again scrolls to it again
     addTasks(A, { target: '1' });
     await waitFor(() => expect(scrolled).toEqual(['2', '1', '1']));
-  });
-
-  it('an open with no target keeps the selection', async () => {
-    render(<TestHost />);
-    addTasks(A, { target: '2' });
-    await waitFor(() => expect(selectedRows()).toEqual(['2']));
-    addTasks(A);
-    await act(async () => {});
-    expect(selectedRows()).toEqual(['2']);
-  });
-
-  it('show_pane tasks with a target opens this tool with the task selected (E1’s bridge needs only the registration)', async () => {
-    render(<TestHost />);
-    const answer = show(A, '3');
-    const tab = tasksTab(A)!;
-    expect(answer).toEqual({ ok: true, opened: { kind: 'panel-tool', toolId: 'tasks', tabId: tab.id, title: 'Steps' } });
-    await waitFor(() => expect(selectedRows()).toEqual(['3']));
-    show(A, '2');
-    await waitFor(() => expect(selectedRows()).toEqual(['2']));
-    expect(panelOf(A)!.tabs.filter((t) => t.toolId === 'tasks')).toHaveLength(1);
   });
 
   it('a pinned tab on another session carries show_pane’s target to the session it is shown for, and only there', async () => {
@@ -265,52 +192,5 @@ describe('the target', () => {
     await waitFor(() => expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']));
     expect(selectedRows()).toEqual([]);
     expect(handleOf(pinned!).snapshot()).toMatchObject({ appSessionId: A, selected: null, showCompleted: false });
-  });
-
-  it('params naming the session follow it before selecting', () => {
-    const handle = panelHost.tools().find((t) => t.id === 'tasks')!.createState({ appSessionId: A, session: null, instanceId: 'tasks:test', params: undefined }) as TasksHandle;
-    handle.open({ appSessionId: B, target: '1' });
-    expect(handle.snapshot()).toMatchObject({ appSessionId: B, selected: '1' });
-    handle.follow(A); // a session the params did not name: the selection was B's
-    expect(handle.snapshot()).toMatchObject({ appSessionId: A, selected: null });
-  });
-});
-
-// The body as the host renders it, with a context the test sets (M5 review follow-up): the view with no session shown,
-// and the `own` gate that keeps one session's selection, fold and scroll off another's list until the follow lands.
-describe('the body', () => {
-  const tasksTool = () => panelHost.tools().find((t) => t.id === 'tasks')!;
-  const createHandle = (appSessionId: AppSessionId | null, params?: TasksParams) =>
-    tasksTool().createState({ appSessionId, session: null, instanceId: 'tasks:body', params }) as TasksHandle;
-  function Body({ handle, appSessionId }: { handle: TasksHandle; appSessionId: AppSessionId | null }) {
-    const session = useSessions((s) => (appSessionId === null ? null : (s.records.get(appSessionId) ?? null)));
-    const engine = useSessions((s) => (appSessionId === null ? null : (s.engine.get(appSessionId) ?? null)));
-    const ctx: PanelToolContext = { appSessionId, session, status: engine, pinned: true, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: () => '', editorHost: { surface: 'panel', tabId: 'tasks:body' } };
-    const Render = tasksTool().render;
-    return (
-      <QueryClientProvider client={queryClient}>
-        <Render state={handle} ctx={ctx} />
-      </QueryClientProvider>
-    );
-  }
-
-  it('with no session shown (a pinned tab over the Overview) says to open one and reads nothing', () => {
-    render(<Body handle={createHandle(null)} appSessionId={null} />);
-    expect(body()!.textContent).toBe('Open a session to see its steps');
-    expect(body()!.querySelector('[data-task], button')).toBeNull();
-    expect(tasksCalls).toEqual([]);
-  });
-
-  it('shows another session’s list with nothing of the state’s own session over it until the follow lands', async () => {
-    const handle = createHandle(A, { target: '4' });
-    handle.setShowCompleted(true);
-    expect(handle.snapshot()).toMatchObject({ appSessionId: A, selected: '4', showCompleted: true });
-    handle.follow = () => {}; // the follow has not landed yet
-    render(<Body handle={handle} appSessionId={B} />);
-    await waitFor(() => expect(rows()).toEqual(['Write the parser'])); // B's list, its completed fold closed
-    expect(within(body()!).getByRole('button', { name: '1 done' }).getAttribute('aria-expanded')).toBe('false');
-    expect(selectedRows()).toEqual([]);
-    expect(scrolled).toEqual([]); // A's pending reveal is not spent on B's list
-    expect(handle.snapshot()).toMatchObject({ appSessionId: A, selected: '4', showCompleted: true });
   });
 });

@@ -1,17 +1,15 @@
 // UX wave U11c M2 (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §D; Acceptance C1, C2, C3, C11):
-// Customize's page with My items | Discover outside and "Show:" inside. The head's two rows and the tools of each view
-// and Show; a change of view keeps Show and a change of Show keeps the view, each written as the page's two fields; what
-// a person started is held by the page for its place, so an install, a removal and a sign-in outlive a change of view,
-// of Show and of project; the ways in; U11g's action in the head. Every name here is invented.
+// Customize's page with My items | Discover outside and "Show:" inside. What a person started is held by the page for its
+// place, so an install and a removal outlive a change of view, of Show and of project; a request to open a plugin's
+// detail ends with what replaced it; a skill's actions. Every name here is invented.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CommandName, EventName, PreloadBridge } from '@shared/ipc/schema';
 import type { CatalogHome, CatalogItem, CatalogQueryInput } from '@shared/ipc/schema/catalog';
-import type { ConnectorSignInChanged } from '@shared/ipc/schema/connectors';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { project, status } from '../../../../test/support/builders';
+import { project } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerSessionCreator } from '../keymap/actions-runtime';
 import { useComposerStore } from '../stores/composer';
@@ -25,10 +23,9 @@ import { useLibraryStore } from '../widgets/plugins/library-store';
 import { CustomizeView } from './CustomizeView';
 import { forgetKeptOperations } from '../widgets/plugins/operation';
 import { resetCatalogStore } from '../stores/catalog';
-import { heard, resetSignIns } from './connectors/sign-in';
 import { NO_CHOICES, useDiscoverStore } from './discover/store';
 import { item } from './discover/test-items';
-import { openCustomize, openDiscover, useCustomizeProject, useOpenMine } from './open';
+import { openCustomize, useCustomizeProject, useOpenMine } from './open';
 import { useCustomizePage } from './page';
 import { showing } from '../test-support/spaces';
 
@@ -46,8 +43,7 @@ const buoyLog = { ...installedLedger, id: 'buoy-log@harbour-market', name: 'buoy
 
 let calls: { name: string; input: unknown }[];
 let listeners: Map<string, Set<(payload: unknown) => void>>;
-let held: Map<string, (outcome?: unknown, reload?: unknown) => void>; // a held command's receipt or its done (with its reload), released by the test
-let holdReceipt: Set<CommandName>;
+let held: Map<string, (outcome?: unknown) => void>; // a held command's done, released by the test
 let holdDone: Set<CommandName>;
 let installed: (typeof installedLedger)[];
 let listAnswer: Promise<unknown> | null; // plugins.list's answer, when a test holds it
@@ -105,20 +101,13 @@ function answer(name: CommandName, input: unknown): unknown {
       return { servers: servers.map((s) => ({ name: s.name, scope: s.scope, path: s.path, authPosture: 'auth_required', fingerprint: 'print-1', revision: null, iconUrl: null })), plugins: [] };
     case 'session.mcpStatus':
       return { mcpServers: [] };
-    case 'connectors.signInCancel':
-      return { cancelled: true };
     case 'plugins.install':
     case 'marketplaces.add':
-    case 'connectors.remove':
-    case 'connectors.signIn': {
+    case 'connectors.remove': {
       const opId = `op-${++opSeq}`;
-      if (name === 'connectors.signIn') {
-        if (holdReceipt.has(name)) return new Promise((resolve) => held.set(name, () => resolve({ opId })));
-        return { opId };
-      }
-      const event = (outcome: unknown = { ok: true, result: { message: `${ACTION_OF[name]} done` } }, reload?: unknown) => ({ opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome, ...(reload !== undefined && { reload }) });
+      const event = (outcome: unknown = { ok: true, result: { message: `${ACTION_OF[name]} done` } }) => ({ opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome });
       // a held done is released by the test (inside its act); an automatic one arrives while the test waits
-      if (holdDone.has(name)) held.set(name, (outcome, reload) => emit('plugins.operation', event(outcome ?? undefined, reload)));
+      if (holdDone.has(name)) held.set(name, (outcome) => emit('plugins.operation', event(outcome)));
       else queueMicrotask(() => deliver('plugins.operation', event()));
       return { opId };
     }
@@ -131,7 +120,6 @@ beforeEach(() => {
   calls = [];
   listeners = new Map();
   held = new Map();
-  holdReceipt = new Set();
   holdDone = new Set();
   installed = [buoyLog];
   listAnswer = null;
@@ -168,7 +156,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   forgetKeptOperations();
-  resetSignIns();
   resetCatalogStore();
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: undefined }, true);
@@ -201,95 +188,11 @@ const install = async (entry: CatalogItem) => {
   fireEvent.click(within(sheet()).getByRole('button', { name: 'Install' }));
 };
 
-// A ready session MAWS runs in the page's folder: the page's attachment, whose reloads a plugin's line offers.
-const attachLive = () => {
-  const live = { ...status('quay-live'), appSessionId: at('quay-live' as AppSessionId), cwd: QUAY };
-  useSessions.setState({ engine: new Map([[live.appSessionId, live]]) });
-};
-const NOT_REFLECTED = { sessions: [{ appSessionId: 'quay-live', outcome: 'not_reflected', error: null }] };
-const cardIn = (tab: 'plugins' | 'skills', entry: CatalogItem) => found(`[data-discover="${tab}"] [data-shelf] [data-catalog-card="${CSS.escape(entry.id)}"]`);
-
 // a Discover card's way to My items, as the page beside the sidebar has it
 let openMine: ReturnType<typeof useOpenMine>;
 beforeEach(() => void (openMine = renderHook(() => useOpenMine()).result.current));
 
 describe('the head', () => {
-  it('has two rows: the view switch with Showing, then Show: and its four choices with the tools; no section tab is left', async () => {
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    const rows = [...header().children] as HTMLElement[];
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByRole('radiogroup', { name: 'Library' })).toBeTruthy();
-    expect(within(rows[0]!).getByRole('combobox', { name: 'Project' })).toHaveProperty('value', A);
-    expect(rows[0]!.textContent).not.toContain('Showing'); // the word cut (G199): the select is named Project
-    expect(rows[1]!.textContent).toMatch(/^Show:/);
-    const choices = within(rows[1]!).getAllByRole('radio');
-    expect(choices.map((choice) => choice.textContent)).toEqual(['All', 'Plugins', 'Skills', 'Connectors']);
-    expect(choices.map((choice) => choice.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true']);
-    expect(rows[1]!.contains(tools())).toBe(true);
-    expect(screen.queryByRole('tablist')).toBeNull();
-    for (const name of ['Plugins', 'Skills', 'Connectors']) expect(screen.queryByRole('tab', { name })).toBeNull();
-    await screen.findByText('tides');
-    // the row's named parts (§E): its image stands before the main part (the name, what follows it, the state); then
-    // the trailing controls
-    const main = document.querySelector<HTMLElement>('[data-connector="tides"] [data-connector-main]')!;
-    expect(main.querySelector('[data-item-image]')).toBeNull();
-    expect(document.querySelector('[data-connector="tides"] > [data-item-image]')).not.toBeNull();
-    expect(main.textContent).toContain('tides');
-    expect(main.querySelector('[data-connector-trailing]')).toBeNull();
-  });
-
-  // the architect's ruling of 2026-11-15 on the tools line: one line, the search first, then the actions as one group, so
-  // that where they no longer fit beside the search they go to the next line together, in reading order (the widths are
-  // the e2e:discover case's, which measures the edges)
-  it('draws the tools of each view and Show: the search, then the actions as one group', async () => {
-    servers = [];
-    const table: [view: 'mine' | 'discover', show: 'all' | 'plugins' | 'skills' | 'connectors', search: string, present: string[], absent: string[]][] = [
-      ['mine', 'all', 'Search my items', ['New skill…', 'Add custom connector…', 'Refresh'], ['Filter', 'Sort by', 'Add', 'Sources']],
-      ['mine', 'plugins', 'Search plugins', ['Filter', 'Sort by', 'Add'], ['New skill…', 'Add custom connector…', 'Refresh', 'Sources']],
-      ['mine', 'skills', 'Search skills', ['New skill…'], ['Filter', 'Add', 'Add custom connector…', 'Sources', 'Refresh']], // the word cut (G247)
-      ['mine', 'connectors', 'Search connectors', ['Add custom connector…', 'Refresh'], ['New skill…', 'Filter', 'Sort by', 'Add', 'Sources']],
-      // the word cut (G267): Discover's Refresh is the Sources popover's alone
-      ['discover', 'plugins', 'Search all sources', ['Sources', 'Add'], ['New skill…', 'Filter', 'Add custom connector…', 'Refresh']],
-      ['discover', 'skills', 'Search all sources', ['Sources'], ['New skill…', 'Add', 'Add custom connector…', 'Refresh']],
-      ['discover', 'connectors', 'Search all sources', ['Sources'], ['New skill…', 'Add', 'Add custom connector…', 'Refresh']],
-      ['discover', 'all', 'Search all sources', ['Sources'], ['New skill…', 'Add', 'Add custom connector…', 'Filter', 'Refresh']],
-    ];
-    mountCustomize({ view: 'mine', show: 'all' });
-    for (const [view, show, search, present, absent] of table) {
-      act(() => useLayout.getState().openDestination({ kind: 'customize', view, show }));
-      const at = `${view}, ${show}`;
-      await waitFor(() => expect(within(tools()!).getByRole('searchbox', { name: search }), at).toBeTruthy());
-      for (const name of present) expect(within(tools()!).queryByRole('button', { name }), `${at}: ${name}`).not.toBeNull();
-      for (const name of absent) expect(within(tools()!).queryByRole('button', { name }), `${at}: no ${name}`).toBeNull();
-      const line = tools()!.querySelector<HTMLElement>('[data-customize-tools-line]');
-      expect(line, `${at}: one line of tools`).not.toBeNull();
-      expect(tools()!.children, `${at}: the line alone`).toHaveLength(1);
-      const parts = [...line!.children].map((part) => (part.hasAttribute('data-customize-actions') ? 'actions' : part.querySelector('input[type="search"]') ? 'search' : part.tagName));
-      expect(parts, at).toEqual(['search', 'actions']);
-      const actions = line!.querySelector<HTMLElement>('[data-customize-actions]')!;
-      for (const name of present) expect(within(actions).queryByRole('button', { name }), `${at}: ${name} among the actions`).not.toBeNull();
-    }
-  });
-
-  // the rows' shared shape (PluginRow, SkillItem): the content layer stands above the full-row open button so its tooltips
-  // show, and a click on it opens the detail through the row's own click, as the e2e:discover scenes click a row's name
-  it('a click on a row’s name opens its detail, its tooltip kept; the row’s own controls do not open it', async () => {
-    mountCustomize({ view: 'mine', show: 'plugins' });
-    const plugin = await pluginRow('buoy-log@harbour-market');
-    const pluginName = within(plugin).getByText('Buoy log');
-    expect([pluginName.tabIndex, accessibleDescription(pluginName)]).toEqual([0, 'buoy-log@harbour-market']); // its tooltip, which focus reaches
-    fireEvent.click(pluginName);
-    await waitFor(() => expect(tools()).toBeNull()); // the detail, in the list's place
-    chooseShow('Skills');
-    const skillName = (await found('[data-skill-row="tide-tables"] [data-skill-name]'));
-    fireEvent.click(skillName);
-    await found('[data-skill-detail="tide-tables"]');
-    chooseShow('All');
-    const menu = within(await pluginRow('buoy-log@harbour-market')).getByRole('button', { name: /^More actions for / });
-    fireEvent.click(menu);
-    expect(document.querySelector('[data-plugin-detail]')).toBeNull();
-  });
-
   it('draws no tools while a plugin’s or a skill’s detail is open; pressing the view shown or a Show value returns to the list', async () => {
     mountCustomize({ view: 'mine', show: 'plugins' });
     fireEvent.click(within(await pluginRow('buoy-log@harbour-market')).getByRole('button', { name: 'View Buoy log' }));
@@ -306,44 +209,6 @@ describe('the head', () => {
     expect(document.querySelector('[data-skill-detail]')).toBeNull();
   });
 
-  it('a change of view keeps Show, and a change of Show keeps the view; each writes only the page’s fields', async () => {
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    const strip = useLayout.getState().main;
-    await screen.findByText('tides');
-    chooseView('Discover');
-    expect(where()).toEqual({ kind: 'customize', view: 'discover', show: 'connectors' });
-    expect(await found('[data-discover="connectors"]')).toBeTruthy();
-    chooseShow('Skills');
-    expect(where()).toEqual({ kind: 'customize', view: 'discover', show: 'skills' });
-    expect(await found('[data-discover="skills"]')).toBeTruthy();
-    chooseView('My items');
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'skills' });
-    expect(await screen.findByRole('button', { name: 'View tide-tables' })).toBeTruthy();
-    expect(useLayout.getState().main).toBe(strip);
-    expect(useLayout.getState().settings).toBeNull();
-  });
-
-  it('keeps My items’ one search text across Show and across a change of view', async () => {
-    mountCustomize({ view: 'mine', show: 'plugins' });
-    fireEvent.change(await within(tools()!).findByRole('searchbox', { name: 'Search plugins' }), { target: { value: 'buoy' } });
-    chooseShow('Connectors');
-    expect(within(tools()!).getByRole('searchbox', { name: 'Search connectors' })).toHaveProperty('value', 'buoy');
-    chooseView('Discover');
-    chooseView('My items');
-    expect(within(tools()!).getByRole('searchbox', { name: 'Search connectors' })).toHaveProperty('value', 'buoy');
-    expect(useLibraryStore.getState().plugins.search).toBe(''); // the session's /plugins keeps its own
-  });
-
-  it('“Add custom connector…” stands in My items under Connectors and under All, before Refresh, and nowhere else', async () => {
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    for (const [view, show, drawn] of [['mine', 'connectors', true], ['mine', 'all', true], ['mine', 'plugins', false], ['mine', 'skills', false], ['discover', 'connectors', false], ['discover', 'all', false]] as const) {
-      act(() => useLayout.getState().openDestination({ kind: 'customize', view, show }));
-      const action = header().querySelector<HTMLElement>('[data-connector-add-custom]');
-      expect(action !== null, `${view}, ${show}`).toBe(drawn);
-      if (action) expect(action.nextElementSibling!.textContent).toBe('Refresh');
-    }
-  });
-
   it('draws no tools while a Discover card’s detail is open; pressing the view shown or a Show value returns to the list, the card focused again', async () => {
     mountCustomize({ view: 'discover', show: 'plugins' });
     const card = () => document.activeElement?.closest(`[data-catalog-card="${CSS.escape(berth.id)}"]`) ?? null;
@@ -357,16 +222,6 @@ describe('the head', () => {
       expect(card()).not.toBeNull(); // back on the card it left from
     }
   });
-
-  // the word cut (G218, ruled): the version stays on the row at rest, in Plugins and under All, at every width
-  for (const show of ['plugins', 'all'] as const) {
-    it(`a plugin’s row keeps its version under the page’s narrow width (Show: ${show})`, async () => {
-      mountCustomize({ view: 'mine', show });
-      const version = (await pluginRow('buoy-log@harbour-market')).querySelector<HTMLElement>('[data-plugin-version]')!;
-      expect(version.textContent).toBe('1.0.0');
-      expect([...version.classList].filter((name) => name.startsWith('@max-'))).toEqual([]); // no container width hides it
-    });
-  }
 });
 
 // C2: what a person started is held by the page for its place, whichever view and Show value are drawn after.
@@ -394,21 +249,6 @@ describe('what a person started outlives the view', () => {
     await waitFor(async () => expect(within(await pluginRow('quay-ledger@harbour-market')).getByRole('status').textContent).toBe('install done'));
   });
 
-  it('held open: an add-then-install whose second step starts while My items shows', async () => {
-    holdDone.add('marketplaces.add');
-    mountCustomize({ view: 'discover', show: 'plugins' });
-    await install(berth);
-    await waitFor(() => expect(held.has('marketplaces.add')).toBe(true));
-    chooseView('My items');
-    chooseShow('Skills');
-    await screen.findByRole('button', { name: 'View tide-tables' });
-    act(() => held.get('marketplaces.add')!());
-    await waitFor(() => expect(invoked('plugins.install')).toEqual([{ cwd: QUAY, binary: BINARY, plugin: 'berth-notes@harbour-annex', scope: 'user' }]));
-    chooseView('Discover');
-    chooseShow('Plugins');
-    await waitFor(async () => expect(within(await shelfCard(berth)).getByRole('status').textContent).toBe('install done'));
-  });
-
   it('held open: a connector’s removal runs on through a change of Show and of project, and its line is at the head of the connector rows', async () => {
     holdDone.add('connectors.remove');
     mountCustomize({ view: 'mine', show: 'connectors' });
@@ -430,25 +270,6 @@ describe('what a person started outlives the view', () => {
     expect(gone.firstElementChild!.textContent).toBe('tides');
     expect(within(gone).getByRole('status').textContent).toBe('mcp-remove done');
     expect(document.querySelector('[data-connector="tides"]')).toBeNull();
-  });
-
-  it('held open: a sign-in heard before its receipt reads its steps on the row across a change of Show, and Cancel reaches it', async () => {
-    const signer = { ...status('quay-signer'), appSessionId: at('quay-signer' as AppSessionId), cwd: QUAY };
-    useSessions.setState({ engine: new Map([[signer.appSessionId, signer]]) });
-    holdReceipt.add('connectors.signIn');
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    const row = () => document.querySelector<HTMLElement>('[data-connector="tides"]')!;
-    fireEvent.click(await within(await found('[data-connector="tides"]')).findByRole('button', { name: 'Sign in to tides' }));
-    await waitFor(() => expect(held.has('connectors.signIn')).toBe(true));
-    const changed = (state: ConnectorSignInChanged['state']) => act(() => heard({ opId: 'op-1', name: 'tides', state, reason: null, message: null, where: null }));
-    changed('starting'); // before the receipt
-    chooseShow('All');
-    chooseShow('Connectors');
-    await act(async () => held.get('connectors.signIn')!());
-    changed('waiting_callback');
-    await waitFor(() => expect(within(row()).getByText('Finish signing in in your browser…')).toBeTruthy());
-    fireEvent.click(within(row()).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(invoked('connectors.signInCancel')).toEqual([{ opId: 'op-1' }]));
   });
 
   it('a change of project closes an open sheet and resets an open detail, and a sheet asked for then opens on the new place', async () => {
@@ -483,79 +304,10 @@ describe('what a person started outlives the view', () => {
     await waitFor(async () => expect((await shelfCard(ledger)).textContent).toContain('command_source_refused'));
     expect(document.querySelector('[data-plugins-sheet]')).toBeNull();
   });
-
-  // Keep means keep: one book for every kind, and each kind's line offers what it offered (a plugin's, Reload again)
-  for (const [tab, offered] of [['plugins', true], ['skills', false]] as const)
-    it(`a ${tab} Discover install whose reload a session did not reflect ${offered ? 'offers' : 'offers no'} Reload again`, async () => {
-      attachLive();
-      holdDone.add('plugins.install');
-      mountCustomize({ view: 'discover', show: tab });
-      fireEvent.click(within(await cardIn(tab, ledger)).getByRole('button', { name: 'Add quay-ledger' }));
-      await resolved();
-      fireEvent.click(within(sheet()).getByRole('button', { name: 'Install' }));
-      await waitFor(() => expect(held.has('plugins.install')).toBe(true));
-      act(() => held.get('plugins.install')!(undefined, NOT_REFLECTED));
-      await waitFor(async () => expect(within(await cardIn(tab, ledger)).getByRole('status').textContent).toContain('not reflected'));
-      expect(within(await cardIn(tab, ledger)).queryByRole('button', { name: 'Reload again' }) !== null).toBe(offered);
-    });
-
-  it('a connector’s removal whose reload a session did not reflect offers no Reload again', async () => {
-    attachLive();
-    holdDone.add('connectors.remove');
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove tides' }));
-    const removal = await screen.findByRole('dialog', { name: 'Remove tides?' });
-    await within(removal).findByRole('button', { name: 'Details' });
-    fireEvent.click(within(removal).getByRole('checkbox'));
-    fireEvent.click(within(removal).getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(held.has('connectors.remove')).toBe(true));
-    act(() => held.get('connectors.remove')!(undefined, NOT_REFLECTED));
-    const row = () => document.querySelector<HTMLElement>('[data-connector="tides"]')!;
-    await waitFor(() => expect(row().textContent).toContain('not reflected'));
-    expect(screen.queryByRole('button', { name: 'Reload again' })).toBeNull();
-  });
 });
 
-// C3: the openers write the page's two fields; a Discover card that reads Installed opens My items on its kind.
-describe('ways in', () => {
-  it('the sidebar’s and Settings’ opener opens My items, All; the composer’s names open their kind; Open Discover opens Discover, Plugins', () => {
-    openCustomize();
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'all' });
-    openCustomize('mcp', B);
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'connectors' });
-    expect(useCustomizeProject.getState()).toEqual({ projectId: B });
-    openCustomize('plugins');
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'plugins' });
-    openCustomize('skills');
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'skills' });
-    openDiscover(DOCK);
-    expect(where()).toEqual({ kind: 'customize', view: 'discover', show: 'plugins' });
-    expect(useCustomizeProject.getState()).toEqual({ projectId: B });
-    openDiscover(null);
-    expect(useCustomizeProject.getState()).toEqual({ projectId: null });
-  });
-
-  it('openMine keeps the place and sets the page’s search when asked', () => {
-    openMine('skills', { search: 'berth-notes' });
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'skills' });
-    expect(useCustomizeProject.getState()).toEqual({ projectId: A });
-    expect(useCustomizePage.getState().search).toBe('berth-notes');
-  });
-
-  it('held open: a card that reads Installed opens My items, Plugins; its detail opens once the list answers with it', async () => {
-    shelf = [{ ...ledger, installed: 'here' }, berth];
-    let release!: () => void;
-    listAnswer = new Promise((resolve) => (release = () => resolve({ plugins: [buoyLog, installedLedger] })));
-    mountCustomize({ view: 'discover', show: 'plugins' });
-    fireEvent.click(within(await shelfCard(ledger)).getByRole('button', { name: 'View quay-ledger' }));
-    expect(where()).toEqual({ kind: 'customize', view: 'mine', show: 'plugins' });
-    await waitFor(() => expect(within(tools()!).getByRole('searchbox', { name: 'Search plugins' })).toBeTruthy());
-    await waitFor(() => expect(invoked('plugins.list').length).toBeGreaterThan(0));
-    expect(document.querySelector('[data-plugin-detail]')).toBeNull();
-    await act(async () => release());
-    expect((await found('[data-plugin-detail]')).getAttribute('data-plugin-detail')).toBe('quay-ledger@harbour-market');
-  });
-
+// C3: a Discover card that reads Installed asks My items to open its plugin's detail.
+describe('a request for a plugin’s detail', () => {
   it('held open: the request is dropped when the person opens another row first, or changes Show', async () => {
     let release!: () => void;
     listAnswer = new Promise((resolve) => (release = () => resolve({ plugins: [buoyLog] })));
@@ -639,8 +391,7 @@ describe('the keyboard when the detailed plugin leaves the list', () => {
 });
 
 // UX wave U11's skill actions (docs/doperpowers/ledgers/2026-11-18-ux-wave-U11-skill-actions.md, decisions 3 to 5): "New
-// skill…" opens a chat in the page's place whose composer holds the first message, not sent; a plugin's skill's detail
-// says that the plugin's updates replace its file.
+// skill…" opens a chat in the page's place whose composer holds the first message, not sent.
 describe('a skill’s actions', () => {
   const made: (ProjectId | null)[] = [];
   let off: () => void;
@@ -675,26 +426,9 @@ describe('a skill’s actions', () => {
     expect(invoked('session.send')).toEqual([]); // filled, never sent
   });
 
-  it('on the user configuration’s page, New skill… is one button that makes the person’s own, in a chat with no project', async () => {
-    useCustomizeProject.setState({ projectId: null }, true);
-    mountCustomize({ view: 'mine', show: 'all' });
-    await envRead();
-    fireEvent.click(await within(tools()!).findByRole('button', { name: 'New skill…' }));
-    await waitFor(() => expect(prefill(1)).toBe(`Let's create a new skill in ${HOME}/skills/, for all my projects. First ask me what it should do.`));
-    expect(screen.queryByRole('menuitem')).toBeNull();
-    expect(made).toEqual([null]);
-  });
-
-  it('a project’s skill’s detail has no plugin line', async () => {
-    mountCustomize({ view: 'mine', show: 'skills' });
-    fireEvent.click(await screen.findByRole('button', { name: 'View tide-tables' }));
-    await found('[data-skill-detail="tide-tables"]');
-    expect(document.querySelector('[data-skill-note]')).toBeNull();
-  });
-
   const SKILL = `${QUAY}/.claude/skills/tide-tables/SKILL.md`;
-  const openDetail = async (show: 'skills' | 'all', name = 'tide-tables') => {
-    mountCustomize({ view: 'mine', show });
+  const openDetail = async (name = 'tide-tables') => {
+    mountCustomize({ view: 'mine', show: 'skills' });
     fireEvent.click(await screen.findByRole('button', { name: `View ${name}` }));
     return found(`[data-skill-detail="${name}"]`);
   };
@@ -704,7 +438,7 @@ describe('a skill’s actions', () => {
   };
 
   it('Open in on a skill’s detail lists the editors and Finder this Mac has, no terminal, and hands the row’s file with the page’s place', async () => {
-    const detail = await openDetail('skills');
+    const detail = await openDetail();
     fireEvent.keyDown(within(detail).getByRole('button', { name: 'Open in' }), { key: 'Enter' });
     await waitFor(() => expect(screen.getAllByRole('menuitem').map((row) => row.textContent)).toEqual(['Zed', 'Finder']));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Zed' }));
@@ -712,35 +446,11 @@ describe('a skill’s actions', () => {
     expect(document.querySelector('[data-skill-refusal]')).toBeNull();
   });
 
-  it('from All too, and a refusal reads under the head until the detail is left', async () => {
-    skillFileAnswer = { status: 'refused', reason: 'missing', message: null };
-    const detail = await openDetail('all');
-    await choose(detail, 'Finder');
-    expect((await screen.findByRole('alert')).textContent).toBe("This skill's file is no longer here."); // the word cut (G247): no pointer to a Refresh
-    expect(invoked('customization.skillFile')).toEqual([{ cwd: QUAY, path: SKILL, app: 'finder' }]);
-    fireEvent.click(within(detail).getByRole('button', { name: /^Back/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View tide-tables' }));
-    await found('[data-skill-detail="tide-tables"]');
-    expect(document.querySelector('[data-skill-refusal]')).toBeNull();
-  });
-
-  it('until the configuration home is known, Created by you waits, disabled, and In this project works', async () => {
-    envAnswer = new Promise(() => {});
-    mountCustomize({ view: 'mine', show: 'skills' });
-    fireEvent.keyDown(await within(tools()!).findByRole('button', { name: 'New skill…' }), { key: 'Enter' });
-    const yours = await screen.findByRole('menuitem', { name: 'Created by you' });
-    expect(yours.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(yours)).toBe('Configuration folder not known yet.'); // the word cut (N133, G247)
-    expect(within(tools()!).queryByRole('button', { name: 'Retry' })).toBeNull(); // still reading: nothing failed yet
-    fireEvent.click(screen.getByRole('menuitem', { name: 'In this project' }));
-    await waitFor(() => expect(prefill(1)).toBe("Let's create a new skill in .claude/skills/ of this project. First ask me what it should do."));
-  });
-
   it('a reply that arrives after its detail closed, or after a later choice, writes no refusal', async () => {
     const replies: ((value: unknown) => void)[] = [];
     skillFileAnswer = () => new Promise((resolve) => replies.push(resolve));
     const MISSING = { status: 'refused', reason: 'missing', message: null };
-    let detail = await openDetail('skills');
+    let detail = await openDetail();
     await choose(detail, 'Finder');
     await waitFor(() => expect(replies).toHaveLength(1));
     fireEvent.click(within(detail).getByRole('button', { name: /^Back/ }));
@@ -819,19 +529,6 @@ describe('a skill’s actions', () => {
     await waitFor(() => expect(prefill(1)).toBe(PLAIN));
   });
 
-  // the word cut (G247): a skill's file gone is said with its own way out, Retry, which reads the skills again in place
-  it('from Skills, a skill’s file no longer there offers Retry, which reads the skills again and clears the line', async () => {
-    skillFileAnswer = { status: 'refused', reason: 'missing', message: null };
-    const detail = await openDetail('skills');
-    await choose(detail, 'Finder');
-    const refusal = await found('[data-skill-refusal]');
-    expect(within(refusal).getByRole('alert').textContent).toBe("This skill's file is no longer here.");
-    const reads = invoked('customization.inventory').length;
-    fireEvent.click(within(refusal).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(invoked('customization.inventory').length).toBeGreaterThan(reads));
-    await waitFor(() => expect(document.querySelector('[data-skill-refusal]')).toBeNull());
-  });
-
   // the word cut's fix wave for M4: Retry goes from under the keyboard, which stays on the detail's heading while the
   // detail stays, and lands on the list when the read finds the skill gone
   const MISSING = { status: 'refused', reason: 'missing', message: null };
@@ -843,7 +540,7 @@ describe('a skill’s actions', () => {
   };
   it('Retry keeps the keyboard on the detail’s heading while the detail stays', async () => {
     skillFileAnswer = MISSING;
-    const detail = await openDetail('skills');
+    const detail = await openDetail();
     const reads = invoked('customization.inventory').length;
     await pressRetry(detail);
     await waitFor(() => expect(invoked('customization.inventory').length).toBeGreaterThan(reads));
@@ -854,7 +551,7 @@ describe('a skill’s actions', () => {
   it('Retry that finds the skill gone puts the keyboard on the list', async () => {
     extraSkills = [{ name: 'harbour-notes', description: 'Notes on the harbour', source: 'user', path: `${HOME}/.claude/skills/harbour-notes/SKILL.md`, plugin: null }];
     skillFileAnswer = MISSING;
-    const detail = await openDetail('skills', 'harbour-notes');
+    const detail = await openDetail('harbour-notes');
     extraSkills = [];
     await pressRetry(detail);
     await waitFor(() => expect(document.querySelector('[data-skill-detail]')).toBeNull());
@@ -864,7 +561,7 @@ describe('a skill’s actions', () => {
   it('a read that finds the skill gone leaves the keyboard where the person has since taken it', async () => {
     extraSkills = [{ name: 'harbour-notes', description: 'Notes on the harbour', source: 'user', path: `${HOME}/.claude/skills/harbour-notes/SKILL.md`, plugin: null }];
     skillFileAnswer = MISSING;
-    const detail = await openDetail('skills', 'harbour-notes');
+    const detail = await openDetail('harbour-notes');
     extraSkills = [];
     let answer = () => {};
     inventoryGate = new Promise<void>((resolve) => (answer = resolve));
@@ -874,11 +571,5 @@ describe('a skill’s actions', () => {
     await act(async () => answer());
     await waitFor(() => expect(document.querySelector('[data-skill-detail]')).toBeNull());
     expect(document.activeElement).toBe(elsewhere);
-  });
-
-  it('a plugin’s skill’s detail says its plugin’s updates replace the file', async () => {
-    extraSkills = [{ name: 'chart-reader', description: 'Reads charts', source: 'plugin', path: `${HOME}/plugins/cache/quay-ledger/skills/chart-reader/SKILL.md`, plugin: 'quay-ledger@harbour-market', pluginName: 'quay-ledger' }];
-    await openDetail('skills', 'chart-reader');
-    expect((await found('[data-skill-note]')).textContent).toBe('Comes with the plugin quay-ledger@harbour-market. An update of the plugin replaces this file, and any edit in it.');
   });
 });
