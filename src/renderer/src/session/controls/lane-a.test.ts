@@ -186,8 +186,8 @@ describe('the other controls', () => {
   });
 
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {
-    const unknown = port({}, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
-    expect(await unknown.controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: LANE_A_WORDS.unknownStop('The terminal'), issues: { unknown: 'timeout' } } });
+    const stop = port({}, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
+    expect(await stop.controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: LANE_A_WORDS.unknownStop('The terminal'), issues: { unknown: 'timeout' } } });
     const refused = port({}, { 'laneA.interrupt': { state: 'refused', code: 'no-bridge', message: 'gone' } });
     expect(await refused.controls.interrupt({ cancelEngineQueued: false })).toEqual({ ok: false, error: { code: 'internal', message: 'gone', issues: { refusal: 'no-bridge' } } });
     const unknown = port({}, { 'laneA.btw': { state: 'unknown', why: 'timeout' } });

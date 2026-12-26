@@ -5,7 +5,7 @@
 // batches) and says the rest as `remote.session`: the link as this device sees it, the stream's state, every control with
 // the remote overlay, and why none acts when one reason closes them all. This store keeps the latest `remote.session` per
 // address (fed by `connectShell`, `ipc/events.ts`), and the sends on their way to each session (the composer's "Sending to
-// <machine>…").
+// <machine>…"), those main is still asking the machine about among them (RW6, ../composer/editor/unsettled.ts).
 //
 // A session is lane B on another machine when main says a `remote.session` for it, or when its machine is one the org
 // rows cover (the RL2 roster: a socket-linked profile's sessions take the manager's path, as local ones do) and the rows
@@ -20,14 +20,22 @@ import type { EventPayload } from '@shared/ipc/schema';
 import type { RemoteLinkState, RemoteSession, RemoteView } from '@shared/ipc/schema/remote';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import type { ComposerDoc } from '../composer/editor/doc';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { useSessions, type SessionsState } from '../stores/sessions';
 
+/** RW6: a composer's message main is still asking the session's machine about, and main's words for it. */
+export interface UnsettledSend {
+  doc: ComposerDoc;
+  words: string;
+}
+
 export interface RemoteLaneBStore {
   states: ReadonlyMap<AppSessionId, RemoteSession>;
   sending: ReadonlyMap<AppSessionId, number>; // the sends on their way, per session
+  unsettled: ReadonlyMap<AppSessionId, readonly UnsettledSend[]>; // RW6: of those, the composer's that main is still asking about
   // P5 O7 M5c: each machine's link as the latest `remote.session` of any of its sessions said it (one link per machine, so
   // its member's rights are the machine's, whichever session carried them); absent: none heard yet
   links: ReadonlyMap<MachineRef, RemoteLinkState>;
@@ -36,7 +44,7 @@ export interface RemoteLaneBStore {
   watches: ReadonlyMap<AppSessionId, string>;
 }
 
-const empty = (): RemoteLaneBStore => ({ states: new Map(), sending: new Map(), links: new Map(), views: new Map(), watches: new Map() });
+const empty = (): RemoteLaneBStore => ({ states: new Map(), sending: new Map(), unsettled: new Map(), links: new Map(), views: new Map(), watches: new Map() });
 
 export const useRemoteLaneB = create<RemoteLaneBStore>()(empty);
 
@@ -102,7 +110,8 @@ export function beginRemoteSend(appSessionId: AppSessionId): () => void {
   };
 }
 
-export const useRemoteSending = (appSessionId: AppSessionId): boolean => useRemoteLaneB((s) => s.sending.has(appSessionId));
+/** How many sends are on their way to the session. */
+export const useRemoteSending = (appSessionId: AppSessionId): number => useRemoteLaneB((s) => s.sending.get(appSessionId) ?? 0);
 
 type Rows = Pick<SessionsState, 'listed' | 'listedMachines'>;
 

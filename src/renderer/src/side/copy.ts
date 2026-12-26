@@ -45,7 +45,8 @@ export const SIDE_COPY = {
     sent: (title: string) => `Sent to ${title}`,
     queued: (title: string) => `Queued for ${title}`,
     sending: (title: string) => `Not confirmed yet in ${title}`,
-    unconfirmed: (title: string) => `May not have arrived in ${title}`,
+    handed: (title: string) => `The terminal of ${title} has it`,
+    unconfirmed: (title: string) => `Can’t say whether this arrived in ${title}`,
     refused: (title: string, reason: string | null) => (reason ? `Not entered in ${title}: ${reason}` : `Not entered in ${title}`),
     show: 'Show',
   },
@@ -172,8 +173,9 @@ export function sideRowStatus(row: { state: 'opened' | 'finished' | 'failed'; te
 
 // UX wave U5a (§E, decision 8): the pending line's words for its pending send's state, the session named; one the
 // session's bridge took and the session holds reads as a queued one does.
-export function pendingWords(send: { state: 'sending' | 'queued' | 'refused' | 'unconfirmed'; reason: string | null }, title: string): string {
+export function pendingWords(send: { state: 'sending' | 'queued' | 'handed' | 'refused' | 'unconfirmed'; reason: string | null }, title: string): string {
   if (send.state === 'sending') return SIDE_COPY.place.sending(title);
   if (send.state === 'queued') return SIDE_COPY.place.queued(title);
+  if (send.state === 'handed') return SIDE_COPY.place.handed(title);
   return send.state === 'refused' ? SIDE_COPY.place.refused(title, send.reason) : SIDE_COPY.place.unconfirmed(title);
 }

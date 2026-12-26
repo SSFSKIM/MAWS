@@ -33,6 +33,7 @@ import type { Catalog } from 'desk-hub/protocol';
 import { NOT_RUNNING, type HumanPromptOptions, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { ipc } from '../../ipc/client';
 import { commandRoute } from '../../lane-a/conversation/catalog';
+import { wasUnsure } from '../../lane-b/late-outcome';
 import { followStop } from '../../lane-b/stop-act';
 import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
 import { compactSession, sendToSession, sessionControls } from '../../session/controls/controls-for';
@@ -153,7 +154,8 @@ async function port(peer: Peer, thread: boolean, words: string, client: MawsBrid
   try {
     result = await sendToSession(peer.target, words, options, client);
   } catch (error) {
-    return refused(error instanceof Error ? error.message : String(error));
+    const words = error instanceof Error ? error.message : String(error);
+    return wasUnsure(error) ? { state: 'unknown', words } : refused(words); // RW6: nobody can say whether it arrived
   }
   if (result.disposition === 'refused' && result.reason === NOT_RUNNING && thread) {
     // its process ended since the panel last read it: the route as it is now, never an engine started
@@ -207,5 +209,5 @@ function answerOf(result: HumanPromptResult): PeerSend {
  * (`followStop`): none while one is out for the peer, "Stopping…" past 300 ms, and a failed one said.
  */
 export function stopPeer(peer: Peer, client: MawsBridge = ipc): void {
-  followStop(peer.target, () => sessionControls(peer.target, client)?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }));
+  followStop(peer.target, (checking) => sessionControls(peer.target, client)?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking));
 }

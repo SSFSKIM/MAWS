@@ -66,6 +66,7 @@ import { offlineActs, remoteStandingOf, useRemoteStanding } from '../lane-b/remo
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { Editor } from './editor/Editor';
 import { draftState, type Serialized } from './editor/serialize';
+import { checkingIn, isUnsettled, useUnsettled } from './editor/unsettled'; // RW6
 import { acquireBeforeMode, precheck, submitHumanSerialized, submitRemoteSerialized, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode; P5 O7 M4: submitRemoteSerialized
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
@@ -320,6 +321,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const messageHeld = setup !== null && setup.intent.message !== null;
   // P5 O7 M2: a send on its way to a session on another machine says so (A4's hold can take a minute)
   const sendingRemote = useRemoteSending(appSessionId);
+  const unsettled = useUnsettled(appSessionId); // RW6: of those, the ones main is still asking the machine about
+  const checking = useMemo(() => checkingIn(unsettled, doc), [unsettled, doc]); // and why the words in the box wait, if they are one's
   // board 525: another member's session that refused the member's words at their grade: closed, saying whom to ask
   const readerClosed = useReaderClosed(appSessionId);
   const { name: machineName, local } = useMachineMark(appSessionId);
@@ -351,6 +354,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     closed: readerClosed, // board 525
     stopping, // the UX wave, U9 (S-01)
     offline: linkOffline, // the UX wave, U9 (the ticket on a pane kept through a link's loss)
+    checking, // RW6
     remote: isRemoteLaneB(appSessionId), // P5 O16 M3b fix wave 2
     modeUnavailable: draft.mode === 'bash' ? bashUnavailable : draft.mode === 'memory' ? memoryUnavailable : null, // P5 O7 M8
     // P5 O7 M8 review: a remote send naming PDFs goes as `session.send`, after the running turn (editor/remote-uploads.ts)
@@ -510,7 +514,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     // still draws the button; `!` and `#` keep their existing mode gating and dispatch.
     if (s.mode === 'send' && offlineActs(remoteStandingOf(appSessionId)) !== null) return false; // the UX wave, U9 (the ticket on a pane kept through a link's loss): Send is closed offline
     // P5 O7 M4: to a session on another machine, its files go up first and the message names their paths there
-    if (s.mode === 'send' && controls !== null && isRemoteLaneB(appSessionId)) return submitRemoteSerialized(controls, client, appSessionId, s, attachmentsOf(handle.current?.doc() ?? emptyDoc()), cwd, retry, when);
+    if (s.mode === 'send' && controls !== null && isRemoteLaneB(appSessionId)) {
+      const doc = handle.current?.doc() ?? emptyDoc();
+      if (isUnsettled(appSessionId, doc)) return false; // RW6: as the button, which says why
+      return submitRemoteSerialized(controls, client, appSessionId, s, doc, cwd, retry, when);
+    }
     if (s.mode === 'send') return controls !== null && submitHumanSerialized(controls, client, appSessionId, s, retry, undefined, when);
     const modeUnavailable = remoteUnavailableOf(appSessionId, s.mode === 'bash' ? 'session.bash' : 'session.memoryAppend'); // P5 O7 M8: Enter, as the button
     const decided = submitState({ status, intent: null, queue, empty: s.empty, mode: s.mode, availability: availabilityIn(useSessions.getState(), appSessionId), heldBy, driven, modeUnavailable, closed: readerClosed });
@@ -524,9 +532,9 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // The plain stop (the Stop button): nothing runs after it (W1). The UX wave, U9 (S-01): followed, so a failed one says so
   // and one on its way past 300 ms (at once on another machine) reads "Stopping…"
-  const stop = () => followStop(appSessionId, () => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }));
+  const stop = () => followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking));
   // Lane A's Esc: the bridge holds no MAWS queue, so it just interrupts
-  const interrupt = () => followStop(appSessionId, () => controls?.interrupt({ cancelEngineQueued: false }));
+  const interrupt = () => followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false }, checking));
   // P5 O16 M3b fix wave 1: the re-attaching session's Stop ends the session (its ladder), as the slow notice says
   const end = () =>
     void client.invoke('session.stop', { appSessionId, reason: 'stop' }).then((result) => {
@@ -671,10 +679,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {readerClosed}
         </p>
       )}
-      {/* P5 O7 M2: a send on its way to a session on another machine */}
-      {sendingRemote && (
+      {/* P5 O7 M2: a send on its way to a session on another machine; RW6: or main's words once it is only being asked about */}
+      {sendingRemote > 0 && (
         <p role="status" aria-label="Sending" className="m-0 text-ui-sm text-fg-muted">
-          Sending to {machineName}…
+          {sendingRemote > unsettled.length ? `Sending to ${machineName}…` : unsettled.at(-1)?.words}
         </p>
       )}
       {/* W3 (C5): Claude Desktop's notice when the engine refused auto and MAWS set the fallback, or an unstarted tab's

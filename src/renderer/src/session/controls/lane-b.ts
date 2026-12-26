@@ -37,6 +37,7 @@ import { endedBindings, liveBindings, type FrameBindings, type LiveReads } from 
 import { sendHumanPrompt, sendWithoutAcquiring } from '../../composer/submit/send-human-prompt';
 import { ENDED, REATTACHING, reattaching, STARTING } from '../../composer/submit/submit-state';
 import { availabilityIn, availabilityRefusal } from '../../sessions/availability';
+import { untilKnown } from '../../lane-b/late-outcome'; // RW6
 import { beginRemoteSend } from '../../lane-b/remote-session'; // P5 O7 M2
 import { READER } from '../../sessions/share/copy'; // board 525
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader'; // board 525
@@ -173,10 +174,10 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     const status = now().status;
     return status?.process === 'ready' ? { launchId: status.launchId, turnId: status.turn?.id ?? null } : null;
   };
-  const interruptRemote = (args: Parameters<SessionControls['interrupt']>[0]): ReturnType<SessionControls['interrupt']> => {
+  const interruptRemote = async (args: Parameters<SessionControls['interrupt']>[0], checking?: (words: string) => void): ReturnType<SessionControls['interrupt']> => {
     const presented = presentedNow();
-    if (presented === null) return Promise.resolve({ ok: false, error: ipcError('internal', failureWords('session.interrupt', 'this window hasn’t shown that session’s turn yet; try again once it shows'), { refusal: 'not-presented' }) });
-    return client.invoke('session.interrupt', { appSessionId, ...args, presented });
+    if (presented === null) return { ok: false, error: ipcError('internal', failureWords('session.interrupt', 'this window hasn’t shown that session’s turn yet; try again once it shows'), { refusal: 'not-presented' }) };
+    return untilKnown(client, 'session.interrupt', await client.invoke('session.interrupt', { appSessionId, ...args, presented }), checking);
   };
   // U1a §F: why this answer's named mode can't go, or null (none named, or this Mac's host of this build applies it)
   const modeRefusal = (answer: RequestAnswer): string | null => {
@@ -222,7 +223,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       return refusal === null ? capability('answer') : { available: false, reason: refusal };
     },
     send: (content, options) => (remote ? sendRemote(content, options) : sendHumanPrompt(appSessionId, content, options, client)),
-    interrupt: (args) => (remote ? interruptRemote(args) : client.invoke('session.interrupt', { appSessionId, ...args })),
+    interrupt: (args, checking) => (remote ? interruptRemote(args, checking) : client.invoke('session.interrupt', { appSessionId, ...args })),
     answer: (item, answer, presentedEventId) => {
       const { requestId } = item.request;
       if (requestId === null) return Promise.resolve({ ok: false, error: ipcError('invalid_input', 'The request has no id to answer') });
@@ -254,7 +255,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     btw: (question, options) => client.invoke('session.sideQuestion', { appSessionId, question, ...(options?.retryOf !== undefined && { retryOf: options.retryOf }) }),
     command: () => refusedHere('command'),
     // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-    compact: async (instructions) => controlResultOf(await client.invoke('session.send', { appSessionId, content: instructions ? neutraliseGrant(`/compact ${instructions}`) : '/compact' })),
+    compact: async (instructions) => controlResultOf(await untilKnown(client, 'session.send', await client.invoke('session.send', { appSessionId, content: instructions ? neutraliseGrant(`/compact ${instructions}`) : '/compact' }))),
     stopAgent: () => refusedHere('stop-agent'),
     tell: async (agentId, text) => {
       const tellable = capability('tell');
