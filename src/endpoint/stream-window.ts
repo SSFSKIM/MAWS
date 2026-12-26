@@ -11,16 +11,14 @@
 // channel closes, and its subscriptions' cursors resume on the device's next channel.
 //
 // RW7: on a paced channel the send scheduler (org-protocol's send-scheduler.ts) decides whose message goes next, so one
-// subscription's bytes hold no other's back here: each source has its own small window, handed over `sendAs` its flow,
+// subscription's bytes hold no other's back here: each source has a window of its own, handed over `sendAs` its flow,
 // and the deadline is the device's having taken nothing for as long (a slow route that shares itself out is no carrier
 // that stopped).
 import type { EndpointMessage, SendAs } from 'org-protocol';
 import type { RemoteChannel } from './channels';
 
-/** Stream bytes handed to the channel and not yet taken by its carrier, at most (one message past it at most). */
+/** Stream bytes handed to the channel and not yet taken by its carrier, at most (one message past it at most); RW7: of each source, on a paced channel. */
 export const STREAM_WINDOW_BYTES = 256 * 1024;
-/** RW7: the same of one source on a paced channel. */
-export const SOURCE_WINDOW_BYTES = 64 * 1024;
 
 /** A subscription's side: its next message the device's credit allows, or null when it has none to send now. */
 export interface StreamSource {
@@ -56,7 +54,7 @@ export class StreamWindow {
 
   /** RW7: a paced channel's: what the source may send, while less than its window waits to go. */
   #pull(source: StreamSource): void {
-    while (!this.#channel.closed && (this.#handed.get(source) ?? 0) < SOURCE_WINDOW_BYTES) {
+    while (!this.#channel.closed && (this.#handed.get(source) ?? 0) < this.#limit) {
       const { sendAs } = source;
       const next = source.next();
       if (next === null) return;

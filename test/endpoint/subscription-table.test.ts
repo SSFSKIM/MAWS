@@ -205,7 +205,7 @@ describe('the subscription table', () => {
     }
     for (let i = 1; i <= 16; i++) opened[0].ev({ epoch: 'e', seq: i }, { text: 'z'.repeat(64 * 1024) });
     opened[1].ev({ epoch: 'e', seq: 1 }, { text: 'a' });
-    expect(ch.sent.map((x) => (x as { sub: string }).sub)).toEqual(['s1', 's2']);
+    expect(ch.sent.map((x) => (x as { sub: string }).sub)).toEqual(['s1', 's1', 's1', 's1', 's2']);
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(ch.terminated).toEqual([]);
     paced.stalledMs = 60;
