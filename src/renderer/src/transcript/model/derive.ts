@@ -152,7 +152,7 @@ function shownAbove(state: TranscriptState, edge: Edge, row: Row): boolean {
     above.set(edge, (turns = new Map()));
     for (const id of state.order.slice(0, edge.turn + 1)) {
       for (const event of state.turns.get(id)!.events) {
-        const ids = event.kind === 'assistant.block.delta' || event.kind === 'assistant.block.complete' ? [rowId.text(event.apiMessageId, event.blockIndex), rowId.think(event.apiMessageId, event.blockIndex)] : event.kind === 'subagent.started' || event.kind === 'task.started' ? [rowId.subagent(event.taskId)] : [];
+        const ids = (event.kind === 'assistant.block.delta' || event.kind === 'assistant.block.complete') && event.apiMessageId !== null ? [rowId.text(event.apiMessageId, event.blockIndex), rowId.think(event.apiMessageId, event.blockIndex)] : event.kind === 'subagent.started' || event.kind === 'task.started' ? [rowId.subagent(event.taskId)] : [];
         for (const of of ids) turns.set(of, (turns.get(of) ?? new Set()).add(id));
       }
     }
