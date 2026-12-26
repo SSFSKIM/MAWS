@@ -87,7 +87,14 @@ export type AckMessage = { t: 'ack'; opId: string; state: 'accepted' } | { t: 'a
 export type DoneMessage = { t: 'done'; opId: string; outcome: unknown };
 /** `reason`: why the endpoint said nothing of the operation (`grade`, `class`), with `state: 'refused'` and no `outcome`;
  * a `refused` with an `outcome` is the operation's own refusal by its executing side. */
-export type QueriedMessage = { t: 'queried'; opId: string; state: QueryState; outcome?: unknown; reason?: string };
+export type QueriedMessage = { t: 'queried'; opId: string; state: QueryState; outcome?: unknown; reason?: string; ledger?: string };
+/**
+ * RW6 (behind `rl2.ledger-names`; RL2_PROTOCOL 1.23; docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): the
+ * names of the machine's operation ledgers, each made with its file (null: that side's names none). The first of a channel
+ * carries what the endpoint knows, each later one what changed. `queried`'s `ledger` names the one that says `not-received`.
+ * An endpoint sends either only to a device that listed the capability.
+ */
+export type LedgersMessage = { t: 'ledgers'; names: Partial<Record<Executor, string | null>> };
 export type SubbedMessage = { t: 'subbed'; sub: string; mode: 'replay' | 'snapshot' | 'missing'; epoch: string; seq: number; idx?: number };
 export type EvMessage = { t: 'ev'; sub: string; epoch: string; seq: number; idx?: number; body: unknown };
 export type SnapMessage = { t: 'snap'; sub: string; epoch: string; seq: number; idx?: number; page: number; last: boolean; body: unknown };
@@ -225,6 +232,7 @@ export type EndpointMessage =
   | AckMessage
   | DoneMessage
   | QueriedMessage
+  | LedgersMessage
   | SubbedMessage
   | EvMessage
   | SnapMessage
@@ -341,7 +349,8 @@ const FROM_ENDPOINT: Record<string, (m: Fields) => boolean> = {
   result: (m) => isText(m.id, 128) && (m.ok === true ? 'output' in m : m.ok === false && isObject(m.error) && isText(m.error.code, 64) && optional(m.error.message, (v) => typeof v === 'string')),
   ack: (m) => isOpId(m.opId) && (m.state === 'accepted' || (m.state === 'refused' && isText(m.reason, 64))),
   done: (m) => isOpId(m.opId) && 'outcome' in m,
-  queried: (m) => isOpId(m.opId) && ['done', 'in-progress', 'refused', 'not-received', 'expired', 'unavailable'].includes(m.state as string) && optional(m.reason, (v) => isText(v, 64)),
+  queried: (m) => isOpId(m.opId) && ['done', 'in-progress', 'refused', 'not-received', 'expired', 'unavailable'].includes(m.state as string) && optional(m.reason, (v) => isText(v, 64)) && optional(m.ledger, (v) => isText(v, 64)),
+  ledgers: (m) => isObject(m.names) && Object.entries(m.names).every(([executor, name]) => EXECUTORS.includes(executor) && (name === null || isText(name, 64))),
   subbed: (m) => isText(m.sub, 128) && (m.mode === 'replay' || m.mode === 'snapshot' || m.mode === 'missing') && position(m),
   ev: (m) => isText(m.sub, 128) && position(m) && 'body' in m,
   snap: (m) => isText(m.sub, 128) && position(m) && isCount(m.page) && typeof m.last === 'boolean' && 'body' in m,

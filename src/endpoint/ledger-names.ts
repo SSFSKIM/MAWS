@@ -1,0 +1,64 @@
+// The names of this machine's operation ledgers, told to the devices that read them (RW6; docs/doperpowers/specs/
+// 2026-12-27-rw6-operations-design.md, "What the machine's word is worth"; `rl2.ledger-names`). Each executing side's
+// ledger has a name made with its file, so a ledger that was lost and begun again is told from the one that may hold an
+// act: a device notes the name its act went under, and a `not-received` from another proves nothing to it. So a device is
+// told before its act goes: what is known as its channel is admitted, and each name as it is heard or changes, all in one
+// message, `ledgers`; a `not-received` names the ledger that says it (queries.ts).
+//
+// Where each name comes from: the endpoint's own ledger; sminos's hello (rl10/link.ts), `null` from one that names none;
+// the engine host's and the services' answer to a query of an operation nobody sent, asked as the first device that reads
+// names is admitted, and the engine host's again as its link comes up while one is here. The pty host is not asked, since that would wake a
+// parked one: its name is heard with its first answer to a query.
+import { randomBytes } from 'node:crypto';
+import type { Executor, LedgersMessage } from 'org-protocol';
+import type { RemoteChannel } from './channels';
+import type { EndpointServices } from './services';
+
+export const LEDGER_NAMES = 'rl2.ledger-names';
+
+const QUERY = { 'engine-host': 'host.opQuery', machine: 'machine.opQuery' } as const;
+
+/** A ledger's name as an executing side says it, or null for anything else. */
+export const ledgerName = (value: unknown): string | null => (typeof value === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(value) ? value : null);
+
+export class LedgerNames {
+  readonly #names = new Map<Executor, string | null>();
+  readonly #channels = new Set<RemoteChannel>();
+
+  constructor(private readonly ctx: { dispatch: EndpointServices['dispatch']; log(line: string): void }) {}
+
+  /** A channel whose device and endpoint both list the capability: told what is known, and what changes while it is open. */
+  admit(channel: RemoteChannel): void {
+    this.#channels.add(channel);
+    channel.onClose(() => void this.#channels.delete(channel));
+    if (this.#names.size > 0) channel.send(this.#message(this.#names));
+    for (const owner of ['engine-host', 'machine'] as const) if (!this.#names.has(owner)) this.#ask(owner);
+  }
+
+  /** The engine host's link came up. */
+  relinked(): void {
+    if (this.#channels.size > 0 || this.#names.has('engine-host')) this.#ask('engine-host');
+  }
+
+  /** What an executing side called its ledger now (null: it names none). */
+  heard(executor: Executor, name: string | null): void {
+    if (this.#names.get(executor) === name) return;
+    this.#names.set(executor, name);
+    for (const channel of [...this.#channels]) channel.send(this.#message([[executor, name]]));
+  }
+
+  /** The owner's ledger asked for its name; one that doesn't answer leaves what was known. */
+  #ask(owner: keyof typeof QUERY): void {
+    const nobodys = { opId: randomBytes(16).toString('base64url'), opCreated: new Date().toISOString(), tombstoneIfAbsent: false };
+    void this.ctx.dispatch(owner, QUERY[owner], nobodys).then(
+      (answer) => {
+        if (answer.ok) this.heard(owner, ledgerName((answer.value as { ledgerName?: unknown } | null)?.ledgerName));
+      },
+      (error: unknown) => this.ctx.log(`endpoint: the ${owner}'s ledger was not asked its name: ${(error as Error).message}`),
+    );
+  }
+
+  #message(names: Iterable<[Executor, string | null]>): LedgersMessage {
+    return { t: 'ledgers', names: Object.fromEntries(names) };
+  }
+}

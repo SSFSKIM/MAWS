@@ -89,13 +89,14 @@ export function ptyOps(deps: { ledger: OpLedger | null; table: PtyOpsTable }): {
     } catch (error) {
       result = { ok: false, error: thrownError(error) };
     }
-    ledger.finish(opId, result);
-    return closedSaid(ledger, { state: 'done', result } as OpOutput);
+    // RW6: a result that could not be kept is not `done`: `in-progress`, with why the ledger is closed
+    return closedSaid(ledger, (ledger.finish(opId, result) ? { state: 'done', result } : { state: 'in-progress' }) as OpOutput);
   }
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
     if (ledger === null) return { state: 'unavailable' };
-    return closedSaid(ledger, ledger.query(opId, opCreated, tombstoneIfAbsent));
+    const answer = ledger.query(opId, opCreated, tombstoneIfAbsent);
+    return closedSaid(ledger, ledger.name === null ? answer : { ...answer, ledgerName: ledger.name });
   }
 
   return { op, opQuery };

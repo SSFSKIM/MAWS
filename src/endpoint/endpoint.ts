@@ -95,6 +95,7 @@ import type { HubDeps } from './hub-http';
 import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
+import { LEDGER_NAMES, LedgerNames } from './ledger-names';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
@@ -340,6 +341,12 @@ export class Endpoint implements EndpointModule {
   readyMarkListed(channel: RemoteChannel): boolean {
     return !this.#withheld.has('rl2.ready-mark') && channel.capabilities.includes('rl2.ready-mark');
   }
+  /** RW6: both sides listed `rl2.ledger-names` on this channel. */
+  ledgerNamesListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has(LEDGER_NAMES) && channel.capabilities.includes(LEDGER_NAMES);
+  }
+  /** RW6: the machine's ledgers by name, as its devices are told them. */
+  readonly ledgerNames: LedgerNames;
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
   /** The hosted store's engine (store/engine.ts), where a kind was given; else null. */
@@ -666,6 +673,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.rl10 = new Rl10({
+      ledgerNamed: (name) => this.ledgerNames.heard('sminos', name), // RW6
       ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
       stateDir: () => {
         if (this.#services === null) throw new Error('the endpoint has not started');
@@ -775,7 +783,10 @@ export class Endpoint implements EndpointModule {
         this.artifactRanks.clear(); // P5 O7 M5a: a `caps` refresh drops every artifact placement
         this.streams.recheck();
       },
-      admitted: (channel) => this.clientPorts.admit(channel), // P5 O7 M5c
+      admitted: (channel) => {
+        this.clientPorts.admit(channel); // P5 O7 M5c
+        if (this.ledgerNamesListed(channel)) this.ledgerNames.admit(channel); // RW6
+      },
     });
     this.clientPorts = new ClientPorts({ services: () => this.#services, log });
     const selfRl10 = this.rl10;
@@ -876,6 +887,7 @@ export class Endpoint implements EndpointModule {
       if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
       return this.#services.dispatch(...request);
     };
+    this.ledgerNames = new LedgerNames({ dispatch, log });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
     const placeListingRecord = (appSessionId: string) => placeRecord(appSessionId, { dispatch, log, members: this.rl10.members });
     this.leases = new Leases({
@@ -936,6 +948,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.queries = new Queries({
+      ledgerNamed: (executor, name) => this.ledgerNames.heard(executor, name), // RW6
       sessionSafe,
       authorize: (request, who, now) => this.authorizer.authorize(request, who, now),
       own: this.own,
@@ -1227,6 +1240,7 @@ export class Endpoint implements EndpointModule {
       // the project registry: the index's declared rows moved (a row, a statement, the index loaded)
       this.#options.projectsSource?.onChange(() => this.registry.own.kick()) ?? (() => {}),
       services.onUpstream((link) => {
+        if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger
         if (!link.connected) {
           this.planeB.unlinked(); // RW4
           this.rl10.members.hostLinkLost(); // ticket 851 (the prestart panel, scalpel-5#1): a settlement begun on it decides nothing more
@@ -1251,6 +1265,7 @@ export class Endpoint implements EndpointModule {
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();
     this.own.open();
+    this.ledgerNames.heard('endpoint', this.own.ledgerName); // RW6
     if (state.machineKey !== null) {
       try {
         this.#key = await importSigningKey(state.machineKey.jwk);

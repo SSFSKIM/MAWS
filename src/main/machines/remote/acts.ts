@@ -2,7 +2,7 @@
 // entry per opId, from the action's building to its outcome. Main builds every action from typed fields and the session's
 // identity; a step-up goes only through the session's signer (RL §5.6).
 //
-// - Sent, or resealed, only within ACT_FRESH_MS of its creation (a step-up act's window runs from its signature, the
+// - Sent only within ACT_FRESH_MS of its creation (a step-up act's window runs from its signature, the
 //   time the person confirmed it), and never after the caller's own `sendBy` (P5 O7 M2: a send's pending budget, which a
 //   resume may have spent most of). One the link could not put on a channel in that window resolves `refused offline` and
 //   is never sent.
@@ -11,9 +11,18 @@
 //   freshness, grade and lane B's context before the executor's ledger, and a closed ledger refuses before it looks the
 //   id up, so while an act is ambiguous no refusal settles it (an `ack refused` or a `done {state: 'refused'}`): it is
 //   queried, and only the executor's ledger, through `queried`, settles it.
-// - After a lost channel, an act sent but never acked, within its window and not step-up-signed, is resealed (a fresh
-//   nonce and `created`, the rest kept, so the ledger returns the stored result if it ran); every other unsettled act is
-//   queried. A step-up act is never resealed: its signature covers the nonce and `created`.
+// - RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): once a copy may have left this Mac, it is only asked
+//   about. A second copy under the same opId is safe only while the ledger it meets is the one that would hold the first.
+// - RW6: each executing side's ledger has a name, which the endpoint tells (`ledgers`) and an act notes as it goes. A
+//   `not-received` tombstones the op, and from the ledger noted it settles `not-sent`; from another, or one unnamed where
+//   one was noted (or the other way round), it settles `unknown other-ledger`, since the ledger that would know is gone.
+//   A machine that names none is taken at its word, as before.
+// - RW6: with that proof, and within FOLLOW_MS of its making, an act goes once more by itself, as a new operation (a new
+//   opId, so `ActHandle.opId` changes) under the same handle: a short drop that lost the copy loses nothing. Never a
+//   signed act (its signature covers the opId), one bound to a channel, or a Stop or an answer (NEVER_FOLLOWS), which
+//   the person makes again themselves.
+// - RW6: `unknown unwritten`, the machine ran it and could not write down what came of it, is final: no ledger will say
+//   more. So is a failure of sminos's that may have run (`mayHaveRun`), settled `unknown unconfirmed`.
 // - `if-asked` signs after an `ack refused {reason: 'step-up'}` on an act that is not ambiguous, and sends again under the
 //   same opId: an act the endpoint refused is claimed nowhere, so the id runs once.
 // - A `queried {state: 'refused'}` without an outcome is the endpoint's authorization of the asker: `unavailable` (it could
@@ -35,15 +44,14 @@
 //   window runs from the confirmation; one sent past it is refused `stale`, never sent.
 // - RW1's delayed controls (an answer bound to its request, a Stop bound to its turn): a capability in COPY_ONLY names a
 //   field of the act's own args that an older peer can't read, and nothing of its ledger. It is judged at every copy (the
-//   first, a reseal), but a query, which carries only the opId to the same executor, goes without it: an act a copy of
-//   which went out before its peer rolled back is asked about there, never resealed, and settled by that executor's
-//   ledger alone.
-import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type RefusalReason, type RequestDigest } from '../../../../apps/org-protocol/src/index.ts';
+//   first, a following one's), but a query, which carries only the opId to the same executor, goes without it: an act a
+//   copy of which went out before its peer rolled back is asked about there, and settled by that executor's ledger alone.
+import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type LedgersMessage, type RefusalReason, type RequestDigest } from '../../../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
 import { fromWire, needsCodec, toWire } from '@shared/host/json-bytes';
 import { BYTES_CAPABILITY } from './bytes';
-import { peerTakesExecutor } from './capabilities';
+import { LEDGER_NAMES_CAPABILITY, peerTakesExecutor } from './capabilities';
 import { REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY } from '@shared/ipc/schema/session';
 import type { RemoteTiming } from './timing';
 
@@ -60,14 +68,14 @@ export interface ActRequest {
   stepUp?: 'required' | 'if-asked' | 'never';
   /** Default by name: 'sminos.' → 'sminos', 'endpoint.' → 'endpoint', else 'engine-host'. */
   executor?: Executor;
-  /** Epoch ms past which no copy goes out or is resealed, inside ACT_FRESH_MS (P5 O7 M2: the caller's bound). */
+  /** Epoch ms past which no copy goes out, inside ACT_FRESH_MS (P5 O7 M2: the caller's bound). */
   sendBy?: number;
   /** P5 O7 M5a: a capability the peer must list for the act to go (an artifact write's `rl2.artifacts`); `not-offered` else. */
   requires?: string;
   /**
    * P5 O7 M5c: an act that names what only one channel holds (a page's lease) goes only on the channel current when it was
    * made: refused `offline` with none current, or once that channel ends before a copy went out; one a copy of which went
-   * out settles `unknown` (`channel-lost`) at that channel's end, never resealed or asked about on the next one.
+   * out settles `unknown` (`channel-lost`) at that channel's end, never asked about on the next one.
    */
   oneChannel?: true;
 }
@@ -84,9 +92,10 @@ export type ActOutcome =
   | { state: 'done'; result: unknown } // it ran
   | { state: 'failed'; error: unknown } // it was tried and failed
   | { state: 'refused'; reason: RefusalReason | 'offline' | 'step-up-cancelled' | string } // nothing ran (the endpoint's, the executor's or the link's word)
-  | { state: 'not-sent' } // query said not-received: tombstoned; nothing ran or will
-  | { state: 'unknown'; reason: 'expired' | 'grade' | 'class' | 'removed' | 'closed' | string }; // final, outcome unknown
+  | { state: 'not-sent' } // the ledger that would hold it said not-received: tombstoned; nothing ran or will
+  | { state: 'unknown'; reason: 'expired' | 'grade' | 'class' | 'removed' | 'closed' | 'other-ledger' | 'unwritten' | 'unconfirmed' | string }; // final, outcome unknown
 export interface ActHandle {
+  /** The operation out for it now: another one once the act went again by itself (the module's header), so read as it is used. */
   readonly opId: string;
   readonly opCreated: string;
   progress(): ActProgress;
@@ -127,7 +136,7 @@ type Entry = {
   oneChannel: boolean;
   strayed: boolean;
   mode: 'required' | 'if-asked' | 'never';
-  /** The act as built, or as signed; a send stamps `created` (and a reseal a fresh nonce) on an unsigned one. */
+  /** The act as built, or as signed; a send stamps `created` on an unsigned one. */
   action: Action;
   signed: boolean;
   signing: boolean;
@@ -140,6 +149,8 @@ type Entry = {
   /** A copy may have reached the executing side without its answer reaching the link. */
   ambiguous: boolean;
   acked: boolean;
+  /** RW6: the executing side's ledger as this table knew its name when the act went; null: none known. */
+  ledger: string | null;
   /** A copy went out on the current channel, and neither its answer nor the ledger's word on it has come. */
   here: boolean;
   /** A query is out on the current channel. */
@@ -159,6 +170,16 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
 const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY]);
+/** RW6: the acts bound to what was on screen, which go again only when a person makes them again. */
+const NEVER_FOLLOWS: ReadonlySet<string> = new Set(['session.interrupt', 'session.answer', 'sminos.interrupt', 'sminos.answer', 'sminos.decide']);
+/**
+ * RW6: whether a failure sminos reports may have run all the same: its own word for that (`unconfirmed`), a run its restart
+ * cut (`interrupted`), and from one that names no ledger, `failed`, which it says of a refusal and of a lost answer alike.
+ */
+const mayHaveRun = (error: unknown, named: boolean): boolean => {
+  const code = isObject(error) ? error.code : undefined;
+  return code === 'unconfirmed' || code === 'interrupted' || (code === 'failed' && !named);
+};
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;
 
@@ -178,7 +199,13 @@ export type ActsWritten = { messages: number; bytes: number };
 
 export class ActTable {
   readonly #entries = new Map<string, Entry>();
+  /** RW6: each executing side's ledger by name, as the machine last told it; none from one that tells none. */
+  readonly #ledgers = new Map<Executor, string>();
+  /** RW6: the executing sides the current channel's endpoint has told of. */
+  readonly #toldHere = new Set<Executor>();
   readonly #deps: ActTableDeps;
+  /** RW6: under which ledger an op settled `unknown` went, for its `requery`. */
+  readonly #noted = new Map<string, string>();
   /** While `onCurrent` runs: what it has written so far. */
   #written: ActsWritten | null = null;
 
@@ -317,6 +344,7 @@ export class ActTable {
       outstanding: false,
       ambiguous: false,
       acked: false,
+      ledger: null,
       here: false,
       querying: false,
       queryAttempt: 0,
@@ -328,7 +356,9 @@ export class ActTable {
       resolve,
     };
     const handle: ActHandle = {
-      opId: entry.opId,
+      get opId() {
+        return entry.opId;
+      },
       get opCreated() {
         return entry.opCreated;
       },
@@ -379,6 +409,7 @@ export class ActTable {
       outstanding: true,
       ambiguous: true,
       acked: true,
+      ledger: this.#noted.get(op.opId) ?? null,
       here: false,
       querying: false,
       queryAttempt: 0,
@@ -422,17 +453,18 @@ export class ActTable {
   }
 
   /**
-   * A channel became current: every unsettled act is sent, resealed or queried on it. P5 O15 M2b §F: answers what that
+   * A channel became current: every unsettled act is sent or queried on it. P5 O15 M2b §F: answers what that
    * wrote, since the link writes the subscriptions after it and the wake's bound holds only while it is small.
    */
   onCurrent(): ActsWritten {
     const written: ActsWritten = { messages: 0, bytes: 0 };
     this.#written = written;
+    this.#toldHere.clear();
+    if (this.#deps.peerCapabilities()?.includes(LEDGER_NAMES_CAPABILITY) !== true) this.#ledgers.clear(); // an older build: its word as it is
     try {
       for (const entry of [...this.#entries.values()]) {
         if (entry.settled || entry.signing) continue;
         if (!entry.outstanding) this.#trySend(entry);
-        else if (entry.ambiguous && !entry.acked && !entry.signed && !entry.oneChannel && this.#inWindow(entry) && this.#takes(entry, 'copy')) this.#transmit(entry, true);
         else this.#query(entry);
       }
     } finally {
@@ -485,7 +517,28 @@ export class ActTable {
     if (entry === undefined || entry.settled) return;
     if (message.t === 'ack') return this.#ack(entry, message.state === 'accepted' ? null : message.reason);
     if (message.t === 'done') return this.#done(entry, this.#read(message.outcome));
-    this.#queried(entry, message.state, this.#read(message.outcome), message.reason);
+    this.#queried(entry, message.state, this.#read(message.outcome), message.reason, message.ledger ?? null);
+  }
+
+  /**
+   * RW6: the endpoint told its ledgers' names (null: one that has none now). An act that went on this channel before the
+   * first word of its ledger here takes the name now: nothing else can have claimed it.
+   */
+  told(names: LedgersMessage['names']): void {
+    for (const [executor, name] of Object.entries(names) as [Executor, string | null][]) {
+      if (name === null) this.#ledgers.delete(executor);
+      else {
+        if (!this.#toldHere.has(executor)) for (const entry of this.#entries.values()) if (entry.here && entry.executor === executor) entry.ledger ??= name;
+        this.#ledgers.set(executor, name);
+      }
+      this.#toldHere.add(executor);
+    }
+  }
+
+  /** An outcome settled: sminos's failure that may have run as what it is, unknown (the module's header). */
+  #outcome(entry: Entry, outcome: ActOutcome): void {
+    const unsure = entry.executor === 'sminos' && outcome.state === 'failed' && mayHaveRun(outcome.error, this.#ledgers.has('sminos'));
+    this.#settle(entry, unsure ? { state: 'unknown', reason: 'unconfirmed' } : outcome);
   }
 
   /** P5 O7 M5a: an outcome's `result` as the executing side meant it: read back from the tagged form when the peer tags. */
@@ -511,30 +564,32 @@ export class ActTable {
 
   #done(entry: Entry, outcome: unknown): void {
     const terminal = terminalOf(outcome);
-    if (terminal !== null && !(terminal.state === 'refused' && entry.ambiguous)) return this.#settle(entry, terminal);
+    if (terminal !== null && !(terminal.state === 'refused' && entry.ambiguous)) return this.#outcome(entry, terminal);
+    if (isObject(outcome) && outcome.state === 'unknown' && outcome.reason === 'unwritten') return this.#settle(entry, { state: 'unknown', reason: 'unwritten' });
     // in-progress, unknown, or a refusal of an act that may have run: the ledger says.
     this.#clearTimers(entry);
     this.#left(entry);
     this.#query(entry);
   }
 
-  #queried(entry: Entry, state: string, outcome: unknown, reason: string | undefined): void {
+  #queried(entry: Entry, state: string, outcome: unknown, reason: string | undefined, ledger: string | null): void {
     if (!entry.querying) return; // an answer to a query of an earlier channel, or one already superseded
     entry.querying = false;
     switch (state) {
       case 'done': {
         const terminal = terminalOf(outcome);
-        if (terminal !== null) return this.#settle(entry, terminal);
+        if (terminal !== null) return this.#outcome(entry, terminal);
         return this.#requery(entry);
       }
       case 'refused':
-        if (outcome !== undefined) return this.#settle(entry, terminalOf(outcome) ?? { state: 'refused', reason: isObject(outcome) && typeof outcome.reason === 'string' ? outcome.reason : 'refused' });
+        if (outcome !== undefined) return this.#outcome(entry, terminalOf(outcome) ?? { state: 'refused', reason: isObject(outcome) && typeof outcome.reason === 'string' ? outcome.reason : 'refused' });
         // The endpoint's authorization could not be answered now (its inputs moved, the org or the ref briefly away):
         // asked again. Any other reason is the machine declining to say (`grade`, `class`): unknown for good.
         if (reason === 'unavailable') return this.#requery(entry);
         return this.#settle(entry, { state: 'unknown', reason: reason ?? 'refused' });
       case 'not-received':
-        return this.#settle(entry, { state: 'not-sent' });
+        if (entry.ledger !== ledger) return this.#settle(entry, { state: 'unknown', reason: 'other-ledger' });
+        return this.#follows(entry) ? this.#again(entry) : this.#settle(entry, { state: 'not-sent' });
       case 'expired':
         return this.#settle(entry, { state: 'unknown', reason: 'expired' });
       case 'in-progress':
@@ -543,6 +598,28 @@ export class ActTable {
       default: // unavailable
         return this.#requery(entry);
     }
+  }
+
+  /** RW6: whether an act its named ledger never got goes once more by itself (the module's header). */
+  #follows(entry: Entry): boolean {
+    return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.windowFrom + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
+  }
+
+  /** The same act as a new operation, its window still the first one's. */
+  #again(entry: Entry): void {
+    const opCreated = new Date(this.#deps.now()).toISOString();
+    const before = entry.opId;
+    this.#entries.delete(before);
+    entry.opId = random(16);
+    entry.opCreated = opCreated;
+    entry.action = { ...entry.action, opId: entry.opId, opCreated, nonce: random(NONCE_BYTES) };
+    entry.outstanding = entry.ambiguous = entry.acked = false;
+    entry.queryAttempt = 0;
+    this.#entries.set(entry.opId, entry);
+    if (entry.horizon !== null) clearTimeout(entry.horizon);
+    this.#armHorizon(entry);
+    this.#deps.log(`${entry.action.action} ${before} never came to the machine, by its ledger: sent as ${entry.opId}`);
+    this.#trySend(entry);
   }
 
   /** Nothing of the act waits on the current channel any more. */
@@ -586,7 +663,7 @@ export class ActTable {
   /** An act with no copy out: sent now if a channel is current, else held for the rest of its window. */
   #trySend(entry: Entry): void {
     if (!this.#inWindow(entry) || entry.strayed) return this.#settle(entry, { state: 'refused', reason: 'offline' });
-    if (this.#deps.current()) return this.#transmit(entry, false);
+    if (this.#deps.current()) return this.#transmit(entry);
     this.#progress(entry, 'waiting');
     this.#armWindow(entry);
   }
@@ -622,11 +699,11 @@ export class ActTable {
     return false;
   }
 
-  /** One copy on the current channel: the act as built or signed, or (`reseal`) with a fresh nonce; `created` now unless signed. */
-  #transmit(entry: Entry, reseal: boolean): void {
+  /** The one copy, on the current channel: the act as built or signed, its `created` now unless signed. */
+  #transmit(entry: Entry): void {
     this.#clearTimers(entry);
     if (!this.#offered(entry, 'copy')) return;
-    if (!entry.signed) entry.action = { ...entry.action, ...(reseal ? { nonce: random(NONCE_BYTES) } : {}), created: new Date(this.#deps.now()).toISOString() };
+    if (!entry.signed) entry.action = { ...entry.action, created: new Date(this.#deps.now()).toISOString() };
     if (!this.#send({ t: 'act', action: entry.action })) {
       if (!entry.outstanding) this.#armWindow(entry);
       return;
@@ -634,7 +711,8 @@ export class ActTable {
     entry.outstanding = true;
     entry.here = true;
     entry.acked = false;
-    this.#progress(entry, entry.ambiguous ? 'unknown' : 'sent');
+    entry.ledger = this.#ledgers.get(entry.executor) ?? null;
+    this.#progress(entry, 'sent');
     this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, () => {
       entry.ambiguous = true;
       this.#query(entry);
@@ -682,6 +760,8 @@ export class ActTable {
     this.#clearTimers(entry);
     if (entry.horizon !== null) clearTimeout(entry.horizon);
     this.#entries.delete(entry.opId);
+    if (outcome.state === 'unknown' && entry.ledger !== null) this.#noted.set(entry.opId, entry.ledger);
+    else this.#noted.delete(entry.opId);
     this.#deps.eased?.();
     entry.resolve(outcome);
   }

@@ -89,12 +89,14 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
     } catch (error) {
       result = { ok: false, error: thrownError(error) };
     }
-    ledger.finish(opId, ANSWER_NOT_KEPT.has(name) ? NOT_KEPT : result); // the run's own caller is answered what ran
-    return closedSaid({ state: 'done', result } as OpOutput);
+    // the run's own caller is answered what ran; RW6: `in-progress`, with why the ledger is closed, where it could not be kept
+    const kept = ledger.finish(opId, ANSWER_NOT_KEPT.has(name) ? NOT_KEPT : result);
+    return closedSaid((kept ? { state: 'done', result } : { state: 'in-progress' }) as OpOutput);
   }
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
-    return closedSaid(ledger.query(opId, opCreated, tombstoneIfAbsent));
+    const answer = ledger.query(opId, opCreated, tombstoneIfAbsent);
+    return closedSaid(ledger.name === null ? answer : { ...answer, ledgerName: ledger.name });
   }
 
   /** An answer, with why the ledger is closed while it is. */

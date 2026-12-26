@@ -9,6 +9,8 @@
 //   { opId, opCreated, at, claim: { member, device, fingerprint, target, name, context?, action? } }
 //   { opId, result }        (P5 O7 M5a: the result in json-bytes' tagged form, so an answer's bytes read back as bytes)
 //   { opId, opCreated, at, tombstone: true }
+//   { opId: 'ledger-name', result: <name> }   (RW6; no operation's id has that form, and an older build drops a result for
+//                                             an op it doesn't hold)
 // Every entry binds its `opId` to one operation and one sender: a known id met again under another fingerprint or member
 // is `op-conflict`, and nothing of the stored one is said. Everything is synchronous, so a caller's checks, the claim and
 // the start of the run happen in one turn of the event loop, with no other request between them.
@@ -30,6 +32,10 @@
 // a new act), and its outcome, if it arrives later (a run that outlived the process, read back by its owner and given to
 // `finish`), replaces it: a query then answers `done`. Nothing of this is written; each open derives it from the file.
 // Without the option such a claim stays `in-progress`.
+//
+// RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): the ledger has a name of its own, which goes with its
+// file and nothing else. A missing file is an empty ledger, so its `not-received` is no proof about an op the lost one
+// may hold; the name tells the two apart to whoever noted it. It is on disk before it is said (`name`).
 //
 // What the file holds may have reached only the page cache (an fsync that failed in the last process), and a restart
 // does not flush it: the open fsyncs the file and its directory before it serves a record, and one that can't stays
@@ -57,6 +63,9 @@ export type OpQueryAnswer =
 /** Why a ledger is closed: its file can't be read, what it holds can't be made durable, or a write failed. */
 export type OpLedgerClosed = 'unreadable' | 'unsynced' | 'write-failed';
 
+/** The id of the record that holds the ledger's name: too short to be an operation's. */
+const NAME_ID = 'ledger-name';
+
 type Entry = { opCreated: string; at: number; claim: OpClaim | null; result?: { value: unknown }; orphaned?: true };
 
 /** How a ledger opens: its clock and log, and whether a claim found with no result is the last process's orphan. */
@@ -83,6 +92,8 @@ export class OpLedger {
   readonly #log: (line: string) => void;
   readonly #entries = new Map<string, Entry>();
   #closed: OpLedgerClosed | null = null;
+  /** The name the file holds, or null before it was given one. */
+  #name: string | null = null;
 
   readonly #orphanAtOpen: boolean;
 
@@ -118,6 +129,22 @@ export class OpLedger {
     return this.#closed;
   }
 
+  /** RW6: the ledger's own name, given to its file the first time it is asked for; null while the ledger is closed. */
+  get name(): string | null {
+    if (this.#closed !== null) return null;
+    if (this.#name === null) {
+      const name = randomBytes(16).toString('base64url');
+      try {
+        this.#append({ opId: NAME_ID, result: name });
+      } catch (error) {
+        this.#failed('its name could not be written', error);
+        return null;
+      }
+      this.#name = name;
+    }
+    return this.#name;
+  }
+
   /**
    * A new act under `opId`: a known id is answered from the ledger (its result, `in-progress` while only claimed, a
    * tombstone `tombstoned`, another fingerprint or member `op-conflict`); an op past the horizon is `expired`; then
@@ -147,16 +174,23 @@ export class OpLedger {
     return { kind: 'claimed' };
   }
 
-  /** The claimed op's result, appended; one that can't be written closes the ledger (logged), its op `in-progress` on disk. */
-  finish(opId: string, result: unknown): void {
+  /**
+   * The claimed op's result, appended; one that can't be written closes the ledger (logged), its op `in-progress` on disk.
+   * RW6: false when it is not kept, on a ledger already closed too, so that its caller doesn't answer `done`: whoever asked
+   * would be told what no ledger can say again.
+   */
+  finish(opId: string, result: unknown): boolean {
     const entry = this.#entries.get(opId);
-    if (entry === undefined || entry.claim === null || entry.result !== undefined) return;
+    if (entry === undefined || entry.claim === null) return false;
+    if (entry.result !== undefined) return true;
     entry.result = { value: result };
     try {
       this.#append({ opId, result: toWire(result) });
     } catch (error) {
       this.#failed('the result of an operation could not be kept', error);
+      return false;
     }
+    return true;
   }
 
   /**
@@ -244,6 +278,10 @@ export class OpLedger {
   #take(record: unknown): boolean {
     if (!isObject(record) || !isText(record.opId)) return false;
     const { opId } = record;
+    if (opId === NAME_ID) {
+      this.#name = isText(record.result) ? record.result : null;
+      return true;
+    }
     if ('result' in record) {
       const entry = this.#entries.get(opId);
       if (entry?.claim != null && entry.result === undefined) entry.result = { value: fromWire(record.result) };
@@ -262,6 +300,7 @@ export class OpLedger {
   /** The ledger closed: every op `unavailable` until it is opened again, said once in the log. */
   #close(why: OpLedgerClosed, detail: string): void {
     this.#closed = why;
+    this.#name = null;
     this.#entries.clear();
     this.#log(`the operation ledger ${this.#path} is closed (${why}): ${detail}; every operation is unavailable until its process restarts`);
   }
@@ -273,7 +312,7 @@ export class OpLedger {
 
   /** The kept entries written whole to a temporary file, fsynced and renamed over the ledger. */
   #rewrite(): void {
-    const out: string[] = [];
+    const out: string[] = this.#name === null ? [] : [JSON.stringify({ opId: NAME_ID, result: this.#name })];
     for (const [opId, entry] of this.#entries) {
       if (entry.claim === null) out.push(JSON.stringify({ opId, opCreated: entry.opCreated, at: entry.at, tombstone: true }));
       else {
