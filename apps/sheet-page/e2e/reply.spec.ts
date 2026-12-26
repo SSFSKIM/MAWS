@@ -4,7 +4,6 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Page } from '@playwright/test';
 import { FAKE_SMINOS } from '../../../test/support/sheet-records';
 import { expect, test } from './fixtures';
 import { startMawsd, until } from './rig';
@@ -37,9 +36,9 @@ fs.appendFileSync(transcript, JSON.stringify(row) + '\\n');
 console.log('sent to winter\\nid: ab12cd34');
 `;
 
-const shot = async (page: Page, name: string) => void (process.env.MESSAGES_SHOTS && (await page.screenshot({ path: join(process.env.MESSAGES_SHOTS, `${name}.png`) })));
 
-test('answers a message from the page: the session gets the words, and its other message stays unread', async ({ page }) => {
+test('answers a message from the page: the session gets the words, and its other message stays unread', async ({ page }, info) => {
+  const shot = async (name: string) => void (await page.screenshot({ path: info.outputPath(`${name}.png`) }));
   test.setTimeout(150_000);
   const dir = mkdtempSync(join(tmpdir(), 'maws-reply-'));
   const command = join(dir, 'bin', 'sminos');
@@ -84,7 +83,7 @@ test('answers a message from the page: the session gets the words, and its other
     const field = newer.getByRole('textbox');
     await expect(field).toBeFocused();
     await field.fill('Good. Now do the same for the summer table.');
-    await shot(page, 'reply-1-writing');
+    await shot('reply-1-writing');
     await newer.getByRole('button', { name: 'Send' }).click();
     await expect(newer.getByRole('alert')).toHaveText('Not sent. This session has ended.');
     await expect(field).toHaveValue('Good. Now do the same for the summer table.');
@@ -117,7 +116,7 @@ test('answers a message from the page: the session gets the words, and its other
     await expect(newer).toContainText('You replied');
     await newer.getByRole('button', { name: /^The winter table/ }).click();
     await expect(newer.locator('[data-reply="sent"]')).toBeVisible();
-    await shot(page, 'reply-2-sent');
+    await shot('reply-2-sent');
   } finally {
     await mawsd.dispose();
     rmSync(dir, { recursive: true, force: true });
