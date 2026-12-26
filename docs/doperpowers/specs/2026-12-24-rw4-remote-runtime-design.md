@@ -68,6 +68,11 @@ Each lands on its own, after `doperpowers:review-code` at `high` and the hosted 
 ## Progress
 
 - 2026-12-26: approved.
+- 2026-12-27: delivery 1, the reconnect, is built on `rw4-reconnect` ([report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests. Delivery 2 is not started.
+
+## Outcomes and retrospective: delivery 1
+
+After a 2 s drop a person can act again within 1 s at the 95th percentile in all eight cells measured, where it was 1.6–2.3 s. The timer was the cause, as the open study had read from the code. Two things were not foreseen. The lanes needed a window of their own, or each loss would have put the hub's feed behind a probe. And a resent act and a terminal's opening output are also work that a move could cut; both reviews were about such cases, not about the race.
 
 ## Open questions
 
