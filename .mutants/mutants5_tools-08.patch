@@ -1,0 +1,10 @@
+--- a/src/renderer/src/customize/connectors/sign-in.ts
++++ b/src/renderer/src/customize/connectors/sign-in.ts
+@@ -102,7 +102,6 @@
+     bound.delete(op);
+     endRowBindings((started) => started.op === op); // U11h: a row's operation ended, drawn or not
+   }
+-  if (newest.get(owner.key) !== op) return; // an older operation's
+   record(owner.key, owner, event, at);
+ }
+ 

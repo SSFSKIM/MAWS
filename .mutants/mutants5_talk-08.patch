@@ -1,0 +1,28 @@
+diff --git a/src/renderer/src/ipc/until-answered.ts b/src/renderer/src/ipc/until-answered.ts
+--- a/src/renderer/src/ipc/until-answered.ts
++++ b/src/renderer/src/ipc/until-answered.ts
+@@ -12,22 +12,18 @@
+ export function askUntilAnswered(client: MawsBridge, ask: () => Promise<boolean>): () => void {
+   let live = true;
+   let asking = false;
+-  let heard = false;
+   const settled = (answered: boolean) => {
+     asking = false;
+     if (!live) return;
+     if (answered) stop();
+-    else if (heard) run();
+   };
+   const run = () => {
+     asking = true;
+-    heard = false;
+     void ask().then(settled, () => settled(false));
+   };
+   const offHeard = client.on('host.status', (_status, { machine }) => {
+-    if (machine !== client.localMachine) return;
+-    if (asking) heard = true;
+-    else run();
++    if (machine !== client.localMachine || asking) return;
++    run();
+   });
+   const stop = () => {
+     live = false;

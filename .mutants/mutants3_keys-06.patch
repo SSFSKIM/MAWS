@@ -1,0 +1,18 @@
+--- a/src/renderer/src/engine-surface/field-sync.ts
++++ b/src/renderer/src/engine-surface/field-sync.ts
+@@ -266,6 +266,7 @@
+   private async open(ports: FieldPorts, next: Pick<Trip, 'kind' | 'text' | 'news'>): Promise<void> {
+     const trip: Trip = { ...next, resting: ports.resting() };
+     this.trip = trip;
++    this.closedAt = tick();
+     const sent = ports.send(trip.kind, trip.text).catch(() => false);
+     // the engine runs a mod's handlers in the order they came, so an act right behind the text it needs may go now; but
+     // a submit may find no handler, and the letters it carried then go after it
+@@ -292,7 +293,6 @@
+       void this.open(this.ports, { ...trip, kind: 'change' });
+       return;
+     }
+-    this.closedAt = tick();
+     this.answered = value !== undefined;
+     if (dropped) {
+       this.drop();

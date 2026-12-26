@@ -1,0 +1,12 @@
+diff --git a/src/renderer/src/ipc/events.ts b/src/renderer/src/ipc/events.ts
+--- a/src/renderer/src/ipc/events.ts
++++ b/src/renderer/src/ipc/events.ts
+@@ -399,7 +399,7 @@
+         sessions().forgetStatuses(m.ref, keepsRemoteStatus); // P5 O7 M2: but a lane B session main still holds there
+         continue;
+       }
+-      if (link.up && link.generation === m.generation) continue;
++      if (link.up) continue;
+       link.up = true;
+       link.hostState = null; // unknown until its first event; counted ready while the link is up
+       link.freshness.advance();

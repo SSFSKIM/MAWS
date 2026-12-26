@@ -1,0 +1,11 @@
+--- a/src/renderer/src/request-card/scope.ts
++++ b/src/renderer/src/request-card/scope.ts
+@@ -24,7 +24,7 @@
+   destination: string;
+ }
+ 
+-export const isDowngraded = (ev: PermissionEvent): boolean => ev.decisionReasonType === 'rule' || ev.matchedAskRule != null || ev.suppressAlwaysAllow === true;
++export const isDowngraded = (ev: PermissionEvent): boolean => ev.decisionReasonType === 'rule' || ev.matchedAskRule != null;
+ 
+ function addRulesSuggestions(ev: PermissionEvent): AddRules[] {
+   return ev.suggestions.filter((s): s is AddRules => {

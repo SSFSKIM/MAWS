@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/code/review/view-state.ts
++++ b/src/renderer/src/tools/code/review/view-state.ts
+@@ -63,7 +63,7 @@
+ // The mode, the viewed marks, the folds and the places (keyed by directory and scope, so a checkout's are found on
+ // return) stay; a reveal does not outlive the session it was asked for.
+ export function forSession(session: AppSessionId | null, directory: string | null): Partial<ReviewUi> {
+-  return { session, directory, scope: null, turnId: null, commit: null, hunk: 0, redecide: null, reveal: null };
++  return { session, directory, scope: null, commit: null, hunk: 0, redecide: null, reveal: null };
+ }
+ 
+ // A request that names a file: the stack brings that file's section into view and unfolds it (§F).

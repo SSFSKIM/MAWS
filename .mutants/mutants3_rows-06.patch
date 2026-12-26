@@ -1,0 +1,11 @@
+--- a/src/renderer/src/stores/sheet.ts
++++ b/src/renderer/src/stores/sheet.ts
+@@ -458,7 +458,7 @@
+     if (!live) return;
+     if (result?.ok) {
+       const summaries = new Map(result.value.sessions.map((summary) => [summary.session, summary]));
+-      useSheets.setState({ summaries, door: result.value.door, memories: without(useSheets.getState().memories, (key) => remoteOf(key) === null && !summaries.has(key)) });
++      useSheets.setState({ summaries, door: result.value.door, memories: without(useSheets.getState().memories, (key) => !summaries.has(key)) });
+     }
+     else console.warn('[sheet] sheet.list unavailable; keeping what the store holds', result?.error.message ?? 'rejected');
+     for (const [session, summary] of raced) applySummary(session, summary);

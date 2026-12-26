@@ -1,0 +1,11 @@
+--- a/src/renderer/src/composer/submit/send-human-prompt.ts
++++ b/src/renderer/src/composer/submit/send-human-prompt.ts
+@@ -117,7 +117,7 @@
+   const uploads = options.uploads ?? [];
+   // P5 O7 M8: a message naming uploads is sent (the host queues it behind a running turn): a steer carries none; UX wave
+   // U4a: so is one kept for after the turn
+-  const how = uploads.length === 0 && options.when !== 'after' && status?.process === 'ready' && isBusy(status, entries) ? 'steer' : 'send';
++  const how = options.when !== 'after' && status?.process === 'ready' && isBusy(status, entries) ? 'steer' : 'send';
+   const result = await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire);
+   if (!result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-running') return { disposition: 'refused', started: false, reason: NOT_RUNNING };
+   // main's words (A4's, the pending bound's), shown with Send again; P5 O7 M8: the refusal itself kept as the cause, so a

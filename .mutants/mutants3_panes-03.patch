@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/artifacts/ArtifactsTool.tsx
++++ b/src/renderer/src/tools/artifacts/ArtifactsTool.tsx
+@@ -130,7 +130,7 @@
+   // The tab's persisted params: the record shown, none for the list.
+   private persist(): void {
+     const { view } = this.state;
+-    useLayout.getState().setPanelParams(this.editorScope.tabId, view.kind === 'record' ? { target: view.artifactId, machine: view.machine } : null);
++    useLayout.getState().setPanelParams(this.editorScope.tabId, view.kind === 'record' ? { target: view.artifactId } : null);
+   }
+ 
+   // The tab stops showing its artifact: the editor's state and its header registration go.

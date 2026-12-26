@@ -1,0 +1,11 @@
+--- a/src/renderer/src/stores/sessions.ts
++++ b/src/renderer/src/stores/sessions.ts
+@@ -318,7 +318,7 @@
+             const appId = addressOf(row.machine, row.session as AppSessionId);
+             const entry: ListedSession = { ...row, appId };
+             const note = acted.get(appId); // the UX wave, U9: what this window did, until a newer listing says otherwise
+-            if (note !== undefined && row.revision > note.listedAt) {
++            if (note !== undefined && row.revision >= note.listedAt) {
+               if (note.archived) acted.set(appId, { ...note, title: null, hidden: entry });
+               else acted.delete(appId);
+             } else if (note?.archived === true) {

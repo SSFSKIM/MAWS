@@ -1,0 +1,19 @@
+diff --git a/src/renderer/src/transcript/source/ipc.ts b/src/renderer/src/transcript/source/ipc.ts
+--- a/src/renderer/src/transcript/source/ipc.ts
++++ b/src/renderer/src/transcript/source/ipc.ts
+@@ -1101,7 +1101,6 @@
+       pager.asking();
+       const attached = [...subscribers];
+       const detached = () => attached.length > 0 && attached.every((subscriber) => !subscribers.has(subscriber));
+-      const revision = lifecycleRevision;
+       const heardBefore = startsHeard;
+       const lostBefore = hostLost;
+       const onDisk = () => provenance === 'disk'; // read after the await: the child may have ended meanwhile
+@@ -1110,6 +1109,7 @@
+       // order), however long the parent's history: a disk-backed parent answers one window, which may not hold them.
+       const parent = await parentEvents(attached, detached);
+       if (detached()) return [];
++      const revision = lifecycleRevision;
+       const started = parent.findLastIndex(starts);
+       startAt = started;
+       exitsAt.clear();

@@ -1,0 +1,11 @@
+diff --git a/src/renderer/src/transcript/source/older.ts b/src/renderer/src/transcript/source/older.ts
+--- a/src/renderer/src/transcript/source/older.ts
++++ b/src/renderer/src/transcript/source/older.ts
+@@ -89,7 +89,6 @@
+   // written while nothing was subscribed (ticket 1247). Here and not as the last subscription ends, since a rebuild ends
+   // one too, on its way to the page it has just taken in; it never asks the host.
+   asking(): void {
+-    this.started([], null);
+     this.rebuilt = null;
+   }
+ 

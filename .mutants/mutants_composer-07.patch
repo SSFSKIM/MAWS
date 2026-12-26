@@ -1,0 +1,11 @@
+--- a/src/renderer/src/sheet/memory.ts
++++ b/src/renderer/src/sheet/memory.ts
+@@ -104,7 +104,7 @@
+       // The sent draft comes back unless the person wrote a newer answer meanwhile, which stands; any image pasted
+       // since joins the one that comes back.
+       const now = drafts.get(act.id);
+-      if (act.draft !== null && !hasAnswer(now)) drafts.set(act.id, withImages(act.draft, now?.images ?? []));
++      if (act.draft !== null) drafts.set(act.id, withImages(act.draft, now?.images ?? []));
+       marked.add(act.id);
+     }
+     const note = act.note ?? noteOf(act, entry, store);

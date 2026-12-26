@@ -1,0 +1,11 @@
+--- a/src/renderer/src/composer/submit/send-human-prompt.ts
++++ b/src/renderer/src/composer/submit/send-human-prompt.ts
+@@ -122,7 +122,7 @@
+   if (!result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-running') return { disposition: 'refused', started: false, reason: NOT_RUNNING };
+   // main's words (A4's, the pending bound's), shown with Send again; P5 O7 M8: the refusal itself kept as the cause, so a
+   // caller can tell a send refused for its uploads (`issues.uploads`)
+-  if (!result.ok) throw new Error(result.error.message, { cause: result.error });
++  if (!result.ok) throw new Error(result.error.message);
+   return hostAnswer(result.value, how, false);
+ }
+ 

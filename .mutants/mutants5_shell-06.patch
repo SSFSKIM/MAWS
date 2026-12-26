@@ -1,0 +1,10 @@
+--- a/src/renderer/src/sessions/connect.ts
++++ b/src/renderer/src/sessions/connect.ts
+@@ -103,7 +103,6 @@
+   const empty = candidates.filter(isEmptyChat);
+   if (empty.length === 0) return;
+   const stored = await readLayout(client, () => true, { rekey: (regions) => regions });
+-  if (!stored.whole) return;
+   const opened = (appSessionId: AppSessionId) => heldTabs(useLayout.getState()).some(({ tab }) => tab.id === chatId(appSessionId));
+   await Promise.all(
+     empty.map(async (appSessionId) => {

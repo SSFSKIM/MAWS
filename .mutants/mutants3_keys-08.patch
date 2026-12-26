@@ -1,0 +1,11 @@
+--- a/src/renderer/src/channel/use-channel.ts
++++ b/src/renderer/src/channel/use-channel.ts
+@@ -37,7 +37,7 @@
+       setShown({ key, held: next, failed: null });
+     };
+     const off = client.on('org.channel.changed', (change) => {
+-      if (!mounted || change.project !== project) return;
++      if (!mounted) return;
+       if (current.phase === 'opening') early.push(change);
+       else publish(applyChange(current, change));
+     });

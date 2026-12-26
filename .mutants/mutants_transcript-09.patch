@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/view/Transcript.tsx
++++ b/src/renderer/src/transcript/view/Transcript.tsx
+@@ -564,7 +564,7 @@
+       startGap.current = align === 'start' ? (gap ?? 0) : 0;
+       padStart();
+       virtualizer.scrollToIndex(index, { align, behavior: 'instant' });
+-      leaveIfAway(virtualizer.getTotalSize()); // P2-C
++      readScroll(virtualizer.getTotalSize()); // P2-C
+       // UX wave U3b, landing 2 (Mac shake-out 1): a jump to a row's start at its gap holds the row there while the rows
+       // around it settle. The virtualiser's own reconcile ends after one steady frame, and it leaves a row across the top
+       // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held for

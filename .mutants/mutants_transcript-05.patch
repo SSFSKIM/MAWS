@@ -1,0 +1,10 @@
+--- a/src/renderer/src/transcript/source/ipc.ts
++++ b/src/renderer/src/transcript/source/ipc.ts
+@@ -946,7 +946,6 @@
+         if (starts(event)) {
+           startedInStream = true;
+           startsHeard++;
+-          ended = null;
+           hostLost = null;
+           if (remote && provenance === 'disk' && liveForm(event)) provenance = 'live'; // a resume, which the stream carries
+         } else {

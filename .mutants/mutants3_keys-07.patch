@@ -1,0 +1,13 @@
+--- a/src/renderer/src/side/store.ts
++++ b/src/renderer/src/side/store.ts
+@@ -113,10 +113,8 @@
+   if (drivenByBridge(parent)) return show(parent, []); // P5 O9 M5: no host log; this window's locals only
+   const serial = (listings.get(parent) ?? 0) + 1;
+   listings.set(parent, serial);
+-  const completed = completions.get(parent) ?? 0;
+   const result = await client.invoke('side.question.list', { appSessionId: parent });
+   if (listings.get(parent) !== serial) return;
+-  if ((completions.get(parent) ?? 0) !== completed) return refreshSide(parent, client);
+   if (!result.ok) {
+     console.warn('[side] side.question.list failed', result.error.message);
+     if (sidePaneOf(useSidePane.getState(), parent).exchanges === null) show(parent, []);

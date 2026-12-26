@@ -1,0 +1,11 @@
+--- a/src/renderer/src/panel/TabStrip.tsx
++++ b/src/renderer/src/panel/TabStrip.tsx
+@@ -121,7 +121,7 @@
+   });
+   if (index !== -1) return { index, left: tabs[index].offsetLeft };
+   const last = tabs.at(-1);
+-  return { index: tabs.length, left: last ? last.offsetLeft + last.offsetWidth : 0 };
++  return { index: tabs.length - 1, left: last ? last.offsetLeft + last.offsetWidth : 0 };
+ }
+ 
+ // The line shows while a drag the row takes is over it; it goes with that drag, by whichever path the drag ends (a drop

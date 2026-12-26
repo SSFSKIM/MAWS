@@ -1,0 +1,27 @@
+--- a/src/renderer/src/tools/peers/store.ts
++++ b/src/renderer/src/tools/peers/store.ts
+@@ -42,7 +42,6 @@
+ let client: MawsBridge | null = null;
+ let offChanged: (() => void) | null = null;
+ let heard = 0;
+-let purged = 0; // the highest `reader` raise whose older answers were dropped
+ const shown = new Map<AppSessionId, number>(); // the keys a tool shows now, by how many
+ const watched = new Map<AppSessionId, number>(); // the shown sessions, by how many tools hold their watch
+ const watching = new Map<AppSessionId, Promise<unknown>>(); // a watch on its way, which the first ask waits for
+@@ -89,15 +88,13 @@
+   offChanged = null;
+   client = null;
+   heard = 0;
+-  purged = 0;
+   for (const set of [shown, watched, watching, kept]) set.clear();
+   for (const set of [sessions, asking, again, rewatched]) set.clear();
+   usePeers.setState({ answers: new Map() });
+ }
+ 
+ function raised(revision: number, reader: boolean): void {
+-  if (reader && revision > purged) {
+-    purged = revision;
++  if (reader && revision > heard) {
+     const held = usePeers.getState().answers;
+     const kept = new Map([...held].filter(([, read]) => read.revision >= revision));
+     if (kept.size !== held.size) usePeers.setState({ answers: kept });

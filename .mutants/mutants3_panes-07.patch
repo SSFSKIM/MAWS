@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/scm/queries.ts
++++ b/src/renderer/src/tools/scm/queries.ts
+@@ -138,7 +138,7 @@
+     reasked.current = mismatch;
+   }, [enabled, named, branch, appSessionId, checkout]);
+   return {
+-    data: enabled && answer !== undefined && (answer.branch === null || answer.branch === branch) ? answer : undefined,
++    data: enabled ? answer : undefined,
+     error: enabled ? query.error : null,
+   };
+ }

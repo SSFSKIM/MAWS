@@ -1,0 +1,11 @@
+--- a/src/renderer/src/widgets/plugins/library.ts
++++ b/src/renderer/src/widgets/plugins/library.ts
+@@ -97,7 +97,7 @@
+     const representative = representativeOf(installations);
+     // the CLI prints one effective `enabled` per id as this directory sees it; `projectEnabled` (the project's settings
+     // file alone) makes a plugin relevant here and places it, but a local override can still turn it off
+-    const enabledHere = installations.some((p) => p.enabled);
++    const enabledHere = installations.some((p) => p.enabled || p.projectEnabled);
+     const relevant = enabledHere || installations.some((p) => p.projectEnabled || p.scope === 'user' || p.coversHere || isPseudo(p)) || (loadedIds?.has(id) ?? false);
+     return {
+       id,

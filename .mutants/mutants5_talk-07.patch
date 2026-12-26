@@ -1,0 +1,12 @@
+diff --git a/src/renderer/src/transcript/model/repair.ts b/src/renderer/src/transcript/model/repair.ts
+--- a/src/renderer/src/transcript/model/repair.ts
++++ b/src/renderer/src/transcript/model/repair.ts
+@@ -65,7 +65,7 @@
+       const repaired = keysOf(cell).some((key) => done.has(key)) || (wanted.length > 0 && wanted.every((subject) => through.some((later) => covers(later, subject))))
+         || (words !== null && said.has(words) && (wanted.length === 0 || said.get(words) === false)) || (REFUSED_ARGUMENTS.test(cell.error ?? '') && tools.has(cell.toolName));
+       if (repaired) cell.repaired = true;
+-    } else if (cell.status === 'done' && cell.away !== true && cell.outcome?.none === undefined && cell.outcome?.ended === undefined) {
++    } else if (cell.status === 'done' && cell.outcome?.none === undefined && cell.outcome?.ended === undefined) {
+       const subjects = throughOf(cell);
+       for (const subject of subjects) if (!through.some((known) => covers(known, subject) && covers(subject, known))) through.push(subject);
+       tools.add(cell.toolName);

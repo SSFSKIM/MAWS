@@ -1,0 +1,10 @@
+--- a/src/renderer/src/tools/code/review/held-diffs.ts
++++ b/src/renderer/src/tools/code/review/held-diffs.ts
+@@ -186,7 +186,6 @@
+     const next: ScopeDiff = result.ok ? answered(result.value) : failedWith(result.error);
+     const ofKey = fileOf(key);
+     set((s) => ({ diffs: mapWith(s.diffs, key, next), files: mapWithout(s.files, ofKey) }));
+-    for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
+     for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
+     for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
+     if (h.again) {

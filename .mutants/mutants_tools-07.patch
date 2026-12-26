@@ -1,0 +1,10 @@
+--- a/src/renderer/src/tools/peers/store.ts
++++ b/src/renderer/src/tools/peers/store.ts
+@@ -94,6 +94,7 @@
+ }
+ 
+ function raised(revision: number, reader: boolean): void {
++  if (revision <= heard) return; // already heard
+   if (reader && revision > purged) {
+     purged = revision;
+     const held = usePeers.getState().answers;

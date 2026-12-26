@@ -1,0 +1,10 @@
+--- a/src/renderer/src/stores/transcript.ts
++++ b/src/renderer/src/stores/transcript.ts
+@@ -663,7 +663,6 @@
+           return existing.settled;
+         }
+         if (existing) release(existing);
+-        detached.delete(key);
+         const kept = entry(key);
+         // perf-under-load M4: an evicted key's choices go into its new entry at once, so a return left before its read
+         // lands, or whose read fails, keeps them for the next

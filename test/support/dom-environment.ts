@@ -3,7 +3,9 @@
 // JavaScript globals; two things around it are the process's, and are put right here:
 //
 // - The globals. A context starts with JavaScript's alone, where a forked worker has Node's too. Those a page also has
-//   and happy-dom doesn't make (MessageChannel, BroadcastChannel) and those Node's test code reads are given to it.
+//   and happy-dom doesn't make (MessageChannel, BroadcastChannel) and those Node's test code reads are given to it. Bytes
+//   are Node's kind throughout: a message port, a hash or a file hands back Node's `Uint8Array`, which a context's own
+//   would refuse as an `instanceof`, and no literal makes one, so nothing in a context holds the other kind.
 // - What the files of one worker share. happy-dom keeps one copy of most of its classes for every window it makes
 //   (`HTMLElement`, `Element`, `Range`), so a method a file stubs on a prototype and leaves there would reach the next
 //   file's window; and `process.env` is the process's own. Both go back to how they were when a file's window closes,
@@ -12,6 +14,8 @@ import type { Environment } from 'vitest/runtime';
 import { builtinEnvironments } from 'vitest/runtime';
 
 const happy = builtinEnvironments['happy-dom'];
+
+const BYTES = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
 
 type Shape = Map<object, Map<PropertyKey, PropertyDescriptor>>;
 
@@ -61,7 +65,7 @@ export default {
     const vm = await happy.setupVM!(options);
     const window = vm.getVmContext();
     for (const key of Object.getOwnPropertyNames(globalThis)) {
-      if (key in window) continue;
+      if (key in window && !BYTES.includes(key)) continue;
       Object.defineProperty(window, key, { ...Object.getOwnPropertyDescriptor(globalThis, key)!, configurable: true });
     }
     const shape = shapeOf(window);

@@ -1,0 +1,11 @@
+--- a/src/renderer/src/task-board-app/host.ts
++++ b/src/renderer/src/task-board-app/host.ts
+@@ -333,7 +333,7 @@
+       const { result, unsent } = await call(going.line);
+       going.out -= 1;
+       if (!unsent) going.reached = true;
+-      const never = !going.reached && going.out === 0; // no call carrying it was ever handed to a daemon
++      const never = unsent && going.out === 0; // no call carrying it was ever handed to a daemon
+       if ((never || settled(going.line.key, result)) && unanswered.get(going.line.key) === going) unanswered.delete(going.line.key);
+       return never ? { ok: false, why: 'refused', message: TASKS.unsent } : result;
+     },

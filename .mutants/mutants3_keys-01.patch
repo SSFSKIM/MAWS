@@ -1,0 +1,14 @@
+--- a/src/renderer/src/keymap/dispatcher.ts
++++ b/src/renderer/src/keymap/dispatcher.ts
+@@ -142,7 +142,10 @@
+     return;
+   }
+   const modifier = MODIFIER_OF[event.key];
+-  if (modifier !== undefined && latch.chord[modifier]) releaseHold('keyup');
++  if (modifier !== undefined && latch.chord[modifier]) {
++    releaseHold('keyup');
++    latch = null;
++  }
+ }
+ 
+ // A binding that goes away mid-hold (its component unmounted) is released as lost.

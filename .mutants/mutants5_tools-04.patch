@@ -1,0 +1,12 @@
+--- a/src/renderer/src/tools/artifacts/viewers/connectors/tab.ts
++++ b/src/renderer/src/tools/artifacts/viewers/connectors/tab.ts
+@@ -198,8 +198,8 @@
+       if (answer.status === 'starting') answer.cancel();
+       return;
+     }
+-    if (answer.appSessionId !== null) this.started = answer.appSessionId;
+     if (answer.status !== 'starting') return this.settle(answer);
++    this.started = answer.appSessionId;
+     this.update({ start: { phase: 'starting', appSessionId: answer.appSessionId } });
+     const { cancel } = answer;
+     this.waiting = cancel;

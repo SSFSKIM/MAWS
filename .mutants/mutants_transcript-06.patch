@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/view/markdown/code-plugin.ts
++++ b/src/renderer/src/transcript/view/markdown/code-plugin.ts
+@@ -89,7 +89,7 @@
+   while (lines < kept.ends.length) {
+     if (kept.nexts[lines] <= prefix) lines += 1;
+     else {
+-      if (kept.ends[lines] <= prefix && code.length === kept.ends[lines]) lines += 1;
++      if (kept.ends[lines] <= prefix) lines += 1;
+       break;
+     }
+   }

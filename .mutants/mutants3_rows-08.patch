@@ -1,0 +1,11 @@
+--- a/src/renderer/src/markup/session.ts
++++ b/src/renderer/src/markup/session.ts
+@@ -196,7 +196,7 @@
+   const text = MARKUP_COPY.draft(oneLine(label)); // board ticket 739: a page's title or address, on one line
+   const composer = useComposerStore.getState().focusTargets.get(appSessionId);
+   if (composer?.attachFiles) {
+-    const taken = await composer.attachFiles([file], { signal });
++    const taken = await composer.attachFiles([file]);
+     if (signal.aborted) return 'discarded'; // a composer answers false once aborted: it added nothing
+     if (taken) {
+       composer.insertText(text, { separated: true }); // a space first after a word, never joined to it

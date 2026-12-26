@@ -1,0 +1,11 @@
+--- a/src/renderer/src/widgets/ModelSelector.tsx
++++ b/src/renderer/src/widgets/ModelSelector.tsx
+@@ -151,7 +151,7 @@
+     disabled: bound.disabled,
+     // a model that does not admit the effort the intent holds takes none (the engine's own default for it)
+     setModel: (next) => {
+-      const levels = effortLevelsOf(rowOf(bound.options, next ?? DEFAULT_ROW) ?? rowFor(bound.options, next ?? DEFAULT_ROW));
++      const levels = effortLevelsOf(rowOf(bound.options, model ?? DEFAULT_ROW) ?? rowFor(bound.options, model ?? DEFAULT_ROW));
+       return write({ model: next, effort: effort !== null && !levels.includes(effort) ? null : effort });
+     },
+     setEffort: (next) => write({ model, effort: next }),

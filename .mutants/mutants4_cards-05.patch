@@ -1,0 +1,11 @@
+--- a/src/renderer/src/request-card/receipts.ts
++++ b/src/renderer/src/request-card/receipts.ts
+@@ -61,7 +61,7 @@
+ 
+ // A session this window knows: a record it holds (its own machine's, or another machine's lane B session), or another
+ // machine's listed row (a terminal session there has no record).
+-const known = (state: Pick<SessionsState, 'records' | 'listed'>, id: AppSessionId): boolean => state.records.has(id) || state.listed.has(id);
++const known = (state: Pick<SessionsState, 'records'>, id: AppSessionId): boolean => state.records.has(id);
+ 
+ /** Drops a session's receipts when it leaves this window: it was known (a record, or a listed row) and is known no
+  * longer (its record removed, or gone from its machine's snapshot; its listing gone). A receipt of a session not yet

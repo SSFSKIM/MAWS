@@ -1,0 +1,12 @@
+--- a/src/renderer/src/overview/derive.ts
++++ b/src/renderer/src/overview/derive.ts
+@@ -65,8 +65,7 @@
+ 
+ export function overviewGroups({ records, digests, projects, rows, local, machineName, listed, held }: OverviewInput): CardGroup[] {
+   const waiting = new Set(rows.map((row) => row.appSessionId));
+-  const carded = (id: AppSessionId) => records.has(id) || (listed?.has(id) ?? false);
+-  const groups: CardGroup[] = [{ id: 'needs-you', title: 'Needs you', sessions: rows.map((row) => row.appSessionId).filter(carded) }];
++  const groups: CardGroup[] = [{ id: 'needs-you', title: 'Needs you', sessions: rows.map((row) => row.appSessionId).filter((id) => records.has(id)) }];
+   const ordered = orderProjects(projects);
+   const byProject = new Map<ProjectId | OrgKey, SessionRecord[]>();
+   const known = new Set(ordered.map((p) => p.id));

@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/terminal/index.ts
++++ b/src/renderer/src/tools/terminal/index.ts
+@@ -387,7 +387,7 @@
+   const { terminalId } = state.ui.getState();
+   state.ui.setState({ confirmClose: false, process: null, confirmed: false, closeError: null });
+   const handle = terminalId ? terminals.get(terminalId) : undefined;
+-  if (handle) endUnasked(handle.info.id, handle.info.appSessionId, 'on dispose');
++  if (handle) terminals.close(handle.info.id).catch((error: unknown) => console.error(`[terminal] could not end ${handle.info.id} on dispose`, error));
+ }
+ 
+ // A terminal whose tab went without the owner's close: a local shell is killed, as before; P5 O7 M3 (fix wave 1) another

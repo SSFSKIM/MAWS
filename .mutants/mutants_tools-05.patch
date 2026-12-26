@@ -1,0 +1,15 @@
+--- a/src/renderer/src/tools/code/review/held-diffs.ts
++++ b/src/renderer/src/tools/code/review/held-diffs.ts
+@@ -166,11 +166,7 @@
+ 
+   const read = async (key: string) => {
+     const h = held.get(key);
+-    if (!h) return;
+-    if (h.reading) {
+-      h.again = true;
+-      return;
+-    }
++    if (!h || h.reading) return;
+     if (!allowed(h.target)) {
+       h.owed = true; // nothing asked and nothing drawn changes: what it answered stays
+       return;

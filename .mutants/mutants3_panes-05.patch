@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/code/viewer/viewer-store.ts
++++ b/src/renderer/src/tools/code/viewer/viewer-store.ts
+@@ -1372,7 +1372,7 @@
+       async save(tabId) {
+         const entry = get().entries.get(tabId);
+         if (entry && sessionless(entry)) return entry.saving || !unsaved(entry) ? 'noop' : saveAs(tabId, entry);
+-        const expectedHash = entry?.theirs?.view === 'merge' ? entry.theirs.hash : (entry?.hash ?? null);
++        const expectedHash = entry?.theirs?.hash ?? entry?.hash ?? null;
+         // U6c: a file named with no pin is never written (U6e: a daemon of the parent pin's answer, W6); U6e: nor a locked one
+         if (!entry || entry.locked !== null || (entry.named && entry.pin === null) || entry.saving || !unsaved(entry) || expectedHash === null) return 'noop';
+         // U6f (W1, R9; decision 14, B9): one whose standing has a sentence for the save on its machine sends nothing, and

@@ -1,0 +1,12 @@
+--- a/src/renderer/src/stores/attention.ts
++++ b/src/renderer/src/stores/attention.ts
+@@ -411,8 +411,7 @@
+         else p.mirrored.set(appSessionId, items);
+         p.sessions.add(appSessionId);
+         // C6.2 (Z11): the feed's part stands, after the mirror's items or, the mirror emptied, alone
+-        const theirs = p.feed.get(appSessionId);
+-        const list = items.length === 0 ? (theirs !== undefined && theirs.length > 0 ? theirs : items) : listOf(p, appSessionId, undefined)!;
++        const list = items.length === 0 ? items : listOf(p, appSessionId, undefined)!;
+         const bySession = new Map(get().bySession).set(appSessionId, list);
+         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
+         set({ bySession, greyed, version: get().version + 1, ...forgetting(bySession) });

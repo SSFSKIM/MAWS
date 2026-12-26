@@ -1,0 +1,10 @@
+--- a/src/renderer/src/tools/code/files/store.ts
++++ b/src/renderer/src/tools/code/files/store.ts
+@@ -170,7 +170,6 @@
+           w.count += 1;
+           if (w.grace !== null) clearTimeout(w.grace);
+           w.grace = null;
+-          if (w.state === 'failed') install(key, w); // a refused watch is tried again by the next holder
+           if (w.missed) {
+             w.missed = false;
+             list(appSessionId, path);

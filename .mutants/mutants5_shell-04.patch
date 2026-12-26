@@ -1,0 +1,11 @@
+--- a/src/renderer/src/app/Resizer.tsx
++++ b/src/renderer/src/app/Resizer.tsx
+@@ -139,7 +139,7 @@
+         const raw = current.start + grow * (coordinate(event) - current.from);
+         if (collapseThreshold !== null && onCollapse && raw <= min - collapseThreshold) {
+           end(event);
+-          onCollapse(current.restore);
++          onCollapse(value);
+           return;
+         }
+         if (expandThreshold !== null && onExpand && raw >= max + expandThreshold) {

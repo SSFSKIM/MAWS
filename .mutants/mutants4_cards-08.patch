@@ -1,0 +1,10 @@
+--- a/src/renderer/src/settings-tab/parts.tsx
++++ b/src/renderer/src/settings-tab/parts.tsx
+@@ -239,7 +239,6 @@
+     written.current = next;
+     void write(next).then((ok) => {
+       if (ok || written.current !== next) return; // written, or overtaken by a later edit
+-      written.current = saved; // refused: the field shows the saved value again, and the same text can be retried
+       setField({ saved, draft: saved ?? '' });
+     });
+   };

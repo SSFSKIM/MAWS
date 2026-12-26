@@ -1,0 +1,10 @@
+--- a/src/renderer/src/tools/browser/import/store.ts
++++ b/src/renderer/src/tools/browser/import/store.ts
+@@ -163,7 +163,6 @@
+   const result = await client.invoke('browser.import.inspect', { userDataDir, profileDir });
+   if (mine !== ticket || stage().kind !== 'pick') {
+     if (mine === ticket) set({ busy: false }); // a run adopted meanwhile; a newer inspect is still out otherwise
+-    if (result.ok) void client.invoke('browser.import.discard', { inspectionId: result.value.inspectionId }); // the sheet moved on meanwhile
+     return;
+   }
+   set({ busy: false, stage: result.ok ? { kind: 'consent', inspection: result.value, userDataDir } : { kind: 'failed', message: IMPORT_COPY.inspectFailed(result.error.message) } });

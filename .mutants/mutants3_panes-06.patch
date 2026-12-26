@@ -1,0 +1,14 @@
+--- a/src/renderer/src/tools/code/review/held-diffs.ts
++++ b/src/renderer/src/tools/code/review/held-diffs.ts
+@@ -278,10 +278,7 @@
+         released = keep ? 'kept' : 'yes';
+         if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
+         mine.holders.splice(mine.holders.indexOf(holder), 1);
+-        if (mine.holders.length > 0) {
+-          mine.target = mine.holders[0].target; // addressed by a holder still there (Decision Log 50)
+-          return;
+-        }
++        if (mine.holders.length > 0) return;
+         if (mine.timer !== null) clearTimeout(mine.timer);
+         if (held.get(key) !== mine) return; // forgotten meanwhile (`clear`): a later hold of the key is not this one
+         held.delete(key);

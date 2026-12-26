@@ -1,0 +1,17 @@
+--- a/src/renderer/src/transcript/view/find/controller.ts
++++ b/src/renderer/src/transcript/view/find/controller.ts
+@@ -629,13 +629,12 @@
+     if (match.opens !== null) openHeld(match.opens);
+     openHeadStretch(match);
+     const before = entry()?.state;
+-    const wasOpen = match.turnId !== null && before !== undefined && turnOpen(before, match.turnId);
+     const folds = foldsOf(before);
+     if (!shown) revealOwed = true;
+     store.getState().jumpTo(storeKey, match.target, { align: 'center', ...(match.turnId !== null && { turnId: match.turnId }), focus: false });
+     const after = entry()?.state;
+     if (after !== undefined) {
+-      if (match.turnId !== null && !wasOpen && turnOpen(after, match.turnId)) hold.push({ kind: 'turn', turn: match.turnId });
++      if (match.turnId !== null && turnOpen(after, match.turnId)) hold.push({ kind: 'turn', turn: match.turnId });
+       for (const key of after.ui.expandedGroups) if (!folds.groups.has(key)) hold.push({ kind: 'group', key, row: match.row });
+       for (const key of after.ui.openStretches ?? []) if (!folds.stretches.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
+     }

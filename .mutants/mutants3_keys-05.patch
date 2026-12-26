@@ -1,0 +1,11 @@
+--- a/src/renderer/src/request-card/prompt-guard.ts
++++ b/src/renderer/src/request-card/prompt-guard.ts
+@@ -171,7 +171,7 @@
+     },
+     mayAllow(now) {
+       refresh(now);
+-      return shown && isWhole && now - Math.max(shownAt, wholeAt, clearedAt) >= graceMs;
++      return shown && isWhole && now - Math.max(shownAt, wholeAt) >= graceMs;
+     },
+     dispose() {
+       intersections.disconnect();

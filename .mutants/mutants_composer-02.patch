@@ -1,0 +1,11 @@
+--- a/src/renderer/src/composer/queue/take-back.ts
++++ b/src/renderer/src/composer/queue/take-back.ts
+@@ -259,7 +259,7 @@
+   for (let again = 0; ; ) {
+     if (await withdraw(deps, name)) return load(appSessionId, stage, deps, null); // this caller's own withdrawal
+     if (epoch !== started) return;
+-    const said = await recordAnswered(deps.client, appSessionId, mark.since, own, started);
++    const said = await recordAnswered(deps.client, appSessionId, mark.since, name, started);
+     if (said === null) return;
+     if (said.kind === 'gone') return load(appSessionId, stage, deps, null);
+     if (said.kind === 'read') return clear(appSessionId, stage, deps);

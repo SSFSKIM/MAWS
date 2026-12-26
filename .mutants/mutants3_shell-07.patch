@@ -1,0 +1,16 @@
+--- a/src/renderer/src/shell/removal.ts
++++ b/src/renderer/src/shell/removal.ts
+@@ -44,9 +44,11 @@
+       asked.add(tab.id);
+       const answer = await question;
+       if (answer === 'stay') return null;
+-      if (answer === 'drop') drops.push(keyOf(session, tab.id));
++      if (answer !== 'drop') continue;
++      const key = keyOf(session, tab.id);
++      drops.push(key);
++      dropped.add(key);
+     }
+   }
+-  for (const key of drops) dropped.add(key);
+   return { asked, end: () => drops.forEach((key) => dropped.delete(key)) };
+ }

@@ -1,0 +1,10 @@
+--- a/src/renderer/src/tools/artifacts/viewers/connectors/tab.ts
++++ b/src/renderer/src/tools/artifacts/viewers/connectors/tab.ts
+@@ -138,7 +138,6 @@
+     });
+     this.page = { relay, surface };
+     this.update({ declared: [], last: {}, leaseRefused: false });
+-    if (this.visible) surface.setVisible(true);
+     return () => {
+       relay.dispose();
+       if (this.page?.relay === relay) this.page = null;

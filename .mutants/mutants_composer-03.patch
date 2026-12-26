@@ -1,0 +1,10 @@
+--- a/src/renderer/src/composer/editor/drafts.ts
++++ b/src/renderer/src/composer/editor/drafts.ts
+@@ -118,7 +118,6 @@
+         remember(draft);
+         return true;
+       }
+-      remoteDrafts.delete(appSessionId); // a handed document, which this save replaces
+       // UX wave U4a (decision 13): a save naming a take-back's settle form goes once, in the session's order, its answer ours
+       if (replaces != null) {
+         const result = await saveRemoteDraftOnce(client, appSessionId, draft, replaces);

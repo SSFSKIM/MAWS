@@ -1,0 +1,11 @@
+--- a/src/renderer/src/panel/surface-model.ts
++++ b/src/renderer/src/panel/surface-model.ts
+@@ -133,7 +133,7 @@
+     ? lowerEntry(groups.lower.shown, groups.lower.tabs, groups.lower.share, previousLower)
+     : undefined;
+   const empty = unstacked ? undefined : [];
+-  if (groups.hidden || upper === null) return { stack: empty, activeTabId: upper?.id ?? null, lower };
++  if (groups.hidden || upper === null) return { stack: empty, activeTabId: upper?.id ?? null, lower: undefined };
+   if (lower !== undefined) return { stack: [upper.id, lower.tabs[0]], activeTabId: upper.id, lower };
+   return { stack: unstacked ? undefined : [upper.id], activeTabId: upper.id, lower: undefined };
+ }

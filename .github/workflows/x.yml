@@ -8,7 +8,7 @@ jobs:
   x:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -20,7 +20,7 @@ jobs:
               R warm --project renderer-compiled --project artifacts-dom-compiled
               R shuf1 --project renderer-compiled --project artifacts-dom-compiled --sequence.shuffle.files --sequence.seed 11
               R shuf2 --project renderer-compiled --project artifacts-dom-compiled --sequence.shuffle.files --sequence.seed 22
-              R mem --project renderer-compiled --project artifacts-dom-compiled --vmMemoryLimit 700MB
+              R shuf3 --project renderer-compiled --project artifacts-dom-compiled --sequence.shuffle.files --sequence.seed 33
           - name: plain
             cmds: |
               R cold --project renderer --project artifacts-dom
@@ -28,21 +28,21 @@ jobs:
               R shuf1 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 11
               R shuf2 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 22
               R shuf3 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 33
-          - name: node
-            cmds: |
-              R prime --shard=2/4 --project node
-              R warm --shard=2/4 --project node
-              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc1 --shard=2/4 --project node
-              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc2 --shard=2/4 --project node
-              R warm-b --shard=2/4 --project node
-              DEBUG=vite:deps,vite:config pnpm exec vitest run --project node src/shared/redact.test.ts > ci-results/deps.log 2>&1
-              time pnpm exec vitest run src/shared/redact.test.ts
           - name: whole
             cmds: |
               R cold --shard=2/4
               R warm --shard=2/4
-              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc1 --shard=2/4
-              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc2 --shard=2/4
+              W=5 R warm5 --shard=2/4
+              W=6 R warm6 --shard=2/4
+          - name: mut0
+            cmds: |
+              node .github/x/mut.mjs 0 3 2>&1 | tee ci-results-mut0.txt
+          - name: mut1
+            cmds: |
+              node .github/x/mut.mjs 1 3 2>&1 | tee ci-results-mut1.txt
+          - name: mut2
+            cmds: |
+              node .github/x/mut.mjs 2 3 2>&1 | tee ci-results-mut2.txt
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

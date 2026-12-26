@@ -1,0 +1,14 @@
+--- a/src/renderer/src/widgets/typed.ts
++++ b/src/renderer/src/widgets/typed.ts
+@@ -94,10 +94,9 @@
+ const applyPermissions: TypedApply = async (id, args, tooLate) => {
+   const status = ready(id);
+   const option = MODE_OPTIONS.find((o) => o.mode.toLowerCase() === args.toLowerCase());
+-  if (!status || !option || option.confirm) return false; // bypassPermissions asks first, as the chip does
++  if (!status || !option || option.confirm || tooLate?.aborted) return false; // bypassPermissions asks first, as the chip does
+   const mode: PermissionMode = option.mode;
+   if (mode === 'auto' && autoUnavailableReason(await catalogue(id), status.model) !== null) return false; // the segment says why
+-  if (tooLate?.aborted) return false;
+   report(setPermissionMode({ appSessionId: id, mode }), TYPED.mode(mode));
+   return true;
+ };

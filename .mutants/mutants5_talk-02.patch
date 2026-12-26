@@ -1,0 +1,17 @@
+diff --git a/src/renderer/src/stores/transcript.ts b/src/renderer/src/stores/transcript.ts
+--- a/src/renderer/src/stores/transcript.ts
++++ b/src/renderer/src/stores/transcript.ts
+@@ -494,11 +494,8 @@
+       };
+       const install = () => {
+         if (staged !== null) {
+-          // Installed under what the reader chose up to now, not under the choices staging began with: a choice made
+-          // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
+-          // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
+-          const chosen = entry(key)?.state.ui;
+-          const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
++          // Installed under the choices staging began with; a lookup set while staging applies too.
++          const state = withAgents(staged, lookups.get(key)?.agents, lookups.get(key)?.waits);
+           staged = null; // later batches apply to the installed state
+           attached.restartUi = null;
+           attached.holdingSince = null;

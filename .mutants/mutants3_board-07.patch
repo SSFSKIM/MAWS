@@ -1,0 +1,11 @@
+--- a/src/renderer/src/task-board/TaskBoard.tsx
++++ b/src/renderer/src/task-board/TaskBoard.tsx
+@@ -499,7 +499,7 @@
+   const seenOff = (part: Part): BoardRead | null => {
+     const { board, machine } = part;
+     if (machine === null || !isStore(part.host) || board === null || !board.ok) return board;
+-    const seen = (task: BoardTask) => task.updated && (memory.tasks[taskKey(machine.ref, task.id)]?.seen ?? -1) >= task.agentSeq;
++    const seen = (task: BoardTask) => task.updated && (memory.tasks[taskKey(machine.ref, task.id)]?.seen ?? null) !== null;
+     return board.board.tasks.some(seen) ? { ...board, board: { ...board.board, tasks: board.board.tasks.map((task) => (seen(task) ? { ...task, updated: false } : task)) } } : board;
+   };
+   const listParts: ListPart[] = parts.map((part) => ({

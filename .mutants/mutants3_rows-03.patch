@@ -1,0 +1,10 @@
+--- a/src/renderer/src/transcript/source/ipc.ts
++++ b/src/renderer/src/transcript/source/ipc.ts
+@@ -838,7 +838,6 @@
+         const waiting = provisional && latest === subscription ? window.map((batch) => batch.filter((event) => !diskForm(event))) : window; // tail-first
+         subscription.held = null;
+         for (const batch of waiting) subscription.pass(batch);
+-        if (provisional && latest === subscription && subscription.followed) swapIn(); // tail-first: it read through meanwhile
+         resetIfOverturned(subscription); // W7: a turn to foreign-live heard while this snapshot was on its way
+       }
+       return events;

@@ -1,0 +1,14 @@
+--- a/src/renderer/src/terminal/registry.ts
++++ b/src/renderer/src/terminal/registry.ts
+@@ -585,10 +585,7 @@
+       return;
+     }
+     const { ptyId, pid } = result.value;
+-    if (entry.disposed) {
+-      void this.deps.ipc.invoke('pty.kill', { ptyId });
+-      return;
+-    }
++    if (entry.disposed) return;
+     entry.bound = true;
+     entry.nextOffset = 0;
+     this.byPty.set(ptyId, entry);

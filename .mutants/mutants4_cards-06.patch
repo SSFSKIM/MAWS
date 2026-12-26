@@ -1,0 +1,10 @@
+--- a/src/renderer/src/sidebar/HoverCard.tsx
++++ b/src/renderer/src/sidebar/HoverCard.tsx
+@@ -197,7 +197,6 @@
+         }}
+         onPointerLeave={() => {
+           pointed.current = false;
+-          stopPointing();
+         }}
+         onKeyDown={(event) => {
+           setKeyboardOnRow(true); // a key on a row the pointer focused: the keyboard holds it from now

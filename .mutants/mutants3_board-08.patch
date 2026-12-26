@@ -1,0 +1,10 @@
+--- a/src/renderer/src/sheet/memory.ts
++++ b/src/renderer/src/sheet/memory.ts
+@@ -169,7 +169,6 @@
+     acts: actsChanged ? acts : memory.acts,
+     sending: memory.sending,
+     ...(memory.folded === undefined ? {} : { folded: memory.folded }),
+-    ...(memory.parked === undefined ? {} : { parked: memory.parked }),
+     ...(memory.over === undefined ? {} : { over: memory.over }),
+   };
+ }

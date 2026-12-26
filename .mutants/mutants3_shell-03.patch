@@ -1,0 +1,11 @@
+--- a/src/renderer/src/sessions/remote-spawn.ts
++++ b/src/renderer/src/sessions/remote-spawn.ts
+@@ -110,7 +110,7 @@
+     // another machine chosen (or this Mac), or 2026-11-06 another place there: the held attempt is the person's to leave,
+     // so a reload restores, and the next Send asks after, only the place the chip names
+     const held = unconfirmed.get(tab);
+-    if (held !== null && held.left !== true && !samePlace(held.target, target)) unconfirmed.set(tab, { ...held, open: false, left: true });
++    if (held !== null && held.left !== true && !samePlace(held.target, target)) unconfirmed.delete(tab);
+     set((s) => {
+       const chosen = new Map(s.chosen);
+       if (target === null) chosen.delete(tab);

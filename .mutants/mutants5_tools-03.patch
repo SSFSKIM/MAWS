@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/maws/ask/store.ts
++++ b/src/renderer/src/tools/maws/ask/store.ts
+@@ -108,7 +108,7 @@
+   // what the store held: kept when the host still lists it, when an event spoke for it since the read left, or as a
+   // cancelled ask's notice
+   for (const [askId, ask] of state.asks) {
+-    if (listed.has(askId) || read.touched.has(askId) || ask.state === 'cancelled') asks.set(askId, ask);
++    if (listed.has(askId) || ask.state === 'cancelled') asks.set(askId, ask);
+   }
+   // what the host listed and the store lacks: pending unless an event spoke for it meanwhile; an answer keeps it out,
+   // a cancellation brings it in cancelled (its questions known only from here)

@@ -1,0 +1,17 @@
+--- a/src/renderer/src/main/TabStrip.tsx
++++ b/src/renderer/src/main/TabStrip.tsx
+@@ -58,14 +58,12 @@
+     marks.set(mark, { hidden: false, calm: tone === 'calm' ? true : undefined });
+     observer.observe(mark);
+     return () => {
+-      const wasHidden = marks.get(mark)?.hidden;
+       marks.delete(mark);
+       observer?.unobserve(mark);
+       if (marks.size === 0) {
+         observer?.disconnect();
+         observer = null;
+       }
+-      if (wasHidden) publish();
+     };
+   };
+ }

@@ -1,0 +1,14 @@
+--- a/src/renderer/src/panel/host.ts
++++ b/src/renderer/src/panel/host.ts
+@@ -570,10 +570,7 @@
+       }
+       if (instances.get(tabId) !== instance) return true; // reconciliation disposed it meanwhile
+       instance.closing = null;
+-      if (!allowed) {
+-        setClosing(tabId, false);
+-        return false;
+-      }
++      if (!allowed) return false;
+       remove(); // reconciliation disposes it as the last space lets it go
+       disposeInstance(tabId);
+       return true;

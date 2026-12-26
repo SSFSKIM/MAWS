@@ -1,0 +1,10 @@
+--- a/src/renderer/src/settings-tab/org/GrantSheet.tsx
++++ b/src/renderer/src/settings-tab/org/GrantSheet.tsx
+@@ -115,7 +115,6 @@
+ 
+   const choose = (id: string) => {
+     setMember(id);
+-    setChosen(null);
+     setRefused(null);
+     setNoLonger(false);
+   };

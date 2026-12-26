@@ -1,0 +1,12 @@
+--- a/src/renderer/src/sessions/store.ts
++++ b/src/renderer/src/sessions/store.ts
+@@ -223,8 +223,8 @@
+     client.on('session.intent.changed', (e) => live && store.getState().applyIntentChanged(e)),
+     client.on('session.setup', (e) => {
+       if (!live) return;
+-      const resumed = store.getState().resumes.get(e.appSessionId) ?? null;
+       store.getState().applySetup(e);
++      const resumed = store.getState().resumes.get(e.appSessionId) ?? null;
+       // a resume that failed after it started has no card: its message returns to the editor (main handed it back) and
+       // its reason is a toast (the record stays, exited); the engine's own refusal (a job took the session after MAWS's
+       // read) names the holder and offers its Attach. C3's relay answer docked the relay card with the message instead.

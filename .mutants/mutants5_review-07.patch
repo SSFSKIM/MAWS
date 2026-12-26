@@ -1,0 +1,12 @@
+--- a/src/renderer/src/tools/code/review/LineComments.tsx
++++ b/src/renderer/src/tools/code/review/LineComments.tsx
+@@ -135,8 +135,7 @@
+       } else if (scope === 'branch' && branch) comparison += ` since ${branch}`;
+       // The draft may be sent after a cwd change. Only Git comparisons name the
+       // displayed checkout: a recorded path belongs to its turn, a commit path to its SHA.
+-      const selected = side === 'old' ? (section.file.oldPath ?? path) : path;
+-      const named = scope === 'turn' ? selected : anchorPathOf({ path: selected }, repoRoot, commit);
++      const named = scope === 'turn' ? path : anchorPathOf(section.file, repoRoot, commit);
+       if (named !== null) addLineToChat(appSessionId, { path: named, from: line, side, scope: comparison, quote });
+     },
+     [sections, repoRoot, scope, turnId, commit, branch, appSessionId],

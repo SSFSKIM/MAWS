@@ -1,0 +1,14 @@
+--- a/src/renderer/src/attention/navigation.ts
++++ b/src/renderer/src/attention/navigation.ts
+@@ -192,10 +192,7 @@
+       continue;
+     }
+     const item = itemOf(entry.appSessionId, attentionId);
+-    if (item === undefined ? !entry.held : waits(item)) {
+-      entry.held ||= item !== undefined;
+-      continue;
+-    }
++    if (item === undefined ? !entry.held : waits(item)) continue;
+     toasted.delete(attentionId);
+     useNotices.getState().dismiss(toastId(attentionId));
+   }

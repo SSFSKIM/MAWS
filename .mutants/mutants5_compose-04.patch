@@ -1,0 +1,11 @@
+--- a/src/renderer/src/composer/queue/take-back.ts
++++ b/src/renderer/src/composer/queue/take-back.ts
+@@ -314,7 +314,7 @@
+   if (queue === null) return false;
+   if (name.kind === 'steer') {
+     const result = await bounded(queue.cancelSteer({ messageUuid: name.ref as MessageUuid }));
+-    return result?.ok === true && result.value.outcome === 'cancelled';
++    return result?.ok === true;
+   }
+   const result = await bounded(queue.remove({ queueId: name.ref }));
+   return result?.ok === true;

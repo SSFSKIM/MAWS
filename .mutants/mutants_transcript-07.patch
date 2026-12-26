@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/model/find.ts
++++ b/src/renderer/src/transcript/model/find.ts
+@@ -95,7 +95,7 @@
+         next = end;
+       } else next = i + 1;
+     }
+-    if (!done) next = Math.max(next, folded.length - foldedQuery.length + 1);
++    if (!done) next = folded.length;
+   };
+   if (at === null) {
+     for (let from = 0; from < words.length; from += slice) {

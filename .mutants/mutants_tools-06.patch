@@ -1,0 +1,13 @@
+--- a/src/renderer/src/tools/code/files/finder.ts
++++ b/src/renderer/src/tools/code/files/finder.ts
+@@ -396,8 +396,8 @@
+       } else this.set({ status: 'failed' });
+     } else if (state.status === 'answered' && state.refreshing) {
+       if (answer.ok) {
+-        const at = answer.rows.indexOf(state.rows[state.at]);
+-        this.set({ status: 'answered', rows: answer.rows, at: Math.max(0, at), refreshing: false });
++        const at = Math.min(state.at, Math.max(0, answer.rows.length - 1));
++        this.set({ status: 'answered', rows: answer.rows, at, refreshing: false });
+       } else this.set({ ...state, refreshing: false }); // the drawn rows stay, and nothing is said
+     } else return;
+     if (!this.owed) return;

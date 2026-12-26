@@ -1,0 +1,11 @@
+--- a/src/renderer/src/stores/attention.ts
++++ b/src/renderer/src/stores/attention.ts
+@@ -554,7 +554,7 @@
+           const refusal = refusalOf(result);
+           // Past the bound only a result that says what became of the answer changes the card: a failure that names no
+           // refusal (a broken call) proves nothing, and a Retry of an answer already applied would be a second one.
+-          if (!result.ok && (refusal === ANSWER_UNCONFIRMED || (late && refusal === null))) {
++          if (!result.ok && refusal === ANSWER_UNCONFIRMED) {
+             if (!late) write({ phase: 'unconfirmed', detail: result.error.message });
+             return 'unconfirmed';
+           }

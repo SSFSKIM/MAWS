@@ -1,0 +1,14 @@
+--- a/src/renderer/src/app/shown.tsx
++++ b/src/renderer/src/app/shown.tsx
+@@ -43,10 +43,7 @@
+     get,
+     subscribe(listener) {
+       listeners.add(listener);
+-      if (off === null) {
+-        last = get();
+-        off = outer.subscribe(changed);
+-      }
++      if (off === null) off = outer.subscribe(changed);
+       return () => {
+         listeners.delete(listener);
+         if (listeners.size > 0 || off === null) return;

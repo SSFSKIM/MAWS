@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/browser/remote/View.tsx
++++ b/src/renderer/src/tools/browser/remote/View.tsx
+@@ -338,7 +338,7 @@
+   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+     const button = buttonOf(event.button);
+     if (!held || button === null || !pressed.current.delete(button)) return;
+-    const at = pointOf(event, true);
++    const at = pointOf(event, false);
+     const input = at && pointerInput('up', event, at, clicks.up(button));
+     if (input) client.input(input);
+   };

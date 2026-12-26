@@ -1,0 +1,14 @@
+--- a/src/renderer/src/composer/editor/drafts.ts
++++ b/src/renderer/src/composer/editor/drafts.ts
+@@ -72,10 +72,7 @@
+       timer = setTimeout(write, delay);
+     },
+     flush: write,
+-    cancel() {
+-      clear();
+-      pending = null;
+-    },
++    cancel: clear,
+   };
+ }
+ 

@@ -1,0 +1,20 @@
+--- a/src/renderer/src/composer/frame/bindings.ts
++++ b/src/renderer/src/composer/frame/bindings.ts
+@@ -251,15 +251,11 @@
+       value: directories,
+       options: [],
+       disabled: writable,
+-      // The engine's own list is read at the moment of the change (the chip's value may be the record's, or stale), and
+-      // the new directories are added to it: flag settings replace the list, so nothing the engine holds is dropped.
++      // The new directories are added to the ones held: flag settings replace the list.
+       set: async (next, progress) => {
+         const refused = await acquired(progress); // P2-A
+         if (refused) return refused;
+-        const rules = await client.invoke('session.listPermissionRules', { appSessionId });
+-        if (!rules.ok) return { ok: false, error: rules.error.message };
+-        const held = workspaceDirectoriesOf(rules.value.state.workspaceDirectories);
+-        const additionalDirectories = [...held, ...next.filter((d) => !held.includes(d))];
++        const additionalDirectories = [...directories, ...next.filter((d) => !directories.includes(d))];
+         const result = await client.invoke('session.applyFlagSettings', { appSessionId, settings: { permissions: { additionalDirectories } } });
+         if (!result.ok) return { ok: false, error: result.error.message };
+         reads.refresh?.();

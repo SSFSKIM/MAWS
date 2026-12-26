@@ -1,0 +1,11 @@
+--- a/src/renderer/src/task-board/memory.ts
++++ b/src/renderer/src/task-board/memory.ts
+@@ -225,7 +225,7 @@
+   }
+   if (verdict === undefined) return withTask(memory, task, { pending: { ...pending!, state: 'not-sent' } });
+   if (verdict.act === 'undefer' && (verdict.verdict === 'applied' || verdict.verdict === 'open')) return withTask(memory, task, { pending: null, verdict });
+-  if (verdict.verdict === 'applied') return withTask(memory, task, verdict.act === 'defer' ? { note: '', pending: null, verdict } : { note: '', files: [], pending: null, verdict });
++  if (verdict.verdict === 'applied') return withTask(memory, task, { note: '', files: [], pending: null, verdict });
+   return seconded(withTask(memory, task, { pending: null, verdict }), task, verdict);
+ }
+ 

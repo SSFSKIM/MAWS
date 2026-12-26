@@ -1,0 +1,10 @@
+--- a/src/renderer/src/app/machine-mark.ts
++++ b/src/renderer/src/app/machine-mark.ts
+@@ -78,7 +78,6 @@
+   timer = setTimeout(() => {
+     timer = null;
+     clock = Date.now();
+-    arm();
+     readers.forEach((reader) => reader());
+   }, Math.max(0, next - Date.now()));
+ }

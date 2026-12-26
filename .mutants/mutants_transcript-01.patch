@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/source/older.ts
++++ b/src/renderer/src/transcript/source/older.ts
+@@ -100,7 +100,7 @@
+   takeRebuilt(): SessionEvent[] | null {
+     const events = this.rebuilt;
+     this.rebuilt = null;
+-    if (events !== null) this.held = this.earlier === null ? [] : [...events];
++    if (this.earlier === null) this.held = [];
+     return events;
+   }
+ 

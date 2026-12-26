@@ -1,0 +1,24 @@
+--- a/src/renderer/src/tools/document/tab-state.ts
++++ b/src/renderer/src/tools/document/tab-state.ts
+@@ -119,7 +119,6 @@
+   private current: DocumentTabSnapshot;
+   private readonly listeners = new Set<() => void>();
+   private readonly stops: Array<() => void> = [];
+-  private rowRead = false;
+   private viewedBefore: number | null = null;
+   private viewedSeqBefore: number | null = null;
+   private holders = 0; // what still writes into the replica (`hold`)
+@@ -265,11 +264,8 @@
+   }
+ 
+   private adopt(row: ArtifactRow | null): void {
+-    if (!this.rowRead) {
+-      this.viewedBefore = row?.lastViewedAt ?? null;
+-      this.viewedSeqBefore = row?.lastViewedSeq ?? null;
+-    }
+-    this.rowRead = true;
++    this.viewedBefore = row?.lastViewedAt ?? null;
++    this.viewedSeqBefore = row?.lastViewedSeq ?? null;
+     if (this.disposed || !row) return;
+     const placement = { ...(row.designSystemId ? { designSystemId: row.designSystemId } : {}), ...(row.spaceId ? { spaceId: row.spaceId } : {}) };
+     this.set({ title: row.title, placement, suggestions: row.agentEditsAsSuggestions ?? false });

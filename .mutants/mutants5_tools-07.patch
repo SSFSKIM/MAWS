@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/session-info/model.ts
++++ b/src/renderer/src/tools/session-info/model.ts
+@@ -158,7 +158,7 @@
+ // tools; no row guesses for it.
+ export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus | null): InfoRow[] {
+   if (status === null) return [];
+-  const set = status.mawsTools ?? record.mawsTools ?? FULL_MAWS_TOOL_SET;
++  const set = record.mawsTools ?? status.mawsTools ?? FULL_MAWS_TOOL_SET;
+   const on = (Object.keys(MAWS_TOOLS.groups) as (keyof typeof MAWS_TOOLS.groups)[]).filter((group) => set[group]);
+   return [
+     { label: INFO.mawsTools, value: on.length === 0 ? INFO.mawsToolsNone : on.map((group) => MAWS_TOOLS.groups[group].word).join(', ') },

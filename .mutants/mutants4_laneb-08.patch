@@ -1,0 +1,13 @@
+--- a/src/renderer/src/session/controls/lane-a.ts
++++ b/src/renderer/src/session/controls/lane-a.ts
+@@ -293,9 +293,9 @@
+     const own = OWN_WORDS[key];
+     if (own !== undefined) return closed(own);
+     if (key === 'subagent-rows') return AVAILABLE;
++    if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
+     // board 940: during the move only the send is open, ahead of Take over, which would stop the worker it moved to
+     if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
+-    if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
+     if (live !== null) return closed(live);
+     if (key === 'answer') return AVAILABLE;
+     const act = ACT_OF[key];

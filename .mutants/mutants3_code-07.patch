@@ -1,0 +1,12 @@
+--- a/src/renderer/src/tools/code/editor/register.ts
++++ b/src/renderer/src/tools/code/editor/register.ts
+@@ -60,8 +60,7 @@
+     return false;
+   }
+   if (choice === 'discard') return true;
+-  if ((await useViewer.getState().save(key)) !== 'ok') return false;
+-  return !useViewer.getState().entries.get(key)?.dirty;
++  return (await useViewer.getState().save(key)) === 'ok';
+ }
+ 
+ // Another tab that shows the file, in this space or another, keeps the same document: this one closes unasked.

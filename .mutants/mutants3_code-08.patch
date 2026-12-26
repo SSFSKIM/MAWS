@@ -1,0 +1,21 @@
+--- a/src/renderer/src/tools/code/review/branch-read.ts
++++ b/src/renderer/src/tools/code/review/branch-read.ts
+@@ -57,7 +57,7 @@
+ export function createBranchReads(client: MawsBridge): UseBoundStore<StoreApi<BranchReadsStore>> {
+   const entries = new Map<string, Entry>();
+ 
+-  return create<BranchReadsStore>()((set, get) => {
++  return create<BranchReadsStore>()((set) => {
+     const ask = async (key: string): Promise<void> => {
+       const h = entries.get(key);
+       if (!h || h.holders.length === 0) return;
+@@ -72,8 +72,7 @@
+       const result = await settled(client.invoke('git.branchCommits', { directory, limit: BRANCH_READ_LIMIT }, pathTarget(machine, session)));
+       if (entries.get(key) !== h) return; // reset meanwhile: a superseded ask publishes nothing
+       h.reading = false;
+-      const last = get().reads.get(key);
+-      const next: BranchRead = result.ok ? { answer: result.value, failure: null } : { answer: last?.answer ?? null, failure: failedWith(result.error) };
++      const next: BranchRead = result.ok ? { answer: result.value, failure: null } : { answer: null, failure: failedWith(result.error) };
+       set((s) => ({ reads: mapWith(s.reads, key, next) }));
+       if (h.holders.length === 0) {
+         entries.delete(key); // no holder in view now: the answer stays, nothing more is asked

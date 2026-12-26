@@ -1,0 +1,10 @@
+--- a/src/renderer/src/request-card/question-steps.ts
++++ b/src/renderer/src/request-card/question-steps.ts
+@@ -51,6 +51,6 @@
+ 
+ // Skip: the question left unanswered (whatever was picked is dropped), the stepper on to the next.
+ export function skip(draft: QuestionDraft, question: Question, count: number): QuestionDraft {
+-  const cleared = { ...draft, selected: { ...draft.selected, [question.question]: [] }, other: withoutOther(draft.other, question.question) };
++  const cleared = { ...draft, selected: { ...draft.selected, [question.question]: [] } };
+   return advance(cleared, count);
+ }

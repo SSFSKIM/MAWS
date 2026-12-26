@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/model/reduce.ts
++++ b/src/renderer/src/transcript/model/reduce.ts
+@@ -1234,7 +1234,7 @@
+   let entry = turn.live.get(identity);
+   if (!entry || entry.blockType !== type || entry.completed) {
+     entry = [...turn.live.values()]
+-      .filter((candidate) => candidate.apiMessageId === event.apiMessageId && candidate.blockType === type && !candidate.completed)
++      .filter((candidate) => candidate.apiMessageId === event.apiMessageId && candidate.blockType === type)
+       .sort((a, b) => a.blockIndex - b.blockIndex)[0];
+   }
+   if (entry) {

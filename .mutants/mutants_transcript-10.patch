@@ -1,0 +1,11 @@
+--- a/src/renderer/src/transcript/model/derive.ts
++++ b/src/renderer/src/transcript/model/derive.ts
+@@ -316,7 +316,7 @@
+   }
+   const { receipts, spills } = state.ui;
+   if (receipts.size === 0 && spills.size === 0) return memo.rows;
+-  if (memo.overlay?.receipts !== receipts || memo.overlay.spills !== spills) memo.overlay = { receipts, spills, rows: overlay(state.ui, memo.rows) };
++  if (memo.overlay?.receipts !== receipts) memo.overlay = { receipts, spills, rows: overlay(state.ui, memo.rows) };
+   return memo.overlay.rows;
+ }
+ 

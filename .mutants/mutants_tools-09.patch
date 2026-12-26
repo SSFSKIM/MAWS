@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/browser/store.ts
++++ b/src/renderer/src/tools/browser/store.ts
+@@ -136,7 +136,7 @@
+ 
+ // Lists every session (`appSessionId` absent) or one, applying the answer where nothing moved meanwhile.
+ function list(client: MawsBridge, appSessionId?: AppSessionId): void {
+-  const asked = new Map(versions);
++  const asked = versions;
+   void client.invoke('browser.tabs.list', appSessionId === undefined ? {} : { appSessionId }).then((result) => {
+     if (!result.ok) {
+       console.warn(`[browser] listing tabs failed: ${result.error.message}`);

@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/agents/relay-store.ts
++++ b/src/renderer/src/tools/agents/relay-store.ts
+@@ -112,7 +112,7 @@
+       }
+       // A disk-form receipt counts only if written at or after this forward: the child's transcript may already hold the
+       // same text from an earlier relay or its own prompt (both clocks are this machine's, ISO strings in UTC).
+-      if (matchesReceipt(e, relay) && !(e.seq === null && e.at < state.forwardedAt)) {
++      if (matchesReceipt(e, relay)) {
+         release(key, relay);
+         return put(key, { ...relay, state: { kind: 'delivered', deliveredAt: e.at } });
+       }

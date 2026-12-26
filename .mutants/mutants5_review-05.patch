@@ -1,0 +1,19 @@
+--- a/src/renderer/src/tools/code/viewer/viewer-store.ts
++++ b/src/renderer/src/tools/code/viewer/viewer-store.ts
+@@ -103,7 +103,6 @@
+ import { following, linkedCount } from '../follow'; // UX wave U6b-4c
+ 
+ export const VIEWER_ENTRIES_MAX = 20;
+-const NO_WATCH = -1; // no watch's number (`WatchHold.generation`): a file whose folder nobody watches for it yet
+ 
+ // P3-L (M6b fix wave 2, Decision Log 36i): a File artifact's file read by the artifact alone (`library.read`, main
+ // resolving its path), for an artifact no session made: no session, so no watch and no write.
+@@ -1451,7 +1450,7 @@
+         supersede(tabId);
+         const standing = { agent: false, retrying: false, loadingMore: false };
+         if (to !== null) {
+-          givenBack.set(tabId, NO_WATCH); // its folder is watched and the file read as it is next shown
++          stale.set(tabId, 'event'); // read as it is next shown
+           return patch(tabId, { ...standing, appSessionId: to });
+         }
+         // what a refusal said, and what the session might save, were the session's

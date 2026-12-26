@@ -1,0 +1,15 @@
+diff --git a/src/renderer/src/stores/layout-persist.ts b/src/renderer/src/stores/layout-persist.ts
+--- a/src/renderer/src/stores/layout-persist.ts
++++ b/src/renderer/src/stores/layout-persist.ts
+@@ -54,10 +54,9 @@
+     written = values;
+     flights += 1;
+     flying = entries.map(({ key }) => key);
+-    void commitLayout(client, entries).then((ok) => {
++    void commitLayout(client, entries).then(() => {
+       flights -= 1;
+       if (flights === 0) flying = [];
+-      if (!ok) for (const { key } of entries) written?.set(key, UNWRITTEN);
+       if (again) {
+         again = false;
+         flush();

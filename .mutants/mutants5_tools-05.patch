@@ -1,0 +1,11 @@
+--- a/src/renderer/src/tools/agents/store.ts
++++ b/src/renderer/src/tools/agents/store.ts
+@@ -505,7 +505,7 @@
+           if (!current.pendingStops.has(taskId)) return { ok: true }; // the terminal frames came first: the task stopped
+           const pendingStops = new Map(current.pendingStops);
+           pendingStops.delete(taskId);
+-          write(id, { graph: setStopping(readsOf(id), taskId, false), pendingStops });
++          write(id, { pendingStops });
+           return { ok: false, message: messageOf(error) };
+         }
+         const current = read(id);

@@ -1,0 +1,11 @@
+--- a/src/renderer/src/composer/mentions/AtMenu.tsx
++++ b/src/renderer/src/composer/mentions/AtMenu.tsx
+@@ -100,7 +100,7 @@
+     };
+   }, [machine, appSessionId, cwd, additional, settled]);
+   if (rootsFor(cwd, additional, query).length === 0) return []; // nowhere to search: known empty at once
+-  return files.query === query && files.cwd === cwd ? files.items : null;
++  return files.cwd === cwd ? files.items : null;
+ }
+ 
+ const GROUPS: { group: AtItem['group']; label: string }[] = [

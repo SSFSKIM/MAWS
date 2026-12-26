@@ -1,0 +1,10 @@
+--- a/src/renderer/src/panel/host.ts
++++ b/src/renderer/src/panel/host.ts
+@@ -569,7 +569,6 @@
+         console.error(`[panel] ${instance.tool.id} beforeClose failed`, error);
+       }
+       if (instances.get(tabId) !== instance) return true; // reconciliation disposed it meanwhile
+-      instance.closing = null;
+       if (!allowed) {
+         setClosing(tabId, false);
+         return false;

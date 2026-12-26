@@ -171,6 +171,7 @@ const reporters: TestUserConfig['reporters'] = junit
 export default defineConfig({
   test: {
     ...(reporters ? { reporters } : {}),
+    vmMemoryLimit: process.env.VML ?? '800MB',
     projects: [
       {
         resolve: { alias },
