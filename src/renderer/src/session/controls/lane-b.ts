@@ -82,7 +82,6 @@ const REMOTE_ELSEWHERE: Partial<Record<ControlKey, string>> = { ...ELSEWHERE, te
 // the request holds it to (never to a replacement under the same request id). To another machine only an engine host's live
 // event id (`${app}:${launch}:${seq}:${n}`) names one; without it the answer is refused here, sending nothing.
 const bindable = (id: EventId): boolean => liveEventIdOf(id) !== null;
-const NO_TURN_STARTED = 'no turn had started when you pressed Stop'; // main's words for another machine's (stopContext)
 // What the request's own host decides, or what only reads: never gated on the session's process.
 const ALWAYS = new Set<ControlKey>(['answer', 'decide', 'decide.scope', 'decide.interrupt', 'decide.addDirectory', 'elicitation.answer', 'subagent-rows']);
 // What only a ready process takes: an interrupt or a stop never starts a session.
@@ -169,7 +168,8 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   // checked again directly before the interrupt is written, so one delayed past them reaches neither a successor launch
   // nor a later turn. No status held (a new page, a departed machine's), or none ready, binds nothing, and the Stop is
   // refused here: an unbound Stop would reach whatever launch and turn run when it lands. One pressed with no turn open
-  // (a message written, its turn not started) stops nothing: main says so of another machine's, this port of this Mac's.
+  // (a message written, its turn not started) names the launch alone: this Mac's engine host interrupts what was written,
+  // and main refuses another machine's (stopContext).
   const presentedNow = (): PresentedStop | null => {
     const status = now().status;
     return status?.process === 'ready' ? { launchId: status.launchId, turnId: status.turn?.id ?? null } : null;
@@ -180,7 +180,6 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     const refuse = (reason: string, refusal: string) =>
       Promise.resolve({ ok: false as const, error: ipcError('internal', remote ? failureWords('session.interrupt', reason) : reason, { refusal }) });
     if (presented === null) return refuse('this window hasn’t shown that session’s turn yet; try again once it shows', 'not-presented');
-    if (!remote && presented.turnId === null) return refuse(NO_TURN_STARTED, 'no-turn');
     return client.invoke('session.interrupt', { appSessionId, ...args, presented });
   };
   // U1a §F: why this answer's named mode can't go, or null (none named, or this Mac's host of this build applies it)
