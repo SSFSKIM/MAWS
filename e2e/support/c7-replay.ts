@@ -77,15 +77,15 @@ function humanTurns() {
 // turns, about 24 KB each, then one that runs, whose call answered with `largeBytes`, more than a page brings.
 export interface LongLaunch { path: string; prompts: string[]; largeCall: string; largeEnd: string }
 export function longLaunchJournal(dir: string, name: string, turns: number, largeBytes: number): LongLaunch {
-  const PARTS = ['the outbox', 'the retry queue', 'the session index', 'the attachment store', 'the sign-in page', 'the search box', 'the export', 'the sidebar', 'the updater', 'the crash reporter', 'the settings page', 'the notifications', 'the composer', 'the file tree', 'the command palette', 'the usage meter'];
+  const PARTS = ['the outbox', 'the retry queue', 'the session index', 'the attachment store', 'the sign-in page', 'the search box', 'the export', 'the sidebar', 'the updater', 'the crash reporter', 'the settings page', 'the notification list', 'the composer', 'the file tree', 'the command palette', 'the usage meter'];
   const journal = humanTurns();
-  const text = rowsOf('spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl').find((r) => r.seq === 26)!.frame as { message: Record<string, unknown> };
+  const text = rowsOf('spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl').find((r) => r.seq === 26)!.frame as { message: Record<string, unknown>; timestamp: string };
   let minted = 0;
   const uuid = () => `60000000-0000-4000-8000-${String(++minted).padStart(12, '0')}`;
   const says = (block: Record<string, unknown>) => ({ ...text, uuid: uuid(), message: { ...text.message, id: `msg_e2elong${minted}`, content: [block] } });
   const runs = (id: string, command: string, description: string, stdout: string) => [
     says({ type: 'tool_use', id, name: 'Bash', input: { command, description }, caller: { type: 'direct' } }),
-    { type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: stdout, is_error: false }] }, parent_tool_use_id: null, uuid: uuid(), tool_use_result: { stdout, stderr: '', interrupted: false, isImage: false } },
+    { type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: stdout, is_error: false }] }, parent_tool_use_id: null, uuid: uuid(), timestamp: text.timestamp, tool_use_result: { stdout, stderr: '', interrupted: false, isImage: false } },
   ];
   const log = (part: string, bytes: number, last = '') => {
     let out = '';

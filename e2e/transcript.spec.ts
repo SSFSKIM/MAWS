@@ -2009,10 +2009,10 @@ test('a long session opens at its latest work: what is above says it is loading,
       await expect.poll(asked).toBeGreaterThan(before);
       await expect(pane.getByText(long.prompts[0]!, { exact: true })).toHaveCount(0);
 
-      // it comes, and the row that was under the line has not moved
+      // it comes, and the words that were under the line have not moved
       const first = await scroller.evaluate((el) => {
         const top = el.getBoundingClientRect().top;
-        const row = [...el.querySelectorAll<HTMLElement>('[data-row-id]')].find((each) => each.dataset.rowId !== 'activity:earlier' && each.getBoundingClientRect().bottom > top)!;
+        const row = [...el.querySelectorAll<HTMLElement>('[data-row-id^="text:"]')].find((each) => each.getBoundingClientRect().bottom > top)!;
         return { id: row.dataset.rowId!, top: row.getBoundingClientRect().top };
       });
       await content('pass');
