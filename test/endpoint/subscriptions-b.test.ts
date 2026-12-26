@@ -14,7 +14,7 @@ import { MemoryJournal, scriptedTransport, type ScriptedTransport } from '../../
 import { OPERATION_KEPT_MS, OperationTable } from '../../src/engine-host/operations';
 import { ControlClient } from '../../src/engine-host/rpc';
 import { mintRef } from './fake-services';
-import { act, cursorOf, done, drop, evs, HUB, item, makeOrg, of, openRemote, ORG, snapshot, snapshots, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
+import { act, cursorOf, done, drop, evs, HUB, item, makeOrg, of, openRemote, ORG, sleep, snapshot, snapshots, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -694,5 +694,63 @@ describe('a lane B subscription’s operations and panels (M8)', () => {
     f.host.request('app-1', 'question', 'rq-1');
     await until(() => snapshots(a, 'c1').length === 2, 'the cards’ change');
     expect(snapshots(a, 'c1').every((snap) => Object.keys(snap).join() === 'pendingItems')).toBe(true);
+  });
+});
+
+describe('a lane B subscription’s ready mark (RW4), to a device that listed it', () => {
+  const marks = { capabilities: ['rl2.ready-mark'] };
+  /** What `sub` was sent from `from`, its messages' kinds in order. */
+  const kindsOf = (r: Remote, from = 0) => of(r, 's1', from).map((m) => m.t);
+
+  it('ends each opening and each resume, after the events and a request that came meanwhile, also when nothing was new; an older device gets none', async () => {
+    const f = await lab();
+    const rows = f.host.row('app-1', 2);
+    f.host.hold('session.pendingItems');
+    const a = await openRemote(f, org.a1, org.A, marks);
+    const old = await openRemote(f, org.a1, org.A);
+    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 4 * 1024 * 1024 });
+    await until(() => f.host.calls.some((c) => c.name === 'session.pendingItems'), 'the items’ read in flight');
+    f.host.setItems('app-1', [item(f.host.session('app-1'), 'rq-new', 'question')]);
+    f.host.release('session.pendingItems');
+    f.host.hold('session.pendingItems'); // the next one
+    await until(() => f.host.calls.filter((c) => c.name === 'session.pendingItems').length === 2, 'one more read');
+    await sleep(30);
+    // Everything but the request it still reads went: nothing says the view is current yet.
+    expect(evs(a, 's1')).toHaveLength(2);
+    expect(kindsOf(a)).not.toContain('ready');
+    f.host.release('session.pendingItems');
+    const ready = await waitFor(a, (m) => m.t === 'ready' && m.sub === 's1', 'the mark');
+    expect(ready).toMatchObject(cursorOf(rows[1]));
+    expect(a.inbox.at(-1)).toBe(ready);
+    expect((snapshots(a, 's1').at(-1)?.pendingItems as unknown[]).length).toBe(1);
+
+    drop(a);
+    const b = await openRemote(f, org.a1, org.A, marks);
+    await subscribe(b, 's1', { lane: 'B', id: 'app-1' }, { cursor: cursorOf(rows[1]) });
+    await waitFor(b, (m) => m.t === 'ready', 'the mark of a resume with nothing new');
+    expect(kindsOf(b)).toEqual(['subbed', 'snap', 'ready']);
+
+    await subscribe(old, 's1', { lane: 'B', id: 'app-1' }, { cursor: cursorOf(rows[1]) });
+    await sleep(30);
+    expect(kindsOf(old)).toEqual(['subbed', 'snap']);
+  });
+
+  it('says at once that the engine host’s link dropped, and is ready again once it caught up; a session not running ends saying so', async () => {
+    const f = await lab();
+    const a = await openRemote(f, org.a1, org.A, marks);
+    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
+    await waitFor(a, (m) => m.t === 'ready', 'the mark');
+    const from = a.inbox.length;
+    f.host.upstream(false);
+    await waitFor(a, (m) => m.t === 'paused' && m.reason === 'service', 'the pause', from);
+    f.host.row('app-1', 1);
+    f.host.upstream(true);
+    await waitFor(a, (m) => m.t === 'ready', 'the mark after the catch-up', from);
+    expect(kindsOf(a, from)).toEqual(['paused', 'snap', 'ev', 'ready']);
+    f.host.fail('session.status');
+    expect(await subscribe(a, 's3', { lane: 'B', id: 'app-1' })).toMatchObject({ t: 'ended', reason: 'unavailable', why: 'service' });
+    f.host.heal('session.status');
+    f.host.sessions.delete('app-1');
+    expect(await subscribe(a, 's4', { lane: 'B', id: 'app-1' })).toMatchObject({ t: 'ended', reason: 'unavailable', why: 'not-running' });
   });
 });

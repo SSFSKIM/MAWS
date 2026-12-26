@@ -46,11 +46,12 @@ function channel(options: { hold?: boolean } = {}): RemoteChannel & { sent: Endp
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function table(seams: { transmitDeadlineMs?: number } = {}): { subs: Subscriptions; opened: Subscription[] } {
+function table(seams: { transmitDeadlineMs?: number; marks?: boolean } = {}): { subs: Subscriptions; opened: Subscription[] } {
   const opened: Subscription[] = [];
   const plane: Plane = { open: (sub) => void opened.push(sub), close: () => {}, stop: () => {} };
   const subs = new Subscriptions({
     transmitDeadlineMs: seams.transmitDeadlineMs,
+    marks: () => seams.marks === true,
     authorize: () => Promise.resolve({ ok: true }) as never,
     planes: { A: plane, B: plane, feeds: plane },
     interest: new Interest({ interest: () => null, log: () => {} }),
@@ -117,6 +118,31 @@ describe('the subscription table', () => {
     await settle();
     expect(ch.sent.map((x) => x.t)).toEqual(['subbed', 'ev', 'paused', 'ev']);
     expect(s.backlog).toBe(0);
+  });
+
+  it('sends a ready mark only after all it vouches for, and takes an unsent one back when the stream pauses (RW4)', async () => {
+    const { subs, opened } = table({ marks: true });
+    const ch = channel();
+    const m = sub(0);
+    subs.receive(ch, m, () => {});
+    subs.start(ch, m, { ok: true } as never);
+    const s = opened[0];
+    s.snap({ epoch: 'e', seq: 0 }, { queue: 1 }, 'queue');
+    s.ready({ epoch: 'e', seq: 0 });
+    // A newer snapshot of the kind replaces the unsent one, which was before the mark: it still goes before it.
+    s.snap({ epoch: 'e', seq: 0 }, { queue: 2 }, 'queue');
+    await settle();
+    expect(ch.sent).toEqual([]);
+    subs.credit(ch, { t: 'credit', sub: 's1', bytes: 1 });
+    await settle();
+    expect(ch.sent.map((x) => (x.t === 'snap' ? x.body : x.t))).toEqual(['{"queue":2}', 'ready']);
+    // The credit is overdrawn: an `ev` waits, and the mark behind it. A pause goes ahead of both, so the mark is not sent.
+    s.ev({ epoch: 'e', seq: 1 }, { n: 1 });
+    s.ready({ epoch: 'e', seq: 1 });
+    s.stalled();
+    subs.credit(ch, { t: 'credit', sub: 's1', bytes: 10_000 });
+    await settle();
+    expect(ch.sent.slice(2).map((x) => x.t)).toEqual(['paused', 'ev']);
   });
 
   it('keeps no more than a small window of stream messages in the channel’s queue, so a control message never waits behind a credited flood', async () => {

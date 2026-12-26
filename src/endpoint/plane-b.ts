@@ -31,6 +31,7 @@
 // nothing changes. The probe belongs to the opening that failed: an opening begun while it asks (a status of the session,
 // the link's or the events' return, which SessionStreams opens on) supersedes it, whatever it hears.
 import { SessionStreams, type StreamHandle, type StreamSink } from '@shared/host/stream-catchup';
+import type { EndedWhy } from 'org-protocol';
 import type { EndpointServices } from './services';
 import type { Plane, SessionSubscription } from './subscriptions';
 
@@ -64,11 +65,20 @@ export class PlaneB implements Plane<SessionSubscription> {
   /** C6.3 (V13): each stream's state as its probe reads it, and whether events are available (`attachment`). */
   readonly #states = new Map<SessionSubscription, StreamState>();
   #available = false;
+  /** RW4: the sessions the engine host last said it runs none of (`session.status`), for `ended`'s `why`. */
+  readonly #unknown = new Set<string>();
 
   constructor(ctx: PlaneBContext) {
     this.#ctx = ctx;
     this.#streams = new SessionStreams({
-      read: (name, input) => ctx.dispatch('engine-host', name, input),
+      read: async (name, input) => {
+        if (name !== 'session.status') return ctx.dispatch('engine-host', name, input);
+        const app = input.appSessionId as string;
+        this.#unknown.delete(app);
+        const answer = await ctx.dispatch('engine-host', name, input);
+        if (!answer.ok && unknownSession(answer.error, app)) this.#unknown.add(app);
+        return answer;
+      },
       log: (line) => ctx.log(`endpoint: ${line}`),
       backlogBytes: ctx.backlogBytes,
       available: false, // none is when the endpoint starts; `onAttachment` says each change
@@ -80,7 +90,7 @@ export class PlaneB implements Plane<SessionSubscription> {
     const stream: StreamState = { answered: false, openings: 0 };
     this.#states.set(sub, stream);
     const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason, stream) : null;
-    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped, stream));
+    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start' }, sinkOf(sub, stopped, stream, () => (this.#unknown.has(sub.session.id) ? 'not-running' : 'service')));
     this.#handles.set(sub, handle);
     // Room to send more (credit came, the device took its stream, a hold ended): the journal reads on.
     sub.onRoom = () => this.#streams.room(handle);
@@ -94,6 +104,7 @@ export class PlaneB implements Plane<SessionSubscription> {
     this.#states.delete(sub);
     sub.onRoom = null;
     this.#streams.closeStream(handle);
+    if (![...this.#handles.keys()].some((other) => other.session.id === sub.session.id)) this.#unknown.delete(sub.session.id);
   }
 
   stop(): void {
@@ -105,6 +116,11 @@ export class PlaneB implements Plane<SessionSubscription> {
     if (attached && !this.#available) this.#opening(); // every stream catches up (SessionStreams' `available`)
     this.#available = attached;
     this.#streams.available(attached);
+  }
+
+  /** RW4: the engine-host link dropped: no stream is vouched for until it streams again (`relinked`). */
+  unlinked(): void {
+    this.#streams.unlinked();
   }
 
   /** The engine-host link streams again (`onUpstream {connected: true}`; P5 O3-D D41): every stream catches up from its cursor. */
@@ -135,12 +151,13 @@ export class PlaneB implements Plane<SessionSubscription> {
       answer = null;
     }
     if (sub.ended || !this.#handles.has(sub) || stream.answered || stream.openings !== opening) return;
-    if (answer === null || answer.ok || !unknownSession(answer.error, sub.session.id)) return sub.end('unavailable');
-    if (this.#stoppedSent.has(sub)) return; // answered so already: the stream opens itself when a launch shows
-    this.#stoppedSent.add(sub);
+    if (answer === null || answer.ok || !unknownSession(answer.error, sub.session.id)) return sub.end('unavailable', 'service');
     const at = { epoch: 'stopped', seq: 0 };
+    if (this.#stoppedSent.has(sub)) return sub.ready(at); // answered so already: the stream opens itself when a launch shows
+    this.#stoppedSent.add(sub);
     sub.subbed('snapshot', at);
     sub.snap(at, { pendingItems: [] }, 'cards');
+    sub.ready(at);
   }
 
   /** A live engine-host event (`onEvent`). */
@@ -154,7 +171,7 @@ export class PlaneB implements Plane<SessionSubscription> {
 }
 
 /** A subscription as the stream's reader: its messages, with `paused` and `resumed` as its control messages. */
-function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null, stream: StreamState): StreamSink {
+function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'behind') => Promise<void>) | null, stream: StreamState, why: () => EndedWhy): StreamSink {
   return {
     get ended() {
       return sub.ended;
@@ -168,8 +185,10 @@ function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'be
     },
     snap: (at, values, kind) => sub.snap(at, values, kind),
     ev: (at, event) => sub.ev(at, event),
-    paused: () => sub.control({ t: 'paused', sub: sub.id, reason: 'no-app' }),
+    paused: () => sub.paused('no-app'),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),
-    end: (reason) => (stopped === null || stream.answered ? sub.end(reason) : void stopped(reason)),
+    ready: (at) => sub.ready(at),
+    stalled: () => sub.stalled(),
+    end: (reason) => (stopped === null || stream.answered ? sub.end(reason, reason === 'unavailable' ? why() : undefined) : void stopped(reason)),
   };
 }

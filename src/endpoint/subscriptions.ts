@@ -46,7 +46,7 @@
 // P5 O15 M2b §H: each `subbed` queued is a line with its mode, its position, the cursor its `sub` asked from and the
 // milliseconds since the table received that `sub` (§F's `J`), in the forms the app's own `subbed` line writes, so the
 // two can be paired.
-import { isMachineFeedSub, MESSAGE_MAX_BYTES, SUB_CREDIT_MAX, type Cursor, type EndpointMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
+import { isMachineFeedSub, MESSAGE_MAX_BYTES, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
 import type { AuthorizeRequest, Decision, Who } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -112,6 +112,8 @@ export class Subscription implements StreamSource {
   /** 2026-11-06 (`rl2.agent-scope`): the subagent whose transcript a lane A `full` stream carries; null for the main one. */
   readonly agentId: string | null;
   readonly cursor: Cursor | null;
+  /** RW4: both sides listed `rl2.ready-mark` on its channel: it is told where it stands current (`ready`), and why not. */
+  readonly marked: boolean;
   /** The `sub` message it answers (a later `sub` of the same id replaces it); a feed's names it (`feed`). */
   readonly message: SubMessage;
   /** The session as authorization placed it, once authorized. */
@@ -143,7 +145,7 @@ export class Subscription implements StreamSource {
   readonly #over: (sub: Subscription) => void;
   readonly #answered: (mode: Mode, at: Position) => void;
 
-  constructor(channel: RemoteChannel, message: SubMessage, window: StreamWindow, over: (sub: Subscription) => void, answered: (mode: Mode, at: Position) => void) {
+  constructor(channel: RemoteChannel, message: SubMessage, window: StreamWindow, over: (sub: Subscription) => void, answered: (mode: Mode, at: Position) => void, marked = false) {
     this.id = message.sub;
     this.channel = channel;
     this.who = { member: channel.member, device: channel.device, clientClass: channel.clientClass };
@@ -156,6 +158,7 @@ export class Subscription implements StreamSource {
     this.#window = window;
     this.#over = over;
     this.#answered = answered;
+    this.marked = marked;
   }
 
   get ended(): boolean {
@@ -210,13 +213,49 @@ export class Subscription implements StreamSource {
    */
   snap(at: Position, value: unknown, key?: string, stands?: () => boolean): void {
     if (this.ended) return;
+    // RW4: what it replaces may have been before a `ready` still unsent, which would then go ahead of the state it vouches for
+    const marked = this.#out.findIndex((out) => out.message.t === 'ready');
+    const moved = key !== undefined && marked >= 0 && this.#out.slice(0, marked).some((out) => out.key === key && out.group !== this.#started);
     if (key !== undefined) this.#unqueue((out) => out.key === key && out.group !== this.#started);
+    const mark = moved ? this.#unready() : null;
     const group = ++this.#groups;
     const text = JSON.stringify(value);
     for (const page of pagesOf(text, (body, n, last): EndpointMessage => ({ t: 'snap', sub: this.id, ...at, page: n, last, body }))) {
       const bytes = byteLength(page);
       this.#push({ message: page, cost: bytes, bytes, group, ...(key === undefined ? {} : { key }), ...(stands === undefined ? {} : { stands }) });
     }
+    if (mark !== null) this.#push(mark);
+  }
+
+  /**
+   * RW4's ready mark, in the stream's order: everything the opening or the resume owed went before it, waiting requests
+   * and state included. Free of credit, so it never waits on its own; only to a device that listed it.
+   */
+  ready(at: Position): void {
+    if (this.ended || !this.marked) return;
+    this.#unready();
+    const message: EndpointMessage = { t: 'ready', sub: this.id, ...at };
+    this.#push({ message, cost: 0, bytes: byteLength(message) });
+  }
+
+  /**
+   * RW4: what runs the session stopped answering the endpoint: the view is told now (a control message, ahead of the
+   * stream), and the next `ready` says it is over. A mark still queued is dropped: it would say so too early.
+   */
+  stalled(): void {
+    if (this.marked) this.paused('service');
+  }
+
+  /** Nothing newer comes for now (`paused`). */
+  paused(reason: string): void {
+    this.#unready();
+    this.control({ t: 'paused', sub: this.id, reason });
+  }
+
+  /** Takes back a `ready` still unsent. */
+  #unready(): Out | null {
+    const i = this.#out.findIndex((out) => out.message.t === 'ready');
+    return i < 0 ? null : this.#out.splice(i, 1)[0];
   }
 
   /** One message of the stream at `at`; with `stands`, one that may go only while it holds (else the stream ends `behind`). */
@@ -251,12 +290,12 @@ export class Subscription implements StreamSource {
     if (!this.ended) this.onCleared?.();
   }
 
-  /** The subscription ends with `reason` (`ended`); its plane lets go of it. */
-  end(reason: RefusalReason | string): void {
+  /** The subscription ends with `reason` (`ended`), and `why` where the plane knows it (RW4); its plane lets go of it. */
+  end(reason: RefusalReason | string, why?: EndedWhy): void {
     if (this.#ended) return;
     this.#ended = true;
     this.#drop();
-    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason });
+    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason, ...(why === undefined || !this.marked ? {} : { why }) });
     this.#over(this);
   }
 
@@ -345,6 +384,8 @@ export type SubscriptionsContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
   /** C6.3: the sheet part of a `cards` subscription; absent, none. */
   parts?: CardsParts;
+  /** RW4: both sides listed `rl2.ready-mark` on the channel; absent, never. */
+  marks?(channel: RemoteChannel): boolean;
   /** Lane A's and lane B's sessions, and the feeds (P5 O7 M4). */
   planes: { A: Plane<SessionSubscription>; B: Plane<SessionSubscription>; feeds: Plane };
   interest: Interest;
@@ -390,7 +431,7 @@ export class Subscriptions {
     if (before !== undefined) this.#close(before, false);
     if (subs.size >= MAX_SUBS) return void channel.send({ t: 'ended', sub: m.sub, reason: 'busy' });
     const answered = (mode: Mode, at: Position) => this.#ctx.log(`endpoint: channel ${channel.key} sub ${m.sub} ${whatOf(m)}: subbed ${mode} at ${positionOf(at)}, asked from ${positionOf(m.cursor)}, after ${Math.round(this.#ctx.now() - received)} ms`);
-    subs.set(m.sub, new Subscription(channel, m, this.#windows.get(channel)!, (sub) => this.#ended(sub), answered));
+    subs.set(m.sub, new Subscription(channel, m, this.#windows.get(channel)!, (sub) => this.#ended(sub), answered, this.#ctx.marks?.(channel) === true));
     authorized(channel, m);
   }
 

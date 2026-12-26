@@ -93,7 +93,21 @@ export type EvMessage = { t: 'ev'; sub: string; epoch: string; seq: number; idx?
 export type SnapMessage = { t: 'snap'; sub: string; epoch: string; seq: number; idx?: number; page: number; last: boolean; body: unknown };
 export type PausedMessage = { t: 'paused'; sub: string; reason: string };
 export type ResumedMessage = { t: 'resumed'; sub: string };
-export type EndedMessage = { t: 'ended'; sub: string; reason: string };
+/**
+ * RW4's ready mark (behind `rl2.ready-mark`; RL2_PROTOCOL 1.22; docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-
+ * design.md): a session's stream has carried everything up to this position, waiting requests and every part of its state
+ * included. It goes in the stream's own order at the end of each opening and each resume, also when neither had anything
+ * to carry. An endpoint sends one only to a device that listed the capability, and a device takes a view as current on
+ * nothing else.
+ */
+export type ReadyMessage = { t: 'ready'; sub: string; epoch: string; seq: number; idx?: number };
+/**
+ * `why` (behind `rl2.ready-mark`), where the endpoint knows it: `service`, what runs the machine's sessions of that lane
+ * doesn't answer the endpoint; `not-running`, it answers, and runs no such session now.
+ */
+export type EndedMessage = { t: 'ended'; sub: string; reason: string; why?: EndedWhy };
+export const ENDED_WHYS = ['service', 'not-running'] as const;
+export type EndedWhy = (typeof ENDED_WHYS)[number];
 
 /**
  * Streams (P5 O7 M3, behind `rl2.streams`; RL2_PROTOCOL 1.3; O7's Interfaces §N): a byte flow inside the channel, opened
@@ -215,6 +229,7 @@ export type EndpointMessage =
   | SnapMessage
   | PausedMessage
   | ResumedMessage
+  | ReadyMessage
   | EndedMessage
   | EndpointStreamMessage
   | ClientMessage
@@ -331,7 +346,8 @@ const FROM_ENDPOINT: Record<string, (m: Fields) => boolean> = {
   snap: (m) => isText(m.sub, 128) && position(m) && isCount(m.page) && typeof m.last === 'boolean' && 'body' in m,
   paused: (m) => isText(m.sub, 128) && isText(m.reason, 64),
   resumed: (m) => isText(m.sub, 128),
-  ended: (m) => isText(m.sub, 128) && isText(m.reason, 64),
+  ready: (m) => isText(m.sub, 128) && position(m),
+  ended: (m) => isText(m.sub, 128) && isText(m.reason, 64) && optional(m.why, (v) => isText(v, 64)),
   ...STREAM_EITHER,
   streamOpened: (m) =>
     isStreamId(m.id) &&

@@ -116,6 +116,14 @@ export interface StreamSink {
   paused(): void;
   resumed(): void;
   /**
+   * RW4's ready mark: everything up to `at` went, the state that changed meanwhile and the requests waiting included. Sent
+   * once at the end of each opening and each catch-up (`resume`, `relink`, a relaunch), also when it had nothing to send;
+   * withheld while a part of the state can't be read, since what the reader holds of it may be old.
+   */
+  ready?(at: StreamPosition): void;
+  /** RW4: the engine-host link dropped: nothing vouches for the stream until its next `ready`. */
+  stalled?(): void;
+  /**
    * A read the stream needs failed (`unavailable`); P5 O7 M8: or the reader fell so far behind that a notice would pass
    * the backlog bound (`behind`), so it opens again and asks for what it missed.
    */
@@ -202,6 +210,12 @@ class Stream implements StreamHandle {
   /** Bumped by each (re)open: a flow that finds it moved stops. */
   gen = 0;
   hydration = 0;
+  /** RW4: the hydration whose cards went (`hydration` when none is on its way). */
+  hydrated = 0;
+  /** RW4: a ready mark is owed since the last (re)open. */
+  owes = true;
+  /** RW4: parts of the state that couldn't be read since it opened, nor were published after. */
+  readonly unread = new Set<StreamPart>();
   closed = false;
   constructor(
     readonly sink: StreamSink,
@@ -216,6 +230,8 @@ export class SessionStreams {
   readonly #options: SessionStreamsOptions;
   readonly #streams = new Set<Stream>();
   #available: boolean;
+  /** RW4: the engine-host link streams, as far as its owner said (`unlinked`, `relinked`). */
+  #linked = true;
 
   constructor(options: SessionStreamsOptions) {
     this.#options = options;
@@ -265,8 +281,19 @@ export class SessionStreams {
     }
   }
 
+  /** RW4: the engine-host link dropped: each stream's reader is told, and is owed a mark at its return (`relinked`). */
+  unlinked(): void {
+    this.#linked = false;
+    for (const stream of this.#streams) {
+      if (stream.sink.ended) continue;
+      stream.owes = true;
+      stream.sink.stalled?.();
+    }
+  }
+
   /** The engine-host link streams again (D41): every open stream catches up from its cursor, quietly. */
   relinked(): void {
+    this.#linked = true;
     if (!this.#available) return; // availability's own return catches them up
     for (const stream of this.#streams) void this.#open(stream, 'relink');
   }
@@ -307,6 +334,9 @@ export class SessionStreams {
     stream.catching = false;
     stream.reading = false;
     stream.pastRow = false;
+    stream.owes = true;
+    stream.unread.clear();
+    stream.hydrated = ++stream.hydration;
     const read = await this.#read(stream, 'status');
     if (gen !== stream.gen) return;
     if (read === undefined || Array.isArray(read)) return this.#fail(stream);
@@ -323,6 +353,8 @@ export class SessionStreams {
       stream.epoch = launch;
       return this.#openCards(stream, gen, catchUp);
     }
+    // Beside the events, not after them: each read is a round trip, and what changes meanwhile is read again.
+    const parts = this.#readParts(stream, ['queue', 'pendingItems', 'catalog']);
 
     let mode: StreamMode = how === 'missing' ? 'missing' : 'snapshot';
     let first: Page | null = null;
@@ -368,7 +400,7 @@ export class SessionStreams {
     // the launch it stood in, so its next opening still sees this one as new (from its first event).
     stream.epoch = launch;
     stream.queued = at;
-    const state = await this.#readParts(stream, ['queue', 'pendingItems', 'catalog']);
+    const state = await parts;
     if (gen !== stream.gen) return;
     if (!catchUp) {
       sink.subbed(mode, this.#at(stream));
@@ -376,6 +408,7 @@ export class SessionStreams {
       stream.lost = mode === 'missing';
     }
     sink.snap(this.#at(stream), { status, ...state }, 'state');
+    for (const part of ['queue', 'pendingItems', 'catalog'] as const) if (state[part] === undefined) this.#unread(stream, part);
     stream.catching = true;
     if (first !== null) {
       for (const event of first.events) this.#send(stream, event);
@@ -385,6 +418,7 @@ export class SessionStreams {
     if (!(await this.#settle(stream, gen))) return;
     this.#release(stream);
     this.#announce(stream);
+    this.#ready(stream);
     void this.#pump(stream);
   }
 
@@ -393,16 +427,32 @@ export class SessionStreams {
     const { sink } = stream;
     const items = await this.#read(stream, 'pendingItems');
     if (gen !== stream.gen) return;
-    const cards = await this.#hydrate(stream, Array.isArray(items) ? items : []);
+    const { cards, whole } = await this.#hydrate(stream, items);
     if (gen !== stream.gen) return;
     if (!catchUp) {
       sink.subbed('snapshot', this.#at(stream));
       stream.answered = true;
     }
     sink.snap(this.#at(stream), { pendingItems: cards }, 'cards');
+    if (!whole) this.#unread(stream, 'pendingItems');
     if (!(await this.#settle(stream, gen))) return;
     this.#release(stream);
     this.#announce(stream);
+    this.#ready(stream);
+  }
+
+  /** A part of the state couldn't be read: read once more as the opening settles, and no mark goes until it is known. */
+  #unread(stream: Stream, part: StreamPart): void {
+    stream.unread.add(part);
+    stream.dirty.add(part);
+  }
+
+  /** RW4: the mark, once what the opening owed all went and nothing it stands on is being read again. */
+  #ready(stream: Stream): void {
+    if (!stream.owes || stream.failed || stream.closed || stream.sink.ended || !this.#available || !this.#linked) return;
+    if (stream.holdState || stream.holdEvents || stream.catching || stream.unread.size > 0 || stream.hydration !== stream.hydrated) return;
+    stream.owes = false;
+    stream.sink.ready?.(this.#at(stream));
   }
 
   /** After an opening: `resumed` once events are back after a `paused`, or `paused` for an opening while they are not. */
@@ -425,10 +475,16 @@ export class SessionStreams {
   async #settle(stream: Stream, gen: number): Promise<boolean> {
     for (let round = 0; round < SETTLE_ROUNDS && stream.dirty.size > 0; round++) {
       const parts = STREAM_PARTS.filter((p) => stream.dirty.has(p));
+      const published = new Map(stream.latest);
       stream.dirty.clear();
       stream.latest.clear();
       const values = await this.#readParts(stream, parts);
       if (gen !== stream.gen) return false;
+      // One that can't be read again stands at what it last published, if it did.
+      for (const part of parts) {
+        if (values[part] === undefined && published.has(part)) values[part] = published.get(part);
+        if (values[part] === undefined) stream.unread.add(part);
+      }
       if (!this.#apply(stream, values)) return false;
     }
     if (stream.dirty.size === 0) return true;
@@ -574,7 +630,12 @@ export class SessionStreams {
       return;
     }
     // Each part its own snapshot, replacing one of its part not yet sent.
-    for (const part of STREAM_PARTS) if (values[part] !== undefined) stream.sink.snap(this.#at(stream), { [part]: values[part] }, part);
+    for (const part of STREAM_PARTS) {
+      if (values[part] === undefined) continue;
+      stream.unread.delete(part);
+      stream.sink.snap(this.#at(stream), { [part]: values[part] }, part);
+    }
+    this.#ready(stream);
   }
 
   /**
@@ -631,28 +692,38 @@ export class SessionStreams {
     const gen = stream.gen;
     const list = items ?? (await this.#read(stream, 'pendingItems'));
     if (n !== stream.hydration || gen !== stream.gen) return;
-    const cards = await this.#hydrate(stream, Array.isArray(list) ? list : []);
+    const { cards, whole } = await this.#hydrate(stream, list);
     if (n !== stream.hydration || gen !== stream.gen || stream.sink.ended) return;
+    stream.hydrated = n;
+    if (whole) stream.unread.delete('pendingItems');
+    else stream.unread.add('pendingItems');
     stream.sink.snap(this.#at(stream), { pendingItems: cards }, 'cards');
+    this.#ready(stream);
   }
 
-  /** Each broker item that stands for a pending request, with the request, its context and its digest. */
-  async #hydrate(stream: Stream, items: readonly unknown[]): Promise<Card[]> {
-    const cards: Card[] = [];
-    for (const item of items) {
-      const requestId = (item as { request?: { requestId?: unknown } } | null)?.request?.requestId;
-      if (typeof requestId !== 'string') continue;
-      let response;
-      try {
-        response = await this.#options.read('session.pendingRequest', { appSessionId: stream.app, requestId });
-      } catch {
-        continue;
-      }
-      const event = response.ok ? (response.value as { event?: SessionEvent | null }).event : null;
-      if (event === null || event === undefined) continue;
-      cards.push({ item, request: event, context: { launchId: stream.epoch ?? '', engineSessionId: stream.engine }, requestDigest: requestDigestOf(stream.app, event) });
-    }
-    return cards;
+  /**
+   * Each broker item that stands for a pending request, with the request, its context and its digest. Not `whole` when
+   * the items or a request of theirs couldn't be read: one may be waiting that the reader isn't shown.
+   */
+  async #hydrate(stream: Stream, items: unknown): Promise<{ cards: Card[]; whole: boolean }> {
+    if (!Array.isArray(items)) return { cards: [], whole: false };
+    const answers = await Promise.all(
+      (items as unknown[]).map(async (item): Promise<Card | 'none' | 'unread'> => {
+        const requestId = (item as { request?: { requestId?: unknown } } | null)?.request?.requestId;
+        if (typeof requestId !== 'string') return 'none';
+        let response;
+        try {
+          response = await this.#options.read('session.pendingRequest', { appSessionId: stream.app, requestId });
+        } catch {
+          return 'unread';
+        }
+        if (!response.ok) return 'unread';
+        const { event } = response.value as { event?: SessionEvent | null };
+        if (event === null || event === undefined) return 'none';
+        return { item, request: event, context: { launchId: stream.epoch ?? '', engineSessionId: stream.engine }, requestDigest: requestDigestOf(stream.app, event) };
+      }),
+    );
+    return { cards: answers.filter((a): a is Card => typeof a === 'object'), whole: !answers.includes('unread') };
   }
 
   // ---- Events -------------------------------------------------------------------------------------------------------
@@ -717,6 +788,7 @@ export class SessionStreams {
     if (page.events.length > 0) stream.pastRow = true;
     if (page.complete || page.events.length === 0) stream.catching = false;
     this.#release(stream);
+    this.#ready(stream);
     void this.#pump(stream);
   }
 
