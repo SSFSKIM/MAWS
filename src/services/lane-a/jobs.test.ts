@@ -111,6 +111,11 @@ describe('the agents half beside the vectors', () => {
     expect(body.jobs.map((j) => [j.taskId, j.status])).toEqual([['shellS', 'running']]);
   });
 
+  it('a block’s sentence is read out of its XML escaping', () => {
+    const body = derive(ledgerOf([...shell('toolu_S', 'shellS'), queued(notice('<task-id>shellS</task-id>\n<status>completed</status>\n<summary>Background command "make a &amp;&amp; make b" completed (exit code 0)</summary>'))]), { ...noAgents, ...running });
+    expect(body.jobs[0]).toMatchObject({ taskId: 'shellS', status: 'completed', summary: 'Background command "make a && make b" completed (exit code 0)' });
+  });
+
   // X's parent is Y and Y's is X: Y is derived inside X's derivation, where X is not yet decided, so Y cannot rest on X;
   // and X is decided once, from its own record.
   it('a parent cycle in the metas ends, each agent derived once', () => {

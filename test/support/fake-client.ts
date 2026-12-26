@@ -1,5 +1,6 @@
 // A `MawsBridge` for renderer store tests (P5 O6 M2: on `TEST_MACHINE`, so the ids it carries are addresses on it): records the order of subscriptions and invocations, lets a test answer each
 // command when it chooses (so snapshot/event races can be staged in either order), and delivers events by name.
+import { isBridgedEventName } from '../../src/shared/ipc/names';
 import type { CommandName, CommandResult, EventName, EventPayload, MawsBridge, SessionEventsInterest } from '../../src/shared/ipc/schema';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { MachineRef } from '../../src/shared/machine/ref';
@@ -53,6 +54,7 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
   const madeFrom = new Map<string, (string | undefined)[]>();
   const calls: string[] = [];
   function listen(name: EventName, listener: Heard) {
+    if (!isBridgedEventName(name)) throw new TypeError(`unknown event: ${String(name)}`); // as the preload does, which ends the window
     calls.push(`on ${name}`);
     if (!listeners.has(name)) listeners.set(name, new Set());
     listeners.get(name)!.add(listener);

@@ -26,6 +26,7 @@ import { summary as summaryOf, tempDir } from '../../test/support/index-fixture'
 import { StoreFixture } from '../../test/support/store-fixture';
 import { Index } from './index/index';
 import { openSpineData, startSpine, type SpineData, type SpineRoot } from './spine-root';
+import { knownShell } from '../../test/support/known-shell';
 
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
 const BUILD = '0.0.0+no-follow-attention-test';
@@ -100,7 +101,7 @@ describe('attention for a session no follow delivers (#1047)', () => {
     const data = await openSpineData(profile, { build: BUILD });
     const spine = startSpine({
       profile, machine: MACHINE, data, hosts: host, bus, clientPort: noClientPort, interest: () => interest, browserSocket: () => null, trash: async () => {},
-      engineEnv: Promise.resolve<Record<string, string>>({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: store.configHome }),
+      shell: knownShell({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: store.configHome }),
       env: { SMINOS_HOME: join(dir.path, 'sminos') }, packaged: false, appPath: dir.path, devRoot: dir.path, home: join(dir.path, 'home'),
     });
     held.push({ data, spine });

@@ -19,6 +19,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { HISTORY_WINDOW_BUDGET, ofMessage, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
+import { isMessageTool } from '@shared/owner/message-call';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import type { CheckpointOptions } from './fold-checkpoint';
@@ -27,7 +28,7 @@ import { errorClass } from './error-class';
 import { FollowIndex, jsonFloor, type IndexedFollow, type PinBudget } from './follow-index';
 import { FollowLog } from './follow-log';
 import { outcomeOf, readKind, Shadow, type Outcome, type Sent, type ShadowMode, type ShadowOutcome } from './follow-shadow';
-import { agentSliceOf, messageOf, notThrough, SEAM_READING, type HistoryPage, type HistoryRequest } from './history-answer';
+import { agentSliceOf, messageOf, notThrough, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest } from './history-answer';
 import { NOT_READY, RowReadError, type AnswerReading, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
 import { UuidKeys } from './row-columns';
@@ -985,6 +986,23 @@ export class Follow {
     if (this.options.look !== undefined) this.options.look();
     else void this.follower.poke();
     return SEAM_READING;
+  }
+
+  /**
+   * Whether the history before `cursor` (an answer's `earlier`) holds a message the agent sent the person with a message
+   * tool, which the window whose cursor it is does not show. A call a rewind abandoned or the tool refused counts too: the
+   * index holds neither beside the call. False for a cursor this follow does not hold.
+   */
+  messageBefore(cursor: EventId): boolean {
+    if (this.stopped || this.loading) return false;
+    const [id, past] = cursor.startsWith(SEAM) ? [cursor.slice(SEAM.length) as EventId, 1] : [cursor, 0];
+    const logged = this.logged;
+    if (logged !== null) {
+      const end = logged.events.findLastIndex((event) => event.id === id);
+      return end >= 0 && logged.events.slice(0, end + past).some((event) => (event.kind === 'tool.use' || event.kind === 'subagent.message') && event.agentId === null && event.parentToolUseId === null && isMessageTool(event.toolName));
+    }
+    const end = this.indexed?.index.position(id);
+    return end !== undefined && this.indexed!.index.messageBefore(end + past);
   }
 
   private seamEarly(journal: readonly MessageUuid[]): boolean {

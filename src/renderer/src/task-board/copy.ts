@@ -8,6 +8,7 @@ const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
 export const BOARD_WORDS = {
   open: 'Open', // K2: the list's first tab, with the count of open tasks
   closed: 'Closed', // K2
+  choose: 'Select a task to read it', // the card's place with none chosen, as the Overview says it of a session
   tabs: 'Tasks', // own: the tab list's accessible name
   classes: { blocking: 'Blocking', needed: 'Needed', optional: 'Optional' }, // K3, K7
   updated: 'Updated', // K4, K7, K11
@@ -69,16 +70,16 @@ export const BOARD_WORDS = {
   // K16: where no act can be sent, the reason in the buttons' place
   cannot: {
     'not-installed': 'Tasks cannot be completed from here: sminos was not found on this Mac.', // K16
-    'not-runnable': 'Tasks cannot be completed from here: sminos could not be started on this Mac.', // own
+    'not-runnable': 'Tasks cannot be completed from here: sminos cannot run on this Mac.', // own
     'old-sminos': 'Tasks cannot be completed from here: the sminos on this Mac is older than the task board.', // own
   },
   // The board that cannot be read, in the list's place (own)
   unreadable: {
     'not-installed': 'sminos was not found on this Mac, so its tasks cannot be shown.',
-    'not-runnable': 'sminos could not be started on this Mac, so its tasks cannot be shown.',
+    'not-runnable': 'sminos cannot run on this Mac, so its tasks cannot be shown.',
     'old-sminos': 'The sminos on this Mac is older than the task board. Update it to see tasks here.',
     unreadable: 'The task board on this Mac could not be read.',
-    failed: 'sminos did not answer. Trying again.',
+    failed: 'Tasks cannot be shown yet. Trying again.',
   },
   reading: 'Reading the tasks…', // own: the first read's quiet wait, its spinner's name
   servicesDown: 'MAWS’s session services are not available right now. Trying again.', // own: the board's reads not had

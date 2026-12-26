@@ -437,11 +437,11 @@ export class Subscriptions {
   recheck(target?: SessionTarget): void {
     for (const subs of this.#channels.values()) {
       for (const sub of subs.values()) {
-        if (sub.target === null || sub.ended || (target !== undefined && !concerns(sub.target, target))) continue;
+        if (sub.target === null || sub.ended || (target !== undefined && !concerns(sub.target, target, sub.message.feed === 'checkout'))) continue;
         // Uncertain until decided: what the session produces meanwhile waits, and goes only once a current check grants
         // it. One that can't be answered now (`unavailable`) stays held and is tried again; one never answered ends.
         sub.hold();
-        this.#check(sub, sub.message, sub.who, (verdict) => (verdict === 'granted' ? sub.unhold() : verdict === 'refused' ? sub.end('removed') : sub.end('unavailable')));
+        this.#check(sub, sub.message, sub.who, (verdict, target) => (verdict === 'granted' ? this.#regranted(sub, target) : verdict === 'refused' ? sub.end('removed') : sub.end('unavailable')));
       }
     }
     for (const lane of ['A', 'B'] as const) {
@@ -455,6 +455,20 @@ export class Subscriptions {
     }
     this.#ctx.planes.feeds.accessChanged?.();
     this.#ctx.parts?.accessChanged();
+  }
+
+  /**
+   * A re-check granted `sub`, on `target`. A `checkout` feed goes on from the session it was granted on now: a terminal may
+   * have taken over a session MAWS ran, or MAWS a terminal's, and the next change of its record must find the feed there.
+   * One whose terminal session gave way to another engine session ends instead (2026-12-23, Binding 5).
+   */
+  #regranted(sub: Subscription, target: SessionTarget | undefined): void {
+    const was = sub.target;
+    if (sub.message.feed === 'checkout' && was !== null && target !== undefined) {
+      if ((was.lane === 'A' || target.lane === 'A') && was.session !== target.session) return sub.end('unavailable');
+      sub.target = target;
+    }
+    sub.unhold();
   }
 
   stop(): void {
@@ -476,19 +490,19 @@ export class Subscriptions {
    * decisions; an answer the endpoint can't give now (`unavailable`: the engine host away, a read timed out) is asked
    * again after each of the retry delays, and is `unanswered` after the last, as is a check that failed outright.
    */
-  #check(key: unknown, message: SubMessage, who: Who, verdict: (verdict: 'granted' | 'refused' | 'unanswered') => void, attempt = 0): void {
+  #check(key: unknown, message: SubMessage, who: Who, verdict: (verdict: 'granted' | 'refused' | 'unanswered', target?: SessionTarget) => void, attempt = 0): void {
     const n = attempt === 0 ? (this.#checks.get(key) ?? 0) + 1 : this.#checks.get(key)!;
     this.#checks.set(key, n);
     const current = () => this.#checks.get(key) === n && !(key instanceof Subscription && key.ended);
-    const done = (answer: 'granted' | 'refused' | 'unanswered') => {
+    const done = (answer: 'granted' | 'refused' | 'unanswered', target?: SessionTarget) => {
       this.#checks.delete(key);
-      verdict(answer);
+      verdict(answer, target);
     };
     this.#ctx
       .authorize({ kind: 'sub', name: 'sub', input: message }, who, this.#ctx.now())
       .then((decision) => {
         if (!current()) return;
-        if (decision.ok) return done('granted');
+        if (decision.ok) return done('granted', decision.target);
         if (decision.reason !== 'unavailable') return done('refused');
         const retries = this.#ctx.recheckRetryMs ?? RECHECK_RETRY_MS;
         if (attempt >= retries.length) return done('unanswered');
@@ -561,10 +575,13 @@ function whatOf(m: SubMessage): string {
 /** A channel as one viewer of OX5's union. */
 export const viewerOf = (channel: RemoteChannel): string => `${channel.device}/${channel.key}`;
 
-/** Whether a record change of `changed` can move what `target` rests on. */
-function concerns(target: SessionTarget, changed: SessionTarget): boolean {
-  if (target.lane !== changed.lane) return false;
-  return target.session === changed.session || (target.lane === 'B' && changed.lane === 'B' && changed.appSessionId !== '' && target.appSessionId === changed.appSessionId);
+/**
+ * Whether a record change of `changed` can move what `target` rests on. 2026-12-23: a `checkout` feed's (`eitherLane`),
+ * whatever lane the change is on: a terminal may have taken its session over, or MAWS a terminal's.
+ */
+function concerns(target: SessionTarget, changed: SessionTarget, eitherLane: boolean): boolean {
+  if (target.lane !== changed.lane && !eitherLane) return false;
+  return target.session === changed.session || (target.appSessionId !== undefined && changed.lane === 'B' && changed.appSessionId !== '' && target.appSessionId === changed.appSessionId);
 }
 
 const byteLength = (message: unknown): number => Buffer.byteLength(JSON.stringify(message));

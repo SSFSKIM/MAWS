@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { record } from '../../../../test/support/builders';
+import type { OrgKey } from '@shared/machine/org-key';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerCloseGuard } from '../keymap/actions-runtime';
 import { useSetup } from '../sessions/store';
@@ -14,6 +15,7 @@ import { HOME, spaceKeys } from '../stores/spaces';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { fillStores, openInSidebar, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import { CHATS } from '../triage/places';
 import { draftTitle, useDrafts } from './drafts';
 import { Sidebar } from './Sidebar';
 
@@ -79,6 +81,17 @@ describe('which chats have a row', () => {
     expect(result.current.map((draft) => draft.id)).toEqual([TWO]);
     act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(TWO, record(TWO)) })));
     expect(result.current).toEqual([]);
+  });
+
+  it('is filed under its project once this machine has answered, and anew when the project goes by another key', () => {
+    useMachines.setState({ loaded: new Set() });
+    hold(intent(ONE, { draft: text('First idea') }));
+    const { result } = renderHook(() => useDrafts());
+    expect(result.current[0]!.group).toBe(CHATS);
+    act(() => useMachines.setState({ loaded: new Set([TEST_MACHINE]) }));
+    expect(result.current[0]!.group).toBe(MAWS);
+    act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(MAWS, { ...s.projects.get(MAWS)!, org: { key: 'org-maws' as OrgKey, name: 'maws', source: 'remote', smnsId: null } }), projectsVersion: s.projectsVersion + 1 })));
+    expect(result.current[0]!.group).toBe('org-maws');
   });
 
   it('a side thread and a request from another machine are no chats the person left', () => {

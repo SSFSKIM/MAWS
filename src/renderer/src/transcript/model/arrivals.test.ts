@@ -106,7 +106,7 @@ describe('where an arrival’s row sits (decision 5)', () => {
     const list = expanded(b.events);
     expect(kinds(list)).toEqual(['notice', 'divider', 'agent_message', 'divider', 'notice', 'user', 'cell', 'divider']);
     expect(divider(list, 0).opener).toEqual({ class: 'wake', line: NOTICE.wake });
-    expect(divider(list, 1).opener).toEqual({ class: 'peer', line: '@docs: hello from the docs session' });
+    expect(divider(list, 1).opener).toEqual({ class: 'peer', line: 'docs: hello from the docs session' });
     expect(divider(list, 2).opener).toBeUndefined(); // the person's own turn
   });
 });
@@ -397,11 +397,11 @@ describe('a peer’s message is one turn (decision 4)', () => {
 });
 
 describe('the words of the lines (Interfaces D)', () => {
-  it('a peer’s message: Message from @name, its preview without a leading @address token, which the body keeps', () => {
+  it('a peer’s message: its sender’s name, its preview without a leading @address token, which the body keeps', () => {
     const b = builder();
     peerTurn(b, '@notes-main can you rerun the build?\nthanks');
     const [row] = of(expanded(b.events), 'agent_message');
-    expect(row!.text).toBe('@docs: can you rerun the build?');
+    expect(row!.text).toBe('docs: can you rerun the build?');
     expect(row!.peer).toMatchObject({ preview: 'can you rerun the build?', body: '@notes-main can you rerun the build?\nthanks' });
   });
 

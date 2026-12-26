@@ -43,6 +43,7 @@ export interface RemoteBrowserState {
   viewId: string | null;
   view: RemoteViewState;
   inventory: BrowserInventory | null;
+  seen: boolean; // the machine has listed its browser in this view, so an end is a stop and not a refusal
   showing: boolean; // the person shows the agent's browser (else their own tabs on this Mac)
   shown: { tabId: string; epoch: string } | null; // this viewer's tab
   stream: RemoteStream;
@@ -65,7 +66,7 @@ const CONNECTING: RemoteViewState = { kind: 'connecting' };
 const PASTE_TEXTS = BROWSER_LIMITS.inputQueue / 2;
 
 export class RemoteBrowserClient {
-  #state: RemoteBrowserState = { viewId: null, view: CONNECTING, inventory: null, showing: false, shown: null, stream: 'none', frame: null, control: 'none', notice: null };
+  #state: RemoteBrowserState = { viewId: null, view: CONNECTING, inventory: null, seen: false, showing: false, shown: null, stream: 'none', frame: null, control: 'none', notice: null };
   readonly #listeners = new Set<() => void>();
   #offs: (() => void)[] = [];
   #ended = false; // closed by its window
@@ -138,7 +139,7 @@ export class RemoteBrowserClient {
   reopen(): void {
     const { showing } = this.#state;
     this.close();
-    this.#state = { viewId: null, view: CONNECTING, inventory: null, showing, shown: null, stream: 'none', frame: null, control: 'none', notice: null };
+    this.#state = { viewId: null, view: CONNECTING, inventory: null, seen: false, showing, shown: null, stream: 'none', frame: null, control: 'none', notice: null };
     this.#resumes = 0;
     this.#set({});
     this.open();
@@ -147,7 +148,7 @@ export class RemoteBrowserClient {
   #inventory(inventory: BrowserInventory, view: RemoteViewState): void {
     const before = this.#state;
     const moved = before.inventory !== null && inventory.state === 'ready' && before.inventory.epoch !== inventory.epoch;
-    this.#set({ inventory, view, ...(moved && before.control !== 'none' && { control: 'none' }) });
+    this.#set({ inventory, view, ...(view.kind === 'live' && { seen: true }), ...(moved && before.control !== 'none' && { control: 'none' }) });
     if (!before.showing || view.kind !== 'live') return;
     const shown = before.shown;
     if (shown === null) return this.#showDefault();

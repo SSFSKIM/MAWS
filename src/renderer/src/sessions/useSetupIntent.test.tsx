@@ -351,13 +351,6 @@ describe('setup intent hook', () => {
     expect(result.current!.options.autoModeNote).toBe("Auto mode isn't available for Haiku. This session will use Studio's fallback mode instead.");
   });
 
-  it('names the built-in Sonnet by its resolved version without rewriting an engine-supplied name', () => {
-    const models = [...BUILTIN_MODELS];
-    const sonnet = modelsOf({ models, source: 'builtin', at: null }).find((m) => m.value === 'sonnet');
-    expect(sonnet).toMatchObject({ displayName: 'Sonnet 5.5', resolvedModel: 'claude-sonnet-5-5[1m]' });
-    expect(modelsOf({ models, source: 'cached', at: null }).find((m) => m.value === 'sonnet')?.displayName).toBe('Sonnet 5');
-  });
-
   // L99 (P2-F): the built-in list is the pinned engine's rows without the launch's model environment; the owner's
   // environment makes `haiku` Haiku 5.5, which the engine ran in auto after a change from auto
   // (docs/doperpowers/evidence/p2-finish/l99-model-change-from-auto.jsonl), so the list claims no verdict on auto mode

@@ -6,7 +6,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
 import { selectWaitingByCall, useAttention } from '../../stores/attention';
-import { aloneInRun, drawsAsRun, heldByPermission, runOfOneCaption, runOfOneId, runOfOneLabel } from '../model/groups';
+import { aloneInRun, heldByPermission, runOfOneId } from '../model/groups';
 import type { TurnState } from '../model/reduce';
 import type { Cell, Row, TurnId } from '../model/rows';
 import { CellDetailView } from '../view/cells/CellDetail';
@@ -64,11 +64,9 @@ function ToolResult({ input, drawnProps = input.props, turnId, enabled = true }:
 
 // A call alone in its run: the `ToolGroup` site under the run's id, MAWS's own drawing in its engine slot (an answer with
 // none replaces it, as a run's does). Mounted while it asks nothing (a request waits on the call, the jump's target), so
-// the drawing keeps its element. Board ticket 852: one quiet line, its call's own `CellLine`, whatever its presentation:
-// read as its run (`runOfOneLabel`: its description, else the run's words) unless it failed, its status mark its call's
-// (a running ring, a stop), one press opening it straight onto its command and result. Its open state is one, its run's
-// key of its turn's (a run's rewrite of that state opens it, as a run's does), so a result that turns it into a failed
-// line keeps it open, and the line keeps its element and the keyboard.
+// the drawing keeps its element. It is one quiet line, its call's own `CellLine`, one press opening it straight onto its
+// command and result. Its open state is its run's (a run's rewrite of that state opens it), so a result that turns it
+// into a failed line keeps it open, and the line keeps its element and the keyboard.
 const NO_GROUP = { calls: [], isActive: false, isExpanded: false };
 function RunOfOne({ cell, turnId, focusable, inputs }: { cell: Extract<Row, { kind: 'cell' }>; turnId: TurnId | null; focusable: boolean; inputs: ToolInput[] }) {
   const { appSessionId, state, turn, storeKey } = useTranscriptSurface({ turnId });
@@ -83,18 +81,14 @@ function RunOfOne({ cell, turnId, focusable, inputs }: { cell: Extract<Row, { ki
   const toggle = useCallback(() => useTranscriptStore.getState().toggleGroup(storeKey, id), [storeKey, id]);
   const alone = aloneInRun(cell); // else a call its result put apart (a refusal, an image): its own line and open state
   // decision 21, as its run's line applied it: a foreground call running while its turn is held by a permission that names
-  // no call of the turn is not running; it reads its run's words, with no running ring
+  // no call of the turn is not running; it reads what it is to do, with no running ring
   const held = useHeld(cell, turnId, storeKey);
   return <SurfaceRow appSessionId={appSessionId} component="ToolGroup" instanceId={input?.instanceId ?? cell.id} props={input?.props ?? NO_GROUP} enabled={input !== null} onRewrite={expand} placeholder={<span className="text-fg-faint">…</span>}>
-    {(_props, { concealed }) => <SearchedDrawing when={!concealed}><CellLine cell={alone ? { ...cell, expanded: cell.runExpanded === true } : cell} turnId={turnId} focusable={focusable && !concealed} standalone runOfOne={drawsAsRun(cell)} held={held}
-      label={runOfOneWords(cell, held)} onToggle={alone ? toggle : undefined}
+    {(_props, { concealed }) => <SearchedDrawing when={!concealed}><CellLine cell={alone ? { ...cell, expanded: cell.runExpanded === true } : cell} turnId={turnId} focusable={focusable && !concealed} standalone runOfOne={alone} held={held}
+      onToggle={alone ? toggle : undefined}
       renderDetail={inputs.length === 1 ? (drawn) => <ToolResult input={{ ...inputs[0], cell: drawn }} turnId={turnId} enabled={!concealed} /> : undefined} /></SearchedDrawing>}
   </SurfaceRow>;
 }
-
-// The words a call alone in its run reads in place of its own: its run's caption while held, else its run of one's words
-// (UX wave U3b, landing 2, decision 27: find words the line with these)
-export const runOfOneWords = (cell: Extract<Row, { kind: 'cell' }>, held: boolean): string | undefined => (held ? runOfOneCaption(cell) : runOfOneLabel(cell) ?? undefined);
 
 // Whether a call alone in its run is held (decision 21): it runs in the foreground (not in the background, with its result)
 // in its session's own transcript, its turn still open, while a permission request that names no call of the turn waits.

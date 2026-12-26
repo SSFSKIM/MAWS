@@ -2,8 +2,9 @@
 // is so: its worktree, its lineage, the owners of one you don't own alone, `@<name>` for another machine's (greyed in
 // place, "offline" where the chip was, while that machine is off), its open pull request's mark, the memory budget's released mark, its reach and its
 // pin. Everything else is the hover card's.
-import { workingWorktree } from '@shared/sessions/working-folder';
+import { goneFolder, workingWorktree } from '@shared/sessions/working-folder';
 import { PinIcon } from '../app/IconButton';
+import { GONE } from '../sessions/gone-folder';
 import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
@@ -55,7 +56,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
       onOpen={(how) => void openRow(id, how)}
       card={(drawn) => <SessionHoverCard record={record}>{drawn}</SessionHoverCard>}
     >
-      {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label="Worktree" className="shrink-0 text-ui-sm text-fg-faint">⎇</span>}
+      {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label={goneFolder(record) === null ? 'Worktree' : GONE.rowMark} className={`shrink-0 text-ui-sm text-fg-faint ${goneFolder(record) === null ? '' : 'line-through'}`}>⎇</span>}
       {nested && (
         <span aria-hidden data-testid="row-nested" className="shrink-0 text-ui text-fg-faint">
           ↳

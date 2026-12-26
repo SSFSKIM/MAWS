@@ -102,6 +102,9 @@ interface View {
   offGone: () => void;
 }
 
+// the endpoint's words for a feed this person or this session is not given (endpoint/authorize.ts), told as one state
+const REFUSED: ReadonlySet<string> = new Set(['removed', 'grade', 'ungraded', 'no-rule', 'no-target', 'unknown']);
+
 const failure = (message: string) => new CommandFailure(ipcError('invalid_input', message));
 
 export function createRemoteViews(deps: RemoteViewsDeps): RemoteViews {
@@ -110,10 +113,12 @@ export function createRemoteViews(deps: RemoteViewsDeps): RemoteViews {
   let minted = 0;
 
   const unavailable = (view: Pick<View, 'inventory'> | null, reason: string): BrowserInventory => ({ epoch: view?.inventory.epoch ?? '-', tabs: [], selected: null, state: 'unavailable', reason });
-  // a feed's end as the view's state: `not-offered` an older MAWS there, any other final
+  // a feed's end as the view's state: `not-offered` an older MAWS there, any other final. A machine that refused the
+  // person or the session (its authorization's words) has not lost a browser, so it is never `failed`.
   const endOf = (word: string): RemoteViewState => {
     if (word === 'not-offered') return { kind: 'unsupported' };
-    return { kind: 'ended', end: word === 'removed' || word === 'class' || word === 'closed' ? word : 'failed' };
+    if (REFUSED.has(word)) return { kind: 'ended', end: 'removed' };
+    return { kind: 'ended', end: word === 'class' || word === 'closed' ? word : 'failed' };
   };
   const why = (name: string, word: string): string => {
     switch (word) {

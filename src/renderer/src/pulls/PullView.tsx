@@ -17,6 +17,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { CloseIcon } from '../ui/icons';
 import { QuietSpinner } from '../ui/spinner';
 import { Tip } from '../ui/tip';
+import { Account } from './Account';
 import { openPull, sendAsk } from './acts';
 import { Checks } from './Checks';
 import { nameOf, PULLS, SHEET, short, troubleWords, VIEW } from './copy';
@@ -120,6 +121,7 @@ function One({ pull, projects, onClose, beside = null, reading, onRead }: PullVi
             <h2 className="mt-2 mb-1.5 text-[19px] leading-[1.3] font-semibold tracking-[-0.01em] text-balance [overflow-wrap:anywhere]">{view.title}</h2>
             <Facts author={author.made ?? author.guess} guessed={author.made === null} />
             <Gate />
+            <Account />
             <PictureBudget.Provider value={pictures}><Parts /></PictureBudget.Provider>
           </div>
         </div>

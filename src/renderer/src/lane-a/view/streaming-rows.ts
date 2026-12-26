@@ -21,7 +21,7 @@ import type { ToolUseId } from '@shared/graph/ids';
 import type { Row, RowId, TurnId } from '../../transcript/model/rows';
 import { isMessageTool } from '@shared/owner/message-call';
 import { saysTime } from '../../transcript/model/copy';
-import { THOUGHT_LINE_MS } from '../../transcript/model/groups';
+import { THOUGHT_LINE_MS, withTimeBefore } from '../../transcript/model/groups';
 import type { StreamBlock } from '../stream/layer';
 import { streamingMessageText } from './message-input';
 
@@ -46,6 +46,7 @@ export const underRun = (tail: readonly Row[]): Row[] => tail.filter((row) => ro
  * (`clock: 'wall'`). `closedAt` (P5 O7 M10): when it saw a block close, undefined while it streams, null when it first
  * saw it already closed: a closed thinking block reads its final duration, or none it never saw, and the engine's row then
  * says its own; one with neither text nor a second of time leaves, as its row will have nothing to say (`groups.ts`).
+ * Thinking blocks with nothing between them are one thought there, and here (`withTimeBefore`).
  * `turn`: the turn the blocks belong to (the report's bridge); absent, they belong to none. `kept` (P5 O9): the blocks
  * of a step that ended before the engine wrote them (an interrupt cut it), settled: the words of an answer and of a
  * message as far as they came; thinking, which streams no words, none. The engine keeps an assistant block only once
@@ -57,7 +58,14 @@ export function streamingRows(blocks: readonly StreamBlock[], since: (block: Str
   const live = options.kept !== true;
   const cut = (block: StreamBlock, markdown: string): Row => ({ id: rowId(block), turnId, at: since(block), kind: 'assistant_text', messageUuid: null, blockIndex: block.index, markdown, live: false, phase: 'commentary', model: null, cut: true });
   const rows: Row[] = [];
+  let thoughts: Extract<Row, { kind: 'thinking' }>[] = [];
+  const endThoughts = (said = false) => { // `said`: the last of them had text, so its row stands with or without a time
+    const joined = withTimeBefore(thoughts);
+    rows.push(...joined.filter((row, i) => row.live || saysTime(row.durationMs) || (said && i === joined.length - 1)));
+    thoughts = [];
+  };
   for (const block of blocks) {
+    if (block.kind !== 'thinking') endThoughts();
     if (block.kind === 'text') {
       if (live) rows.push({ id: rowId(block), turnId, at: since(block), kind: 'assistant_text', messageUuid: null, blockIndex: block.index, markdown: block.text, live, phase: 'answer', model: null });
       else if (block.text.trim() !== '') rows.push(cut(block, block.text));
@@ -66,12 +74,13 @@ export function streamingRows(blocks: readonly StreamBlock[], since: (block: Str
       if (!live) continue;
       const at = since(block);
       const durationMs = typeof closed === 'string' ? Date.parse(closed) - Date.parse(at) : null;
-      if (closed !== undefined && block.text.trim() === '' && !saysTime(durationMs)) continue;
-      rows.push({ id: rowId(block), turnId, at, kind: 'thinking', messageUuid: null, text: '', live: closed === undefined, durationMs, recordedMs: null, clock: 'wall' });
+      thoughts.push({ id: rowId(block), turnId, at, kind: 'thinking', messageUuid: null, text: '', live: closed === undefined, durationMs, recordedMs: null, clock: 'wall' });
+      if (closed !== undefined && block.text.trim() !== '') endThoughts(true);
     } else if (isMessageTool(block.toolName) && block.toolUseId !== null) {
       const text = streamingMessageText(block.text);
       if (text !== null) rows.push(live ? { id: rowId(block), turnId, at: since(block), kind: 'to_human', toolUseId: block.toolUseId as ToolUseId, text, pending: true } : cut(block, text));
     }
   }
+  endThoughts();
   return rows;
 }

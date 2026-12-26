@@ -14,7 +14,7 @@ import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
 import { useTranscriptStore } from '../../stores/transcript';
-import { HYDRATION, NEEDS_INPUT, OLDER, REACH } from '../model/copy';
+import { HYDRATION, OLDER, REACH } from '../model/copy';
 import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
 import { Mark } from '../../ui/Mark';
 import { NamedGlyph } from '../../ui/glyph'; // ticket 815
@@ -46,7 +46,7 @@ import type { SessionEvent } from '@shared/graph/events'; // UX wave U3b
 import { useSessions } from '../../stores/sessions'; // UX wave U6b-4c (the branch panel)
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import { holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../owner/view/mirror'; // UX wave U2b
-import { labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
+import { doneIn, labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
 import { foldMoments, momentWatch, type FoldMoments } from '../../stores/folds'; // UX wave U2b (M7)
 import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
@@ -86,7 +86,7 @@ const INPUT_SCROLL_SETTLE_MS = 250;
 
 // Per-kind first guesses, replaced by measurement as rows render.
 const ESTIMATES: Record<RowKind, number> = {
-  time: 56, user: 96, assistant_text: 140, divider: 40, group: 32, cell: 28, receipt: 150, subagent: 32, agent_message: 32,
+  time: 56, user: 96, assistant_text: 140, divider: 40, group: 32, cell: 28, receipt: 150, subagent: 32, agent_message: 76, // a message: its line and two of its words
   thinking: 32, plan: 260, question: 64, request_slot: 48, error: 36, boundary: 36, bash: 120, local_command: 48,
   ask: 72, delivery: 88, // E1
   side_thread: 36, // E3
@@ -96,6 +96,7 @@ const ESTIMATES: Record<RowKind, number> = {
   browser_activity: 34, // E13: as a browser action's
   record_fold: 32, // UX wave U2b: one line
   to_human: 96, // P4-R7: a message card, its label and a few lines
+  relayed: 96, // a message under a subagent's task, as one of the session's own
   sheet: 104, // the question sheet's C3 M5: its head line and three question lines of 24 px
   gap: 36, // P5 O7 M2: one bar
   notice: 32, // UX wave U3: one line, as a message's
@@ -968,7 +969,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     [mirrored, summaries, queued, working, storeKey],
   );
   const merged = useMemo(
-    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), labels) : queued),
+    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), (stretch, last) => labels?.(stretch, last) ?? doneIn(stretch)) : queued),
     [queued, mirrored, openStretches, storedMarks, tail, labels],
   );
   // P2-E1: a mount that starts later in the session shows the rows from `startAt`'s index, none while it answers null
@@ -1059,7 +1060,6 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U1b (Interfaces §C, §D): the session's waiting requests, each in its call's row or at the end row appended
   // last, after the tail, the projection and the first-row cut; and the transcript's one way to show one of them
   const requests = useTranscriptWaiting({ storeKey, agent: variant === 'child' ? (source.agentId ?? CHILD) : null, rows, list: listRef, idPrefix });
-  const needsInput = requests.outOfView; // the jump button's request state (§D): the oldest waiting request out of view
   // UX wave U2b (§E): which row each time separator and each browser activity under a call follows, over the rows drawn
   useLayoutEffect(() => publishFollows(idPrefix, followsOf(requests.rows)), [idPrefix, requests.rows]);
   useLayoutEffect(() => () => publishFollows(idPrefix, null), [idPrefix]);
@@ -1332,16 +1332,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
             </button>
           </div>
         )}
-        {needsInput !== null ? (
-          // UX wave U1b (§D, the architect's ruling A1): while a waiting request is out of view, at the end too, the pill in
-          // the round button's place, its right edge and height kept, grown to the left; it goes to the oldest such request
-          <button type="button" className="transcript-jump" data-state="input" aria-label={NEEDS_INPUT.label} onClick={() => requests.view.show(needsInput)}>
-            <span className="transcript-jump-mark" aria-hidden="true">
-              {NEEDS_INPUT.mark}
-            </span>
-            {NEEDS_INPUT.text}
-          </button>
-        ) : !following && (
+        {!following && (
           // W2 (B3): Codex's round scroll-to-bottom button, right of the column; its dots while the turn works
           <NamedGlyph label="Jump to latest" className="transcript-jump" onClick={() => listRef.current?.scrollToEnd()}>
             {working ? (

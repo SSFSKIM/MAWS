@@ -213,6 +213,19 @@ describe('files.upload into a working folder a fact names', () => {
     expect(m.excluded()).toBe(before);
     expect(existsSync(join(m.wt, '.claude')), 'nothing written').toBe(false);
   });
+
+  it('writes where the next message runs once the worktree is gone', async () => {
+    const m = await moved();
+    await m.f.git('worktree', 'remove', m.wt);
+    m.at(m.wt); // the record does not know yet
+    const { run } = upload({ sessions: m.view, git: createGitRunner({ env: m.f.serviceEnv() }) });
+    expect(await run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(m.f.root), 'up1.0.txt')] });
+    m.view.putRecord(sessionRecord(ID, { directory: m.f.root, worktree: null, agentFolder: { checkout: m.wt, cwd: '', branch: 'wt', linked: true } }));
+    rmSync(join(m.f.root, '.claude'), { recursive: true });
+    const known = upload({ sessions: m.view, git: createGitRunner({ env: m.f.serviceEnv() }) });
+    expect(await known.run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(m.f.root), 'up1.0.txt')] });
+    expect(existsSync(m.wt)).toBe(false);
+  });
 });
 
 describe('the upload roots’ record and its sweep', () => {

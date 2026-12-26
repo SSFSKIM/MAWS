@@ -1,5 +1,5 @@
 // The window's store of this machine's Task Board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q4,
-// Q5), over the wire's `taskBoard.*` (§16): the board's state, which the sidebar's Tasks row draws from; and, while the
+// Q5), over the wire's `taskBoard.*` (§16): the board's state, which the Inbox's row counts from; and, while the
 // board's page is open, the snapshot, the closed tasks, one task's reads and the board's memory, which the page hands
 // B2's components. It is the local page's store (apps/sheet-page/src/board/store.ts) in the app's terms: its connection
 // is the window's link to its own machine, and its clock while the page shows.
@@ -52,6 +52,7 @@ import { sameValue } from './same'; // perf-under-load M7
 
 export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
 
+export const AGAIN_MS = [5_000, 15_000, 60_000] as const; // with no page of the board open, a read that failed goes again, ever later
 export const BOARD_SHOWN_MS = 4_000; // B2's P8: a window showing the board reads it this often while visible
 export const BOARD_VIEW_KEY = 'taskBoard.view'; // the layout key the window keeps its view under (B6's W17)
 
@@ -215,6 +216,19 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     if (stale.closed) readClosed();
   };
 
+  // A session's surface or the Inbox shows tasks with no page open, whose interval would read again
+  let again: { timer: ReturnType<typeof setTimeout> | null; tries: number } = { timer: null, tries: 0 };
+  function readAgain(): void {
+    if (again.timer !== null || watches.size === 0 || !linked()) return;
+    const timer = setTimeout(() => {
+      again = { timer: null, tries: again.tries + 1 };
+      if (watches.size === 0 || !linked() || !visible()) return; // shown again, the window reads what is owed
+      if (get().stateTrouble !== null) readState();
+      else readOwed();
+    }, AGAIN_MS[Math.min(again.tries, AGAIN_MS.length - 1)]);
+    again = { timer, tries: again.tries };
+  }
+
   // The interval runs while the page is open on a linked board; a tick reads only while the window is visible
   function tick(): void {
     if (onScreen() && timer === null)
@@ -247,13 +261,19 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     reader.run(reads.state, linked, () => asked(() => client.invoke('taskBoard.state', {})), (answer) => {
       if (heard !== since) return; // a change heard since it was asked is newer
       if (answer.ok) applyState(answer.value);
-      else set({ stateTrouble: answer.trouble });
+      else {
+        set({ stateTrouble: answer.trouble });
+        readAgain();
+      }
     });
   }
 
   function readBoard(): void {
     reader.run(reads.board, mayBoard, () => ((stale.board = false), asked(() => client.invoke('taskBoard.board', {}))), (answer, mark) => {
-      if (!answer.ok || !answer.value.ok) stale.board = true;
+      if (!answer.ok || !answer.value.ok) {
+        stale.board = true;
+        readAgain();
+      } else again.tries = 0;
       if (!answer.ok) {
         set({ trouble: answer.trouble });
         return readPlaced();
@@ -365,7 +385,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     // Shown again: one read of what is on screen, since a hidden window let the interval pass
     (deps.watchVisibility ?? documentVisibility)(() => {
       if (!visible()) return;
-      if (place === null) return readOwed();
+      if (place === null) return get().stateTrouble !== null ? readState() : readOwed();
       readBoard();
       readClosed();
     }),
@@ -401,7 +421,10 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       tick();
       if (next === null) return readOwed();
       readView();
-      if (before === null) readBoard();
+      if (before === null) {
+        readBoard();
+        if (closedShown && (stale.closed || get().closed === null)) readClosed(); // a list left at its Closed tab
+      }
       if (before === null || before.task !== next.task) readPlaced();
     },
     showClosed(shown) {
@@ -425,6 +448,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     for (const off of offs) off();
     if (timer !== null) clearInterval(timer);
     timer = null;
+    if (again.timer !== null) clearTimeout(again.timer);
     if (controller === mine) controller = null;
   };
 }

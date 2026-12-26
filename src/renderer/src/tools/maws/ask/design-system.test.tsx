@@ -25,8 +25,9 @@ import { SHEET } from './copy';
 import { resetAskSheets } from './store';
 
 const holder: { client: FakeClient['client'] | null } = { client: null };
-vi.mock('../../../ipc/client', () => ({
+vi.mock('../../../ipc/client', async () => ({
   ipc: {
+    localMachine: (await import('../../../../../../test/support/machine')).TEST_MACHINE,
     invoke: (...args: Parameters<FakeClient['client']['invoke']>) => (holder.client!.invoke as unknown as (...a: unknown[]) => unknown)(...args),
     on: (...args: Parameters<FakeClient['client']['on']>) => holder.client!.on(...args),
   },

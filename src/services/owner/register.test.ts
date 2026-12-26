@@ -60,7 +60,7 @@ describe('startOwnerChannel', () => {
     startOwnerChannel({
       index,
       settings: () => settings,
-      engineEnv: Promise.resolve({ HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'engine-config') }),
+      engineEnv: () => Promise.resolve({ HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'engine-config') }),
       onEvent: ((name: string, listener: (payload: unknown) => void) => {
         listeners.set(name, [...(listeners.get(name) ?? []), listener]);
         return () => listeners.set(name, (listeners.get(name) ?? []).filter((l) => l !== listener));

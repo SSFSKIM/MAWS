@@ -1,6 +1,7 @@
 // What a session's mods last drew, kept past the site that showed it and past the engine that drew it (mod client
 // repair, U3), so a session read again after its engine was stopped still shows its mods. Bounded as one window: the
-// marks on transcript rows go first, oldest first, then the bands and panes. Nothing here is stored on disk.
+// marks on transcript rows go first, oldest first, then the bands and panes. The bands and panes alone are
+// also saved to disk, without what the person typed (saved-drawings.ts).
 import type { SurfaceViewport } from '@shared/engine/surface';
 import type { SiteAnswer } from './registry';
 import { drawsEngine, type SurfaceNode } from './tree';

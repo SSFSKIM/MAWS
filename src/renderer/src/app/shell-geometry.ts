@@ -32,11 +32,32 @@ export function shellGeometry(regions: LayoutRegions, width: number, hasSurface:
   return { sidebar, sidebarAside, sheet, mainHidden, panel, panelMax, columns, chrome, sharedHeader };
 }
 
-// UX wave U8b (UC-9; its execution document, Interfaces §C.2): whether the card column is shown. Pure, a function of the
-// facts it is given; `cardColumnNow` in `shell-view.ts` gathers them, and every reader asks through it. `sessionTab`:
-// the tab in front is a session's the column can speak of; `tabsInView`: the side column's; `room`: right of the
-// sidebar; `opened`: the person opened the cards in too little room; `pageOpen`: a page hides the column (U7).
-export const CARD_COLUMN_ROOM = 960;
-export function cardColumnShown(input: { sessionTab: boolean; tabsInView: number; collapsed: boolean; room: number; opened: boolean; pageOpen: boolean }): boolean {
-  return input.sessionTab && input.tabsInView === 0 && !input.collapsed && !input.pageOpen && (input.room >= CARD_COLUMN_ROOM || input.opened);
+// Where a session's cards are (UX wave U8b, UC-9; docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 1). The
+// one rule, pure, a function of the facts it is given; `cardColumnNow` in `shell-view.ts` gathers them, and every reader
+// asks through it. The cards never go because a tab opened: `column`, a column of their own at the main area's right
+// (between the chat and an open tab); `over`, that column laid over the main area, which the person opened in too little
+// room; `line`, one line over the tab in view that opens them over it; null, no cards: the right side is closed, no
+// session is in view, or nothing asked for them in too little room.
+export const CARD_COLUMN_WIDTH = 296; // the cards' column, its padding and its edge
+export const CARD_COLUMN_ROOM = 960; // with no tab in view: the room right of the sidebar a chat and the column take
+export const CHAT_BESIDE_CARDS = 540; // with a tab in view: what the chat keeps when both stand beside it, each pane of a split its own
+export type CardsPlace = 'column' | 'over' | 'line';
+export interface CardsFacts {
+  speaks: boolean; // a session in view the cards can speak of
+  tabsInView: number; // the side column's
+  collapsed: boolean; // the person closed the right side
+  room: number; // right of the sidebar
+  panel: number; // the side column's own width
+  panes: number; // side by side in the main area
+  mainOnScreen: boolean; // no sheet, maximized or floating side column over the chat
+  opened: boolean; // the person opened the cards in too little room, with no tab in view
+  folded: boolean; // the person put the cards away beside a tab: the line stands for them
 }
+export function cardsPlace({ speaks, tabsInView, collapsed, room, panel, panes, mainOnScreen, opened, folded }: CardsFacts): CardsPlace | null {
+  if (!speaks || collapsed) return null;
+  if (tabsInView === 0) return room >= CARD_COLUMN_ROOM ? 'column' : opened ? 'over' : null;
+  return cardsFitBeside({ room, panel, panes, mainOnScreen }) && !folded ? 'column' : 'line';
+}
+/** Whether a chat of its own width stands beside both an open tab and the cards. */
+export const cardsFitBeside = ({ room, panel, panes, mainOnScreen }: Pick<CardsFacts, 'room' | 'panel' | 'panes' | 'mainOnScreen'>): boolean =>
+  mainOnScreen && room - panel - CARD_COLUMN_WIDTH >= CHAT_BESIDE_CARDS * Math.max(1, panes);

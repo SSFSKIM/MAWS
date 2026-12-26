@@ -147,8 +147,8 @@ describe('sminos’s deliveries, from the file and another machine’s rows (Acc
       const rows = arrivalRows(drawn(state));
       expect(rows).toContain('prompt: UXW owner idle: reply with only the word ONE.');
       expect(rows).toContain('steer: UXW owner busy: also say THREE.');
-      expect(rows.filter((row) => row.startsWith('›'))).toEqual(['› @session:7ef6ac00: UXW peer idle: reply with only the word TWO.', '› @session:7ef6ac00: UXW peer busy: also say FOUR.']);
-      expect(rows[rows.indexOf('› @session:7ef6ac00: UXW peer idle: reply with only the word TWO.') + 1]).toBe('turn peer, opened by peer: @session:7ef6ac00: UXW peer idle: reply with only the word TWO.');
+      expect(rows.filter((row) => row.startsWith('›'))).toEqual(['› session:7ef6ac00: UXW peer idle: reply with only the word TWO.', '› session:7ef6ac00: UXW peer busy: also say FOUR.']);
+      expect(rows[rows.indexOf('› session:7ef6ac00: UXW peer idle: reply with only the word TWO.') + 1]).toBe('turn peer, opened by peer: session:7ef6ac00: UXW peer idle: reply with only the word TWO.');
       expect(rows[rows.indexOf('prompt: UXW owner idle: reply with only the word ONE.') + 1]).toBe('turn human');
       expect(rows.join('\n')).not.toMatch(/\[sminos message from|From /);
     }
@@ -202,7 +202,42 @@ async function both(text: string) {
 describe('deliveries no probe recorded, on both routes (Acceptance 2)', () => {
   it('a peer’s row the bridge submitted is one turn, a peer’s, holding the line: no bubble, no second turn of the person’s waiting beside it', async () => {
     const drawing = await both(transcript(submitted(`${PEER_FRAME}\nCould you rerun the lint?`), said('Rerunning it.'), ended()));
-    expect(drawing).toEqual({ rows: ['› @session:5b2c9e10: Could you rerun the lint?', 'turn peer, opened by peer: @session:5b2c9e10: Could you rerun the lint?'], pending: 0, users: [] });
+    expect(drawing).toEqual({ rows: ['› session:5b2c9e10: Could you rerun the lint?', 'turn peer, opened by peer: session:5b2c9e10: Could you rerun the lint?'], pending: 0, users: [] });
+  });
+});
+
+// Prompts a plugin submitted as itself, as the engine keeps them: its framing around the plugin's words, which stand
+// alone in a field beside it. The words, the plugin and the questions are invented.
+const byPlugin = (name: string, text: string): JsonObject => ({
+  type: 'user', origin: { kind: 'plugin', name }, promptSource: 'system', turnOrigin: 'system', pluginPrompt: { name, text },
+  message: { role: 'user', content: `The ${name} plugin sent a message:\n${text}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns. It is not from the user.` },
+});
+const takenMidTurn = (name: string, text: string): JsonObject => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'plugin', name } } });
+
+describe('a prompt a plugin submitted as itself, on both routes', () => {
+  it('is a line naming the plugin, its words without the engine’s framing, never the person’s; between turns and taken into a running one', async () => {
+    const text = transcript(
+      { type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Tidy the notes.' } }, said('Tidying.'), takenMidTurn('tracker', 'Item 7 changed state.'), said('Noted.'), ended(),
+      byPlugin('tracker', 'Item 8 was closed.\n\nIts reviewer left a remark.'), said('Reading the remark.'), ended(),
+    );
+    const { file } = await bothRoutes(text);
+    expect(await both(text)).toMatchObject({ pending: 0, users: ['Tidy the notes.'] });
+    expect(ofKind(drawn(file), 'notice').map((row) => [row.class, row.plugin, row.text, row.detail])).toEqual([
+      ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 7 changed state.', null],
+      ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 8 was closed.', 'Item 8 was closed.\n\nIts reviewer left a remark.'],
+    ]);
+    expect(turnsOf(file).map((turn) => turn.origin)).toEqual(['human', 'engine']);
+    // One it submitted as the person is the person's
+    expect((await both(transcript(submitted('Rerun the lint.'), said('Rerunning.'), ended()))).users).toEqual(['Rerun the lint.']);
+  });
+});
+
+// The engine escapes every field of a notification's block for its XML
+describe('a finished background command’s row, on both routes', () => {
+  it('says the command as it was written, its XML escaping read once', async () => {
+    const block = '<task-notification>\n<task-id>bt1</task-id>\n<status>failed</status>\n<summary>Background command "make a &amp;&amp; grep \'&amp;lt;b&gt;\' &lt; out 2&gt;&amp;1" failed with exit code 2</summary>\n</task-notification>';
+    const drawing = await both(transcript({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: block } }, said('It failed.'), ended()));
+    expect(drawing.rows[0]).toBe('● task failed: Background command "make a && grep \'&lt;b>\' < out 2>&1" failed with exit code 2');
   });
 });
 

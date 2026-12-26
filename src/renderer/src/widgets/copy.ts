@@ -51,8 +51,10 @@ export const FRAME = {
   lastValue: 'last reading shown',
   close: (title: string) => `Close ${title}`,
   // P2-A start (2026-10-09; the execution document §5.6, §10 Q5): a session with a record and no ready process
-  loadNow: 'Load now',
-  refresh: 'Refresh',
+  // the press starts the session's engine, and says so (the right sidebar's design, 2026-12-23)
+  loadNow: 'Start the session to read this',
+  refresh: 'Start the session to refresh this',
+  startNote: 'Claude starts for this session. No message is sent.',
   starting: STARTING_SESSION,
   // P2-A end
 };
@@ -276,7 +278,7 @@ export const OPERATION = {
 export const MODEL = {
   group: { claude: 'Claude', gateway: 'Gateway' } as const,
   list: (group: string) => `${group} models`,
-  oneM: '1M',
+  window: (size: string) => `Context window ${size}`, // the chip shows the size alone
   cannotHoldAuto: 'Cannot hold auto mode', // L99: the mode it runs in is the chip's (and the setup note's), which the launch's fallback decides
   current: 'current',
   pending: 'setting…', // the word cut (C39): a change on its way, under the effort slider and on the fast-mode row
@@ -304,7 +306,7 @@ export const MODEL = {
   fast: 'Fast mode',
   fastForOpus: 'Fast mode is for Opus',
   cooldown: 'on · cooling down',
-  fastWarning: 'Fast mode disables the auto-mode server lane: reviews then run locally on Sonnet 5 and count against usage',
+  fastWarning: 'Fast mode disables the auto-mode server lane: reviews then run locally and count against usage',
   keepAuto: 'Keep auto mode',
   cancel: 'Cancel',
   turnOn: 'Turn on fast mode',
@@ -531,7 +533,6 @@ export const LIBRARY = {
   // the loaded line
   loadedCount: (n: number) => `${n} plugin${n === 1 ? '' : 's'} loaded in this session`,
   problems: (n: number) => `${n} problem${n === 1 ? '' : 's'}`,
-  refresh: 'Refresh',
   missingDirectory: (directory: string) => `Directory not found: ${directory}`, // A's words for the state
   builtIntoClaudeCode: 'Built into Claude Code',
   loadedFromFolder: 'Loaded from a folder',

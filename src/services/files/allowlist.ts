@@ -18,7 +18,7 @@ import { discoverRepo, POINTER_MAX, worktreeList, type GitFiles, type GitRepo } 
 import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import { coversHome } from '@shared/machine/machine-home';
 import type { SpineView } from '@shared/spine/view';
-import { workingFolder } from '@shared/sessions/working-folder';
+import { foundGone, goneFolder, workingFolder, type GoneFolder } from '@shared/sessions/working-folder';
 import { mainCheckout } from '../git/main-checkout';
 
 export type AllowlistRecord = Pick<SessionRecord, 'directory' | 'additionalDirectories' | 'worktree'> & Partial<Pick<SessionRecord, 'launchFolder' | 'agentFolder'>>;
@@ -78,6 +78,16 @@ export async function admittedFolder(record: AllowlistRecord, which: 'launch' | 
   } catch {
     return null; // git's layout refused, or a read failed: no root
   }
+}
+
+// The session's checkout where it is gone, by its record or, before that learns it at the session's next row, by the disk
+// (2026-12-23, the plan's Decision Log 26): for an act that then goes where the session runs, at the act.
+export async function goneCheckout(record: AllowlistRecord & Partial<Pick<SessionRecord, 'branch'>>): Promise<GoneFolder | null> {
+  const recorded = goneFolder(record);
+  const { path } = workingFolder(record);
+  if (recorded !== null || path === '') return recorded;
+  const missing = await fs.promises.realpath(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+  return missing ? foundGone({ ...record, branch: record.branch ?? null }) : null;
 }
 
 const realpathOrNull = (path: string): Promise<string | null> => fs.promises.realpath(path).catch(() => null);

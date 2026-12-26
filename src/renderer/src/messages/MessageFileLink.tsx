@@ -22,7 +22,8 @@ export interface MessageFileLinkProps {
 
 type Shown = { state: CopyReaderState; why?: 'gone' | 'folder'; file: Extract<MessageFile, { ok: true }> | null; text: string };
 
-const LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2 aria-busy:cursor-progress';
+/** How a link to a file reads in a message, wherever a press opens it. */
+export const FILE_LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2 aria-busy:cursor-progress';
 
 async function had(answer: MessageFile): Promise<Shown> {
   if (!answer.ok) return { state: answer.why === 'failed' ? 'failed' : 'gone', ...(answer.why !== 'failed' && { why: answer.why }), file: null, text: '' };
@@ -39,7 +40,10 @@ function save({ url, name }: { url: string; name: string }): void {
   anchor.click();
 }
 
-export function MessageFileLink({ path, line, children }: MessageFileLinkProps) {
+/** A path within the session's own folder says no place to a surface that holds no session: it stays a plain name. */
+export const MessageFileLink = (props: MessageFileLinkProps) => (/^~?\//.test(props.path) ? <OpenedFile {...props} /> : <span data-message-file-link="">{props.children}</span>);
+
+function OpenedFile({ path, line, children }: MessageFileLinkProps) {
   const open = useContext(MessageFiles);
   const [shown, setShown] = useState<Shown | null>(null); // kept once closed, so the dialog closes into the link it opened from
   const [standing, setStanding] = useState(false);
@@ -72,7 +76,7 @@ export function MessageFileLink({ path, line, children }: MessageFileLinkProps) 
     if (!next) setStanding(false);
   };
   const trigger = (
-    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={LINK}>
+    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={FILE_LINK}>
       {children}
     </button>
   );

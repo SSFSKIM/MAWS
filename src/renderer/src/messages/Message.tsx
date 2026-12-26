@@ -1,0 +1,76 @@
+// One message of a session to the person, as every place that lists them draws it: the app's Inbox and the Messages page
+// of the local page server, which bundles this file. It keeps no store: what it needs is handed to it, and what one place
+// has and the other has not (a link to the question's sheet, a note under the name) stands in `note` and `foot`.
+//
+// `whole`: drawn in full; else one line that opens where it stands. Its end is a mark of its own, by which `useSeen` knows
+// that the message was read to its end.
+import { useState, type ReactNode } from 'react';
+import type { ToldMessage } from '@shared/messages/model';
+import { plainLine } from '@shared/owner/plain-line';
+import { previewLine } from '@shared/owner/preview';
+import { fullOf } from '../task-board/words';
+import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
+import { MESSAGE as W } from './words';
+
+export interface MessageProps {
+  message: ToldMessage;
+  whole: boolean;
+  time: string; // how it says when it was said
+  openTitle: string; // what a press of the session's name does
+  onOpenSession(): void;
+  beside?: ReactNode; // after the session's name: its project, where the list holds several
+  note?: ReactNode; // under the name
+  foot?: ReactNode; // after its words
+  fileLink?: FileLink | null; // opens a file its words link; without one the link is its plain name
+  asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
+}
+
+export function Message({ message, whole, time, openTitle, onOpenSession, beside, note, foot, fileLink = null, asked = false }: MessageProps) {
+  const [opened, setOpened] = useState(false);
+  const { session, kind, unread } = message;
+  return (
+    <li data-message={message.id} data-unread={unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
+      <div className="flex min-w-0 items-baseline gap-2">
+        {/* its place is kept once the message is read, so the name beside it does not move */}
+        <span role={unread ? 'img' : undefined} aria-label={unread ? W.unread : undefined} aria-hidden={unread ? undefined : true} className={`size-1.5 flex-none self-center rounded-full ${unread ? 'bg-accent' : 'bg-transparent'}`} />
+        <button type="button" title={openTitle} onClick={onOpenSession} className={`min-w-0 truncate rounded-sm outline-accent hover:underline focus-visible:outline-2 ${whole ? 'font-medium' : 'text-fg-muted'}`}>
+          {session.title || W.untitled}
+        </button>
+        {kind === 'question' && <span className="transcript-badge flex-none">{W.question}</span>}
+        {beside}
+        <time dateTime={message.at} title={fullOf(message.at)} className="ml-auto flex-none pl-2 text-ui-sm text-fg-muted tabular-nums">
+          {time}
+        </time>
+      </div>
+      {note !== undefined && <div className="pl-3.5 text-ui-sm text-fg-muted">{note}</div>}
+      <div className="min-w-0 pl-3.5">
+        {whole || opened ? (
+          <>
+            <PlainMessage text={message.text} fileLink={fileLink} />
+            {!asked && message.choices.length > 0 && (
+              <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
+                {message.choices.map((choice, i) => (
+                  <li key={i} className="rounded-sm border border-border px-2.5 py-1">
+                    {choice}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {message.answer !== null && (
+              <div className="mt-2 border-l-2 border-border-strong pl-3">
+                <p className="m-0 text-ui-sm text-fg-muted">{W.yourAnswer}</p>
+                <p className="m-0 whitespace-pre-wrap">{message.answer}</p>
+              </div>
+            )}
+          </>
+        ) : (
+          <button type="button" onClick={() => setOpened(true)} className="block w-full truncate rounded-sm text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2">
+            {plainLine(previewLine(message.text, 200) ?? message.text)}
+          </button>
+        )}
+        {foot}
+      </div>
+      <span data-message-end={message.id} aria-hidden className="block h-px" />
+    </li>
+  );
+}

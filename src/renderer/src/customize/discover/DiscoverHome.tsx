@@ -10,7 +10,7 @@
 import type { CatalogItem, CatalogKindTab, CatalogShelf, CatalogSort, CatalogTab } from '@shared/ipc/schema/catalog';
 import { IconButton, SortIcon } from '../../app/IconButton';
 import { SECONDARY } from '../../sessions/ui';
-import { useLayout } from '../../stores/layout';
+import { usePagePlace } from '../../pages/place';
 import { Choice } from '../../widgets/plugins/LibraryHeader';
 import { OperationLine } from '../../widgets/plugins/manage';
 import { ItemImage } from '../image/ItemImage';
@@ -21,7 +21,7 @@ import { DISCOVER as D } from './copy';
 import { CardPlaceholders, KindLines, QueryGrid, Shelf, ShelfHeading } from './DiscoverGrid';
 import { addable, componentsWords, metricWords } from './present';
 import { useCatalogHome } from './read';
-import { queryOf, setChoices, useDiscoverStore } from './store';
+import { queryOf, useDiscoverStore, useSetChoices } from './store';
 
 type Tab = CatalogTab; // P4-AGG M4: Connectors too
 const SORTS: readonly CatalogSort[] = ['installs', 'updated', 'name'];
@@ -63,6 +63,7 @@ function Featured({ item, tab, onOpen }: { item: CatalogItem; tab: CatalogKindTa
 /** All's head: the count, the sort and its direction. */
 export function SortControl({ tab }: { tab: Tab }) {
   const { sort, reverse } = useDiscoverStore((s) => s[tab]);
+  const setChoices = useSetChoices();
   const words = tab === 'connectors' ? { ...D.sort, installs: D.rankSort } : D.sort; // a connector's count is its rank
   return (
     <span className="flex items-center gap-1">
@@ -83,6 +84,8 @@ const KIND_OF_SHELF: Readonly<Record<string, CatalogKindTab>> = { 'kind:plugins'
 export function DiscoverHome({ tab, cwd, onOpen }: { tab: Tab; cwd: string | null; onOpen(item: CatalogItem, as?: CatalogKindTab): void }) {
   const home = useCatalogHome(tab, cwd);
   const choices = useDiscoverStore((s) => s[tab]);
+  const setChoices = useSetChoices();
+  const { go } = usePagePlace();
   if (!home.data)
     return home.isError ? (
       <p role="alert" className="m-0 flex flex-wrap items-baseline gap-2 text-ui-sm text-danger">
@@ -113,7 +116,7 @@ export function DiscoverHome({ tab, cwd, onOpen }: { tab: Tab; cwd: string | nul
                 total={shelf.total}
                 tab={kind}
                 onOpen={(item) => onOpen(item, kind)}
-                onSeeAll={() => useLayout.getState().openDestination({ kind: 'customize', view: 'discover', show: kind })}
+                onSeeAll={() => go({ kind: 'customize', view: 'discover', show: kind })}
               />
             </KindLines>
           );

@@ -19,7 +19,7 @@ import { SHEET_TIMING } from './timing';
 
 export type { SminosCli } from './door';
 
-export type Located = { ok: true; cli: SminosCli } | { ok: false; reason: 'not-installed' | 'no-sheet-verbs' | 'not-runnable'; detail: string };
+export type Located = { ok: true; cli: SminosCli } | { ok: false; reason: 'not-installed' | 'no-sheet-verbs' | 'not-runnable' | 'no-answer'; detail: string };
 
 /** The commands proven, each by `<path>\0<modification time>`. */
 export type ProofCache = Set<string>;
@@ -28,7 +28,8 @@ type Env = Record<string, string | undefined>;
 
 export interface LocateDeps {
   env: Env; // MAWS's own environment
-  shell: Record<string, string>; // the login shell's (captureShellEnvironment)
+  shell: Record<string, string>; // the login shell's, or the best known of it
+  shellAnswered?: boolean; // false: the shell has not said its own yet, so a failure to find or run sminos proves nothing (default true)
   configHome: string; // the engine's config home
   home: string; // the sminos home the reader reads
   underTest?: boolean; // only MAWS_SMINOS_CLI is read (default: under vitest or an e2e launch)
@@ -45,7 +46,8 @@ const DETAIL = {
   notInstalled: 'No sminos is installed and enabled for this user, and MAWS_SMINOS_CLI names none.',
   notAbsolute: 'MAWS_SMINOS_CLI must name the sminos command by its full path.',
   notStarted: 'The sminos command could not be started.',
-  python: 'The sminos command needs Python 3.10 or newer first on the login shell’s PATH.',
+  python: 'sminos needs Python 3.10 or newer.',
+  shellUnread: 'MAWS is still reading your shell’s settings.',
   timedOut: 'The sminos command did not answer.',
   noSheetVerbs: 'The installed sminos is older than the question sheet.',
 } as const;
@@ -55,8 +57,8 @@ const set = (value: string | undefined): string | undefined => (value === undefi
 
 export async function locateSminos(deps: LocateDeps): Promise<Located> {
   const found = await locateCommand(deps);
-  if ('reason' in found) return found;
-  return prove({ path: found.path, env: { ...deps.shell, SMINOS_HOME: deps.home }, source: found.source }, deps);
+  const located = 'reason' in found ? found : await prove({ path: found.path, env: { ...deps.shell, SMINOS_HOME: deps.home }, source: found.source }, deps);
+  return located.ok || deps.shellAnswered !== false ? located : { ok: false, reason: 'no-answer', detail: DETAIL.shellUnread };
 }
 
 type FindDeps = Pick<LocateDeps, 'env' | 'shell' | 'configHome' | 'underTest' | 'systemRoot'>;
@@ -109,7 +111,7 @@ async function prove(cli: SminosCli, deps: LocateDeps): Promise<Located> {
 async function probe(cli: SminosCli, timeoutMs: number): Promise<Located> {
   const run = await runSminos(cli, ['sheet', 'show', '--session', PROBE_SESSION], '', timeoutMs);
   if (!run.started) return { ok: false, reason: 'not-runnable', detail: DETAIL.notStarted };
-  if (run.timedOut) return { ok: false, reason: 'not-runnable', detail: DETAIL.timedOut };
+  if (run.timedOut) return { ok: false, reason: 'no-answer', detail: DETAIL.timedOut };
   if (run.code === 3) return { ok: true, cli };
   // The launcher's own `exec python3` failing (126, 127), a command ended by a signal, which has no exit code (an
   // interpreter the system will not start is killed so), and sminos's complaint about its Python, are a command that

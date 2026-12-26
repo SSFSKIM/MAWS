@@ -475,7 +475,7 @@ describe('turn origin', () => {
     const list = rows(b.events);
     const dividers = list.filter((row): row is Extract<Row, { kind: 'divider' }> => row.kind === 'divider');
     expect(dividers.map((d) => d.origin)).toEqual(['peer']); // UX wave U2 (O-15): the peer turn without work has none
-    expect(dividers.map((d) => dividerCopy({ ...d, durationMs: d.summary.durationMs ?? 0 }))).toEqual(['Peer session · 1s · Ran a command']);
+    expect(dividers.map((d) => dividerCopy({ ...d, durationMs: d.summary.durationMs ?? 0 }))).toEqual(['Peer session · 1s']);
     expect(find(list, 'user')).toMatchObject({ text: 'From the peer session' });
     expect(turnActivity(state).map((turn) => turn.origin)).toEqual(['peer', 'peer']);
   });
@@ -805,8 +805,8 @@ describe('orchestration facts (E7)', () => {
     expect(row.agents[0]).toMatchObject({ taskId: 'wayue3on6', runId: 'wf_7cacbb2d-902' });
     // the word cut (T86, T87): the phase a working workflow is in waits on its line, out of its sentence
     expect(row).toMatchObject({ sentence: 'Two echo agents in one phase', phases: { wayue3on6: 'Echo' } });
-    // the Markdown export has no line to point at: the phase is written beside the sentence (fix wave, scalpel-1#2)
-    expect(serializeRows([row])).toBe('- Two echo agents in one phase · Echo');
+    // the Markdown export has no line to point at: the phase is written beside its state (fix wave, scalpel-1#2)
+    expect(serializeRows([row])).toBe('- Started 1 agent: Two echo agents in one phase · working · Echo');
   });
 
   // Fix wave (scalpel-1#1): a Workflow and an Agent called from one assistant message share a row; the phase is the
@@ -823,7 +823,7 @@ describe('orchestration facts (E7)', () => {
     const row = find(rowsOf(withAllExpanded(reduce(b.events))), 'subagent');
     expect(row.agents.map((ref) => ref.taskId)).toEqual(['wayue3on6', 'a1']);
     expect(row.phases).toEqual({ wayue3on6: 'Echo' });
-    expect(serializeRows([row])).toBe('- Two echo agents in one phase and Survey notes\n  - Two echo agents in one phase · Echo');
+    expect(serializeRows([row])).toBe('- Started 2 agents\n  - Two echo agents in one phase · working · Echo\n  - Survey notes · working');
 
     b.emit('task.notification', { taskId: task('wayue3on6'), toolUseId: tool('toolu_wf'), status: 'completed', summary: 'Echoed.', outputFile: null, reason: null });
     const after = find(rowsOf(withAllExpanded(reduce(b.events))), 'subagent');

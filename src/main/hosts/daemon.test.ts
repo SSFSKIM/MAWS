@@ -315,7 +315,7 @@ describe('main’s hosts', () => {
 
 describe('the build check', () => {
   const THIS = 'mawsd00000000001';
-  function scene(answers: { status: ReturnType<typeof daemonStatus> }, unitRunsThisApp = true) {
+  function scene(answers: { status: ReturnType<typeof daemonStatus>; busy?: boolean }, unitRunsThisApp = true) {
     const listeners = new Map<string, ((state: HostState) => void)[]>();
     const calls: string[] = [];
     const changes: unknown[] = [];
@@ -326,6 +326,7 @@ describe('the build check', () => {
       },
       dispatch: vi.fn(async (owner: string, name: string) => {
         calls.push(`${owner} ${name}`);
+        if (name === 'daemon.status' && answers.busy) return { ok: false as const, error: { code: 'timeout' as const, message: 'machine did not answer' } };
         return name === 'daemon.status' ? { ok: true as const, value: answers.status } : { ok: true as const, value: undefined };
       }),
       expectExit: vi.fn((owner: string) => (calls.push(`expectExit ${owner}`), true)),
@@ -345,6 +346,22 @@ describe('the build check', () => {
     expect(calls).toEqual(['machine daemon.status', 'expectExit machine', 'machine daemon.restart']);
     await ready('machine'); // the restarted daemon, still the old build (a slow restart): not asked again
     expect(calls.filter((c) => c.endsWith('daemon.restart'))).toHaveLength(1);
+  });
+
+  it('reads the status again of a daemon too busy to answer, so its build is still checked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answers = { status: daemonStatus({ build: { ...daemonStatus().build, buildId: 'older00000000000' } }), busy: true };
+      const { calls, ready } = scene(answers);
+      void ready('machine');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toEqual(['machine daemon.status']);
+      answers.busy = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual(['machine daemon.status', 'machine daemon.status', 'expectExit machine', 'machine daemon.restart']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks a unit daemon of another build to restart when its unit runs this bundle', async () => {

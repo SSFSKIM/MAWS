@@ -3,7 +3,8 @@
 // UX wave U8b (M2 and M3; its execution document, Interfaces §B): the side column draws each group of
 // `sideGroups`, one or two, one above the other: the group's strip, the tool's own header row only for a tab that
 // registers one (X32), then the body of its one tab in view. Between two groups a bar shares the height (`groupSplit`).
-// Nothing is drawn while the column is hidden for the scope (the cards show).
+// Nothing is drawn while the column is hidden for the scope (the cards show). Under the first group's strip stands the line
+// that speaks for the session's cards where they have no room beside the tab (./CardsLine.tsx).
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { useLayout } from '../stores/layout';
@@ -23,6 +24,8 @@ import { ensureShownInstances, usePanelHost } from './host';
 import type { PanelHostProps } from './host-slot';
 // Summary cards live over main; the panel never reserves a summary column.
 import { LowerGroupDrop, TabStrip } from './TabStrip';
+import { CardsLine } from './CardsLine';
+import { useCardColumn } from '../app/shell-view';
 
 export const PANEL_BODY_ID = 'panel-host-body';
 const groupId = (name: SideGroupName) => `panel-host-group-${name}`;
@@ -46,6 +49,7 @@ export function PanelHost({ appSessionId, tabs }: PanelHostProps) {
   }, [appSessionId, tabs, tools]);
 
   const hide = () => useLayout.getState().hideSurfaces(appSessionId);
+  const { session: spoken, place } = useCardColumn();
   return (
     <div ref={stack} className="flex h-full min-h-0 flex-col" data-surface-stack>
       {drawn.flatMap(({ name, tabs: strip, shown }, index) => {
@@ -80,6 +84,7 @@ export function PanelHost({ appSessionId, tabs }: PanelHostProps) {
             className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg-raised ${below ? 'shrink-0 border-t border-border' : 'flex-1'}`}
           >
             <TabStrip appSessionId={appSessionId} group={name} tabs={strip} activeTabId={shown.id} bodyId={bodyId} trailing={<StripControls tab={shown} hide={index === 0 ? hide : undefined} />} />
+            {index === 0 && place === 'line' && spoken !== null && <CardsLine key={spoken} session={spoken} />}
           </Group>,
         ];
       })}

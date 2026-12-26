@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ShownProvider, useHoldsWhileShown, useShown, useWhileShown } from './shown';
+import { ShownProvider, useHoldsWhileShown, useSameWhileShown, useShown, useWhileShown } from './shown';
 
 function Probe({ id }: { id: string }) {
   return <output data-testid={id}>{useShown() ? 'shown' : 'not shown'}</output>;
@@ -113,5 +113,20 @@ describe('useWhileShown', () => {
     rerender(<ShownProvider shown>{reader}</ShownProvider>);
     expect(n()).toBe('4');
     expect(draws - hiddenFrom, 'one draw on return').toBe(1);
+  });
+
+  it('with useSameWhileShown, draws a list that was read again only when it says something else', () => {
+    const lists = create<{ rows: { id: string }[] }>(() => ({ rows: [{ id: 'a' }] }));
+    let drawn = 0;
+    function List() {
+      const rows = useSameWhileShown(lists, (s) => s.rows);
+      useEffect(() => void (drawn += 1));
+      return <output data-testid="rows">{rows.map((row) => row.id).join(' ')}</output>;
+    }
+    render(<List />);
+    act(() => lists.setState({ rows: [{ id: 'a' }] }));
+    expect(drawn, 'the same list read again').toBe(1);
+    act(() => lists.setState({ rows: [{ id: 'a' }, { id: 'b' }] }));
+    expect([screen.getByTestId('rows').textContent, drawn]).toEqual(['a b', 2]);
   });
 });

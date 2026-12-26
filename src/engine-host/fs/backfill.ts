@@ -10,7 +10,7 @@ import { slashCommandLine } from '@shared/wire/local-command';
 import { denialKindOf, INTERRUPT_MARKER } from '../normalizer-support';
 import { apiRetryOfApiError } from '../normalizer-system';
 import { messageText, parsePeerMessage, peerEventsOf } from '@shared/engine/peer-envelope'; // E7
-import { commandEntry, commandFactsOf, nothingOpen, readConsents, readNext, ringEntry, sheetEntry, sheetFactsOf, type Arrival, type OpenArrivals } from '@shared/engine/arrival'; // UX wave U3 (UC-2); U1c, readConsents; the question sheet's C5, ringEntry
+import { commandEntry, commandFactsOf, nothingOpen, pluginEntry, readConsents, readNext, ringEntry, sheetEntry, sheetFactsOf, type Arrival, type OpenArrivals } from '@shared/engine/arrival'; // UX wave U3 (UC-2); U1c, readConsents; the question sheet's C5, ringEntry
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // the question sheet's C5, M5
 import { sheetCarried } from '@shared/engine/sheet-carrier'; // the question sheet's C5, M5
 import { isRingDrop, SHEET_RING } from '@shared/maws/sheet-ring'; // the question sheet's C5, M5
@@ -20,6 +20,7 @@ import { localCommandText } from '@shared/engine/engine-markers';
 import { isBridgeRow, isMirrorLine } from '@shared/engine/sminos-delivery';
 import { notificationText, taskNotificationBlocks, type TaskNotificationBlock } from '@shared/engine/task-notification';
 import { isMadeUpFinalAnswer } from '@shared/owner/message-call';
+import { relayedEvent, relayedOfRow } from '@shared/owner/relayed';
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut';
 
 // The three engine strings that name a spilled result (SPEC 12.12 and 20.10); the structured field wins when present.
@@ -606,7 +607,7 @@ function arrivalEvents(record: TranscriptRecord, uuid: MessageUuid, arrivals: Ar
       return;
     }
     default: {
-      // `schedule` (a headless session's meta row), `wake`, and an `answer` by the plugin's prompt: the engine's turn
+      // `schedule` (a headless session's meta row), `wake`, `plugin`, and an `answer` by the plugin's prompt: the engine's turn
       if (!ctx.inToolLoop) openTurn(uuid, 'task-notification', ctx, base, events);
       events.push(carried(uuid, written, arrivals, base));
     }
@@ -615,7 +616,7 @@ function arrivalEvents(record: TranscriptRecord, uuid: MessageUuid, arrivals: Ar
 
 // What an attachment carries from elsewhere, taken into the running turn (UX wave U3, UC-2): the owner's own words
 // queued there (through the inbox, or the bridge's submission before doperpowers PR 233), a peer's delivery the bridge
-// queued, the bridge's wake through the inbox, and answers a hook's context gave a tool's result or the next prompt.
+// queued, the bridge's wake through the inbox, a plugin's own prompt, and answers a hook's context gave a tool's result or the next prompt.
 // False when it carries none of these, for the readers after it.
 function arrivalAttachment(record: TranscriptRecord, uuid: MessageUuid, arrivals: Arrival[], base: Base, events: SessionEvent[]): boolean {
   const [first] = arrivals;
@@ -632,7 +633,7 @@ function arrivalAttachment(record: TranscriptRecord, uuid: MessageUuid, arrivals
     steered(messageUuid, first.words, base, events);
     return true;
   }
-  if (first.class === 'wake') {
+  if (first.class === 'wake' || first.class === 'plugin') {
     events.push(carried(messageUuid, attachment.prompt, arrivals, base));
     return true;
   }
@@ -682,6 +683,7 @@ function carried(messageUuid: MessageUuid, content: string | ContentBlock[], arr
   const arrival = [
     ...arrivals.filter((entry): entry is Extract<Arrival, { class: 'task' | 'schedule' | 'answer' | 'wake' }> => entry.class === 'task' || entry.class === 'schedule' || entry.class === 'answer' || entry.class === 'wake'),
     ...sheetEntry(sheetFactsOf(arrivals)),
+    ...pluginEntry(arrivals),
   ];
   return { ...base(), kind: 'user.message', messageUuid, content, isReplay: false, isSynthetic: true, origin: 'task-notification', bash: null, arrival };
 }
@@ -956,6 +958,8 @@ function systemEvents(record: TranscriptRecord, arrivals: Arrival[], afterAppend
       // UX wave U3 (UC-2, rule 5): the bridge's mirror of a delivery it appended is that delivery's second carrier
       if (afterAppended && isMirrorLine(record)) return;
       if (sminosDelivery(record, ctx, base, events)) return;
+      const relayed = relayedOfRow(record); // the to-human plugin's row of a subagent's message to the person, or of their reply
+      if (relayed !== null) return void events.push({ ...base(), ...relayedEvent(relayed) });
       const blocked = blockedPrompt(record);
       if (blocked === null) {
         const text = typeof record.content === 'string' ? withoutMirroredCut(record.content).trim() : '';

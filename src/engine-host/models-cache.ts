@@ -12,6 +12,7 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configFilePath, legacyConfigPath } from '@shared/engine/config-dir'; // P5 O7 M9: the engine's global-config selection, the trust reader's
 import * as z from 'zod';
+import { compareVersions } from './engine-compat';
 import { BUILTIN_MODELS, isGatewayModel, ModelCatalogueEntrySchema, type ModelCatalogue } from '@shared/sessions/models';
 import { GATEWAY_KEYS } from '@shared/engine/route'; // P5 O7 M9
 import { linkedWorktreeStore, localSettingsFiles } from './local-store'; // P2-F wave S (S-catalogue); P5 O7 M9: linkedWorktreeStore
@@ -51,6 +52,29 @@ export interface ModelEnvSources {
   // the worktree's `.claude/settings.json` and `.claude/settings.local.json` texts (null: not tracked) in place of the
   // cwd's, the local one beneath the store the worktree reads at the main checkout (local-store.ts linkedWorktreeStore)
   project?: { settings: string | null; local: string | null };
+  // what one answer already read, so that the readers behind it parse each file once: the global config can be a megabyte.
+  // Made for one answer and dropped with it, never kept: the files change.
+  files?: SettingsFiles;
+}
+export type SettingsFiles = Map<string, Promise<SettingsRead>>;
+export type SettingsRead = { value: unknown } | { value?: undefined; failed: 'missing' | 'unreadable' };
+
+// A settings file as JSON, or why there is none.
+export function readSettingsFile(file: string, files?: SettingsFiles): Promise<SettingsRead> {
+  const held = files?.get(file);
+  if (held !== undefined) return held;
+  const read = readFile(file, 'utf8').then(
+    (text): SettingsRead => {
+      try {
+        return { value: JSON.parse(text) as unknown };
+      } catch {
+        return { failed: 'unreadable' };
+      }
+    },
+    (error: NodeJS.ErrnoException): SettingsRead => ({ failed: error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : 'unreadable' }),
+  );
+  files?.set(file, read);
+  return read;
 }
 
 // The key a launch's catalogue lives under. The engine applies the global config's `env` over its spawn environment,
@@ -77,8 +101,8 @@ export async function catalogueKey(engineVersion: string, gateway: 'gateway' | '
 // launch of this environment and config home has (the spawn environment, the global config's env, the user settings);
 // `launch`, this launch's (then the project, local and flag settings). A file that is missing sets nothing; one that is
 // there and cannot be read as settings sets nothing too, and is told to `unreadable`.
-async function layeredEnv(sources: ModelEnvSources, pick: (name: string) => boolean, unreadable: (file: string) => void): Promise<{ shared: Record<string, string>; launch: Record<string, string> }> {
-  const read = (file: string) => settingsEnv(file, pick, unreadable);
+export async function layeredEnv(sources: ModelEnvSources, pick: (name: string) => boolean, unreadable: (file: string) => void): Promise<{ shared: Record<string, string>; launch: Record<string, string> }> {
+  const read = (file: string) => settingsEnv(file, pick, unreadable, sources.files);
   const given = sources.project;
   // a tracked text (null: none) told as the branch's file, `unreadable` naming it under the worktree's `.claude`
   const textEnv = (text: string | null, name: string) => (text === null ? {} : settingsTextEnv(text, `${name} at the branch's ref`, pick, unreadable));
@@ -159,7 +183,7 @@ async function unmodelledSource(env: Record<string, string>): Promise<string | n
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 // P5 O7 M9 end
 
-function envOf(env: unknown, pick: (name: string) => boolean): Record<string, string> {
+export function envOf(env: unknown, pick: (name: string) => boolean): Record<string, string> {
   if (!isRecord(env)) return {};
   const picked: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -183,28 +207,33 @@ async function globalConfigEnv(env: Record<string, string>, read: (file: string)
 }
 
 // A settings file's picked env; a missing file sets none, and so does one that is unreadable or malformed (told).
-async function settingsEnv(file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Promise<Record<string, string>> {
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') unreadable(file);
+async function settingsEnv(file: string, pick: (name: string) => boolean, unreadable: (file: string) => void, files?: SettingsFiles): Promise<Record<string, string>> {
+  const read = await readSettingsFile(file, files);
+  if ('failed' in read) {
+    if (read.failed === 'unreadable') unreadable(file);
     return {};
   }
-  return settingsTextEnv(text, file, pick, unreadable);
+  return settingsValueEnv(read.value, file, pick, unreadable);
 }
 
 function settingsTextEnv(text: string, file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Record<string, string> {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed !== null && !isRecord(parsed)) throw new Error('not an object');
-    if (namesPolicyHelper(parsed)) unreadable(`${file} (names a policy helper)`); // P5 O7 M9: effectiveBaseUrl's fail-closed rule
-    return envOf(isRecord(parsed) ? parsed.env : undefined, pick);
+    parsed = JSON.parse(text) as unknown;
   } catch {
     unreadable(file);
     return {};
   }
+  return settingsValueEnv(parsed, file, pick, unreadable);
+}
+
+function settingsValueEnv(parsed: unknown, file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Record<string, string> {
+  if (parsed !== null && !isRecord(parsed)) {
+    unreadable(file);
+    return {};
+  }
+  if (namesPolicyHelper(parsed)) unreadable(`${file} (names a policy helper)`); // P5 O7 M9: effectiveBaseUrl's fail-closed rule
+  return envOf(isRecord(parsed) ? parsed.env : undefined, pick);
 }
 
 export class ModelsCache {
@@ -253,33 +282,39 @@ export class ModelsCache {
   }
 
   // The catalogue kept under `key`, else under `fallback` (a launch keyed by its model environment before its first
-  // list: its route's); with no key (a caller that does not name its route), the most recently updated. The owner's
+  // list: its route's); with no key (a caller that does not name its route), the newest engine version's. The owner's
   // observation set 4: a key no launch has listed yet (the engine updated since the last session, a route not run on
   // this version) answers the route's newest list on another version, else the newest of any route's, the relay's
   // aliases left out for Direct: what a session on this machine last listed, never the built-in list while one is kept.
   // Its review: a key with a model environment (`<version>/<route>/env-<digest>`) answers the same route and environment's
   // newest list on another version before its route's, whose rows lack what the environment sets.
+  // "Newest" is by the engine's version, the closest below the one asked for first, and by the time only between lists of
+  // one version: a session still running an older engine lists its models as it comes back, after the current one has,
+  // and its list names the models of its own version (a new chat's chip read "Opus 5.5" where the engine ran 5.6).
   answer(key?: string, fallback?: string): ModelCatalogue {
     if (key === undefined) return cachedOrBuiltin(this.newest(null));
     const route = routeOfKey(fallback ?? key);
     const env = key.split('/')[2];
-    const sameEnv = env !== undefined && route !== null ? this.newest({ route, env }) : undefined;
+    const wanted = key.split('/')[0];
+    const sameEnv = env !== undefined && route !== null ? this.newest({ route, env }, wanted) : undefined;
     const own = this.cached.entries[key] ?? sameEnv ?? (fallback !== undefined ? this.cached.entries[fallback] : undefined);
-    const other = own ?? this.newest(route === null ? null : { route, env: undefined });
+    const other = own ?? this.newest(route === null ? null : { route, env: undefined }, wanted);
     if (other !== undefined) return cachedOrBuiltin(other);
-    const any = this.newest(null);
+    const any = this.newest(null, wanted);
     return cachedOrBuiltin(any && route === 'direct' ? { ...any, models: any.models.filter((model) => !isGatewayModel(model.value)) } : any);
   }
 
-  // The most recently updated entry: of the keys of `route` on any version whose model environment is `env` (undefined:
+  // The newest entry (`answer`'s order): of the keys of `route` on any version whose model environment is `env` (undefined:
   // the plain route keys, `<version>/<route>`), or of any key.
-  private newest(of: { route: string; env: string | undefined } | null): Entry | undefined {
+  private newest(of: { route: string; env: string | undefined } | null, wanted?: string): Entry | undefined {
     const entries = Object.entries(this.cached.entries).filter(([key]) => {
       if (of === null) return true;
       const [, route, env, ...rest] = key.split('/');
       return rest.length === 0 && route === of.route && env === of.env;
     });
-    return entries.map(([, entry]) => entry).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+    const version = (key: string) => key.split('/')[0]!;
+    const above = (key: string) => (wanted !== undefined && (compareVersions(version(key), wanted) ?? 0) > 0 ? 1 : 0);
+    return entries.sort(([a, x], [b, y]) => above(b) - above(a) || (compareVersions(version(a), version(b)) ?? 0) || x.at.localeCompare(y.at)).at(-1)?.[1];
   }
 
   private async write(file: CacheFile): Promise<void> {

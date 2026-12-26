@@ -1,8 +1,9 @@
 // P2-A (2026-10-09; the execution document §5.6, §10 Q7, acceptance 6): the one line every surface shows where the owner's
-// gesture would start a session with no ready process: the widget frame's Load now or Refresh, Session info's and the
-// context popover's Refresh, and `/plugins`' loaded list. What it says comes from the session: the quiet spinner named
-// "Starting…" in the button's place while an acquisition or a launch runs (the word cut, P523); the words when it cannot start (a terminal or a job holding it, an archive, no record) or
-// the last attempt was refused; and in place of the button, for a terminal or a job holding it, the existing holder
+// gesture would start a session with no ready process: the widget frame's, Session info's, the context popover's and
+// `/plugins`' loaded list's. The button's words say that it starts the session, and its tooltip that no message is sent.
+// What it says comes from the session: the quiet spinner named "Starting…" in the button's place while an acquisition or
+// a launch runs (the word cut, P523); the words when it cannot start (a terminal or a job holding it, an archive, no
+// record) or the last attempt was refused; and in place of the button, for a terminal or a job holding it, the holder
 // actions (Attach, Fork, Take over: `HolderActions`), so its facts stay read-only with the way to take it. Rendering it
 // starts nothing; only its button does.
 import type { ReactNode } from 'react';
@@ -42,8 +43,8 @@ const useStartable = (appSessionId: AppSessionId): boolean => useSessions((s) =>
 
 export interface DormantGestureProps {
   appSessionId: AppSessionId;
-  label: string; // the button: Load now or Refresh
-  glyph?: boolean; // the button as the circular arrow, the label its name and tooltip (the word cut, P522: a dialog's Refresh)
+  label: string; // the button, whose words say that it starts the session (`FRAME.loadNow`, `FRAME.refresh`)
+  glyph?: boolean; // the button as the circular arrow, the label its name and tooltip (the word cut, P522: a dialog's)
   lead?: ReactNode; // what the surface knows, before the state ("5 minutes ago", "as of …")
   words?: string | null; // the surface's own words for why it cannot start, when it has them; else the session's
   onGesture?: () => void; // the gesture; by default an acquisition for a read (`loadForRead`)
@@ -78,13 +79,13 @@ export function DormantGesture({ appSessionId, label, glyph = false, lead, words
         !starting &&
         (glyph ? (
           // a named glyph is never `disabled`; a press while the surface's own gesture runs does nothing
-          <NamedGlyph label={label} aria-busy={busy || undefined} onClick={() => !busy && act()} className={REFRESH_GLYPH}>
+          <NamedGlyph label={label} detail={FRAME.startNote} aria-busy={busy || undefined} onClick={() => !busy && act()} className={REFRESH_GLYPH}>
             <Icon className="size-3.5">
               <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
             </Icon>
           </NamedGlyph>
         ) : (
-          <TextButton onClick={act} disabled={busy}>
+          <TextButton tip={FRAME.startNote} onClick={act} disabled={busy}>
             {label}
           </TextButton>
         ))

@@ -15,7 +15,8 @@ import { TEST_MACHINE } from '../../../../test/support/machine';
 import { formatClock } from '@shared/app/date-format'; // L129
 import type { AppSessionId } from '@shared/graph/ids'; // P5 O7 M6
 import { addressOf, bareOf } from '@shared/machine/address';
-import { digest, item, record, remoteRow } from '../../../../test/support/builders';
+import type { OrgKey } from '@shared/machine/org-key';
+import { digest, item, project, record, remoteRow } from '../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { Toolbar } from '../app/Toolbar';
 import { registerRemoteOpener } from '../sessions/remote-openers';
@@ -296,6 +297,18 @@ describe('another machine’s waiting session', () => {
     row('Studio build').focus();
     fireEvent.keyDown(row('Studio build'), { key: 'Enter' });
     expect(opened).toEqual([b1, b1]);
+  });
+
+  it('names its project beside its machine, as the lists do, and none for one of no project', () => {
+    const org = 'repo:harbour' as OrgKey;
+    const harbour = project(addressOf(TEST_MACHINE, 'harbour'), 0, { name: 'Harbour', org: { key: org, name: 'Harbour', source: 'remote', smnsId: null } });
+    useSessions.setState((s) => ({ projects: new Map(s.projects).set(harbour.id, harbour) }));
+    render(<Overview paneIndex={0} />);
+    act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [waiting], greyed: false }));
+    const places = () => [...inspect('Studio build').parentElement!.querySelector('h3')!.nextElementSibling!.children].map((x) => x.textContent);
+    expect(places()).toEqual(['Studio']);
+    act(() => useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Studio build', orgKey: org }), appId: b1 }]]) }));
+    expect(places()).toEqual(['Harbour', 'Studio']);
   });
 
   // P5 O7 M10 (a busy remote session's state): with a tab open here its record is held, with no digest; its card reads

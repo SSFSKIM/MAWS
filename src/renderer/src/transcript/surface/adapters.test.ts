@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseTranscriptProps } from '@shared/engine/surface-rows';
 import { renderRow } from '../view/rows/test-support';
 import { rowsOf, turnRows, withAllExpanded } from '../model/derive';
-import { drawsAsRun, runOfOne } from '../model/groups';
+import { aloneInRun, runOfOne } from '../model/groups';
 import { applyEvents, createState, withReaderState } from '../model/reduce';
 import type { Row } from '../model/rows';
 import { BASH_RESULT, builder, api, tool, uuid } from '../model/test-events';
@@ -26,7 +26,7 @@ const setup = (b: ReturnType<typeof builder>) => {
 };
 // A call's own line and its opened detail: a run of one opens straight to its call's detail (board ticket 852), so a call
 // that draws as one is read where its line is drawn, in its run opened.
-const callRow = (cell: Extract<Row, { kind: 'cell' }>): Row => (drawsAsRun(cell) ? { ...runOfOne(cell), expanded: true } : cell);
+const callRow = (cell: Extract<Row, { kind: 'cell' }>): Row => (aloneInRun(cell) ? { ...runOfOne(cell), expanded: true } : cell);
 const find = <K extends Row['kind']>(rows: Row[], kind: K) => rows.find((r): r is Extract<Row, { kind: K }> => r.kind === kind)!;
 
 describe('transcript surface adapters', () => {
@@ -186,7 +186,7 @@ describe('transcript surface adapters', () => {
 
   it.each([
     { isRunning: true, isErrored: false, isInterrupted: false, status: 'running', label: 'Running make shown', exitCode: null },
-    { isRunning: false, isErrored: true, isInterrupted: false, status: 'error', label: 'Failed make shown old', exitCode: null },
+    { isRunning: false, isErrored: true, isInterrupted: false, status: 'error', label: 'Run make shown failed', exitCode: null },
     // UX wave U2 (decision 23, R2; the revision's point 13): the stopped form goes by the status, so by a drawn one too; M3: the
     // row reads the rewritten command's short form, and a failed call's reason after it
     { isRunning: false, isErrored: false, isInterrupted: true, status: 'stopped', label: 'Stopped: make shown', exitCode: null },

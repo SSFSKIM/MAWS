@@ -7,7 +7,7 @@ import { formatCount } from '@shared/app/date-format';
 
 export const SCM_COPY = {
   title: 'Source control',
-  noSession: 'Open a session to see its changes',
+  standing: { subject: 'Source control', open: 'Open a session to see its changes', none: 'Without one there is no repository to show.' }, // StandingWords
   loading: 'Loading', // the word cut (P211): the quiet spinner's name while the page's first git read is out
   notRepository: 'Not a git repository', // C8a's sentence
   gitUnavailable: (message: string) => `Git unavailable: ${message}`,

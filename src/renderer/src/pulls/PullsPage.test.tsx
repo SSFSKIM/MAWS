@@ -10,6 +10,7 @@ import type { PullAct, PullOutcome, PullQuestion, PullView as View } from '@shar
 import { record, project } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
+import { ShownProvider } from '../app/shown';
 import { useComposerStore } from '../stores/composer';
 import { tabOnScreen, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
@@ -19,7 +20,7 @@ import { check, comment, head, list, oid, read, row, thread, verdict, view } fro
 import { PullsPage } from './PullsPage';
 import { PullView } from './PullView';
 import { QUOTED } from './quote';
-import { resetPulls, setPage } from './store';
+import { resetPulls, usePage } from './store';
 
 const sid = (name: string) => at(name as AppSessionId);
 const PID = at('atlas' as ProjectId);
@@ -30,7 +31,7 @@ let given: Record<string, unknown>;
 let queries: QueryClient;
 
 function start(answers: Record<string, unknown>) {
-  given = { 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.ask': { token: '00000000-0000-4000-8000-000000000000', expiresAt: '' }, 'pulls.act': done, 'layout.openExternal': null, 'pulls.picture': { dataUrl: null }, ...answers };
+  given = { 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.account': { account: null, writing: null, failed: null, missing: null }, 'pulls.ask': { token: '00000000-0000-4000-8000-000000000000', expiresAt: '' }, 'pulls.act': done, 'layout.openExternal': null, 'pulls.picture': { dataUrl: null }, ...answers };
   // each read as it is asked, so a test may change an answer
   const answer = (name: string) => (input: unknown) => (typeof given[name] === 'function' ? (given[name] as (i: unknown) => unknown)(input) : given[name]);
   fake = fakeClient(Object.fromEntries([...commands, 'layout.openExternal'].map((name) => [name, answer(name)])));
@@ -293,6 +294,17 @@ describe('the page', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
+  it('asks GitHub for nothing while it is off screen, as in a hidden sidebar', async () => {
+    start({ 'pulls.list': read(list(rows)) });
+    const on = (shown: boolean) => <QueryClientProvider client={queries}><ShownProvider shown={shown}><PullsPage /></ShownProvider></QueryClientProvider>;
+    const drawn = render(on(false));
+    await act(async () => {});
+    expect(fake.invoked('pulls.list')).toEqual([]);
+    drawn.rerender(on(true));
+    expect(await screen.findByRole('row', { name: /^Ready one/ })).toBeTruthy();
+    expect(fake.invoked('pulls.list')).toHaveLength(1);
+  });
+
   it('finds by title, number, repository and session', async () => {
     const user = userEvent.setup();
     await page();
@@ -350,7 +362,7 @@ describe('the page', () => {
     await page({ value: null, readAt: null, trouble: { kind: 'gh_missing', detail: '', until: null } });
     expect(await screen.findByText(/^GitHub’s command-line tool, gh, is not installed/)).toBeTruthy();
     cleanup();
-    act(() => setPage({ search: '' }));
+    act(() => usePage.setState({ search: '' }));
     await page(read(list([])));
     expect(await screen.findByText('Nothing open.')).toBeTruthy();
   });

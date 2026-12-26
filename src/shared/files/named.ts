@@ -15,6 +15,7 @@
 // whose inline links (`fileLinkSteps`) are each resolved against the file's own folder as the window's `MarkdownView`
 // resolves a chip (`resolveRelative`, one copy for both sides); and the transcript of one of the session's subagents,
 // read record by record as the session's own (`agentRowClaimSteps`), where only an `assistant` record counts.
+import { relayedOfRow } from '../owner/relayed';
 import { ANCHOR_TAG_OPENING, commentsMessageBeforeLastPass, readAnchoredMessage } from '../anchor/message';
 import { neutralisePastedTags } from '../composer/pasted-framing';
 import { framePasted } from '../composer/pasted-content';
@@ -1635,6 +1636,12 @@ export function* rowClaimSteps(row: unknown, path: string, home: string | null =
       if (!human || typeof attachment.source_uuid !== 'string' || attachment.source_uuid === '') return NOTHING;
       // U6e (the panel's finding 2; ticket 675): as the `user` row's text, the one rule of the person's own text
       return (yield* personClaim(row, attachment.prompt, path, home)) ?? NOTHING;
+    }
+    case 'system': {
+      // a subagent's message to the person, which the to-human plugin keeps here and the window draws as the session's: it
+      // names a path as another writer's text does, for a read alone
+      const relayed = relayedOfRow(row);
+      return relayed?.direction === 'from_child' && (yield* linksTo([relayed.text], path, home)) ? OTHER : NOTHING;
     }
     default:
       return NOTHING;

@@ -45,6 +45,8 @@ export type Arrival =
   // MAWS's own "Approve and retry" message for a call auto mode blocked (U1, l4-approvals-12): the person's act, not their prose
   | { class: 'consent'; kind: 'command' | 'call';
       subject: string }        // the command, or the call's input, as the message quotes it (JSON-unquoted)
+  // a prompt a plugin submitted as itself (`./plugin-prompt`), none of the readings above: its words, the engine's framing cut
+  | { class: 'plugin'; name: string; text: string }
   // the question sheet's deliveries: the blocks of the envelopes a plugin's prompt or a hook's context carried (the C3
   // plan's §I), each held to the pinned delivery schema
   | { class: 'sheet'; deliveries: SheetDelivery[] };
@@ -113,6 +115,20 @@ export function commandOf(arrival: readonly ArrivalEntry[] | undefined): Command
 // The question sheet's C3 M5 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §I): what travels with a
 // carrier of the sheet's envelope, on the same rule as `command`'s: not a member of the carried union, held here to a
 // strict schema of its own, so a build that knows no such entry keeps the event and an entry that does not fit is none.
+
+// A plugin's own prompt travels on the same rule: an entry of its own, which a build that knows none draws nothing for.
+const PluginEntrySchema = z.strictObject({ class: z.literal('plugin'), name: z.string(), text: z.string() });
+
+/** The entry of `arrival` for each plugin's prompt among the arrivals of one carrier. */
+export function pluginEntry(arrivals: readonly Arrival[]): ArrivalEntry[] {
+  return arrivals.flatMap((arrival) => (arrival.class === 'plugin' ? [{ class: 'plugin', name: arrival.name, text: arrival.text }] : []));
+}
+
+/** The plugin's prompt a `user.message` carries: its first entry of class `plugin`, held strictly; null when none fits. */
+export function pluginPromptOf(arrival: readonly ArrivalEntry[] | undefined): { name: string; text: string } | null {
+  const read = PluginEntrySchema.safeParse(arrival?.find((entry) => entry.class === 'plugin'));
+  return read.success ? { name: read.data.name, text: read.data.text } : null;
+}
 
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, §Y): `ring`, MAWS's own frame
 // for a delivery (`SHEET_RING`), known by the uuid MAWS journaled for it; on the live route it carries no delivery, since

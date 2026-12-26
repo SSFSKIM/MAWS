@@ -5,7 +5,7 @@ import type { Destination } from '@shared/ipc/schema/layout';
 export const DESTINATION = {
   back: 'Back',
   backChord: 'Esc', // no chord of the keymap, so the tooltip writes it out (`Back · Esc`)
-  names: { customize: 'Customize', projects: 'Projects', library: 'Artifacts', pulls: 'Pull requests', taskBoard: 'Tasks' /* the Task Board's B3 M2 (N3) */ } satisfies Record<Destination['kind'], string>,
+  names: { customize: 'Customize', projects: 'Projects', library: 'Artifacts', pulls: 'Pull requests', taskBoard: 'Inbox' /* the board's own page before 2026-12-25: its kind is the stored layout's */ } satisfies Record<Destination['kind'], string>,
   settings: 'Settings',
   close: 'Close',
 } as const;
