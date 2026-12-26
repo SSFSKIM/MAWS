@@ -85,7 +85,7 @@ export function sendFate(outcome: ActOutcome, machine: string): Pick<LaneADelive
 }
 
 /** The link as a remote session's state carries it: its state, who this device is there, and why no control acts, if so. */
-export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | 'carrier' | 'caps'>): LaneALink {
+export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | 'carrier' | 'caps'>, lapsed = false): LaneALink {
   const state = link.state();
   const refusal = link.refusal();
   const caps = link.caps();
@@ -95,5 +95,6 @@ export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | '
   else if (state === 'connecting') reason = `connecting to ${link.name}`;
   else if (caps === null) reason = `waiting for ${link.name} to say what this device may do`;
   else if (caps.clientClass === 'web-cards') reason = 'this device answers cards only';
+  else if (lapsed) reason = `${link.name} stopped sending this session’s updates`;
   return { state, refusal, carrier: link.carrier(), member: caps?.member ?? null, clientClass: caps?.clientClass ?? null, rights: [...(caps?.machine.grades ?? [])], reason };
 }

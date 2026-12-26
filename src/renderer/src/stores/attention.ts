@@ -39,9 +39,9 @@ export interface AttentionState {
   // swap shows it as a notice instead of waiting for a read that will not come.
   requests: Map<AttentionId, SessionEvent | null>;
   unreadable: Map<AttentionId, string>; // why an item's request could not be read; forgotten once the item no longer waits
-  // W4: a question card's answers in progress, beside its request, so a remount or a move between placements resumes
-  // them (`request-card/question-steps.ts`); dropped once the item no longer waits (UC-1: at the answer).
-  drafts: Map<AttentionId, QuestionDraft>;
+  // A question's draft and the answer actually submitted, shared by chat and Inbox. Unlike the list's delivery,
+  // this belongs to the incarnation: it still speaks for the card when the item has left or another took its id.
+  questions: ReadonlyMap<string, QuestionRecord>;
   elicitationDrafts: Map<AttentionId, FormValues>;
   // UX wave U1b (the branch review's ruling of 2026-11-15 UTC): beside them, by the same lifetime, the text a card's box
   // holds: a prompt's reason for denying, a plan's feedback. Present: the box is open with that text; absent: closed.
@@ -72,7 +72,6 @@ export interface AttentionState {
   // the request was sent again under a new event, which is read afresh for the person to answer (`REQUEST_CHANGED`).
   deliveries: ReadonlyMap<AttentionId, Delivery>;
   deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
-  answerOut(item: AttentionItem): Promise<Outcome> | null; // an answer to this request that is on its way, whoever gave it: its outcome, which outlives the item
   // UX wave U1b M3 (the architect's ruling of 2026-11-15): the test reset's (`fillStores`), which no `setState` reaches:
   // the answers held in flight, so a case that left one out keeps no later case's answer from being sent. The app never
   // calls it.
@@ -99,7 +98,7 @@ export interface AttentionState {
   applyNotified(notified: EventPayload<'attention.notified'>): void;
   loadRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // once per item; a failed read is retried once
   retryRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // an unreadable item's read, asked again (the card's Retry)
-  setDraft(id: AttentionId, draft: QuestionDraft): void;
+  setDraft(item: AttentionItem, draft: QuestionDraft): void;
   setElicitationDraft(id: AttentionId, values: FormValues): void;
   setTextDraft(id: AttentionId, text: string | null): void; // null: the box closed, its text gone
 }
@@ -185,7 +184,61 @@ export const REQUEST_RETRY_MS = 1_000; // the wait before a failed `attention.re
 
 // RW1: an item's id names its request alone (`${app}:${requestId}`), which a replacement (a later launch asking again)
 // reuses; the moment it was raised tells one incarnation from the next, and stays the same however often a list says it.
-const incarnationOf = (item: AttentionItem): string => `${item.createdAt}\u0000${item.request.toolUseId ?? ''}`;
+// Desk web also uses the question stepper. Its bridge cards have only an id, already scoped to machine,
+// session and request. Keep that key distinct from a MAWS request even if their ids are identical.
+export const incarnationOf = (item: AttentionItem | Pick<AttentionItem, 'id'>): string =>
+  'request' in item ? JSON.stringify([item.id, item.createdAt, item.request.toolUseId]) : JSON.stringify([item.id]);
+
+// An answer can be uncertain even with a definite refusal on the next try. Keep the previous possibility, not
+// a chain of retries. "unsure" is retryable (lane A, or asked again); RW1's "unconfirmed" is not.
+export interface QuestionAttempt {
+  answer: RequestAnswer;
+  status: Delivery | { phase: 'unsure' };
+  earlier?: RequestAnswer;
+}
+export interface QuestionRecord {
+  draft?: QuestionDraft;
+  attempt?: QuestionAttempt;
+}
+export const selectQuestion = (state: Pick<AttentionState, 'questions'>, item: AttentionItem) => state.questions.get(incarnationOf(item));
+
+/** A refusal concerns only that attempt. It cannot settle an earlier uncertain answer or dismissal. */
+export function questionOutcome(record: QuestionRecord | undefined) {
+  const attempt = record?.attempt;
+  if (!attempt) return { phase: 'open' } as const;
+  const { status, answer, earlier } = attempt;
+  switch (status.phase) {
+    case 'answering':
+    case 'sent':
+    case 'unsure':
+    case 'unconfirmed':
+      return { phase: status.phase, answer } as const;
+    default:
+      if (earlier) return { phase: 'unsure', answer: earlier } as const;
+      return status.phase === 'failed' ? status : ({ phase: 'not_pending' } as const);
+  }
+}
+
+const RECENT_QUESTIONS = 128; // beyond those still waiting or sending, for a card left in sight or a list that comes back
+function bounded(questions: Map<string, QuestionRecord>, bySession: AttentionState['bySession']) {
+  if (questions.size <= RECENT_QUESTIONS) return questions;
+  const open = new Set<string>();
+  for (const items of bySession.values()) for (const item of items) if (waits(item)) open.add(incarnationOf(item));
+  let recent = 0;
+  for (const [key, record] of [...questions].reverse()) {
+    if (!open.has(key) && record.attempt?.status.phase !== 'answering' && ++recent > RECENT_QUESTIONS) questions.delete(key);
+  }
+  return questions;
+}
+
+function withQuestion(state: AttentionState, item: AttentionItem, change: QuestionRecord) {
+  const key = incarnationOf(item);
+  const questions = new Map(state.questions);
+  questions.delete(key);
+  questions.set(key, { ...state.questions.get(key), ...change });
+  return bounded(questions, state.bySession);
+}
+
 // Every listed item's incarnation, read from the lists themselves (whoever wrote them), once per lists map.
 const incarnationsCache = new WeakMap<ReadonlyMap<AppSessionId, AttentionItem[]>, ReadonlyMap<AttentionId, string>>();
 function incarnationsOf(bySession: ReadonlyMap<AppSessionId, AttentionItem[]>): ReadonlyMap<AttentionId, string> {
@@ -213,21 +266,19 @@ function forgetSettled(state: Pick<AttentionState, 'requests' | 'unreadable'>, b
   return { requests, unreadable };
 }
 
-// Drop every kind of draft when its item stops waiting (answered, retired, gone).
-function forgetClosedDrafts(state: Pick<AttentionState, 'drafts' | 'textDrafts' | 'elicitationDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
-  if (state.drafts.size === 0 && state.textDrafts.size === 0 && state.elicitationDrafts.size === 0) return {};
+// Text and elicitation drafts leave with the item. A question’s stays with its answer.
+function forgetClosedDrafts(state: Pick<AttentionState, 'textDrafts' | 'elicitationDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
+  if (state.textDrafts.size === 0 && state.elicitationDrafts.size === 0) return {};
   const open = new Set([...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id)));
-  const drafts = new Map([...state.drafts].filter(([id]) => open.has(id)));
   const textDrafts = new Map([...state.textDrafts].filter(([id]) => open.has(id)));
   const elicitationDrafts = new Map([...state.elicitationDrafts].filter(([id]) => open.has(id)));
   return {
-    ...(drafts.size !== state.drafts.size && { drafts }),
     ...(textDrafts.size !== state.textDrafts.size && { textDrafts }),
     ...(elicitationDrafts.size !== state.elicitationDrafts.size && { elicitationDrafts }),
   };
 }
 
-// UX wave U1b (§G "The delivery"): the deliveries of items that no longer wait (answered, retired, gone) go, as drafts do.
+// UX wave U1b (§G "The delivery"): a list entry goes when the item no longer waits.
 function forgetClosedDeliveries(deliveries: AttentionState['deliveries'], bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
   if (deliveries.size === 0) return {};
   const open = new Set([...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id)));
@@ -262,7 +313,7 @@ export function createAttentionStore() {
   const inFlight = new Map<AttentionId, { incarnation: string; ticket: object; promise: Promise<void> }>();
   // RW1: the store's own reads (not a view another writer seeded, as lane A's mirror does) by the incarnation each is of
   const reads = new Map<AttentionId, { incarnation: string; value: SessionEvent | null }>();
-  const answering = new Map<AttentionId, { incarnation: string; ticket: object; promise: Promise<Outcome> }>(); // U1b: the one answer in flight per item
+  const answering = new Map<string, { ticket: object; promise: Promise<Outcome> }>(); // only an answer to the same incarnation can join a write
   // U1b (M2's review, on the ruling on M1's D-2): how many times each session left this window (`forgetReceipts`). A
   // delivery writes its receipt only when its session has not left since the answer went out: the leaving is said once,
   // at its edge, and an outcome arriving after it would otherwise write the session's receipts again.
@@ -321,20 +372,14 @@ export function createAttentionStore() {
       bySession.set(id, listOf(p, id, bySession.get(id))!);
       p.sessions.add(id);
     };
-    // Every list write's forgetting: what no longer waits (drafts, deliveries, an unreadable read), and (RW1) what belongs to
-    // an incarnation no longer listed: a replaced item's drafts, delivery and answer in flight, and a store read, or a read
-    // in flight, of an incarnation that was replaced or left. A list that says the same incarnation again forgets nothing.
+    // On each list write, drop closed entries and (RW1) reads and forms of a replaced incarnation.
+    // A question keeps its own draft and outcome, not those of whichever item has its id now.
     const forgetting = (bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> => {
       const now = incarnationsOf(bySession);
       const before = incarnationsOf(get().bySession);
       const gone = (id: AttentionId, incarnation: string) => (now.has(id) ? now.get(id) !== incarnation : before.has(id));
       const replaced = new Set([...now].filter(([id, incarnation]) => before.has(id) && before.get(id) !== incarnation).map(([id]) => id));
       for (const [id, read] of inFlight) if (gone(id, read.incarnation)) inFlight.delete(id);
-      // A feed may remove the item and only later publish its successor. Keep coalescing
-      // the same pending answer across that gap, never a replacement's under the same id.
-      for (const [id, attempt] of answering) {
-        if (now.has(id) && now.get(id) !== attempt.incarnation) answering.delete(id);
-      }
       const state = get();
       const stale = [...reads].filter(([id, read]) => gone(id, read.incarnation));
       let { requests, unreadable } = state;
@@ -348,11 +393,30 @@ export function createAttentionStore() {
         }
       }
       const kept = <M extends ReadonlyMap<AttentionId, unknown>>(map: M): M => ([...replaced].some((id) => map.has(id)) ? (new Map([...map].filter(([id]) => !replaced.has(id))) as unknown as M) : map);
-      const drafts = kept(state.drafts);
       const textDrafts = kept(state.textDrafts);
       const elicitationDrafts = kept(state.elicitationDrafts);
-      const deliveries = kept(state.deliveries);
-      const base = { requests, unreadable, drafts, textDrafts, elicitationDrafts };
+      let deliveries = kept(state.deliveries);
+      // A returning question rejoins the same write, even across an empty list. If instead it was reported
+      // taken *before* it came back, it is no longer certain the session took it. A chat receipt cannot undo that.
+      let questions = state.questions;
+      if (questions.size) {
+        for (const [session, items] of bySession) {
+          if (state.bySession.get(session) === items) continue;
+          for (const item of items) {
+            const record = selectQuestion(state, item);
+            const attempt = record?.attempt;
+            if (!attempt || !waits(item) || deliveries.has(item.id)) continue;
+            const { status } = attempt;
+            if (status.phase === 'answering' || status.phase === 'unconfirmed') {
+              deliveries = new Map(deliveries).set(item.id, status);
+            } else if (status.phase === 'sent') {
+              questions = new Map(questions).set(incarnationOf(item), { ...record, attempt: { ...attempt, status: { phase: 'unsure' } } });
+            }
+          }
+        }
+        if (questions.size > RECENT_QUESTIONS) questions = bounded(new Map(questions), bySession);
+      }
+      const base = { requests, unreadable, questions, textDrafts, elicitationDrafts };
       const settled = forgetSettled(base, bySession);
       for (const id of reads.keys()) if (!(settled.requests ?? requests).has(id)) reads.delete(id);
       return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession), ...forgetClosedDeliveries(deliveries, bySession) };
@@ -376,7 +440,7 @@ export function createAttentionStore() {
       pendingReplacements: null,
       requests: new Map(),
       unreadable: new Map(),
-      drafts: new Map(),
+      questions: new Map(),
       textDrafts: new Map(),
       elicitationDrafts: new Map(),
       greyed: new Set(),
@@ -489,8 +553,8 @@ export function createAttentionStore() {
         set({ requests, unreadable });
         return get().loadRequest(client, item);
       },
-      setDraft(id, draft) {
-        set({ drafts: new Map(get().drafts).set(id, draft) });
+      setDraft(item, draft) {
+        set({ questions: withQuestion(get(), item, { draft }) });
       },
       setElicitationDraft(id, values) {
         set({ elicitationDrafts: new Map(get().elicitationDrafts).set(id, values) });
@@ -526,34 +590,42 @@ export function createAttentionStore() {
         else settling.delete(appSessionId);
         set({ settling });
       },
-      answerOut(item) {
-        const out = answering.get(item.id);
-        return out?.incarnation === incarnationOf(item) ? out.promise : null;
-      },
       forgetAnswersInFlight() {
         answering.clear();
       },
       deliver(item, answer, presented) {
         // RW1: an answer drawn for an incarnation the list has replaced since answers nothing: that request waits no more
         if (replacedSince(item)) return Promise.resolve('not_pending');
-        const out = answering.get(item.id);
-        if (out?.incarnation === incarnationOf(item)) return out.promise;
+        const key = incarnationOf(item);
+        const out = answering.get(key);
+        if (out) return out.promise; // joining does not submit the caller's words
         const held = get().deliveries.get(item.id);
         if (held !== undefined && held.phase !== 'failed') return Promise.resolve(held.phase === 'sent' ? 'delivered' : held.phase === 'unconfirmed' ? 'unconfirmed' : 'not_pending'); // answered already
         const entry: Delivery = { phase: 'answering' };
         let mine: Delivery | null = entry; // this answer's entry as it last wrote it
         const owns = () => mine !== null && get().deliveries.get(item.id) === mine;
-        const write = (next: Delivery | null) => {
-          if (!owns()) return; // the item left the list meanwhile, and its entry with it
-          const deliveries = new Map(get().deliveries);
-          if (next === null) deliveries.delete(item.id);
-          else deliveries.set(item.id, next);
+        const question = item.kind === 'question' || item.kind === 'async_input';
+        const last = selectQuestion(get(), item)?.attempt;
+        const earlier = last?.status.phase === 'unsure' ? last.answer : last?.earlier;
+        const attempt = (status: QuestionAttempt['status']) => ({ answer, status, ...(earlier && status.phase !== 'sent' && { earlier }) });
+        // The list can lose its entry before the port replies. Complete the incarnation's attempt regardless,
+        // including a late result past the bound, but never write over another attempt or another item's delivery.
+        const write = (next: Delivery | null, uncertain = false) => {
+          const patch: Partial<AttentionState> = {};
+          if (owns()) {
+            const deliveries = new Map(get().deliveries);
+            if (next === null) deliveries.delete(item.id);
+            else deliveries.set(item.id, next);
+            patch.deliveries = deliveries;
+          }
+          if (question && selectQuestion(get(), item)?.attempt?.status === mine) {
+            patch.questions = withQuestion(get(), item, { attempt: attempt(uncertain ? { phase: 'unsure' } : next ?? { phase: 'not_pending' }) });
+          }
           mine = next;
-          set({ deliveries });
+          if (patch.deliveries || patch.questions) set(patch);
         };
-        set({ deliveries: new Map(get().deliveries).set(item.id, entry) });
+        set({ deliveries: new Map(get().deliveries).set(item.id, entry), ...(question && { questions: withQuestion(get(), item, { attempt: attempt(entry) }) }) });
         const departed = departuresOf(item.appSessionId);
-        const ticket = {};
         // `late`: past the bound, the card saying it is unconfirmed
         const conclude = (result: CommandResult<'session.answer'>, late: boolean): Outcome => {
           const refusal = refusalOf(result);
@@ -565,8 +637,9 @@ export function createAttentionStore() {
           }
           if (refusal === REQUEST_CHANGED && !result.ok) {
             // the request stands under a new event: the one shown is dropped and read again, and the person answers that
-            if (!owns()) return 'write_failed';
+            const reload = owns();
             write({ phase: 'failed', detail: result.error.message, answer: null });
+            if (!reload) return 'write_failed';
             const requests = new Map(get().requests);
             requests.delete(item.id);
             reads.delete(item.id);
@@ -598,9 +671,14 @@ export function createAttentionStore() {
                 if (get().deliveries.get(item.id) === said) set({ deliveries: new Map(get().deliveries).set(item.id, { phase: 'closed' }) });
               }, NOT_PENDING_MS);
             }
-          } else write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) });
+          } else {
+            // Lane A identifies an unknown outcome in the error's issues; its displayed words are not a protocol.
+            const uncertain = !result.ok && (result.error.issues as { unknown?: unknown } | undefined)?.unknown !== undefined;
+            write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) }, uncertain);
+          }
           return outcome;
         };
+        const ticket = {};
         const sent = (async (): Promise<Outcome> => {
           const sending = answerPort.send(item, answer, presented);
           const words = answerPort.unconfirmedWords(item);
@@ -608,13 +686,13 @@ export function createAttentionStore() {
           const overdue = words === null ? null : new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ANSWER_CONFIRM_MS)));
           const result = await (overdue === null ? sending : Promise.race([sending, overdue]));
           clearTimeout(timer);
-          if (answering.get(item.id)?.ticket === ticket) answering.delete(item.id); // a replacement's answer may be out by now
+          if (answering.get(key)?.ticket === ticket) answering.delete(key);
           if (result !== null) return conclude(result, false);
           write({ phase: 'unconfirmed', detail: words! });
           void sending.then((settled) => conclude(settled, true), (error: unknown) => console.warn(`[attention] the answer to ${item.id} stays unconfirmed`, error));
           return 'unconfirmed';
         })();
-        answering.set(item.id, { incarnation: incarnationOf(item), ticket, promise: sent });
+        answering.set(key, { ticket, promise: sent });
         return sent;
       },
     };

@@ -336,7 +336,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // P5 O7 M8: why `!` and `#` are greyed for a session on another machine (the mode's command not offered there)
   const bashUnavailable = useRemoteUnavailable(appSessionId, 'session.bash');
   const memoryUnavailable = useRemoteUnavailable(appSessionId, 'session.memoryAppend');
-  const stopping = useStopping(appSessionId); // the UX wave, U9 (S-01): a Stop out for more than 300 ms
+  const stopping = useStopping(appSessionId, driven ? driven.running : isBusy(status, queue.entries)); // the UX wave, U9 (S-01)
   const linkOffline = offlineActs(useRemoteStanding(appSessionId)); // the UX wave, U9 (the ticket on a pane kept through a link's loss): Send and Stop closed offline
   const decision = submitState({
     status,
@@ -523,7 +523,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   };
 
   // The plain stop (the Stop button): nothing runs after it (W1). The UX wave, U9 (S-01): followed, so a failed one says so
-  // and one on its way past 300 ms reads "Stopping…"
+  // and one on its way past 300 ms (at once on another machine) reads "Stopping…"
   const stop = () => followStop(appSessionId, () => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }));
   // Lane A's Esc: the bridge holds no MAWS queue, so it just interrupts
   const interrupt = () => followStop(appSessionId, () => controls?.interrupt({ cancelEngineQueued: false }));
