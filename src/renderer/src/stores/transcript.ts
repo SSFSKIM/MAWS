@@ -1094,12 +1094,24 @@ export function createTranscriptStore() {
       loadOlder: (key) => attachments.get(key)?.source.older?.loadOlder(),
 
       async bringWhole(key, what) {
-        const state = entry(key)?.state;
-        const { cut } = state ?? {};
-        if (state === undefined || !cut) return 'whole';
-        const light = typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id));
-        if (light.length === 0) return 'whole';
-        return (await attachments.get(key)?.source.older?.whole?.(light)) ?? 'failed';
+        const light = (): readonly EventId[] => {
+          const state = entry(key)?.state;
+          const { cut } = state ?? {};
+          if (state === undefined || !cut) return [];
+          return typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id));
+        };
+        // While the key is read again its source may know nothing of the rows still drawn: asked once those of the new
+        // read are, and again when a new one began meanwhile.
+        while (light().length > 0) {
+          const attached = attachments.get(key);
+          if (attached === undefined) return 'stopped';
+          const { settled } = attached;
+          await settled;
+          const again = () => attachments.get(key)?.settled !== settled;
+          const outcome = again() ? 'stopped' : ((await attached.source.older?.whole?.(light())) ?? 'failed');
+          if (!again()) return outcome === 'whole' && light().length > 0 ? 'stopped' : outcome;
+        }
+        return 'whole';
       },
 
       stopReach(key) {

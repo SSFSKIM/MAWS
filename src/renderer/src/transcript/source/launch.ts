@@ -82,10 +82,16 @@ export class LaunchPages implements OlderPages {
 
   /**
    * The live events the opening did not tell already. One that streamed while it was made comes again here, and what the
-   * opening leaves out of a finished block, its pieces, must not follow the block's end.
+   * opening leaves out of a finished block, its pieces, must not follow the block's end. Nor must the last of the launch
+   * before this one, its exit, which would end what runs now.
    */
   untold(events: readonly SessionEvent[]): SessionEvent[] {
-    return events.filter((event) => event.seq === null || event.seq > this.lastSeq || this.launchId === null || liveEventIdOf(event.id)?.launchId !== this.launchId);
+    const first = this.launch[0];
+    return events.filter((event) => {
+      const of = event.seq === null || this.launchId === null ? null : liveEventIdOf(event.id);
+      if (of === null) return true;
+      return of.launchId === this.launchId ? event.seq! > this.lastSeq : first === undefined || Date.parse(event.at) >= Date.parse(first.at);
+    });
   }
 
   /** The opening's events with what was read since in their place, for whoever keeps them after a wait of its own. */
@@ -149,15 +155,18 @@ export class LaunchPages implements OlderPages {
       const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
       if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
       if (fits.length < unread.length) return;
-      for (const head of [...this.heads.values()].filter((event) => ids.has(event.id)).reverse()) {
-        if ((room -= bytesOf(head)) < 0) return;
-        await this.alone(head);
+      const heads = [...this.heads.values()].filter((event) => ids.has(event.id)).reverse();
+      for (const seq of new Set(heads.map((event) => event.seq!))) { // a row is read whole
+        if ((room -= heads.reduce((bytes, event) => bytes + (event.seq === seq ? bytesOf(event) : 0), 0)) < 0) return;
+        this.take((await this.page(seq - 1, seq, this.step)).events);
       }
     }, false);
   }
 
   async whole(ids: Iterable<EventId>): Promise<WholeResult> {
     const wanted = new Set(ids);
+    // of an opening this one replaces, or that is still on its way: nothing here says that they are whole
+    if ([...wanted].some((id) => !this.unread.has(id) && !this.heads.has(id) && !this.kept?.events.has(id))) return 'stopped';
     const rows = [...wanted].some((id) => this.unread.has(id));
     const read = async () => {
       const waiting = [...this.unread.values()].filter((event) => wanted.has(event.id));

@@ -3191,7 +3191,38 @@ describe('a launch that opens light', () => {
     last().answer(third.answer);
     await vi.waitFor(() => expect(third.texts()).toEqual(['Nearly there.']));
     expect(store.rows(APP).every((row) => row.kind !== 'user' || row.text.startsWith('three'))).toBe(true);
+
+    // a jump above the first row, asked while the key is read again, waits for the opening, then for its content
     store.detach(APP);
+    const returned = store.attach(APP, source);
+    const top = drawnWhole(third.whole).find((row) => row.kind === 'user')!.id;
+    store.jumpTo(APP, top);
+    last().answer(third.answer);
+    await returned;
+    await vi.waitFor(() => expect(last().name).toBe('session.content'));
+    last().answer({ ok: true, value: { page: { events: third.whole.slice(1, 8), lastSeq: 7, complete: true } } } as never);
+    await vi.waitFor(() => expect(useTranscriptStore.getState().entries[APP]!.jump?.focus).toBe(top));
+    store.detach(APP);
+  });
+
+  it('does not show a rewound branch while a notice in it is light', () => {
+    const b = builder();
+    b.turn('u1', 'Hello');
+    b.end(['u1']);
+    b.turn('u2', 'Go on');
+    b.end(['u2']);
+    const notice = b.emit('notice.posted', { level: 'warning', text: LONG, key: null });
+    b.emit('boundary.rewind', { targetMessageUuid: uuid('u2'), precedingAssistantUuid: null, prefillText: 'Go on' });
+    b.turn('u3', 'Again');
+    const shown = (events: SessionEvent[]) => {
+      const { ui, ...state } = applyEvents(createState(null, null), events);
+      return JSON.stringify(rowsOf({ ...state, ui: { ...ui, revealedBoundaries: new Set(state.hidden!.branches.keys()), version: ui.version + 1 } }));
+    };
+    expect(isLight(lightOf(notice))).toBe(true);
+    expect(shown(b.events)).toContain('word word');
+    const drawn = shown(b.events.map((event) => (event.id === notice.id ? lightOf(event) : event)));
+    expect(drawn).toContain('Again');
+    expect(drawn).not.toContain('word word');
   });
 
   it('takes no event twice that streamed while the opening was made, in whatever part of the open it comes, and keeps content that comes before the rest of the open', async () => {
@@ -3214,6 +3245,8 @@ describe('a launch that opens light', () => {
     const invoke = fake.client.invoke;
     fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise<unknown>((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name as never, input as never))) as never;
     const hydrated = store.attach(APP, source);
+    const exit = builder('2026-09-28T09:59:00.000Z').emit('process.exited', { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null }); // of the launch before
+    fake.emit('session.eventBatch', batch([{ ...(exit as SessionEvent), id: `${APP}:zero:9:0` as EventId, seq: 9 }]));
     fake.emit('session.eventBatch', batch(pieces.slice(0, 1)));
     fake.calls.at(-1)!.answer(answer);
     await vi.waitFor(() => expect(source.older!.state.getState().unread).toBe(true));

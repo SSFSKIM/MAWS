@@ -22,7 +22,7 @@ export function useWhole(storeKey: string, what: TurnId | readonly EventId[] | n
     if (what === null) return;
     let shown = true;
     void useTranscriptStore.getState().bringWhole(storeKey, what).then((outcome) => {
-      if (shown && (outcome === 'failed' || outcome === 'too_large')) setEnded({ key, outcome });
+      if (shown && outcome !== 'whole') setEnded({ key, outcome: outcome === 'too_large' ? outcome : 'failed' });
     });
     return () => void (shown = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is what `what` names

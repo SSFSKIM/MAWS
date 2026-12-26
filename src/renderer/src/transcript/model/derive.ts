@@ -112,14 +112,16 @@ function edgeOf(state: TranscriptState): Edge | null {
   if (known !== undefined && known.order === state.order && known.loose === state.loose && known.hidden === state.hidden && known.waiting.every((id) => waits(state.turns.get(id)!))) return known.edge;
   const { unread } = state.cut;
   const waiting: TurnId[] = [];
+  const after = new Map<TurnId | null, EventId>(); // the last such event placed after each turn
+  const unreadIn = (id: TurnId) => holdsUnread(state, id) || after.has(id);
+  // a rewind whose hidden branch is not all read, with what stands after its turns, another rewind too: its row tells
+  // what the branch opened with, and shows it
+  const held = (event: SessionEvent) => unread.has(event.id) || (event.kind === 'boundary.rewind' && (state.hidden?.branches.get(rowId.boundary(event.id))?.turns ?? []).some(unreadIn));
+  for (const event of state.loose) {
+    const place = state.placement.get(event.id);
+    if (place !== undefined && held(event)) after.set(place, event.id); // one placed nowhere draws nothing (`flatten`)
+  }
   const find = (): Omit<Edge, 'hidden'> | null => {
-    // a rewind whose hidden branch is not all read: its row tells what the branch opened with, and shows it
-    const held = (event: SessionEvent) => unread.has(event.id) || (event.kind === 'boundary.rewind' && (state.hidden?.branches.get(rowId.boundary(event.id))?.turns ?? []).some((id) => holdsUnread(state, id)));
-    const after = new Map<TurnId | null, EventId>(); // the last such event placed after each turn
-    for (const event of state.loose) {
-      const place = state.placement.get(event.id);
-      if (place !== undefined && held(event)) after.set(place, event.id); // one placed nowhere draws nothing (`flatten`)
-    }
     for (let turn = state.order.length - 1; turn >= -1; turn -= 1) {
       const id = turn < 0 ? null : state.order[turn]!;
       const loose = after.get(id);
