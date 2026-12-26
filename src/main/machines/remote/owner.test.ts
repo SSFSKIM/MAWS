@@ -57,6 +57,22 @@ describe('a view', () => {
     expect(view.state()).toMatchObject({ state: 'last-known', reason: 'access' });
   });
 
+  it('stops being current when this app lets its subscription go or opens another, until that one’s mark', () => {
+    const { link, view, changed, subscribe } = open();
+    const sink = subscribe();
+    sink.subbed('snapshot', AT);
+    sink.snapshot(AT, {});
+    sink.ready!(AT, []);
+    changed.mockClear();
+    const next = view.subscribe({ session: { lane: 'B', id: 'app-1' } }, silent);
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: null });
+    expect(changed).toHaveBeenCalledTimes(1);
+    link.subs.at(-1)!.sink.subbed('snapshot', AT);
+    link.subs.at(-1)!.sink.ready!(AT, []);
+    next.close();
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: null });
+  });
+
   it('is unverified, never current, on a machine that sends no mark, and unknown while nothing of it came', () => {
     const { link, view, subscribe } = open([]);
     const sink = subscribe();

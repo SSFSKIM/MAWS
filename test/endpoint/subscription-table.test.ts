@@ -143,6 +143,15 @@ describe('the subscription table', () => {
     subs.credit(ch, { t: 'credit', sub: 's1', bytes: 10_000 });
     await settle();
     expect(ch.sent.slice(2).map((x) => x.t)).toEqual(['paused', 'ev']);
+    // The stream opens again with a mark of before still unsent: that one vouches for nothing of the new opening.
+    s.ev({ epoch: 'e', seq: 2 }, { n: 'x'.repeat(20_000) });
+    s.ev({ epoch: 'e', seq: 3 }, { n: 3 });
+    s.ready({ epoch: 'e', seq: 3 });
+    s.subbed('snapshot', { epoch: 'f', seq: 0 });
+    s.snap({ epoch: 'f', seq: 0 }, { queue: 3 }, 'queue');
+    subs.credit(ch, { t: 'credit', sub: 's1', bytes: 100_000 });
+    await settle();
+    expect(ch.sent.slice(4).map((x) => x.t)).toEqual(['ev', 'ev', 'subbed', 'snap']);
   });
 
   it('keeps no more than a small window of stream messages in the channel’s queue, so a control message never waits behind a credited flood', async () => {

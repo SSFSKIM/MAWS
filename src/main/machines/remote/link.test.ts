@@ -1015,6 +1015,22 @@ describe('calls', () => {
     expect(await call).toMatchObject({ ok: false, error: { code: 'offline' } });
   });
 
+  // RW4: what isn't on screen is subscribed again after what is, and the machine knows no subscription before its `sub`
+  it('sends a call that names a subscription after that one’s `sub` on the next channel, whatever waits its turn', async () => {
+    const h = await harness();
+    await settle();
+    h.link.subscribe({ session: { lane: 'A', id: 'shown' } }, sink().s, { first: () => true });
+    const behind = h.link.subscribe({ session: { lane: 'A', id: 'behind' } }, sink().s);
+    void h.link.call('sminos.read', { session: 'behind', sub: behind.id });
+    void h.link.call('session.status', {});
+    h.last().end('carrier');
+    await settle();
+    const order = () => h.last().sent.flatMap((m) => (m.t === 'sub' ? [(m.session as { id: string }).id] : m.t === 'call' ? [m.name] : []));
+    expect(order()).toEqual(['shown', 'session.status']);
+    await advance(1_000);
+    expect(order()).toEqual(['shown', 'session.status', 'behind', 'sminos.read']);
+  });
+
   it('sends a void input as null, so the call is well formed', async () => {
     const h = await harness();
     await settle();

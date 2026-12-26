@@ -81,3 +81,34 @@ it('refuses an answer while the session’s view is not known to be current, wit
   expect(link.acts).toEqual([]);
   lane.stop();
 });
+
+// RW4: two windows show one session, each from its own watch
+it('tells each window its own watch’s view, and judges an answer by the window that gives it', async () => {
+  const link = new FakeLink();
+  link.peers = ['rl2.ready-mark'];
+  const views = new Map<string, string | null>();
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => {
+    const said = payload as { watch: string; view: { state: string } | null };
+    if (name === 'remote.view') views.set(said.watch, said.view?.state ?? null);
+  } });
+  const window = (id: string) => ({ client: { id, onGone: () => () => {} } }) as never;
+  const watch = async (id: string) => ((await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, window(id))) as { value: { watch: string } }).value.watch;
+  const answer = (id: string) => lane.dispatch(link, 'laneA.answer', { appSessionId: S, request: 'rq-1', answer: { kind: 'permission', decision: 'allow' } }, window(id));
+  const opened = (sub: { sink: SubscriptionSink }) => {
+    sub.sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+    sub.sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+    sub.sink.ready!({ epoch: 'e', seq: 1 }, []);
+  };
+  const one = await watch('w1');
+  opened(link.open()[0]);
+  const two = await watch('w2');
+  expect([views.get(one), views.get(two)]).toEqual(['current', 'unknown']);
+  expect(await answer('w2')).toMatchObject({ value: { outcome: 'refused' } });
+  expect(await answer('w1')).toMatchObject({ value: { outcome: 'not_pending' } });
+  opened(link.open()[1]);
+  link.open()[0].sink.ended('unavailable', 'service');
+  expect([views.get(one), views.get(two)]).toEqual(['last-known', 'current']);
+  expect(await answer('w1')).toMatchObject({ value: { outcome: 'refused' } });
+  expect(await answer('w2'), 'the other window’s stands').toMatchObject({ value: { outcome: 'not_pending' } });
+  lane.stop();
+});

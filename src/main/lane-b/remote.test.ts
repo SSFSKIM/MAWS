@@ -934,6 +934,30 @@ describe('the attention feed beside a session’s stream', () => {
     feed.sink.snapshot({ epoch: 'attention:boot', seq: 0 }, items);
     return feed;
   }
+  // RW4: the requests a window draws are the feed's once it was heard, so the session's own mark is not the whole of it
+  it('keeps a session’s view from current, its answers closed, until the feed that gives its requests has caught up on the channel, and says when it can’t', async () => {
+    const l = lab();
+    const sub = await live(l);
+    const feed = fed(l, [asked]);
+    l.link.peers = ['rl2.executor.machine', 'rl2.feeds', 'rl2.ready-mark'];
+    const view = () => (l.of('remote.view').at(-1) as { view: { state: string; missing: string[] } }).view;
+    const answers = () => (l.of('remote.session').at(-1) as { controls: Record<string, { available: boolean }> }).controls.answer.available;
+    const back = () => {
+      l.link.lose();
+      l.link.relink();
+      sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
+      sub.sink.ready!({ epoch: 'L1', seq: 0 }, []);
+    };
+    back();
+    expect([view().state, answers()]).toEqual(['catching-up', false]);
+    feed.sink.subbed('snapshot', { epoch: 'attention:boot', seq: 1 });
+    feed.sink.snapshot({ epoch: 'attention:boot', seq: 1 }, []);
+    expect([view().state, answers()]).toEqual(['current', true]);
+    back();
+    feed.sink.ended('unavailable');
+    expect([view(), answers()]).toEqual([expect.objectContaining({ state: 'current', missing: ['pendingItems'] }), false]);
+  });
+
   const attentionOf = (l: ReturnType<typeof lab>) => l.of('attention.changed').filter((p) => p.appSessionId === APP).map((p) => (p.items as Array<{ id: string }>).map((i) => i.id));
 
   // The question sheet's C6.2 (Z9): a sheet item no listing places goes under a session this app holds open, and only
@@ -1514,6 +1538,26 @@ describe('a history read the link failed to carry', () => {
     await sign(l);
     expect(await answer).toMatchObject({ ok: true });
     expect(reads(l)).toBe(2);
+  });
+
+  it('is not made again once its tab let the session go, and one the loss cut short in an opening’s refusal is answered as the loss', async () => {
+    const l = lab();
+    await live(l);
+    l.link.answers.set('session.events', () => unreachable);
+    const closed = l.cmd('session.events', read);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await closed).toMatchObject({ ok: false });
+    expect(reads(l)).toBeLessThan(6);
+    const before = reads(l);
+    l.setTabs(APP);
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
+    const opening = l.cmd('session.events', read);
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.set('down');
+    expect(await opening).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    expect(reads(l)).toBe(before + 1);
   });
 
   it('answers at once when the link goes down or the machine refuses, and asks nothing more', async () => {

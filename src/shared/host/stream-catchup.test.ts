@@ -61,6 +61,7 @@ function scripted(options: { side?: 'held' } = {}) {
     backlog: (bytes: number) => void (backlog = bytes),
     launch: (id: string) => void (launch = id),
     holdQueue: () => void (holdQueue = true),
+    holding: () => held.length,
     releaseQueue: () => {
       holdQueue = false;
       for (const go of held.splice(0)) go();
@@ -133,6 +134,20 @@ describe('a stream’s ready mark (RW4)', () => {
     s.open();
     await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -queue']));
     s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    expect(s.told.slice(2)).toEqual(['queue', 'ready']);
+  });
+
+  it('drops what a later read of such a part brings when the session has said it meanwhile', async () => {
+    const s = scripted();
+    s.failing.add('session.queue.list');
+    s.open();
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -queue']));
+    s.failing.clear();
+    s.holdQueue();
+    await vi.waitFor(() => expect(s.holding()).toBe(1), { timeout: 3000 });
+    s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    s.releaseQueue();
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(s.told.slice(2)).toEqual(['queue', 'ready']);
   });
 });
