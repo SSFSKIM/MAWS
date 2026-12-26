@@ -1,7 +1,7 @@
 // The side column's strip (UX wave U8b, M2; its execution document's decision 5): the arrows along the
 // tabs, a strip too narrow for its tabs (the tabs not in view go to their icons, the rightmost first, then the tab in view
 // is cut down to 72 px, and only then the row scrolls), a tab's menu, a file's unsaved mark, and the selected tab in view.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_MACHINE } from '../../../../test/support/machine';
@@ -135,6 +135,33 @@ describe('a strip too narrow for its tabs (decision 5)', () => {
     act(() => shownClose.focus()); // the tab in view never folds: its glyph keeps the keyboard
     narrowTo(150);
     expect(document.activeElement).toBe(shownClose);
+  });
+});
+
+describe('a tab dragged along the row', () => {
+  it('dropped past the last tab, lands last', () => {
+    register(probeTool('review').tool, probeTool('files').tool, probeTool('terminal').tool);
+    const tabs = [ref('review:aaaa0001'), ref('files:aaaa0002'), ref('terminal:aaaa0003')];
+    useLayout.setState({
+      panelBySession: new Map([[A, { tabs, activeTabId: tabs[0].id }]]),
+      panelSurfaces: { version: 2, stacks: { [A]: [tabs[0].id] }, pinnedTools: [], contexts: {} },
+    });
+    // tabs of 100 px from x = 0
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.dataset.tabId === undefined ? 0 : [...this.parentElement!.children].indexOf(this) * 100;
+      return { left, right: left + 100, width: 100, top: 0, bottom: 28, height: 28, x: left, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    render(<Strip />);
+    const names = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+    expect(names()).toEqual(['review', 'files', 'terminal']);
+    const carried = new Map<string, string>();
+    const dataTransfer = { effectAllowed: 'all', dropEffect: 'none', setData: (type: string, value: string) => void carried.set(type, value), getData: (type: string) => carried.get(type) ?? '', setDragImage: () => {} };
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'review' }), { dataTransfer });
+    // happy-dom's DragEvent carries no pointer position
+    const drop = createEvent.drop(screen.getByRole('tablist'), { dataTransfer });
+    Object.defineProperty(drop, 'clientX', { value: 290 });
+    fireEvent(screen.getByRole('tablist'), drop);
+    expect(names()).toEqual(['files', 'terminal', 'review']);
   });
 });
 

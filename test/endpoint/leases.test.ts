@@ -90,6 +90,20 @@ describe('a lease decided again', () => {
     expect(leases.lease(client, 'lease-1')).toBe('art-1');
   });
 
+  it('closes a lease revoked while a grant of it was being made: the grant predates the change, so it is decided again', async () => {
+    let grant!: () => void;
+    const { leases, channel, client, closes, drop } = setup((n) =>
+      n === 1 ? new Promise<Decision>((resolve) => (grant = () => resolve({ ok: true }))) : Promise.resolve({ ok: false, reason: 'grade' }),
+    );
+    leases.opened(channel, 'art-1', 'lease-1');
+    await until(() => grant !== undefined, 'the first decision asked');
+    drop(); // the member's access taken away while the grant was being made
+    grant();
+    await until(() => closes.length === 1, 'the close');
+    expect(closes[0]).toEqual({ input: { leaseId: 'lease-1' }, client });
+    expect(leases.lease(client, 'lease-1')).toBeNull();
+  });
+
   it('closes a lease a refusal no change has overtaken, in the step it is decided, under the channel’s ref', async () => {
     const { leases, channel, client, closes } = setup(async () => ({ ok: false, reason: 'grade' }));
     leases.opened(channel, 'art-1', 'lease-1');
