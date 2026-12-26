@@ -606,7 +606,7 @@ export function recording(channel: MachineChannel): { channel: MachineChannel; a
     },
     machine: channel.machine,
     send: (message) => {
-      if (message.t === 'act') acts.push(structuredClone(message.action as Action));
+      if (!('packed' in message) && message.t === 'act') acts.push(structuredClone(message.action as Action));
       return channel.send(message);
     },
     onMessage: (listener) => channel.onMessage(listener),

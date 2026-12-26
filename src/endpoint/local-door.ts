@@ -31,7 +31,7 @@
 // are as above, the ledger's intake (grants.ts) verifying the grant again under the head it lands under. `call` answers
 // `endpoint.grants` too, as the machine's owners' member: every member's entry (grants.ts). Everything else outside
 // `record.*` stays refused.
-import { isAction, verifyGrant, type Action, type ActMessage, type Certificates, type EndpointMessage, type Grant, type OrgState, type Signed } from 'org-protocol';
+import { isAction, verifyGrant, type Action, type ActMessage, type Certificates, type EndpointMessage, type Grant, type OrgState, type PackedMessage, type Signed } from 'org-protocol';
 import { endableClientRef } from '@shared/ipc/client';
 import type { RemoteChannel } from './channels';
 import { ENDPOINT_GRANTS, isGrantsInput, isPolicyInput, RECORD_ACTS, RECORD_POLICY } from './offers';
@@ -116,7 +116,7 @@ export class LocalDoor {
         close('answered');
         resolve(outcome);
       };
-      const send = (message: EndpointMessage): boolean => {
+      const send = (message: EndpointMessage | PackedMessage): boolean => { // RW5: none comes packed, for the door lists nothing
         if (closed) return false;
         const m = message as unknown as Record<string, unknown>;
         if (m.t === 'ack' && m.state === 'refused') settle(refused(String(m.reason)));

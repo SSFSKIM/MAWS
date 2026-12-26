@@ -29,9 +29,9 @@ function channel(options: { hold?: boolean } = {}): RemoteChannel & { sent: Endp
     capabilities: [],
     closed: false,
     sent,
-    send: (message) => (sent.push(message), true),
+    send: (message) => (sent.push(message as EndpointMessage), true),
     transmit: (message) => {
-      sent.push(message);
+      sent.push(message as EndpointMessage);
       return options.hold ? new Promise<boolean>((resolve) => waiting.push(() => resolve(true))) : Promise.resolve(true);
     },
     flush: () => {
