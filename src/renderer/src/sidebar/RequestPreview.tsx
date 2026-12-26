@@ -8,7 +8,7 @@
 // nothing, because keyboard approval belongs to the focused session pane or Overview card alone (§5.1, binding).
 import { useRef, type MouseEvent, type PointerEvent } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
-import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
+import { headingOf, type AttentionTone } from '@shared/attention/headings';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
