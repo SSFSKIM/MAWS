@@ -3,11 +3,13 @@
 // through the session's controls port and hand it here, on every route. A Stop still out after 300 ms makes the button
 // read "Stopping…", disabled, until every Stop out for the session has settled: on another machine an act made while the
 // link is down waits under the link's hold for up to a minute, and a button that kept reading Stop would invite more
-// presses, each another held act. A failed one shows one notice per session, the mechanism End and Resume use: for a
+// presses, each another held act. There the press shows at once (MAWS #1080, RW4), since nothing else can change before a
+// round trip, and stays so past the machine's answer until the turn's end is heard, which comes after it. A failed one shows one notice per session, the mechanism End and Resume use: for a
 // session on another machine main's own sentence (UC-7.5, worded by main for the lane's interrupt, the pending sentence
 // included), on this Mac and on a socket-linked machine "Not stopped: " and the error. One decision closes every Stop,
 // the button's and the shortcuts' alike: none is made while one is out for the session, or while its machine is offline
 // (the button reads so; Esc and ⌘. send nothing).
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult } from '@shared/ipc/schema';
@@ -16,18 +18,22 @@ import { isOverRl2 } from './remote-session';
 import { offlineActs, remoteStandingOf } from './remote-standing';
 
 export const STOPPING_AFTER_MS = 300;
+/** How long after another machine took a Stop its turn may still be seen to run before the button reads Stop again. */
+export const TURN_END_MS = 2_000;
 
-const useStops = create<{ stopping: ReadonlySet<AppSessionId> }>()(() => ({ stopping: new Set() }));
+type Phase = 'out' | 'taken'; // not settled; or settled as done on another machine, whose turn's end is not heard yet
+const useStops = create<{ stopping: ReadonlyMap<AppSessionId, Phase> }>()(() => ({ stopping: new Map() }));
 const out = new Map<AppSessionId, number>(); // the Stops out per session
 
-const shown = (appSessionId: AppSessionId, on: boolean) =>
+const shown = (appSessionId: AppSessionId, phase: Phase | null) =>
   useStops.setState((s) => {
-    if (s.stopping.has(appSessionId) === on) return s;
-    const stopping = new Set(s.stopping);
-    if (on) stopping.add(appSessionId);
+    if ((s.stopping.get(appSessionId) ?? null) === phase) return s;
+    const stopping = new Map(s.stopping);
+    if (phase !== null) stopping.set(appSessionId, phase);
     else stopping.delete(appSessionId);
     return { stopping };
   });
+const untaken = (appSessionId: AppSessionId) => (useStops.getState().stopping.get(appSessionId) === 'taken' ? shown(appSessionId, null) : undefined);
 
 /** A failed Stop's sentence on the session's route. */
 export const stopFailedWords = (appSessionId: AppSessionId, message: string): string => (isOverRl2(appSessionId) ? message : `Not stopped: ${message}`);
@@ -36,7 +42,8 @@ export const stopFailedWords = (appSessionId: AppSessionId, message: string): st
 export const stopOpen = (appSessionId: AppSessionId): boolean => !out.has(appSessionId) && offlineActs(remoteStandingOf(appSessionId)) === null;
 
 /**
- * Makes one Stop, if one may go now (`stopOpen`), and follows it: "Stopping…" past 300 ms, one notice if it fails.
+ * Makes one Stop, if one may go now (`stopOpen`), and follows it: "Stopping…" past 300 ms (at once on another machine),
+ * one notice if it fails.
  * `interrupt` makes it through the session's controls port.
  */
 export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<CommandResult<'session.interrupt'>> | undefined): void {
@@ -44,14 +51,17 @@ export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<
   const act = interrupt();
   if (act === undefined) return;
   out.set(appSessionId, (out.get(appSessionId) ?? 0) + 1);
-  const timer = setTimeout(() => (out.has(appSessionId) ? shown(appSessionId, true) : undefined), STOPPING_AFTER_MS);
+  const remote = isOverRl2(appSessionId);
+  const timer = remote ? undefined : setTimeout(() => (out.has(appSessionId) ? shown(appSessionId, 'out') : undefined), STOPPING_AFTER_MS);
+  if (remote) shown(appSessionId, 'out');
   const settled = (failure: string | null) => {
     clearTimeout(timer);
     const left = (out.get(appSessionId) ?? 1) - 1;
     if (left > 0) out.set(appSessionId, left);
     else {
       out.delete(appSessionId);
-      shown(appSessionId, false);
+      shown(appSessionId, remote && failure === null ? 'taken' : null);
+      if (remote) setTimeout(() => untaken(appSessionId), TURN_END_MS);
     }
     if (failure !== null) toast({ id: `stop-failed:${appSessionId}`, level: 'warning', text: stopFailedWords(appSessionId, failure), actions: [], dismissible: true });
   };
@@ -61,11 +71,17 @@ export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<
   );
 }
 
-/** Whether a Stop for the session has been out for more than 300 ms and has not settled. */
-export const useStopping = (appSessionId: AppSessionId): boolean => useStops((s) => s.stopping.has(appSessionId));
+/** Whether the session's Stop reads "Stopping…"; `running`: whether its turn is seen to run. */
+export function useStopping(appSessionId: AppSessionId, running: boolean): boolean {
+  const phase = useStops((s) => s.stopping.get(appSessionId) ?? null);
+  useEffect(() => {
+    if (phase === 'taken' && !running) untaken(appSessionId); // the turn ended: the next one's Stop is its own
+  }, [appSessionId, phase, running]);
+  return phase === 'out' || (phase === 'taken' && running);
+}
 
 /** For tests: no Stop out. */
 export function resetStops(): void {
   out.clear();
-  useStops.setState({ stopping: new Set() });
+  useStops.setState({ stopping: new Map() });
 }

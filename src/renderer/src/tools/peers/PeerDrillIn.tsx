@@ -358,7 +358,7 @@ function Field({ peer, label, text, busy, write, send }: { peer: Peer; label: st
   const engineTurn = useSessions((s) => s.engine.get(peer.target)?.turn ?? null);
   const turn = controls?.turn() ?? null;
   const running = turn !== null ? turn.running : engineTurn !== null;
-  const stopping = useStopping(peer.target); // a Stop out past 300 ms
+  const stopping = useStopping(peer.target, running);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
