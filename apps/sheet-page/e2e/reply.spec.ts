@@ -101,7 +101,7 @@ test('answers a message from the page: the session gets the words, and its other
     const prompted = () => {
       const read = new DatabaseSync(file, { readOnly: true });
       try {
-        return String((read.prepare('SELECT person_facts FROM sessions WHERE engine_session_id = ?').get(SESSION) as { person_facts: string | null }).person_facts).includes('ab12cd34');
+        return String((read.prepare('SELECT person_facts FROM sessions WHERE engine_session_id = ?').get(SESSION) as { person_facts: string | null }).person_facts).includes('repliedAfter');
       } finally {
         read.close();
       }
