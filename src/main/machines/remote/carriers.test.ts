@@ -184,4 +184,27 @@ describe('the relay socket', () => {
     expect(ends).toEqual(['one carrier', 'two carrier']);
     await expect(relay.dial()).rejects.toThrow(/closed/);
   });
+
+  it('closes at the hub a channel abandoned before the hub answered its open', async () => {
+    const hub = await serve();
+    const relay = await openRelaySocket(hub.url, {});
+    const [socket] = await until(() => (hub.sockets.length === 1 ? hub.sockets : null));
+    const frames: NonNullable<ReturnType<typeof decodeChannelFrame>>[] = [];
+    socket.on('message', (data) => void frames.push(decodeChannelFrame(new Uint8Array(data as Buffer))!));
+    const abandoned = await relay.dial();
+    const kept = await relay.dial();
+    abandoned.send(new Uint8Array([10]));
+    kept.send(new Uint8Array([20]));
+    kept.send(new Uint8Array([21])); // queued: goes out once the hub answers, after whatever the abandoned one sent
+    abandoned.close();
+    await until(() => frames.length === 2);
+    const [tagAbandoned, tagKept] = frames.splice(0).map((f) => f.channel);
+    socket.send(encodeChannelFrame('open', 700, tagBytes(tagAbandoned)), { binary: true });
+    socket.send(encodeChannelFrame('open', 701, tagBytes(tagKept)), { binary: true });
+    await until(() => frames.some((f) => f.channel === 701));
+    expect(frames.map((f) => [f.type, f.channel])).toEqual([
+      ['close', 700],
+      ['data', 701],
+    ]);
+  });
 });

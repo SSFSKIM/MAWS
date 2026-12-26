@@ -92,4 +92,11 @@ describe('the launch\'s rows', () => {
     expect(spawnRowOf(rows)).toMatchObject({ bin: '/x/claude', sessionId: 'eng-1', envKeys: ['PATH'] });
     expect(spawnRowOf(rows)).not.toHaveProperty('route'); // P5 O7 M9: a row with none launched its legacy route
   });
+
+  // The file is read 1 MiB at a time, the last read a short one
+  it('reads a journal longer than one read of it: every row once, in order', () => {
+    const writer = new JournalWriter(dir, 'launch01', { maxBytes: 64 * 1024 * 1024 });
+    for (let i = 0; i < 13; i += 1) writer.row('in', { type: 'system', subtype: 'status', n: i, pad: 'x'.repeat(100_000) });
+    expect([...launchRows(dir, 'launch01')].map((r) => r.frame.n)).toEqual(Array.from({ length: 13 }, (_, i) => i));
+  });
 });

@@ -2,7 +2,7 @@
 // bounds a connection when the machine doesn't answer, how one the machine ended is closed, and what ends a forward
 // (the link's end, a renewal that fails its grade).
 import { connect, type Socket } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CommandResult, CommandName } from '@shared/ipc/schema';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import { listenLoopback, type LocalListener } from '../forwards';
@@ -15,6 +15,7 @@ const FAILED_GRADE: ActOutcome = { state: 'failed', error: { code: 'grade', mess
 
 const stops: Array<() => void> = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const stop of stops.splice(0)) stop();
 });
 
@@ -100,6 +101,21 @@ describe('forwarded ports (P5 O7 M3)', () => {
     await client(port);
     await until(() => l.link.streams.length === FORWARD_WAITING_MAX + 1);
   }, 15_000);
+
+  // A dev server's hot-reload socket or event stream stays open for hours: the bound is on the wait for its stream alone
+  it('keeps a connection whose stream opened past forwardWaitMs, still carrying what the machine sends', async () => {
+    const l = lab({ forwardWaitMs: 15_000 });
+    const port = localPort(await l.open());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { seen } = await client(port);
+    await vi.waitFor(() => expect(l.link.streams).toHaveLength(1));
+    const { sink } = l.link.streams[0];
+    sink.opened({ credit: 1 << 20 });
+    vi.advanceTimersByTime(60_000);
+    sink.data(0, new TextEncoder().encode('reload'));
+    await vi.waitFor(() => expect(seen.data !== '' || seen.closed).toBe(true));
+    expect(seen).toEqual({ data: 'reload', ended: false, closed: false });
+  });
 
   it('closes a connection the machine ended once what it holds is written, though its peer never ends its side', async () => {
     const l = lab();

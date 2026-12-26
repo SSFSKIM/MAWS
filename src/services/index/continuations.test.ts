@@ -196,6 +196,16 @@ describe('the index continues a session on one record', () => {
       expect(raw().get<{ first_prompt: string }>('SELECT first_prompt FROM sessions WHERE app_id = ?', record.appId)!.first_prompt).toBe('how it began');
     });
 
+    it('the person\'s rename, over an engine title the successor does not carry, until a terminal rename there', () => {
+      const { record } = s().upsertFromSummary(at(X, { customTitle: 'the engine\'s' }));
+      s().update(record.appId, { title: { text: 'mine', source: 'user' } });
+      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
+      s().upsertFromSummary(at(Y, { customTitle: null }));
+      expect(s().get(record.appId)!.title.text).toBe('mine');
+      s().upsertFromSummary(at(Y, { customTitle: 'renamed in the terminal', size: 900 }));
+      expect(s().get(record.appId)!.title.text).toBe('renamed in the terminal');
+    });
+
     it('the family: a fork of X born before the move stays the continued row\'s fork, and the row keeps X\'s birth time', () => {
       const { record } = s().upsertFromSummary(at(X, { birthtimeMs: 1_000 }));
       const fork = (s().upsertFromSummary(at(F, { birthtimeMs: 2_000 }))).record;

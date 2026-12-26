@@ -483,6 +483,23 @@ describe('a card the pointer crosses as it opens or closes', () => {
     expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
   });
 
+  it('opens nothing for a row the pointer swept across, leaving before the delay ran out', async () => {
+    vi.useFakeTimers();
+    render(
+      <SidebarHoverCard label="Row card" content={<p>card body</p>}>
+        <a href="#row">row</a>
+      </SidebarHoverCard>,
+    );
+    const row = screen.getByText('row');
+    fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 80, clientY: 1 });
+    fireEvent.pointerLeave(row, { pointerType: 'mouse' });
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
+  });
+
   // Radix's blur dropped its own pending open; the movement's delay is dropped the same way. A row the pointer moved onto
   // and clicked, then Tab out before the delay with the pointer still on it: no card over what took the focus
   it('drops the delay a movement armed when its row loses focus', async () => {
