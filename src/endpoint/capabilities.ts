@@ -135,4 +135,8 @@ export const ENDPOINT_CAPABILITIES = [
   // {reason: 'service'}` until its next `ready`. A device takes a view as current only on a `ready`; one from an
   // endpoint that doesn't list it stays unverified, and acts as before.
   'rl2.ready-mark', // READY_MARK_CAPABILITY
+  // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
+  // sends (sealed-channel.ts), so that what is large holds back nothing small. This endpoint reads `as` on a `call` and a
+  // `sub`: the class its answer or its state goes in.
+  'rl2.paced', // PACED_CAPABILITY
 ] as const;

@@ -143,6 +143,7 @@ export function documentPlane(ctx: { documents: DocumentChannels; dispatch: Endp
 }
 
 class DocumentStream extends Stream {
+  protected override readonly sendClass = 'live';
   /** The bytes sent the device so far: the next chunk's offset. */
   #out = 0;
   /** The device's bytes taken so far: its next chunk's offset. */

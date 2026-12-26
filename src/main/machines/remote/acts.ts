@@ -38,7 +38,7 @@
 //   first, a reseal), but a query, which carries only the opId to the same executor, goes without it: an act a copy of
 //   which went out before its peer rolled back is asked about there, never resealed, and settled by that executor's
 //   ledger alone.
-import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type RefusalReason, type RequestDigest } from '../../../../apps/org-protocol/src/index.ts';
+import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type RefusalReason, type RequestDigest, type SendAs } from '../../../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
 import { fromWire, needsCodec, toWire } from '@shared/host/json-bytes';
@@ -100,7 +100,9 @@ export interface ActTableDeps {
   /** The session's signed-in state when an act is built and signed; null signed out. */
   signedIn(): SignedIn | null;
   /** Sends on the current channel; false when none is current. */
-  send(message: DeviceMessage): boolean;
+  send(message: DeviceMessage, as?: SendAs): boolean;
+  /** RW7: whether something of `flow` still waits to go on the current channel (a large act takes its turn). */
+  waits?(flow: string): boolean;
   /** Whether a channel is current (the link `up`, or within its grace on a fresh channel). */
   current(): boolean;
   /** The capabilities the current channel's peer listed in `h2`; null while none is current. */
@@ -159,6 +161,13 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
 const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY]);
+/**
+ * RW7 (X6): how an act goes on a paced channel, and a query of it, which must never pass it (the ledger would answer that
+ * it was not received, and refuse it when it came). A session's acts keep their order, large or small; an upload's part
+ * is its own flow, and bulk.
+ */
+const sendAs = ({ action: { action, session }, opId }: Entry): SendAs => (action === 'files.upload' ? { flow: `act:${opId}`, as: 'bulk' } : { flow: `act:${session ?? ''}`, as: 'live' });
+
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;
 
@@ -442,8 +451,8 @@ export class ActTable {
   }
 
   /** One message on the current channel, counted while `onCurrent` runs. */
-  #send(message: DeviceMessage): boolean {
-    const sent = this.#deps.send(message);
+  #send(message: DeviceMessage, entry: Entry): boolean {
+    const sent = this.#deps.send(message, sendAs(entry));
     if (sent && this.#written !== null) {
       this.#written.messages += 1;
       this.#written.bytes += Buffer.byteLength(JSON.stringify(message), 'utf8');
@@ -627,7 +636,7 @@ export class ActTable {
     this.#clearTimers(entry);
     if (!this.#offered(entry, 'copy')) return;
     if (!entry.signed) entry.action = { ...entry.action, ...(reseal ? { nonce: random(NONCE_BYTES) } : {}), created: new Date(this.#deps.now()).toISOString() };
-    if (!this.#send({ t: 'act', action: entry.action })) {
+    if (!this.#send({ t: 'act', action: entry.action }, entry)) {
       if (!entry.outstanding) this.#armWindow(entry);
       return;
     }
@@ -635,10 +644,12 @@ export class ActTable {
     entry.here = true;
     entry.acked = false;
     this.#progress(entry, entry.ambiguous ? 'unknown' : 'sent');
-    this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, () => {
+    const overdue = () => {
+      if (this.#deps.waits?.(sendAs(entry).flow) === true) return this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, overdue); // nothing can answer it yet
       entry.ambiguous = true;
       this.#query(entry);
-    });
+    };
+    this.#after(entry, this.#deps.timing.ACK_TIMEOUT_MS, overdue);
   }
 
   /** Asks the executor's ledger, now if a channel is current, else at the next one. */
@@ -647,7 +658,7 @@ export class ActTable {
     this.#progress(entry, 'unknown');
     if (this.#deps.now() - Date.parse(entry.opCreated) > OP_HORIZON_S * 1000) return this.#settle(entry, { state: 'unknown', reason: 'expired' });
     if (!this.#deps.current() || !this.#offered(entry, 'query')) return;
-    if (this.#send({ t: 'query', opId: entry.opId, opCreated: entry.opCreated, executor: entry.executor })) entry.querying = true;
+    if (this.#send({ t: 'query', opId: entry.opId, opCreated: entry.opCreated, executor: entry.executor }, entry)) entry.querying = true;
   }
 
   #requery(entry: Entry): void {

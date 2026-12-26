@@ -47,6 +47,10 @@ export const DEVICE_CAPABILITIES = [
   // stopped answering (`paused {reason: 'service'}`), read by the machine's owner (owner.ts), which takes a view of a
   // machine that didn't list it as unverified.
   'rl2.ready-mark',
+  // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
+  // sends (sealed-channel.ts), so that what is large holds back nothing small. The device then says the class of what it
+  // asks (`as` on a `call` and a `sub`).
+  'rl2.paced', // PACED_CAPABILITY
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 

@@ -3,7 +3,7 @@
 // output queued under the device's credit and sent through the channel's stream window, its input under the endpoint's
 // credit, the hold a re-check puts on both, and its end. A plane says what it does at each of those (`queued`,
 // `drained`, `closed`, `input`, `control`); streams.ts admits, routes and re-checks.
-import { STREAM_CHUNK_BYTES, STREAM_CREDIT_MAX, type EndpointMessage, type StreamBrowserOpened, type StreamControlMessage, type StreamDataMessage, type StreamRefusal } from 'org-protocol';
+import { STREAM_CHUNK_BYTES, STREAM_CREDIT_MAX, type EndpointMessage, type SendAs, type SendClass, type StreamBrowserOpened, type StreamControlMessage, type StreamDataMessage, type StreamRefusal } from 'org-protocol';
 import type { StreamBinding } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { StreamSource, StreamWindow } from './stream-window';
@@ -59,6 +59,8 @@ type Queued = { offset: number; bytes: Uint8Array } | { close: string };
 
 /** One stream of one channel: its output queue under the device's credit, and its input under the endpoint's. */
 export abstract class Stream implements StreamSource {
+  /** RW7 (X6): its class. What a page or a forwarded port carries can be large; a terminal's and a document's say otherwise. */
+  protected readonly sendClass: SendClass = 'bulk';
   /** Answered `streamOpened`: data flows. */
   opened = false;
   /** P5 O7 M5b: a read open's authorization, asked again at its re-checks; null for one opened under an act. */
@@ -95,6 +97,10 @@ export abstract class Stream implements StreamSource {
     return this.#ended || this.channel.closed;
   }
 
+  get sendAs(): SendAs {
+    return { flow: `stream:${this.id}`, as: this.sendClass, stream: true };
+  }
+
   get backlog(): number {
     return this.#backlog;
   }
@@ -116,7 +122,7 @@ export abstract class Stream implements StreamSource {
   open(fields: { pty?: Record<string, unknown>; http?: { status: number; headers: Record<string, string> }; browser?: StreamBrowserOpened }): void {
     this.opened = true;
     this.#inputCredit = STREAM_INPUT_CREDIT;
-    this.channel.send({ t: 'streamOpened', id: this.id, ...fields, credit: STREAM_INPUT_CREDIT } as EndpointMessage);
+    this.channel.send({ t: 'streamOpened', id: this.id, ...fields, credit: STREAM_INPUT_CREDIT } as EndpointMessage, this.sendAs);
   }
 
   /** Output at `offset`, queued for the device's credit. */
@@ -220,7 +226,7 @@ export abstract class Stream implements StreamSource {
   /** The stream ends now with `reason`, told to the device unless `reason` is null (the device closed it, or its channel). */
   end(reason: string | null): void {
     if (this.#ended) return;
-    if (reason !== null && !this.channel.closed) this.channel.send({ t: 'streamClose', id: this.id, reason });
+    if (reason !== null && !this.channel.closed) this.channel.send({ t: 'streamClose', id: this.id, reason }, this.sendAs);
     this.#finish();
   }
 

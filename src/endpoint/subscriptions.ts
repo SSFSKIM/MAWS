@@ -46,7 +46,7 @@
 // P5 O15 M2b §H: each `subbed` queued is a line with its mode, its position, the cursor its `sub` asked from and the
 // milliseconds since the table received that `sub` (§F's `J`), in the forms the app's own `subbed` line writes, so the
 // two can be paired.
-import { isMachineFeedSub, MESSAGE_MAX_BYTES, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
+import { isMachineFeedSub, MESSAGE_MAX_BYTES, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type RefusalReason, type SendAs, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
 import type { AuthorizeRequest, Decision, Who } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -165,6 +165,11 @@ export class Subscription implements StreamSource {
     return this.#ended || this.channel.closed;
   }
 
+  /** RW7 (X6): the state of a view that is not on screen goes with the bulk; what happens in it, and what is, does not. */
+  get sendAs(): SendAs {
+    return { flow: `sub:${this.id}`, as: this.message.as === 'bulk' && this.#out[0]?.message.t === 'snap' ? 'bulk' : 'live', stream: true };
+  }
+
   /** The stream's bytes queued and not yet sent. */
   get backlog(): number {
     return this.#backlog;
@@ -273,7 +278,7 @@ export class Subscription implements StreamSource {
 
   /** A control message, now: never behind the stream. */
   control(message: EndpointMessage): void {
-    if (!this.ended) this.channel.send(message);
+    if (!this.ended) this.channel.send(message, this.sendAs);
   }
 
   /** A snapshot is part sent: its first page went and its last hasn't, so it can't be cut (P5 O7 M6). */
@@ -297,7 +302,7 @@ export class Subscription implements StreamSource {
     if (this.#ended) return;
     this.#ended = true;
     this.#drop();
-    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason, ...(why === undefined || !this.marked ? {} : { why }) });
+    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason, ...(why === undefined || !this.marked ? {} : { why }) }, this.sendAs);
     this.#over(this);
   }
 

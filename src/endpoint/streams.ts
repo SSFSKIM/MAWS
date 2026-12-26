@@ -157,6 +157,7 @@ type InputRecord = { epoch: string; next: number; carry: Uint8Array; chain: Prom
 const OUTCOME_UNKNOWN = new Set(['timeout', 'host_unavailable']);
 
 class PtyStream extends Stream {
+  protected override readonly sendClass = 'live';
   /** The next output offset the device is owed; earlier bytes of a frame are trimmed. */
   sent = 0;
   /** Frames that came while the ring was read, applied after it. */

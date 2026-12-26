@@ -44,6 +44,7 @@ import {
   type OrgView,
   type QueryMessage,
   type Right,
+  type SendAs,
   type SubMessage,
   type UnsubMessage,
 } from 'org-protocol';
@@ -67,14 +68,19 @@ export interface RemoteChannel {
   /** P5 O7 M5a: what the device listed in its `h1` (`rl2.bytes`: bytes.ts). */
   readonly capabilities: readonly string[];
   readonly closed: boolean;
-  /** Sends `message` after everything sent before it; false once the channel is closed. */
-  send(message: EndpointMessage): boolean;
+  /**
+   * Sends `message`; false once the channel is closed. It goes after everything sent before it, or, on a paced channel
+   * (RW7), after what was sent before it `as` its flow: what is large waits its turn there, what is small goes at once.
+   */
+  send(message: EndpointMessage, as?: SendAs): boolean;
   /**
    * `send`, resolved once the message is sealed onto the carrier and the carrier has room again (its send buffer under
    * its soft cap, send-buffer.ts), or the carrier has ended; false: the channel closed first. It never rejects. A subscription's stream goes
    * through it (stream-window.ts), so the channel's queue, and the socket under it, hold only a window of the stream.
    */
-  transmit(message: EndpointMessage): Promise<boolean>;
+  transmit(message: EndpointMessage, as?: SendAs): Promise<boolean>;
+  /** RW7: both sides pace the channel (X6): how long the device has taken nothing of what is on its way. */
+  readonly paced?: { readonly stalledMs: number } | null;
   close(reason: string): void;
   /**
    * Ends the carrier under the channel at once, with no sealed close: for a send that never completes, behind which a
@@ -139,6 +145,8 @@ export type ChannelsContext = {
 };
 
 export const PING_MS: readonly [number, number] = [5000, 7000];
+/** RW7: what waits its turn on a paced channel, at most: answers asked for faster than the device takes them end it. */
+export const UNSENT_MAX_BYTES = 32 * 1024 * 1024;
 
 type Entry = {
   remote: Remote;
@@ -195,17 +203,25 @@ class Remote implements RemoteChannel {
     return this.#channel.closed;
   }
 
-  send(message: EndpointMessage): boolean {
+  get paced(): { readonly stalledMs: number } | null {
+    return this.#channel.paced;
+  }
+
+  send(message: EndpointMessage, as?: SendAs): boolean {
     if (this.#channel.closed) return false;
-    this.#channel.send(message).catch((error: unknown) => {
+    this.#channel.send(message, as).catch((error: unknown) => {
       if (!this.#channel.closed) this.#log(`endpoint: a \`${message.t}\` could not be sent on channel ${this.key}: ${(error as Error).message}`);
     });
+    if ((this.#channel.paced?.held ?? 0) > UNSENT_MAX_BYTES) {
+      this.#log(`endpoint: channel ${this.key} holds more than ${UNSENT_MAX_BYTES} bytes its device hasn't taken; ended`);
+      this.close('overflow');
+    }
     return true;
   }
 
-  transmit(message: EndpointMessage): Promise<boolean> {
+  transmit(message: EndpointMessage, as?: SendAs): Promise<boolean> {
     if (this.#channel.closed) return Promise.resolve(false);
-    return this.#channel.send(message).then(
+    return this.#channel.send(message, as).then(
       async () => {
         await this.#io.writable?.();
         return true;

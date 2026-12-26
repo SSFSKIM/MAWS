@@ -1,0 +1,223 @@
+// What a sealed channel sends next (RW7, contract X6; docs/doperpowers/specs/2026-12-27-rw7-report.md). A channel is one
+// connection, so whatever is handed to it is ahead of everything after: one large answer handed over whole holds the
+// next keystroke for as long as the slowest link on the way takes to carry it, and no priority given later passes it. So
+// the bytes wait here, in flows, and go to the connection only as fast as the other end says it took them.
+//
+// Classes. `live` (text, terminal bytes, the opening of what is on screen) goes before `bulk` (history, diffs, uploads,
+// forwarded bytes), and bulk has a turn after every LIVE_TURNS of live, so neither stops. Within a class the flows take
+// turns, each of about one part. What is small and no stream's (a control, an act, a receipt) never comes here
+// (sealed-channel.ts): it goes at once.
+//
+// Order. A flow is one action's or one stream's messages, and goes in its order whatever their classes. Between two flows
+// there is no order.
+//
+// The window. The other end says how many of these bytes it has taken (`took`). What is out and not yet taken is bounded
+// by a window that is set by the delay it adds: the time from a part's going to its `took`, against the shortest such
+// time lately. Up to TARGET_MS over that, what the window holds is moving; past it, it is standing in a queue that the
+// next keystroke would have to wait out, wherever on the way that queue is: this socket, the kernel's, the hub, the
+// reader. So the window follows any route's speed with nothing to configure, and an end that stops reading stops being
+// sent to.
+
+export type SendClass = 'live' | 'bulk';
+
+/** How much longer than the route's own time a part sent within the window may take. */
+export const TARGET_MS = 15;
+/** The window's bounds; it starts at WINDOW_START. */
+export const WINDOW_MIN = 16 * 1024;
+export const WINDOW_START = 96 * 1024;
+export const WINDOW_MAX = 4 * 1024 * 1024;
+/** A part's bounds: a sixteenth of the window between them. A message no longer than the least is never cut. */
+export const PART_MIN = 8 * 1024;
+export const PART_MAX = 128 * 1024;
+/** The messages of one class part sent at once, at most: the other end holds what has come of each. */
+export const BEGUN_MAX = 8;
+/** Past the window, what live may still send: a keystroke's echo doesn't wait for bulk's bytes to be taken. */
+const LIVE_BEYOND = 16 * 1024;
+/** Bulk that waits gets a turn after this many of live. */
+const LIVE_TURNS = 4;
+/** The shortest time is kept for this long to twice this long: a route may change under a connection. */
+const SHORTEST_MS = 10_000;
+
+/** The end that reads says at once that it took this much or more; less, after TAKEN_MS. */
+export const TAKEN_AT_ONCE = PART_MIN;
+export const TAKEN_MS = 100;
+
+/** One frame to send: a whole message, or the part of one from `at`. */
+export type Piece = { id: number; flow: string; bytes: Uint8Array; at: number; total: number };
+
+type Message = { bytes: Uint8Array; id: number; at: number; as: SendClass; done(): void; gone(): void };
+type Flow = { name: string; queue: Message[] };
+/** The flows of a class that wait, in turn order, and how many have a message part sent. */
+type Turns = { flows: Flow[]; begun: number };
+
+export class SendScheduler {
+  readonly #out: (piece: Piece) => number;
+  readonly #now: () => number;
+  readonly #flows = new Map<string, Flow>();
+  readonly #turns: Record<SendClass, Turns> = { live: { flows: [], begun: 0 }, bulk: { flows: [], begun: 0 } };
+  #liveTurns = 0;
+  #held = 0;
+  #nextId = 0;
+  #ended = false;
+  // The window, in the bytes of sealed frames.
+  #sent = 0;
+  #taken = 0;
+  #window = WINDOW_START;
+  #starting = true;
+  /** The frames out: where each ends, when it went, and whether its time says something (the other end answers a small one late). */
+  readonly #going: Array<{ end: number; at: number; timed: boolean }> = [];
+  /** A round: until the bytes out when it began are taken. Its shortest time, and whether the window held anything back. */
+  #round = { end: 0, shortest: Infinity, limited: false };
+  #shortest = { from: -Infinity, now: Infinity, before: Infinity };
+  /** For one round, less than the window goes, so that the route's own time shows. */
+  #draining = false;
+  #movedAt = 0;
+
+  /** `out` seals and sends one frame, and answers its size. */
+  constructor(out: (piece: Piece) => number, now: () => number = () => performance.now()) {
+    this.#out = out;
+    this.#now = now;
+  }
+
+  /** The bytes that wait here. */
+  get held(): number {
+    return this.#held;
+  }
+
+  /** How long the other end has taken nothing of what is out; 0 while nothing is. */
+  get stalledMs(): number {
+    return this.#sent === this.#taken ? 0 : this.#now() - this.#movedAt;
+  }
+
+  /** Whether something of `flow` still waits, so that the flow's next message goes behind it. */
+  waits(flow: string): boolean {
+    return this.#flows.has(flow);
+  }
+
+  /** Queues a message behind its flow's; resolves once all of it went, and rejects when it never will. */
+  push(bytes: Uint8Array, name: string, as: SendClass): Promise<void> {
+    if (this.#ended) return Promise.reject(new Error('ended'));
+    return new Promise((done, fail) => {
+      const message: Message = { bytes, id: this.#nextId++, at: 0, as, done, gone: () => fail(new Error('ended')) };
+      this.#held += bytes.length;
+      const flow = this.#flows.get(name);
+      if (flow !== undefined) flow.queue.push(message);
+      else {
+        const made = { name, queue: [message] };
+        this.#flows.set(name, made);
+        this.#turns[as].flows.push(made);
+      }
+      this.#pump();
+    });
+  }
+
+  /** What waits is dropped, and nothing more goes. */
+  end(): void {
+    this.#ended = true;
+    const flows = [...this.#flows.values()];
+    this.#flows.clear();
+    this.#turns.live.flows.length = this.#turns.bulk.flows.length = 0;
+    this.#held = 0;
+    for (const flow of flows) for (const message of flow.queue) message.gone();
+  }
+
+  /** The other end has taken `total` bytes since the channel began. */
+  took(total: number): void {
+    if (total <= this.#taken || total > this.#sent) return;
+    const now = this.#now();
+    const taken = total - this.#taken;
+    this.#taken = total;
+    this.#movedAt = now;
+    let time: number | null = null;
+    while (this.#going.length > 0 && this.#going[0].end <= total) {
+      const { at, timed } = this.#going.shift()!;
+      if (timed) time = now - at;
+    }
+    if (time !== null) this.#measured(time, taken);
+    if (total >= this.#round.end) this.#next(now);
+    this.#pump();
+  }
+
+  #measured(time: number, taken: number): void {
+    this.#shortest.now = Math.min(this.#shortest.now, time);
+    this.#round.shortest = Math.min(this.#round.shortest, time);
+    if (!this.#starting || this.#draining) return;
+    // it doubles each round until the delay shows
+    const allowed = this.#allowed();
+    if (time > allowed) {
+      this.#starting = false;
+      this.#set((this.#window * allowed) / time);
+      this.#round = { end: this.#sent, shortest: Infinity, limited: false };
+    } else if (this.#round.limited) this.#set(this.#window + taken);
+  }
+
+  /** A round is over: the window follows the delay it added. */
+  #next(now: number): void {
+    const { shortest, limited } = this.#round;
+    if (!this.#starting && !this.#draining && shortest !== Infinity) {
+      const fits = (this.#window * this.#allowed()) / shortest;
+      if (fits < this.#window || limited) this.#set(Math.min(fits, this.#window * 1.25));
+    }
+    this.#draining = false;
+    if (now - this.#shortest.from >= SHORTEST_MS) {
+      this.#draining = this.#shortest.from !== -Infinity;
+      this.#shortest = { from: now, now: Infinity, before: this.#shortest.now };
+    }
+    this.#round = { end: this.#sent, shortest: Infinity, limited: false };
+  }
+
+  #allowed(): number {
+    return Math.min(this.#shortest.now, this.#shortest.before) + TARGET_MS;
+  }
+
+  #set(window: number): void {
+    this.#window = Math.min(WINDOW_MAX, Math.max(WINDOW_MIN, window));
+  }
+
+  #pump(): void {
+    const { live, bulk } = this.#turns;
+    while (live.flows.length > 0 || bulk.flows.length > 0) {
+      const out = this.#sent - this.#taken;
+      const room = this.#draining ? this.#window / 4 : this.#window;
+      const bulkMay = bulk.flows.length > 0 && out < room;
+      const liveMay = live.flows.length > 0 && out < room + LIVE_BEYOND;
+      if (!bulkMay && !liveMay) {
+        this.#round.limited = true;
+        return;
+      }
+      this.#turn(liveMay && !(bulkMay && this.#liveTurns >= LIVE_TURNS) ? 'live' : 'bulk');
+    }
+  }
+
+  /** One flow's turn: about a part of its messages, while they are of this class; then it goes behind the others. */
+  #turn(as: SendClass): void {
+    const turns = this.#turns[as];
+    const part = Math.min(PART_MAX, Math.max(PART_MIN, Math.floor(this.#window / 16)));
+    const fits = ({ queue: [{ bytes, at }] }: Flow) => at > 0 || bytes.length <= part || turns.begun < BEGUN_MAX;
+    const [flow] = turns.flows.splice(turns.flows.findIndex(fits), 1); // one always does: what is begun is of a flow here
+    this.#liveTurns = as === 'live' ? this.#liveTurns + 1 : 0;
+    for (let left = part; flow.queue[0]?.as === as && (left === part || flow.queue[0].bytes.length <= left); ) left -= this.#piece(flow, turns, left);
+    if (flow.queue.length === 0) this.#flows.delete(flow.name);
+    else this.#turns[flow.queue[0].as].flows.push(flow);
+  }
+
+  /** The next frame of the flow's first message, of at most `most` bytes. */
+  #piece(flow: Flow, turns: Turns, most: number): number {
+    const message = flow.queue[0];
+    const at = message.at;
+    const bytes = message.bytes.subarray(at, at + most);
+    message.at += bytes.length;
+    this.#held -= bytes.length;
+    if (this.#sent === this.#taken) this.#movedAt = this.#now();
+    this.#sent += this.#out({ id: message.id, flow: flow.name, bytes, at, total: message.bytes.length });
+    this.#going.push({ end: this.#sent, at: this.#now(), timed: bytes.length >= TAKEN_AT_ONCE });
+    const whole = message.at === message.bytes.length;
+    if (at === 0 && !whole) turns.begun++;
+    if (at > 0 && whole) turns.begun--;
+    if (whole) {
+      flow.queue.shift();
+      message.done();
+    }
+    return bytes.length;
+  }
+}

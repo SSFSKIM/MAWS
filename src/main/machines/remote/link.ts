@@ -65,6 +65,7 @@ import {
   type EndpointMessage,
   type Executor,
   type OrgState,
+  type SendAs,
   type SessionRef,
 } from '../../../../apps/org-protocol/src/index.ts';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -314,7 +315,7 @@ type Lane = {
 type Phase = 'today' | 'lanes' | 'draining' | 'probing';
 const BUCKET_SHORT = 'the bucket holds fewer than two tokens';
 const SIGNED_OUT: Failed = { failed: 'signed out', reached: true };
-type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; first: CallOptions['first']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
+type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; arriving(): void; first: CallOptions['first']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
 
 /** P5 O7 M5c: the client port's answer when this device performs nothing (`src/shared/client/port.ts`'s `NO_CLIENT`). */
 const NO_CLIENT_ANSWER = { noClient: true } as const;
@@ -471,9 +472,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let skippedRecord: string | null = null;
 
   const isCurrent = () => current !== null && (state === 'up' || state === 'reconnecting');
-  const send = (message: DeviceMessage): boolean => {
+  const send = (message: DeviceMessage, as?: SendAs): boolean => {
     if (current === null || current.channel.closed) return false;
-    current.channel.send(message as ChannelMessage).catch(() => {});
+    current.channel.send(message as ChannelMessage, as).catch(() => {});
     return true;
   };
   const ended = (): 'removed' | 'closed' | null => (state === 'closed' ? 'closed' : state === 'refused' ? 'removed' : null);
@@ -494,7 +495,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   };
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
-  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
+  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, waits: (flow) => current?.channel.waits(flow) === true, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
   const subs = new SubTable({ send, current: () => current !== null, wentOn: () => flushCalls(), peerCapabilities, timing, log });
   const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
@@ -767,6 +768,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     current = mine;
     mine.channel.onMessage((message) => {
       if (current === mine) receive(message);
+    });
+    mine.channel.onPart((flow) => {
+      if (current === mine && flow.startsWith('call:')) calls.get(flow.slice(5))?.arriving();
     });
     mine.channel.onClose((reason) => {
       if (current === mine) lost(reason);
@@ -1879,7 +1883,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       eased();
       return pending.resolve({ ok: false, error: { code: 'not-offered', message: `${pending.name}: machine ${name} carries no bytes (it lists no rl2.bytes)` } });
     }
-    if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
+    const as = peerLists({ peerCapabilities }, 'rl2.paced') && pending.first?.() === true ? { as: 'live' as const } : {};
+    if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session, ...as })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
   }
 
   function answered(message: Extract<EndpointMessage, { t: 'result' }>): void {
@@ -1976,6 +1981,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           fellBack: false,
           sentOn: null,
           resolve,
+          // RW7: a large answer shares the way, so it has its time from each part that comes
+          arriving: () => void pending.timer.refresh(),
           timer: setTimeout(() => {
             calls.delete(id);
             eased();

@@ -429,7 +429,8 @@ export class Calls {
         }
         return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       }
-      channel.send({ t: 'result', id: m.id, ok: true, output });
+      // RW7 (X6): an answer too large to go at once is one for the screen, or bulk
+      channel.send({ t: 'result', id: m.id, ok: true, output }, { flow: `call:${m.id}`, as: m.as === 'live' ? 'live' : 'bulk' });
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));

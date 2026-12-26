@@ -33,7 +33,8 @@ import { base64urlDecode, base64urlEncode, isBase64urlOf } from './base64url.ts'
 import { canonicalize } from './canonical.ts';
 import { closeQuietly, Inbox, isCount, isObject, SealedChannel, STRICT_UTF8 } from './sealed-channel.ts';
 import { ChannelError } from './sealed-channel.ts';
-export { ChannelError, MESSAGE_MAX_BYTES, PART_CHUNK_BYTES } from './sealed-channel.ts';
+export { ChannelError, MESSAGE_MAX_BYTES, PACED_CAPABILITY, PART_CHUNK_BYTES } from './sealed-channel.ts';
+export type { SendClass } from './send-scheduler.ts';
 import { FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
 import { isPublicKey, isSig, keyId, signBody, signingInput, utf8, verifyInput, type B64, type Sig, type SigningKey } from './keys.ts';
 import { isMachineRef, isMemberId } from './names.ts';
@@ -43,7 +44,7 @@ import { CHANNEL_HEADER_BYTES, RL1_MESSAGE_LIMIT } from './relay.ts';
 import { SIGNING_DOMAINS, type DeviceClass, type RootTransition, type Signed, type SignedOrgState } from './types.ts';
 
 /** Each landing that adds a capability moves the minor (P5 O7, Constraints); a peer checks the capability, never the minor. */
-export const RL2_PROTOCOL = { major: 1, minor: 22 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`
+export const RL2_PROTOCOL = { major: 1, minor: 23 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW7's `rl2.paced`
 /** The most an `h2` or `h3` message is, on both carriers: an RL1 message less the multiplex header. */
 export const HANDSHAKE_PAGE_BYTES = RL1_MESSAGE_LIMIT - CHANNEL_HEADER_BYTES;
 /** The most an `h1` is. */
@@ -69,11 +70,27 @@ export type ChannelMessage = { t: string; [field: string]: unknown };
 export type PeerInfo = { protocol: { major: number; minor: number }; build: string; capabilities: string[]; stateVersion: number };
 export type DevicePeer = PeerInfo & { member: string; device: string; clientClass: DeviceClass; channelPub: B64 };
 
+/**
+ * RW7 (contract X6): how a message goes on a paced channel. Those of one `flow` keep their order, and there is none
+ * between flows. `live` goes before `bulk`. `stream`: even its small messages wait their turn, since a stream's add up.
+ */
+export type SendAs = { flow: string; as: SendClass; stream?: true };
+
 export interface Channel {
   readonly id: string;
   readonly peer: PeerInfo;
   readonly closed: boolean;
-  send(message: ChannelMessage): Promise<void>;
+  /**
+   * Resolves once the message went, whole, to the carrier. RW7: on a paced channel (`paced`) one that is large, or a
+   * stream's, waits its turn, `as` saying in which flow and class; one in no flow is a flow of its own, `live`.
+   */
+  send(message: ChannelMessage, as?: SendAs): Promise<void>;
+  /** RW7: what waits its turn here and for how long the other end has taken nothing; null where a side doesn't pace. */
+  readonly paced: { readonly held: number; readonly stalledMs: number } | null;
+  /** RW7: whether something of `flow` still waits to go. */
+  waits(flow: string): boolean;
+  /** RW7: a part of a message of the other end's `flow` came, and not its last. */
+  onPart(listener: (flow: string) => void): () => void;
   /** Messages arriving while no listener is subscribed wait for the next one. */
   onMessage(listener: (message: ChannelMessage) => void): () => void;
   onClose(listener: (reason: string, stateVersion?: number) => void): () => void;
@@ -327,7 +344,7 @@ export async function openChannel(io: ByteDuplex, me: DeviceIdentity, org: OrgVi
 
     const clock = () => now().getTime();
     const peer: PeerInfo = { protocol: h2.protocol, build: h2.build, capabilities: h2.capabilities, stateVersion: h2.stateVersion };
-    const channel = new SealedChannel(io, inbox, new FrameSealer(secrets.i2r, { now: clock }), new FrameOpener(secrets.r2i), secrets.channelId, peer);
+    const channel = new SealedChannel(io, inbox, new FrameSealer(secrets.i2r, { now: clock }), new FrameOpener(secrets.r2i), secrets.channelId, peer, me.capabilities);
     try {
       await channel.whenFirst(timeoutMs);
     } catch (error) {
@@ -384,7 +401,7 @@ export async function acceptChannel(io: ByteDuplex, me: MachineIdentity, org: Or
     if (!isH3(h3)) throw new ChannelError('malformed');
     await org.advance(h3.states ?? [], h3.transitions ?? []);
     const head = org.head().state;
-    const channel = () => new SealedChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, { protocol: h1.protocol, build: h1.build, capabilities: h1.capabilities, stateVersion: h1.stateVersion });
+    const channel = () => new SealedChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, { protocol: h1.protocol, build: h1.build, capabilities: h1.capabilities, stateVersion: h1.stateVersion }, me.capabilities);
     if (head.revoked.some((r) => r.keyId === h3.sig.kid)) throw new ChannelError('revoked');
     const device = head.members.find((m) => m.id === h1.member)?.devices.find((d) => d.id === h1.device);
     // A head below the device's that doesn't hold the device as it signed (no entry, or an older one: another class or

@@ -6,6 +6,7 @@
 import { isAction, type Action } from './action.ts';
 import { isBase64urlOf } from './base64url.ts';
 import { isIsoMillis } from './names.ts';
+import type { SendClass } from './send-scheduler.ts';
 import type { Right, DeviceClass, RootTransition, Signed, SignedOrgState } from './types.ts';
 
 /** One vocabulary for `ack`, `result`, `ended` and `close`. */
@@ -33,8 +34,10 @@ export type Cursor = { epoch: string; seq: number; idx?: number };
 export type QueryState = 'done' | 'in-progress' | 'refused' | 'not-received' | 'expired' | 'unavailable';
 
 /** `session` (P5 O7 M4, behind `rl2.call-session`): the session a path-class read is made from, which the endpoint's
- * `checkout` target rule reads. An older endpoint passes it by unread, and offers no row that needs it. */
-export type CallMessage = { t: 'call'; id: string; name: string; input: unknown; session?: SessionRef };
+ * `checkout` target rule reads. An older endpoint passes it by unread, and offers no row that needs it.
+ * `as` (RW7, behind `rl2.paced`; RL2_PROTOCOL 1.23), here and on `sub`: the class a large answer, or a subscription's
+ * state, goes in (send-scheduler.ts). Absent: `bulk` for an answer, `live` for a subscription. */
+export type CallMessage = { t: 'call'; id: string; name: string; input: unknown; session?: SessionRef; as?: SendClass };
 export type ActMessage = { t: 'act'; action: Action };
 export type QueryMessage = { t: 'query'; opId: string; opCreated: string; executor: Executor };
 /**
@@ -71,9 +74,9 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  * as sminos spells an agent id, in place of the main one. A device names one only to an endpoint that listed the
  * capability: an older one passes the field by unread and would serve the main transcript in its place.
  */
-export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; cursor: Cursor | null; credit: number };
+export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; cursor: Cursor | null; credit: number; as?: SendClass };
 /** One of the machine's own feeds (M6's `attention`, M5a's `artifacts`), which name no session; `channel`'s its `project`. */
-export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; cursor: Cursor | null; credit: number };
+export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; cursor: Cursor | null; credit: number; as?: SendClass };
 export type SubMessage = SessionSubMessage | MachineFeedSubMessage;
 /** Whether `m` subscribes to one of the machine's own feeds (no session). */
 export const isMachineFeedSub = (m: SubMessage): m is MachineFeedSubMessage => isMachineFeed(m.feed);
