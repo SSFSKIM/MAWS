@@ -7,15 +7,17 @@
 // first, which places it in time, and its finished form, which says it whole. A block a turn's edge stands in is
 // interrupted and keeps every piece: its reader closed it there, and draws it from its pieces alone.
 //
-// Each event is held as its JSON. A cut text is a slice, which would keep the whole text it was cut from in memory (a
-// launch of 48 MB for a light form of 1 MB); its JSON is a copy.
+// Each event is held as its JSON, light or whole. A cut text is a slice, which would keep the whole text it was cut from
+// in memory (a launch of 48 MB for a light form of 1 MB); its JSON is a copy. So what is kept is the light form, up to
+// twice an opening's newest part, and the cut calls still without a result, up to `WAITING_CALLS` newest parts of them.
 import type { SessionEvent } from '@shared/graph/events';
-import { eventUtf8Bytes } from '@shared/graph/history-window';
 import type { EventId, ToolUseId } from '@shared/graph/ids';
-import { isLeftOut, isLight, isOwnTool, isUndrawn, LARGE_HEAD, lightOf, type OpeningEvent } from '@shared/graph/light-event';
+import { answerOf, isLeftOut, isLight, isUndrawn, LARGE_HEAD, lightOf, type OpeningEvent } from '@shared/graph/light-event';
 
 /** What an opening may carry whole of the newest events that are cut in the light form, by their JSON's UTF-8 bytes. */
 export const NEWEST_BYTES = 128 * 1024;
+
+const WAITING_CALLS = 8;
 
 /** Every event of a launch, each whole or light. */
 export interface Opening {
@@ -31,23 +33,30 @@ interface Held {
   json: string | null; // null: a piece of a block that has since finished
 }
 
+// An event of the newest part, as an opening carries it there: whole, or with the larger head where whole it has no room
+interface Newest {
+  id: EventId;
+  json: string;
+  bytes: number;
+  call: Newest | null; // of a result: its call, where the light form cuts that too
+}
+
 // A turn's edge, or what may be one: a block it stands in is interrupted.
 const EDGES: ReadonlySet<SessionEvent['kind']> = new Set(['turn.started', 'turn.ended', 'process.exited', 'boundary.rewind', 'boundary.reset', 'session.reconnect']);
 const isEdge = (event: SessionEvent): boolean => EDGES.has(event.kind) || (event.kind === 'user.message' && !event.isSynthetic);
 
 const blockOf = (event: Event<'assistant.block.delta' | 'assistant.block.complete'>, type: string): string => `${event.parentToolUseId}|${event.apiMessageId}|${event.blockIndex}|${type}`;
-const cutLength = (light: OpeningEvent): number => (isLight(light) ? light.light.reduce((n, [, length]) => n + length, 0) : 0);
 
 export class LightLaunch {
   private held: Held[] = [];
   private last = 0; // the seq of the last event passed, one it leaves out included
   private dropped = 0; // the pieces among `held`
   private readonly streaming = new Map<string, Held[]>(); // each unfinished block's pieces since the last edge
-  private readonly ownCalls = new Set<ToolUseId>(); // the calls of MAWS's own tools
-  // The newest events the light form cuts, whole: a call with its result, and enough of them for an opening's newest part
-  private newest: { event: SessionEvent; weight: number }[] = [];
-  private newestWeight = 0;
-  private readonly cutCalls = new Map<ToolUseId, { event: Event<'tool.use'>; length: number }>(); // until their result is no longer among the newest
+  private readonly answers = new Map<ToolUseId, string>(); // the calls whose result has a rule of its own, by their tool
+  private newest: Newest[] = []; // the newest events the light form cuts: enough of them for an opening's newest part
+  private newestBytesHeld = 0;
+  private readonly waiting = new Map<ToolUseId, Newest>(); // the cut calls with no result yet, oldest first
+  private waitingBytes = 0;
 
   constructor(private readonly newestBytes: number = NEWEST_BYTES) {}
 
@@ -60,9 +69,10 @@ export class LightLaunch {
   }
 
   private add(event: SessionEvent): void {
-    if (event.kind === 'tool.use' && isOwnTool(event.toolName)) this.ownCalls.add(event.toolUseId);
+    if (event.kind === 'tool.use' && answerOf(event.toolName) !== null) this.answers.set(event.toolUseId, event.toolName);
     if (isEdge(event)) this.streaming.clear();
-    const light = lightOf(event, { ofOwnCall: this.ofOwnCall(event) });
+    const calledBy = event.kind === 'tool.result' || event.kind === 'permission.resolved' ? (this.answers.get(event.toolUseId) ?? null) : null;
+    const light = lightOf(event, { calledBy });
     const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light) };
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
@@ -70,18 +80,49 @@ export class LightLaunch {
       if (pieces === undefined) this.streaming.set(blockOf(event, event.blockType), [held]);
       else pieces.push(held);
     }
-    if (event.kind === 'assistant.block.complete') this.finish(blockOf(event, event.block.type));
-    const own = cutLength(light);
-    if (event.kind === 'tool.use' && own > 0) this.cutCalls.set(event.toolUseId, { event, length: own });
-    const length = own + (event.kind === 'tool.result' ? (this.cutCalls.get(event.toolUseId)?.length ?? 0) : 0);
-    if (length === 0 || isUndrawn(event)) return;
-    const weight = length > this.newestBytes ? LARGE_HEAD : length; // past it, an opening carries its larger head
-    this.newest.push({ event, weight });
-    this.newestWeight += weight;
+    // an aborted one is what an interrupt had of it
+    if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
+    if (event.kind === 'process.exited') this.dropWaiting(0);
+    if (!isUndrawn(event)) this.addNewest(event, isLight(light), calledBy);
   }
 
-  private ofOwnCall(event: SessionEvent): boolean {
-    return (event.kind === 'tool.result' || event.kind === 'permission.resolved') && this.ownCalls.has(event.toolUseId);
+  private addNewest(event: SessionEvent, cut: boolean, calledBy: string | null): void {
+    const call = event.kind === 'tool.result' ? this.settled(event.toolUseId) : null;
+    if (!cut && call === null) return;
+    const larger = (of: SessionEvent) => newestOf(lightOf(of, { calledBy, head: LARGE_HEAD }));
+    let entry = newestOf(event);
+    if (entry.bytes > this.newestBytes || (call !== null && entry.bytes + call.bytes > this.newestBytes)) {
+      entry = larger(event);
+      if (call !== null) this.resize(call, larger(JSON.parse(call.json) as SessionEvent));
+    }
+    if (entry.bytes + (call?.bytes ?? 0) > this.newestBytes) return; // many texts, each within the larger head: it stays as light as an old one
+    this.newest.push({ ...entry, call });
+    this.newestBytesHeld += entry.bytes;
+    if (event.kind !== 'tool.use') return;
+    this.waiting.set(event.toolUseId, this.newest.at(-1)!);
+    this.waitingBytes += entry.bytes;
+    this.dropWaiting(WAITING_CALLS * this.newestBytes);
+  }
+
+  private settled(toolUseId: ToolUseId): Newest | null {
+    const call = this.waiting.get(toolUseId);
+    if (call === undefined) return null;
+    this.waiting.delete(toolUseId);
+    this.waitingBytes -= call.bytes;
+    return call;
+  }
+
+  private dropWaiting(until: number): void {
+    for (const toolUseId of this.waiting.keys()) {
+      if (this.waitingBytes <= until) return;
+      this.settled(toolUseId);
+    }
+  }
+
+  private resize(entry: Newest, to: Newest): void {
+    if (this.newest.includes(entry)) this.newestBytesHeld += to.bytes - entry.bytes;
+    entry.json = to.json;
+    entry.bytes = to.bytes;
   }
 
   private finish(block: string): void {
@@ -92,14 +133,11 @@ export class LightLaunch {
     this.streaming.delete(block);
   }
 
-  // Twice the newest part by characters: a text's bytes are up to three times its characters, and an event found too large
-  // by them takes its larger head's room alone.
+  // An event goes once those after it fill an opening's newest part.
   private trim(): void {
     let gone = 0;
-    while (gone < this.newest.length && this.newestWeight - this.newest[gone]!.weight >= 2 * this.newestBytes) {
-      const { event, weight } = this.newest[gone]!;
-      if (event.kind === 'tool.result') this.cutCalls.delete(event.toolUseId);
-      this.newestWeight -= weight;
+    while (gone < this.newest.length && this.newestBytesHeld - this.newest[gone]!.bytes >= this.newestBytes) {
+      this.newestBytesHeld -= this.newest[gone]!.bytes;
       gone += 1;
     }
     if (gone > 0) this.newest.splice(0, gone);
@@ -127,33 +165,31 @@ export class LightLaunch {
    * call with its result. One that alone passes that has a larger head there, and does not end the newest part.
    */
   opening(): Opening {
-    const whole = this.newestPart();
+    const newest = this.newestPart();
     let lightThrough: number | null = null;
     const events = this.held.flatMap((held): OpeningEvent[] => {
       if (held.json === null) return [];
-      const event = whole.get(held.id) ?? (JSON.parse(held.json) as OpeningEvent);
-      if (isLight(event) && !whole.has(held.id) && !isUndrawn(event)) lightThrough = held.seq;
+      const event = JSON.parse(newest.get(held.id) ?? held.json) as OpeningEvent;
+      if (isLight(event) && !newest.has(held.id) && !isUndrawn(event)) lightThrough = held.seq;
       return [event];
     });
     return { events, lastSeq: this.last, lightThrough };
   }
 
-  private newestPart(): Map<EventId, OpeningEvent> {
-    const part = new Map<EventId, OpeningEvent>();
+  private newestPart(): Map<EventId, string> {
+    const part = new Map<EventId, string>();
     let left = this.newestBytes;
-    for (const { event } of this.newest.toReversed()) {
-      if (part.has(event.id)) continue; // a call its result took along
-      const call = event.kind === 'tool.result' ? this.cutCalls.get(event.toolUseId)?.event : undefined;
-      let taken: OpeningEvent[] = call === undefined || part.has(call.id) ? [event] : [call, event];
-      if (bytesOf(taken) > this.newestBytes) taken = taken.map((each) => lightOf(each, { ofOwnCall: this.ofOwnCall(each), head: LARGE_HEAD }));
-      const bytes = bytesOf(taken);
-      if (bytes > this.newestBytes) continue; // many texts, each within the larger head: it stays as light as an old one
-      if (bytes > left) break;
-      left -= bytes;
-      for (const each of taken) part.set(each.id, each);
+    for (const entry of this.newest.toReversed()) {
+      const taken = [entry, ...(entry.call === null ? [] : [entry.call])].filter(({ id }) => !part.has(id)); // a call its result took along
+      left -= taken.reduce((n, { bytes }) => n + bytes, 0);
+      if (left < 0) break;
+      for (const { id, json } of taken) part.set(id, json);
     }
     return part;
   }
 }
 
-const bytesOf = (events: readonly OpeningEvent[]): number => events.reduce((n, event) => n + eventUtf8Bytes(event), 0);
+function newestOf(event: OpeningEvent): Newest {
+  const json = JSON.stringify(event);
+  return { id: event.id, json, bytes: Buffer.byteLength(json) + 1, call: null };
+}

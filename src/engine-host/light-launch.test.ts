@@ -2,6 +2,7 @@
 // readers, given an opening, make of it what they make of the whole launch, at every point and after every later event.
 // They are compared whole, state against state, so nothing here says which facts matter: two states may differ only in a
 // text that one holds the head of. Over launches made up from a seed, few here; `LIGHT_LAUNCHES=2000` runs more by hand.
+import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../test/support/fixtures';
@@ -32,10 +33,10 @@ function plain(value: unknown): unknown {
   return Array.isArray(value) ? value.map(plain) : Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'version').map(([key, held]) => [key, plain(held)])); // a turn's `version` counts batches
 }
 
-// Where the light reading differs, apart from a text it holds the head of
+// Where the light reading differs, apart from a text, not a path, it holds the head of
 function differences(whole: unknown, light: unknown, at = ''): string[] {
   if (Object.is(whole, light)) return [];
-  if (typeof whole === 'string' && typeof light === 'string' && light.length < whole.length && light.length >= LIGHT_HEAD / 2 && whole.startsWith(light)) return [];
+  if (typeof whole === 'string' && typeof light === 'string' && !whole.startsWith('/') && light.length < whole.length && light.length >= LIGHT_HEAD / 2 && whole.startsWith(light.trimEnd())) return [];
   if (typeof whole !== 'object' || typeof light !== 'object' || whole === null || light === null) return [`${at}: ${JSON.stringify(whole)?.slice(0, 80)} / ${JSON.stringify(light)?.slice(0, 80)}`];
   const keys = new Set([...Object.keys(whole), ...Object.keys(light)]);
   return [...keys].flatMap((key) => differences((whole as Record<string, unknown>)[key], (light as Record<string, unknown>)[key], `${at}.${key}`));
@@ -80,10 +81,11 @@ const rowsApart = (events: readonly SessionEvent[]): SessionEvent[][] => {
 // What a row says of the work's standing, apart from its words and what is counted from them. A question's row is made
 // of texts that are never cut, so it is compared whole.
 const STANDING = ['id', 'turnId', 'kind', 'at', 'state', 'status', 'statuses', 'startedAt', 'endedAt', 'cause', 'origin', 'waiting', 'waits', 'exited', 'pending', 'unread', 'steer', 'dropped', 'answer', 'direction', 'flow', 'class', 'away', 'toolCalls', 'denied', 'autoDenied', 'hiddenRows', 'boundaryKind', 'severity', 'scope'] as const;
+const whoOf = ({ result, resultText, parties, recipient, sender }: Record<string, unknown>) => ({ result, resultText, parties, recipient, sender });
 const standingOf = (state: TranscriptState): unknown[] =>
   rowsOf(withAllExpanded(state))
     .flatMap((row): object[] => (row.kind === 'group' ? row.cells : [row]))
-    .map((row) => ('kind' in row && (row.kind === 'question' || row.kind === 'ask' || row.kind === 'sheet') ? row : Object.fromEntries(STANDING.flatMap((key) => (key in row ? [[key, (row as Record<string, unknown>)[key]]] : [])))));
+    .map((row) => ('kind' in row && (row.kind === 'question' || row.kind === 'ask' || row.kind === 'sheet') ? row : Object.fromEntries(STANDING.flatMap((key) => (key in row ? [[key, (row as Record<string, unknown>)[key]]] : [])).concat('peer' in row ? [['who', whoOf(row.peer as Record<string, unknown>)]] : []))));
 
 const LAUNCHES = Number(process.env.LIGHT_LAUNCHES ?? 12);
 const launches = Array.from({ length: LAUNCHES }, (_, n) => ({ name: `seed ${n + 1}`, events: launchOf(n + 1) }));
@@ -138,13 +140,17 @@ describe('the newest part of an opening', () => {
     expect(opening.lastSeq).toBe(newest[1]!.seq);
   });
 
-  it('carries a result larger than itself by a longer head, and goes on past it', () => {
+  it('carries a result larger than itself by a longer head, and goes on past it; the host keeps none of them whole', () => {
     const before = result('a', text(600));
-    const huge = result('b', text(4 * NEWEST_BYTES));
-    const { events, lightThrough } = opened([before, huge]);
+    const huge = [result('b', '가'.repeat(NEWEST_BYTES)), result('c', '나'.repeat(NEWEST_BYTES)), result('d', text(4 * NEWEST_BYTES))];
+    const { events, lightThrough } = opened([before, ...huge]);
     expect(events[0]).toEqual(before);
-    expect((events[1] as { content: string }).content.length).toBe(LARGE_HEAD);
+    expect(events.slice(1).map((event) => (event as { content: string }).content.length)).toEqual([LARGE_HEAD, LARGE_HEAD, LARGE_HEAD]);
     expect(lightThrough, 'the row fetches the rest when it is opened').toBeNull();
+
+    const light = new LightLaunch();
+    for (let n = 0; n < 40; n += 1) light.push([call(`unanswered-${n}`, text(NEWEST_BYTES - 1000)), result(`r-${n}`, text(4 * NEWEST_BYTES))]);
+    expect(serialize(light).length).toBeLessThan(16 * NEWEST_BYTES);
   });
 
   it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {
@@ -157,10 +163,21 @@ describe('the newest part of an opening', () => {
 
 describe('an opening of the engine’s recorded sessions', () => {
   it('reads as the whole session does', () => {
+    let interrupted = 0;
     for (const pass of FIXTURE_PASSES) for (const name of listJournals(pass)) {
       const normalizer = new Normalizer({ appSessionId: 'app' as never, launchId: 'launch', sessionId: null });
       const events = loadJournal(pass, name).flatMap((row) => normalizer.push(row));
       openings(events, { every: 400, follow: 100_000, newest: 0 }, `${pass}/${name}`);
+
+      // what an interrupt had of a block is flushed before the interrupt is told, and its pieces are kept all the same
+      const light = new LightLaunch(0);
+      light.push(events);
+      const held = new Set(light.opening().events.map((event) => event.id));
+      const flushed = new Set(events.flatMap((event) => (event.kind === 'assistant.block.complete' && event.aborted ? [`${event.apiMessageId} ${event.blockIndex}`] : [])));
+      const pieces = events.filter((event) => event.kind === 'assistant.block.delta' && flushed.has(`${event.apiMessageId} ${event.blockIndex}`));
+      interrupted += pieces.length;
+      expect(pieces.filter((event) => !held.has(event.id)), `${pass}/${name}`).toEqual([]);
     }
+    expect(interrupted, 'the recordings hold one').toBeGreaterThan(5);
   });
 });

@@ -3,6 +3,7 @@
 // engine brings them. What outlives its cause is the point: an act leaves its later part (a task's end, an answer, an
 // interrupted turn's result) to come at any time after it, in whatever turn then runs. Long texts and short ones both
 // stand wherever a text can, so a reader that takes a fact from a text meets it cut.
+import { peerEventsOf } from '@shared/engine/peer-envelope';
 import { SessionEventSchema, type EventKind, type SessionEvent } from '@shared/graph/events';
 import { askSteerText } from '@shared/maws/ask';
 import type { AskQuestion } from '@shared/maws/tools';
@@ -80,7 +81,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   const prompt = () => {
     row();
     const uuid = message();
-    const content = chance(0.2) ? [{ type: 'text', text: said('Look at this') }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(below(2000)) } }] : said('Please');
+    const content = chance(0.05) ? `<local-command-stdout>${said('Usage', 600)}</local-command-stdout>\nWhy this?\n<local-command-stdout>1</local-command-stdout>` : chance(0.2) ? [{ type: 'text', text: said('Look at this') }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(below(2000)) } }] : said('Please');
     emit('user.message', { messageUuid: uuid, content, isReplay: false, isSynthetic: false, origin: 'human', bash: null });
     waiting.push(uuid);
     if (turn === null || chance(0.5)) begin();
@@ -101,6 +102,22 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     if (turn !== null) return;
     turn = { uuid };
     emit('turn.started', { userMessageUuid: uuid, origin: 'human' });
+  };
+  // MAWS's artifact tools: what an artifact is called is read from an earlier result
+  const artifacts: string[] = [];
+  const artifact = () => {
+    const known = artifacts.length > 0 && chance(0.6);
+    if (!known) artifacts.push(`00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`);
+    const artifactId = one(artifacts);
+    if (known) return result(use('mcp__maws__artifact_edit', { artifactId, baseRevision: 1, ops: [{ op: 'replace', text: said('new') }] }), JSON.stringify({ status: 'edited', artifactId, revision: 2 }));
+    const read = { status: 'read', artifactId, kind: 'document', files: { 'a.md': said('# A', 900) }, json: { blocks: Array.from({ length: below(400) }, (_, n) => ({ id: `b-${n}`, text: 'short', style: { size: n } })) }, title: said('Notes', 20), revision: 1, versions: [] };
+    result(use('mcp__maws__artifact_read', { artifactId }), JSON.stringify(read, null, 2));
+  };
+  // A message to several sessions, whose result has a line for each: one may not have got it
+  const tell = () => {
+    const to = Array.from({ length: 1 + below(20) }, () => `@project/${id('reader')}`);
+    const toolUseId = use('MessageAgent', { to, message: said('Hello all', 600) });
+    result(toolUseId, to.map((one) => `${one}: ${chance(0.9) ? 'sent' : 'not sent: no such session'}`).join('\n'));
   };
   const engineTurn = (origin: string) => {
     if (turn !== null) return;
@@ -162,7 +179,14 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     const cut = chance(0.35) ? below(pieces.length) : null;
     for (const [n, piece] of pieces.entries()) {
       if (n === cut) {
+        // the engine writes what it has of the block, marked so, before the marker or not at all
+        const flushed = chance(0.4);
+        if (flushed) {
+          row();
+          complete(api, 0, type === 'text' ? { type, text: pieces.slice(0, n).join('') } : { type, thinking: pieces.slice(0, n).join(''), signature: '' }, MAIN, { aborted: true });
+        }
         interrupt();
+        if (flushed) return;
         if (chance(0.3)) delta(piece); // one on its way when the Stop came
         if (chance(0.5)) after(whole);
         return;
@@ -369,10 +393,13 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     emit(kind, payload);
   };
   const peer = () => {
-    const text = said('Have you seen', 900);
-    fromElsewhere(`Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/peer.sock" from-name="peer">\n${text}\n</cross-session-message>\n\nReply with SendMessage.`, (messageUuid) => ({
-      kind: 'peer.message', payload: { messageUuid, from: 'uds:/tmp/peer.sock', fromSession: null, fromName: 'peer', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true },
-    }));
+    // sminos's own lines before the words: its receipt, and who sent it and whose session that is
+    const lines = chance(0.6) ? `[sminos receipt ${'0'.repeat(24)}.${'0'.repeat(16)} attempt 1]\n[sminos chat project 1234abcd:7 from ${'a-long-alias-'.repeat(1 + below(16))}, owned by person, someone → @you]\n` : '';
+    const content = `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/peer.sock" from-name="peer">\n${lines}${said('Have you seen', chance(0.5) ? 900 : 100)}\n</cross-session-message>\n\nReply with SendMessage.`;
+    fromElsewhere(content, (messageUuid) => {
+      const { kind, ...payload } = peerEventsOf(content, messageUuid as never)!;
+      return { kind, payload };
+    });
   };
   // An agent that ended is told something, which starts it again under its own id
   const again = () => {
@@ -449,7 +476,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   prompt();
   for (let n = 0; n < acts && !exited; n += 1) {
     if (later.length > 0 && chance(0.35)) due();
-    const act = one([call, call, call, () => block('text'), () => block('text'), () => block('thinking'), agent, again, shell, question, ask, sheet, plan, steer, other, other, asks, peer, finishTurn, prompt, interrupt]);
+    const act = one([call, call, call, artifact, artifact, tell, () => block('text'), () => block('text'), () => block('thinking'), agent, again, shell, question, ask, sheet, plan, steer, other, other, asks, peer, finishTurn, prompt, interrupt]);
     // work of the model's needs a turn
     if (turn === null && ![other, asks, peer, prompt].includes(act)) prompt();
     act();

@@ -255,24 +255,25 @@ export function handbackReport(body: string): string | null {
   return body.slice(frame[0].length).split('\n').map((line) => line.replace(/^ {2}/, '')).join('\n');
 }
 
-// Where the words stand in a text the engine framed: inside a peer's or an agent's envelope, or a slash command's output
-// tags, and after a hand-back's own line. What stands before and after them is what the readers above take facts from
-// (who sent it, that it is a report), so a text cut to its head keeps both (`graph/light-event.ts`). Null for a text that
-// opens with no frame, and for one whose frame is itself long.
-const FRAME = /<(cross-session-message|agent-message|teammate-message|local-command-stdout|local-command-stderr)(?: [a-z_-]+="[^"]*")*>\n?/;
-const FRAME_MAX = 2048;
+// Where the words stand in a text from another session or an agent: inside the engine's envelope, and after a hand-back's
+// own line or sminos's (its receipt and its frame line, which names the sender and whose it is). What stands before and
+// after them is what the readers above take facts from, so a text cut to its head keeps both (`graph/light-event.ts`).
+// Null for a text that opens with none of these, and for one whose frame is itself long.
+const FRAME_MAX = 4096;
 export function framedWords(text: string): { from: number; to: number } | null {
-  const opening = FRAME.exec(text.slice(0, FRAME_MAX));
+  const tag = parsePeerMessage(text) === null ? undefined : new RegExp(OPENING.source.replace(/^\^/, '')).exec(text);
   let from = 0;
   let to = text.length;
-  if (opening !== null) {
-    from = opening.index + opening[0].length;
-    to = text.lastIndexOf(`</${opening[1]!}>`);
-    if (text[to - 1] === '\n') to -= 1;
-    if (to < from || text.length - to > FRAME_MAX) return null;
+  if (tag != null) {
+    from = tag.index + tag[0].length;
+    to = Math.max(from, text.lastIndexOf(`\n</${tag[1]!}>`));
   }
-  const handback = HANDBACK_FRAME.exec(text.slice(from, Math.min(to, from + FRAME_MAX)));
-  return opening === null && handback === null ? null : { from: from + (handback?.[0].length ?? 0), to };
+  const words = text.slice(from, Math.min(to, from + FRAME_MAX));
+  const drawn = withoutReceipt(words).trimStart(); // the line is read past what stands before a text's first word
+  const line = drawn.split('\n', 1)[0]!;
+  const lead = HANDBACK_FRAME.exec(words)?.[0].length ?? (drawn.length > line.length && sminosFrameSender(line) !== null ? words.length - drawn.length + line.length + 1 : 0);
+  if (from > FRAME_MAX || text.length - to > FRAME_MAX || (tag == null && lead === 0)) return null;
+  return { from: from + lead, to };
 }
 
 // The speaker label the TUI derives (§38.23.5): the envelope's name, else from the address: a `uds:` socket's basename
