@@ -55,7 +55,7 @@ export class LightLaunch {
   private readonly answers = new Map<ToolUseId, string>(); // the calls whose result has a rule of its own, by their tool
   private newest: Newest[] = []; // the newest events the light form cuts: enough of them for an opening's newest part
   private newestBytesHeld = 0;
-  private readonly waiting = new Map<ToolUseId, Newest>(); // the cut calls with no result yet, oldest first
+  private readonly waiting = new Map<ToolUseId, Newest | null>(); // the cut calls with no result yet, oldest first; null: one no longer kept
   private waitingBytes = 0;
 
   constructor(private readonly newestBytes: number = NEWEST_BYTES) {}
@@ -82,13 +82,13 @@ export class LightLaunch {
     }
     // an aborted one is what an interrupt had of it
     if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
-    if (event.kind === 'process.exited') this.dropWaiting(0);
+    if (event.kind === 'process.exited') this.dropWaiting(0); // none of them is answered now
     if (!isUndrawn(event)) this.addNewest(event, isLight(light), calledBy);
   }
 
   private addNewest(event: SessionEvent, cut: boolean, calledBy: string | null): void {
     const call = event.kind === 'tool.result' ? this.settled(event.toolUseId) : null;
-    if (!cut && call === null) return;
+    if (call === undefined || (!cut && call === null)) return; // a result whose call is no longer kept stays light, as its call
     const larger = (of: SessionEvent) => newestOf(lightOf(of, { calledBy, head: LARGE_HEAD }));
     let entry = newestOf(event);
     if (entry.bytes > this.newestBytes || (call !== null && entry.bytes + call.bytes > this.newestBytes)) {
@@ -104,18 +104,22 @@ export class LightLaunch {
     this.dropWaiting(WAITING_CALLS * this.newestBytes);
   }
 
-  private settled(toolUseId: ToolUseId): Newest | null {
+  // The cut call a result answers: null when the light form did not cut it, undefined when it did and it is no longer kept
+  private settled(toolUseId: ToolUseId): Newest | null | undefined {
     const call = this.waiting.get(toolUseId);
     if (call === undefined) return null;
     this.waiting.delete(toolUseId);
+    if (call === null) return undefined;
     this.waitingBytes -= call.bytes;
     return call;
   }
 
   private dropWaiting(until: number): void {
-    for (const toolUseId of this.waiting.keys()) {
+    for (const [toolUseId, call] of this.waiting) {
       if (this.waitingBytes <= until) return;
-      this.settled(toolUseId);
+      if (call === null) continue;
+      this.waiting.set(toolUseId, null);
+      this.waitingBytes -= call.bytes;
     }
   }
 

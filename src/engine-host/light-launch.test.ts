@@ -154,6 +154,9 @@ describe('the newest part of an opening', () => {
     const light = new LightLaunch();
     for (let n = 0; n < 40; n += 1) light.push([call(`unanswered-${n}`, text(NEWEST_BYTES - 1000)), result(`r-${n}`, text(4 * NEWEST_BYTES))]);
     expect(serialize(light).length).toBeLessThan(16 * NEWEST_BYTES);
+    const late = [result('unanswered-0', text(600)), result('unanswered-39', text(600))];
+    light.push(late);
+    expect(light.opening().events.slice(-2).map(isLight), 'the first one’s call is no longer kept, and a result does not go whole without it').toEqual([true, false]);
   });
 
   it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {

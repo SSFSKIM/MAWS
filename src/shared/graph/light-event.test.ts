@@ -35,8 +35,8 @@ describe('the light form of an event', () => {
     const hook = { ...ev('notice.posted'), kind: 'hook.finished', hookId: 'h', hookName: 'n', hookEvent: 'PreToolUse', outcome: 'success', exitCode: 0, stdout: JSON.stringify({ reason: long('Because'), decision: 'block' }), stderr: '' } as never;
     expect(JSON.parse((lightOf(hook) as unknown as { stdout: string }).stdout)).toEqual({ reason: long('Because').slice(0, LIGHT_HEAD), decision: 'block' });
 
-    const words = long('Hello');
+    const words = 'Hello'.padEnd(3000, ' words');
     const said = (text: string) => `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/a.sock" from-name="reader">\n${text}\n</cross-session-message>\n\nReply with SendMessage.`;
-    expect(lightOf(ev('user.message', { content: said(words) }))).toEqual(expect.objectContaining({ content: said(words.slice(0, LIGHT_HEAD)) }));
+    expect(lightOf(ev('user.message', { content: said(words) }))).toEqual(expect.objectContaining({ content: said(words.slice(0, 1024)) }));
   });
 });

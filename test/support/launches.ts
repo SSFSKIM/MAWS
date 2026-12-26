@@ -110,7 +110,7 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     if (!known) artifacts.push(`00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`);
     const artifactId = one(artifacts);
     if (known) return result(use('mcp__maws__artifact_edit', { artifactId, baseRevision: 1, ops: [{ op: 'replace', text: said('new') }] }), JSON.stringify({ status: 'edited', artifactId, revision: 2 }));
-    const read = { status: 'read', artifactId, kind: 'document', files: { 'a.md': said('# A', 900) }, json: { blocks: Array.from({ length: below(400) }, (_, n) => ({ id: `b-${n}`, text: 'short', style: { size: n } })) }, title: said('Notes', 20), revision: 1, versions: [] };
+    const read = { status: 'read', artifactId, kind: 'document', files: { 'a.md': said('# A', 900) }, json: { blocks: Array.from({ length: below(400) }, (_, n) => ({ id: `b-${n}`, text: 'short', style: { size: n } })) }, title: said('Notes', chance(0.2) ? 600 : 20), revision: 1, versions: [] };
     result(use('mcp__maws__artifact_read', { artifactId }), JSON.stringify(read, null, 2));
   };
   // A message to several sessions, whose result has a line for each: one may not have got it
@@ -380,7 +380,8 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
       emit('subagent.finished', { taskId: it.taskId, status, summary, outputFile: null, reason: null, usage: { totalTokens: 90, toolUses: 1, durationMs: 50 } });
       if (chance(0.3)) emit('subagent.finished', { taskId: it.taskId, status, summary: `Agent "${it.name}" finished`, outputFile: null, reason: null }); // said again, with nothing in it
       if (!handback) return void (chance(0.6) && arrive([{ class: 'task', taskId: it.taskId, toolUseId: it.call, runId: null, outcome: status, summary, durationMs: 50, outputFile: null, detail: said('What it found', 700) }]));
-      const body = `[Subagent hand-back] ${'The subagent has finished its work and hands it back. '.repeat(3)}The report follows:\n${said('Report', 900).split('\n').map((line) => `  ${line}`).join('\n')}`;
+      const opens = chance(0.3) ? `# Findings:\n<details ${'x'.repeat(below(700))}>\n` : '';
+      const body = `[Subagent hand-back] ${'The subagent has finished its work and hands it back. '.repeat(3)}The report follows:\n${`${opens}${said('Report', 900)}`.split('\n').map((line) => `  ${line}`).join('\n')}`;
       fromElsewhere(`Another Claude session sent a message:\n<agent-message from="${it.taskId}">\n${body}\n</agent-message>\n\nThis came from another Claude session.`, () => ({ kind: 'subagent.message', payload: { direction: 'from_child', fromAgentId: it.taskId, toAgentId: null, text: body } }));
     });
   };

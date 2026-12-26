@@ -20,12 +20,15 @@ import { ASK_STEER_OPENING } from '../maws/ask';
 import { HISTORICAL_SEND_FILE } from '../maws/send-file';
 import { MAWS_SERVER_NAME } from '../maws/tools';
 import { SHEET_TOOL } from '../sheet/form';
-import { LOCAL_COMMAND_TAG, localCommandParts } from '../engine/engine-markers';
+import { LOCAL_COMMAND_TAG } from '../engine/engine-markers';
 import { framedWords } from '../engine/peer-envelope';
 import type { EventBase, EventKind, SessionEvent } from './events';
 
 /** How long the head of a cut text is, in UTF-16 units. */
 export const LIGHT_HEAD = 256;
+// The head of what another agent or session says, and of a task's last words: the row of what started it, which can stand
+// turns before, shows their first line of plain words, and a report can open with a heading and tags.
+const REPORT_HEAD = 1024;
 /** The head of a text that is too large for an opening's newest part, which carries it light. */
 export const LARGE_HEAD = 8 * 1024;
 
@@ -186,8 +189,8 @@ function headOf(text: string, length: number): string {
 
 type Cut = (text: string) => string; // the text as the light form holds it; the same string where nothing is cut
 
-// A value with every text in it cut by `cut`, and the texts cut noted under their places. The same value where none is.
-function cutIn(value: unknown, cut: Cut, at: string, cuts: CutText[]): unknown {
+// A value with every text in it cut by `cut`, and the texts cut noted under their places; `name`, a key whose value stays. The same value where none is cut.
+function cutIn(value: unknown, cut: Cut, at: string, cuts: CutText[], name?: string): unknown {
   if (typeof value === 'string') {
     const kept = cut(value);
     if (kept !== value) cuts.push([at, value.length]);
@@ -197,7 +200,8 @@ function cutIn(value: unknown, cut: Cut, at: string, cuts: CutText[]): unknown {
   if (Array.isArray(value) && value.length > 1 && value.every((item) => typeof item === 'string')) return cutList(value as string[], cut, at, cuts);
   let changed: Record<string, unknown> | unknown[] | null = null;
   for (const [key, held] of Object.entries(value)) {
-    const kept = cutIn(held, cut, `${at}.${key}`, cuts);
+    if (key === name) continue;
+    const kept = cutIn(held, cut, `${at}.${key}`, cuts, name);
     if (kept === held) continue;
     changed ??= Array.isArray(value) ? [...(value as unknown[])] : { ...(value as Record<string, unknown>) };
     (changed as Record<string, unknown>)[key] = kept;
@@ -223,7 +227,7 @@ const json = (cut: Cut): Cut => (text) => {
   if (cut(text) === text) return text;
   if (!text.trimStart().startsWith('{')) return cut(text);
   try {
-    const value = cutIn(JSON.parse(text), cut, '', []);
+    const value = cutIn(JSON.parse(text), cut, '', [], 'title');
     const kept = JSON.stringify(value);
     return kept.length <= LARGE_HEAD ? kept : JSON.stringify(topOf(value, 3));
   } catch {
@@ -238,12 +242,13 @@ function topOf(value: unknown, levels: number): unknown {
 
 // The words inside a frame, cut; the frame, whole. A slash command's output is told by its tags alone, so they stay, and
 // a person's words that quote some are never cut to what reads as such an output. A text with no frame is cut as any text.
-const framed = (cut: Cut): Cut => (text) => {
+const isTagsAlone = (text: string): boolean => text.includes('<local-command-') && text.replace(LOCAL_COMMAND_TAG, '').trim() === '';
+const framed = (cut: Cut, report: Cut): Cut => (text) => {
   if (cut(text) === text) return text;
-  if (localCommandParts(text) !== null) return text.replace(LOCAL_COMMAND_TAG, (_whole, tag: string, words: string) => `<local-command-${tag}>${cut(words)}</local-command-${tag}>`);
+  if (isTagsAlone(text)) return text.replace(LOCAL_COMMAND_TAG, (_whole, tag: string, words: string) => `<local-command-${tag}>${cut(words)}</local-command-${tag}>`);
   const span = framedWords(text);
-  const kept = span === null ? cut(text) : text.slice(0, span.from) + cut(text.slice(span.from, span.to)) + text.slice(span.to);
-  return localCommandParts(kept) === null ? kept : text;
+  const kept = span === null ? cut(text) : text.slice(0, span.from) + report(text.slice(span.from, span.to)) + text.slice(span.to);
+  return isTagsAlone(kept) ? text : kept;
 };
 
 function cutCall(toolName: string, input: unknown, cut: Cut, cuts: CutText[]): unknown {
@@ -256,13 +261,13 @@ function cutCall(toolName: string, input: unknown, cut: Cut, cuts: CutText[]): u
 // What came with a message: what a task's end, a schedule or a plugin brought is read; every other entry, an answer and
 // a delivery of the question sheet among them, is a fact, one this build does not know included.
 const READ_ENTRIES: Readonly<Record<string, string>> = { task: 'detail', schedule: 'prompt', plugin: 'text' };
-function cutArrivals(arrival: unknown, cut: Cut, cuts: CutText[]): unknown {
+function cutArrivals(arrival: unknown, cut: Cut, report: Cut, cuts: CutText[]): unknown {
   if (!Array.isArray(arrival)) return arrival;
   let changed: unknown[] | null = null;
   arrival.forEach((entry: Record<string, unknown>, n) => {
     const field = READ_ENTRIES[String(entry.class)];
     if (field === undefined) return;
-    const kept = cutIn(entry[field], cut, `arrival.${n}.${field}`, cuts);
+    const kept = cutIn(entry[field], field === 'detail' ? report : cut, `arrival.${n}.${field}`, cuts);
     if (kept !== entry[field]) (changed ??= [...(arrival as unknown[])])[n] = { ...entry, [field]: kept };
   });
   return changed ?? arrival;
@@ -275,7 +280,9 @@ function cutArrivals(arrival: unknown, cut: Cut, cuts: CutText[]): unknown {
  */
 export function lightOf(event: SessionEvent, { calledBy = null, head = LIGHT_HEAD }: { calledBy?: string | null; head?: number } = {}): OpeningEvent {
   if (isLeftOut(event) || keptWhole(event, calledBy)) return event;
-  const cut: Cut = (text) => (text.length <= head || isLink(text) ? text : headOf(text, head));
+  const cutTo = (length: number): Cut => (text) => (text.length <= length || isLink(text) ? text : headOf(text, length));
+  const cut = cutTo(head);
+  const report = cutTo(Math.max(head, REPORT_HEAD));
   const cuts: CutText[] = [];
   const changed: Record<string, unknown> = {};
   const fields = event as unknown as Record<string, unknown>;
@@ -289,9 +296,9 @@ export function lightOf(event: SessionEvent, { calledBy = null, head = LIGHT_HEA
       continue;
     }
     const kept =
-      rule === 'arrivals' ? cutArrivals(fields[field], cut, cuts)
+      rule === 'arrivals' ? cutArrivals(fields[field], cut, report, cuts)
       : event.kind === 'tool.use' && rule === 'call' ? cutCall(event.toolName, event.input, cut, cuts)
-      : cutIn(fields[field], rule === 'framed' ? framed(cut) : rule === 'hook answer' || (event.kind === 'tool.result' && calledBy !== null && answerOf(calledBy) === 'json') ? json(cut) : cut, field, cuts);
+      : cutIn(fields[field], rule === 'framed' ? framed(cut, report) : rule === 'hook answer' || (event.kind === 'tool.result' && calledBy !== null && answerOf(calledBy) === 'json') ? json(cut) : cut, field, cuts);
     if (kept !== fields[field]) changed[field] = kept;
   }
   return cuts.length === 0 ? event : ({ ...event, ...changed, light: cuts } as LightEvent);
