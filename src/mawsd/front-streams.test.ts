@@ -294,6 +294,7 @@ describe('a front client’s session streams', () => {
 
   // RW5: a made-up session opened by a window of this Mac, whatever comes between (test/support/launch-window.ts)
   it('tells a window the launch once and in order, whenever it asks, through links lost, an older engine host for a while, and a new launch', async () => {
+    const told: LaunchWindow['heard'][] = [];
     for (let seed = 1; seed <= 12; seed += 1) {
       const host = new FakeEngineHost();
       const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, rows: async () => [], log: () => {} });
@@ -306,6 +307,7 @@ describe('a front client’s session streams', () => {
         await Promise.resolve();
         return answer;
       }, (listener) => (heard.add(listener), () => heard.delete(listener)));
+      told.push(window.heard);
       host.add('s1');
       await follower.follow({ sessions: [], live: true });
       const back = () => {
@@ -326,6 +328,8 @@ describe('a front client’s session streams', () => {
         back();
       });
     }
+    // the run met each way a window is told
+    for (const way of ['light', 'tails', 'lost', 'histories'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 60_000);
 
   it('restarts a failed catch-up at a status of the stream’s own launch, and only after a failure', async () => {

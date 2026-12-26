@@ -59,7 +59,7 @@ function fakeClient() {
   const opened = (appSessionId: AppSessionId) => {
     const last = calls.at(-1);
     const beside = last?.name === 'session.events' && last.beside === true && (last.input as { appSessionId: AppSessionId }).appSessionId === appSessionId;
-    if (!beside && !selectOffline(useMachines.getState(), machineOf(appSessionId))) ahead.set(appSessionId, made('session.events', { appSessionId, afterSeq: null, limit: null }));
+    if (!beside && !selectOffline(useMachines.getState(), machineOf(appSessionId))) ahead.set(appSessionId, made('session.events', { appSessionId, afterSeq: null, limit: null, ...(machineOf(appSessionId) === TEST_MACHINE && { provisional: true }) }));
     return Promise.resolve({ ok: true, value: { opened: false } });
   };
   const read = (input: { appSessionId: AppSessionId }, machine?: MachineRef) => {
@@ -253,6 +253,7 @@ describe('ipcSource', () => {
     const firstSnapshot = subject.snapshot();
     subject.subscribe((events) => second.push(...events.map((event) => event.id)));
     const secondSnapshot = subject.snapshot();
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(2)); // one ask for the launch (RW5), and each its own read
     fake.calls[0].answer({ ok: true, value: { events: liveForm, lastSeq: liveForm.length, complete: true } } as never); // the first sees live
     fake.calls[1].answer({ ok: true, value: { events: [], lastSeq: 0, complete: true } } as never); // the second, nothing yet
     await Promise.all([firstSnapshot, secondSnapshot]);
@@ -970,6 +971,7 @@ describe('ipcSource', () => {
       for (const sign of ['batch', 'record'] as const) {
         const fake = fakeClient();
         const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await settle(); // the read is on its way
         if (sign === 'batch') fake.emit('session.eventBatch', batch([]));
         else fake.emit('session.changed', { record: { appId: APP, holder: { kind: 'none' } } as never, cause: 'live' as never, revision: 1 });
         fake.calls[0].answer(UNKNOWN);
@@ -2192,7 +2194,7 @@ describe('ipcSource over a long transcript\'s window', () => {
     const source = ipcSourceOver(fake.client, APP);
     const hydrated = store.attach(APP, source);
     fake.calls[0].answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it through
-    await vi.waitFor(() => expect(fake.listeners.get('fs.followState')?.size ?? 0).toBeGreaterThan(0));
+    await flush();
     fake.emit('session.eventBatch', batch(turns(1, 2))); // its window once read through, held while the snapshot is on its way
     await vi.waitFor(() => expect(fake.calls).toHaveLength(2)); // the batch wakes the read
     fake.calls[1].answer(page(turns(2, 3), true)); // turn 3 appended meanwhile moved the window on
@@ -2263,6 +2265,7 @@ describe('ipcSource over a long transcript\'s window', () => {
     const first = store.attach(APP, source);
     store.detach(APP); // closed and opened again while the first read is on its way
     const second = store.attach(APP, source);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(2));
     fake.calls[1].answer(page(turns(3, 4), true));
     await second;
     fake.emit('session.eventBatch', batch(turns(5, 5))); // appended after the current window
@@ -2848,6 +2851,7 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     vi.useFakeTimers();
     host('ready', 3);
     const fake = attached();
+    await settle(); // the read is on its way
     host('crashed', 4);
     host('ready', 6); // the successor is ready before the failure is processed
     reads(fake)[0]!.answer(away as never);

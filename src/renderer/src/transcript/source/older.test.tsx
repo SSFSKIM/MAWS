@@ -63,6 +63,7 @@ function fakeHost(events: SessionEvent[], notice: SessionEvent | null, paged: bo
   const asked: unknown[] = [];
   const answer = (name: CommandName, input: Record<string, unknown>): CommandResult<CommandName> => {
     if (name === 'session.appEvents') return { ok: true, value: { events: notice === null ? [] : [notice] } } as never;
+    if (name === 'session.open') return { ok: true, value: { opened: false } } as never; // RW5: nobody runs it
     if (name !== 'session.events') throw new Error(`unexpected ${name}`);
     asked.push(input);
     if (options.failing?.()) return { ok: false, error: { code: 'internal', message: 'the host is gone' } } as never;
@@ -343,6 +344,7 @@ describe('a provisional window from the transcript\u2019s end', () => {
       localMachine: TEST_MACHINE,
       invoke: (async (name: CommandName, input: Record<string, unknown>) => {
         if (name === 'session.appEvents') return { ok: true, value: { events: [notice] } };
+        if (name === 'session.open') return { ok: true, value: { opened: false } }; // RW5: nobody runs it
         asked.push(input);
         if (input.before !== undefined) {
           // an older page: none while the follow still reads, then the page before the cursor

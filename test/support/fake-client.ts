@@ -44,9 +44,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 // `auto` answers a command at once: with the value, or with the value a function computes from the input (and the
 // machine it was sent to). Main's
 // `session.appEvents` answers at once with nothing kept unless `auto` says otherwise (debt wave 5: every transcript
-// snapshot reads it after the journal's, and a test staging the journal read has no reason to stage this one too).
+// snapshot reads it after the journal's, and a test staging the journal read has no reason to stage this one too), and its
+// `session.open` that there is no launch to tell (RW5), so a test stages `session.events` alone.
 export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): FakeClient {
-  const auto: Partial<Record<CommandName, unknown>> = { 'session.appEvents': { events: [] }, ...given };
+  const auto: Partial<Record<CommandName, unknown>> = { 'session.appEvents': { events: [] }, 'session.open': { opened: false }, ...given };
   const listeners = new Map<string, Set<Heard>>();
   const waiting = new Map<string, ((result: CommandResult<CommandName>) => void)[]>();
   const inputs = new Map<string, unknown[]>();
@@ -79,6 +80,7 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
     onSessionEvents: sessionEventsOver(listen),
   } as unknown as MawsBridge;
   const answer = async (name: CommandName, result: CommandResult<CommandName>, nth = 0) => {
+    if (!waiting.get(name)?.length) await settle(); // asked for once an answer before it is in (RW5: the events, after `session.open`)
     const queue = waiting.get(name) ?? [];
     const [resolve] = queue.splice(nth, 1);
     if (!resolve) throw new Error(`fake client: no pending ${name}`);

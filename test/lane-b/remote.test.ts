@@ -453,7 +453,8 @@ const ids = (events: SessionEvent[]) => events.map((e) => e.id);
 /** The tab open and its stream live on the session's launch. */
 async function opened(d: Device, app: string, launch: string): Promise<void> {
   d.tabs(app);
-  await until(() => sessionOf(d, app)?.stream === 'live' && of(d, 'session.status', app).some((p) => (p.status as { launchId: string }).launchId === launch), `${app} live on ${d.id}`, 5000);
+  // its record is a call of its own beside the stream (RW5), so either can come first
+  await until(() => sessionOf(d, app)?.stream === 'live' && d.emitted.some((e) => e.name === 'session.changed' && (e.payload.record as { appId: string }).appId === app) && of(d, 'session.status', app).some((p) => (p.status as { launchId: string }).launchId === launch), `${app} live on ${d.id}`, 5000);
 }
 
 const MiB = 1024 * 1024;
@@ -506,6 +507,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
 
   // RW5: a made-up session of the machine opened by a window here, whatever comes between (test/support/launch-window.ts)
   it('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost or an older one for a while, and a new launch; the machine is asked for no launch of it by the window', async () => {
+    const told: LaunchWindow['heard'][] = [];
     for (let seed = 1; seed <= 6; seed += 1) {
       const l = await lab({ link: { BACKOFF_MS: [0, 20] } });
       const { engineHostLists } = l.f.services;
@@ -514,6 +516,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       l.place('app-1');
       l.a.tabs('app-1');
       const window = new LaunchWindow('app-1', (name, input) => l.a.route(name, input), (listener) => (l.a.hear.add(listener), () => l.a.hear.delete(listener)));
+      told.push(window.heard);
       let older = false;
       await playLaunch(seed, { launchId: () => l.host.session('app-1').launchId, write: (events, cut) => l.host.write('app-1', events, cut), relaunch: () => void l.host.relaunch('app-1') }, window, [
         () => l.a.carriers.at(-1)!.carrier.close('dropped'),
@@ -535,6 +538,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
       await stopAll(started);
     }
+    for (const way of ['light', 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 120_000);
 
   it('opens a session from its tab: the record and the stream from the launch’s first event, each event at the host’s cursor, then live; the pane’s reads through the manager’s path', async () => {

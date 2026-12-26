@@ -56,6 +56,8 @@ export function rowsUnder(app: string, launchId: string, events: readonly Sessio
 }
 
 export class LaunchWindow {
+  /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read. */
+  readonly heard = { light: 0, tails: 0, lost: 0, histories: 0 };
   /** Every event drawn since the launch was last opened, in the order it was told. */
   told: SessionEvent[] = [];
   state: TranscriptState = createState(null, null);
@@ -73,7 +75,7 @@ export class LaunchWindow {
   constructor(readonly app: string, invoke: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>, listen: (listener: (name: EventName, payload: never) => void) => () => void) {
     this.#client = {
       invoke: invoke as MawsBridge['invoke'],
-      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(payload)))) as MawsBridge['on'],
+      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(payload)))) as unknown as MawsBridge['on'],
     };
     const pager = new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {});
     pager.onRebuild(() => void this.open());
@@ -89,6 +91,7 @@ export class LaunchWindow {
       if (this.#opening || this.opens === 0) return;
       if (this.#held !== null) return void (this.#moved = true);
       const events = opening === null ? null : this.pages.goesOn(opening);
+      this.heard[events === null ? 'lost' : 'tails'] += 1;
       if (events === null) void this.open();
       else this.#draw(events);
     });
@@ -127,6 +130,7 @@ export class LaunchWindow {
   #start(events: SessionEvent[], light: boolean): void {
     this.told = [];
     this.#light = light;
+    this.heard[light ? 'light' : 'histories'] += 1;
     this.state = createState(null, null);
     this.#draw(events);
   }
