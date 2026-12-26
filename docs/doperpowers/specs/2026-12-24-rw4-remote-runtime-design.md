@@ -20,13 +20,13 @@ Launch and any loss start the cached, verified addresses and the relay together,
 
 Today a relay that wins is replaced the moment the direct route answers. That ends byte streams, forwarded connections and calls bound to the channel. With a race at every connection, that would happen just as work starts.
 
-**[proposed as binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. A quiet terminal, with no bytes either way and no input untaken, may move: after any loss it opens again from its own offsets, so nothing printed or typed is lost. Until then the relay stays, which costs speed and nothing else.
+**[binding]** A working channel is replaced by choice only when nothing on it would be lost: views resume from their cursors, so they may move; a file transfer, terminal bytes, a forwarded connection or an act without its receipt may not. A quiet terminal, with no bytes either way and no input untaken, may move: after any loss it opens again from its own offsets, so nothing printed or typed is lost. Until then the relay stays, which costs speed and nothing else.
 
 *Weighed:* opening the direct channel beside the relay and letting old work drain. It gets bulk onto the fast route sooner, but two live channels need a rule for every kind of traffic about which one owns it. RW7 may add that with resumable transfers.
 
 ### One owner above the link
 
-**[proposed as binding: contract X3]** For each machine, main holds one record that every consumer reads: the enrollment, the connection's generation, what the peer can do, and the reason when it is not usable. For each open view it holds one state: unknown, last known, catching up or current, with its reason.
+**[binding: contract X3]** For each machine, main holds one record that every consumer reads: the enrollment, the connection's generation, what the peer can do, and the reason when it is not usable. For each open view it holds one state: unknown, last known, catching up or current, with its reason.
 
 - A view is *current* only when its own stream, in the present generation, has delivered everything up to a point the host names, waiting requests included. The answer that opens a subscription is not that point: both kinds of session send it before the replay. A working link never makes a view current. A host too old to say so leaves the view unverified.
 - A host that ends a subscription moves that view to *last known* straight away. If it ended because access was removed, nothing is kept: the content goes, with its pending reads and retries, in background tabs too and while the link stays up.
@@ -68,7 +68,7 @@ Each lands on its own, after `doperpowers:review-code` at `high` and the hosted 
 ## Progress
 
 - 2026-12-26: approved.
-- 2026-12-27: delivery 1, the reconnect, is built on `rw4-reconnect` ([report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests. Delivery 2 is not started.
+- 2026-12-27: delivery 1, the reconnect, is on master (#1296, [report](2026-12-24-rw4-reconnect-report.md)). Acceptance 1 is measured, and 2, 3 and 9 are held by the link's tests. Delivery 2 is not started.
 
 ## Outcomes and retrospective: delivery 1
 
