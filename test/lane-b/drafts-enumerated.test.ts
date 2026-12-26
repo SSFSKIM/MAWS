@@ -145,10 +145,10 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
       held = attachmentsOf(loaded === UNREAD ? null : loaded); // a draft not read restores nothing, as the composer does
       if (loaded === UNREAD) return;
       tookRemoteDraft(app, loaded);
+      if (loaded === null) fromNone = true;
       if (other === undefined || textOf(loaded) !== other) return;
       newest = other; // the box shows what the other device left
       other = undefined;
-      emptied = false;
     },
     save: (draft: Draft | null) => saveRemoteDraft(m.client, app, draft, () => {}),
   };
@@ -156,7 +156,7 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   let typed = 0;
   let cleared = false;
   let other: string | null | undefined; // what the other device left there and this window hasn't shown
-  let emptied = false; // this window's box was cleared since it last showed what is kept
+  let fromNone = false; // what is typed here starts from no draft: the box was cleared, or opened on none, and none of its text was kept since
   const wereKept = new Set<string | null>(['kept there']);
   await port.load(); // the composer opens
   await settle();
@@ -168,7 +168,7 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
     } else if (event === 'clear') {
       newest = null;
       cleared = true;
-      emptied = true;
+      fromNone = true;
       held = [];
       port.save(null);
     } else if (event === 'theirs' || event === 'theirClear') {
@@ -187,7 +187,9 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
       await m.land();
     }
     await settle();
-    wereKept.add(textOf(index.drafts.get(bare, READER)));
+    const now = textOf(index.drafts.get(bare, READER));
+    wereKept.add(now);
+    if (now !== null && now === newest) fromNone = false;
   }
   // every act lands: those out on time (and what the queue sends after them), then the late ones, then what the queue
   // sends again once its retry is due, until nothing is out
@@ -209,8 +211,8 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   const violations: string[] = [];
   if (events.some((event) => (THEIRS as readonly Event[]).includes(event))) {
     const here = unsavedRemoteDraft(app);
-    // cleared on both devices, what is typed next is new to both
-    const agreed = other === null && emptied && keptText === newest;
+    // none here and none there is one version, whoever cleared last: what is typed on it replaces nothing
+    const agreed = other === null && fromNone && keptText === newest;
     if (other !== undefined && keptText !== other && !agreed) violations.push(`(iii) kept ${JSON.stringify(keptText)}, theirs ${JSON.stringify(other)}`);
     if (other === undefined && keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
     if (newest !== null && keptText !== newest && !wereKept.has(newest) && textOf(here) !== newest) violations.push(`(iv) ${JSON.stringify(newest)} is nowhere`);

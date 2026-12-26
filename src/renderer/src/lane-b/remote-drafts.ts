@@ -327,7 +327,7 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
     }
     const { sent, withheld } = asSent(client, appSessionId, draft);
     sending(appSessionId, draft);
-    const result = await client.invoke('session.drafts.set', { appSessionId, draft: sent, ...(!(olderStore && kept.revision === DRAFT_CLAIM) && { replaces: kept.revision }) });
+    const result: CommandResult<'session.drafts.set'> = await client.invoke('session.drafts.set', { appSessionId, draft: sent, ...(!(olderStore && kept.revision === DRAFT_CLAIM) && { replaces: kept.revision }) });
     if (!current()) return null;
     if (overLink(client, appSessionId)) heardReaderRows(appSessionId, result);
     if (result.ok) {
