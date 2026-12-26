@@ -37,6 +37,7 @@ import { UNREAD, type Unread } from './unread'; // UX wave U6b-5a
 import { classifyRemoteFile, PICKED_BY_PATH } from './remote-uploads'; // P5 O7 M4
 import { mentionLabel, prefillToDoc } from './recall';
 import { modeOf, plainTextOf, serializeDraft, type Serialized } from './serialize';
+import { forgetLate, hearLate, sameWords, tookLate } from './unsettled'; // RW6
 import { FOLLOW_UP_PLACEHOLDER, TASK_PLACEHOLDER } from '../copy';
 import { submitSerialized } from './submit';
 
@@ -210,6 +211,7 @@ const submissions = new Map<AppSessionId, Submission>();
 export const forgetSubmissions = (): void => {
   submissions.clear();
   forgetReaders();
+  forgetLate();
 };
 /**
  * UX wave U6b-5a (S1; Interfaces §C): the session's send in flight, whether or not a composer is still mounted for it;
@@ -326,8 +328,24 @@ export class EditorController {
     if (this.takenIn) return true;
     // not over a message being sent, nor one recalled or searched for, nor within a composition
     if (!this.editor || this.busy || this.search !== null || this.nav.index !== null || this.editor.view.composing) return false;
-    this.takeIn(this.editor, docOfDraft(loaded));
+    const stored = docOfDraft(loaded);
+    const went = tookLate(this.inputs.appSessionId, stored); // RW6: the message it holds is in the conversation
+    this.takeIn(this.editor, went ? null : stored);
+    if (went && isEmptyDoc(this.editor.getJSON())) void this.saveDraft(null);
     return true;
+  }
+
+  // RW6: a message of the box's session is known to have gone after the box had its words back; false: not a moment to look.
+  private wentLate(sent: ComposerDoc): boolean {
+    if (!this.editor || !this.takenIn || this.busy) return false;
+    if (sameWords(sent, this.editor.getJSON())) this.clearWent();
+    return true;
+  }
+  private clearWent(): void {
+    this.revision += 1;
+    this.writer.cancel();
+    void this.saveDraft(null);
+    this.setDoc(emptyDoc(), { silently: true, caret: null });
   }
 
   private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
@@ -507,7 +525,11 @@ export class EditorController {
     this.lifetime += 1;
     this.mountedAt = this.revision;
     const { appSessionId } = this.inputs;
-    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined);
+    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined, (when) => void this.submit(when));
+    const offLate = hearLate(appSessionId, (sent) => {
+      sendWatchers.get(appSessionId)?.forEach((heard) => heard(sent));
+      return this.wentLate(sent);
+    });
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
     if (flight) {
@@ -538,6 +560,7 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
+      offLate();
       stopWaiting(appSessionId, this.waiting);
       if (this.takenIn) return this.writer.flush();
       this.writer.cancel();
@@ -709,6 +732,7 @@ export class EditorController {
       // P5 O7 M8: a refused send (a greyed `!` or `#`, a failed send) keeps its text, and the caret where it was
       this.editor?.view.focus();
     }
+    if (this.takenIn && this.editor && tookLate(this.inputs.appSessionId, this.editor.getJSON())) this.clearWent(); // RW6: one that went while this one was out
     this.takePrefill();
     if (!this.takenIn) {
       this.nav = { index: null, draft: null }; // a recalled message that was sent and refused is the person's own words now

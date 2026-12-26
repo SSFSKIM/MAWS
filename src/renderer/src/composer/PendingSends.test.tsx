@@ -30,6 +30,15 @@ describe('the pending-send strip', () => {
     expectNoGrantSent(send.mock.calls[0]![0] as string);
   });
 
+  // RW6: what was handed to the terminal can still go in, so it is not offered again; what nobody can say about is
+  it('offers Send again only where the first can’t act any more', () => {
+    const states = ['sending', 'queued', 'handed', 'refused', 'unconfirmed'] as const;
+    useLaneA.setState({ pendingSends: new Map([[APP, states.map((state, seq) => ({ key: { writer: 'w1', seq: seq + 1 }, text: state, state, reason: null }))]]) });
+    render(<PendingSends appSessionId={APP} />);
+    const offered = screen.getAllByRole('listitem').filter((row) => row.textContent?.includes(PENDING_SEND.again));
+    expect(offered.map((row) => row.getAttribute('data-pending-send'))).toEqual(['refused', 'unconfirmed']);
+  });
+
   // A send on its way says so; one the session's bridge took and the session holds until it can take it is queued. A
   // queued one has Dismiss and no Send again: its words may yet arrive, and the bridge names no entry for two held with
   // one text, so its row may never clear on its own

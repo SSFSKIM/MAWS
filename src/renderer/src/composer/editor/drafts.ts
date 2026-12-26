@@ -131,9 +131,13 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
 }
 
 // Close guards read the editor before persistence catches up. Until it loads or changes, use the stored draft.
-const liveDrafts = new Map<AppSessionId, () => ComposerDoc | undefined>();
-export const liveDraftDoc = (id: AppSessionId): ComposerDoc | undefined => liveDrafts.get(id)?.();
-export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined): () => void {
-  liveDrafts.set(id, read);
-  return () => { if (liveDrafts.get(id) === read) liveDrafts.delete(id); };
+// RW6: `submit`, the open box's own, for a message whose end comes after the box it went from closed.
+interface LiveDraft { read(): ComposerDoc | undefined; submit?(when?: 'after'): void }
+const liveDrafts = new Map<AppSessionId, LiveDraft>();
+export const liveDraftDoc = (id: AppSessionId): ComposerDoc | undefined => liveDrafts.get(id)?.read();
+export const submitLiveDraft = (id: AppSessionId, when?: 'after'): void => liveDrafts.get(id)?.submit?.(when);
+export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined, submit?: (when?: 'after') => void): () => void {
+  const live: LiveDraft = { read, ...(submit !== undefined && { submit }) };
+  liveDrafts.set(id, live);
+  return () => { if (liveDrafts.get(id) === live) liveDrafts.delete(id); };
 }

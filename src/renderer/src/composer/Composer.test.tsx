@@ -27,6 +27,7 @@ import { PLACEHOLDER_ENTER, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-stat
 import { useMachines } from '../stores/machines'; // P5 O7 M2
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
+import { forgetSubmissions } from './editor/controller';
 import { resetRemoteDrafts } from './editor/drafts'; // P5 O7 M2
 import { resetRemoteUploads } from './editor/remote-uploads'; // P5 O7 M4
 import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
@@ -1784,6 +1785,77 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
   });
 
+  // RW6: the first can still be acted on, so nothing offers a second; the words stay the person's meanwhile
+  describe('a send main is still asking about', () => {
+    const CHECKING = 'Checking whether mini got this…';
+    const line = () => within(composerOf(0)).queryByRole('status', { name: 'Sending' })?.textContent ?? null;
+    beforeEach(() => {
+      let kept: unknown = null; // the draft its machine keeps
+      remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.drafts.get': () => kept, 'session.drafts.set': (input: unknown) => void (kept = (input as { draft: unknown }).draft) });
+      window.maws = preloadOf(remote);
+    });
+    afterEach(forgetSubmissions); // the sends these leave out are not the next box's
+    async function checkedOn(text = 'over there') {
+      const view = mount([{ index: 0, id: R }]);
+      await type(text);
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+      await act(() => remote.fail('session.send', CHECKING, 'timeout', { pending: 'act-1' }));
+      await waitFor(() => expect(line()).toBe(CHECKING));
+      return view;
+    }
+
+    it('keeps the words and closes Send for them, saying why, with no Send again; other words go', async () => {
+      await checkedOn();
+      expect([editorOf().editor.getText(), noticesOf()]).toEqual(['over there', []]);
+      expect([greyed(primary()), accessibleDescription(primary())]).toEqual([true, CHECKING]);
+      await key(editorOf(), { key: 'Enter' });
+      expect(remote.invoked('session.send')).toHaveLength(1);
+      await type(' and more');
+      expect(greyed(primary())).toBe(false);
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(remote.invoked('session.send')).toHaveLength(2));
+    });
+
+    it('clears the words once the message is known to have gone, a box opened meanwhile included, but not words changed since', async () => {
+      const view = await checkedOn();
+      view.unmount();
+      mount([{ index: 0, id: R }]);
+      await waitFor(() => expect(editorOf().editor.getText()).toBe('over there'));
+      expect([line(), greyed(primary())]).toEqual([CHECKING, true]);
+      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-1' } }));
+      await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+      expect([line(), noticesOf()]).toEqual([null, []]);
+      await type('next');
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+      await act(() => remote.fail('session.send', CHECKING, 'timeout', { pending: 'act-2' }));
+      await type(' thought');
+      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-2' } }));
+      await waitFor(() => expect(line()).toBeNull());
+      expect(editorOf().editor.getText()).toBe('next thought');
+    });
+
+    it('leaves nothing for a box opened after the message is known to have gone', async () => {
+      const view = await checkedOn();
+      view.unmount();
+      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-1' } }));
+      mount([{ index: 0, id: R }]);
+      await waitFor(() => expect(remote.invoked('session.drafts.set').at(-1)).toMatchObject({ draft: null }));
+      expect(editorOf().editor.getText()).toBe('');
+    });
+
+    it('says why and offers Send again once the machine says it never came, or that nobody can say', async () => {
+      await checkedOn();
+      const unknown = 'mini can’t say whether this arrived. Check the conversation before sending it again.';
+      await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: unknown, issues: { unknown: 'expired' } } }));
+      await waitFor(() => expect(noticesOf()).toEqual([[unknown, ['Send again']]]));
+      expect([line(), greyed(primary())]).toEqual([null, false]);
+      act(() => useNotices.getState().notices[0].actions[0].run());
+      await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+    });
+  });
+
   it('shows the machine’s refusal of a send for its upload as a send error with Send again, which sends the file up again', async () => {
     await dropPdf();
     await act(() => remote.fail('session.send', REMOTE_UPLOAD_REFUSED_WORDS, 'invalid_input', { refusal: 'malformed', uploads: 'refused' }));
@@ -2332,6 +2404,10 @@ describe('a Stop that fails says so (S-01)', () => {
     await act(async () => primary().click());
     await act(() => stops.fail('session.interrupt', 'engine-host exited before answering session.interrupt', 'host_unavailable'));
     await waitFor(() => expect(notices()).toEqual(['Not stopped: engine-host exited before answering session.interrupt']));
+    // RW6: one nobody answered in time may have stopped it
+    await act(async () => primary().click());
+    await act(() => stops.fail('session.interrupt', 'This Mac was too busy to answer', 'timeout'));
+    await waitFor(() => expect(notices()).toEqual(['Can’t say whether it stopped: This Mac was too busy to answer']));
   });
 
   it('reads “Stopping…”, disabled, once a Stop has been out 300 ms, Esc and ⌘. sending no second one, and Stop again once it settles', async () => {
@@ -2368,15 +2444,23 @@ describe('a Stop that fails says so (S-01)', () => {
       resetReaderRows();
     });
 
-    it('shows main’s sentence as it is, for a refusal and for the pending sentence of a Stop whose outcome is not known', async () => {
+    it('shows main’s sentence as it is, for a refusal and for a Stop still asked about, which its end corrects', async () => {
       mount([{ index: 0, id: R }]);
       await waitFor(() => expect(primary().textContent).toBe('Stop'));
       await act(async () => primary().click());
       await act(() => stops.fail('session.interrupt', 'Not stopped: mini is offline', 'host_unavailable', { refusal: 'offline' }));
       await waitFor(() => expect(notices()).toEqual(['Not stopped: mini is offline']));
       await act(async () => primary().click());
-      await act(() => stops.fail('session.interrupt', 'mini took the request but hasn’t confirmed it', 'timeout'));
-      await waitFor(() => expect(notices()).toEqual(['mini took the request but hasn’t confirmed it']));
+      const checking = 'Checking whether mini got your Stop…';
+      await act(() => stops.fail('session.interrupt', checking, 'timeout', { pending: 'act-1' }));
+      await waitFor(() => expect(notices()).toEqual([checking]));
+      await act(() => stops.reply('remote.outcome', { ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini never got it', issues: { refusal: 'not-sent' } } }));
+      await waitFor(() => expect(notices()).toEqual(['Not stopped: mini never got it']));
+      await act(async () => primary().click());
+      await act(() => stops.fail('session.interrupt', checking, 'timeout', { pending: 'act-2' }));
+      await waitFor(() => expect(notices()).toEqual([checking]));
+      await act(() => stops.reply('remote.outcome', { ok: true, value: { stillQueued: [], cancelled: [] } }));
+      await waitFor(() => expect(notices()).toEqual([]));
     });
 
     it('reads “Stopping…” at the press, past the machine’s answer, until the turn is seen to end', async () => {

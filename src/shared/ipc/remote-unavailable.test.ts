@@ -60,7 +60,7 @@ describe('refusalWords: an act that ended without its effect', () => {
 
   it('answers each row of UC-7.5’s second table', () => {
     expect(words('offline')).toBe('Not renamed: Loft is offline');
-    expect(words('not-sent', 'session.archive')).toBe('Not archived: Loft is offline');
+    expect(words('not-sent', 'session.archive')).toBe('Not archived: Loft never got it');
     expect(words('not-offered', 'session.update')).toBe('Not unarchived: update MAWS on Loft and try again');
     expect(words('owners-only', 'session.fork')).toBe('Not forked: only Loft’s owners can');
     expect(words('step-up', 'session.fork')).toBe('Not forked: the confirmation was cancelled');

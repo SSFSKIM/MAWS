@@ -15,6 +15,7 @@ import type { FilesChanged, FilesReadInput, FilesReadOutput } from '@shared/ipc/
 import type { PersistedTask } from '@shared/wire/store';
 import { ipc } from '../../ipc/client';
 import { IpcCommandError } from '../../ipc/query';
+import { untilKnown } from '../../lane-b/late-outcome'; // RW6
 import type { MachineRef } from '@shared/machine/ref';
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
@@ -60,7 +61,7 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
     events: async (appSessionId, afterSeq) => valueOf(await bridge.invoke('session.events', { appSessionId, afterSeq, limit: null })),
     agentEvents: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.agentEvents', { appSessionId, agentId })).events,
     unfollowAgent: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.unfollow', { appSessionId, agentId })),
-    steer: async (appSessionId, content, priority) => valueOf(await bridge.invoke('session.steer', { appSessionId, content, priority })),
+    steer: async (appSessionId, content, priority) => valueOf(await untilKnown(bridge, await bridge.invoke('session.steer', { appSessionId, content, priority }))),
     stopTask: async (appSessionId, taskId) => {
       const stopped = await stopSessionTask(appSessionId, taskId, bridge);
       if (stopped.state === 'refused') throw new Error(stopped.message);

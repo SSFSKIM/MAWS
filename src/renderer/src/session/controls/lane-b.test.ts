@@ -207,6 +207,22 @@ describe('lane B on another machine', () => {
     expect(fake.invoked('session.interrupt')).toEqual([]);
   });
 
+  // RW6: main names an act it could not answer for in its bound; a caller that says nothing of the wait waits it out
+  it('answers a send main is still asking about at its end alone, unless its caller asks to hear', async () => {
+    remoteRecord();
+    const fake = fakeClient();
+    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
+    const heard: string[] = [];
+    const settled: unknown[] = [];
+    for (const checking of [undefined, (words: string) => void heard.push(words)]) void port.send('hello', { origin: 'reply', ...(checking && { checking }) }).then((sent) => settled.push(sent.disposition), (error: Error) => settled.push(error.message));
+    for (const pending of ['one', 'two']) await fake.fail('session.send', 'Checking whether mini got this…', 'timeout', { pending });
+    expect([heard, settled]).toEqual([['Checking whether mini got this…'], []]);
+    expect(fake.invoked('remote.outcome')).toEqual([{ act: 'one' }, { act: 'two' }]);
+    await fake.reply('remote.outcome', { ok: true, value: { disposition: 'sent', queueId: 'q1', messageUuid: UUID } });
+    await fake.reply('remote.outcome', { ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never got it', issues: { refusal: 'not-sent' } } });
+    expect(settled).toEqual(['sent', 'Not sent: mini never got it']);
+  });
+
   it('sends to a released session with one invocation, leaving the resume to main', async () => {
     remoteRecord();
     const fake = fakeClient({ 'session.send': { disposition: 'sent', queueId: 'q1', messageUuid: UUID } });

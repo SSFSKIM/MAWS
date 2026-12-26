@@ -30,7 +30,8 @@
 //   its turn at the latest (an answer alone stays out past it, to its outcome: the window bounds that wait itself, and
 //   settles its card by the late one): an act the channel carried and whose answer was lost is queried by the link up to
 //   RL4's horizon, so the renderer is answered `timeout` with the pending words, the act goes on querying and its late outcome
-//   is logged. An act never put on a channel is past the bound only until the link's own hold ends it (`refused
+//   is logged. RW6: a send's and a Stop's pending answer names the act, and `outcome` gives its end to who asks by that
+//   name, as it would have been answered (`answered`): what the window said meanwhile is corrected by it. An act never put on a channel is past the bound only until the link's own hold ends it (`refused
 //   offline`: A4's "Not sent").
 // - Substitutes for two reads the pane makes that no offer row carries: `attention.request` from `session.pendingRequest`;
 //   `engine.models` (machine-wide, graded `spawn`) from `session.listModels` of a live session there, the one in the asked
@@ -102,6 +103,7 @@
 //   sheet there, its five names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
 //   on a channel whose endpoint lists `rl2.sheet`; `sheet.read`, `sheet.upload` and `sheet.session` take the manager's
 //   path, which refuses them before the link.
+import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import type { MessageChannelMain } from 'electron';
 import type { OpenAnswer } from '@shared/client/port';
@@ -145,7 +147,7 @@ import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout,
 import { readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
-import { outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
+import { lostOutcome, outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { ownerOf } from '../machines/remote/owner';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
@@ -270,6 +272,8 @@ export interface RemoteLaneB {
   /** Whether the adapter takes `name` for an RL2 machine: §L's lane B acts, the substitutes, the paged read and (M4) the checkout's watches. */
   handles(name: CommandName): boolean;
   dispatch(link: RemoteLink, name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
+  /** RW6: the end of a send or a Stop answered pending, by the name its answer gave (`issues.pending`): `remote.outcome`. */
+  outcome(act: string): Promise<CommandResult<CommandName>>;
   /** The tabs read again: the org rows (`laneOf`) changed. */
   refresh(): void;
   /**
@@ -533,6 +537,8 @@ const withoutUploads = (fields: Fields): Fields => Object.fromEntries(Object.ent
 /** RW4: a newest history window the link failed to carry is read again this often, and so many times. */
 const HISTORY_RETRY_MS: readonly [number, number] = [1_000, 30_000];
 const HISTORY_RETRIES = 6;
+/** RW6: how many ends of acts answered pending are kept to be asked for. */
+const ENDS_KEPT = 100;
 const uncarried = (answer: CommandResult<CommandName>): boolean => !answer.ok && (answer.error.code === 'host_unavailable' || answer.error.code === 'timeout');
 
 export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
@@ -852,12 +858,34 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     });
   }
 
-  async function settle(link: RemoteLink, name: CommandName, handle: ActHandle, deadline: number, what: string): Promise<CommandResult<CommandName>> {
+  /** RW6: with `pending`, the bound only calls it, and the answer is the act's end, however late. */
+  async function settle(link: RemoteLink, name: CommandName, handle: ActHandle, deadline: number, what: string, pending?: () => void): Promise<CommandResult<CommandName>> {
     const outcome = await bounded(handle, deadline);
     if (outcome !== 'pending') return outcomeAsResult(name, link.name, outcome);
     deps.log(`lane B: ${name} on ${link.name}/${what} (${handle.opId}) unconfirmed at the pending bound; still querying`);
     void handle.outcome.then((late) => deps.log(`lane B: ${name} on ${link.name}/${what} (${handle.opId}) settled late: ${late.state}${'reason' in late ? ` ${late.reason}` : ''}`));
-    return pendingResult(name, link.name);
+    if (pending === undefined) return pendingResult(name, link.name);
+    pending();
+    return outcomeAsResult(name, link.name, await handle.outcome);
+  }
+
+  // RW6: the ends of the sends and Stops answered pending, by the name each answer gave; a window asks at once, so only the last ones are kept
+  const ends = new Map<string, Promise<CommandResult<CommandName>>>();
+
+  /** A send or a Stop answered at its end, or at the pending bound with the name its end is asked by (`outcome`). */
+  function answered(link: RemoteLink, name: CommandName, act: (pending: () => void) => Promise<CommandResult<CommandName>>): Promise<CommandResult<CommandName>> {
+    return new Promise((resolve) => {
+      const end: Promise<CommandResult<CommandName>> = act(() => {
+        const asked = randomUUID();
+        ends.set(asked, end);
+        if (ends.size > ENDS_KEPT) ends.delete(ends.keys().next().value!);
+        resolve(pendingResult(name, link.name, asked));
+      }).catch((error: Error) => {
+        deps.log(`lane B: ${name} for ${link.name} failed: ${error.message}`);
+        return failure('internal', error.message);
+      });
+      void end.then(resolve);
+    });
   }
 
   /**
@@ -913,7 +941,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       });
     }
     const acquired = await lane.acquiring;
-    if (!acquired.ok) return acquired;
+    // a resume not known to have ended in time sent nothing, whatever becomes of the resume
+    if (!acquired.ok) return acquired.error.code === 'timeout' ? failure('host_unavailable', `Not sent: ${link.name} didn’t resume the session in time`) : acquired;
     const status = record(acquired.value)?.status;
     if (status !== 'ready') return failure('internal', `${link.name} couldn’t resume the session (${String(status)}); nothing was sent`, { refusal: status });
     const context = await lane.session.whenContext(deadline, now);
@@ -984,7 +1013,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number): Promise<CommandResult<CommandName>> {
+  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, pending?: () => void): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
@@ -1064,7 +1093,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const accepted = acceptance(handle);
       // RW1: an answer stays out to its outcome, however late the ledger gives it: the window bounds its own wait and shows
       // the answer unconfirmed (the renderer's stores/attention.ts), and only this result can settle what it shows
-      const result = answering ? outcomeAsResult(name, link.name, await handle.outcome) : await settle(link, name, handle, deadline, app);
+      const result = answering ? outcomeAsResult(name, link.name, await handle.outcome) : await settle(link, name, handle, deadline, app, pending);
       accepted.off();
       // U4b (decision 14): the endpoint accepted it and the engine host then refused it `unavailable`, which a host has no
       // handler for: an earlier host still serving the session; the endpoint's own `unavailable` comes in place of the `ack`
@@ -1158,7 +1187,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     try {
       for (let head = lane.sends[0]; head !== undefined; head = lane.sends[0]) {
         lane.session.state.sends = lane.sends.length - 1;
-        head.resolve(await engineAct(link, lane, head.name, head.fields, now() + timing.sendPendingMs));
+        const { name, fields } = head;
+        head.resolve(await answered(link, name, (pending) => engineAct(link, lane, name, fields, now() + timing.sendPendingMs, pending)));
         lane.sends.shift();
       }
     } finally {
@@ -1344,6 +1374,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields);
+    if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, pending));
     return engineAct(link, lane, name, fields, deadline);
   }
 
@@ -1368,6 +1399,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         return failure('internal', (error as Error).message);
       }
     },
+    outcome: (act) => ends.get(act) ?? Promise.resolve(lostOutcome()),
     refresh: () => {
       interest.refresh();
       terminals.refresh();

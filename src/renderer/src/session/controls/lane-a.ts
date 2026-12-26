@@ -45,7 +45,7 @@ import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortA
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
-import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
 import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
@@ -94,6 +94,7 @@ export const LANE_A_WORDS = {
   // UX wave U1a §F: the bridge carries a plan's allow and deny, never a mode, so its card offers none
   planMode: 'The mode after a plan is chosen in the terminal',
   unknown: 'It may have run: the transcript shows it if it did',
+  unknownStop: (who: string) => `${who} can’t say whether it stopped`, // RW6
   // M9: a session on another machine (Q2's words where it gives them). 2026-11-06: a subagent's own transcript crosses
   // from a machine whose endpoint lists `rl2.agent-scope`; an older one is named to update
   remoteSubagentRows: (machine: string) => `${machine} can’t send a subagent’s own transcript to this Mac yet; update MAWS on ${machine}`,
@@ -109,9 +110,10 @@ export const LANE_A_WORDS = {
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
   remoteMedia: 'Attachments to a session on another machine wait for uploads across machines',
-  // a control's act on its way to the session's machine (`state.acts`), by its progress
+  // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
+  // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
-    ({ waiting: `Waiting to reach ${machine}`, sent: `Sent to ${machine}`, accepted: `${machine} has it`, unknown: `May not have reached ${machine}: waiting for its answer` })[progress],
+    ({ waiting: `Waiting to reach ${machine}`, sent: `Sent to ${machine}`, accepted: `Sent to ${machine}, waiting for its answer`, unknown: `Checking whether ${machine} got this…` })[progress],
 };
 
 // What the machine is called in a route's reason (`<machine>`): a local session's is this Mac, a remote one's its name.
@@ -154,7 +156,8 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 const notInSminos = (state: LaneAState) => `Not in sminos ${state.sminos ?? 'on this machine'}`;
 
 const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
-const transport = (error: { message: string }): ControlResult => ({ state: 'refused', code: 'transport', message: error.message });
+// RW6: the services answering nothing in time is no refusal: it may have run
+const transport = (error: { code?: string; message: string }): ControlResult => (error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
 
 // One `laneA.*` control's answer as a ControlResult: the transport's failure refused with its words.
 async function control(call: Promise<CommandResult<CommandName>>): Promise<ControlResult> {
@@ -465,7 +468,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (text.trimStart().startsWith('/')) return slashSend(text);
       const result = await client.invoke('laneA.send', { appSessionId, text });
       if (!result.ok && files.length > 0) return refuse(LANE_A_WORDS.wordsAfterFiles(result.error.message));
-      if (!result.ok) throw new Error(result.error.message); // the composer shows the error with its Retry, as lane B's host error
+      if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error }); // the composer shows the error with its Retry, as lane B's host error
       const out = result.value;
       if (out.state === 'entered') return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false, ...(out.uuid !== undefined && { messageUuid: out.uuid as MessageUuid }) };
       if (out.state === 'refused') {
@@ -482,7 +485,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     async interrupt() {
       const result = await control(client.invoke('laneA.interrupt', { appSessionId }));
       if (result.state === 'done') return { ok: true, value: { stillQueued: [], cancelled: [] } };
-      return result.state === 'refused' ? failed(result.message, { refusal: result.code }) : failed(LANE_A_WORDS.unknown, { unknown: result.why });
+      return result.state === 'refused' ? failed(result.message, { refusal: result.code }) : failed(LANE_A_WORDS.unknownStop(remote?.machine ?? 'The terminal'), { unknown: result.why });
     },
     async answer(item, answer) {
       const result = await client.invoke('laneA.answer', { appSessionId, request: item.request.requestId ?? '', answer });

@@ -367,6 +367,19 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('words one the machine refused after the pending bound as one refused before it', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    const stopping = l.cmd('session.interrupt', stop('L1', 5));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = await stopping;
+    expect(answered).toMatchObject({ ok: false, error: { code: 'timeout', message: 'Checking whether mini got your Stop…' } });
+    const end = l.adapter.outcome((answered as unknown as { error: { issues: { pending: string } } }).error.issues.pending);
+    l.link.acts[0].settle({ state: 'refused', reason: 'context' });
+    expect(await end).toMatchObject({ ok: false, error: { message: 'Not stopped: mini couldn’t confirm the turn you stopped was still running', issues: { refusal: 'stale-stop' } } });
+  });
+
   it('sends a Stop on the live turn it was pressed on with its binding, required of the endpoint at each transmission', async () => {
     const l = boundLab();
     const sub = await live(l);
@@ -486,22 +499,25 @@ describe('sends', () => {
     expect((await Promise.all(waiting)).every((r) => r.ok)).toBe(true);
   });
 
-  it('answers a send the channel carried at the pending bound with the pending words, lets the next go, and logs the late outcome', async () => {
+  // RW6: an endpoint's `accepted` says nothing of the session, and the bound can pass with no word at all
+  it('answers a send still out at the pending bound as being checked on, lets the next go, and gives its end to whoever asks by its name', async () => {
     const l = lab();
     await live(l);
     const first = l.cmd('session.send', { appSessionId: APP, content: 'lost' });
     const second = l.cmd('session.send', { appSessionId: APP, content: 'next' });
     await vi.advanceTimersByTimeAsync(0);
-    l.link.acts[0].move('unknown');
+    l.link.acts[0].move('accepted');
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(await first).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the message but hasn’t confirmed it; check the transcript' } });
+    const answered = await first;
+    expect(answered).toMatchObject({ ok: false, error: { code: 'timeout', message: 'Checking whether mini got this…' } });
+    const end = l.adapter.outcome((answered as unknown as { error: { issues: { pending: string } } }).error.issues.pending);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts.map((a) => a.request.args)).toEqual([{ appSessionId: APP, content: 'lost' }, { appSessionId: APP, content: 'next' }]);
     l.link.acts[1].settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q2' } });
     expect(await second).toMatchObject({ ok: true });
     l.link.acts[0].settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.logs.some((line) => line.includes('settled late') && line.includes('done'))).toBe(true);
+    expect(await end).toMatchObject({ ok: true, value: { queueId: 'q1' } });
+    expect(await l.adapter.outcome('never-named')).toMatchObject({ ok: false, error: { issues: { unknown: 'lost' } } });
   });
 
   it('keeps a resumed send inside the original bound: the resume’s time is not given back, and a send made at the bound is not made', async () => {
@@ -798,7 +814,7 @@ describe('the checkout and the spawn (M4)', () => {
     await vi.advanceTimersByTimeAsync(209_999);
     expect(answer).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
-    expect(answer).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
+    expect(answer).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini hasn’t confirmed this yet' } });
   });
 
   // Board #525: a session the org rows list as another member's says its refused read as the reader's grade, at once.
@@ -1560,7 +1576,7 @@ describe('the fork (`rl2.session-acts`)', () => {
 
     const late = l.cmd('session.fork', FORK);
     await vi.advanceTimersByTimeAsync(60_000 + 31_000);
-    expect(await late).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
+    expect(await late).toEqual({ ok: false, error: { code: 'timeout', message: 'mini hasn’t confirmed this yet' } });
   });
 
   it('words a `ceiling` failure by the mode the machine refused', async () => {

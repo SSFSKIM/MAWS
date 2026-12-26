@@ -30,7 +30,8 @@ export interface SessionControls {
   capability(key: ControlKey): Capability;
   answerCapability(item: AttentionItem, answer: RequestAnswer): Capability; // per option on a card
   send(content: SendContent, options: HumanPromptOptions): Promise<HumanPromptResult>;
-  interrupt(args: Args<'session.interrupt'>): Promise<CommandResult<'session.interrupt'>>; // Stop holds the engine's queue, Esc doesn't
+  // Stop holds the engine's queue, Esc doesn't. RW6: `checking` hears main's words when the end isn't known in its bound (lane B on another machine)
+  interrupt(args: Args<'session.interrupt'>, checking?: (words: string) => void): Promise<CommandResult<'session.interrupt'>>;
   // RW1: `presentedEventId`, the exact `*.requested` event the person answered (null: none shown); lane B on another
   // machine sends it and refuses without one, every other port ignores it
   answer(item: AttentionItem, answer: RequestAnswer, presentedEventId?: EventId | null): Promise<CommandResult<'session.answer'>>;

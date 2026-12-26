@@ -571,6 +571,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     const result = await remoteLaneB.forward.close(input);
     if (!result.ok) throw new CommandFailure(result.error);
   });
+  registerMainHandler('remote.outcome', ({ act }) => remoteLaneB.outcome(act)); // RW6: the end of a send or a Stop answered while its machine was still asked
   // P5 O7 M5a (A10): "Open externally" on another machine's file opens a copy here; invoked on this app, or (a checkout
   // file, its address lowered) on the machine it names, which must be the one the input names
   // UX wave U6f (decision 15): the asking caller passed on, so a file outside the session's folders there is copied for

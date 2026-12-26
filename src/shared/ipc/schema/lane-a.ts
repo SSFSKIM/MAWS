@@ -63,6 +63,8 @@ export const LaneADeliverySchema = z.strictObject({
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5): a refusal's code (`refused`), as
   // `LaneASendOutput` has it; and, on a send the old bridge refused with `moved` and the driver carried to the session's
   // successor, the key it was sent again under. Absent from a build before it.
+  // RW6: `handed-over` on an `unconfirmed` one, the terminal has it and nothing more will say whether it went in (so it is
+  // not one to send again); `checking` on a `queued` one, its machine is being asked whether it got it.
   code: z.string().optional(),
   resentAs: DeliveryKeySchema.optional(),
 });

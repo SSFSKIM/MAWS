@@ -6,14 +6,18 @@
 // presses, each another held act. There the press shows at once (the remote workstation, RW4), since nothing else can change before a
 // round trip, and stays so past the machine's answer until the turn's end is heard, which comes after it. A failed one shows one notice per session, the mechanism End and Resume use: for a
 // session on another machine main's own sentence (UC-7.5, worded by main for the lane's interrupt, the pending sentence
-// included), on this Mac and on a socket-linked machine "Not stopped: " and the error. One decision closes every Stop,
+// included), on this Mac and on a socket-linked machine "Not stopped: " and the error, or that it can't be said whether it
+// stopped where nothing answered in time. RW6: a Stop main is still asking the machine about gives the button back, its
+// notice saying so; its end takes the notice away or says what it was, unless a later Stop speaks by then. One decision closes every Stop,
 // the button's and the shortcuts' alike: none is made while one is out for the session, or while its machine is offline
 // (the button reads so; Esc and ⌘. send nothing).
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { IpcError } from '@shared/ipc/errors';
 import type { CommandResult } from '@shared/ipc/schema';
-import { toast } from '../stores/notices';
+import { toast, useNotices } from '../stores/notices';
+import { isUnsure } from './late-outcome';
 import { isOverRl2 } from './remote-session';
 import { offlineActs, remoteStandingOf } from './remote-standing';
 
@@ -36,8 +40,15 @@ const shown = (appSessionId: AppSessionId, phase: Phase | null) =>
 const ends = new Map<AppSessionId, ReturnType<typeof setTimeout>>(); // the last taken Stop's TURN_END_MS, per session
 const untaken = (appSessionId: AppSessionId) => (useStops.getState().stopping.get(appSessionId) === 'taken' ? shown(appSessionId, null) : undefined);
 
-/** A failed Stop's sentence on the session's route. */
-export const stopFailedWords = (appSessionId: AppSessionId, message: string): string => (isOverRl2(appSessionId) ? message : `Not stopped: ${message}`);
+const asked = new Map<AppSessionId, object>(); // RW6: the Stop whose notice says its machine is still asked about it
+const noticeOf = (appSessionId: AppSessionId): string => `stop-failed:${appSessionId}`;
+const say = (appSessionId: AppSessionId, text: string) => void toast({ id: noticeOf(appSessionId), level: 'warning', text, actions: [], dismissible: true });
+
+/** The sentence of a Stop that isn't known to have stopped, on the session's route. */
+function stopFailedWords(appSessionId: AppSessionId, error: Pick<IpcError, 'message'> & Partial<IpcError>): string {
+  if (isOverRl2(appSessionId) || (error.issues as { unknown?: unknown } | null | undefined)?.unknown !== undefined) return error.message;
+  return error.code !== undefined && isUnsure(error as IpcError) ? `Can’t say whether it stopped: ${error.message}` : `Not stopped: ${error.message}`;
+}
 
 /** Whether a Stop may go now: none out for the session or taken with its turn's end not heard yet, and its machine not offline. */
 export const stopOpen = (appSessionId: AppSessionId): boolean => !out.has(appSessionId) && !useStops.getState().stopping.has(appSessionId) && offlineActs(remoteStandingOf(appSessionId)) === null;
@@ -45,32 +56,48 @@ export const stopOpen = (appSessionId: AppSessionId): boolean => !out.has(appSes
 /**
  * Makes one Stop, if one may go now (`stopOpen`), and follows it: "Stopping…" past 300 ms (at once on another machine),
  * one notice if it fails.
- * `interrupt` makes it through the session's controls port.
+ * `interrupt` makes it through the session's controls port, and is given what hears that main is still asking about it.
  */
-export function followStop(appSessionId: AppSessionId, interrupt: () => Promise<CommandResult<'session.interrupt'>> | undefined): void {
+export function followStop(appSessionId: AppSessionId, interrupt: (checking: (words: string) => void) => Promise<CommandResult<'session.interrupt'>> | undefined): void {
   if (!stopOpen(appSessionId)) return;
-  const act = interrupt();
+  const self = {};
+  let late = false;
+  const act = interrupt((words) => {
+    late = true;
+    release(false);
+    asked.set(appSessionId, self);
+    say(appSessionId, words);
+  });
   if (act === undefined) return;
+  if (asked.delete(appSessionId)) useNotices.getState().dismiss(noticeOf(appSessionId)); // an earlier one's: this Stop speaks now
   out.set(appSessionId, (out.get(appSessionId) ?? 0) + 1);
   clearTimeout(ends.get(appSessionId));
   const remote = isOverRl2(appSessionId);
   const timer = remote ? undefined : setTimeout(() => (out.has(appSessionId) ? shown(appSessionId, 'out') : undefined), STOPPING_AFTER_MS);
   if (remote) shown(appSessionId, 'out');
-  const settled = (failure: string | null) => {
+  const release = (done: boolean) => {
     clearTimeout(timer);
     const left = (out.get(appSessionId) ?? 1) - 1;
     if (left > 0) out.set(appSessionId, left);
     else {
       out.delete(appSessionId);
-      const taken = remote && failure === null;
+      const taken = remote && done;
       shown(appSessionId, taken ? 'taken' : null);
       if (taken) ends.set(appSessionId, setTimeout(() => untaken(appSessionId), TURN_END_MS));
     }
-    if (failure !== null) toast({ id: `stop-failed:${appSessionId}`, level: 'warning', text: stopFailedWords(appSessionId, failure), actions: [], dismissible: true });
+  };
+  const settled = (error: Parameters<typeof stopFailedWords>[1] | null) => {
+    if (!late) release(error === null);
+    else if (asked.get(appSessionId) !== self) return;
+    else {
+      asked.delete(appSessionId);
+      if (error === null) useNotices.getState().dismiss(noticeOf(appSessionId));
+    }
+    if (error !== null) say(appSessionId, stopFailedWords(appSessionId, error));
   };
   void act.then(
-    (result) => settled(result.ok ? null : result.error.message),
-    (error: unknown) => settled(error instanceof Error ? error.message : String(error)),
+    (result) => settled(result.ok ? null : result.error),
+    (error: unknown) => settled({ message: error instanceof Error ? error.message : String(error) }),
   );
 }
 
@@ -86,5 +113,6 @@ export function useStopping(appSessionId: AppSessionId, running: boolean): boole
 /** For tests: no Stop out. */
 export function resetStops(): void {
   out.clear();
+  asked.clear();
   useStops.setState({ stopping: new Map() });
 }
