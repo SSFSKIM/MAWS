@@ -4,7 +4,7 @@
 // nothing. `host.opQuery` answers RL4's states with the stored binding and tombstones an absent id when asked.
 // The first block drives the commands over a stand-in handler table; the second through registerEngineIpc's own handlers
 // and a replayed engine session, so a reseal shows one effect in a real session.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,6 +143,23 @@ describe('host.op', () => {
     const done = await h.op(steer, CTX);
     expect(done).toMatchObject({ state: 'done', result: { ok: false, error: { code: 'internal', message: expect.stringContaining('not ready') } } });
     expect(await h.op(steer, CTX)).toEqual(done);
+  });
+
+  it('never answers `done` for a run whose result could not be kept, or that ended on a ledger another op’s write closed', async () => {
+    const file = join(dir, 'ops.jsonl');
+    const spoil = () => (rmSync(file), mkdirSync(file)); // no append to it from here
+    const sent = { messageUuid: null, disposition: 'queued', queueId: 'q1' };
+    const own = ops({ handler: () => async () => (spoil(), sent) });
+    expect(await own.op(op(), CTX)).toEqual({ state: 'in-progress', ledger: 'write-failed' });
+
+    rmSync(file, { recursive: true });
+    let end!: () => void;
+    const other = ops({ handler: () => async () => (await new Promise<void>((resolve) => (end = resolve)), sent) });
+    const running = other.op(op(), CTX);
+    spoil();
+    await other.op(op({ opId: 'op-000000000000002' }), CTX); // its claim fails, which closes the ledger
+    end();
+    expect(await running).toEqual({ state: 'in-progress', ledger: 'write-failed' });
   });
 
   it('answers every op `unavailable` when its ledger is closed, saying why (`ledger`) so the endpoint can show it', async () => {
