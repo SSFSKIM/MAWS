@@ -3176,6 +3176,20 @@ describe('a Stop that fails says so (S-01)', () => {
       await waitFor(() => expect(notices()).toEqual(['mini took the request but hasn’t confirmed it']));
     });
 
+    it('reads “Stopping…” at the press, past the machine’s answer, until the turn is seen to end', async () => {
+      mount([{ index: 0, id: R }]);
+      await waitFor(() => expect(primary().textContent).toBe('Stop'));
+      await act(async () => primary().click());
+      expect(primary().textContent).toBe('Stopping…');
+      await act(() => stops.reply('session.interrupt', { stillQueued: [], cancelled: [] }));
+      expect(primary().textContent, 'answered, its turn still seen to run').toBe('Stopping…');
+      const turn = (running: boolean) => act(() => useSessions.setState((s) => ({ engine: new Map(s.engine).set(R, addressing.output('engine.sessions').lift([status('app-r', running ? { engineState: 'running', turn: humanTurn } : {})], OTHER_MACHINE)[0]!) })));
+      turn(false);
+      expect(primary().textContent).toBe('Send');
+      turn(true);
+      expect(primary().textContent, 'the next turn’s own Stop').toBe('Stop');
+    });
+
     it('sends no interrupt from Esc or ⌘. in the machine’s offline phase, as the button sends none', async () => {
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-13T09:00:00.000Z', generation: 0 }]);
       focusOn(R);
