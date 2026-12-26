@@ -9,6 +9,7 @@ import {
   ChannelError,
   connectChannel,
   openChannel,
+  PACED_CAPABILITY,
   type ByteDuplex,
   type Channel,
   type DeviceIdentity,
@@ -46,12 +47,12 @@ const device = (id: 'a1' | 'b2'): DeviceIdentity => {
 const options = (extra: Partial<HandshakeOptions> = {}): HandshakeOptions => ({ now: NOW, timeoutMs: 2_000, ...extra });
 
 /** Both ends over one carrier; the endpoint sends `caps` first, as M4's does. */
-async function connect(io: [ByteDuplex, ByteDuplex]) {
-  const accepting = acceptChannel(io[1], machine(), view('r3'), options()).then(async (accepted) => {
+async function connect(io: [ByteDuplex, ByteDuplex], { a = device('a1'), m = machine() } = {}) {
+  const accepting = acceptChannel(io[1], m, view('r3'), options()).then(async (accepted) => {
     await accepted.channel.send({ t: 'caps', member: accepted.peer.member });
     return accepted;
   });
-  const opening = openChannel(io[0], device('a1'), view('r3'), { ...options(), machine: REF_MINI });
+  const opening = openChannel(io[0], a, view('r3'), { ...options(), machine: REF_MINI });
   const [accepted, opened] = await Promise.allSettled([accepting, opening]);
   return { accepted, opened };
 }
@@ -167,6 +168,35 @@ describe('a channel', () => {
     const io = duplexPair();
     const accepting = acceptChannel(io[1], machine(), view('r3'), options({ timeoutMs: 20 }));
     expect(refusal((await Promise.allSettled([accepting]))[0])).toBe('timeout');
+  });
+});
+
+describe('a paced channel (RW7, X6)', () => {
+  const big = (n: number) => ({ t: 'result', n, text: `é${String(n).repeat(1_500_000)}` });
+  /** Three large answers of two flows, then a small one: what came, in the order it was whole. */
+  async function sent(sides: { device: boolean; machine: boolean }) {
+    const listing = (on: boolean) => (on ? [PACED_CAPABILITY] : []);
+    const { accepted, opened } = await connect(duplexPair({ turns: 'microtask' }), { a: { ...device('a1'), capabilities: listing(sides.device) }, m: { ...machine(), capabilities: listing(sides.machine) } });
+    if (accepted.status !== 'fulfilled' || opened.status !== 'fulfilled') throw new Error('no channel');
+    const endpoint = accepted.value.channel;
+    const came: Array<Record<string, unknown>> = [];
+    const all = new Promise<void>((resolve) => opened.value.onMessage((m) => (m.t === 'caps' || came.push(m) < 4 ? undefined : resolve())));
+    for (const [flow, n] of [['a', 1], ['b', 2], ['a', 3]] as const) void endpoint.send(big(n), { flow, as: 'bulk' });
+    void endpoint.send({ t: 'pong', n: 0 });
+    await all;
+    for (const m of came) if (m.t === 'result') expect(m).toEqual(big(m.n as number));
+    return came.map((m) => m.n);
+  }
+
+  it('lets what is small pass what is large, and brings every large message whole, a flow’s in its order', async () => {
+    const order = await sent({ device: true, machine: true });
+    expect(order[0]).toBe(0);
+    expect(order.indexOf(1)).toBeLessThan(order.indexOf(3));
+  });
+
+  it('sends as it always did to a side that does not pace', async () => {
+    expect(await sent({ device: false, machine: true })).toEqual([1, 2, 3, 0]);
+    expect(await sent({ device: true, machine: false })).toEqual([1, 2, 3, 0]);
   });
 });
 

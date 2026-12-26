@@ -82,6 +82,16 @@ class FakeChannel implements Channel {
     this.sent.push(message);
     return Promise.resolve();
   }
+  readonly paced = null;
+  waits(): boolean {
+    return false;
+  }
+  /** A part of a message of the endpoint's `flow` came (RW7). */
+  part: (flow: string) => void = () => {};
+  onPart(listener: (flow: string) => void): () => void {
+    this.part = listener;
+    return () => {};
+  }
   onMessage(listener: (m: ChannelMessage) => void): () => void {
     this.#listeners.add(listener);
     for (const m of this.#buffered.splice(0)) listener(m);
@@ -1032,6 +1042,20 @@ describe('calls', () => {
     lost.end('carrier');
     await advance(10_000);
     expect(await call).toMatchObject({ ok: false, error: { code: 'offline' } });
+  });
+
+  it('gives an answer that comes in parts its time from each part, since it shares the way (RW7)', async () => {
+    const h = await harness();
+    await settle();
+    const call = h.link.call('git.diff', {});
+    const [{ id }] = h.last().of('call') as unknown as Array<{ id: string }>;
+    for (let i = 0; i < 3; i++) {
+      await advance(9_000);
+      h.last().part(`call:${id}`);
+    }
+    await advance(9_000);
+    h.last().deliver({ t: 'result', id, ok: true, output: 'whole' });
+    expect(await call).toEqual({ ok: true, output: 'whole' });
   });
 
   // RW4: what isn't on screen is subscribed again after what is, and the machine knows no subscription before its `sub`

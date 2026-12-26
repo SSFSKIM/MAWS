@@ -1,0 +1,111 @@
+// What goes next on a paced channel (RW7, contract X6), over a link in virtual time: what a keystroke waits while bulk
+// moves, what the bulk still gets, and the order and the bounds the other end relies on.
+import { describe, expect, it } from 'vitest';
+import { BEGUN_MAX, PART_MIN, SendScheduler, WINDOW_START, type Piece } from '../src/send-scheduler.ts';
+
+/** A scheduler whose frames cross at `rate` bytes a millisecond, `oneWay` ms each way, in order; `at(ms)` runs the link to then. */
+function overLink(rate: number, oneWay: number) {
+  let now = 0;
+  let free = 0;
+  let read = 0;
+  const due: Array<{ at: number; run(): void }> = [];
+  const later = (at: number, run: () => void) => {
+    const i = due.findLastIndex((d) => d.at <= at);
+    due.splice(i + 1, 0, { at, run });
+  };
+  const cross = (size: number, arrived: () => void) => {
+    free = Math.max(free, now) + size / rate;
+    later(free + oneWay, arrived);
+  };
+  const arrived: Array<Piece & { ms: number }> = [];
+  const scheduler: SendScheduler = new SendScheduler((piece) => {
+    cross(piece.bytes.length, () => {
+      arrived.push({ ...piece, ms: now });
+      const total = (read += piece.bytes.length);
+      later(now + oneWay, () => scheduler.took(total));
+    });
+    return piece.bytes.length;
+  }, () => now);
+  const until = async (ms: number) => {
+    while (due.length > 0 && due[0].at <= ms) {
+      const next = due.shift()!;
+      now = next.at;
+      next.run();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    now = ms;
+  };
+  return { scheduler, arrived, cross, until, now: () => now };
+}
+/** Never answered by the other end. */
+function unread() {
+  const sent: Piece[] = [];
+  const scheduler = new SendScheduler((piece) => (sent.push(piece), piece.bytes.length), () => 0);
+  return { scheduler, sent };
+}
+const endless = (scheduler: SendScheduler, flow: string, as: 'live' | 'bulk', size: number): void => void scheduler.push(new Uint8Array(size), flow, as).then(() => endless(scheduler, flow, as, size), () => {});
+
+describe('the send scheduler', () => {
+  it.each([
+    { route: '100 Mbit/s, 40 ms', rate: 12_500, oneWay: 20 },
+    { route: '10 Mbit/s, 200 ms', rate: 1_250, oneWay: 100 },
+  ])('over $route: with four large flows under way, what goes at once waits less than 100 ms at the 95th percentile, and the bulk keeps the link', async ({ rate, oneWay }) => {
+    const { scheduler, arrived, cross, until, now } = overLink(rate, oneWay);
+    for (const flow of ['a', 'b', 'c', 'd']) endless(scheduler, flow, 'bulk', 4_000_000);
+    const waits: number[] = [];
+    for (let ms = 1_000; ms < 30_000; ms += 97) {
+      await until(ms);
+      cross(100, () => waits.push(now() - ms - oneWay));
+    }
+    waits.sort((x, y) => x - y);
+    expect(waits[Math.floor(waits.length * 0.95)]).toBeLessThan(100);
+    const by = new Map<string, number>();
+    for (const { flow, bytes } of arrived) by.set(flow, (by.get(flow) ?? 0) + bytes.length);
+    expect([...by.values()].reduce((sum, n) => sum + n, 0) / (rate * 30_000)).toBeGreaterThan(0.85);
+    expect(Math.min(...by.values()) / Math.max(...by.values())).toBeGreaterThan(0.8); // fairly shared
+  });
+
+  it('lets what is live pass the bulk that waits, and bulk move while live never ends', async () => {
+    const { scheduler, arrived, until } = overLink(1_250, 20);
+    endless(scheduler, 'diff', 'bulk', 4_000_000);
+    await until(1_000);
+    const from = arrived.length;
+    endless(scheduler, 'flood', 'live', 64 * 1024);
+    await until(10_000);
+    const after = arrived.slice(from + 20).map((p) => p.flow);
+    const bulk = after.filter((flow) => flow === 'diff').length / after.length;
+    expect(bulk).toBeGreaterThan(0.1);
+    expect(bulk).toBeLessThan(0.3);
+  });
+
+  it('keeps a flow’s order whatever the classes in it, each message’s parts in place', async () => {
+    const { scheduler, arrived, until } = overLink(1_250, 20);
+    const message = (n: number, size: number) => new Uint8Array(size).fill(n);
+    endless(scheduler, 'other', 'bulk', 500_000);
+    void scheduler.push(message(1, 300_000), 'sub', 'bulk');
+    void scheduler.push(message(2, 10), 'sub', 'live');
+    void scheduler.push(message(3, 200_000), 'sub', 'live');
+    void scheduler.push(message(4, 10), 'sub', 'bulk');
+    await until(5_000);
+    const mine = arrived.filter((p) => p.flow === 'sub');
+    expect(mine.map((p) => p.bytes[0]).filter((n, i, all) => n !== all[i - 1])).toEqual([1, 2, 3, 4]);
+    for (const n of [1, 3]) expect(mine.filter((p) => p.bytes[0] === n).reduce((at, p) => (expect(p.at).toBe(at), at + p.bytes.length), 0)).toBe(n === 1 ? 300_000 : 200_000);
+  });
+
+  it('sends an end that takes nothing no more than its first window, and begins no more messages than it may hold', () => {
+    const { scheduler, sent } = unread();
+    for (let i = 0; i < 40; i++) void scheduler.push(new Uint8Array(1_000_000), `f${i}`, 'bulk').catch(() => {});
+    expect(sent.reduce((sum, p) => sum + p.bytes.length, 0)).toBeLessThanOrEqual(WINDOW_START + PART_MIN);
+    let taken = 0;
+    const begun = new Map<number, number>();
+    for (let i = 0; i < 2_000 && sent.length > 0; i++) {
+      const piece = sent.shift()!;
+      begun.set(piece.id, piece.total - piece.at - piece.bytes.length);
+      if (begun.get(piece.id) === 0) begun.delete(piece.id);
+      expect(begun.size).toBeLessThanOrEqual(BEGUN_MAX);
+      scheduler.took((taken += piece.bytes.length));
+    }
+    expect(taken).toBeGreaterThan(10_000_000);
+  });
+});

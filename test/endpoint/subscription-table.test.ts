@@ -14,7 +14,7 @@ import { NO_RECORDS } from '../../src/endpoint/sources';
  * A channel stand-in: `sent` is its queue in order. A stream message handed over by `transmit` is done (sealed and on
  * the carrier) at once, or, with `hold`, only at `flush`.
  */
-function channel(options: { hold?: boolean } = {}): RemoteChannel & { sent: EndpointMessage[]; flush(): void; terminated: string[] } {
+function channel(options: { hold?: boolean; paced?: { stalledMs: number } } = {}): RemoteChannel & { sent: EndpointMessage[]; flush(): void; terminated: string[] } {
   const sent: EndpointMessage[] = [];
   const waiting: Array<() => void> = [];
   const terminated: string[] = [];
@@ -28,6 +28,7 @@ function channel(options: { hold?: boolean } = {}): RemoteChannel & { sent: Endp
     client: endableClientRef('d-1/ch-1'),
     capabilities: [],
     closed: false,
+    paced: options.paced ?? null,
     sent,
     send: (message) => (sent.push(message), true),
     transmit: (message) => {
@@ -191,6 +192,25 @@ describe('the subscription table', () => {
     await settle();
     const next = ch.sent.slice(before).map((x) => (x as { sub: string }).sub);
     expect(next.slice(0, 4)).toEqual(['s1', 's2', 's1', 's2']);
+  });
+
+  it('on a paced channel, holds no subscription back for another’s bytes, and ends only one whose device takes nothing (RW7)', async () => {
+    const { subs, opened } = table({ transmitDeadlineMs: 30 });
+    const paced = { stalledMs: 0 };
+    const ch = channel({ hold: true, paced });
+    for (const id of ['s1', 's2']) {
+      const m = { ...sub(4 * 1024 * 1024), sub: id };
+      subs.receive(ch, m, () => {});
+      subs.start(ch, m, { ok: true } as never);
+    }
+    for (let i = 1; i <= 16; i++) opened[0].ev({ epoch: 'e', seq: i }, { text: 'z'.repeat(64 * 1024) });
+    opened[1].ev({ epoch: 'e', seq: 1 }, { text: 'a' });
+    expect(ch.sent.map((x) => (x as { sub: string }).sub)).toEqual(['s1', 's2']);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(ch.terminated).toEqual([]);
+    paced.stalledMs = 60;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(ch.terminated).toContain('timeout');
   });
 
   it('ends the carrier under a channel whose send never completes, so its cursors resume elsewhere', async () => {

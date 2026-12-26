@@ -17,7 +17,7 @@ type ManySigner = SignedIn['stepUp']['signActions'];
 async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}) {
   const sent: DeviceMessage[] = [];
   // The current channel, and the capabilities its peer listed in `h2`.
-  const channel = { current: true, peer: ['rl2.executor.machine'] as string[] };
+  const channel = { current: true, peer: ['rl2.executor.machine'] as string[], waiting: '' };
   const key = await generateSigningKey();
   const signs: unknown[] = [];
   const sign: Signer =
@@ -51,6 +51,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     machine: REF,
     signedIn: () => signedInNow,
     send: (message) => (channel.current ? (sent.push(message), true) : false),
+    waits: (flow) => channel.waiting === flow,
     current: () => channel.current,
     peerCapabilities: () => (channel.current ? channel.peer : null),
     timing: timingOf(),
@@ -249,6 +250,17 @@ describe('after a lost channel', () => {
     expect(h.queries()).toHaveLength(1);
     h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason: 'stale' }); // a late refusal settles nothing now
     expect(await settled(handle.outcome)).toBeNull();
+  });
+
+  it('asks nothing of an act that still waits its turn on the channel: the 10 s are its answer’s (RW7)', async () => {
+    const h = await harness();
+    h.table.act(SEND, null);
+    h.channel.waiting = 'act:app-1';
+    vi.advanceTimersByTime(25_000);
+    expect(h.queries()).toHaveLength(0);
+    h.channel.waiting = '';
+    vi.advanceTimersByTime(10_000);
+    expect(h.queries()).toHaveLength(1);
   });
 
   it('queries an accepted act with no done within 60 s', async () => {

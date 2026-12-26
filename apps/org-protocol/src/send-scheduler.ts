@@ -179,13 +179,12 @@ export class SendScheduler {
     while (live.flows.length > 0 || bulk.flows.length > 0) {
       const out = this.#sent - this.#taken;
       const room = this.#draining ? this.#window / 4 : this.#window;
-      const bulkMay = bulk.flows.length > 0 && out < room;
-      const liveMay = live.flows.length > 0 && out < room + LIVE_BEYOND;
-      if (!bulkMay && !liveMay) {
+      const due = bulk.flows.length > 0 && (live.flows.length === 0 || this.#liveTurns >= LIVE_TURNS) ? 'bulk' : 'live';
+      if (out >= (due === 'bulk' ? room : room + LIVE_BEYOND)) {
         this.#round.limited = true;
         return;
       }
-      this.#turn(liveMay && !(bulkMay && this.#liveTurns >= LIVE_TURNS) ? 'live' : 'bulk');
+      this.#turn(due);
     }
   }
 
