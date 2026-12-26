@@ -233,6 +233,20 @@ describe('a front client’s session streams', () => {
     expect(ids(c.batched('s1'))).toEqual(ids([...before, ...during, ...after]));
   });
 
+  it('with `live: true` streams a session launched while the engine-host link was down from its first event', async () => {
+    const { host, client } = lab();
+    const c = client();
+    await c.request('session.follow', { sessions: [], live: true });
+    host.drop();
+    host.add('s1');
+    const during = [...host.row('s1', 2), ...host.row('s1', 1)]; // its first prompt and what followed, unheard
+    host.reconnect();
+    await vi.waitFor(() => expect(c.names('s1')).toContain('session.catalogChanged')); // opened
+    const after = host.row('s1', 1);
+    await vi.waitFor(() => expect(c.batched('s1').at(-1)?.id).toBe(after[0].id));
+    expect(ids(c.batched('s1'))).toEqual(ids([...during, ...after]));
+  });
+
   it('keeps the old launch’s epoch with its cursor when a new launch’s opening read fails, so the relink opens the new launch from its first event', async () => {
     const host = new FakeEngineHost();
     host.add('s1');

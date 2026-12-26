@@ -116,6 +116,20 @@ describe('a document tab’s state', () => {
     expect(await state.history.lastViewedAt()).toBe(1_000);
   });
 
+  it('keeps the last view from before this showing once the row is read again with this one recorded', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let artifact = row({ lastViewedAt: 1_000, lastViewedSeq: 7 });
+    const w = world({ 'artifacts.get': () => ({ artifact }) });
+    const state = w.open();
+    await ready(state);
+    artifact = row({ lastViewedAt: 9_000, lastViewedSeq: 12, title: 'Read again' }); // the surface recorded this view
+    w.emit('artifacts.changed', { artifactId: A, kind: 'document', revision: 4, change: 'updated' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.snapshot().title).toBe('Read again');
+    // what "See N new changes" compares against
+    expect([await state.history.lastViewedAt(), await state.history.lastViewedSeq!()]).toEqual([1_000, 7]);
+  });
+
   // M8 fix wave 1 (the review's reproduction: two replicas each initialising the empty document kept one body, and one
   // editor stayed bound to the losing one): the host writes a document's first tab (kinds/document.ts); a replica
   // writes none, waits for it, and every replica's typing lands in the one live body.

@@ -27,12 +27,13 @@ const inHome = () => heldTabs(useLayout.getState()).filter(({ space }) => space 
 const remove = (session: AppSessionId) => act(() => useLayout.getState().dropSession(session));
 
 const offs: (() => void)[] = [];
+let disk: ReturnType<typeof installDisk>;
 beforeEach(() => {
   resetPanelStores();
   resetKeptOpens();
   useViewer.getState().reset();
   useEditorDialog.setState({ open: null });
-  installDisk({ [APP]: 'const a = 1;\n', [LIB]: 'const b = 2;\n' });
+  disk = installDisk({ [APP]: 'const a = 1;\n', [LIB]: 'const b = 2;\n' });
   offs.push(registerPanelTool(filesTool), registerEditor(), connectSideFiles(sideFilesViewer));
 });
 afterEach(() => {
@@ -112,6 +113,23 @@ describe('a session the person removes', () => {
     removal!.end();
     expect(inHome()).toEqual([]);
     expect(useViewer.getState().entries.get(KEY(APP))).toMatchObject({ appSessionId: B, dirty: true });
+  });
+
+  it('a file it leaves to another session’s space follows its changes on disk there', async () => {
+    await edited(A, APP, true);
+    act(() => void openFile(B, APP, null, { keep: true }));
+    const removal = await askBeforeRemoval(A);
+    remove(A);
+    removal!.end();
+    act(() => useViewer.getState().setDirty(KEY(APP), false)); // saved
+    const calls = disk.calls.length;
+    act(() => void useViewer.getState().mount(KEY(APP), { appSessionId: B, path: APP, line: null })); // B's space shown
+    const watched = () => disk.calls.slice(calls).some(({ name, input }) => name === 'files.watch' && (input as { path?: string }).path === '/r');
+    await waitFor(() => expect(watched(), 'its folder watched for B').toBe(true));
+    await waitFor(() => expect(useViewer.getState().entries.get(KEY(APP))).toMatchObject({ status: 'ready', pending: 0 }));
+    disk.files[APP] = 'const a = 2;\n';
+    act(() => useViewer.getState().applyChanged({ appSessionId: B, path: APP, kind: 'changed' } as never));
+    await waitFor(() => expect(useViewer.getState().entries.get(KEY(APP))?.text).toBe('const a = 2;\n'));
   });
 });
 
