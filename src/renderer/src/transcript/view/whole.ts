@@ -1,6 +1,6 @@
 // RW5: what a view needs whole of events the key holds light (model/cut.ts): brought once it is shown, and what became of
 // it while it is not there.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { EventId } from '@shared/graph/ids';
 import { useTranscriptStore } from '../../stores/transcript';
 import { toast } from '../../stores/notices';
@@ -27,13 +27,11 @@ export function useWhole(storeKey: string, what: TurnId | readonly EventId[] | n
     return () => void (shown = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is what `what` names
   }, [storeKey, key, asked]);
-  return {
-    state: ended !== null && ended.key === key ? ended.outcome : 'loading',
-    retry: () => {
-      setEnded(null);
-      setAsked((count) => count + 1);
-    },
-  };
+  const retry = useCallback(() => {
+    setEnded(null);
+    setAsked((count) => count + 1);
+  }, []);
+  return { state: ended !== null && ended.key === key ? ended.outcome : 'loading', retry };
 }
 
 const stateOf = (storeKey: string): TranscriptState | undefined => useTranscriptStore.getState().entries[storeKey]?.state;
