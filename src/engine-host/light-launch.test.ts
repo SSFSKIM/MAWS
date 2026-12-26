@@ -82,7 +82,7 @@ const rowsApart = (events: readonly SessionEvent[]): SessionEvent[][] => {
 
 // What a row says of the work's standing, apart from its words and what is counted from them. A question's row is made
 // of texts that are never cut, so it is compared whole.
-const STANDING = ['id', 'turnId', 'kind', 'at', 'state', 'status', 'statuses', 'startedAt', 'endedAt', 'cause', 'origin', 'waiting', 'waits', 'exited', 'pending', 'unread', 'steer', 'dropped', 'answer', 'direction', 'flow', 'class', 'away', 'toolCalls', 'denied', 'autoDenied', 'hiddenRows', 'boundaryKind', 'severity', 'scope'] as const;
+const STANDING = ['id', 'turnId', 'kind', 'at', 'state', 'status', 'statuses', 'startedAt', 'endedAt', 'cause', 'origin', 'waiting', 'waits', 'exited', 'pending', 'unread', 'steer', 'dropped', 'answer', 'direction', 'flow', 'class', 'away', 'toolCalls', 'denied', 'autoDenied', 'hiddenRows', 'boundaryKind', 'severity', 'scope', 'from', 'to', 'agents', 'told'] as const;
 const whoOf = ({ result, resultText, parties, recipient, sender }: Record<string, unknown>) => ({ result, resultText, parties, recipient, sender });
 const standingOf = (state: TranscriptState): unknown[] =>
   rowsOf(withAllExpanded(state))
