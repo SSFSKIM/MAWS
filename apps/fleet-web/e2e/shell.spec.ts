@@ -9,6 +9,7 @@ import type { Page } from '@playwright/test';
 import { ADMIN } from './admin';
 import { expect, test } from './fixtures';
 import { FRAMES, OTHER, SITE } from './rig';
+import { loadScripted } from './scripted-load';
 import { signedIn } from './signed';
 import { STORED, STORED_JS, STORED_TYPE } from './stored';
 
@@ -123,8 +124,7 @@ test('the signed-in page asks nothing of any origin but its own, and runs under 
     const violations = await watched(page);
     await page.reload();
     await expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
-    // the fleet drawn at the landing (FV4's G2): the first channel's page wide, else Unchanneled
-    await expect(page.locator('[data-fleet-channel-page], [data-fleet-unchanneled]').first()).toBeVisible();
+    await expect(page.locator('[data-fleet-messages]')).toBeVisible();
     await page.waitForLoadState('networkidle');
     expect(await violations()).toEqual([]);
     expect(asked.some((url) => url === 'wss://site.test/api/store/socket')).toBe(true);
@@ -167,8 +167,12 @@ test('is installable: the manifest names Fleet, standalone, on the light ground,
   }
 });
 
-test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390 pixels under a coarse pointer, 16-pixel inputs and 44-pixel tap targets', async ({ browser, admin }) => {
+test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390 pixels under a coarse pointer, 16-pixel inputs and 44-pixel tap targets', async ({ browser, admin, rig }) => {
   test.setTimeout(90_000);
+  // Questions and Tasks are listed where some Mac syncs their kinds
+  const mac = await (await (await loadScripted()).scriptedOrg(rig.hub, admin.keys)).machine('porch');
+  await mac.sheets([], 0);
+  await mac.tasks([], 11, 0);
   const { context, page } = await signedIn(browser, admin, { viewport: { width: 1200, height: 800 } });
   try {
     await expect(page.locator('[data-fleet-sidebar]')).toBeVisible();
@@ -184,7 +188,7 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     const { page } = phone;
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const foot = page.locator('[data-fleet-foot] a');
-    await expect(foot).toHaveText([/^Channels$/, /^Questions\d*$/, /^Tasks\d*$/, /^Messages\d*$/]); // R35's order, each with its number where it has one
+    await expect(foot).toHaveText([/^Messages\d*$/, /^Questions\d*$/, /^Tasks\d*$/]); // each with its number where it has one
     for (const box of await foot.evaluateAll((links) => links.map((a) => a.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
     expect(await page.getByRole('button', { name: 'Menu' }).evaluate((b) => b.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
     // Inside a record the foot bar hides, and the bar's way back serves.
@@ -211,5 +215,6 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px');
   } finally {
     await phone.context.close();
+    mac.close();
   }
 });

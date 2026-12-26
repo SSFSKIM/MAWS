@@ -3,10 +3,10 @@
 // RL1), listed by the org's admin, whose keys the rig's admin wrote (e2e/admin.ts), and the pinned tasks and sheets they
 // store. Loaded through Vite's runner with the `@shared` alias (e2e/scripted-load.ts), since the hub's test support and
 // the pins import what Playwright's own transform cannot load.
-import type { PressAnswer, SignedOrgState, SigningKey, StoreStatus } from 'org-protocol';
-import type { ChannelBody, FleetRow } from '@shared/fleet/records';
+import { createHash } from 'node:crypto';
+import type { PressAnswer, SignedOrgState, SigningKey, StoreRecord, StoreStatus } from 'org-protocol';
+import { INBOX_KEPT_MS, INBOX_KIND, type InboxHead, type InboxMessage, type InboxText } from '@shared/inbox-store/records';
 import type { SheetModel } from '@shared/sheet/model';
-import { messageRecord } from '@shared/message-store/records';
 import { questionBody } from '@shared/sheet/store';
 import type { BoardTask } from '@shared/task-board/model';
 import { pinModel } from '../../../src/renderer/src/sheet/test-support/pin';
@@ -22,27 +22,64 @@ export type AdminKeys = { device: string; channel: SigningKey; stepUp: SigningKe
 /** A sheet as a machine stores it: its model, kept by `keeper` (its own session where none is given). */
 export type StoredSheet = { model: SheetModel; keeper?: string };
 
-/** A session as Fleet View's `session` kind carries it (FV2's records): its row, with its lane. */
-export type ScriptedSession = Partial<FleetRow> & { session: string; lane?: 'A' | 'B' };
-/** A message of a session's stream (H5's MS4). */
-export type ScriptedMessage = { project: string; session: string; seq: number; text: string; from?: string; at?: string; notice?: string };
+/** One message of a session to the owner. `key` stands for it in a spec: its name at the hub is `nameOf(key)`. */
+export type ScriptedMessage = Pick<InboxMessage, 'unread'> &
+  Partial<Pick<InboxMessage, 'kind' | 'open' | 'replies'>> & { key: string; project: InboxHead['project']; session: InboxHead['sessions'][number]; at: number; text: string };
 
-/** What waits on the owner, as a kind's status says it (H5's MS14): the icon's count is the hub's sum of them. */
-export type Waits = number | 'none';
+export const nameOf = (key: string): string => `m${createHash('sha256').update(key).digest('base64url').slice(0, 21)}`;
+
+/** The records a Mac makes of them (src/services/messages/inbox.ts): a head a project and day, a text a session and day. */
+function inboxRecords(messages: ScriptedMessage[]): StoreRecord[] {
+  const heads = new Map<string, InboxHead>();
+  const texts = new Map<string, InboxText>();
+  for (const { key, project, session, at: said, text, kind = 'message', open = null, replies, unread } of messages) {
+    const [name, at] = [nameOf(key), new Date(said).toISOString()];
+    const day = at.slice(0, 10);
+    const [head, words] = [`head/${day}/${project.id}/0`, `text/${day}/${project.id}/${session.id}/0`];
+    if (!heads.has(head)) heads.set(head, { v: 1, is: 'head', day, project, sessions: [], messages: [] });
+    if (!texts.has(words)) texts.set(words, { v: 1, is: 'text', day, words: [] });
+    const { sessions, messages: told } = heads.get(head)!;
+    if (!sessions.some(({ id }) => id === session.id)) sessions.push(session);
+    told.push({ name, session: sessions.findIndex(({ id }) => id === session.id), kind, at, unread, answered: false, open, ...(replies !== undefined && { replies }), words: [words] });
+    texts.get(words)!.words.push({ name, text });
+  }
+  return [...heads, ...texts].map(([id, body]) => wholeRecord(INBOX_KIND, id, body, { lapses: new Date(Date.parse(body.day) + INBOX_KEPT_MS).toISOString() }));
+}
+
+/** 7,000 messages of 9 MB over 28 days, of 35 sessions in 7 projects, each session's first of a day unread: as many as
+ * the owner's Mac held when the page was designed. */
+export function manyMessages(now: number): { messages: ScriptedMessage[]; unread: Map<string, number> } {
+  const [DAYS, SESSIONS, PROJECTS, A_DAY] = [28, 35, 7, 250];
+  const noon = new Date(now).setUTCHours(12, 0, 0, 0); // no day's messages lie over a midnight
+  const unread = new Map<string, number>();
+  const messages = Array.from({ length: DAYS * A_DAY }, (_, n): ScriptedMessage => {
+    const [day, of] = [Math.floor(n / A_DAY), n % A_DAY];
+    const session = of % SESSIONS;
+    const project = `many-${session % PROJECTS}`;
+    const fresh = of < SESSIONS;
+    if (fresh) unread.set(project, (unread.get(project) ?? 0) + 1);
+    return {
+      key: `many ${n}`,
+      project: { id: project, name: `Project ${session % PROJECTS}` },
+      session: { id: `5eed0000-0000-4000-8000-00000000${String(session).padStart(4, '0')}`, title: `Session ${session}` },
+      at: noon - (DAYS - day) * 86_400_000 + of * 1_000,
+      unread: fresh,
+      text: `Report ${n}. ${'What was found, and what is next. '.repeat(37)}`,
+    };
+  });
+  return { messages, unread };
+}
 
 export type Scripted = {
   ref: string;
   name: string;
-  /** One whole sync of the machine's tasks, under the kind's `set`; `waits` the blocking tasks it says wait. */
-  tasks(tasks: BoardTask[], set: number, waits?: Waits): Promise<void>;
+  /** One whole sync of the machine's tasks, under the kind's `set`; `waits` the blocking tasks its status says wait (H5's
+   * MS14), whose sum the hub gives the icon. */
+  tasks(tasks: BoardTask[], set: number, waits?: number): Promise<void>;
   /** One whole sync of the machine's sheets, under the question door's set; `waits` the questions it says wait. */
-  sheets(sheets: StoredSheet[], waits?: Waits): Promise<void>;
-  /** One whole sync of the machine's sessions (FV2's `session` kind). */
-  sessions(sessions: ScriptedSession[]): Promise<void>;
-  /** One whole sync of the machine's channels (FV2's `channel` kind), its channel door at `set`. */
-  channels(channels: ChannelBody[], set: number): Promise<void>;
-  /** One sync of the machine's message streams (H5's `message` kind). */
-  messages(messages: ScriptedMessage[]): Promise<void>;
+  sheets(sheets: StoredSheet[], waits?: number): Promise<void>;
+  /** One whole sync of the machine's Messages page (the kind `inbox`), oldest first. */
+  inbox(messages: ScriptedMessage[]): Promise<void>;
   /** The presses the hub hands the machine: each one handed from then on. */
   handed(): Promise<Array<{ press: { key: string; kind: string; record: string | null; lines: Array<{ key: string; act?: string; [field: string]: unknown }> } }>>;
   answer(answers: PressAnswer[]): Promise<void>;
@@ -51,7 +88,7 @@ export type Scripted = {
   close(): void;
 };
 
-const status = (set: number | null, waits?: { owners: string[]; count: number }): StoreStatus => ({ on: true, readOnly: false, set, private: [], ...(waits === undefined ? {} : { waits: [waits] }) });
+const status = (set: number | null, waits?: { owners: string[]; count: number }[]): StoreStatus => ({ on: true, readOnly: false, set, private: [], ...(waits !== undefined && { waits }) });
 
 /** The rig's org, as its admin's device signs its successors: a machine listed in it, owned by the admin, serves the store. */
 export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ machine(name: string): Promise<Scripted> }> {
@@ -59,7 +96,7 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
   const admin = head.state.members.find((member) => member.email === ADMIN)!;
   const device: TestDevice = { device: admin.devices.find((entry) => entry.id === keys.device)!, channel: keys.channel, stepUp: keys.stepUp };
   const org = TestOrg.of(hub, admin.id, device, { pub: head.state.root.recoveryPub } as SigningKey, head);
-  const waitsOf = (waits: Waits | undefined) => (waits === undefined || waits === 'none' ? undefined : { owners: [admin.id], count: waits });
+  const waitsOf = (waits: number | undefined) => (waits === undefined ? undefined : waits === 0 ? [] : [{ owners: [admin.id], count: waits }]);
   return {
     async machine(name) {
       const m = await StoreMachine.listed(org, name);
@@ -70,27 +107,8 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
         async tasks(tasks, set, waits) {
           await m.sync('task', tasks.map((task) => wholeRecord('task', task.id, { v: 1, task, wakesMaws: false })), new Map(), { status: status(set, waitsOf(waits)) });
         },
-        async sessions(sessions) {
-          const at = new Date().toISOString();
-          const records = sessions.map(({ lane, ...row }) =>
-            wholeRecord('session', row.session, { v: 1, read_at: at, lane: lane ?? 'A', appSessionId: lane === 'B' ? `app-${row.session}` : null, row: { machine: name, state: 'idle', ...row } }, { whose: { of: 'session', session: row.session, project: null, owners: [admin.id] } }),
-          );
-          await m.sync('session', records, new Map(), { status: status(null) });
-        },
-        async channels(channels, set) {
-          await m.sync('channel', channels.map((body) => wholeRecord('channel', body.id, body)), new Map(), { status: status(set) });
-        },
-        async messages(messages) {
-          // as the endpoint makes them (src/endpoint/message/kind.ts): a session's writer `<machine>/<session>`, each
-          // stream its own sync's list
-          const records = messages.map((message) => {
-            const writer = `${name}/${message.session}`;
-            const at = message.at ?? new Date().toISOString();
-            const whose = { of: 'session' as const, session: message.session, project: message.project, owners: [admin.id] };
-            const notice = message.notice === undefined ? null : { line: message.notice, ...(message.from === undefined ? {} : { alias: message.from }) };
-            return messageRecord({ project: message.project, writer, seq: message.seq, session: message.session, from: message.from ?? '', text: message.text, at, src: null, journaled: new Date().toISOString(), notice }, whose, Date.now());
-          });
-          await m.sync('message', records, new Map(), { form: 'streams', status: status(1) });
+        async inbox(messages) {
+          await m.sync(INBOX_KIND, inboxRecords(messages), new Map(), { status: status(null) });
         },
         async sheets(sheets, waits) {
           const records = sheets.map(({ model, keeper }) => {
