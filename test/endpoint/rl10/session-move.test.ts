@@ -205,6 +205,24 @@ describe("this machine's own moves", () => {
     }
   });
 
+  it('keep the owners the session left with, less those its machine has since stated otherwise, until it comes back', () => {
+    const cache = own();
+    expect(cache.given(S)).toBeNull();
+    leave(cache, move(A, B, 1), { ...policy, owners: ['m', 'n'] });
+    expect(cache.given(S)).toEqual({ owners: ['m', 'n'], project: 'p' });
+    cache.take({ ...snap(B, 2, 4), owners: ['n', 'o'] });
+    expect(cache.given(S)).toEqual({ owners: ['n'], project: 'p' });
+    cache.take({ ...snap(B, 3, 5), owners: [] });
+    expect(cache.given(S)).toBeNull();
+    cache.move(S, move(B, A, 2));
+    expect(cache.given(S)).toBeNull();
+    // A session of another machine's, wherever it moved, was never this one's to give.
+    const theirs = own();
+    theirs.take(snap(B, 1));
+    theirs.move(S, move(B, C, 1));
+    expect(theirs.given(S)).toBeNull();
+  });
+
   it('read back with the one that brought the session home, leave what its record says here now', () => {
     for (const order of orders<MoveTold>([move(A, B, 1), move(B, A, 2)])) {
       const cache = own();

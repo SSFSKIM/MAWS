@@ -501,8 +501,8 @@ export class Endpoint implements EndpointModule {
             on: message.on,
             door: message.door,
             records: {
-              recordOf: (session) => this.rl10.members.recordOf(session),
-              projectOf: (session) => this.rl10.members.get(session)?.project ?? null,
+              recordOf: (session) => this.rl10.recordOrGiven(session),
+              projectOf: (session) => this.rl10.projectOrGiven(session),
               linked: () => this.rl10.members.linked(),
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
@@ -552,8 +552,10 @@ export class Endpoint implements EndpointModule {
       },
       // FV2: a thread's standing reads the reader's listing and the endpoint's own record of each session's lane
       channel: this.#fleet === null ? undefined : { ranks: pressRanks, threads: this.#fleet, lane: (session) => this.rl10.members.recordOf(session)?.lane ?? null },
-      // H5 (MS11): a reply's standing reads the endpoint's own record of the session, either lane, and the machine's owners
-      converse: { machineOwners: () => this.#ownersRead(), records: { recordOf: (session) => this.rl10.members.recordOf(session), linked: () => this.rl10.members.linked() } },
+      movedTo: (session, member) => this.rl10.movedTo(session, member),
+      // H5 (MS11): a reply's standing reads the endpoint's own record of the session, either lane, or the owners it was
+      // given to another machine with, and the machine's owners
+      converse: { machineOwners: () => this.#ownersRead(), records: { recordOf: (session) => this.rl10.recordOrGiven(session), linked: () => this.rl10.members.linked() } },
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,

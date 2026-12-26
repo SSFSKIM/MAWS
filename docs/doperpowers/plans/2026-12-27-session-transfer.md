@@ -47,11 +47,18 @@ A machine with an old endpoint goes on taking the session as its old machine's a
 
 ## The app (the second pull request)
 
-- **Peers.** A spawner or child is looked for on the machine its origin names, else on its row's own. After a move that machine no longer shows it. An id shown on exactly one machine is found there; one shown on several stays unplaced, as today.
-- **The hosted inbox.** The messages a session sent its human are one stream of the machine that wrote them, sent while that machine's endpoint holds the session's record. After a move they stay, under the owners they had.
+- **Peers.** A spawner or child was looked for on the machine its origin names, else on its row's own. After a move that machine no longer shows it. An id shown on exactly one machine is now found there; one shown on several stays unplaced, as before.
+- **The hosted inbox.** The messages a session sent its human are one stream of the machine that wrote them, sent while that machine's endpoint holds the session's record. After a move they stay, to the owners the session left with, less those its new machine has since stated otherwise (`PolicyCache.given`), and they stay answerable: a reply pressed on them is judged by those owners, handed to the giver's `words act` as for a member, and kept beside the message.
+- **A question's old card.** The sheet has gone with the session, so an answer pressed on a card still open there is refused at once, `not-theirs` with the detail `@<machine>`, and the page says where the session went. Only a member who owned it there is told the name.
+
+sminos sends nothing more for any of this: the endpoint knows a session it gave away from the `moved` it signed and the hub's `have`. What falls to it: `words act` at the giver takes a line for a session that has left and carries it to its home, and a reply it holds is asked about (`press?`) at the giver's endpoint, the only one that can judge a press made to that machine, before it is carried.
 
 ## Acceptance
 
 - `apps/desk-hub/test/session-move.test.ts`: the binding there, on and back, across projects; the place in a batch; every `moved` that hands nothing over; the batch sent again after a store, after a reset before the store, whole and in parts; a Registry on older code.
 - `test/endpoint/rl10/session-move.test.ts`: the cache's answer in every order of the log, live and read back; a forged move; a restart; an older build's file; a machine's own moves.
+- `src/shared/peers/derive.test.ts`: a moved spawner and a moved child found; an id on two machines giving no edge.
+- `test/endpoint/session-move-messages.local.test.ts`: a moved session's messages at both machines on the hosted store, a reply to the earlier one applied, kept and vouched for at the giver.
+- `test/endpoint/press-check.test.ts`, `src/renderer/src/sheet/store-host.test.tsx`: the old card's refusal and its words.
 - `test/endpoint/session-move.local.test.ts`: three enrolled endpoints on the hub in Miniflare, a private session moved, answered for, moved back and on, every cache lost and read back to the same.
+- `test/endpoint/session-move-sminos.local.test.ts`, by hand before a release of either side (`MAWS_SMINOS_TREE=<doperpowers checkout>/sminos pnpm vitest run test/endpoint/session-move-sminos.local.test.ts`, about two minutes; no gate has a sminos, so there it is skipped): the same hub and three endpoints, each with a real sminos daemon taking its steps of the move. A session goes on, back and to a third machine with its messages read once, its owner answered and one machine showing it; the hub away at the commit; a `moved` the hub refuses, then takes.

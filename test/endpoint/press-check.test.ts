@@ -400,6 +400,17 @@ describe('a sheet is judged by the sheet’s own step, on the machine’s own re
     neverPastTheCheck();
   });
 
+  it('says where a sheet’s session lives where this machine gave it to another, to who owned it here alone', async () => {
+    w.ctx = { ...w.ctx, movedTo: (session, member) => (session === STORAGE && member === SIGNER_OTHER ? 'studio' : null) };
+    expect(await judge(await byOther({ kind: 'sheet', record: STORAGE }))).toEqual({ ok: false, refusal: 'not-theirs', detail: '@studio' });
+    // A sheet stored under an earlier session: the one that kept it, by the press's own word.
+    w.ctx = { ...w.ctx, movedTo: (session, member) => (session === CLAIMED && member === SIGNER_OTHER ? 'n'.repeat(63) : null) };
+    expect(await judge(await byOther({ kind: 'sheet', record: STORAGE, bound: { keeper: CLAIMED, keeperGen: 9 } }))).toEqual({ ok: false, refusal: 'not-theirs', detail: `@${'n'.repeat(63)}` });
+    w.ctx = { ...w.ctx, movedTo: () => null };
+    expect(await judge(await byOther({ kind: 'sheet', record: STORAGE }))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'sheet' });
+    neverPastTheCheck();
+  });
+
   it('judges the keeper at the step, and gives the pair the verdict named there', async () => {
     const judged = await judge(await onSheet());
     w.sheets.set(STORAGE, { storage: STORAGE, keeper: ALSO, keeperGen: 3 }); // moved to another session the owner owns

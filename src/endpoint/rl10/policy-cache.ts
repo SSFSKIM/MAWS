@@ -256,6 +256,20 @@ export class PolicyCache {
     return own !== null && bound !== null && bound.machine !== own && bound.through.has(own);
   }
 
+  /**
+   * What stays here of a session this machine gave away: the project it left in, and the owners it had, those of them the
+   * newest policy known still names; null for any other session, and where no such owner is known.
+   */
+  given(session: string): { owners: string[]; project: string } | null {
+    if (!this.away(session)) return null;
+    const own = this.#own()!;
+    const { seen, moves, bound } = this.#load().get(session)!;
+    const { project } = moves.filter((m) => m.from === own).sort((a, b) => b.home - a.home)[0] ?? {};
+    const now = bound?.policy?.owners ?? [];
+    const owners = (seen.get(own)?.owners ?? []).filter((owner) => now.includes(owner));
+    return owners.length === 0 || project === undefined ? null : { owners, project };
+  }
+
   /** Tells the session's entry something (`tell` answers whether it was news) and settles it; whether what it says changed. */
   #tell(session: string, rebuild: boolean, tell: (entry: Entry) => boolean): boolean {
     const entries = this.#load();

@@ -136,7 +136,7 @@ export function project(joins: Joins, rows: readonly SminosRow[], shown: Shown):
 /**
  * Whether the answer needs this machine's history (§5): the shown session is this Mac's and has no live row; or its
  * spawner ran on this Mac (its row names no `by_machine` and is this Mac's, or its `by_machine` is this Mac's name) and
- * is in no row of the live listing (a person's session that has ended). This Mac's name is the one its live rows carry;
+ * is in no row of the live listing, on any machine (a person's session that has ended; one that moved is on another). This Mac's name is the one its live rows carry;
  * with none live it is not known, and the history is read (at most once in ten minutes, and only its rows are taken).
  */
 export function wantsHistory(rows: readonly SminosRow[], shown: Shown): boolean {
@@ -148,7 +148,7 @@ export function wantsHistory(rows: readonly SminosRow[], shown: Shown): boolean 
   const here = rows.find((row) => row.local)?.machine ?? null;
   const spawnedHere = by === null ? edges.self.local : here === null || machineKey(by) === machineKey(here);
   if (!spawnedHere) return false;
-  return !rows.some((row) => row.local && (row.session === id || row.former.includes(id)));
+  return !rows.some((row) => row.session === id || row.former.includes(id));
 }
 
 /**

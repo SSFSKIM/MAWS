@@ -306,6 +306,10 @@ export const closeNote = (memory: SheetMemory, key: string): SheetMemory => ({ .
 type Answered = Extract<PressStanding, { state: 'answered' }>;
 const NA = SHEET_WORDS.store.notApplied;
 
+/** The words for a press refused because the sheet's session moved to another machine, which they name; null for any other. */
+export const movedAway = (standing: PressStanding): string | null =>
+  standing.state === 'answered' && 'refusal' in standing && standing.refusal === 'not-theirs' && standing.detail?.startsWith('@') === true ? NA.moved(standing.detail.slice(1)) : null;
+
 /** Why a press ended with nothing appended, in KS12's words (H4's table): null for the hub's `cancelled`, which says
  *  nothing; undefined for a receipt that appended its lines, which each line's verdict settles. `lost` (H8): one the hub
  *  never had. */
@@ -316,6 +320,8 @@ export function endWords(standing: Answered | { state: 'lost' }, mac: string): s
     const { refusal } = standing;
     if (refusal === 'malformed' || refusal === 'not-here') return NA.unread(mac);
     if (refusal === 'switched-off' && standing.detail === 'no-record') return NA['no-record'](mac);
+    const away = movedAway(standing);
+    if (away !== null) return away;
     return NA[refusal](mac);
   }
   const { sheet } = standing.receipt;
