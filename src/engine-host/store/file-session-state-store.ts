@@ -14,6 +14,7 @@ import { access, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 import * as z from 'zod';
 import type { AppSessionId } from '@shared/graph/ids';
+import { pointFileName } from '@shared/sessions/point';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import { CronRecordSchema, GrantSnapshotSchema, PendingSteerSchema, QueueEntrySchema, QueueStateSchema, type GrantSnapshot, type CronRecord, type InfrastructureRecord, type QueueState, type SessionStateStore, type StoredQueue } from '@shared/engine/session-state-store';
 
@@ -234,6 +235,7 @@ export class FileSessionStateStore implements SessionStateStore {
     return this.run(id, async () => {
       await rm(this.fileOf(id), { force: true });
       await rm(this.cronFileOf(id), { force: true });
+      await rm(join(this.stateDir, pointFileName(id)), { force: true }); // RW6: conversation-point.ts's
       this.lostEngineSessionIds.delete(id); // erased, the session has no ids to lose
       await this.removeJournal(id);
     });

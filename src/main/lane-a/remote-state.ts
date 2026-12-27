@@ -84,6 +84,7 @@ export class RemoteFold {
   #ranEffort: string | null = null;
   #pending = new Map<string, LaneARaised>();
   #settled = new Map<string, LaneASettled>();
+  #conversation: unknown = null; // RW6: where the conversation stands, as the bridge last stated it
 
   constructor(private readonly session: string) {}
 
@@ -106,8 +107,12 @@ export class RemoteFold {
         for (const row of (Array.isArray(body.rows) ? body.rows : []).toReversed()) this.#mark(record(row));
         for (const step of Array.isArray(body.streaming) ? body.streaming : []) this.#ran(record(step));
         this.#pending = new Map();
+        this.#conversation = body.conversation;
         return;
       }
+      case 'conversation':
+        this.#conversation = body;
+        return;
       case 'presence':
         return this.#present(body);
       case 'raised':
@@ -187,6 +192,11 @@ export class RemoteFold {
   /** The launch an act names in its context: the presence's, once the bridge is live. */
   launch(): string | null {
     return typeof this.#presence?.launch === 'string' ? this.#presence.launch : null;
+  }
+
+  /** RW6: as stated, unread (src/main/sessions/stated.ts); nothing from an sminos that states none. */
+  conversation(): unknown {
+    return this.#conversation;
   }
 
   catalog(): LaneACatalog | null {

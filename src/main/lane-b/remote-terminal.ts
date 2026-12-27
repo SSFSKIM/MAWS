@@ -69,6 +69,8 @@ export interface RemoteTerminals {
   /** The machine's answer, or event, as the window has it: about `E` where it named its `P`. */
   answer(machine: MachineRef, name: CommandName, result: CommandResult<CommandName>): CommandResult<CommandName>;
   outward<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): EventPayload<N>;
+  /** The terminal session whose record `app` is, as its windows name it; null for no such record. */
+  sessionOf(machine: MachineRef, app: string): string | null;
   /** `session` as its machine names it. */
   machineId<T extends string>(machine: MachineRef, session: T): T;
   stop(): void;
@@ -293,6 +295,7 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       if (!hasPairs(machine)) return payload;
       return renaming.event(name)(payload, (id) => sessionOf(machine, id) ?? id);
     },
+    sessionOf,
     machineId: (machine, session) => (appOf(machine, session) ?? session) as typeof session,
     stop() {
       stopped = true;
