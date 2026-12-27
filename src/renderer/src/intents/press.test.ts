@@ -4,7 +4,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { LINE_AFTER_MS } from '@shared/intent/words';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { followIntents, intentOf, linesOf, resetIntents, useIntents } from '../stores/intents';
-import { press, type Go, type PressAnswer, type PressInput } from './press';
+import { press, pressAgain, type Go, type PressAnswer, type PressInput } from './press';
 import type { IntentWords } from './words';
 
 const TO = 'm/s-1' as AppSessionId;
@@ -136,6 +136,21 @@ describe('a message still on its way at 300 ms', () => {
     await pass(1_000);
     expect(fake.invoked('session.send')).toEqual([]);
     expect(fake.invoked('intent.end')).toEqual([]);
+  });
+
+  // the defect: a Cancel of a message sent again after nobody could say is not heard here, since its record stays
+  it('sent again and taken back while its first attempt may have arrived, sends nothing, and says again that nobody can say', async () => {
+    fake.intents.add({ id: 'i-1', to: TO, stands: 'unknown', text: 'hi' });
+    await fake.client.invoke('intent.again', { id: 'i-1', pressedAt: Date.now() });
+    void pressAgain(fake.client, intentOf('i-1')!, async (message) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return message.gone() ? { disposition: 'refused', started: false } : sends(message);
+    }, () => {});
+    await pass(1);
+    await fake.client.invoke('intent.cancel', { id: 'i-1' });
+    await pass(1_000);
+    expect(fake.invoked('session.send')).toEqual([]);
+    expect(record()).toMatchObject({ stands: 'unknown' });
   });
 
   // the defect: main has nothing left to do for a message whose files were all of it, and its line stands for ever

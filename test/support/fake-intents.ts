@@ -71,7 +71,9 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
         case 'intent.cancel':
         case 'intent.close': {
           const won = held !== undefined && (name === 'intent.cancel' ? held.stands === 'ready' : ['not-sent', 'unknown', 'taken'].includes(held.stands));
-          if (won) drop(input.id);
+          // what is not known of an earlier attempt is not forgotten because a later one was taken back
+          if (won && name === 'intent.cancel' && held.doubt) set(input.id, { stands: 'unknown', why: unknownWords(null), doubt: false });
+          else if (won) drop(input.id);
           return done({ won });
         }
         case 'intent.end':
@@ -80,7 +82,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           return done();
         case 'intent.again': {
           const won = held !== undefined && (held.stands === 'not-sent' || held.stands === 'unknown');
-          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt });
+          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, doubt: held.stands === 'unknown' });
           return done({ won });
         }
         case 'intent.seen':

@@ -44,7 +44,10 @@ const read = (revision: number, spawned: Peer[] = []): PeersRead => ({ ok: true,
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 /** A message to the helper that main says did not go. */
-const notSent = () => act(() => fake.intents.add({ id: '00000000-0000-4000-8000-000000000001', to: H, stands: 'not-sent', why: 'Not sent: the bridge went', text: 'carry on' }));
+const notSent = async () => {
+  act(() => fake.intents.add({ id: '00000000-0000-4000-8000-000000000001', to: H, stands: 'not-sent', why: 'Not sent: the bridge went', text: 'carry on' }));
+  await settle(); // its line stands
+};
 const chat = (session: AppSessionId) => tabId({ kind: 'session', appSessionId: session });
 
 let fake: FakeClient;
@@ -280,7 +283,7 @@ describe('the input', () => {
   it('gives the words of a message that did not go back to the input on Edit, before what was typed since', async () => {
     await mount();
     open(H);
-    notSent();
+    await notSent();
     const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
     expect(field().value).toBe('');
     fireEvent.change(field(), { target: { value: 'my own words' } });
@@ -310,7 +313,7 @@ describe('the input', () => {
   it('says a message did not go, with its words; its Send again goes by the route as it is then, and starts no engine', async () => {
     await mount();
     open(H);
-    notSent();
+    await notSent();
     expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
     // the peer stopped meanwhile: its bridge gone, its record holding no process
     act(() => {
@@ -393,7 +396,7 @@ describe('the wake', () => {
     await type('are you there?');
     await act(() => fake.reply('peers.wake', { outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }));
     await settle();
-    notSent();
+    await notSent();
     expect(screen.getAllByRole('button', { name: PEERS_COPY.sendAgain })).toHaveLength(2);
     await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
     await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));

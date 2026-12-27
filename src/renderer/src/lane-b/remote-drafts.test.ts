@@ -369,9 +369,14 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     await save(draft('first, and more of ours'));
     expect(kept()).toBe('theirs');
     expect(said()).toHaveLength(1);
+    // RW6: words kept nowhere else are what a quit asks about, once told, and again by the page that has them after a reload
+    const unkept = () => vi.mocked(store.client.invoke).mock.calls.filter(([name]) => name === 'intent.unkept').map(([, input]) => input);
+    expect(unkept()).toEqual([{ to: id, held: true }]);
     reload();
     expect(await open()).toBe('first, and more of ours');
+    expect(unkept().at(-1)).toEqual({ to: id, held: true });
     await save(null); // sent from here
+    expect(unkept().at(-1)).toEqual({ to: id, held: false });
     expect(kept()).toBe('theirs');
     reload();
     expect(await open()).toBe('theirs');
