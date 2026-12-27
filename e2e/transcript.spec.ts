@@ -1983,6 +1983,10 @@ test('a long session opens at its latest work: what is above says it is loading,
       await show(s, id);
       await expect(pane.getByText(long.prompts.at(-1)!, { exact: true })).toBeVisible();
       await expect(pane.getByText('Everything passes.', { exact: false })).toBeVisible();
+      // what it holds is less than a pane, and stands where it will be once the rest is above it
+      const [scroller, line] = [pane.locator('[data-transcript-scroller]'), pane.getByTestId('earlier-work')];
+      await expect(line).toBeVisible();
+      await expect.poll(() => scroller.evaluate((el) => el.getBoundingClientRect().bottom - el.firstElementChild!.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
       const cell = pane.locator(`[data-row-id="cell:${long.largeCall}"]`);
       const toggle = cell.locator('[data-run-of-one] > .transcript-cell-line');
       const large = cell.getByTestId('large-result');
@@ -2003,8 +2007,6 @@ test('a long session opens at its latest work: what is above says it is loading,
       await expect(large).toContainText('Couldn’t load the full result');
 
       // up to the first row drawn: the page asks for what is above it, and that did not come
-      const scroller = pane.locator('[data-transcript-scroller]');
-      const line = pane.getByTestId('earlier-work');
       const up = async () => {
         await scroller.hover();
         await page.mouse.wheel(0, -20_000);

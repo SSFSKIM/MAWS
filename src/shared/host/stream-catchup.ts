@@ -135,7 +135,8 @@ export interface StreamSink {
   ev(at: StreamPosition, event: SessionEvent): void;
   /**
    * RW5, to a `light` stream: `state` (as the opening's `snap`, without a status where only the events were owed) and the
-   * launch's events up to `at`, or those since where the stream stood (`opening.after`). None replaces another.
+   * launch's events up to `at`, or those since where the stream stood (`opening.after`). None replaces another. A whole
+   * launch goes on as the text the engine host made (`opening.text`), unread here and in every sink: its reader checks it.
    */
   opening?(at: StreamPosition, state: Partial<Record<StreamPart, unknown>>, opening: OpeningAnswer): void;
   /** RW5: what `ask` asked for, at its place in the stream. */

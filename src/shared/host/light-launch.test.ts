@@ -10,7 +10,7 @@ import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support
 import { launchOf, numbers } from '../../../test/support/launches';
 import { contentOf, openingOf } from '../../../test/support/launch-window';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import { isLight, LARGE_HEAD, LIGHT_HEAD, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
+import { isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
 import { rowsOf, turnRows, withAllExpanded } from '../../renderer/src/transcript/model/derive';
@@ -150,6 +150,10 @@ describe('an opening of a made-up launch', () => {
       const content = new Map(events.map((event) => [event.id, event]));
       expect(rowsOf(withAllExpanded(read(opened.map((event) => content.get(event.id)!)).state)), name).toEqual(rowsOf(withAllExpanded(whole)));
     }
+  });
+
+  it('is refused by its reader past the size an opening may have, which nobody on its way looked at', () => {
+    expect(() => spelled({ events: [], light: [], text: `[${' '.repeat(OPENING_MAX_BYTES)}]` })).toThrow();
   });
 
   it('is drawn from its last row still light on, as the whole launch is there, while its content comes in any order between live events; and as the whole launch once it is held', async () => {

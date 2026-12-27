@@ -200,7 +200,7 @@ function sinkOf(sub: SessionSubscription, stopped: ((reason: 'unavailable' | 'be
       sub.subbed(mode, at);
     },
     snap: (at, values, kind) => sub.snap(at, values, kind),
-    opening: (at, state, opening) => sub.packed(at, { ...state, opening }), // RW5
+    opening: (at, state, opening) => sub.packed(at, { ...state, opening }), // RW5: its text unread, as the engine host said it; the other Mac checks it (`spelled`)
     ev: (at, event) => sub.ev(at, event),
     paused: () => sub.paused('no-app'),
     resumed: () => sub.control({ t: 'resumed', sub: sub.id }),

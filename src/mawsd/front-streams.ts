@@ -219,6 +219,7 @@ class ClientStream implements StreamSink {
   tell(opening: OpeningAnswer): void {
     if (this.ended) return;
     this.#flush();
+    // a whole launch's `text` goes on as the engine host said it, unread: the window that draws it checks it (`spelled`)
     this.post('session.opened', { appSessionId: this.app, opening, rows: this.rows });
   }
 

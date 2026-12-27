@@ -8,6 +8,7 @@ import { SURFACE_VALUE_MAX } from '../../engine/surface';
 import { AttentionItemSchema } from '../../graph/attention';
 import { AutoModeRefusalCodeSchema, PermissionModeSchema } from '../../graph/enums';
 import { SessionEventSchema } from '../../graph/events';
+import { OPENING_MAX_BYTES } from '../../graph/light-event'; // RW5
 import { HistorySoughtSchema } from '../../graph/history-window';
 import { AgentIdSchema, AppSessionIdSchema, EventIdSchema, MessageUuidSchema, RequestIdSchema, TaskIdSchema } from '../../graph/ids';
 import { RequestAnswerSchema } from '../../engine/answers';
@@ -129,7 +130,6 @@ export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 // the launch the reader stood in says so, and carries the events since by the same rule, with neither of the two: the
 // reader has them. `OPENING_MAX_BYTES` of events is the most one carries, which a launch of some hundred MB would pass:
 // it opens by `session.events`, as on a host that knows no opening.
-export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
 // `text`: a whole launch as one text, in place of `events` and `light` (then empty), so that who passes it on reads none of
 // it; its reader spells it out (`spelled`, src/shared/graph/light-event.ts) before the events are checked.
 export const LaunchPlaceSchema = z.strictObject({ seq: z.number().int().nonnegative(), idx: z.number().int().min(-1) });

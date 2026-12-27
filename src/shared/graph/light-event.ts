@@ -64,10 +64,19 @@ export function marked(events: readonly SessionEvent[], light: readonly { at: nu
   return all;
 }
 
-/** An opening as its reader takes it: one that crossed as a text (`OpeningSchema`'s `text`), with its events and marks read from it. Throws on a text that is none. */
+/** The most an opening's events may come to, as JSON. */
+export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * An opening as its reader takes it: one that crossed as a text (`OpeningSchema`'s `text`), with its events and marks
+ * read from it. Who passes the text on reads none of it, so its reader is the first to look: the size is held here,
+ * before anything is made of it, and the events are the reader's to check against their schema, before any is used.
+ * Throws on a text too large, or none.
+ */
 export function spelled<O extends { text?: unknown }>(opening: O): O {
   if (typeof opening.text !== 'string') return opening;
   const { text, ...rest } = opening;
+  if (text.length > OPENING_MAX_BYTES) throw new Error(`an opening of ${text.length} characters`);
   return { ...rest, ...marksApart(JSON.parse(text) as OpeningEvent[]) } as unknown as O;
 }
 
