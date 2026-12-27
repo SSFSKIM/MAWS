@@ -223,7 +223,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // UNIT_CPUS, on hosted Linux on runners of 4 vCPUs. One vitest process keeps its box's cores only 55-70% busy (its main
   // process transforms for every worker), so more processes on more boxes end the suite sooner than more cores on one
   // (CI-opt's critical-path arms, 2026-10-21; Decision Log 84). The pool stays at four for its vCPU ceiling; hosted Linux
-  // takes six, the most that leaves a landing's other jobs their share of the account's (Decision Log 168). A selected
+  // takes six, the most that leaves a landing's other jobs their share of the account's (Decision Log 169). A selected
   // run that tests only the related suites, and a run on macOS, is the one job `unit`.
   const UNIT_SHARDS = { pool: 4, linux: 6, macos: 1 };
   const UNIT_CPUS = 8;

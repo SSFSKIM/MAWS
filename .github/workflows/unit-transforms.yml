@@ -1,5 +1,5 @@
 # Vitest's module cache for the gate's hosted unit jobs (docs/doperpowers/plans/2026-10-14-gate-offload.md, Decision Log
-# 168): every module the unit suites load, transformed as gate.yml's `unit` would, saved in the Actions cache on master,
+# 169): every module the unit suites load, transformed as gate.yml's `unit` would, saved in the Actions cache on master,
 # the one branch whose caches every `ci/` ref can restore. It is written four times a day, and at once when a landing
 # changes what every entry is keyed by. A landing between two writes costs a gate only the modules it changed; writing at
 # each would push the repository's other caches out of its 10 GB, at 140 MB a time. The cache is written from empty, so

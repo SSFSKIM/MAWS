@@ -125,7 +125,7 @@ const OWNER_LOCALE = { LC_ALL: 'ko_KR.UTF-8', LANG: 'ko_KR.UTF-8' };
 const DISPLAY_NODE_TESTS = ['src/shared/app/*.test.ts'];
 
 // The happy-dom projects' pool: a worker that lives on, and in it a VM context of its own for each file, so a file still
-// starts with its own window and modules (gate offload, Decision Log 168: with a process for each file, about half of
+// starts with its own window and modules (gate offload, Decision Log 169: with a process for each file, about half of
 // these suites' time went to starting it and compiling the same modules again). What a context doesn't hold is put right
 // in the environment. A compute-heavy case takes up to half as long again there, a global being looked up through the
 // window, so a hang fails at 10 s rather than 5.
@@ -240,7 +240,7 @@ export default defineConfig({
       // that reads mutable module state (the instance map, a tool's state, a module's cache) without selecting it is
       // caught in a test: every component and hook suite, `.ts` ones that render or call hooks included
       // (test/support/compiled-suites.ts). They ran a second time uncompiled until 2026-12-27, a build no one ships
-      // (gate offload, Decision Log 168). The whole-app suites keep their timing budget in a project of their own.
+      // (gate offload, Decision Log 169). The whole-app suites keep their timing budget in a project of their own.
       compiled({ name: 'renderer-compiled', include: [...COMPILED_RENDERER_TESTS, 'src/artifacts/design-system/**/*.test.tsx' /* P3-D M4 */], exclude: [...configDefaults.exclude, ...TIMING_RENDERER_TESTS] }),
       compiled({ name: 'renderer-compiled-timing', include: TIMING_RENDERER_TESTS, ...TIMING_TIMEOUTS }),
       // C8a end
