@@ -1,6 +1,6 @@
-// What the hosted Messages page counts as read (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, section 3):
-// a head's word, less what the owner's own `read` presses name as long as those stand. Waiting and applied in a browser
-// are e2e/messages.spec.ts's; here, the ends a scripted Mac does not reach.
+// What the hosted Messages page makes of what the copy holds (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md,
+// sections 2 and 3), where a scripted machine does not reach (e2e/messages.spec.ts): the ends of a `read` press, and a
+// reply's words held back told apart from words not read yet.
 import { expect, it } from 'vitest';
 import type { StoreRead } from 'org-protocol';
 import { INBOX_KIND } from '@shared/inbox-store/records';
@@ -12,16 +12,11 @@ const AT = '2026-12-27T10:00:00.000Z';
 const MAC = 'm-0123456789abcdef';
 const names = ['a', 'b', 'c', 'd'].map((letter) => `m${letter.repeat(21)}`);
 
-it('a mark counts while its press waits, is handed or is applied; one refused, cancelled or expired takes back its own alone', () => {
-  const head = {
-    v: 1,
-    is: 'head',
-    day: '2026-12-27',
-    project: { id: 'p', name: 'P' },
-    sessions: [{ id: null, title: '' }],
-    messages: names.map((name) => ({ name, session: 0, kind: 'message', at: AT, unread: true, answered: false, open: null, words: ['text/1'] })),
-  };
-  const record = { envelope: { v: 1, kind: INBOX_KIND, id: 'head/1', whose: { of: 'machine' }, lapses: null, bytes: [] }, body: head, digest: 'a'.repeat(64) } as StoreRead;
+const answered = { key: 'press', state: 'answered', at: AT } as const;
+const receipt = (read: string[]) => ({ ...answered, receipt: { v: 1, key: 'k', act: 'read', read }, verdicts: {} });
+
+/** The page over one machine, whose hub holds `now` and whose copy here holds `held`. */
+function page(now: StoreRead[], held: () => StoreRead[]) {
   const mac: MachineCopy = {
     ref: MAC,
     name: 'studio',
@@ -29,7 +24,7 @@ it('a mark counts while its press waits, is handed or is applied; one refused, c
     indexed: true,
     heard: AT,
     silent: false,
-    kinds: [{ kind: INBOX_KIND, form: 'whole', records: [], listed: AT, status: { on: true, readOnly: false, set: null }, private: 0 }],
+    kinds: [{ kind: INBOX_KIND, form: 'whole', records: now.map(({ envelope, digest }) => ({ id: envelope.id, digest })), listed: AT, status: { on: true, readOnly: false, set: null }, private: 0 }],
     presses: [],
   };
   let presses: CopiedPress[] = [];
@@ -37,7 +32,7 @@ it('a mark counts while its press waits, is handed or is applied; one refused, c
   const copy: HostedDeps['copy'] = {
     machines: () => [mac],
     rostered: () => true,
-    records: () => [record],
+    records: held,
     read: () => true,
     pressed: () => true,
     ask: () => {},
@@ -47,13 +42,34 @@ it('a mark counts while its press waits, is handed or is applied; one refused, c
     feedDown: () => false,
   };
   const messages = createHostedMessages({ copy, acts: {} as HostedDeps['acts'] });
+  return { messages, move: (next: CopiedPress[] = []) => ((presses = next), changed()) };
+}
+const record = (id: string, body: Record<string, unknown>, digest = 'a') => ({ envelope: { v: 1, kind: INBOX_KIND, id, whose: { of: 'machine' }, lapses: null, bytes: [] }, body, digest: digest.repeat(64) }) as StoreRead;
+const head = (messages: Record<string, unknown>[]) =>
+  record('head/1', { v: 1, is: 'head', day: '2026-12-27', project: { id: 'p', name: 'P' }, sessions: [{ id: null, title: '' }], messages: messages.map((message) => ({ session: 0, kind: 'message', at: AT, unread: true, answered: false, open: null, words: ['text/1'], ...message })) });
+
+it('a mark counts while its press waits or is handed, then as its receipt says; one refused, cancelled or expired takes back its own alone', () => {
+  const heads = [head(names.map((name) => ({ name })))];
+  const { messages, move } = page(heads, () => heads);
   const unreadWith = (...standings: CopiedPress['standing'][]) => {
-    presses = standings.map((standing, n) => ({ key: `press-000${n}`, record: null, recorded: AT, lines: readPresses([names[n]!])[0]!.lines, standing }));
-    changed();
+    move(standings.map((standing, n) => ({ key: `press-000${n}`, record: null, recorded: AT, lines: readPresses([names[n]!])[0]!.lines, standing })));
     return messages.state().projects![0]!.unread;
   };
-  const answered = { key: 'press', state: 'answered', at: AT } as const;
   expect(unreadWith()).toBe(4);
-  expect(unreadWith({ state: 'waiting' }, { state: 'handed' }, { ...answered, receipt: { v: 1, key: 'k', act: 'read', read: [names[2]!] }, verdicts: {} })).toBe(1);
+  expect(unreadWith({ state: 'waiting' }, { state: 'handed' }, receipt([names[2]!]))).toBe(1);
+  expect(unreadWith(receipt([]))).toBe(4); // a message its machine no longer has
   expect(unreadWith({ state: 'waiting' }, { ...answered, refusal: 'read-only' }, { ...answered, end: 'cancelled' }, { ...answered, end: 'expired' })).toBe(3);
+});
+
+it('a reply without its words is one its machine keeps back only once the record read is the one the hub has now', () => {
+  const heads = head([{ name: names[0], replies: [{ key: '5eed0000-0000-4000-8000-000000000001', at: AT, state: 'sent', why: null }] }]);
+  const text = (digest: string) => record('text/1', { v: 1, is: 'text', day: '2026-12-27', words: [{ name: names[0], text: 'Told.' }] }, digest);
+  let held = [heads, text('a')]; // read before the reply was made
+  const { messages, move } = page([heads, text('b')], () => held);
+  messages.show('p');
+  const settled = () => messages.state().shown!.messages!.map((message) => [message.coming, message.settled]);
+  expect(settled()).toEqual([[false, false]]);
+  held = [heads, text('b')];
+  move();
+  expect(settled()).toEqual([[false, true]]);
 });

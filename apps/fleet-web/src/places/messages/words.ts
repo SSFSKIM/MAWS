@@ -11,6 +11,7 @@ export const HOSTED = {
   gone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`,
   toSheet: 'Answer it',
   answerOn: (mac: string) => `Answer it on ${mac}.`,
+  replyOn: (mac: string) => `Its words are on ${mac}.`,
   cancel: 'Cancel',
   sendAgain: 'Send again',
   rewrite: 'Edit and send again',

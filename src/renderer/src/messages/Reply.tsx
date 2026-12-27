@@ -4,13 +4,13 @@ import type { ToldMessage, ToldReply } from '@shared/messages/model';
 import type { Draft, ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
-export function Replies({ replies, when }: { replies: readonly ToldReply[]; when(at: string): string }) {
+export function Replies({ replies, when, unworded }: { replies: readonly ToldReply[]; when(at: string): string; unworded?: string }) {
   return replies.map(({ key, at, text, state, why }) => (
     <div key={key} data-reply={state} className="mt-2 border-l-2 border-border-strong pl-3">
       <p className="m-0 text-ui-sm text-fg-muted">
         {state === 'unsure' ? W.replyUnsure : W.replied} · <time dateTime={at}>{when(at)}</time>
       </p>
-      {text !== '' && <p className="m-0 break-words whitespace-pre-wrap">{text}</p>}
+      {text !== '' ? <p className="m-0 break-words whitespace-pre-wrap">{text}</p> : unworded !== undefined && <p className="m-0 text-ui-sm text-fg-muted">{unworded}</p>}
       {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
     </div>
   ));

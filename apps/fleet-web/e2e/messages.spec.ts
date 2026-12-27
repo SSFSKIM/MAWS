@@ -73,10 +73,12 @@ test('the site opens on Messages, every machine’s projects in one list, one th
   await row(page, 'shared').getByRole('link').click();
   await expect(page).toHaveURL(`${SITE}/messages/shared`);
   await expect(message(atlas, 'atlas tells')).toContainText('atlas');
+  await expect(message(atlas, 'atlas tells').getByRole('button', { name: 'Reply' })).toBeVisible();
   // A question's sheet is here only where its Mac keeps its sheets at the hub
   await expect(message(atlas, 'atlas asks').getByRole('link', { name: 'Answer it' })).toHaveAttribute('href', `/machines/${atlas.ref}/s/${uuid(3)}`);
   await expect(message(berg, 'berg asks')).toContainText('Answer it on berg.');
   await expect(message(berg, 'berg asks').getByRole('link')).toHaveCount(0);
+  for (const asks of [message(atlas, 'atlas asks'), message(berg, 'berg asks')]) await expect(asks.getByRole('button', { name: 'Reply' })).toHaveCount(0);
 
   await expect(page.locator('[data-fleet-sidebar] a')).toHaveText([/^Messages\d*$/, /^Questions\d*$/, /^Tasks\d*$/]);
   await message(atlas, 'atlas asks').getByRole('link', { name: 'Answer it' }).click();
@@ -141,6 +143,7 @@ test('with its Mac away a message read stays read, here, in a second browser and
   await expect(reply).toContainText('You replied');
   await berg.inbox(oldest(bergs.map((each) => (each === green ? { ...each, unread: false, replies: [{ key: line.key, at, state: 'sent', why: null }] } : each))));
   await expect(told.locator('[data-reply="sent"]')).toHaveCount(1);
+  await expect(told.locator('[data-reply="sent"]')).toContainText('Its words are on berg.'); // no text record holds them
   await expect(reply).toHaveCount(0);
 });
 

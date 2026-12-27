@@ -37,8 +37,9 @@ export interface SentReply {
 export interface HostedMessage extends ToldMessage {
   mac: { ref: string; name: string };
   coming: boolean; // its words are not all here yet
+  settled: boolean; // those here are as the hub has them now: a reply still without its words is one whose Mac keeps them back
   sheet: string | null; // the sheet an open question stands on, by the sheet's own session
-  replyMax: number; // the longest reply it takes; 0: none
+  replyMax: number; // the longest reply it takes; 0: none, as for a question that still waits, which is answered as one
   sent: SentReply[];
 }
 export interface HostedState {
@@ -92,6 +93,12 @@ const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, '\ufffd');
 
 const headOf = reader<InboxHead>(InboxHeadSchema);
 const textOf = reader<InboxText>(InboxTextSchema);
+
+/** What the hub's index says each record is now. */
+function digestsOf({ kinds }: MachineCopy): ReadonlyMap<string, string> {
+  const kind = kinds.find((each) => each.kind === INBOX_KIND);
+  return new Map(kind?.form === 'whole' ? kind.records.map(({ id, digest }) => [id, digest]) : []);
+}
 
 const actOf = ({ record, lines }: CopiedPress) => (lines === null ? null : inboxActOf({ kind: INBOX_KIND, record, bound: null, lines, bytes: [] }));
 
@@ -168,6 +175,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   }
 
   function hosted(entries: readonly Entry[]): HostedMessage[] {
+    const digests = new Map(copy.machines().map((machine) => [machine.ref, digestsOf(machine)]));
     const texts = new Map<string, ReadonlyMap<string, StoreRead>>();
     const replies = new Map<string, ReadonlyMap<string, CopiedPress[]>>();
     for (const { mac: { ref } } of entries) {
@@ -179,7 +187,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
       const held = told.words.map((record) => texts.get(mac.ref)!.get(record));
       const said = held.includes(undefined) ? null : wordsIn(held.flatMap((read) => textOf(read!) ?? []), name);
       const { at, kind, open } = told;
-      const room = said === null || session.id === null || !REPLY_PATTERNS.uuid.test(session.id) ? 0 : REPLY_TEXT_MAX - [...replyWords({ at: Date.parse(at), kind, text: said.text }, '')].length;
+      const room = said === null || open !== null || session.id === null || !REPLY_PATTERNS.uuid.test(session.id) ? 0 : REPLY_TEXT_MAX - [...replyWords({ at: Date.parse(at), kind, text: said.text }, '')].length;
       return {
         id, kind, at, unread, mac,
         session: { id: session.id ?? '', app: null, title: session.title },
@@ -189,6 +197,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
         open: open?.in ?? null,
         sheet: open?.in === 'sheet' ? open.sheet : null,
         coming: said === null,
+        settled: held.every((read) => read !== undefined && read.digest === digests.get(mac.ref)?.get(read.envelope.id)),
         replyMax: room,
         ...(told.replies !== undefined && told.replies.length > 0 && { replies: told.replies.map((reply) => ({ ...reply, text: said?.replies.get(reply.key) ?? '' })) }),
         sent: sentReplies(replies.get(mac.ref)!.get(name) ?? [], told),

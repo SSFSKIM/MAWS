@@ -102,6 +102,7 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
           <p className="m-0 mt-2 text-ui-sm text-fg-muted">{W.answerOn(message.mac.name)}</p>
         ))
       }
+      unworded={message.settled ? W.replyOn(message.mac.name) : undefined}
       sent={sent.map((reply) => (
         <Sent key={reply.press} reply={reply} message={message} when={when} messages={messages} />
       ))}

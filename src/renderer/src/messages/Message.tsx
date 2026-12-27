@@ -27,6 +27,7 @@ export interface MessageProps {
   beside?: ReactNode; // after the session's name: its project, where the list holds several
   note?: ReactNode; // under the name
   foot?: ReactNode; // after its words
+  unworded?: string; // under a reply it lists without its words, why they are not here
   sent?: ReactNode; // after the replies it lists: those of the person's that it does not list yet
   fileLink?: FileLink | null; // opens a file its words link; without one the link is its plain name
   diagrams?: boolean; // false: a diagram's fence is drawn as its code
@@ -35,7 +36,7 @@ export interface MessageProps {
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
+export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, unworded, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
   const draft = useDraft(replies, message.id);
@@ -88,7 +89,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
           </button>
         )}
         {foot}
-        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} />}
+        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} />}
         {open && sent}
         {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} />}
       </div>
