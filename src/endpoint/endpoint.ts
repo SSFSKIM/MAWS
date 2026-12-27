@@ -107,6 +107,7 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
+import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
 import { PeerRpc } from './peer-rpc';
 import { completeProvisioning, provisionInto, type DelegatedInput } from './provision';
@@ -353,6 +354,10 @@ export class Endpoint implements EndpointModule {
   /** RW6: both sides listed `rl2.ledger-names` on this channel. */
   ledgerNamesListed(channel: RemoteChannel): boolean {
     return !this.#withheld.has(LEDGER_NAMES) && channel.capabilities.includes(LEDGER_NAMES);
+  }
+  /** RW6: both sides listed `rl2.stated` on this channel. */
+  statedListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has('rl2.stated') && channel.capabilities.includes('rl2.stated');
   }
   /** RW6: the machine's ledgers by name, as its devices are told them. */
   readonly ledgerNames: LedgerNames;
@@ -1063,6 +1068,18 @@ export class Endpoint implements EndpointModule {
       if (this.#state === null) throw new Error('the endpoint has not started');
       return this.#state.subdirectory('channel');
     });
+    const standings: StandingContext = {
+      org: () => (this.#org?.ready && this.#services !== null ? { org: this.#org, machine: this.#services.machine.ref } : null),
+      linked: () => authorization.records !== undefined || this.rl10.members.linked(),
+      enrollments: new Enrollments({
+        file: () => {
+          if (this.#state === null) throw new Error('the endpoint has not started');
+          return join(this.#state.subdirectory('standing'), 'enrollments.json');
+        },
+        log,
+      }),
+      now: this.deps.now,
+    };
     this.planeFeeds = new PlaneFeeds({
       dispatch,
       bounds: this.checkoutBounds,
@@ -1079,7 +1096,12 @@ export class Endpoint implements EndpointModule {
       bindings: sheetBindings,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
+      stated: {
+        listed: (channel) => this.statedListed(channel),
+        standing: (sub) => standingOf(standings, sub.target === null ? null : recordSource.record(sub.target), sub.channel.member),
+      },
     });
+    this.#unseam.push(this.rl10.members.onSeen(() => this.planeFeeds.standingsMoved())); // RW6: the link's end and return, and a revision alone
     this.rl10.onSession((message) => this.planeA.message(message));
     this.rl10.onPending((project, raised) => this.planeA.pendingSet(project, raised));
     this.rl10.onLink((connected) => connected || this.planeA.linkLost());

@@ -48,6 +48,12 @@
 // `checkout` feed, opened by the id the machine's index keeps its record under, carries the same, and the engine host's
 // `fs.tasksChanged` of the session's own list, which a session MAWS runs hears on its own stream.
 //
+// RW6 (`rl2.stated`; docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "What a machine states about a
+// session"): to a device that lists it too, a session's `checkout` feed says `session.stated` as it opens and whenever
+// that changes: the member's `standing` on the session (standing.ts), null where it can't be told; and of an app session
+// `conversation`, where it stands as its transcript shows it, for a reader with no stream of it (a session nothing runs).
+// One that has a stream takes the stream's, which comes in order with the rows; the two flows have no order between them.
+//
 // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
 // `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
 // sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
@@ -64,6 +70,7 @@ import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import { SheetFeeds } from './sheet-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
+import type { Standing } from './standing';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type SheetBindingSource } from './targets';
 
@@ -98,6 +105,8 @@ export type PlaneFeedsContext = {
   bindings?: SheetBindingSource;
   records?: Pick<RecordSource, 'record'>;
   recheckRetryMs?: readonly number[];
+  /** RW6: whether both sides listed `rl2.stated` on a channel, and the standing of a feed's member on its session; absent, nothing is stated. */
+  stated?: { listed(channel: RemoteChannel): boolean; standing(sub: Subscription): Promise<Standing | null> };
 };
 
 /** How many repositories' latest `git.changed` a feed holds while its bounds are read. */
@@ -125,6 +134,8 @@ type Open = {
   told: Promise<void>;
   /** The bytes of those still waiting to be told, which count in the feed's backlog. */
   telling: number;
+  /** RW6: `session.stated` as last sent; whether it is being worked out, and whether something changed meanwhile. */
+  stated: { last: string; working: boolean; again: boolean };
 };
 
 type Changed = { record: Record<string, unknown>; cause?: unknown; revision?: unknown };
@@ -176,10 +187,11 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
-    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0 };
+    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { last: '', working: false, again: false } };
     this.#open.set(sub, open);
     sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 });
     void this.#readBounds(open, null);
+    this.#state(open);
   }
 
   close(sub: Subscription): void {
@@ -211,6 +223,51 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.accessChanged();
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
+    this.standingsMoved();
+  }
+
+  /** RW6: something a standing rests on may have changed. */
+  standingsMoved(): void {
+    for (const open of this.#open.values()) this.#state(open);
+  }
+
+  regranted(sub: Subscription): void {
+    const open = this.#open.get(sub);
+    if (open !== undefined) this.#state(open);
+  }
+
+  /** RW6: states the session to a feed that takes it, where that is not what it was told last; one work at a time. */
+  #state(open: Open): void {
+    const { stated } = this.#ctx;
+    if (stated === undefined || !stated.listed(open.sub.channel)) return;
+    open.stated.again = true;
+    if (open.stated.working) return;
+    open.stated.working = true;
+    void (async () => {
+      for (;;) {
+        if (!open.stated.again || !this.#live(open)) return void (open.stated.working = false);
+        open.stated.again = false;
+        const { sub } = open;
+        const { target } = sub;
+        const unsaid = (what: string) => (error: unknown) => {
+          this.#ctx.log(`endpoint: ${what} of ${sub.session.id.slice(0, 64)} could not be told: ${(error as Error).message}`);
+          return null;
+        };
+        const [standing, conversation] = await Promise.all([stated.standing(sub).catch(unsaid('the standing')), target?.lane === 'B' ? this.#point(sub.session.id).catch(unsaid('the conversation')) : undefined]);
+        if (open.stated.again || !this.#live(open)) continue;
+        const payload = { appSessionId: sub.session.id, session: target?.session ?? null, standing, ...(conversation !== undefined && { conversation: conversation ?? { name: null, mark: null } }) };
+        const said = JSON.stringify(payload);
+        if (said === open.stated.last) continue;
+        open.stated.last = said;
+        this.#send(open, 'session.stated', payload);
+      }
+    })();
+  }
+
+  async #point(appSessionId: string): Promise<unknown> {
+    const answer = await this.#ctx.dispatch('machine', 'session.point', { appSessionId });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return answer.value;
   }
 
   /** A machine event (`onEvent`; the engine host's `artifacts.changed` too, P5 O7 M5a): to every feed it concerns. */
@@ -261,6 +318,7 @@ export class PlaneFeeds implements Plane {
         owners ??= this.#owners();
         this.#tell(open, { ...payload, record }, owners);
         void this.#readBounds(open, record);
+        this.#state(open);
       }
     }
   }

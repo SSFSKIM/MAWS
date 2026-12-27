@@ -140,6 +140,11 @@ export const ENDPOINT_CAPABILITIES = [
   // ledger-names.ts), and a `queried` that says `not-received` names the ledger that says it. A device takes that word of
   // one that doesn't list it as it always did, and makes nothing further of it by itself.
   'rl2.ledger-names', // LEDGER_NAMES
+  // RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "What a machine states about a session"): to a device
+  // that listed it too (`Endpoint.statedListed`), a session's `checkout` feed says `session.stated` (plane-feeds.ts): whose
+  // the session is, and of an app session where its conversation stands. A device takes all of it as not stated by a
+  // machine that doesn't list it.
+  'rl2.stated', // STATED_CAPABILITY
   // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
   // sends (sealed-channel.ts), so that what is large holds back nothing small. This endpoint reads `as` on a `call` and a
   // `sub`: the class its answer or its state goes in.

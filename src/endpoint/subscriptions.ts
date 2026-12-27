@@ -87,6 +87,8 @@ export interface Plane<S extends Subscription = Subscription> {
    * target (the machine's `attention` feed). Called after the table held what it re-checks.
    */
   accessChanged?(): void;
+  /** RW6: a `checkout` feed was granted again, on `sub.target`, which may be another than before. */
+  regranted?(sub: Subscription): void;
   stop(): void;
 }
 
@@ -521,6 +523,7 @@ export class Subscriptions {
     if (sub.message.feed === 'checkout' && was !== null && target !== undefined) {
       if ((was.lane === 'A' || target.lane === 'A') && was.session !== target.session) return sub.end('unavailable');
       sub.target = target;
+      this.#ctx.planes.feeds.regranted?.(sub);
     }
     sub.unhold();
   }
