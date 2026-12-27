@@ -2,11 +2,12 @@
 // of one listing, and knowing nothing of readers or refs: main projects what it answers (§3), and Fleet View's package
 // may derive the same edges from the store's copy (§11).
 //
-// A row names its spawner by `origin.spawnerSession`, and by `by_machine` beside it when the spawner is on another
-// machine. The spawner is looked for on that one machine (the named one, else the row's own) and there alone: the row
-// whose session, or one of whose `former` ids, is the id. An id the listing shows on two machines (as a session or a
-// `former` one), the spawner's or the spawned row's own, gives no edge: sminos keeps audiences by bare id, so the rule
-// that let the edge be published may have been answered for the other machine's session. `by` is read nowhere.
+// A row names its spawner by `origin.spawnerSession`: the row whose session, or one of whose `former` ids, is the id, on
+// whichever machine shows it. `by_machine`, the machine the spawner was on, is not followed: a session moves between
+// machines under its one id (docs/doperpowers/plans/2026-12-27-session-transfer.md), and what it spawned names the
+// machine it left. An id the listing shows on two machines (as a session or a `former` one), the spawner's or the
+// spawned row's own, gives no edge: sminos keeps audiences by bare id, so the rule that let the edge be published may
+// have been answered for the other machine's session. `by` is read nowhere.
 //
 // A key `spawnerSession` absent is a spawn no session made (a terminal's); present and null, a spawner sminos withheld.
 import type { SminosRow } from './model';
@@ -33,7 +34,7 @@ function indexOf(rows: readonly SminosRow[]): Index {
   const known = indexes.get(rows);
   if (known !== undefined) return known;
   const byMachine = new Map<string, SminosRow[]>();
-  const machinesOf = new Map<string, Set<string>>(); // an id to the machines whose rows hold it, as a session or a former one
+  const holders = new Map<string, SminosRow[]>(); // an id to the rows that hold it, as a session or a former one
   let localMachine: string | null = null;
   for (const row of rows) {
     const key = machineKey(row.machine);
@@ -42,12 +43,12 @@ function indexOf(rows: readonly SminosRow[]): Index {
     list.push(row);
     byMachine.set(key, list);
     for (const id of [row.session, ...row.former]) {
-      const machines = machinesOf.get(id) ?? new Set<string>();
-      machines.add(key);
-      machinesOf.set(id, machines);
+      const held = holders.get(id) ?? [];
+      held.push(row);
+      holders.set(id, held);
     }
   }
-  const onTwo = (id: string) => (machinesOf.get(id)?.size ?? 0) > 1;
+  const onTwo = (id: string) => new Set((holders.get(id) ?? []).map((row) => machineKey(row.machine))).size > 1;
   const spawnerOf = new Map<SminosRow, SminosRow | 'withheld' | null>();
   const children = new Map<SminosRow, SminosRow[]>();
   for (const row of rows) {
@@ -61,7 +62,7 @@ function indexOf(rows: readonly SminosRow[]): Index {
       spawnerOf.set(row, 'withheld');
       continue;
     }
-    const on = byMachine.get(machineKey(row.by_machine ?? row.machine)) ?? [];
+    const on = holders.get(id) ?? []; // on one machine, all of them
     const exact = on.filter((candidate) => candidate.session === id);
     const handed = on.filter((candidate) => candidate.former.includes(id));
     // the row that is the id, else the one row that took it over by a hand-off; several that took it over name no one
