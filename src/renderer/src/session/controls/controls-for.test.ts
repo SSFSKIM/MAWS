@@ -3,7 +3,7 @@
 // (M5), none otherwise, which stays read-only.
 import { act, render, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { item, record, remoteRow, T0 } from '../../../../../test/support/builders';

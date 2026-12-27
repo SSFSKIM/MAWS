@@ -250,7 +250,7 @@ describe('the grant that is out, against what outlives a press (M3’s review, f
     await aEndedThenB('late-success');
     await answer('session.send', { disposition: 'sent', messageUuid: UUID, queueId: 'q-1' }); // the oldest: A’s
     await vi.advanceTimersByTimeAsync(SETTLE_MS * 3);
-    expect([...useGrantsOut.getState().out.values()].map((out) => out.phase), 'B, still sending').toEqual(['sending']);
+    expect(useGrantsOut.getState().out.size, 'B, still on its way').toBe(1);
   });
 
   /** A pane over the session as the app mounts one: the composer's queue attachment, and the transcript's source. */

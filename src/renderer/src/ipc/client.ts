@@ -111,7 +111,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
       }
       const made = session ?? from;
       const target = made === undefined ? machine : { machine, session: bareOf(made) };
-      return answered(name, asked, await bridge().invoke(name, lowered.value as never, target), machine);
+      return answered(name, asked, await bridge().invoke(name, lowered.value as never, target), machine, local);
     },
     on(name, listener) {
       return subscribe(name, { listener: listener as Listener, interest: null });
@@ -124,8 +124,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
   return client;
 
   // Main's answer to a command: its envelope read, a refusal told to who listens for it, its output checked and lifted.
-  function answered<N extends CommandName>(name: N, asked: unknown, raw: unknown, machine: MachineRef): CommandResult<N> {
-    const local = bridge().localMachine;
+  function answered<N extends CommandName>(name: N, asked: unknown, raw: unknown, machine: MachineRef, local: MachineRef): CommandResult<N> {
     const envelope = CommandResultEnvelopeSchema.safeParse(raw);
     if (!envelope.success) {
       const message = `malformed result for ${name}: ${z.prettifyError(envelope.error)}`;
@@ -165,10 +164,10 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     }
     const input = guarded === null || guarded instanceof Promise ? asked.input : guarded.input;
     const local = bridge().localMachine;
-    const outer = answered('intent.send', asked, await bridge().invoke('intent.send', { ...asked, input }, local), local);
+    const outer = answered('intent.send', asked, await bridge().invoke('intent.send', { ...asked, input }, local), local, local);
     if (!outer.ok) return outer;
     const { appSessionId } = asked.input as { appSessionId: string };
-    return { ok: true, value: answered(name, asked.input, outer.value, isAddress(appSessionId) ? machineOf(appSessionId) : local) as CommandOutput<'intent.send'> };
+    return { ok: true, value: answered(name, asked.input, outer.value, isAddress(appSessionId) ? machineOf(appSessionId) : local, local) as CommandOutput<'intent.send'> };
   }
 
   // perf-under-load M3 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): one bridge

@@ -103,16 +103,17 @@ describe('the comment composer', () => {
   });
 
   // UX wave U5a: the send starts the session itself (the port's acquisition); the form acquires nothing of its own
-  it('Send to main on an exited parent: the send starts it, reading Starting…, then sends once and closes', async () => {
+  // RW6: the start outlasts 300 ms, from where the message's line in that session has the words, and the sheet closes
+  it('Send to main on an exited parent: the send starts it, and the sheet closes meanwhile; it goes once, after the start', async () => {
     withParent('exited');
     show();
     await userEvent.click(box());
     await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here{Enter}');
     await vi.waitFor(() => expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: PARENT_ID, reason: 'send' }]));
-    await expectSendWaiting('Starting…');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(fake.invoked('session.send')).toEqual([]);
     await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: PARENT_ID, launched: true, joined: false }));
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]);
+    await vi.waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]));
     expect(fake.invoked('session.acquire')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).toBeNull();
   });

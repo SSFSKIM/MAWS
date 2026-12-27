@@ -2346,7 +2346,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
           stored = input.draft ?? null;
           return { ok: true, value: undefined };
         }
-        if (name === 'intent.send' && sendAnswer === null) return new Promise((resolve) => (sendAnswer = (value) => resolve({ ok: true, value }))); // RW6: the message's end is its command's own
+        if (name === 'intent.send' && sendAnswer === null) return new Promise((resolve) => (sendAnswer = (value) => resolve({ ok: true, value } as never))); // RW6: the message's end is its command's own
         return base.invoke(name as never, input as never);
       }) as PreloadBridge['invoke'],
     } as PreloadBridge;

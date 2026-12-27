@@ -28,12 +28,16 @@ const mine = new Set<string>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let listing: Promise<void> | null = null;
 
+/** By session, the last of its messages that has not been handed to main yet, or could not be (../intents/press.ts). */
+export const handing = new Map<string, Promise<void>>();
+
 /** Tests, and nothing else: a window that has just loaded. */
 export function resetIntents(): void {
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
   mine.clear();
   inPart.clear();
+  handing.clear();
   listing = null;
   useIntents.setState(empty());
 }

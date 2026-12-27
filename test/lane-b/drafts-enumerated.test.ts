@@ -93,6 +93,7 @@ function machine(bus: FakeBus) {
       if (name === 'session.drafts.get') return bus.invoke(name, lowered(input), context);
       if (name === 'session.drafts.set') return new Promise<CommandResult<CommandName>>((answer) => out.push({ input, answer }));
       if (name === 'intent.list') return Promise.resolve({ ok: true, value: { intents: [] } }); // RW6: none of these drafts is a message's words
+      if (name === 'intent.unkept') return Promise.resolve({ ok: true, value: undefined });
       throw new Error(`the run asked ${name}`);
     },
     on: () => () => {},

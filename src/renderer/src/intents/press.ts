@@ -15,7 +15,7 @@ import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema
 import type { Intent, IntentSend } from '@shared/ipc/schema/intent';
 import { LINE_AFTER_MS, notSentWords } from '@shared/intent/words';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
-import { beganHere, intentOf, pressHere, standLine } from '../stores/intents';
+import { beganHere, handing, intentOf, pressHere, standLine } from '../stores/intents';
 import type { IntentWords } from './words';
 
 /** One message on its way, as what decides how it goes sees it. */
@@ -54,14 +54,13 @@ const reasonIn = (result: CommandResult<IntentSend>): string | undefined => {
 };
 
 // Whose turn it is to hand a message of a session to main.
-const turns = new Map<AppSessionId, Promise<void>>();
 function takeTurn(to: AppSessionId): { before: Promise<void>; over(): void } {
-  const before = turns.get(to) ?? Promise.resolve();
+  const before = handing.get(to) ?? Promise.resolve();
   let over!: () => void;
   const mine = new Promise<void>((resolve) => (over = resolve));
   const tail = before.then(() => mine);
-  turns.set(to, tail);
-  void tail.then(() => void (turns.get(to) === tail && turns.delete(to)));
+  handing.set(to, tail);
+  void tail.then(() => void (handing.get(to) === tail && handing.delete(to)));
   return { before, over };
 }
 

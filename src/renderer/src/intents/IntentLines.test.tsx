@@ -2,7 +2,8 @@
 // queue stores are the product's; main's records are the stand-in's (test/support/fake-intents.ts).
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { item, T0 } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -13,8 +14,9 @@ import { useNotices } from '../stores/notices';
 import { resetQueueStore, useQueueStore } from '../stores/queue';
 import { useTranscriptStore, type TranscriptEntry } from '../stores/transcript';
 import { resetShellStores } from '../test-support/shell-stores';
-import { applyEvents, createState } from '../transcript/model/state';
+import { applyEvents, createState } from '../transcript/model/reduce';
 import { builder } from '../transcript/model/test-events';
+import { ipcSourceOver } from '../transcript/source/ipc';
 import { connectIntents, NO_ROW_MS } from './connect';
 import { IntentLines } from './IntentLines';
 
@@ -88,6 +90,31 @@ describe('a line', () => {
     expect(line()).toBeNull();
     await settle();
     expect(fake.intents.intents.size).toBe(0); // main heard it is seen
+  });
+
+  // RW5: the row can come inside what a lost link held back, told at once with its long texts cut, so no text of it is whole.
+  // The line reads the transcript the store holds, which took that telling in, by the row's uuid
+  it('goes when its row comes in what a lost link held back, its text cut', async () => {
+    const LONG = 'carry on '.repeat(1_000);
+    const b = builder();
+    b.turn('first');
+    b.end(['first']);
+    const held = b.events.length;
+    b.turn(UUID, LONG);
+    const events = b.events.map((event, i): SessionEvent => ({ ...event, seq: i + 1, id: `app-s:L1:${i + 1}:0` as EventId }));
+    fake = fakeClient({ 'session.drafts.get': null, 'session.open': { opened: false }, 'session.events': { events: events.slice(0, held), lastSeq: held, complete: true } });
+    void useTranscriptStore.getState().attach(S, ipcSourceOver(fake.client, S));
+    await load({ id: ID, stands: 'landed', messageUuid: UUID, text: LONG });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(useTranscriptStore.getState().entries[S]?.phase).toBe('live');
+    expect(line()).not.toBeNull();
+    const missed = events.slice(held).map((event) => ('content' in event && typeof event.content === 'string' ? { ...event, content: event.content.slice(0, 40) } : event)) as SessionEvent[];
+    const light = missed.flatMap((event, at) => ('content' in event ? [{ at, cuts: [['content', LONG.length]] }] : []));
+    act(() => fake.event('session.opened', { appSessionId: S, rows: [], opening: { launchId: 'L1', events: missed, light, lastSeq: events.length, lightThrough: null, after: { seq: held, idx: 0 } } }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(line()).toBeNull();
+    useTranscriptStore.getState().detach(S);
+    useTranscriptStore.getState().drop(S);
   });
 
   it('goes for a message the stack of waiting ones draws, by its queue id; one with the same words stays', async () => {

@@ -52,8 +52,7 @@ import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
-import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
-import { plainTextOf } from '../composer/editor/serialize';
+import type { ComposerDoc } from '../composer/editor/doc';
 import { boxWords } from '../intents/box-words';
 import { draftKept, draftSaving, draftsNamed, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
@@ -235,7 +234,7 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   underLine.set(appSessionId, draft.updatedAt);
   const doc = draft.doc as ComposerDoc | null;
   if (record.stands === 'landed') void clearDraftVersion(client, appSessionId, draft.updatedAt);
-  else if (record.text === null && doc !== null) void tellWords(client, record.id, { stored: true, ...boxWords(doc, plainTextOf(doc) || attachmentsOf(doc).map((a) => a.name).join(', ')) });
+  else if (record.text === null && doc !== null) void tellWords(client, record.id, { stored: true, ...boxWords(doc) });
   return null;
 }
 
