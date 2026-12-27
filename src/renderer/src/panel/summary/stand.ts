@@ -30,6 +30,7 @@ export interface StandFacts {
   compacting: boolean;
   read: boolean; // its transcript is read
   last: LastTurn | null;
+  kept?: string | null; // RW5: what the tab says while its transcript is what was kept of the session (`RemoteStanding.kept`)
 }
 
 export interface Stand {
@@ -111,6 +112,8 @@ export function standOf(facts: StandFacts, machine: string): Stand {
       break;
   }
   if (facts.read && last === null) return { kind: digest?.phase === 'failed' ? 'failed' : 'unstarted', headline: digest?.phase === 'failed' ? STAND_COPY.failed : STAND_COPY.unstarted, since: null, ended: null };
+  // RW5: a turn that ran when the session was last seen: whether it still does comes with what the machine sends now
+  if (facts.kept != null && openTurn !== null) return { kind: 'rest', headline: facts.kept, since: null, ended: null };
   const kind: StandKind = digest?.phase === 'failed' || last?.state === 'failed' ? 'failed' : last?.state === 'completed' ? 'finished' : last?.state === 'stopped' ? 'stopped' : 'rest';
   return { kind, headline: STAND_COPY[kind as 'failed' | 'finished' | 'stopped' | 'rest'], since: null, ended: endOf(last) };
 }

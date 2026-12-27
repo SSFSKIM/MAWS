@@ -505,10 +505,27 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     virtualizer.options.scrollPaddingStart = padding;
     setPaddingStart(padding);
   };
+  /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
+  const holdRow = (id: RowId, gap: number) => {
+    const element = scrollRef.current;
+    if (element === null || scrollbarPointer.current !== null) return;
+    const stop = keepInPlace(element, JUMP_HOLD_MS, {
+      place: topInset.current + gap,
+      element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
+      start: () => {
+        const at = rowsRef.current.findIndex((row) => row.id === id);
+        return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
+      },
+      scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
+      yielded: () => scrollbarPointer.current !== null,
+    });
+    hold.current = { stop, row: id };
+  };
   // A transcript opens at its end, and a following reader stays there through every structural change, including a
   // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a reader who had scrolled up when
   // the last mount left comes back to that place instead, out of follow mode (scroll-carry.ts). The virtualiser keeps
-  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates.
+  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates; it aims at an index,
+  // which is another row's once what came meanwhile is in, so the row is held by its id beside that.
   // P4-B3: the place is read here, as the list mounts, not while it renders: a dock renders the pane's transcript in
   // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
   // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows.
@@ -526,6 +543,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       startGap.current = -at.within;
       padStart();
       virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
+      holdRow(rows[index]!.id, -at.within);
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
@@ -636,21 +654,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held for
       // the tint's time at most, and never against another owner of the scroll (`hold`): not armed while the list
       // follows its end (a jump the end clamps) or the reader drags the scroll bar, which also ends it.
-      const element = scrollRef.current;
       const id = rowsRef.current[index]?.id;
-      if (align === 'start' && gap !== undefined && element !== null && id !== undefined && !followingRef.current && scrollbarPointer.current === null) {
-        const stop = keepInPlace(element, JUMP_HOLD_MS, {
-          place: topInset.current + gap,
-          element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
-          start: () => {
-            const at = rowsRef.current.findIndex((row) => row.id === id);
-            return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
-          },
-          scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
-          yielded: () => scrollbarPointer.current !== null,
-        });
-        hold.current = { stop, row: id };
-      }
+      if (align === 'start' && gap !== undefined && id !== undefined && !followingRef.current) holdRow(id, gap);
     },
     scrollToEnd: () => {
       dropAnchor();

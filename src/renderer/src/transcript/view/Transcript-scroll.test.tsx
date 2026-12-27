@@ -819,6 +819,23 @@ describe('the rows a list mounts as it opens', () => {
     expect(changed.mock.calls).toEqual([[false]]);
   });
 
+  // RW5: a list drawn from what was kept has rows added and taken away around the reader's in the frames after it mounts
+  it('at a carried place: the reader’s own row is kept there though a row above it goes just after', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    const frame = () => act(() => { for (const step of frames.splice(0)) step(); });
+    layout();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]');
+      return { top: row === null || scroller === null ? 0 : Number.parseFloat(row.style.top) - scroller.scrollTop } as DOMRect;
+    });
+    const { draw } = open(rows, { takeCarried: () => ({ following: false, anchor: 'row-100', within: 51 }) });
+    draw(rows.slice(1));
+    for (let i = 0; i < 4; i += 1) frame();
+    expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(-51);
+  });
+
   it('a list that lost its rows while the reader had left the end does not open at the end', () => {
     layout();
     const { draw } = open(rows);

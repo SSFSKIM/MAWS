@@ -43,6 +43,13 @@ describe('how a session stands', () => {
     expect(stand({ digest: digest('exited'), last: turn({ state: 'working', endedAt: null }) })).toMatchObject({ kind: 'rest', headline: 'Not running now', ended: null });
   });
 
+  it('a turn that ran when the session was last seen is not said to be over before its machine says how it stands', () => {
+    const last = turn({ state: 'working', endedAt: null });
+    expect(stand({ kept: 'Catching up with studio…', last })).toEqual({ kind: 'rest', headline: 'Catching up with studio…', since: null, ended: null });
+    expect(stand({ kept: 'Catching up with studio…', listed: 'busy', last })).toMatchObject({ kind: 'working' }); // the listing's word of now
+    expect(stand({ kept: 'Catching up with studio…', last: turn() })).toMatchObject({ kind: 'finished' });
+  });
+
   it('nothing run yet is said only once its transcript is read', () => {
     expect(stand({ digest: digest('idle') })).toMatchObject({ kind: 'unstarted' });
     expect(stand({ digest: digest('idle'), read: false })).toMatchObject({ kind: 'rest' });
