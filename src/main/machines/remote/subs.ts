@@ -328,6 +328,7 @@ export class SubTable {
         this.#owe(entry, costOf(message));
         const at = cursorOf(message);
         if (atOrBefore(at, entry.floor)) return this.#deps.log(`subscription ${entry.id}: dropped a repeated event at ${at.epoch}:${at.seq}:${at.idx ?? '-'}`);
+        if (this.#cutShort(entry)) return;
         entry.floor = at;
         entry.cursor = at;
         entry.pending = null;
@@ -379,6 +380,7 @@ export class SubTable {
   }
 
   #page(entry: Entry, at: Cursor, page: number, last: boolean, body: unknown): void {
+    if (page === 0 && this.#cutShort(entry)) return;
     if (page === 0) entry.assembly = { at, next: 0, bodies: [], size: 0 };
     const assembly = entry.assembly;
     if (assembly === null || page !== assembly.next || !same(at, assembly.at) || typeof body !== 'string') {
@@ -405,6 +407,13 @@ export class SubTable {
     if (entry.firstOwed === 'snapshot') this.#first(entry, 'snapshot', at);
     entry.sink.snapshot(at, value);
     if (!this.#marked(entry)) this.#served(entry);
+  }
+
+  /** Whether another message came before a `light` opening's last page: what follows would stand for one never read. */
+  #cutShort(entry: Entry): boolean {
+    if (entry.assembly === null || entry.request.feed !== undefined || entry.request.light !== true) return false;
+    this.#unreadable(entry, 'a snapshot cut short by what came after it; discarded');
+    return true;
   }
 
   #unreadable(entry: Entry, why: string): void {

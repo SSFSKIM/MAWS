@@ -750,6 +750,7 @@ describe('the launch held here', () => {
     taken();
     if (order !== 'the exit first') await over();
     expect(l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.kind)).toEqual(['process.exited']);
+    if (order !== 'the exit first') expect(l.of('session.opened').at(-1)).toMatchObject({ opening: null }); // who asked in between asks again
     expect(await l.session.open()).toBe(false);
   });
 

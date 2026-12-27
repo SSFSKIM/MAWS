@@ -579,7 +579,7 @@ export class RemoteSession {
     this.#answered = false;
     this.#starting = null;
     this.#plain = false;
-    if (this.#held === null && (this.#unlit || peerLists(this.link, LIGHT))) this.#cursor = null; // RW5: with no launch held, all of it is asked for
+    if (this.#held === null && !this.#unlit && peerLists(this.link, LIGHT)) this.#cursor = null; // RW5: with no launch held, all of it is asked for
     const mine = () => this.#token === token && this.#running;
     let first = true; // this subscription's first `subbed`
     const carried = this.#cursor !== null;
@@ -785,7 +785,7 @@ export class RemoteSession {
     launch.push(opened, lightThrough);
     this.#held = { launchId, launch, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
     this.#plain = false;
-    if (this.#yield()) return false;
+    if (this.#yield(true)) return false;
     let follows = true;
     if (this.#windows === 'here' && (since !== null || held === null || held.over)) {
       if (unread !== null) this.#sayGap(launchId, unread);
@@ -864,14 +864,16 @@ export class RemoteSession {
 
   /**
    * Another process holds the session and the launch held here is over: what comes next is that one's to write, so the
-   * transcript is read, and the machine gives that launch no more. Whether it was so.
+   * transcript is read, and the machine gives that launch no more. Whether it was so. The windows start over at the
+   * record they are told; where the end came after it (`late`), they may have asked in between, and are told here.
    */
-  #yield(): boolean {
+  #yield(late = false): boolean {
     const holder = this.state.record?.holder.kind;
     if (this.#held?.over !== true || (holder !== 'terminal' && holder !== 'background_job')) return false;
     this.#held = null;
     this.#plain = true;
-    this.#windows = 'unsure'; // they start over from the record they are told
+    if (late && this.#windows !== 'nothing') this.#sayAskAgain();
+    this.#windows = 'unsure';
     this.#answerAsks(() => this.#refuse());
     return true;
   }
@@ -1198,7 +1200,7 @@ export class RemoteSession {
       this.#held.over ||= batch.some((event) => event.kind === 'process.exited');
     }
     this.#sayBatches(this.#withRows(batch));
-    this.#yield();
+    this.#yield(true);
   }
 
   #sayBatches(all: SessionEvent[]): void {
