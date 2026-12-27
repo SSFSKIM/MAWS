@@ -5,6 +5,6 @@
   "ownerEmail": "supremekim17@gmail.com",
   "sessionDuration": "720h",
   "store": "on",
-  "org": { "id": "staging-ssfskim", "name": "SSFSKIM staging" },
-  "orgGenesis": "IYk7xTsTWsrPWYrfBSH6s5A5Fh4t11NtcuMnmrKreLc"
+  "org": { "id": "staging-ssfskim2", "name": "SSFSKIM staging" },
+  "orgGenesis": "fxa_EusICORMzefinhJKs2jrFg8CHZYEjcNUgIH6NkE"
 }

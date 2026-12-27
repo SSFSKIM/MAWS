@@ -116,7 +116,7 @@ NODE=$PACK/runtime/bin/node
 MAWSD_JS=$PACK/out/main/mawsd.js
 CLAUDE=$O/bin/claude
 # The staging org: the one org whose hub the operator's pty path (below) may widen at.
-STAGING_ORG=staging-ssfskim
+STAGING_ORG=staging-ssfskim2
 SCENE_ENV=("HOME=$H" "USER=$U" "LOGNAME=$U" "SHELL=/bin/bash" "PATH=$O/bin:$PACK/runtime/bin:/usr/bin:/bin" "LANG=C.UTF-8" "TERM=xterm-256color" "MAWS_USER_DATA=$P" "SMINOS_HOME=$S" "SMINOS_RL10=$P/mawsd/endpoint/rl10.json" "SMINOS_DERIVE_EVERY=0" "MAWS_ENDPOINT_DIRECT=1" "MAWS_ENDPOINT_PORT=$DIRECT_PORT" "CLAUDE_CONFIG_DIR=$H/.claude" "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1" "ANTHROPIC_BASE_URL=http://127.0.0.1:$STUB_PORT" "ANTHROPIC_AUTH_TOKEN=o10-m11-stub-no-credential" "DISABLE_AUTOUPDATER=1" "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1" "DISABLE_TELEMETRY=1" "DISABLE_ERROR_REPORTING=1")
 # A reach scene archives every minute to the run's bare repository, which root owns and the scene users' group shares.
 # git trusts it by a safe.directory in a global config of the run's own ($R/gitconfig, written by `up`), never the VM's.
