@@ -105,7 +105,7 @@ function PageTitle({ destination }: { destination: Destination }) {
   const name = DESTINATION.names[destination.kind];
   if (destination.kind === 'taskBoard') {
     return (
-      <div data-page-title className="flex min-w-0 flex-1 items-center gap-1">
+      <div data-page-title className="flex min-w-0 grow-[999] basis-0 items-center gap-1">{/* the tabs keep their mount beside it, unseen, and none of the room */}
         <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
           <ChevronLeftIcon />
         </NamedGlyph>

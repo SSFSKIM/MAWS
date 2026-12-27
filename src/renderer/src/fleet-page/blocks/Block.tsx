@@ -61,7 +61,7 @@ export const Block = memo(function Block({ block, name, also, column, rows, live
   const lists = listsOf(placed, resting, found);
   const now = placements(live.values());
   const counts = countsOf(now);
-  const running = [...now.attention, ...now.working].filter((row) => row.running).length;
+  const { running } = counts; // as the sidebar and the project's card count it
 
   const toBlock = ({ id, session }: Extract<Dragged, { kind: 'session' }>, lead: AppSessionId | null) => void moveTo(id, { lead, block, name }, session ?? undefined);
   const stands = (part: DropPlace, id: AppSessionId): boolean => {

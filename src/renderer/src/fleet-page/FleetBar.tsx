@@ -36,7 +36,7 @@ export function FleetBar({ at, headingId }: { at: Destination; headingId?: strin
     if (at.kind === 'taskBoard' && at.task !== null) place.go(LIST);
   };
   return (
-    <div data-fleet-bar="" className="flex min-w-0 flex-1 items-center gap-1">
+    <div data-fleet-bar="" className="@container/bar flex min-w-0 flex-1 items-center gap-1">
       <h1 id={headingId} className="sr-only">{FLEET.name}</h1>
       {part === 'fleet' && block !== null && (
         <NamedGlyph label={FLEET.allBlocks} shortcut="Esc" onClick={() => store.setState({ block: null, status: null })}><ChevronLeftIcon /></NamedGlyph>
@@ -57,10 +57,12 @@ export function FleetBar({ at, headingId }: { at: Destination; headingId?: strin
       </div>
       {part === 'fleet' && block !== null && <span className="min-w-0 truncate pl-1 text-ui text-fg-muted">{name(block)}</span>}
       {part === 'fleet' && (
-        <label className="mr-2 ml-auto flex h-7 w-52 min-w-20 shrink items-center gap-1.5 rounded-sm border border-border bg-bg-raised px-2 text-fg-faint focus-within:outline-2 focus-within:outline-accent [-webkit-app-region:no-drag]">
+        // with little room it is its glass alone until it is pressed: the parts and what waits in each stay in sight
+        <label className={`${find === '' ? 'w-7 border-transparent hover:bg-bg-hover focus-within:w-40 focus-within:border-border focus-within:bg-bg-raised @min-[620px]/bar:border-border @min-[620px]/bar:bg-bg-raised' : 'w-40 border-border bg-bg-raised'} mr-2 ml-auto flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-sm border px-1.5 text-fg-faint focus-within:outline-2 focus-within:outline-accent @min-[620px]/bar:w-52 [-webkit-app-region:no-drag]`}>
           <SearchIcon className="size-3.5 shrink-0" />
           <input
             type="search"
+            data-escape-clears
             value={find}
             aria-label={FLEET.find}
             placeholder={FLEET.find}
