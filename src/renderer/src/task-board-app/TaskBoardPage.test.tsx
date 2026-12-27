@@ -280,6 +280,14 @@ describe('a card’s path link (B7c)', () => {
     ]);
   });
 
+  it('calls a session sminos has no alias for what the window calls it, in the card as over its row', async () => {
+    sessions(record(addressOf(TEST_MACHINE, 'asker' as AppSessionId), { engineSessionId: ASKED_BY as SessionId, title: { text: 'Harbour lights', source: 'user' } }), record(addressOf(TEST_MACHINE, 'helper' as AppSessionId), { engineSessionId: HELPER as SessionId, title: { text: 'Tide tables', source: 'user' } }));
+    await openedAt(BODY, [{ ...COMMENT, by: { ...COMMENT.by, alias: null } }]);
+    expect(card('t1')!.querySelector('[data-task-asker]')!.textContent).toContain('Harbour lights');
+    expect(card('t1')!.textContent).toContain('Tide tables');
+    expect(card('t1')!.textContent).not.toContain(BOARD_WORDS.session(ASKED_BY));
+  });
+
   it('takes the session that went on from the asker’s, and none of another machine’s', async () => {
     sessions(record(`${'r'.repeat(22)}/remote` as AppSessionId, { engineSessionId: ASKED_BY as SessionId }), record('later', { engineSessionId: 'eng-later' as SessionId, continuedFrom: [ASKED_BY as SessionId] }));
     await openedAt(BODY);

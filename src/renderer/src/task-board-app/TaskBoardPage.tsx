@@ -35,6 +35,7 @@ import { cardOf, chosenOf, takesDeferOf, takesDismissOf, takesFilesOf, takesReop
 import { BOARD_WORDS, TaskBoard, type BoardPart, type BoardPartsProps, type OneBoardProps, type PartCopy, type TaskBoardHost, type TaskRef } from '../task-board';
 import { TASKS } from './copy';
 import { engineRecords, sessionOfEngine, windowTaskBoardHost } from './host';
+import { useNamed } from './names';
 import { otherMacs, TASK, useOtherMacs, type OtherMac } from './other-macs';
 import { shownHost } from './other-macs-host';
 import { ANEW, useListLeftHere, useTabView, useTabViewHere } from './tab-view';
@@ -149,6 +150,10 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
   // the card this page shows of another Mac's task, whose refused act needs no notice while it stands
   const shownCard = elsewhere && named !== null ? macs.find((mac) => mac.ref === ref)?.read.card(named) : undefined;
   const shownRef = elsewhere && shownCard !== undefined && shownCard !== 'none' && 'task' in shownCard ? ref : null;
+  // the card says who asked by the name its row stands under
+  const handed = elsewhere ? (shownCard ?? null) : chosenCard;
+  const taskNamed = useNamed(handed !== null && typeof handed === 'object' && 'task' in handed ? handed.task : null, elsewhere ? ref : ipc.localMachine);
+  const withNames = (card: ReturnType<BoardPart['card']>): ReturnType<BoardPart['card']> => (taskNamed !== null && card !== null && typeof card === 'object' && 'task' in card ? { ...card, task: taskNamed } : card);
   useEffect(() => {
     if (shownRef === null || named === null || !placed) return;
     otherMacs.shown({ machine: shownRef, task: named });
@@ -167,7 +172,7 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
     trouble,
     closed,
     closedTrouble,
-    card: (id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id)),
+    card: (id) => (id === task ? withNames(chosenCard) : chosenOf(useTaskBoard.getState(), id)),
     host,
   };
   const kept = { view: tab === null ? view : tabView, onView: tab === null ? taskBoard.setView : ownView.setState, left, memory, onMemory: taskBoard.remember, onClosedShown: taskBoard.showClosed, layout: TaskLayout };
@@ -180,7 +185,8 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
 
   const local = ipc.localMachine;
   // a board switched off has no part, beside others as alone
-  const parts: BoardPart[] = on === false ? others : [{ machine: { ref: local, name: machineName(machines, local, local) }, home: true, ...own, stubs: [], presses: [], copy: null }, ...others];
+  const macParts = others.map((part) => (elsewhere && part.machine.ref === ref ? { ...part, card: (id: string) => (id === named ? withNames(part.card(id)) : part.card(id)) } : part));
+  const parts: BoardPart[] = on === false ? macParts : [{ machine: { ref: local, name: machineName(machines, local, local) }, home: true, ...own, stubs: [], presses: [], copy: null }, ...macParts];
   // an address whose Mac has no part opens the list
   const at: TaskRef | null = named === null ? null : { machine: elsewhere ? ref : local, task: named };
   return (

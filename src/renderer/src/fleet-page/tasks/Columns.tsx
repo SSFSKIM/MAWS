@@ -8,10 +8,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { actedAt } from '@shared/task-board/model';
 import { useInboxWaiting } from '../../inbox/waiting';
 import { ipc } from '../../ipc/client';
-import { displayTitle, listedTitle } from '../../sessions/title';
-import { useSessions, type SessionsState } from '../../stores/sessions';
+import { useSessions } from '../../stores/sessions';
 import { BOARD_WORDS as W, type DrawnRow, type ListRowsProps } from '../../task-board';
 import { engineRecords, sessionOfEngine } from '../../task-board-app/host';
+import { titleOf } from '../../task-board-app/names';
 import { ageOf, askerName, closedHowOf, closerOf, dueOf, laterDay } from '../../task-board/words';
 import type { GroupKey } from '../../triage/places';
 import { useGroupNames } from '../../triage/use-places';
@@ -34,12 +34,6 @@ function useFit(): [(element: HTMLDivElement | null) => (() => void) | undefined
   });
   return [box, fit];
 }
-
-const titleOf = ({ records, listed }: SessionsState, id: AppSessionId): string | null => {
-  const record = records.get(id);
-  const row = listed.get(id);
-  return record !== undefined ? displayTitle(record) : row !== undefined ? listedTitle(row) : null;
-};
 
 export function TaskColumns({ tab, rows, now, onRow, narrowed }: ListRowsProps) {
   const [box, fit] = useFit();

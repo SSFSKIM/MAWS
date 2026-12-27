@@ -21,6 +21,7 @@ export function TaskPopup({ title, onClose, onClosed, children }: { title: strin
         </Dialog.Overlay>
         <Dialog.Content
           ref={content}
+          aria-modal="true"
           aria-describedby={undefined}
           data-task-popup=""
           // the keyboard is on the text, which the arrows then scroll, and on no act
