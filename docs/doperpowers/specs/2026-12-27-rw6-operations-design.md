@@ -105,6 +105,10 @@ They keep today's path, with the true words. A machine whose ledger has no name 
 
 Sminos changes come before the MAWS part that relies on them, behind a capability. Each delivery gets `doperpowers:review-code` at `high`; the third gets the panel (`xhigh`), since every message passes through it.
 
+## Progress
+
+- 2026-12-27: delivery 1 built, in sminos 1.146.0 and in MAWS ([report](2026-12-27-rw6-true-report.md)). Two of its suspected faults turned out not to exist: a second answer to a request, and two windows of one Mac on one draft.
+
 ## Open questions
 
 - Whether a hand-off to another session can be seen by the bridge in time. Until it can, a conversation that may have moved counts as moved.
