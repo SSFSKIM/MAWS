@@ -39,10 +39,10 @@ function plain(value: unknown): unknown {
   return Array.isArray(value) ? value.map(plain) : Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'version').map(([key, held]) => [key, plain(held)])); // a turn's `version` counts batches
 }
 
-// Where the light reading differs, apart from a text, not a path, it holds the head of
+// Where the light reading differs, apart from a text it holds the head of: not a path, nor what a task is called
 function differences(whole: unknown, light: unknown, at = ''): string[] {
   if (Object.is(whole, light)) return [];
-  if (typeof whole === 'string' && typeof light === 'string' && !whole.startsWith('/') && light.length < whole.length && light.length >= LIGHT_HEAD / 2 && whole.startsWith(light.trimEnd())) return [];
+  if (typeof whole === 'string' && typeof light === 'string' && !whole.startsWith('/') && !/^\.graph\.tasks\..*\.description$/.test(at) && light.length < whole.length && light.length >= LIGHT_HEAD / 2 && whole.startsWith(light.trimEnd())) return [];
   if (typeof whole !== 'object' || typeof light !== 'object' || whole === null || light === null) return [`${at}: ${JSON.stringify(whole)?.slice(0, 80)} / ${JSON.stringify(light)?.slice(0, 80)}`];
   const keys = new Set([...Object.keys(whole), ...Object.keys(light)]);
   return [...keys].flatMap((key) => differences((whole as Record<string, unknown>)[key], (light as Record<string, unknown>)[key], `${at}.${key}`));

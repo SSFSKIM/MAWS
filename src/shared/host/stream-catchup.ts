@@ -76,10 +76,12 @@
 // when the spine says one more). Live events go on after it, so nothing is told twice and nothing before the launch ends.
 // A cursor on the launch, or a reader that fell behind, is answered with what came since: event by event where that is
 // short, else by the same rule as an opening of its own, `after` the cursor. A light stream is never `missing`. Where the
-// engine host has no opening to give, or no longer says it has, all of this is as it is above.
+// engine host has no opening to give, or no longer says it has, all of this is as it is above, and stays so until the
+// stream opens again: a reader told its launch from the journal holds no opening for a later one to go on from (`based`).
 //
 // `ask` tells a stream that is already open the same opening at its place in it (`StreamSink.tell`): every event it
-// holds went before, every later one goes after. That is how a reader of `from: 'now'` reads its launch (the front).
+// holds went before, every later one goes after. That is how a reader of `from: 'now'` reads its launch (the front). All
+// that comes live while the opening is read waits, and goes on in the order it came.
 import type { SessionEvent } from '../graph/events';
 import type { OpeningAnswer } from '../ipc/schema/session';
 import { sanitiseListId } from '../engine/task-list';
@@ -254,11 +256,14 @@ class Stream implements StreamHandle {
   /** RW4: the next read of them, and the reads made. */
   repair: ReturnType<typeof setTimeout> | null = null;
   repairs = 0;
-  /** RW5: who asked for the launch as it stands, answered whether it was told; and that a read of it is out. */
+  /** RW5: who asked for the launch as it stands, answered whether it was told; and while it is read, what came live. */
   asks: Array<(told: boolean) => void> = [];
-  asking = false;
-  /** RW5: reads of the app's rows started outside an opening, so an older answer never replaces a newer one. */
+  asking: { held: Array<[name: string, payload: Record<string, unknown>]>; bytes: number } | null = null;
+  /** RW5: the reader holds the launch as an opening, which another `after` its place can go on from. */
+  based: boolean;
+  /** RW5: reads of the app's rows started outside an opening, so an older answer never replaces a newer one, and the latest answered. */
   rowReads = 0;
+  rowsRead = 0;
   /** RW5: openings in a row whose launch was not the status's. */
   moved = 0;
   closed = false;
@@ -269,7 +274,9 @@ class Stream implements StreamHandle {
     readonly cursor: StreamPosition | null,
     readonly from: StreamFrom,
     readonly light: boolean,
-  ) {}
+  ) {
+    this.based = light && cursor !== null;
+  }
 }
 
 export class SessionStreams {
@@ -302,6 +309,7 @@ export class SessionStreams {
     if (!this.#streams.delete(stream)) return;
     stream.gen++;
     stream.closed = true;
+    stream.asking = null;
     if (stream.repair !== null) clearTimeout(stream.repair);
     this.#answerAsks(stream, false);
   }
@@ -394,6 +402,8 @@ export class SessionStreams {
     if ((how === 'resume' || how === 'relink') && !stream.answered) how = 'open';
     const gen = ++stream.gen;
     stream.failed = false;
+    stream.asking = null; // asked again once this is over
+    stream.rowsRead = ++stream.rowReads;
     const { sink } = stream;
     const pastRow = stream.pastRow;
     stream.holdEvents = true;
@@ -429,16 +439,17 @@ export class SessionStreams {
     }
     // Beside the events, not after them: each read is a round trip, and what changes meanwhile is read again.
     const lit = this.#lit(stream);
-    const parts = this.#readParts(stream, lit ? ['queue', 'pendingItems', 'catalog', 'rows'] : ['queue', 'pendingItems', 'catalog']);
+    const asked = (lit ? PARTS : STREAM_PARTS).filter((part) => part !== 'status');
+    const parts = this.#readParts(stream, asked);
     if (lit) {
       const cursor = how === 'open' && stream.cursor !== null && stream.cursor.epoch === launch ? { seq: stream.cursor.seq, idx: stream.cursor.idx ?? -1 } : null;
-      const since = catchUp ? stream.queued : cursor;
+      const since = !catchUp ? cursor : stream.based ? stream.queued : null;
       const opening = await this.#opening(stream, launch, since);
       if (gen !== stream.gen) return;
       // Launched again since its status was read: read once more, and past that its new status starts it over
       if (opening !== null && opening.launchId !== launch) {
         if (++stream.moved <= CATCHUP_RESTARTS) return this.#open(stream, how);
-      } else if (opening !== null) return this.#openLight(stream, gen, { status, parts, opening, quiet: catchUp });
+      } else if (opening !== null) return this.#openLight(stream, gen, { status, parts, asked, opening, quiet: catchUp });
     }
 
     let mode: StreamMode = how === 'missing' ? 'missing' : 'snapshot';
@@ -491,9 +502,10 @@ export class SessionStreams {
       sink.subbed(mode, this.#at(stream));
       stream.answered = true;
       stream.lost = mode === 'missing';
+      if (mode !== 'replay') stream.based = false;
     }
     sink.snap(this.#at(stream), { status, ...state }, 'state');
-    for (const part of ['queue', 'pendingItems', 'catalog'] as const) if (state[part] === undefined) this.#unread(stream, part); // the rows have no part in what it vouches for here
+    for (const part of asked) if (state[part] === undefined) this.#unread(stream, part);
     stream.catching = true;
     if (first !== null) {
       for (const event of first.events) this.#send(stream, event);
@@ -527,7 +539,7 @@ export class SessionStreams {
     return response.ok ? ((response.value as { opening?: OpeningAnswer | null }).opening ?? null) : null;
   }
 
-  async #openLight(stream: Stream, gen: number, { status, parts, opening, quiet }: { status: Record<string, unknown>; parts: Promise<Partial<Record<StreamPart, unknown>>>; opening: OpeningAnswer; quiet: boolean }): Promise<void> {
+  async #openLight(stream: Stream, gen: number, { status, parts, asked, opening, quiet }: { status: Record<string, unknown>; parts: Promise<Partial<Record<StreamPart, unknown>>>; asked: readonly StreamPart[]; opening: OpeningAnswer; quiet: boolean }): Promise<void> {
     const state = { status, ...(await parts) };
     if (gen !== stream.gen) return;
     stream.epoch = opening.launchId;
@@ -542,7 +554,7 @@ export class SessionStreams {
     }
     this.#told(stream, opening, state);
     stream.lost = false;
-    for (const part of ['queue', 'pendingItems', 'catalog', 'rows'] as const) if (state[part] === undefined) this.#unread(stream, part);
+    for (const part of asked) if (state[part] === undefined) this.#unread(stream, part);
     if (!(await this.#settle(stream, gen))) return;
     this.#release(stream);
     this.#announce(stream);
@@ -561,6 +573,7 @@ export class SessionStreams {
       stream.sink.subbed('snapshot', this.#at(stream));
       stream.answered = true;
       stream.owes = true;
+      stream.based = true;
       stream.sink.opening?.(this.#at(stream), state, opening);
     }
     stream.catching = false;
@@ -571,46 +584,70 @@ export class SessionStreams {
     const n = ++stream.rowReads;
     const gen = stream.gen;
     const rows = await this.#read(stream, 'rows');
-    if (rows === undefined || n !== stream.rowReads || gen !== stream.gen || stream.sink.ended) return;
-    this.#state(stream, { rows });
+    if (n !== stream.rowReads || gen !== stream.gen || stream.sink.ended) return;
+    stream.rowsRead = n;
+    if (rows !== undefined) return this.#state(stream, { rows });
+    stream.unread.add('rows');
+    stream.owes = true;
+    this.#ready(stream);
   }
 
   /** What was asked for (`ask`), once nothing is being read: the events it holds go first, and those after it, after it. */
   #tellAsked(stream: Stream): void {
-    if (stream.asks.length === 0 || stream.asking || stream.closed || stream.holdEvents || stream.holdState || stream.catching) return;
+    if (stream.asks.length === 0 || stream.asking !== null || stream.closed || stream.holdEvents || stream.holdState || stream.catching) return;
     if (stream.sink.ended || stream.epoch === null) return this.#answerAsks(stream, false);
     void this.#tellOpening(stream);
   }
 
   async #tellOpening(stream: Stream): Promise<void> {
-    const gen = stream.gen;
-    stream.asking = true;
-    stream.holdEvents = true;
-    this.#unhold(stream);
+    const asking = { held: [], bytes: 0 } as NonNullable<Stream['asking']>;
+    stream.asking = asking;
     const opening = await this.#opening(stream, stream.epoch, null);
-    stream.asking = false;
-    if (gen !== stream.gen) return this.#tellAsked(stream); // opened again meanwhile, or failed: asked again once that is over
-    const { held, overflow } = stream;
-    if (overflow) {
-      // More came than is held: read on first, then asked again
-      this.#release(stream);
-      return void this.#pump(stream);
+    if (stream.asking !== asking) return; // asked again since, or answered: opened again, failed, closed, or more came than is held
+    stream.asking = null;
+    if (opening === null || opening.launchId !== stream.epoch) {
+      const gen = stream.gen;
+      for (const [name, payload] of asking.held) this.#live(stream, name, payload);
+      if (opening === null) this.#answerAsks(stream, false);
+      else if (gen === stream.gen) void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
+    } else {
+      // What the opening tells goes before it, the rest after: a batch can hold both
+      const end = endOf(opening);
+      const passes = (name: string, payload: Record<string, unknown>): number => {
+        if (name === 'session.status') return (payload.status as { launchId?: unknown } | null)?.launchId === stream.epoch ? -1 : 0;
+        if (name !== 'session.eventBatch' || !Array.isArray(payload.events)) return -1;
+        return (payload.events as SessionEvent[]).findIndex((event) => this.#otherLaunch(stream, event) || after(this.#cursor(stream, event) ?? START, end));
+      };
+      const { held } = asking;
+      let split = held.findIndex(([name, payload]) => passes(name, payload) >= 0);
+      if (split < 0) split = held.length;
+      else {
+        const [name, payload] = held[split];
+        const from = passes(name, payload);
+        if (from > 0) {
+          const events = payload.events as SessionEvent[];
+          held.splice(split, 1, [name, { ...payload, events: events.slice(0, from) }], [name, { ...payload, events: events.slice(from) }]);
+          split += 1;
+        }
+      }
+      for (const [name, payload] of held.slice(0, split)) this.#live(stream, name, payload);
+      if (after(end, stream.queued)) stream.queued = end; // its last events may be such as an opening leaves out
+      stream.sink.tell?.(opening);
+      this.#answerAsks(stream, true);
+      for (const [name, payload] of held.slice(split)) this.#live(stream, name, payload);
     }
-    if (opening !== null && opening.launchId !== stream.epoch) return void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
-    if (opening === null) {
-      this.#release(stream);
-      this.#answerAsks(stream, false);
-      return void this.#pump(stream);
-    }
-    const end = endOf(opening);
-    const first = held.findIndex((event) => this.#otherLaunch(stream, event) || after(this.#cursor(stream, event) ?? START, end));
-    stream.held = first < 0 ? [] : held.slice(first);
-    for (const event of first < 0 ? held : held.slice(0, first)) this.#take(stream, event);
-    if (after(end, stream.queued)) stream.queued = end; // its last events may be such as an opening leaves out
-    stream.sink.tell?.(opening);
-    this.#release(stream);
-    this.#answerAsks(stream, true);
+    this.#ready(stream);
     void this.#pump(stream);
+  }
+
+  /** What comes live while an opening is read for `ask`, in its order; past the backlog it goes, and the opening is read again. */
+  #holdLive(stream: Stream, asking: NonNullable<Stream['asking']>, name: string, payload: Record<string, unknown>): void {
+    asking.held.push([name, payload]);
+    asking.bytes += Buffer.byteLength(JSON.stringify(payload));
+    if (asking.bytes <= this.#backlog) return;
+    stream.asking = null;
+    for (const [held, value] of asking.held) this.#live(stream, held, value);
+    this.#tellAsked(stream);
   }
 
   #answerAsks(stream: Stream, told: boolean): void {
@@ -650,9 +687,9 @@ export class SessionStreams {
   /** RW4: the mark, once what the opening owed all went and nothing it stands on is being read again. */
   #ready(stream: Stream): void {
     if (!stream.owes || stream.failed || stream.closed || stream.sink.ended || !this.#available || !this.#linked) return;
-    if (stream.holdState || stream.holdEvents || stream.catching || stream.hydration !== stream.hydrated) return;
+    if (stream.holdState || stream.holdEvents || stream.catching || stream.asking !== null || stream.hydration !== stream.hydrated || stream.rowReads !== stream.rowsRead) return;
     stream.owes = false;
-    stream.sink.ready?.(this.#at(stream), STREAM_PARTS.filter((part) => stream.unread.has(part)));
+    stream.sink.ready?.(this.#at(stream), PARTS.filter((part) => stream.unread.has(part)));
     this.#repair(stream);
   }
 
@@ -711,10 +748,12 @@ export class SessionStreams {
     for (const part of PARTS) if (stream.dirty.has(part) && stream.latest.has(part)) values[part] = stream.latest.get(part);
     // A part marked with no value (the cards' context moved) is read again, once the hold is over.
     const reread = stream.dirty.has('pendingItems') && !stream.latest.has('pendingItems') && stream.view === 'cards';
+    const rereadRows = stream.dirty.has('rows'); // RW5: what changed them says no value
     stream.dirty.clear();
     stream.latest.clear();
     if (!this.#apply(stream, values)) return false;
     if (reread) void this.#rehydrate(stream);
+    if (rereadRows) void this.#readRows(stream);
     return true;
   }
 
@@ -787,6 +826,7 @@ export class SessionStreams {
     stream.noticeBytes = 0;
     stream.reading = false;
     stream.catching = true;
+    stream.asking = null;
     if (!stream.answered) stream.unanswered = true;
     this.#answerAsks(stream, false);
     stream.sink.end(reason);
@@ -796,6 +836,7 @@ export class SessionStreams {
 
   #live(stream: Stream, name: string, payload: Record<string, unknown>): void {
     if (stream.sink.ended) return;
+    if (stream.asking !== null) return this.#holdLive(stream, stream.asking, name, payload);
     if (name === 'session.eventBatch') {
       if (stream.view === 'cards' || !Array.isArray(payload.events)) return;
       for (const event of payload.events as SessionEvent[]) {
@@ -985,7 +1026,7 @@ export class SessionStreams {
     const from = stream.queued;
     const pastRow = stream.pastRow;
     const start = from.seq === 0 && from.idx < 0;
-    if (this.#lit(stream) && !start) {
+    if (this.#lit(stream) && stream.based && !start) {
       const opening = await this.#opening(stream, stream.epoch, from);
       if (gen !== stream.gen) return;
       if (opening !== null && opening.launchId !== stream.epoch) {

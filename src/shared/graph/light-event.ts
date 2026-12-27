@@ -115,10 +115,10 @@ const RULES: { readonly [K in Exclude<EventKind, LeftOut>]: Fields<K> } = {
   'subagent.progress': { description: 'text', lastToolName: 'whole', summary: 'text' },
   'subagent.finished': { summary: 'whole', outputFile: 'whole', reason: 'text' },
   'subagent.message': { text: 'framed', task: 'whole', toolName: 'whole' },
-  'task.started': { taskType: 'whole', description: 'text', workflowName: 'whole' },
-  'task.updated': { patch: 'text' },
+  'task.started': { taskType: 'whole', description: 'whole', workflowName: 'whole' }, // a shell task's is its command, by which one started again is told from one that failed
+  'task.updated': { patch: 'whole' },
   'task.notification': { summary: 'whole', outputFile: 'whole', reason: 'text' },
-  'tasks.snapshot': { tasks: 'text' },
+  'tasks.snapshot': { tasks: 'whole' },
   'workflow.progress': { workflowName: 'whole', progress: 'text' },
   'boundary.compaction': { trigger: 'whole' },
   'boundary.reset': { newConversationId: 'whole', trigger: 'whole' },

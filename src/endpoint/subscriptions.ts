@@ -98,6 +98,7 @@ export interface Plane<S extends Subscription = Subscription> {
  * that goes packed, what goes, null until it is made, which the stream waits for.
  */
 type Out = { message: EndpointMessage; packed?: PackedMessage | null; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
+const backlogOf = (out: Out): number => (out.packed === undefined ? out.cost : 0);
 
 /** One subscription of one channel. */
 /** Who holds a subscription's stream (`Subscription.hold`). */
@@ -171,7 +172,7 @@ export class Subscription implements StreamSource {
     return this.#ended || this.channel.closed;
   }
 
-  /** The stream's bytes queued and not yet sent. */
+  /** The stream's bytes queued and not yet sent; RW5: but for its openings, bounded where they are made, so that what waits behind one is held to the bound alone. */
   get backlog(): number {
     return this.#backlog;
   }
@@ -348,7 +349,7 @@ export class Subscription implements StreamSource {
       return null;
     }
     this.#out.shift();
-    this.#backlog -= head.cost;
+    this.#backlog -= backlogOf(head);
     this.#credit -= head.cost;
     if (head.group !== undefined) this.#started = (head.message as { last?: boolean }).last === true ? null : head.group;
     this.#wake();
@@ -368,14 +369,14 @@ export class Subscription implements StreamSource {
   #push(out: Out): void {
     if (this.ended) return;
     this.#out.push(out);
-    this.#backlog += out.cost;
+    this.#backlog += backlogOf(out);
     this.#window.ready(this);
   }
 
   #unqueue(drop: (out: Out) => boolean): void {
     for (let i = this.#out.length - 1; i >= 0; i--) {
       if (!drop(this.#out[i])) continue;
-      this.#backlog -= this.#out[i].cost;
+      this.#backlog -= backlogOf(this.#out[i]);
       this.#out.splice(i, 1);
     }
   }

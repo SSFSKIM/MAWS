@@ -16,6 +16,7 @@ import { OpLedger } from '@shared/host/op-ledger';
 import { registerMachineOps } from '../services/machine-ops';
 import { createServicesFront, type FrontOptions, type ServicesFront } from './front';
 import { FrontStreams } from './front-streams';
+import type { StreamRead } from '@shared/host/stream-catchup';
 
 const IDENTITY = { ref: 'TestMachineRef00000000' as MachineRef, name: 'test machine', project: { key: 'machine:TestMachineRef00000000', name: 'test machine', smnsId: null } };
 
@@ -311,7 +312,13 @@ describe('a front client’s session streams', () => {
     const told: LaunchWindow['heard'][] = [];
     for (let seed = 1; seed <= 12; seed += 1) {
       const host = new FakeEngineHost();
-      const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, rows: async () => [], log: () => {} });
+      let reads = 0;
+      const read: StreamRead = async (name, input) => {
+        const answer = host.answer(name, input);
+        if ((reads += 1) % 2 === 0) await new Promise((resolve) => setTimeout(resolve, reads % 5)); // as over a socket: more comes before it is in
+        return answer;
+      };
+      const streams = new FrontStreams({ read, liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, rows: async () => [], log: () => {} });
       cleanups.push(() => streams.stop(), host.hosts.onRaw('engine-host', ({ name, payload }) => streams.liveEvent(name, payload)));
       const heard = new Set<(name: EventName, payload: never) => void>();
       const follower = streams.follower((name, payload) => [...heard].forEach((listener) => listener(name as EventName, payload as never)));
