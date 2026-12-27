@@ -21,9 +21,11 @@ it('a stub left on a class every window shares, a variable left in the environme
   first.page.Element.prototype.leftBehind = true;
   process.env.MAWS_DOM_KEPT = 'after';
   process.env.MAWS_DOM_LEFT = 'x';
-  const late = vi.fn();
-  first.page.setTimeout(late, 5);
+  const cleared = vi.spyOn(globalThis, 'clearTimeout');
+  const left = first.page.setTimeout(() => undefined, 60_000);
   await first.close();
+  expect(cleared.mock.calls.some(([handle]) => handle === left)).toBe(true); // not by waiting for a short one, which closing can outlast
+  cleared.mockRestore();
 
   const second = await open();
   expect(Object.getOwnPropertyDescriptor(second.page.HTMLElement.prototype, 'offsetWidth')).toEqual(width);
@@ -31,8 +33,6 @@ it('a stub left on a class every window shares, a variable left in the environme
   expect('leftBehind' in second.page.Element.prototype).toBe(false);
   expect([process.env.MAWS_DOM_KEPT, process.env.MAWS_DOM_LEFT]).toEqual(['before', undefined]);
   expect(second.page.document.body.childElementCount).toBe(0);
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  expect(late).not.toHaveBeenCalled();
   await second.close();
 });
 
