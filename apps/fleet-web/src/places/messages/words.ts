@@ -16,6 +16,7 @@ export const HOSTED = {
   sendAgain: 'Send again',
   rewrite: 'Edit and send again',
   dismiss: 'Dismiss',
+  moved: (from: string, to: string) => (from === to ? 'Your reply still goes to the session as it was when you began it. This message’s session has changed since.' : `Your reply still goes to ${from}, as when you began it. This message’s session is ${to} now.`),
   notMarked: (why: string) => `Not marked read. ${why}`,
   notCancelled: (why: string) => `Not cancelled. ${why}`,
   unsendable: 'This message’s session cannot be replied to from here.',

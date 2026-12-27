@@ -91,8 +91,9 @@ type Held = {
   index: StoreIndex | null;
   /** The kinds read to their end at least once since their machine was held (`read`). */
   read: Set<string>;
-  /** Whether the open presses have been read, or tried, once since then (`pressed`). */
-  pressed: boolean;
+  /** The kinds whose open presses are still to be read, or tried, for the first time since then (`pressed`); null until
+   * the index is read. */
+  unpressed: Set<string> | null;
   /** By kind, by record id. */
   whole: Map<string, Map<string, StoreRead>>;
   /** By kind, the deferred records asked for. */
@@ -122,6 +123,8 @@ export type CopyOptions = {
   kinds?: readonly string[];
   /** The records of a whole kind this surface reads only once it asks for them (`ask`), told by their ids. None where not given. */
   deferred?: (kind: string, id: string) => boolean;
+  /** The presses read before a machine's others, since what the surface opens on is drawn by them. None where not given. */
+  first?: (press: StorePressSummary) => boolean;
   /** Whether a failed read says the session is lost, so whoever holds the copy ends it and nothing is read again. By
    * default a `401`, and Access's own sign-in. */
   lost?: (error: unknown) => boolean;
@@ -202,8 +205,8 @@ export class LiveCopy implements StoreCopy {
 
   read = (machine: string, kind: string): boolean => this.#held.get(machine)?.read.has(kind) ?? false;
 
-  /** Whether the presses still open on a machine have been read, or tried, once: before that, what they ask is not known here. */
-  pressed = (machine: string): boolean => this.#held.get(machine)?.pressed ?? false;
+  /** Whether a kind's presses still open on a machine have been read, or tried, once: before that, what they ask is not known here. */
+  pressed = (machine: string, kind: string): boolean => this.#held.get(machine)?.unpressed?.has(kind) === false;
 
   ask = (machine: string, kind: string, ids: readonly string[]): void => {
     const held = this.#held.get(machine);
@@ -340,7 +343,7 @@ export class LiveCopy implements StoreCopy {
     for (const machine of machines) {
       const held = this.#held.get(machine.ref);
       if (held) held.machine = machine;
-      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
+      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
     }
     this.#order = machines.map((m) => m.ref);
     this.#rostered = true;
@@ -399,7 +402,7 @@ export class LiveCopy implements StoreCopy {
     let held = this.#held.get(ref);
     if (held === undefined) {
       // Pressed before the copy read its machines: held until they are read, which keeps or drops it.
-      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() };
+      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() };
       this.#held.set(ref, held);
     }
     this.#note(held, view);
@@ -454,7 +457,7 @@ export class LiveCopy implements StoreCopy {
       // A machine that left the org is no longer the member's to read: nothing of it is kept.
       if (error instanceof StoreRefused && error.error === 'not-found' && live()) {
         const held = this.#held.get(ref)!;
-        Object.assign(held, { index: null, read: new Set(), pressed: false, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
+        Object.assign(held, { index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), streams: new Map(), fates: new Map() });
         this.#publish();
         return false;
       }
@@ -571,8 +574,8 @@ export class LiveCopy implements StoreCopy {
 
   /** Drops the fates of presses the index no longer names (but one noted since it was asked for), reads each open press
    * whose lines the page holds none of once with its lines, and each answered press whose `parts` rose past what was
-   * read. The open ones first, then the latest answered: a page draws by those, and there can be a month's. Each is told
-   * soon after it is had, and none waits for another. Answers whether anything of a press is to be read again. */
+   * read. Those the surface wants first (`CopyOptions.first`), then the open ones, then the latest answered: there can be a
+   * month's. Each is told soon after it is had, and none waits for another. Answers whether anything of a press is to be read again. */
   async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<boolean> {
     const held = this.#held.get(ref)!;
     const keys = new Set(presses.map((p) => p.key));
@@ -582,16 +585,18 @@ export class LiveCopy implements StoreCopy {
     const lacks = ({ key, parts }: StorePressSummary) => (held.fates.get(key)?.parts ?? -1) < parts;
     const answered = presses.filter((p) => p.state === 'answered' && lacks(p)).reverse();
     let failed = false;
-    let opens = open.length;
-    const openRead = () => {
-      held.pressed = true;
+    if (held.unpressed === null) {
+      held.unpressed = new Set(open.map(({ kind }) => kind));
       this.#publish();
-    };
-    if (opens === 0 && !held.pressed) openRead();
-    const left = [...open, ...answered].values(); // one between them all, so each is read once
+    }
+    const openOf = new Map<string, number>(); // how many of each kind are still to be read
+    for (const { kind } of open) openOf.set(kind, (openOf.get(kind) ?? 0) + 1);
+    const lacking = [...open, ...answered];
+    const { first = () => false } = this.options;
+    const left = [...lacking.filter(first), ...lacking.filter((press) => !first(press))].values(); // one between them all, so each is read once
     const readEach = async () => {
       for (const press of left) {
-        const { key } = press;
+        const { key, kind } = press;
         const isOpen = press.state !== 'answered';
         if (!isOpen && !lacks(press)) continue; // the feed told of it meanwhile
         try {
@@ -605,10 +610,12 @@ export class LiveCopy implements StoreCopy {
           failed = this.#failed(`reading ${isOpen ? 'the lines' : 'the fate'} of ${key}`, error) || failed;
           if (!live()) return;
         }
-        if (isOpen && --opens === 0) openRead();
+        if (!isOpen) continue;
+        openOf.set(kind, openOf.get(kind)! - 1);
+        if (openOf.get(kind) === 0 && held.unpressed?.delete(kind) === true) this.#publish();
       }
     };
-    await Promise.all(Array.from({ length: Math.min(PRESSES_AT_ONCE, open.length + answered.length) }, readEach));
+    await Promise.all(Array.from({ length: Math.min(PRESSES_AT_ONCE, lacking.length) }, readEach));
     return failed && live();
   }
 

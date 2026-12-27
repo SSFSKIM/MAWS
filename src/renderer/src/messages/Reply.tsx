@@ -30,7 +30,10 @@ export function Replies({ replies, when, unworded, mine }: { replies: readonly T
   });
 }
 
-export function Reply({ message: { id, session }, max, draft, desk }: { message: ToldMessage; max: number; draft: Draft | null; desk: ReplyDesk }) {
+/** Whom a reply being written goes to, where that can be another than the message's session as it is shown. */
+export interface WritingTo { title: string; note?: string }
+
+export function Reply({ message: { id, session }, max, draft, desk, to = session }: { message: ToldMessage; max: number; draft: Draft | null; desk: ReplyDesk; to?: WritingTo }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false); // the box opened, or closed, by a press here: only then does the focus follow it
@@ -63,7 +66,7 @@ export function Reply({ message: { id, session }, max, draft, desk }: { message:
     <div data-reply-box="" className="mt-2 flex flex-col gap-1.5">
       <textarea
         ref={field}
-        aria-label={W.replyTo(session.title || W.untitled)}
+        aria-label={W.replyTo(to.title || W.untitled)}
         placeholder={W.replyPlaceholder}
         value={text}
         rows={3}
@@ -82,6 +85,7 @@ export function Reply({ message: { id, session }, max, draft, desk }: { message:
         }}
         className="w-full resize-y rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
       />
+      {to.note !== undefined && <p className="m-0 text-ui-sm text-fg-muted">{to.note}</p>}
       {trouble !== null && (
         <p role="alert" className="m-0 text-ui-sm text-warning">
           {trouble === 'unsure' ? W.noAnswer : trouble === 'changed' ? W.noAnswerChanged : W.notSent(trouble.why)}

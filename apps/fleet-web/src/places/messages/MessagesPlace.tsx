@@ -11,7 +11,9 @@ import { partCopyOf } from '@shared/store-client/parts';
 import { STORE_KINDS } from 'org-protocol';
 import { useNow } from '../../../../../src/renderer/src/app/use-now';
 import { Message } from '../../../../../src/renderer/src/messages/Message';
+import { useDraft } from '../../../../../src/renderer/src/messages/reply-desk';
 import { MessagesView } from '../../../../../src/renderer/src/messages/MessagesView';
+import { MESSAGE } from '../../../../../src/renderer/src/messages/words';
 import { CopyAge } from '../../../../../src/renderer/src/sheet';
 import { behindOf } from '../../../../../src/renderer/src/task-board/TaskList';
 import { whenOf } from '../../../../../src/renderer/src/task-board/words';
@@ -81,7 +83,8 @@ function Macs({ machines }: { machines: readonly MachineCopy[] }) {
 }
 
 function Told({ message, whole, mac, sheets, now, messages }: { message: HostedMessage; whole: boolean; mac: boolean; sheets: boolean; now: number; messages: HostedMessages }) {
-  const { open, sheet, sent } = message;
+  const { open, sheet, sent, writingTo } = message;
+  const named = (title: string) => title || MESSAGE.untitled;
   const wide = useWide(); // narrow, a machine's name beside the session's leaves that no room
   const when = (at: string) => whenOf(at, now);
   return (
@@ -91,6 +94,7 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
       when={when}
       replies={messages.replies}
       replyMax={message.replyMax}
+      writingTo={writingTo === null ? undefined : { title: writingTo.title, ...(writingTo.moved && { note: W.moved(named(writingTo.title), named(message.session.title)) }) }}
       coming={message.coming}
       diagrams={false}
       beside={mac && wide && <span className="flex-none text-ui-sm text-fg-faint">{message.mac.name}</span>}
@@ -117,6 +121,7 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
 /** A reply its message's head does not list yet, drawn from its press. */
 function Sent({ reply, message, when, messages }: { reply: SentReply; message: HostedMessage; when(at: string): string; messages: HostedMessages }) {
   const { at, text, standing } = reply;
+  const free = useDraft(messages.replies, message.id) === null && message.replyMax > 0; // the box can take its words
   return (
     <div data-reply-press={standing.is} className="mt-2 border-l-2 border-border-strong pl-3">
       <p className="m-0 text-ui-sm text-fg-muted">
@@ -140,7 +145,7 @@ function Sent({ reply, message, when, messages }: { reply: SentReply; message: H
             {W.sendAgain}
           </button>
         )}
-        {unsent(standing) && text !== null && (
+        {unsent(standing) && text !== null && free && (
           <button type="button" onClick={() => messages.rewrite(message, reply)} className={PRESS}>
             {W.rewrite}
           </button>

@@ -40,6 +40,7 @@ export interface HostedMessage extends ToldMessage {
   settled: boolean; // those here are as the hub has them now: a reply still without its words is one whose Mac keeps them back
   sheet: string | null; // the sheet an open question stands on, by the sheet's own session
   replyMax: number; // the longest reply it takes; 0: none, as for a question that still waits, which is answered as one
+  writingTo: { title: string; moved: boolean } | null; // whom the reply being written goes to, and whether the message's session is another by now
   mine: ReadonlySet<string>; // the keys of this owner's own replies, as far as their presses are here
   sent: SentReply[];
 }
@@ -67,7 +68,7 @@ export interface HostedDeps {
 
 /** What a reply being written is to, as its message stood when it was begun: it is signed for that session and no other,
  * whatever the head shows by the time it is sent. `from`: the press whose words it began with. */
-interface Addressed { ref: string; name: string; session: string; quote: { at: number; kind: InboxMessage['kind']; text: string }; max: number; from: string | null }
+interface Addressed { ref: string; name: string; session: string; title: string; quote: { at: number; kind: InboxMessage['kind']; text: string }; max: number; from: string | null }
 
 interface Entry { id: string; name: string; mac: { ref: string; name: string }; ms: number; told: InboxMessage; session: InboxHead['sessions'][number]; unread: boolean }
 interface Project extends ListedProject { entries: Entry[]; older: string[] }
@@ -120,8 +121,8 @@ function pressedRead(presses: readonly CopiedPress[]): string[] {
   });
 }
 
-/** The replies pressed for one message: the keys of them all, and those its head does not list, one cancelled or dismissed left out. */
-function pressedReplies(presses: readonly CopiedPress[], { replies = [] }: InboxMessage, dismissed: ReadonlySet<string>): Pick<HostedMessage, 'mine' | 'sent'> {
+/** The replies pressed for one message: the keys of them all, and those its head does not list, one dismissed left out, and one cancelled unless its words found no box to go back to. */
+function pressedReplies(presses: readonly CopiedPress[], { replies = [] }: InboxMessage, dismissed: ReadonlySet<string>, unreturned: ReadonlySet<string>): Pick<HostedMessage, 'mine' | 'sent'> {
   const listed = new Set(replies.map(({ key }) => key));
   const mine = new Set<string>();
   const sent = presses.flatMap((press): SentReply[] => {
@@ -130,15 +131,15 @@ function pressedReplies(presses: readonly CopiedPress[], { replies = [] }: Inbox
     const line = asked?.act === 'reply' ? asked.line : null;
     const key = line?.key ?? (standing.is === 'answered' ? standing.verdict.key : null);
     if (key !== null) mine.add(key);
-    if (standing.is === 'cancelled' || dismissed.has(press.key) || (key !== null && listed.has(key))) return [];
+    if ((standing.is === 'cancelled' && !unreturned.has(press.key)) || dismissed.has(press.key) || (key !== null && listed.has(key))) return [];
     return [{ press: press.key, at: press.recorded, text: line === null ? null : ownWords(line.text), standing }];
   });
   return { mine, sent: sent.sort((a, b) => (a.at ?? '9').localeCompare(b.at ?? '9')) };
 }
 
-/** Whether a reply is known not to have gone, so its words may be sent again as another: the words door refused it. A
+/** Whether a reply is known not to have gone, so its words may be sent again as another: it was cancelled, or the words door refused it. A
  * machine's own refusal does not say so, since it can answer a press the door took before (it was handed again). */
-export const unsent = (standing: ReplyStanding): boolean => standing.is === 'answered' && standing.verdict.verdict === 'refused';
+export const unsent = (standing: ReplyStanding): boolean => standing.is === 'cancelled' || (standing.is === 'answered' && standing.verdict.verdict === 'refused');
 /** Whether nothing more comes of a reply that is not known to have been taken: it stands until it is dismissed. */
 export const stands = (standing: ReplyStanding): boolean => unsent(standing) || standing.is === 'machine-refused' || standing.is === 'ended' || standing.is === 'unreadable';
 
@@ -164,6 +165,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   let trouble: string | null = null;
   const addressed = new Map<string, Addressed>(); // by message, for as long as its reply is being written
   const dismissed = readDismissed();
+  const unreturned = new Set<string>(); // the presses cancelled here whose words could not go back to the box
   // Marks by machine and name: those no press the copy shows carries yet, of them those still to be sent; and by message
   // every one this look at it has sent, so that a Mac that refuses a mark is not asked again until the next look
   const marked = new Map<string, Set<string>>();
@@ -212,6 +214,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
       const held = told.words.map((record) => texts.get(mac.ref)!.get(record));
       const said = held.includes(undefined) ? null : wordsIn(held.flatMap((read) => textOf(read!) ?? []), name);
       const { at, kind, open } = told;
+      const to = addressed.get(id);
       const room = said === null || open !== null || session.id === null || !REPLY_PATTERNS.uuid.test(session.id) ? 0 : REPLY_TEXT_MAX - [...replyWords({ at: Date.parse(at), kind, text: said.text }, '')].length;
       return {
         id, kind, at, unread, mac,
@@ -223,9 +226,10 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
         sheet: open?.in === 'sheet' ? open.sheet : null,
         coming: said === null,
         settled: held.every((read) => read !== undefined && read.digest === digests.get(mac.ref)?.get(read.envelope.id)),
-        replyMax: addressed.get(id)?.max ?? room,
+        replyMax: to?.max ?? room,
+        writingTo: to === undefined ? null : { title: to.title, moved: to.session !== session.id },
         ...(told.replies !== undefined && told.replies.length > 0 && { replies: told.replies.map((reply) => ({ ...reply, text: said?.replies.get(reply.key) ?? '' })) }),
-        ...pressedReplies(replies.get(mac.ref)!.get(name) ?? [], told, dismissed),
+        ...pressedReplies(replies.get(mac.ref)!.get(name) ?? [], told, dismissed, unreturned),
       };
     });
   }
@@ -260,7 +264,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     // Those whose heads the page waits for: a Mac not read yet may send them
     const sending = machines.filter((machine) => !machine.indexed || partCopyOf(machine, INBOX_KIND).on);
     // With what its open presses mark read, or a message read already would come on screen as an unread one
-    const ready = sending.filter(({ ref }) => copy.read(ref, INBOX_KIND) && copy.pressed(ref));
+    const ready = sending.filter(({ ref }) => copy.read(ref, INBOX_KIND) && copy.pressed(ref, INBOX_KIND));
     if (!copy.rostered() || (ready.length === 0 && sending.length > 0)) state = { ...EMPTY, trouble };
     else {
       projects = readProjects(ready);
@@ -324,32 +328,36 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     if (over.length > 0) read();
   });
 
-  function begin({ id, mac, session, at, kind, text, replyMax }: HostedMessage): void {
-    if (desk.draft(id) !== null) return; // the one being written stands
-    addressed.set(id, { ref: mac.ref, name: id.slice(mac.ref.length + 1), session: session.id, quote: { at: Date.parse(at), kind, text }, max: replyMax, from: null });
+  /** Opens the box under a message as it is drawn, whose words and session are what the reply will be signed for. Answers
+   * whether it did: one being written already stands, and to one that takes no reply none is begun. */
+  function begin({ id, mac, session, at, kind, text, coming, replyMax }: HostedMessage): boolean {
+    if (desk.draft(id) !== null || coming || replyMax === 0) return false;
+    addressed.set(id, { ref: mac.ref, name: id.slice(mac.ref.length + 1), session: session.id, title: session.title, quote: { at: Date.parse(at), kind, text }, max: replyMax, from: null });
     desk.begin(id);
+    read(); // the message says from now on whom it goes to
+    return true;
   }
-  const drawn = (id: string): HostedMessage | undefined => state.shown?.messages?.find((message) => message.id === id);
   const replies: ReplyDesk = {
     ...desk,
     begin(id) {
-      const message = drawn(id);
+      const message = state.shown?.messages?.find((each) => each.id === id);
       if (message !== undefined) begin(message);
     },
   };
 
-  function rewrite(message: HostedMessage, { press, text }: SentReply): void {
-    if (text === null) return;
-    begin(drawn(message.id) ?? message);
-    if (desk.draft(message.id)?.text !== '') return;
+  /** `message` as it was drawn at the press: by the time a cancel is answered its words may be on their way here again. */
+  function rewrite(message: HostedMessage, { press, text }: SentReply): boolean {
+    if (text === null || (desk.draft(message.id)?.text !== '' && !begin(message))) return false;
     desk.write(message.id, text);
     addressed.get(message.id)!.from = press;
+    return true;
   }
 
   function dismiss(press: string): void {
     dismissed.add(press);
+    const kept = readDismissed().add(press); // with what other tabs dismissed since
     try {
-      localStorage.setItem(DISMISSED_MARK, JSON.stringify([...dismissed].slice(-DISMISSED_MAX)));
+      localStorage.setItem(DISMISSED_MARK, JSON.stringify([...kept].slice(-DISMISSED_MAX)));
     } catch {
       // kept nowhere: the next start shows it again
     }
@@ -364,7 +372,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     }
     if (marking !== null) clearTimeout(marking);
     marking = list = wanted = trouble = null;
-    for (const held of [marked, owed, looked, addressed]) held.clear();
+    for (const held of [marked, owed, looked, addressed, unreturned]) held.clear();
     projects = new Map();
     desk.clear();
     state = EMPTY;
@@ -415,7 +423,11 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     },
     cancel(message, reply) {
       acts.cancelPress(message.mac.ref, reply.press).then(
-        (fate) => void ('end' in fate && fate.end === 'cancelled' && rewrite(message, reply)),
+        (fate) => {
+          if (!('end' in fate) || fate.end !== 'cancelled' || !copy.live() || rewrite(message, reply)) return;
+          unreturned.add(reply.press);
+          read();
+        },
         (error: unknown) => {
           trouble = W.notCancelled(refusalWords(error));
           read();
@@ -423,7 +435,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
       );
     },
     again: (reply) => acts.again(reply.press),
-    rewrite,
+    rewrite: (message, reply) => void rewrite(message, reply),
     dismiss({ press }) {
       dismiss(press);
       read();

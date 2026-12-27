@@ -72,10 +72,8 @@ describe('a part’s presses', () => {
     copy.stop();
   });
 
-  it('tell each answer as it is read, whatever else of the machine is still being read', async () => {
+  it('are read, and each answer told, whatever press of another kind is still being read', async () => {
     const { state, copy } = stand();
-    copy.start();
-    await copy.refresh();
     let release!: () => void;
     state.holdLines = new Promise<void>((resolve) => (release = resolve));
     const answered: PressFate = { key: 'press-0014', state: 'answered', at: AT, receipt: { applied: true }, verdicts: {} };
@@ -84,10 +82,11 @@ describe('a part’s presses', () => {
     state.views.set('press-0015', { ...view({ key: 'press-0015', state: 'waiting' }), kind: 'question' });
     const told: unknown[] = [];
     copy.subscribe(() => told.push(copy.presses(M, 'task')[0]?.standing));
-    const reading = copy.readMachine(M);
+    copy.start();
     await expect.poll(() => told.at(-1)).toEqual(answered);
+    expect([copy.pressed(M, 'task'), copy.pressed(M, 'question')]).toEqual([true, false]);
     release();
-    await reading;
+    await expect.poll(() => copy.pressed(M, 'question')).toBe(true);
     copy.stop();
   });
 

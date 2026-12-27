@@ -245,6 +245,7 @@ export class FleetController {
           heard: () => badge?.read(),
           // A message's words are read once it is drawn
           deferred: (kind, id) => kind === INBOX_KIND && inboxSort(id) === 'text',
+          first: ({ kind, record, state }) => kind === INBOX_KIND && (state !== 'answered' || record === null), // what says which messages are read
           log: this.deps.log,
         });
         badge = keepBadge({ client: ready.client, env: this.deps.push ?? NO_BADGE, grants: this.#grants, live: copy.live, before: this.#pushRetired, log: this.deps.log });

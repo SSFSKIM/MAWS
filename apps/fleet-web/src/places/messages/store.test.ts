@@ -16,7 +16,7 @@ const answered = { key: 'press', state: 'answered', at: AT } as const;
 const receipt = (read: string[]) => ({ ...answered, receipt: { v: 1, key: 'k', act: 'read', read }, verdicts: {} });
 
 /** The page over one machine, whose hub holds `now` and whose copy here holds `held`. */
-function page(now: StoreRead[], held: () => StoreRead[], press = vi.fn<HostedDeps['acts']['press']>(async () => ({ sent: 'recorded', press: 'sent' }))) {
+function page(now: StoreRead[], held: () => StoreRead[], press = vi.fn<HostedDeps['acts']['press']>(async () => ({ sent: 'recorded', press: 'sent' })), cancelPress = vi.fn<HostedDeps['acts']['cancelPress']>()) {
   const mac: MachineCopy = {
     ref: MAC,
     name: 'studio',
@@ -41,8 +41,8 @@ function page(now: StoreRead[], held: () => StoreRead[], press = vi.fn<HostedDep
     live: () => true,
     feedDown: () => false,
   };
-  const messages = createHostedMessages({ copy, acts: { press, again: () => {}, cancelPress: vi.fn() } });
-  return { messages, press, move: (next: CopiedPress[] = []) => ((presses = next), changed()) };
+  const messages = createHostedMessages({ copy, acts: { press, again: () => {}, cancelPress } });
+  return { messages, press, cancelPress, move: (next: CopiedPress[] = []) => ((presses = next), changed()) };
 }
 const record = (id: string, body: Record<string, unknown>, digest = 'a') => ({ envelope: { v: 1, kind: INBOX_KIND, id, whose: { of: 'machine' }, lapses: null, bytes: [] }, body, digest: digest.repeat(64) }) as StoreRead;
 const uuid = (n: number) => `5eed0000-0000-4000-8000-00000000000${n}`;
@@ -107,7 +107,7 @@ it('a reply is signed for the session and the words its message showed when it w
   messages.replies.write(id, 'Good.');
   held = [head([{ name: names[0] }], uuid(2)), text()];
   move();
-  expect(messages.state().shown!.messages![0]!.session.id).toBe(uuid(2));
+  expect(messages.state().shown!.messages![0]).toMatchObject({ session: { id: uuid(2) }, writingTo: { moved: true } });
   messages.replies.send(id);
   await vi.waitFor(() => expect(messages.replies.draft(id)).toBeNull());
   expect(press.mock.calls[0]![0]).toMatchObject({ machine: MAC, record: names[0], lines: [{ session: uuid(1), text: expect.stringMatching(/> Told\.\n\nGood\.$/) }] });
@@ -131,4 +131,33 @@ it('a refused reply stands under a later one until it is dismissed or sent again
   expect(messages.replies.draft(id)).toMatchObject({ text: 'Words 1' });
   messages.replies.send(id);
   await vi.waitFor(() => expect(sent()).toEqual(['press-0003', 'press-0004']));
+});
+
+it('a cancelled reply’s words go back to the box for the message as it was drawn, though its own words are on their way here again; with another in the box they stay under it', async () => {
+  let held = [head([{ name: names[0] }], uuid(1)), text()];
+  const { messages, press, cancelPress, move } = page(held, () => held);
+  messages.show('p');
+  const message = () => messages.state().shown!.messages![0]!;
+  const reply = (key: string, words: string, standing: CopiedPress['standing']): CopiedPress => ({ key, record: names[0]!, recorded: AT, lines: replyPress(names[0]!, uuid(1), words).lines, standing });
+  const cancelled = { ...answered, end: 'cancelled' } as const;
+  move([reply('press-0001', 'One.', { state: 'waiting' }), reply('press-0002', 'Two.', { state: 'waiting' })]);
+  cancelPress.mockImplementation(async () => {
+    held = [held[0]!];
+    move([reply('press-0001', 'One.', cancelled), reply('press-0002', 'Two.', { state: 'waiting' })]);
+    return cancelled;
+  });
+  const { id, sent } = message();
+  const [one, two] = sent;
+  messages.cancel(message(), one!);
+  await vi.waitFor(() => expect(messages.replies.draft(id)?.text).toBe('One.'));
+  expect(message()).toMatchObject({ coming: true, writingTo: { moved: false } });
+  expect(message().replyMax).toBeGreaterThan(0);
+
+  cancelPress.mockImplementation(async () => (move([reply('press-0001', 'One.', cancelled), reply('press-0002', 'Two.', cancelled)]), cancelled));
+  messages.cancel(message(), two!);
+  await vi.waitFor(() => expect(message().sent).toMatchObject([{ press: 'press-0002', text: 'Two.', standing: { is: 'cancelled' } }]));
+  expect(messages.replies.draft(id)?.text).toBe('One.');
+  messages.replies.send(id);
+  await vi.waitFor(() => expect(press).toHaveBeenCalledOnce());
+  expect(press.mock.calls[0]![0].lines).toMatchObject([{ session: uuid(1), text: expect.stringMatching(/> Told\.\n\nOne\.$/) }]);
 });

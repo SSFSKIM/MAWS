@@ -13,7 +13,7 @@ import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
 import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
-import { repliedWords, Reply, Replies, type Mine } from './Reply';
+import { repliedWords, Reply, Replies, type Mine, type WritingTo } from './Reply';
 import { useDraft, type ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
@@ -34,10 +34,11 @@ export interface MessageProps {
   diagrams?: boolean; // false: a diagram's fence is drawn as its code
   coming?: boolean; // its words are not here yet: it holds its place, has no end to be read to, and takes no reply
   replyMax?: number; // the longest reply it takes; 0: it takes none here
+  writingTo?: WritingTo; // whom the reply being written goes to; its session where not given
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, unworded, mine, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
+export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, unworded, mine, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, writingTo, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
   if (unread && !opened) setOpened(true); // and it stays so once read, under the person's eyes
@@ -93,7 +94,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
         {foot}
         {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} mine={mine} />}
         {open && sent}
-        {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} />}
+        {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} to={writingTo} />}
       </div>
       {open && <span data-message-end={message.id} aria-hidden className="block h-px" />}
     </li>
