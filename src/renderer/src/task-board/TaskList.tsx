@@ -343,7 +343,7 @@ function ClosedSecond({ task, now, mac = null }: { task: BoardTask; now: number;
 
 // One of the toolbar's menus: its trigger the control's name, or the value chosen in its place, and its items one choice
 // each, the chosen one marked. An item's value is its choice written as JSON, so "All" (null) and every name are apart.
-// `unchosen`: the control's words while it chooses nothing, where they are not its name (the Mac filter's "All Macs")
+// `unchosen`: the control's words while it chooses nothing, where they are not its name (the machine filter's "All machines")
 function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; unchosen?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
   const { control, name, chosen, label, unchosen, items, onChoose } = props;
   const valueOf = (choice: string | null) => JSON.stringify(choice);
@@ -379,7 +379,7 @@ function ViewMenu(props: { control: string; name: string; chosen: string | null;
 // The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
 // tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
 // does not fit. A kept filter naming what no row has stays offered.
-// H7's KS2: with more than one part, the Mac filter beside the three, "All Macs" and then each Mac by its name
+// H7's KS2: with more than one part, the machine filter beside the three, "All machines" and then each by its name
 function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void; macs: readonly StoreMachine[] | null; machine: string | null; onMachine(machine: string | null): void }) {
   const { tasks, set, view, onView, search, onSearch, macs, machine, onMachine } = props;
   const tab = viewOf(props.tab);
@@ -415,7 +415,7 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
           onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
         />
         <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
-        {macs !== null && <ViewMenu control="machine" name={W.mac} unchosen={W.allMacs} chosen={machine} items={[{ choice: null, label: W.allMacs }, ...macs.map((mac) => ({ choice: mac.ref, label: mac.name }))]} onChoose={onMachine} />}
+        {macs !== null && <ViewMenu control="machine" name={W.machine} unchosen={W.allMachines} chosen={machine} items={[{ choice: null, label: W.allMachines }, ...macs.map((mac) => ({ choice: mac.ref, label: mac.name }))]} onChoose={onMachine} />}
         {/* at the row's end, or on a line of its own when the row is full */}
         <span className="ml-auto flex min-w-0 max-w-full">
           <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
@@ -603,7 +603,7 @@ export function TaskList(props: TaskListProps) {
   const openList = () => {
     const { open } = shown;
     if (!open.read && open.total === 0) return notRead((part) => part.board, (part) => part.trouble);
-    if (open.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
+    if (open.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty(parts.some((part) => part.machine !== null))} second={W.emptyNote} />;
     return (
       <>
         {headingsOf(open.headings)}

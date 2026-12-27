@@ -1,0 +1,66 @@
+# Hosted Messages: execution report
+
+Spec: [2026-12-27-hosted-messages-design.md](2026-12-27-hosted-messages-design.md). Scope: acceptance 1 to 11. Staging and production (12, 13) and turning the kind on by default are the design session's.
+
+## What was built
+
+**The machine's half**, PR #1311, on master as d8daad2a04, off by default.
+
+- `src/shared/inbox-store/`: the record shapes and the press lines, the one seam between the machine and the page.
+- `src/services/messages/inbox.ts` makes the records from what the Messages service counted; the service gained `inbox` (what is shown now, the records, a read by name, a door's reply).
+- `src/mawsd/inbox-seam.ts`: the switch, and the mark by which an idle spine is left unloaded.
+- `src/endpoint/inbox/kind.ts`: the kind. `src/endpoint/message/door.ts`: the words door's waits and refusals, taken out of the `message` kind's press so that both use one.
+- `press-check.ts` and `rl10/press.ts` ask the machine's ownership beside leave to converse, held words among them.
+
+**The page**, branch `hosted-messages-page`.
+
+- The local page's list and project view, shared (`src/renderer/src/messages/`), over a store of the hosted copy (`apps/fleet-web/src/places/messages/`). Messages first, Questions and Tasks beside it where some machine syncs them, no Channels.
+- `src/shared/store-client/copy.ts` can hold a kind's records by name until asked for them, reads records and presses side by side, and publishes each press's answer as it is read. The MAWS app uses this client too.
+- Fleet View's inbox, its mount, its addresses and the pushes of the `message` kind are gone from the site.
+
+## Acceptance
+
+| Item | Seen by | Run |
+|---|---|---|
+| 1 | `apps/fleet-web/e2e/messages.spec.ts`, "the site opens on Messages…"; it also follows an open question's link to its sheet | 52098949688 |
+| 2 | the same, "7,000 messages of 9 MB…" | 52098949688 |
+| 3 | the same, "with its Mac away…"; `store.test.ts` and `copy.test.ts` for the answered mark before a new head | 52098949688 |
+| 4 | the same, "Mark all read names what the list held…" | 52098949688 |
+| 5 | the same, "an agent's HTML, script link and diagram…" | 52098949688 |
+| 6, 10 | `test/endpoint/inbox-store.local.test.ts`, "6 and 10": built daemons on the hub's local runtime | 52063667713 |
+| 7 | the same file, "7" | 52063667713 |
+| 8 | the same file, "8, 9 and 11", with `press-check.test.ts`, `rl10/press.test.ts` and the store's own press suites | 52063667713 |
+| 9, 11 | the same file, "8, 9 and 11" | 52063667713 |
+
+The app’s own Inbox over the changed message view: `e2e:layout`, run 52095976792, on the commit before the second review’s fixes, which change nothing the app draws. The page’s runs are on b73a83218c; what follows it is documents alone.
+
+Pictures of the page at 1280 and 390 px, beside the local page's, were taken on CI and compared by eye; they are outside the repository.
+
+## What differs from the approved text
+
+- **Two rules went as section 3 was rewritten**, and the design's owner has since kept them out, in the spec's words: a reply whose message the machine no longer holds is still delivered, and refusing a Reply to an open question is the page's.
+- **Reply words:** a machine with one owner sends only the words of replies made since that owner was its only one. A page shows a reply whose words are held back by its time and state, and says where they are.
+- **A read's receipt** names the messages the machine could mark, not all it was asked to.
+- **A held reply's reason**, sminos's sentence, is in the head.
+- **Messages leave the hub** up to 75 minutes before their thirty days.
+
+## Reviews
+
+Each landing had two rounds at high. The machine's: nine findings, then six; the page's: seven, then four. What was not fixed:
+
+- three rows of `docs/tech-debt-tracker.md` (Hosted Messages, #1295);
+- a reply in flight at the door while a machine's owners change from two to one is taken as the remaining one's;
+- a reply kept while a rebuilt index lacks its message reads as read on the Messages lists, but the app's session list can show that session unread until it is opened.
+
+## Not verified
+
+- A real sminos taking a line from the page, a real machine, the list drawn within two seconds on real data: acceptance 12.
+- A Linux host as the machine. Nothing in the kind asks the platform, and the process suite ran on Linux, but no enrolled host has run it.
+- The refused reply's Dismiss and "Edit and send again" were clicked in a browser once, while the pictures were taken; the lasting tests of them are the store's own.
+- The notifications prompt, which headless Chromium does not show.
+- An idle machine loads its spine when messages reach thirty days, once an hour at most; nobody has measured what that costs on a machine in use.
+
+## Slips on the way
+
+- The first landing's PR body held a closing word beside the ticket's number, and the ticket closed as it landed; the design session opened it again.
+- One worker stood three hours in a command that never started. Nothing was lost.

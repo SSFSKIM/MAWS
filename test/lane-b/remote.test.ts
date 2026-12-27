@@ -74,6 +74,8 @@ import { clientOf } from '../../src/main/ipc/clients';
 import { BRIDGE_SCRIPT } from '../../src/services/artifacts/scheme/bridge-script';
 import { fakeDocuments, fakeServices, scratchArtifacts, type FakeServices } from '../endpoint/fake-services';
 import { End } from './port-pair';
+import { LaunchWindow, playLaunch } from '../support/launch-window'; // RW5
+import { ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol'; // RW5
 import { FakeLink } from './fake-link'; // UX wave U6f: the device's link whose acts a real endpoint runs
 // P5 O7 M5c: the machine's connectors as the spine's root composes them
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
@@ -233,6 +235,8 @@ type Device = {
   link: RemoteLink;
   adapter: RemoteLaneB;
   emitted: Emitted[];
+  /** RW5: hears each as it is emitted. */
+  hear: Set<(name: EventName, payload: never) => void>;
   logs: string[];
   carriers: Array<{ carrier: ByteDuplex; tap: Tap }>;
   direct: { dead: boolean };
@@ -346,6 +350,7 @@ async function connect(l: Lab, id: string, keys: Awaited<ReturnType<typeof loadD
   const layoutListeners = new Set<(key: string) => void>();
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
   const emitted: Emitted[] = [];
+  const hear: Device['hear'] = new Set();
   const logs: string[] = [];
   const own: Emitted[] = [];
   const windows = new Map<string, ShownWindow>();
@@ -360,6 +365,7 @@ async function connect(l: Lab, id: string, keys: Awaited<ReturnType<typeof loadD
       const checked = validateEventPayload(name, payload); // what emitFrom refuses, the suite refuses
       if (!checked.ok) throw new Error(`invalid ${name}: ${JSON.stringify(checked.issues)}`);
       emitted.push({ name, payload: payload as Record<string, unknown> });
+      for (const listener of [...hear]) listener(name, payload as never);
     },
     timing: { idleRetryMs: [50, 400], recordRetryMs: [50, 100], ...options.adapter },
     log: (line) => void logs.push(line),
@@ -391,6 +397,7 @@ async function connect(l: Lab, id: string, keys: Awaited<ReturnType<typeof loadD
     link,
     adapter,
     emitted,
+    hear,
     logs,
     carriers,
     direct,
@@ -446,7 +453,8 @@ const ids = (events: SessionEvent[]) => events.map((e) => e.id);
 /** The tab open and its stream live on the session's launch. */
 async function opened(d: Device, app: string, launch: string): Promise<void> {
   d.tabs(app);
-  await until(() => sessionOf(d, app)?.stream === 'live' && of(d, 'session.status', app).some((p) => (p.status as { launchId: string }).launchId === launch), `${app} live on ${d.id}`, 5000);
+  // its record is a call of its own beside the stream (RW5), so either can come first
+  await until(() => sessionOf(d, app)?.stream === 'live' && d.emitted.some((e) => e.name === 'session.changed' && (e.payload.record as { appId: string }).appId === app) && of(d, 'session.status', app).some((p) => (p.status as { launchId: string }).launchId === launch), `${app} live on ${d.id}`, 5000);
 }
 
 const MiB = 1024 * 1024;
@@ -496,6 +504,49 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     // The substitutes' reads, as calls.
     for (const name of ['session.pendingRequest', 'session.listModels']) expect([name, OFFERS.commands[name]]).toMatchObject([name, { kind: 'call' }]);
   });
+
+  // RW5: a made-up session of the machine opened by a window here, whatever comes between (test/support/launch-window.ts)
+  it('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost or an older one for a while, and a new launch; the machine is asked for no launch of it by the window', async () => {
+    const told: LaunchWindow['heard'][] = [];
+    for (let seed = 1; seed <= 6; seed += 1) {
+      const l = await lab({ link: { BACKOFF_MS: [0, 20] } });
+      const { engineHostLists } = l.f.services;
+      l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : engineHostLists(capability));
+      const s = l.host.add('app-1');
+      // more than one message holds, so a channel cut can cut it too
+      s.catalog = { ...s.catalog, terminalSlashCommands: Array.from({ length: 1200 }, (_, i) => `${i}`.padEnd(1024, 'x')) };
+      l.place('app-1');
+      l.a.tabs('app-1');
+      const window = new LaunchWindow('app-1', (name, input) => l.a.route(name, input), (listener) => (l.a.hear.add(listener), () => l.a.hear.delete(listener)));
+      told.push(window.heard);
+      let older = false;
+      await playLaunch(seed, { launchId: () => l.host.session('app-1').launchId, write: (events, cut) => l.host.write('app-1', events, cut), relaunch: () => void l.host.relaunch('app-1') }, window, [
+        () => l.a.carriers.at(-1)!.carrier.close('dropped'),
+        () => { // and once more while the next one opens the session
+          const { length } = l.a.carriers;
+          l.a.carriers.at(-1)!.carrier.close('dropped');
+          void until(() => l.a.carriers.length > length, 'the next channel').then(() => setTimeout(() => l.a.carriers.at(-1)!.carrier.close('dropped'), 2 + (seed % 4) * 4), () => {}); // the run is over
+        },
+        () => l.host.upstream(false),
+        () => l.host.upstream(true),
+        () => l.host.upstream(true),
+        () => {
+          older = true;
+          l.host.light = !l.host.light;
+          l.host.upstream(false);
+          l.host.upstream(true);
+        },
+      ], () => {
+        l.host.light = true;
+        l.host.upstream(false);
+        l.host.upstream(true);
+      });
+      if (!older) expect(l.host.calls.filter(({ name }) => name === 'session.events'), `seed ${seed}`).toEqual([]);
+      cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+      await stopAll(started);
+    }
+    for (const way of ['light', 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
+  }, 120_000);
 
   it('opens a session from its tab: the record and the stream from the launch’s first event, each event at the host’s cursor, then live; the pane’s reads through the manager’s path', async () => {
     const l = await lab();

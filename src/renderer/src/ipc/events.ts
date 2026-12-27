@@ -26,6 +26,7 @@ import type { OrgProjects, OrgRows } from '@shared/ipc/schema/org';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { currentTabRetention } from '../keymap/actions-runtime';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { useAttention } from '../stores/attention';
 import { createFreshness, type Freshness } from '../stores/freshness';
 import { useLayout } from '../stores/layout';
@@ -218,7 +219,10 @@ export function connectShell(
     on('fs.scanProgress', (e, { machine: m }) => enqueue({ t: 'progress', e, m })),
     on('session.status', (e, { machine }) => sessions().applyStatus(e, machine)),
     // P5 O7 M10 (A): the turns another machine's session streams here, which no digest says (this machine's do)
-    client.onSessionEvents({ kinds: ['turn.started', 'turn.ended'] }, (e, { machine }) => connected && machine !== local && sessions().applyTurnsSeen(e)),
+    listenToLaunch(client, { kinds: ['turn.started', 'turn.ended'] }, {
+      events: ({ appSessionId, events }, { machine }) => void (connected && machine !== local && sessions().applyTurnsSeen({ appSessionId, events })),
+      readAgain() {}, // the latest turn seen stands until the whole launch tells a later one
+    }),
     on('attention.changed', (e, { machine }) => attention().applyChanged(e, machine)),
     on('attention.notified', (e) => attention().applyNotified(e)),
     // P5 O7 M6: another machine's attention feed as main holds it, the whole partition and whether it is greyed (main's

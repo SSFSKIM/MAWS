@@ -10,6 +10,7 @@ import { shownHere } from '../app/plugin-toasts';
 import { ASK_ACTIONABLE_MS } from '../engine-surface/asks';
 import { pressedHere } from '../engine-surface/presses';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable';
 import { panelHost } from '../panel/host';
 import { useLayout } from '../stores/layout';
@@ -53,14 +54,17 @@ function trackSelection(client: MawsBridge): { of(appSessionId: AppSessionId): S
   };
   document.addEventListener('selectionchange', changed);
   document.addEventListener('pointerdown', down, true);
-  const offTurns = client.onSessionEvents({ kinds: ['turn.started', 'turn.ended'] }, ({ appSessionId, events }) => {
+  const offTurns = listenToLaunch(client, { kinds: ['turn.started', 'turn.ended'] }, { events({ how, appSessionId, events }) {
+    if (how === 'whole') return; // its turns are from before the selection too
     for (const { kind } of events) {
       const selected = held.get(appSessionId);
       if (selected === undefined) return;
       if (kind === 'turn.started') selected.prompted = true;
       else if (kind === 'turn.ended' && selected.prompted) held.delete(appSessionId);
     }
-  });
+  }, readAgain(appSessionId) {
+    if (held.get(appSessionId)?.prompted) held.delete(appSessionId); // the turn it was for may have ended
+  } });
   return {
     of: (appSessionId) => {
       clearTimeout(timer);

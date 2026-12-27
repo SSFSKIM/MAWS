@@ -31,6 +31,7 @@ import { machineOf } from '@shared/machine/address';
 import { press } from '../intents/press'; // RW6
 import { contentWords } from '../intents/words';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { inlineEditOf, resubmitRecordOf, setInlineEdit, setResubmit, useComposerStore, type InlineEdit, type Resubmit, type ResubmitState } from '../stores/composer';
 import { useLayout } from '../stores/layout';
@@ -411,13 +412,13 @@ function reconcileRewind(client: MawsBridge, appSessionId: AppSessionId, flight:
   }
   const { generation } = flight;
   flight.offs.push(
-    client.onSessionEvents({ appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, ({ events }) => {
+    listenToLaunch(client, { appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, { events({ events }) {
       if (flights.get(appSessionId)?.generation !== generation) return;
       for (const event of events) {
         if (event.kind === 'process.exited') return exited(appSessionId);
         if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);
       }
-    }),
+    }, readAgain() {} /* the transcript shown asks for the whole launch, whose rewinds are heard here */ }),
   );
   return 'uncertain';
 }

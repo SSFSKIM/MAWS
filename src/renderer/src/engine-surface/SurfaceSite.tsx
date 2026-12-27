@@ -10,6 +10,7 @@ import type { ScrollSite, SurfaceSite as SiteName, SurfaceViewport } from '@shar
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { scroll as sendScroll, type Site } from './actions';
 import { dropClients } from './client-instance';
 import { useSiteFocus } from './focus';
@@ -179,7 +180,7 @@ function ScrollingSite({ site, silent, children }: { site: Site & { component: S
   // a plugin's own moves of the ring and the window
   useEffect(
     () =>
-      site.client.onSessionEvents({ appSessionId: site.appSessionId, kinds: ['plugin.scroll'] }, ({ events }) => {
+      listenToLaunch(site.client, { appSessionId: site.appSessionId, kinds: ['plugin.scroll'] }, { playsNew({ events }) {
         const container = ref.current;
         if (!container) return;
         for (const event of events) {
@@ -190,7 +191,7 @@ function ScrollingSite({ site, silent, children }: { site: Site & { component: S
           moveTo(container, event.followEnd ? container.scrollHeight : event.offset * line, placed);
           lastOffset.current = event.followEnd ? Math.round(container.scrollTop / line) : event.offset;
         }
-      }),
+      } }),
     [site.client, site.appSessionId, site.component, site.instanceId],
   );
   useEffect(() => () => void (frame.current !== null && cancelAnimationFrame(frame.current)), []);

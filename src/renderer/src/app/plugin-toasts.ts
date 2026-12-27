@@ -6,6 +6,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { toast } from '../stores/notices';
@@ -19,10 +20,10 @@ export function shownHere(appSessionId: AppSessionId): boolean {
 }
 
 export function connectPluginToasts(client: MawsBridge = ipc): () => void {
-  return client.onSessionEvents({ kinds: ['plugin.toast'] }, ({ appSessionId, events }) => {
+  return listenToLaunch(client, { kinds: ['plugin.toast'] }, { playsNew({ appSessionId, events }) {
     for (const event of events) {
       if (event.kind !== 'plugin.toast' || !shownHere(appSessionId as AppSessionId)) continue;
       toast({ id: `plugin:${event.id}`, level: 'info', text: PLUGIN.toast(event.plugin, event.text), actions: [], dismissible: true, durationMs: event.timeoutMs });
     }
-  });
+  } });
 }

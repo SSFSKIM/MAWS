@@ -34,6 +34,7 @@ import {
   type Channel,
   type ClientAnswerMessage,
   type ChannelMessage,
+  type PackedMessage,
   type CreditMessage,
   type DeviceClass,
   type DeviceStreamMessage,
@@ -72,13 +73,13 @@ export interface RemoteChannel {
    * Sends `message`; false once the channel is closed. It goes after everything sent before it, or, on a paced channel
    * (RW7), after what was sent before it `as` its flow: what is large waits its turn there, what is small goes at once.
    */
-  send(message: EndpointMessage, as?: SendAs): boolean;
+  send(message: EndpointMessage | PackedMessage, as?: SendAs): boolean;
   /**
    * `send`, resolved once the message is sealed onto the carrier and the carrier has room again (its send buffer under
    * its soft cap, send-buffer.ts), or the carrier has ended; false: the channel closed first. It never rejects. A subscription's stream goes
    * through it (stream-window.ts), so the channel's queue, and the socket under it, hold only a window of the stream.
    */
-  transmit(message: EndpointMessage, as?: SendAs): Promise<boolean>;
+  transmit(message: EndpointMessage | PackedMessage, as?: SendAs): Promise<boolean>;
   /** RW7: both sides pace the channel (X6): how long the device has taken nothing of what is on its way. */
   readonly paced?: { readonly stalledMs: number } | null;
   /** RW7: the device let go of `flow`: what of it still waits its turn is dropped. */
@@ -213,20 +214,20 @@ class Remote implements RemoteChannel {
     this.#channel.drop?.(flow);
   }
 
-  send(message: EndpointMessage, as?: SendAs): boolean {
+  send(message: EndpointMessage | PackedMessage, as?: SendAs): boolean {
     if (this.#channel.closed) return false;
     void this.#sent(message, as);
     return true;
   }
 
-  async transmit(message: EndpointMessage, as?: SendAs): Promise<boolean> {
+  async transmit(message: EndpointMessage | PackedMessage, as?: SendAs): Promise<boolean> {
     if (this.#channel.closed || !(await this.#sent(message, as))) return false;
     await this.#io.writable?.();
     return true;
   }
 
   /** Whether it went. */
-  #sent(message: EndpointMessage, as?: SendAs): Promise<boolean> {
+  #sent(message: EndpointMessage | PackedMessage, as?: SendAs): Promise<boolean> {
     const sent = this.#channel.send(message, as).then(
       () => true,
       (error: Error & { reason?: string }) => {

@@ -16,7 +16,6 @@ import {
   isStoreChallenge,
   isStoreIndex,
   isStoreMachines,
-  isStoreMark,
   isStorePressView,
   isStoreRecordsReadAnswer,
   isStoreSession,
@@ -26,7 +25,6 @@ import {
   storeCancelPath,
   storeFilePath,
   storeIndexPath,
-  storeMarksPath,
   storePressesPath,
   storePressLinesPath,
   storePressPath,
@@ -38,8 +36,6 @@ import {
   type StoreChallenge,
   type StoreIndex,
   type StoreMachines,
-  type StoreMark,
-  type StoreMarkCall,
   type StorePressView,
   type StorePushCall,
   type StoreRecordsReadAnswer,
@@ -155,10 +151,6 @@ export class StoreClient {
   /** The member's own count, what a push to them would carry now (H5's MS14): the icon's badge. */
   waiting(): Promise<StoreWaiting> {
     return this.#call(STORE_MEMBER_PATHS.waiting, {}, isStoreWaiting);
-  }
-
-  mark(ref: string, call: StoreMarkCall): Promise<StoreMark> {
-    return this.#call(storeMarksPath(ref), { method: 'PUT', headers: JSON_TYPE, body: JSON.stringify(call) }, isStoreMark);
   }
 
   // ---- Acting ------------------------------------------------------------------------------------------------------

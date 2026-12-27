@@ -26,6 +26,7 @@ import { routeOf } from '@shared/ipc/routes';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import { count, probing, sessionTag } from '@shared/perf/counters'; // perf-under-load M0, M3
+import { spelled } from '@shared/graph/light-event'; // RW5
 import { ADDRESS_SEPARATOR, addressingOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import * as z from 'zod';
@@ -222,7 +223,14 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
       count(`ipc.validate.${name}`);
       if (scan?.deltasAlone) count(`ipc.deltas.validate#${sessionTag(scan.bare)}`);
     }
-    const checked = validateEventPayload(name, payload);
+    let given: unknown;
+    try {
+      given = name === 'session.opened' ? openingRead(payload) : payload;
+    } catch (error) {
+      console.error(`[ipc] dropped a ${name} event whose text does not read`, error);
+      return [];
+    }
+    const checked = validateEventPayload(name, given);
     if (!checked.ok) {
       console.error(`[ipc] dropped invalid ${name} event`, checked.issues);
       return [];
@@ -267,6 +275,12 @@ export function freezesDelivered(dev: boolean, page: { __maws_freezeEvents?: unk
 // Vite's mode is read through a cast so the module also type-checks in the node project, as `ipc` below is; the preload's
 // mark is on the page's global before any page module runs.
 const FREEZES = freezesDelivered((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV === true, globalThis as { __maws_freezeEvents?: unknown });
+
+/** `session.opened`, a whole launch's one text spelled out into its events (RW5). */
+function openingRead(payload: unknown): unknown {
+  const { opening } = payload as { opening?: { text?: unknown } | null };
+  return opening == null ? payload : { ...(payload as object), opening: spelled(opening) };
+}
 
 type Listener = (payload: unknown, from: EventSource) => void;
 // a listener with what it declared; `interest` null: every payload of its name

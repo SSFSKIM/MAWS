@@ -57,7 +57,8 @@ import { queueTransaction } from './store/queue-transaction';
 import { MAX_LINE_CHARS, spawnEngine, type EngineTransport } from './transport';
 import { renderAnswerOf, rosterOf, textRunsOf } from './surface-wire'; // R2
 // C4 start
-import { agentSlice, messageOf, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
+import { agentSlice, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
+import { messageHeld } from './fs/history-answer';
 // C4 end
 // E1 start
 import type { commands as MawsCommands } from '@shared/ipc/schema/maws';
@@ -103,7 +104,7 @@ import { adoptedSminosHome, type AdoptedEngine } from './adopted-home'; // MAWS 
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
-import { isLight, unmarked } from '@shared/graph/light-event'; // RW5
+import { marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 
@@ -568,8 +569,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // answer carries the cursor only within its bound. A failed read of the transcript costs only the cursor.
   // A scheduled turn's prompt is named by its started command before its message streams (the engine's
   // `command_lifecycle`, which the transcript's prompt row carries the uuid of).
-  const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] =>
-    events.flatMap((event) => (event.agentId !== null ? [] : event.kind === 'command.lifecycle' ? [event.commandUuid] : (messageOf(event) ?? [])));
+  const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] => events.flatMap((event) => messageHeld(event) ?? []);
   // the page's messages and those the ring holds once the transcript is read, never the journal past the ring; a page
   // cut short that names none places the seam only while the ring holds the launch whole
   const journalOf = (stream: SessionStream, held: readonly MessageUuid[], complete: boolean) => async (): Promise<readonly MessageUuid[] | null> => {
@@ -662,9 +662,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return { ...page, lastSeq: 0 };
   };
   // `stream` and `transcript`: what the page was read from and against, taken before its read (the confirming review)
-  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null): Promise<EventsSnapshot> => {
+  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null, held: readonly MessageUuid[] = uuidsOf(page.events)): Promise<EventsSnapshot> => {
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
-    const held = uuidsOf(page.events);
     // RW4: the page is in hand, so it waits FIRST_SEAM_WAIT_MS for its seam, not for a long transcript to be read. The read
     // goes on past it and places the cursor the page left with, unless an older page's ask has.
     const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
@@ -731,21 +730,23 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
   };
   // RW5: a live launch's opening, with the cursor of the transcript before it as `session.events` gives one. Null wherever
-  // `session.events` would answer from the transcript, or the light form is not whole
-  handle('session.opening', async ({ appSessionId }) => {
+  // `session.events` would answer from the transcript, or there is no light form to answer with. The events it tells have
+  // all been published by then (`SessionStream.opening`), so whoever hears both hears them first.
+  handle('session.opening', async ({ appSessionId, after }) => {
     await adopted(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
     const stream = streams.get(id);
     const exited = table.get(id);
     if (stream === undefined || (exited?.lifecycle === 'exited' && deps.heldElsewhere?.(id, exited.status().exit?.at ?? null) === true)) return { opening: null };
-    const opening = stream.opening();
-    if (opening === null) return { opening: null };
+    const since = after?.launchId === stream.launchId ? { seq: after.seq, idx: after.idx } : null;
+    const opening = since === null ? stream.openingText() : stream.opening(since);
+    if (opening === null || opening.bytes > OPENING_MAX_BYTES) return { opening: null };
+    const answer = { launchId: stream.launchId, lastSeq: opening.lastSeq, lastIdx: opening.lastIdx, lightThrough: opening.lightThrough };
+    if (since !== null && 'events' in opening) return { opening: { ...answer, ...marksApart(opening.events), after: since } };
     const transcript = deps.diskTranscript?.(id) ?? null;
-    const page = withOlderMessage(id, await withEarlier(id, { events: opening.events as SessionEvent[], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript), null);
-    const light = opening.events.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : []));
-    const events = opening.events.map((event) => (isLight(event) ? unmarked(event) : event));
-    return { opening: { launchId: stream.launchId, events, light, lastSeq: opening.lastSeq, lightThrough: opening.lightThrough, ...(page.earlier !== undefined && { earlier: page.earlier }), ...(page.olderMessage === true && { olderMessage: true as const }) } };
+    const { earlier, olderMessage } = withOlderMessage(id, await withEarlier(id, { events: [], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript, stream.messages), null);
+    return { opening: { ...answer, events: [], light: [], ...('text' in opening && { text: opening.text }), ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
   });
   handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes }) => {
     await adopted(appSessionId);

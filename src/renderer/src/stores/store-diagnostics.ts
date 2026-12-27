@@ -19,6 +19,7 @@ import type { FsScanResult, FsState } from '@shared/ipc/schema/fs';
 import type { ProjectRecord } from '@shared/ipc/schema/session';
 import type { Holder } from '@shared/wire/store';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { displayTitle } from '../sessions/title';
 
 export type ScanStatus =
@@ -108,7 +109,8 @@ function createStoreDiagnosticsStore(client: MawsBridge, options: { flushMs?: nu
           const followed = get().followed;
           if (followed?.appSessionId === state.appSessionId && state.agentId === null) set({ followed: { ...followed, state } });
         }),
-        client.onSessionEvents({}, ({ appSessionId, events }) => addEvents(appSessionId, events)), // every session's: a diagnostics surface, off in the scene (M3)
+        // every session's: a diagnostics surface, off in the scene (M3). A row followed reads its own history.
+        listenToLaunch(client, {}, { events: ({ how, appSessionId, events }) => void (how !== 'whole' && addEvents(appSessionId, events)), readAgain() {} }),
       ];
 
       const readState = () => {

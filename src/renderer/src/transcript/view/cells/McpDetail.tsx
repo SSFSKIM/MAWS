@@ -1,5 +1,6 @@
 // An MCP call's detail: its fields, then its answer (an answer that is one object as its fields; text through the shared
 // markdown pipeline, inline data images, anything else as JSON), and the raw data one press further.
+import type { ReactNode } from 'react';
 import type { ContentBlock } from '@shared/graph/events';
 import { firstJsonBlock, partsTruncationOf } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
@@ -60,7 +61,8 @@ export function RawData({ id, data }: { id: string; data: Record<string, unknown
   );
 }
 
-export function McpDetail({ cell, detail }: { cell: Cell; detail: Mcp }) {
+// `rest` (RW5): only the beginning of it is here, over what becomes of the rest, in the raw data's place
+export function McpDetail({ cell, detail, rest }: { cell: Cell; detail: Mcp; rest?: ReactNode }) {
   const answer = isRead(detail.spill) ? [] : fieldsOf(firstJsonBlock(detail.result));
   return (
     <div className="transcript-mcp">
@@ -75,7 +77,7 @@ export function McpDetail({ cell, detail }: { cell: Cell; detail: Mcp }) {
         <ResultBlocks cell={cell} blocks={detail.result} />
       )}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
-      <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />
+      {rest ?? <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />}
     </div>
   );
 }

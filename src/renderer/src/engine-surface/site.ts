@@ -8,6 +8,7 @@ import type { AskedSite, SurfaceViewport } from '@shared/engine/surface';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { connectModSaid, dropPast, forgetSaid, saidByPast } from './mod-said';
 import { dropClients } from './client-instance';
 import { heldPane } from './held-panes';
@@ -139,13 +140,14 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
     if (s.records !== prev.records) for (const id of useSurfaceAnswers.getState().rested) if (!observed.has(id) && s.records.get(id)?.archived) forget(id);
   });
   const offRemoved = client.on('session.removed', ({ appSessionId }) => forget(appSessionId as AppSessionId));
-  const offEvents = client.onSessionEvents({ kinds: ['plugin.invalidate'] }, ({ appSessionId, events }) => {
+  const offEvents = listenToLaunch(client, { kinds: ['plugin.invalidate'] }, { events({ how, appSessionId, events }) {
+    if (how === 'whole') return; // what is drawn was asked for since
     const stale = events.filter((event) => event.kind === 'plugin.invalidate');
     if (stale.length === 0) return;
     // the mod client repair's U2: only the instances named, unless one of them names none
     const instances = stale.flatMap((event) => event.instances ?? []);
     invalidateSession(appSessionId as AppSessionId, stale.every((event) => event.instances !== undefined) ? instances : undefined);
-  });
+  }, readAgain: (appSessionId) => invalidateSession(appSessionId) });
   const offStatus = client.on('session.status', ({ appSessionId, status }) => {
     if (!attachedNow(status)) {
       rest(appSessionId as AppSessionId);

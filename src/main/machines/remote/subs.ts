@@ -47,6 +47,12 @@ export interface SessionSubscribeRequest {
    * subscription ends `not-offered`, never sent.
    */
   agentId?: string;
+  /**
+   * RW5: its sink takes the launch as one `opening` in the state a snapshot starts from. Asked of an endpoint that listed
+   * `rl2.light-opening`, for a lane B session's `full` stream; from any other, and where the engine host there has none to
+   * give, the state comes without one and the launch's events follow it.
+   */
+  light?: true;
 }
 /**
  * P5 O7 M6: the machine's `attention` feed, which names no session; M5a's `artifacts` feed (behind `rl2.artifacts`) the
@@ -108,7 +114,7 @@ type Entry = {
   floor: Cursor | null;
   /** A snapshot's position, taken as the cursor when the snapshot that follows the `subbed` is whole. */
   pending: Cursor | null;
-  assembly: { at: Cursor; next: number; bodies: string[] } | null;
+  assembly: { at: Cursor; next: number; bodies: string[]; size: number } | null;
   /** Bytes delivered and not yet returned as credit. */
   owed: number;
   creditTimer: ReturnType<typeof setTimeout> | null;
@@ -127,6 +133,16 @@ const same = (a: Cursor, b: Cursor) => a.epoch === b.epoch && a.seq === b.seq &&
 /** Whether `at` is at or before `floor` within the same epoch. */
 const atOrBefore = (at: Cursor, floor: Cursor | null) => floor !== null && at.epoch === floor.epoch && (at.seq < floor.seq || (at.seq === floor.seq && (at.idx ?? -1) <= (floor.idx ?? -1)));
 const cursorOf = (m: { epoch: string; seq: number; idx?: number }): Cursor => ({ epoch: m.epoch, seq: m.seq, ...(m.idx === undefined ? {} : { idx: m.idx }) });
+/**
+ * RW5: the most a snapshot's pages may come to, joined: above an opening at its own bound (OPENING_MAX_BYTES) with a queue
+ * at its (20 MiB, in base64) and the catalog beside it, so no machine that keeps to those meets it.
+ */
+export const SNAPSHOT_MAX_CHARS = 64 * 1024 * 1024;
+/**
+ * RW5: how a `light` subscription ends here when its state can't be read (past the bound, a page missing, no JSON): the
+ * machine is told to stop it, and its reader opens the session as before openings.
+ */
+export const UNREADABLE = 'unreadable';
 const costOf = (message: EndpointMessage) => Buffer.byteLength(JSON.stringify(message), 'utf8');
 /** A position as the lines write it: `<epoch>:<seq>:<idx or ->`. */
 const positionOf = (at: Cursor | null) => (at === null ? 'none' : `${at.epoch}:${at.seq}:${at.idx ?? '-'}`);
@@ -202,6 +218,7 @@ export class SubTable {
     this.#ahead = new Set();
     for (const entry of [...this.#entries.values()]) {
       entry.assembly = null;
+      if (entry.pending !== null) entry.floor = entry.cursor; // that snapshot never came whole: what it stood for is still owed
       entry.pending = null;
       this.#dropCredit(entry);
       this.#inTurn(entry);
@@ -311,6 +328,7 @@ export class SubTable {
         this.#owe(entry, costOf(message));
         const at = cursorOf(message);
         if (atOrBefore(at, entry.floor)) return this.#deps.log(`subscription ${entry.id}: dropped a repeated event at ${at.epoch}:${at.seq}:${at.idx ?? '-'}`);
+        if (this.#cutShort(entry)) return;
         entry.floor = at;
         entry.cursor = at;
         entry.pending = null;
@@ -319,6 +337,7 @@ export class SubTable {
       }
       case 'ready': {
         const at = cursorOf(message);
+        if (this.#cutShort(entry)) return;
         this.#served(entry);
         // A snapshot whose pages were let go was never delivered: nothing vouches for what is held.
         if (entry.pending !== null) return this.#deps.log(`subscription ${entry.id}: ready at ${positionOf(at)} with its snapshot not whole; left out`);
@@ -349,7 +368,9 @@ export class SubTable {
         this.#remove(entry);
         return void queueMicrotask(() => entry.sink.ended('not-offered'));
       }
-      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), cursor: entry.cursor, credit, ...as });
+      const light = request.light === true && peers?.includes('rl2.light-opening') === true;
+      // RW5: an opening is one state, read once whole: its credit is all it may need, so no page waits for a round trip
+      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit, ...as });
     }
     const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {
@@ -362,11 +383,15 @@ export class SubTable {
   }
 
   #page(entry: Entry, at: Cursor, page: number, last: boolean, body: unknown): void {
-    if (page === 0) entry.assembly = { at, next: 0, bodies: [] };
+    if (page === 0 && this.#cutShort(entry)) return;
+    if (page === 0) entry.assembly = { at, next: 0, bodies: [], size: 0 };
     const assembly = entry.assembly;
     if (assembly === null || page !== assembly.next || !same(at, assembly.at) || typeof body !== 'string') {
-      entry.assembly = null;
-      return this.#deps.log(`subscription ${entry.id}: a snapshot page out of order (page ${page}); the assembly is discarded`);
+      return this.#unreadable(entry, `a snapshot page out of order (page ${page}); the assembly is discarded`);
+    }
+    assembly.size += body.length;
+    if (assembly.size > SNAPSHOT_MAX_CHARS) {
+      return this.#unreadable(entry, `a snapshot past ${SNAPSHOT_MAX_CHARS} characters; discarded`);
     }
     assembly.bodies.push(body);
     assembly.next += 1;
@@ -376,7 +401,7 @@ export class SubTable {
     try {
       value = JSON.parse(assembly.bodies.join(''));
     } catch {
-      return this.#deps.log(`subscription ${entry.id}: a snapshot that does not parse; discarded`);
+      return this.#unreadable(entry, 'a snapshot that does not parse; discarded');
     }
     if (entry.pending !== null) {
       entry.cursor = entry.pending;
@@ -385,6 +410,22 @@ export class SubTable {
     if (entry.firstOwed === 'snapshot') this.#first(entry, 'snapshot', at);
     entry.sink.snapshot(at, value);
     if (!this.#marked(entry)) this.#served(entry);
+  }
+
+  /** Whether another message came before a `light` opening's last page: what follows would stand for one never read. */
+  #cutShort(entry: Entry): boolean {
+    if (entry.assembly === null || entry.request.feed !== undefined || entry.request.light !== true) return false;
+    this.#unreadable(entry, 'a snapshot cut short by what came after it; discarded');
+    return true;
+  }
+
+  #unreadable(entry: Entry, why: string): void {
+    entry.assembly = null;
+    this.#deps.log(`subscription ${entry.id}: ${why}`);
+    if (entry.request.feed !== undefined || entry.request.light !== true) return;
+    this.#remove(entry);
+    this.#deps.send({ t: 'unsub', sub: entry.id });
+    entry.sink.ended(UNREADABLE);
   }
 
   /** The first delivery after this channel's `subbed`: when the subscription's content resumed. */

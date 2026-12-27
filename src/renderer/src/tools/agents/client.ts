@@ -10,13 +10,14 @@ import type { AgentId, AppSessionId, MessageUuid, TaskId } from '@shared/graph/i
 import type { SessionEvent } from '@shared/graph/events';
 import type { CommandName, CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { FsReadSpillInput, FsReadSpillOutput, SubagentEntry, WorkflowRun } from '@shared/ipc/schema/fs';
-import type { EventsSnapshot } from '@shared/ipc/schema/session';
 import type { FilesChanged, FilesReadInput, FilesReadOutput } from '@shared/ipc/schema/files'; // E7
 import type { PersistedTask } from '@shared/wire/store';
 import { ipc } from '../../ipc/client';
 import { IpcCommandError } from '../../ipc/query';
 import { untilKnown } from '../../lane-b/late-outcome'; // RW6
+import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { listenToLaunch, openLaunch, type LaunchReader } from '../../lane-b/open-launch'; // RW5
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
 export interface AgentWorkClient {
@@ -26,14 +27,16 @@ export interface AgentWorkClient {
   // remote read must name (the endpoint's `task-list` rule); null when none is known
   tasks(machine: MachineRef, listId: string, appSessionId: AppSessionId | null): Promise<PersistedTask[]>;
   readSpill(machine: MachineRef, input: FsReadSpillInput): Promise<FsReadSpillOutput>; // P5 O6 M4: the machine whose disk holds it
-  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<EventsSnapshot>; // session.events { afterSeq, limit: null }
+  // The launch's events after a row, up to and with row `lastSeq`. RW5: or the launch as it was opened (lane-b/open-launch.ts),
+  // its long texts cut and `lastSeq` null, for a row's later events can follow it.
+  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<{ events: SessionEvent[]; lastSeq: number | null }>;
   agentEvents(appSessionId: AppSessionId, agentId: AgentId): Promise<SessionEvent[]>; // fs.agentEvents: a child's transcript so far, following it (later events on session.eventBatch); debt wave 4, the relay's receipt
   unfollowAgent(appSessionId: AppSessionId, agentId: AgentId): Promise<void>; // fs.unfollow for that child only: releases the follow agentEvents started
   steer(appSessionId: AppSessionId, content: string, priority: 'next'): Promise<{ messageUuid: MessageUuid }>; // the relay never sends 'now'
   stopTask(appSessionId: AppSessionId, taskId: TaskId): Promise<void>; // bounded, 8 s
-  // one session's batches, or every session's (null: the harness's); perf-under-load M3: the session is the batch's declared
-  // reader, so a batch of another session is dropped unvalidated (`MawsBridge.onSessionEvents`)
-  onEventBatch(appSessionId: AppSessionId | null, listener: (batch: { appSessionId: AppSessionId; events: SessionEvent[] }) => void): () => void;
+  // what one session does, or every session (null: the harness's), as any reader of a launch hears it (RW5: lane-b/open-launch.ts);
+  // perf-under-load M3: a batch of another session is dropped unvalidated
+  onSession(appSessionId: AppSessionId | null, reader: LaunchReader): () => void;
   onSubagentsChanged(listener: (payload: EventPayload<'fs.subagentsChanged'>) => void): () => void;
   onWorkflowChanged(listener: (payload: EventPayload<'fs.workflowChanged'>) => void): () => void;
   onTasksChanged(listener: (payload: EventPayload<'fs.tasksChanged'>) => void): () => void;
@@ -58,7 +61,14 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
     workflows: async (appSessionId) => valueOf(await bridge.invoke('fs.workflows', { appSessionId })).runs,
     tasks: async (machine, listId, appSessionId) => valueOf(await bridge.invoke('fs.tasks', { listId, ...(appSessionId !== null && { appSessionId }) }, { machine })).tasks,
     readSpill: async (machine, input) => valueOf(await bridge.invoke('fs.readSpill', input, { machine })),
-    events: async (appSessionId, afterSeq) => valueOf(await bridge.invoke('session.events', { appSessionId, afterSeq, limit: null })),
+    async events(appSessionId, afterSeq) {
+      // main holds another machine's; what came since a row of one of this Mac's is less than the launch
+      if (afterSeq === null || machineOf(appSessionId) !== bridge.localMachine) {
+        let opened: SessionEvent[] = [];
+        if (await openLaunch(bridge, appSessionId, ({ opening }) => (opened = opening.events))) return { events: opened, lastSeq: null };
+      }
+      return valueOf(await bridge.invoke('session.events', { appSessionId, afterSeq, limit: null }));
+    },
     agentEvents: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.agentEvents', { appSessionId, agentId })).events,
     unfollowAgent: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.unfollow', { appSessionId, agentId })),
     steer: async (appSessionId, content, priority) => valueOf(await untilKnown(bridge, await bridge.invoke('session.steer', { appSessionId, content, priority }))),
@@ -66,7 +76,7 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
       const stopped = await stopSessionTask(appSessionId, taskId, bridge);
       if (stopped.state === 'refused') throw new Error(stopped.message);
     },
-    onEventBatch: (appSessionId, listener) => bridge.onSessionEvents(appSessionId === null ? {} : { appSessionId }, listener),
+    onSession: (appSessionId, reader) => listenToLaunch(bridge, appSessionId === null ? {} : { appSessionId }, reader),
     onSubagentsChanged: (listener) => bridge.on('fs.subagentsChanged', listener),
     onWorkflowChanged: (listener) => bridge.on('fs.workflowChanged', listener),
     onTasksChanged: (listener) => bridge.on('fs.tasksChanged', listener),

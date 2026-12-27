@@ -6,13 +6,16 @@
 // the O1 edges (the engine dropping the steer before starting it; the parent's exit) and the ended-child rules.
 import { create } from 'zustand';
 import { sendContentRefusal } from '@shared/engine/session-state-store';
+import { liveEventIdOf, type LiveEventId } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
+import type { Told } from '../../lane-b/open-launch'; // RW5
+import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
 import { RELAY_COPY } from './copy';
 import { isPending, matchesReceipt, matchesSendMessage, parentRoundsBetween, RELAY_ADDRESS_REFUSED, relayText, type Relay } from './model/relay';
-import { isPeerPending, isPeerTarget, relayOutcome, sendsToPeer, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
+import { isPeerPending, isPeerTarget, relayOutcome, sendCarries, sendsToPeer, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
 
 export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
@@ -40,6 +43,7 @@ function endedAt(e: SessionEvent, agentId: AgentId): string | null {
 interface SessionWatch {
   off: () => void;
   lastSeq: number | null;
+  heard: LiveEventId | null; // RW5: the launch, and the last event of it known here: heard, or as its status said when the watch began
   rounds: SessionEvent[];
   inFlight: number;
   buffered: SessionEvent[];
@@ -151,6 +155,7 @@ export function createRelayStore() {
       if (!w) return;
       for (const e of events) {
         if (e.agentId === null && e.seq !== null) w.lastSeq = w.lastSeq === null ? e.seq : Math.max(w.lastSeq, e.seq);
+        w.heard = (e.seq === null ? null : liveEventIdOf(e.id)) ?? w.heard;
         if (w.inFlight > 0) w.buffered.push(e);
         if (e.kind === 'assistant.block.complete' && e.agentId === null && e.seq !== null && e.block.type === 'tool_use') w.rounds.push(e);
         for (const [key] of ofSession(id)) step(key, e);
@@ -159,11 +164,41 @@ export function createRelayStore() {
       tidy(id);
     };
 
+    // RW5: a launch told whole holds what was missed where that couldn't be told by itself: its events past the last one
+    // heard; of another launch, that the process the steers went to is gone.
+    const onTold = (id: AppSessionId, told: Told) => {
+      if (told.how !== 'whole') return onBatch(id, told.events);
+      const w = watches.get(id);
+      const heard = w?.heard ?? null;
+      if (w === undefined || heard === null) return;
+      w.heard = { launchId: told.opening.launchId, seq: told.opening.lastSeq, n: Infinity };
+      const missed = ({ id: eventId }: SessionEvent) => {
+        const at = liveEventIdOf(eventId);
+        return at !== null && (at.seq > heard.seq || (at.seq === heard.seq && at.n > heard.n));
+      };
+      if (told.opening.launchId === heard.launchId) return onBatch(id, told.events.filter(missed));
+      for (const [key, relay] of ofSession(id)) {
+        if (!isPending(relay.state)) continue;
+        release(key, relay);
+        put(key, null);
+      }
+      for (const [key, relay] of peersOf(id)) if (isPeerPending(relay.state)) putPeer(key, null);
+      tidy(id);
+    };
+
+    // Where the launch stood as this window knew it, for a whole telling that comes before anything is heard: a steer to one
+    // that is over starts another, whose first events say which. With no place known, nothing in the telling is after it.
+    const standing = (id: AppSessionId): LiveEventId | null => {
+      const status = useSessions.getState().engine.get(id);
+      if (status === undefined || status.launchId === null || status.process === 'exited' || status.process === 'exiting') return null;
+      return { launchId: status.launchId, seq: useSessions.getState().lastEventSeq(id) ?? Infinity, n: Infinity };
+    };
+
     const subscribe = (id: AppSessionId): SessionWatch => {
       let w = watches.get(id);
       if (!w) {
-        const watch: SessionWatch = { off: () => {}, lastSeq: null, rounds: [], inFlight: 0, buffered: [] };
-        watch.off = agentWorkClient().onEventBatch(id, ({ events }) => onBatch(id, events));
+        const watch: SessionWatch = { off: () => {}, lastSeq: null, heard: standing(id), rounds: [], inFlight: 0, buffered: [] };
+        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), readAgain() {} }); // the whole launch, which the transcript or the panel asks for again, says it
         watches.set(id, (w = watch));
       }
       return w;
@@ -195,17 +230,18 @@ export function createRelayStore() {
           // unless the turn sent it to the address in its own words.
           else if (e.state === 'completed') {
             const outcome = state.reworded?.outcome ?? null;
-            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : outcome.ok ? { kind: 'sent', sentAt: outcome.at, reworded: true } : { kind: 'failed', message: outcome.message } });
+            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : outcome.ok ? { kind: 'sent', sentAt: outcome.at, ...(state.reworded?.unsure !== true && { reworded: true as const }) } : { kind: 'failed', message: outcome.message } });
           }
           return;
         }
         if (e.kind === 'tool.use' && e.seq !== null && matchesSendMessage(e, relay.target, relay.text)) {
           putPeer(key, { ...relay, state: { kind: 'forwarded', messageUuid: state.messageUuid, sentAt: state.sentAt, toolUseId: e.toolUseId, forwardedAt: e.at } });
         } else if (e.seq !== null && started.has(state.messageUuid) && sendsToPeer(e, relay.target)) {
-          putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: null } } }); // the steer's turn, other words
+          // the steer's turn, other words; RW5: or words that came cut and can't be told: that they went is all that is said
+          putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: null, ...(sendCarries(e, relay.text) === null && { unsure: true as const }) } } });
         } else if (e.kind === 'tool.result' && e.agentId === null && state.reworded?.toolUseId === e.toolUseId) {
           const outcome = relayOutcome(relay.target, e);
-          putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
+          putPeer(key, { ...relay, state: { ...state, reworded: { ...state.reworded, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
         }
         return;
       }

@@ -131,7 +131,7 @@ export function installAgentsHarness(): void {
   onTranscriptLoading((appSessionId) => {
     if (appSessionId === fakeId('A') && shown !== null) flushSync(() => show(null)); // E7 (M7)
   });
-  fake.client.onEventBatch(null, ({ appSessionId, events }) => seedAttention(appSessionId, events));
+  fake.client.onSession(null, { events: ({ appSessionId, events }) => seedAttention(appSessionId, events), readAgain() {} });
 }
 
 // The fed status: A's live status with the replayed ids' launch, and no background task the fixture did not start.

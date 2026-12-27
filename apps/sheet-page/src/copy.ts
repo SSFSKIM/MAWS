@@ -2,6 +2,8 @@
 // rules, docs/doperpowers/specs/2026-11-16-word-cut-design.md). The composite fixes the command `mawsd sheet pair` and
 // the two addresses; the rest is the look's, settled on the drawn example (F1 to F9), but for the lines marked as this
 // child's own, which the owner sees with the built look (M5).
+import { MESSAGES as LISTED } from '../../../src/renderer/src/messages/words';
+
 export const PAGE = {
   name: 'Sheet', // F2: the app's tab's name; the bar and the browser tab's title
   thisMac: 'This Mac', // where the person is, on the overview
@@ -82,15 +84,9 @@ export const BOARD = {
 
 // Messages (docs/doperpowers/specs/2026-12-24-messages-page-design.md)
 export const MESSAGES = {
+  ...LISTED, // the view the hosted page draws too
   name: 'Messages',
-  projects: 'Projects',
   allProjects: 'All projects', // the link back, in the bar below 900 px on a project
-  noProject: 'No project', // the sessions that belong to none
-  unread: 'Unread',
-  all: 'All',
-  count: (n: number) => `${n} unread`,
-  readAll: 'Mark all read',
-  older: 'Show older',
   waiting: 'Waiting for your answer', // open in the session itself: its sheet does not hold it
   toSheet: 'Answer it',
   openIn: (title: string) => `Open ${title} in MAWS`,
@@ -98,9 +94,6 @@ export const MESSAGES = {
   noRecord: 'MAWS has no record of this session.',
   none: 'No messages on this Mac', // nothing in the last 30 days
   noneNote: 'What a session tells you appears here.',
-  choose: 'Choose a project.',
-  allRead: 'Nothing unread here',
-  noneHere: 'No messages from this project in the last 30 days',
   unavailable: 'Messages are not available right now.',
   failed: 'Messages could not be read. Trying again.',
 } as const;

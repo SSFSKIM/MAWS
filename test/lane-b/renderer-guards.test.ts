@@ -72,7 +72,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   'widgets/SkillsWidget.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper and greys the control' },
   'widgets/plugins/reload.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper; its controls take that answer' },
   'side/actions.ts': { commands: ['side.thread.open'] /* UX wave U5a: side.sendToMain has no window caller (charter X10) */, guard: 'called only behind side/comment-form.ts’ canSend and side/BtwView.tsx’s canPromote, which read the helper' },
-  'transcript/source/launch.ts': { commands: ['session.opening', 'session.content'], guard: 'launchPages is made only behind transcript/source/ipc.ts’ opensLight, for a session of this Mac (RW5)' },
   // what acts on this window, branched before the command
   'session/visibility.ts': { commands: ['session.setVisible'], guard: 'a lane B session on another machine goes to showRemote; only ids with a record are sent, and a terminal session there has none' },
   'stores/replay-diagnostics.ts': { commands: ['session.replay.control'], guard: 'replays this Mac starts (machine: the local one) and its own progress events' },
@@ -149,6 +148,32 @@ function unguardedIn(list: readonly Module[], declared: Readonly<Record<string, 
     return missing.length === 0 ? [] : [`${path}: issues ${missing.join(', ')} without the helper (lane-b/remote-unavailable.ts) or an entry in GUARDED_ELSEWHERE`];
   });
 }
+
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): a session's launch goes on in more ways than one, so
+// whatever listens to it in the window does so through the one function whose reader answers them all.
+const SEAM = 'lane-b/open-launch.ts';
+/** The calls in a source that listen to a session's events themselves: `onSessionEvents(…)`, or `on(…)` of either event. */
+function listensItself({ path, source }: Pick<Module, 'path' | 'source'>): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const called = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ts.isIdentifier(node.expression) ? node.expression.text : '';
+      const [first] = node.arguments;
+      if (called === 'onSessionEvents') out.push(called);
+      else if (called === 'on' && first !== undefined && ts.isStringLiteral(first) && ['session.eventBatch', 'session.opened'].includes(first.text)) out.push(first.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parsed(path, source));
+  return out;
+}
+
+describe('every renderer module that hears what a session does', () => {
+  it('listens through listenToLaunch (lane-b/open-launch.ts), which says how to join', () => {
+    expect(modules.flatMap((module) => (module.path === SEAM ? [] : listensItself(module).map((what) => `${module.path}: ${what}`)))).toEqual([]);
+    expect(listensItself(modules.find(({ path }) => path === SEAM)!)).not.toEqual([]); // it finds one that does
+  });
+});
 
 describe('every renderer module that issues a declared command', () => {
   it('reads the window’s helper, or is declared with the guard it relies on', () => {

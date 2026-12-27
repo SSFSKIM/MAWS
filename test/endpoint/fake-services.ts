@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import { BrowserRefused, type BrowserFeed, type BrowserFrame, type BrowserInput, type BrowserInventory, type BrowserSubscription } from '@shared/browser/screencast';
-import { PEER_CAPABILITIES, type DocumentsOpen } from '@shared/host/socket-protocol';
+import { ENGINE_OPENING_CAPABILITY, PEER_CAPABILITIES, type DocumentsOpen } from '@shared/host/socket-protocol';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import { endpointLibrary, type ContentLookup } from '../../src/services/artifacts/scheme/endpoint-library';
@@ -55,8 +55,9 @@ export function fakeServices(options: { ref?: MachineRef; kind?: 'unit' | 'priva
       watchInventory: (_appSessionId, changed) => (changed({ epoch: 'none', tabs: [], selected: null, state: 'unavailable', reason: 'no browser here' }), () => {}),
       open: () => Promise.reject(new BrowserRefused('unavailable', 'no browser here')),
     },
-    // P5 O7 M8: an engine host of this build behind the link (a suite stands in an older one by replacing it)
-    engineHostLists: (capability) => (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability),
+    // P5 O7 M8: an engine host of this build behind the link (a suite stands in an older one by replacing it); RW5: but
+    // for its light opening, which a suite of it lists: the rest are of the stream an event at a time
+    engineHostLists: (capability) => capability !== ENGINE_OPENING_CAPABILITY && (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability),
     // P5 O8 M7b: the project channel's journal, which keeps what it is handed (a suite reads `recorded`)
     channel: { record: (entry) => void recorded.push(entry) },
     log: (line) => void lines.push(line),

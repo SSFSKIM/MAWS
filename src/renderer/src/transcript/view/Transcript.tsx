@@ -23,7 +23,7 @@ import { TouchFact } from '../../ui/touch-fact'; // ticket 815
 import { queueOnly, restingRows, withPlacedRows, withQueueTail } from '../model/derive';
 import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
-import { earlierRow, useEarlier } from './earlier'; // RW5
+import { EARLIER_ROW, earlierRow, useEarlier } from './earlier'; // RW5
 import { withModRows } from '../model/placed'; // mod client repair, U4
 import { usePlacedRows } from '../../engine-surface/placed'; // mod client repair, U4
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
@@ -231,6 +231,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // keeps that much room before its first row, so a match in the first rows can be brought out from under it; the
   // offset moves with the room, so nothing the reader sees moves as the bar opens or closes. None while nothing covers it.
   const [clearance, setClearance] = useState(0);
+  // RW5: a launch that opened light may hold less than a pane of rows until the work before them comes. The list then
+  // stands on the pane's bottom, where its last row will be once it is full, so what comes above moves nothing. It keeps
+  // to that for as long as it is mounted: the work that came may not fill the pane either.
+  const [fromEnd, setFromEnd] = useState(false);
+  if (!fromEnd && rows[0]?.id === EARLIER_ROW) setFromEnd(true);
   // the offset the room's change asks for, read before the list grows or shrinks (a shrink clamps the browser's offset)
   const shifted = useRef<number | null>(null);
   // P2-C start (2026-10-09): the geometry as the follow rule last knew it. The end can move before a queued native
@@ -729,8 +734,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
 
   return (
     <div className={`min-h-0 ${className ?? ''}`}>
-      <div ref={scrollRef} id={id} className="h-full overflow-y-auto [overflow-anchor:none]" data-transcript-scroller="">
-        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+      <div ref={scrollRef} id={id} className={`h-full overflow-y-auto [overflow-anchor:none] ${fromEnd ? 'flex flex-col' : ''}`} data-transcript-scroller="">
+        <div className={`relative w-full ${fromEnd ? 'mt-auto shrink-0' : ''}`} style={{ height: virtualizer.getTotalSize() }}>
           {virtualItems.map((item) => {
             const row = rows[item.index];
             return (

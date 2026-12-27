@@ -538,7 +538,7 @@ export function TaskBoard(props: TaskBoardProps) {
     if (chosen === null || chosenPart === undefined) return null;
     const part = chosenPart;
     const { board, trouble, host } = part;
-    if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask}</p>;
+    if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask(part.machine?.name ?? null)}</p>;
     if (chosenCard !== null && 'trouble' in chosenCard) return <ReadNote trouble={chosenCard.trouble} />;
     if (chosenCard !== null && 'stub' in chosenCard) return <StubCard stub={chosenCard.stub} mac={part.machine?.name ?? null} behind={behindOfPart(part)} label={labelOf(part)} />;
     if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;

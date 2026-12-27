@@ -680,7 +680,7 @@ function Acts({ task, memory, host, current, cannot, trouble, paused = null, una
   const busy = locked || !current || paused !== null;
   const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
   const chosen = memory.files.filter((file) => file.state !== 'refused').length;
-  const sentence = askerSentence(task, choice.box);
+  const sentence = askerSentence(task, choice.box, mac || null);
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">
       {/* H8: what was sent stands above the field, which it does not part from its Comment button */}

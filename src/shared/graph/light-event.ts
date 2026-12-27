@@ -1,7 +1,7 @@
 // The light form of a session's event (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "Cut by weight"):
 // the event with its long texts cut to a head, so that an opening can carry every event of a launch. The host makes it
 // and a reader takes it, through the same reducers as a whole event, so what the reader works out about the present
-// must not change with it. That is held by `src/engine-host/light-launch.test.ts`, over generated launches.
+// must not change with it. That is held by `src/shared/host/light-launch.test.ts`, over generated launches.
 //
 // What is cut, by what the string means:
 //  - `text`: words that are read. Cut to a head, wherever in the field's value they stand.
@@ -23,6 +23,7 @@ import { SHEET_TOOL } from '../sheet/form';
 import { LOCAL_COMMAND_TAG } from '../engine/engine-markers';
 import { framedWords } from '../engine/peer-envelope';
 import type { EventBase, EventKind, SessionEvent } from './events';
+import { utf8Length } from './history-window';
 
 /** How long the head of a cut text is, in UTF-16 units. */
 export const LIGHT_HEAD = 256;
@@ -48,6 +49,36 @@ export function unmarked(event: LightEvent): SessionEvent {
   const bare: Partial<LightEvent> = { ...event };
   delete bare.light;
   return bare as SessionEvent;
+}
+
+/** Events as they cross: each in the shape it has everywhere, and the marks beside them, by their place in the list. */
+export function marksApart(events: readonly OpeningEvent[]): { events: SessionEvent[]; light: { at: number; cuts: [string, number][] }[] } {
+  return {
+    events: events.map((event) => (isLight(event) ? unmarked(event) : event)),
+    light: events.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : [])),
+  };
+}
+/** Events that crossed with their marks beside them, marked again. */
+export function marked(events: readonly SessionEvent[], light: readonly { at: number; cuts: readonly CutText[] }[]): OpeningEvent[] {
+  const all: OpeningEvent[] = [...events];
+  for (const { at, cuts } of light) if (all[at] !== undefined) all[at] = { ...all[at], light: cuts };
+  return all;
+}
+
+/** The most an opening's events may come to, as JSON. */
+export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * An opening as its reader takes it: one that crossed as a text (`OpeningSchema`'s `text`), with its events and marks
+ * read from it. Who passes the text on reads none of it, so its reader is the first to look: the size is held here,
+ * before anything is made of it, and the events are the reader's to check against their schema, before any is used.
+ * Throws on a text too large, or none.
+ */
+export function spelled<O extends { text?: unknown }>(opening: O): O {
+  if (typeof opening.text !== 'string') return opening;
+  const { text, ...rest } = opening;
+  if (text.length > OPENING_MAX_BYTES || utf8Length(text) > OPENING_MAX_BYTES) throw new Error(`an opening of ${text.length} characters`);
+  return { ...rest, ...marksApart(JSON.parse(text) as OpeningEvent[]) } as unknown as O;
 }
 
 /** The kinds an opening leaves out: a request to the plugin surface is dead after 5 s, and no view draws one. */
@@ -101,10 +132,10 @@ const RULES: { readonly [K in Exclude<EventKind, LeftOut>]: Fields<K> } = {
   'subagent.progress': { description: 'text', lastToolName: 'whole', summary: 'text' },
   'subagent.finished': { summary: 'whole', outputFile: 'whole', reason: 'text' },
   'subagent.message': { text: 'framed', task: 'whole', toolName: 'whole' },
-  'task.started': { taskType: 'whole', description: 'text', workflowName: 'whole' },
-  'task.updated': { patch: 'text' },
+  'task.started': { taskType: 'whole', description: 'whole', workflowName: 'whole' }, // a shell task's is its command, by which one started again is told from one that failed
+  'task.updated': { patch: 'whole' },
   'task.notification': { summary: 'whole', outputFile: 'whole', reason: 'text' },
-  'tasks.snapshot': { tasks: 'text' },
+  'tasks.snapshot': { tasks: 'whole' },
   'workflow.progress': { workflowName: 'whole', progress: 'text' },
   'boundary.compaction': { trigger: 'whole' },
   'boundary.reset': { newConversationId: 'whole', trigger: 'whole' },

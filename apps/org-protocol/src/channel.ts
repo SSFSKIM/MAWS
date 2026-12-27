@@ -32,8 +32,8 @@
 import { base64urlDecode, base64urlEncode, isBase64urlOf } from './base64url.ts';
 import { canonicalize } from './canonical.ts';
 import { closeQuietly, Inbox, isCount, isObject, SealedChannel, STRICT_UTF8 } from './sealed-channel.ts';
-import { ChannelError } from './sealed-channel.ts';
-export { ChannelError, MESSAGE_MAX_BYTES, PACED_CAPABILITY, PART_CHUNK_BYTES } from './sealed-channel.ts';
+import { ChannelError, type PackedMessage } from './sealed-channel.ts';
+export { ChannelError, MESSAGE_MAX_BYTES, PACED_CAPABILITY, packMessage, PART_CHUNK_BYTES, type PackedMessage } from './sealed-channel.ts';
 import type { SendClass } from './send-scheduler.ts';
 export type { SendClass } from './send-scheduler.ts';
 import { FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
@@ -45,7 +45,7 @@ import { CHANNEL_HEADER_BYTES, RL1_MESSAGE_LIMIT } from './relay.ts';
 import { SIGNING_DOMAINS, type DeviceClass, type RootTransition, type Signed, type SignedOrgState } from './types.ts';
 
 /** Each landing that adds a capability moves the minor (P5 O7, Constraints); a peer checks the capability, never the minor. */
-export const RL2_PROTOCOL = { major: 1, minor: 24 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW6's `rl2.ledger-names`; 24: RW7's `rl2.paced`
+export const RL2_PROTOCOL = { major: 1, minor: 25 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW6's `rl2.ledger-names`; 24: RW7's `rl2.paced`; 25: RW5's `rl2.light-opening`
 /** The most an `h2` or `h3` message is, on both carriers: an RL1 message less the multiplex header. */
 export const HANDSHAKE_PAGE_BYTES = RL1_MESSAGE_LIMIT - CHANNEL_HEADER_BYTES;
 /** The most an `h1` is. */
@@ -84,8 +84,9 @@ export interface Channel {
   /**
    * Resolves once the message went, whole, to the carrier. RW7: on a paced channel (`paced`) one that is large, or a
    * stream's, waits its turn, `as` saying in which flow and class; one in no flow is a flow of its own, `live`.
+   * A packed message (`packMessage`) goes only to a peer that reads one (`rl2.light-opening`).
    */
-  send(message: ChannelMessage, as?: SendAs): Promise<void>;
+  send(message: ChannelMessage | PackedMessage, as?: SendAs): Promise<void>;
   /** RW7: what waits its turn here and for how long the other end has taken nothing; null where a side doesn't pace. */
   readonly paced?: { readonly held: number; readonly stalledMs: number } | null;
   /** RW7: whether something of `flow` still waits to go. */
