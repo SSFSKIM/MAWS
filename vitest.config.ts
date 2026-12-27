@@ -130,13 +130,18 @@ const DISPLAY_NODE_TESTS = ['src/shared/app/*.test.ts'];
 // in the environment. A compute-heavy case takes up to half as long again there, a global being looked up through the
 // window, so a hang fails at 10 s rather than 5.
 const DOM = { environment: resolve(__dirname, 'test/support/dom-environment.ts'), pool: 'vmForks' as const, testTimeout: 10_000 };
+// The Vite environment vitest adds for such a pool, with its dependency optimizer off as vitest turns it off in the
+// others: left on, each project scans every .html file in the repository for dependencies to bundle, and uses none.
+const DOM_ENVIRONMENTS = { __vitest_vm__: { optimizeDeps: { noDiscovery: true, include: [] } } };
 // Suites that can't run in a context, and so take a process each (`dom-forks`).
 const FORKED_DOM_TESTS = ['src/artifacts/document/editor/nodes/mermaid.dom.test.ts']; // imports mermaid itself, whose `khroma` vitest's context linker resolves from the wrong directory
 
 // A project under the React Compiler as electron-vite builds the app, over happy-dom (C8a; the `renderer-compiled`
-// projects), each with its own plugin instance.
+// projects), each with its own plugin instance. One set of Babel options for them all: vitest's module cache keys a
+// transform by the plugins' names, not their options, so a project with others would read these projects' transforms.
 const compiled = (test: { name: string; include: string[]; exclude?: string[]; testTimeout?: number; hookTimeout?: number; css?: typeof ARTIFACTS_DOM_CSS }) => ({
   resolve: { alias: domAlias }, // U10a
+  environments: DOM_ENVIRONMENTS,
   plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), resolutionKey()],
   test: { ...DOM, env: OWNER_LOCALE, setupFiles: HAPPY_DOM_SETUP, ...test },
 });
@@ -198,6 +203,7 @@ export default defineConfig({
       { resolve: { alias }, plugins: [resolutionKey()], test: { name: 'node-display', environment: 'node', include: DISPLAY_NODE_TESTS, env: OWNER_LOCALE } }, // P4-W2L
       {
         resolve: { alias: domAlias }, // U10a
+        environments: DOM_ENVIRONMENTS,
         plugins: [resolutionKey()],
         test: {
           name: 'renderer',
@@ -222,6 +228,7 @@ export default defineConfig({
       // imports, `?raw` included, outside `css.include`).
       {
         resolve: { alias },
+        environments: DOM_ENVIRONMENTS,
         plugins: [resolutionKey()],
         // fix wave 1 of M4: the setup drops KaTeX's quirks-mode warning, happy-dom having no `document.compatMode`
         test: {
