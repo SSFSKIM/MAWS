@@ -57,7 +57,8 @@ import { queueTransaction } from './store/queue-transaction';
 import { MAX_LINE_CHARS, spawnEngine, type EngineTransport } from './transport';
 import { renderAnswerOf, rosterOf, textRunsOf } from './surface-wire'; // R2
 // C4 start
-import { agentSlice, messageOf, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
+import { agentSlice, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
+import { messageHeld } from './fs/history-answer';
 // C4 end
 // E1 start
 import type { commands as MawsCommands } from '@shared/ipc/schema/maws';
@@ -569,8 +570,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // answer carries the cursor only within its bound. A failed read of the transcript costs only the cursor.
   // A scheduled turn's prompt is named by its started command before its message streams (the engine's
   // `command_lifecycle`, which the transcript's prompt row carries the uuid of).
-  const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] =>
-    events.flatMap((event) => (event.agentId !== null ? [] : event.kind === 'command.lifecycle' ? [event.commandUuid] : (messageOf(event) ?? [])));
+  const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] => events.flatMap((event) => messageHeld(event) ?? []);
   // the page's messages and those the ring holds once the transcript is read, never the journal past the ring; a page
   // cut short that names none places the seam only while the ring holds the launch whole
   const journalOf = (stream: SessionStream, held: readonly MessageUuid[], complete: boolean) => async (): Promise<readonly MessageUuid[] | null> => {
@@ -663,9 +663,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return { ...page, lastSeq: 0 };
   };
   // `stream` and `transcript`: what the page was read from and against, taken before its read (the confirming review)
-  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null): Promise<EventsSnapshot> => {
+  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null, held: readonly MessageUuid[] = uuidsOf(page.events)): Promise<EventsSnapshot> => {
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
-    const held = uuidsOf(page.events);
     // RW4: the page is in hand, so it waits FIRST_SEAM_WAIT_MS for its seam, not for a long transcript to be read. The read
     // goes on past it and places the cursor the page left with, unless an older page's ask has.
     const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
@@ -742,14 +741,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const exited = table.get(id);
     if (stream === undefined || (exited?.lifecycle === 'exited' && deps.heldElsewhere?.(id, exited.status().exit?.at ?? null) === true)) return { opening: null };
     const since = after?.launchId === stream.launchId ? { seq: after.seq, idx: after.idx } : null;
-    const opening = stream.opening(since);
+    const opening = since === null ? stream.openingText() : stream.opening(since);
     if (opening === null || opening.bytes > OPENING_MAX_BYTES) return { opening: null };
-    const { events, light } = marksApart(opening.events);
-    const answer = { launchId: stream.launchId, events, light, lastSeq: opening.lastSeq, lastIdx: opening.lastIdx, lightThrough: opening.lightThrough };
-    if (since !== null) return { opening: { ...answer, after: since } };
+    const answer = { launchId: stream.launchId, lastSeq: opening.lastSeq, lastIdx: opening.lastIdx, lightThrough: opening.lightThrough };
+    if (since !== null && 'events' in opening) return { opening: { ...answer, ...marksApart(opening.events), after: since } };
     const transcript = deps.diskTranscript?.(id) ?? null;
-    const { earlier, olderMessage } = withOlderMessage(id, await withEarlier(id, { events, lastSeq: opening.lastSeq, complete: true }, null, stream, transcript), null);
-    return { opening: { ...answer, ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
+    const { earlier, olderMessage } = withOlderMessage(id, await withEarlier(id, { events: [], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript, stream.messages), null);
+    return { opening: { ...answer, events: [], light: [], ...('text' in opening && { text: opening.text }), ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
   });
   handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes }) => {
     await adopted(appSessionId);

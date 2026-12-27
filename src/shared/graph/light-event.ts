@@ -64,6 +64,13 @@ export function marked(events: readonly SessionEvent[], light: readonly { at: nu
   return all;
 }
 
+/** An opening as its reader takes it: one that crossed as a text (`OpeningSchema`'s `text`), with its events and marks read from it. Throws on a text that is none. */
+export function spelled<O extends { text?: unknown }>(opening: O): O {
+  if (typeof opening.text !== 'string') return opening;
+  const { text, ...rest } = opening;
+  return { ...rest, ...marksApart(JSON.parse(text) as OpeningEvent[]) } as unknown as O;
+}
+
 /** The kinds an opening leaves out: a request to the plugin surface is dead after 5 s, and no view draws one. */
 type LeftOut = 'plugin.ask';
 export const isLeftOut = (event: SessionEvent): boolean => event.kind === ('plugin.ask' satisfies LeftOut);

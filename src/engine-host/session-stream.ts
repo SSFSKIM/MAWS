@@ -18,7 +18,7 @@ import { deserialize, serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // P5 O7 M4
-import type { AppSessionId, EventId, RequestId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid, RequestId, SessionId } from '@shared/graph/ids';
 import type { QueueState } from '@shared/engine/session-state-store';
 import type { Catalog } from './session-status'; // C7
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -26,8 +26,9 @@ import type { EventsSnapshot } from '@shared/ipc/schema/session';
 import type { HostEmit } from '@shared/host/runtime';
 import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
+import { messageHeld } from './fs/history-answer';
 import { JournalReader } from './journal';
-import { LightLaunch, type LaunchPlace, type Opening } from '@shared/host/light-launch'; // RW5
+import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch'; // RW5
 import { Normalizer, type NormalizerState } from './normalizer';
 import type { SurfacePush } from './surface';
 
@@ -125,6 +126,7 @@ interface ContentRange {
 
 export class SessionStream {
   private readonly ring: SessionEvent[] = [];
+  private uuids: MessageUuid[] = []; // RW5: its messages
   private light: LightLaunch | null = new LightLaunch(); // RW5; null once disposed, or once it could not take an event
   private lightFromStart: boolean; // RW5: false for an adopted launch until its fold has told what came before
   private cursor: JournalCursor | null = null;
@@ -166,8 +168,13 @@ export class SessionStream {
     if (this.light === null) return;
     try {
       this.light.push(events);
+      for (const event of events) {
+        const uuid = messageHeld(event);
+        if (uuid !== null && uuid !== this.uuids.at(-1)) this.uuids.push(uuid);
+      }
     } catch (error) {
       this.light = null;
+      this.uuids = [];
       this.opts.log?.(`light form dropped ${this.opts.appSessionId} launch ${this.opts.launchId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -284,6 +291,16 @@ export class SessionStream {
     this.flush();
     return this.light.opening(after);
   }
+  /** All of it, as one text, which nobody reads on its way. */
+  openingText(): OpeningText | null {
+    if (!this.lightFromStart || this.light === null) return null;
+    this.flush();
+    return this.light.text();
+  }
+  /** The messages the launch holds, in order, as its light form took them. */
+  get messages(): readonly MessageUuid[] {
+    return this.uuids;
+  }
 
   /**
    * RW5: the whole events after `afterSeq` up to `throughSeq`, a page at a time as `snapshot` gives them, for a reader that
@@ -310,6 +327,7 @@ export class SessionStream {
     this.contentCursor = null; // RW5
     this.checkpoints = []; // P5 O15 M2b (§L)
     this.light = null; // RW5: it goes with the launch
+    this.uuids = [];
   }
 
   // P5 O15 M2b start (§L): a checkpoint of the launch's journal, the live path's or a scan's; one already held for its

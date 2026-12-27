@@ -130,9 +130,11 @@ export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 // reader has them. `OPENING_MAX_BYTES` of events is the most one carries, which a launch of some hundred MB would pass:
 // it opens by `session.events`, as on a host that knows no opening.
 export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+// `text`: a whole launch as one text, in place of `events` and `light` (then empty), so that who passes it on reads none of
+// it; its reader spells it out (`spelled`, src/shared/graph/light-event.ts) before the events are checked.
 export const LaunchPlaceSchema = z.strictObject({ seq: z.number().int().nonnegative(), idx: z.number().int().min(-1) });
 export const OpeningSchema = z.strictObject({
-  launchId: z.string().min(1), events: z.array(SessionEventSchema), light: z.array(z.strictObject({ at: z.number().int().nonnegative(), cuts: z.array(z.tuple([z.string(), z.number().int().positive()])).min(1) })),
+  launchId: z.string().min(1), events: z.array(SessionEventSchema), light: z.array(z.strictObject({ at: z.number().int().nonnegative(), cuts: z.array(z.tuple([z.string(), z.number().int().positive()])).min(1) })), text: z.string().max(OPENING_MAX_BYTES).optional(),
   lastSeq: z.number().int(), lastIdx: z.number().int().min(-1).optional(), after: LaunchPlaceSchema.optional(), lightThrough: z.number().int().nullable(), earlier: EventIdSchema.optional(), olderMessage: z.literal(true).optional(),
 });
 export type OpeningAnswer = z.infer<typeof OpeningSchema>;

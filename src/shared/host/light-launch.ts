@@ -29,8 +29,14 @@ export interface LaunchPlace {
 }
 
 /** Every event of a launch, or every one after a place in it, each whole or light. */
-export interface Opening {
+export interface Opening extends OpeningPlaces {
   events: OpeningEvent[];
+}
+/** The same as one text, its events' JSON as it is held: made and passed on without reading them (`OpeningSchema`'s `text`). */
+export interface OpeningText extends OpeningPlaces {
+  text: string;
+}
+interface OpeningPlaces {
   lastSeq: number; // of the launch's last event, one left out included: where the live events go on from; 0 before the first
   lastIdx: number; // that event's place in its row; -1 before the first
   bytes: number; // the events' JSON
@@ -42,6 +48,7 @@ interface Held {
   id: EventId;
   seq: number | null;
   json: string | null; // null: a piece of a block that has since finished
+  cut: boolean; // light for its age: its content is to be asked for
 }
 
 // An event of the newest part, as an opening carries it there: whole, or with the larger head where whole it has no room
@@ -87,7 +94,7 @@ export class LightLaunch {
     if (isEdge(event)) this.streaming.clear();
     const calledBy = event.kind === 'tool.result' || event.kind === 'permission.resolved' ? (this.answers.get(event.toolUseId) ?? null) : null;
     const light = isLight(event) ? event : lightOf(event, { calledBy });
-    const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light) };
+    const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light), cut: isLight(light) && !isUndrawn(event) };
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
       const pieces = this.streaming.get(blockOf(event, event.blockType));
@@ -190,18 +197,29 @@ export class LightLaunch {
    * place in the launch (`after`), those since, by the same rule: a reader that holds the rest takes them as live ones.
    */
   opening(after: LaunchPlace | null = null): Opening {
+    const { events, ...places } = this.told(after);
+    return { ...places, events: events.map((json) => JSON.parse(json) as OpeningEvent) };
+  }
+
+  /** All of it, as one text. */
+  text(): OpeningText {
+    const { events, ...places } = this.told(null);
+    return { ...places, text: `[${events.join(',')}]` };
+  }
+
+  private told(after: LaunchPlace | null): OpeningPlaces & { events: string[] } {
     const newest = this.newestPart();
     const isAfter = ({ seq, id }: Held) => after === null || (seq ?? 0) > after.seq || (seq === after.seq && indexOf(id) > after.idx);
     let lightThrough: number | null = null;
     let bytes = 0;
-    const events = this.held.flatMap((held): OpeningEvent[] => {
-      if (held.json === null || !isAfter(held)) return [];
-      const json = newest.get(held.id) ?? held.json;
-      bytes += Buffer.byteLength(json) + 1;
-      const event = JSON.parse(json) as OpeningEvent;
-      if (isLight(event) && !newest.has(held.id) && !isUndrawn(event)) lightThrough = held.seq;
-      return [event];
-    });
+    const events: string[] = [];
+    for (const held of this.held) {
+      if (held.json === null || !isAfter(held)) continue;
+      const whole = newest.get(held.id);
+      if (whole === undefined && held.cut) lightThrough = held.seq;
+      events.push(whole ?? held.json);
+      bytes += Buffer.byteLength(events.at(-1)!) + 1;
+    }
     const { seq: lastSeq, idx: lastIdx } = this.place;
     return { events, lastSeq, lastIdx, bytes, lightThrough };
   }

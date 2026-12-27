@@ -4,7 +4,7 @@
 // other business. An event told twice, or out of its launch's order, is a fault here, where the store would pass over it.
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from 'vitest';
-import { marksApart, type OpeningEvent } from '@shared/graph/light-event';
+import { marksApart, spelled, type OpeningEvent } from '@shared/graph/light-event';
 import type { SessionEvent } from '@shared/graph/events';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
@@ -23,8 +23,12 @@ export function openingOf(launchId: string, rows: readonly (readonly SessionEven
   const light = new LightLaunch(4096);
   light.push(rows.flat());
   const since = after?.launchId === launchId ? { seq: after.seq, idx: after.idx } : null;
+  if (since === null) {
+    const { text, lastSeq, lastIdx, lightThrough } = light.text();
+    return { launchId, events: [], light: [], text, lastSeq, lastIdx, lightThrough };
+  }
   const { events, lastSeq, lastIdx, lightThrough } = light.opening(since);
-  return { launchId, ...marksApart(events as OpeningEvent[]), lastSeq, lastIdx, lightThrough, ...(since !== null && { after: since }) } as OpeningAnswer;
+  return { launchId, ...marksApart(events as OpeningEvent[]), lastSeq, lastIdx, lightThrough, after: since } as OpeningAnswer;
 }
 export function contentOf(rows: readonly (readonly SessionEvent[])[], { after, through, maxBytes }: { after: number | null; through: number; maxBytes: number }): ContentPage {
   const light = new LightLaunch(4096);
@@ -55,6 +59,12 @@ export function rowsUnder(app: string, launchId: string, events: readonly Sessio
   return [...rows.values()];
 }
 
+/** `session.opened` as the window's client hands it on (src/renderer/src/ipc/client.ts). */
+const readAsWindow = (payload: never): never => {
+  const { opening, ...rest } = payload as { opening: OpeningAnswer | null };
+  return { ...rest, opening: opening && spelled(opening) } as never;
+};
+
 export class LaunchWindow {
   /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read. */
   readonly heard = { light: 0, tails: 0, lost: 0, histories: 0 };
@@ -75,7 +85,7 @@ export class LaunchWindow {
   constructor(readonly app: string, invoke: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>, listen: (listener: (name: EventName, payload: never) => void) => () => void) {
     this.#client = {
       invoke: invoke as MawsBridge['invoke'],
-      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(payload)))) as unknown as MawsBridge['on'],
+      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? readAsWindow(payload) : payload)))) as unknown as MawsBridge['on'],
     };
     const pager = new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {});
     pager.onRebuild(() => void this.open());

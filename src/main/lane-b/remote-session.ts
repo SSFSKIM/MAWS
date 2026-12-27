@@ -84,8 +84,8 @@ import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention
 import { waits } from '@shared/attention/kinds';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { EventId } from '@shared/graph/ids';
-import { marked, marksApart, type OpeningEvent } from '@shared/graph/light-event';
-import { LightLaunch, type LaunchPlace, type Opening } from '@shared/host/light-launch';
+import { marked, marksApart, spelled, type OpeningEvent } from '@shared/graph/light-event';
+import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch';
 import { OpeningSchema } from '@shared/ipc/schema/session';
 import { sanitiseListId } from '@shared/engine/task-list';
 import type { SessionRecord } from '@shared/graph/session';
@@ -747,7 +747,7 @@ export class RemoteSession {
     const { launchId, launch, before, gaps } = this.#held;
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
     for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
-    this.#sayOpened(launchId, launch.opening(), before, this.#rows);
+    this.#sayOpened(launchId, launch.text(), before, this.#rows);
     if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
     return true;
@@ -765,8 +765,8 @@ export class RemoteSession {
     for (const answer of [...this.#asks]) answer(told);
   }
 
-  #sayOpened(launchId: string, { events: all, lastSeq, lastIdx, lightThrough }: Opening, more: HeldLaunch['before'] & { after?: LaunchPlace }, rows: SessionEvent[]): void {
-    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...marksApart(all), lastSeq, lastIdx, lightThrough, ...more }, rows });
+  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, ...told }: Opening | OpeningText, more: HeldLaunch['before'] & { after?: LaunchPlace }, rows: SessionEvent[]): void {
+    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...('text' in told ? { events: [], light: [], text: told.text } : marksApart(told.events)), lastSeq, lastIdx, lightThrough, ...more }, rows });
   }
 
   #sayAskAgain(): void {
@@ -808,9 +808,20 @@ export class RemoteSession {
     this.#sayBatches(this.#withRows(told));
   }
 
+  #spelled(raw: Record<string, unknown>): Record<string, unknown> | null {
+    try {
+      return spelled(raw);
+    } catch {
+      this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: an opening's text doesn't read`);
+      return null;
+    }
+  }
+
   #readOpening(raw: unknown): ReadOpening | null {
-    if (!isObject(raw) || !Array.isArray(raw.events)) return null;
-    const { events: all, ...rest } = raw;
+    if (!isObject(raw)) return null;
+    const opening = this.#spelled(raw);
+    if (opening === null || !Array.isArray(opening.events)) return null;
+    const { events: all, ...rest } = opening;
     const frame = readTolerant(OpeningFrameSchema, rest);
     if (!frame.ok) {
       this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: an opening doesn't read: ${frame.error.message}`);
