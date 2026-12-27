@@ -326,6 +326,7 @@
   "session.operations",
   "session.pendingItems",
   "session.pendingRequest",
+  "session.point",
   "session.prestart",
   "session.prestart.withdraw",
   "session.projects.link",

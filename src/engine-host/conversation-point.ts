@@ -50,6 +50,17 @@ export class ConversationKeeper {
   /** A message of the conversation went by on the stream. */
   message(uuid: string): void {
     this.row = uuid;
+    if (!this.rest || this.ended) return;
+    this.asked += 1; // with nothing running: read before anything more is said
+    this.say({ name: this.said.name, mark: null });
+    this.read(0);
+  }
+
+  /** The process goes on under another host, which keeps the file from now on. */
+  leave(): void {
+    this.ended = true;
+    this.asked += 1;
+    this.cancel();
   }
 
   /** The conversation went back to an earlier message: another branch. */
@@ -82,6 +93,7 @@ export class ConversationKeeper {
 
   /** The process ended: a conversation it left at rest is read a last time, one it left at work stays open. */
   async end(): Promise<void> {
+    if (this.ended) return;
     this.ended = true;
     this.cancel();
     if (this.kept === null || !this.rest) return this.say(UNSAID);

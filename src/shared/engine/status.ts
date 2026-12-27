@@ -137,6 +137,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // served the engine's question tool whatever the session's set says, so this may differ from the set its record keeps
   // (D1), and toSessionRecordPatch does not copy it.
   mawsTools: MawsToolSetSchema.optional(),
+  // RW6, contract X4 (additive): where the conversation stands (src/shared/sessions/point.ts). `name` null: this host
+  // can't say; `mark` null too while a turn runs or anything waits to enter. Absent from an older host and before ready.
+  conversation: z.strictObject({ name: z.string().nullable(), mark: z.string().nullable() }).optional(),
 });
 export type EngineSessionStatus = z.infer<typeof EngineSessionStatusSchema>;
 
