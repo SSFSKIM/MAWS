@@ -1,7 +1,7 @@
 // The one tool that draws a page of the sidebar as a tab: a declaration for each page (`pageTools`), the same body for all.
 // The tab holds the page's address and how it was left (`place.ts`), stores both for the next start, and keeps where it was
-// scrolled while it is behind another tab, when it has no body. What stands in the title bar over the page, the way back
-// from a project's list, stands over the tab's body here; the Fleet page has its own bar and ways back.
+// scrolled while it is behind another tab, when it has no body. The Fleet
+// page has its own bar and ways back.
 //
 // While the same page is open beside the sidebar, which covers the tab, only that one is drawn: each keeps its own state,
 // and what one page may have open once (a sheet, the board's reads) is open once.
@@ -11,10 +11,8 @@ import { DestinationSchema, type Destination } from '@shared/ipc/schema/layout';
 import { escapeTaker } from '../destination/escape';
 import { PageBody } from '../destination/DestinationPage';
 import type { PanelTool, PanelToolContext } from '../panel/tool';
-import { ProjectTitle } from '../projects/ProjectTitle';
 import { PullIcon } from '../pulls/icons';
 import { useLayout } from '../stores/layout';
-import type { GroupKey } from '../triage/places';
 import { ArtifactsIcon, CustomizeIcon, FleetIcon, ProjectsIcon } from '../ui/workspace-icons';
 import { fleetBack, fleetLeftOf } from '../fleet-page/left';
 import { PAGES } from './copy';
@@ -96,25 +94,17 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   }, [covered, ctx.focusRequest, state]);
 
   if (covered) return null;
-  const project = to.kind === 'projects' ? to.project : undefined;
-  const back = project === undefined ? null : START.projects;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || (back === null && kind !== 'taskBoard') || !event.currentTarget.contains(event.target as Node)) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || kind !== 'taskBoard' || !event.currentTarget.contains(event.target as Node)) return;
     const taker = escapeTaker(event.target, event.nativeEvent);
     if (taker === 'own') return;
     if (taker === 'field') event.currentTarget.focus({ preventScroll: true });
-    else if (back !== null) place.go(back);
     else if (!fleetBack(fleetLeftOf(state.id))) return;
     event.preventDefault();
   };
   return (
     <PagePlaceContext.Provider value={place}>
       <div ref={box} tabIndex={-1} data-page-tab={kind} onKeyDown={onKeyDown} onScrollCapture={onScroll} {...held} className="@container/page-tab flex h-full min-h-0 min-w-0 flex-col bg-bg text-ui text-fg outline-none">
-        {back !== null && (
-          <div data-page-back="" className="flex h-10 shrink-0 items-center border-b border-border px-1.5">
-            <ProjectTitle project={project as GroupKey} onBack={() => place.go(back)} />
-          </div>
-        )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <PageBody destination={to} />
         </div>

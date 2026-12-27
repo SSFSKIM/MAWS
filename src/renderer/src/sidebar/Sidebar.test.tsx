@@ -878,6 +878,7 @@ describe('listed rows from another machine', () => {
         ['Snooze…', false, ''],
         ['Complete', false, ''],
         ['Archive', true, 'Can’t archive on Studio yet. Update MAWS on Studio and try again.'],
+        ['Move to a project', false, ''],
         ['Rename…', true, 'Can’t rename on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork', true, 'Can’t fork on Studio yet. Update MAWS on Studio and try again.'],
       ]);

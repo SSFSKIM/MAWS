@@ -1,0 +1,110 @@
+// A session's status, over the right of the Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "A
+// session's status, at the side"): what it said since the person looked, what it waits for, where its work stands, and
+// what they can do about it without opening it. Looking is not reading: nothing here shows the session or marks it read
+// but a message whose end was before them (./Said.tsx); Open does. What is long scrolls, and the reply stays in sight.
+import { useRef } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
+import { useMachineMark } from '../../app/machine-mark';
+import { STATUS } from '../../projects/copy';
+import { openSessionTab } from '../../projects/open';
+import { ReplyField } from '../../projects/ReplyField';
+import { useAgents, useTitle, useWhen } from '../../projects/session-words';
+import { placeWords } from '../../sessions/gone-folder';
+import { PRIMARY, SECONDARY } from '../../sessions/ui';
+import { useSessions } from '../../stores/sessions';
+import { archive, complete, wake } from '../../triage/acts';
+import { ACT_KEYS, ACT_WORDS } from '../../triage/copy';
+import type { Listing } from '../../triage/places';
+import { PlaceMark } from '../../triage/PlaceMark';
+import { openSnoozeMenu } from '../../triage/SnoozeMenu';
+import { useGroupNames, useListing } from '../../triage/use-places';
+import { NamedGlyph } from '../../ui/glyph';
+import { CloseIcon } from '../../ui/icons';
+import { BLOCKS } from '../blocks/copy';
+import { useChannelNames, useTeamWords } from '../blocks/RowCard';
+import { useStateWords } from '../blocks/state';
+import { useFleetLeftHere } from '../left';
+import { SIDE } from './copy';
+import { Said } from './Said';
+import { Waits } from './Waits';
+import { WorkStands } from './WorkStands';
+
+export function SessionStatus({ id }: { id: AppSessionId }) {
+  const listing = useListing(id);
+  return listing === undefined ? null : <Status listing={listing} />;
+}
+
+function Status({ listing }: { listing: Listing }) {
+  const { id, placed, group } = listing;
+  const left = useFleetLeftHere();
+  const scroller = useRef<HTMLDivElement>(null);
+  const title = useTitle(id);
+  const state = useStateWords(listing);
+  const when = useWhen(listing);
+  const project = useGroupNames()(group);
+  return (
+    <aside
+      aria-label={STATUS.region}
+      data-fleet-status={id}
+      className="absolute inset-y-0 right-0 z-20 flex w-[min(560px,92%)] flex-col border-l border-border bg-bg shadow-(--shadow-float)"
+    >
+      <header className="flex shrink-0 items-start gap-2.5 px-[22px] pt-4 pb-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-[17px] leading-[22px] font-semibold text-fg [overflow-wrap:anywhere]">{title}</h2>
+          <p className="m-0 mt-1 flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-muted">
+            <PlaceMark listing={listing} />
+            <span className="min-w-0 truncate">{[state, when, project].filter(Boolean).join(' · ')}</span>
+          </p>
+        </div>
+        <NamedGlyph label={STATUS.close} shortcut="Esc" onClick={() => left.setState({ status: null })}><CloseIcon className="size-4" /></NamedGlyph>
+      </header>
+      <div ref={scroller} data-status-scroll="" className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-[22px] pb-4">
+        <Said listing={listing} scroller={scroller}><Waits listing={listing} title={title} /></Said>
+        <WorkStands id={id} />
+        <Facts listing={listing} />
+      </div>
+      <footer className="flex shrink-0 flex-col gap-2.5 border-t border-border px-[22px] pt-3 pb-4">
+        <ReplyField id={id} title={title} waits={placed.why === 'blocked'} />
+        <Acts listing={listing} />
+      </footer>
+    </aside>
+  );
+}
+
+/** What is so of it now, in one line that wraps. */
+function Facts({ listing }: { listing: Listing }) {
+  const { id } = listing;
+  const agents = useAgents(id);
+  const team = useTeamWords(listing);
+  const channels = useChannelNames(id);
+  const mac = useMachineMark(id);
+  const branch = useSessions((s) => {
+    const record = s.records.get(id);
+    return record === undefined ? null : placeWords(record);
+  });
+  const facts = [agents > 0 ? BLOCKS.agents(agents) : SIDE.noSubagents, team, branch, ...channels.map((name) => `# ${name}`), BLOCKS.on(mac.name)];
+  return (
+    <p data-status-facts="" className="m-0 flex flex-wrap gap-x-3.5 gap-y-1 text-ui-sm text-fg-muted">
+      {facts.map((fact, n) => fact !== null && <span key={n} className="[overflow-wrap:anywhere]">{fact}</span>)}
+      {mac.words !== null && <span className="text-warning">{mac.words}</span>}
+    </p>
+  );
+}
+
+function Acts({ listing: { id, placed: { place } } }: { listing: Listing }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={(event) => openSessionTab(id, event.metaKey)} className={PRIMARY}>{STATUS.open}</button>
+      {place === 'snoozed' || place === 'completed' ? (
+        <button type="button" onClick={() => void wake(id)} className={SECONDARY}>{place === 'snoozed' ? ACT_WORDS.wake : ACT_WORDS.reopen}</button>
+      ) : (
+        <button type="button" aria-haspopup="menu" aria-keyshortcuts="Control+S" title={ACT_KEYS.snooze} onClick={(event) => openSnoozeMenu(id, event.currentTarget)} className={SECONDARY}>{ACT_WORDS.snooze}</button>
+      )}
+      {place === 'completed' ? (
+        <button type="button" onClick={() => void archive(id)} className={SECONDARY}>{ACT_WORDS.archive}</button>
+      ) : (
+        <button type="button" aria-keyshortcuts="Control+X" title={ACT_KEYS.complete} onClick={() => void complete(id)} className={SECONDARY}>{ACT_WORDS.complete}</button>
+      )}
+    </div>
+  );
+}

@@ -4,7 +4,7 @@
 //
 // A session's (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): the opens, then what the
 // person does with it whoever runs it (Snooze…, Complete, or the way back; Move to Working for one that only wrote to
-// them; Archive), then the rest of its actions (`sessionActionsFor`; another machine's, `remoteSessionActions`), read and
+// them; Archive), then its team, its project and its channels (`TeamMenuItems`), then the rest of its actions (`sessionActionsFor`; another machine's, `remoteSessionActions`), read and
 // unread, Keep running, Share and Add owner…. A session held by a terminal or a background job offers no action on its
 // record (D-12). A listed session opens through its lane's opener. An act that can't work on the session's machine is
 // drawn refused, with the reason.
@@ -49,6 +49,7 @@ import { archive, complete, moveToWorking, wake } from '../triage/acts';
 import { ACT_KEYS, ACT_WORDS } from '../triage/copy';
 import { openSnoozeMenu } from '../triage/SnoozeMenu';
 import { useListing } from '../triage/use-places';
+import { TeamMenuItems } from '../fleet-page/acts/MenuItems';
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { RefusedMenuItem } from '../ui/refused-menu-item'; // board ticket 815
 
@@ -133,6 +134,8 @@ function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: 
       <Rule />
       <PlaceItems appSessionId={appSessionId} row={row} />
       {actions.includes('archive') && <ArchiveItem appSessionId={appSessionId} />}
+      <Rule />
+      <TeamMenuItems id={appSessionId} />
       <Rule />
       {rest.map(item)}
       {record !== undefined && <Item onSelect={() => void setSessionUnread(appSessionId, !record.unread)}>{record.unread ? READING.markRead : READING.markUnread}</Item>}

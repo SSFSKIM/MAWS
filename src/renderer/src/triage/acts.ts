@@ -6,6 +6,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput } from '@shared/ipc/schema';
 import { COVERS_NOTHING, type Triage } from '@shared/triage/state';
+import { membersOf } from '../fleet-page/roster';
 import { ipc } from '../ipc/client';
 import { registerWindowUndo } from '../keymap/edit-claimants';
 import { openDialog } from '../sessions/dialogs';
@@ -14,7 +15,7 @@ import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { titleOf, TOLD } from './copy';
 import { coveredNow, inputOf, placesStore } from './places';
-import { applyEntry, keyOf, useTriage } from './store';
+import { applyEntries, applyEntry, keyOf, useTriage } from './store';
 
 export interface Undo { title: string; back(): Promise<boolean> } // false: it had changed since
 const UNDO_MAX = 20;
@@ -35,6 +36,11 @@ async function takeBack(undo: Undo): Promise<void> {
 }
 /** Says what was done, with an Undo that ⌘Z runs too, for an act on the lists that is made elsewhere (removing projects). */
 export const sayUndoable = (text: string, undo: Undo): void => void say(text, remember(undo));
+/** The same Undo, as the button of a toast that is the act's own and is said again as more of it is known. */
+export function undoable(undo: Undo): { label: string; run(): void } {
+  remember(undo);
+  return { label: TOLD.undo, run: () => void takeBack(undo) };
+}
 /** ⌘Z: the last act still to undo; false with none. */
 export function undoLast(): boolean {
   const last = undos.at(-1);
@@ -144,6 +150,69 @@ export function sayArchived(id: AppSessionId, title: string): void {
       return true;
     },
   }));
+}
+
+// What waits for the person stays where they see it: a question, an error, a snooze that ran out; not what was only said
+const waits = (id: AppSessionId): boolean => {
+  const placed = placesStore.getState().of.get(id)?.placed;
+  return placed?.place === 'attention' && placed.why !== 'addressed';
+};
+/** Those a team's completion takes: its lead and the members in Working, as they stand now, and none that waits for the person. */
+export function teamToComplete(lead: AppSessionId): AppSessionId[] {
+  const { of } = placesStore.getState();
+  return [...(waits(lead) ? [] : [lead]), ...membersOf(of, lead).filter((id) => of.get(id)?.placed.place === 'working')];
+}
+
+/** Completes a whole team, as one write that covers what was open at the press, with one Undo for all of it. */
+export async function completeTeam(lead: AppSessionId): Promise<boolean> {
+  const title = titleOf(lead);
+  if (useTriage.getState().unavailable) {
+    fail(TOLD.older);
+    return false;
+  }
+  const ids = teamToComplete(lead);
+  const stays = waits(lead);
+  if (ids.length === 0) {
+    say(TOLD.teamStays(title));
+    return false;
+  }
+  const at = new Date().toISOString();
+  const sessions = ids.map((id) => ({ session: keyOf(id, ipc.localMachine), covers: coveredNow(id), standing: standingOf(id) }));
+  const ends = ids.map((id, n) => useTriage.getState().begin(id, { state: 'completed', until: null, at, covers: sessions[n]!.covers }));
+  const made = (async () => {
+    const result = await ipc.invoke('triage.completeAll', { sessions });
+    if (result.ok) applyEntries(result.value.entries, ipc);
+    for (const end of ends) end();
+    return result;
+  })();
+  const taken = made.then((result) => result.ok);
+  for (const id of ids) underway.set(id, taken);
+  const result = await made;
+  for (const id of ids) if (underway.get(id) === taken) underway.delete(id);
+  if (!result.ok) {
+    fail(result.error.code === 'unknown_command' ? TOLD.older : result.error.message);
+    return false;
+  }
+  const acts = result.value.entries.map(({ session, revision }) => ({ session, revision }));
+  const text = TOLD.teamCompleted(title, ids.length - (stays ? 0 : 1), stays);
+  if (acts.length === 0) {
+    say(text);
+    return true;
+  }
+  say(text, remember({
+    title,
+    back: async () => {
+      const undone = await ipc.invoke('triage.undoAll', { acts });
+      if (!undone.ok) {
+        fail(undone.error.message);
+        return true; // said already
+      }
+      applyEntries(undone.value.entries, ipc);
+      if (!undone.value.undone) say(TOLD.teamChanged(title));
+      return true;
+    },
+  }));
+  return true;
 }
 
 const isCompleted = (id: AppSessionId): boolean => placesStore.getState().of.get(id)?.placed.place === 'completed';

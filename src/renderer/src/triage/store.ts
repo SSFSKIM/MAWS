@@ -66,7 +66,8 @@ export function keptOf({ session, ...kept }: TriageEntry, local: MachineRef): { 
   return { id: idOf(session, local), kept };
 }
 
-export const applyEntry = (entry: TriageEntry, client: Pick<MawsBridge, 'localMachine'>): void => useTriage.getState().apply([keptOf(entry, client.localMachine)]);
+export const applyEntries = (entries: readonly TriageEntry[], client: Pick<MawsBridge, 'localMachine'>): void => useTriage.getState().apply(entries.map((entry) => keptOf(entry, client.localMachine)));
+export const applyEntry = (entry: TriageEntry, client: Pick<MawsBridge, 'localMachine'>): void => applyEntries([entry], client);
 
 const isOlder = (result: CommandResult<'triage.list'>): boolean => !result.ok && result.error.code === 'unknown_command';
 

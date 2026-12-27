@@ -26,8 +26,6 @@ import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
 import { FleetBar } from '../fleet-page/FleetBar';
 import { PageAsTab } from '../pages/ways';
-import { ProjectTitle } from '../projects/ProjectTitle';
-import type { GroupKey } from '../triage/places';
 import { useShellGeometry, useShellView } from './shell-view';
 import { useZoom } from '../stores/zoom'; // UX wave U6b-5b
 import { useSlot } from './slots';
@@ -104,7 +102,6 @@ export function Toolbar() {
 // UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
 // draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
-  if (destination.kind === 'projects' && destination.project !== undefined) return <ProjectTitle project={destination.project as GroupKey} headingId={PAGE_TITLE_ID} />;
   const name = DESTINATION.names[destination.kind];
   if (destination.kind === 'taskBoard') {
     return (

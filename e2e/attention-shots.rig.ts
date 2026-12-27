@@ -115,13 +115,13 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   'projects-row-pointed': async (page) => {
     if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
     await openList(page);
-    await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').first().hover();
+    await page.locator('[data-block]').getByRole('grid', { name: 'Needs attention' }).getByRole('row').first().hover();
   },
   'projects-list': (page) => openList(page),
   'projects-list-open': async (page) => {
     await openList(page);
     for (const name of [/^Quiet for 3 days/, /^Snoozed/]) {
-      const fold = page.locator('[data-project-list]').getByRole('button', { name });
+      const fold = page.locator('[data-block]').getByRole('button', { name });
       if ((await fold.count()) > 0 && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
     }
     await away(page);
@@ -130,7 +130,7 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   'projects-status-wrote': (page) => look(page, 1),
   'projects-status-runs': async (page) => {
     await openList(page);
-    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().click();
+    await page.locator('[data-block]').getByRole('grid', { name: 'Working' }).getByRole('row').first().click();
     await away(page);
   },
   // a row on its way to Snoozed, in a list with none
@@ -139,19 +139,18 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     // The page's own drag events: the system's drag follows the desktop's pointer, and the headings that come with it move
     // under one that is elsewhere
     const carried = await page.evaluateHandle(() => new DataTransfer());
-    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().dispatchEvent('dragstart', { dataTransfer: carried });
-    const heading = page.locator('[data-project-list]').getByRole('button', { name: /^Snoozed/ });
+    await page.locator('[data-block]').getByRole('grid', { name: 'Working' }).getByRole('row').first().dispatchEvent('dragstart', { dataTransfer: carried });
+    const heading = page.locator('[data-block]').getByRole('button', { name: /^Snoozed/ });
     await heading.dispatchEvent('dragover', { dataTransfer: carried });
-    await expect(heading).toHaveAttribute('data-drop', 'true');
   },
-  // the first wait of a project comes while the pointer is in its list: no row moves, and the corner says so
+  // the first wait of a project comes while the pointer is in its block: no row moves, and its head counts it
   'projects-new': async (page) => {
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.dispatchEvent(new Event('dragend')));
     await openList(page, 'canvas');
-    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().hover();
+    await page.locator('[data-block]').getByRole('grid', { name: 'Working' }).getByRole('row').first().hover();
     failNow('Snap to grid while dragging several shapes that do not share an edge');
-    await expect(page.getByText('1 new', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-block]').getByText('1 needs you')).toBeVisible({ timeout: 20_000 });
   },
 };
 const DENSE_ONLY = new Set(['projects-drop', 'projects-new']); // of a project the other set does not have
@@ -167,14 +166,14 @@ async function openGrid(page: Page) {
 async function openList(page: Page, project = 'orchard') {
   await openGrid(page);
   await page.getByRole('button', { name: new RegExp(`^${project},`) }).click();
-  await expect(page.locator('[data-project-list]')).toBeVisible();
+  await expect(page.locator('[data-block]')).toBeVisible();
   await away(page);
 }
 async function look(page: Page, at: number) {
   await openList(page);
-  await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').nth(at).click();
-  await expect(page.locator('[data-session-status]')).toBeVisible();
-  if (at === 1) await expect(page.locator('[data-session-status] [data-unread]'), 'its message, whole').toBeVisible();
+  await page.locator('[data-block]').getByRole('grid', { name: 'Needs attention' }).getByRole('row').nth(at).click();
+  await expect(page.locator('[data-fleet-status]')).toBeVisible();
+  if (at === 1) await expect(page.locator('[data-fleet-status] [data-unread]'), 'its message, whole').toBeVisible();
   await away(page);
 }
 /** The pointer over nothing, so no row is drawn pointed at. */
@@ -193,7 +192,7 @@ async function resize(maws: MawsLaunch, width: number, height: number) {
 // it is put there before each picture and the picture is taken again if it was gone by the end of it
 const POINTED: Record<string, { row(page: Page): Locator; card: boolean }> = {
   'sidebar-hover': { row: (page) => sidebarOf(page).locator('[data-kind="session"]').nth(1), card: true },
-  'projects-row-pointed': { row: (page) => page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').first(), card: false },
+  'projects-row-pointed': { row: (page) => page.locator('[data-block]').getByRole('grid', { name: 'Needs attention' }).getByRole('row').first(), card: false },
 };
 async function shoot(page: Page, scene: string, path: string) {
   const settled = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));

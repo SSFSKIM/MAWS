@@ -1,6 +1,6 @@
 // The Projects page as a person uses it (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The Projects
-// page and one project's list"): the grid, taking projects out of it and back, and one project's list of sessions.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// page and one project's list"): the grid, taking projects out of it and back, and the way to a project's sessions.
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -10,7 +10,7 @@ import { bareOf } from '@shared/machine/address';
 import { digest, item, project, record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
-import { registerSessionActions } from '../sessions/actions';
+import { useFleetLeft } from '../fleet-page/left';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
@@ -19,19 +19,14 @@ import { useNotices } from '../stores/notices';
 import { resetShellStores } from '../test-support/shell-stores';
 import { undoLast } from '../triage/acts';
 import { selectFiling } from '../triage/places';
-import { SnoozeMenuHost } from '../triage/SnoozeMenu';
 import { useTriage } from '../triage/store';
 import { ProjectsView } from './ProjectsView';
-import { ProjectTitle } from './ProjectTitle';
-import { clearReplies } from './reply';
-import { clearUnread } from './unread';
 
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 const pid = (name: string) => at(name as ProjectId);
 const sid = (name: string) => at(name as AppSessionId);
 const place = (name: string, over: Partial<ProjectRecord> = {}): ProjectRecord => project(pid(name), 0, { name, directory: `/Users/me/code/${name}`, ...over });
-const offs: (() => void)[] = [];
 let fake: ReturnType<typeof fakeClient>;
 
 interface Held { name: string; in: string | null; ago: number; over?: Partial<SessionRecord>; phase?: 'working' | 'idle'; line?: string }
@@ -51,23 +46,13 @@ const keyOf = (name: string) => selectFiling(useSessions.getState(), useTriage.g
 function Page() {
   const destination = useLayout((s) => s.destination);
   const open = destination?.kind === 'projects' ? destination.project : undefined;
-  return (
-    <>
-      {open !== undefined && <ProjectTitle project={open as never} headingId="t" />}
-      <ProjectsView project={open} />
-    </>
-  );
+  return <ProjectsView project={open} />;
 }
 const card = (name: RegExp) => screen.getByRole('button', { name });
-const row = (name: RegExp) => screen.getByRole('row', { name });
 const cardNames = (list: string) => within(screen.getByRole('list', { name: list })).getAllByRole('button').filter((b) => b.hasAttribute('data-project-card')).map((b) => b.getAttribute('aria-label')!.split(',')[0]);
-const status = () => screen.queryByRole('complementary', { name: 'Session status' });
-const marks = () => fake.calls.filter((call) => !/session\.events|attention\.|layout\./.test(call));
 
 beforeEach(() => {
   resetShellStores();
-  clearReplies();
-  clearUnread();
   fake = fakeClient();
   window.maws = fake.client as unknown as PreloadBridge;
   act(() => useLayout.getState().openDestination({ kind: 'projects' }));
@@ -75,7 +60,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   act(() => closeDialog());
-  offs.splice(0).forEach((off) => off());
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
@@ -185,172 +169,18 @@ describe('the grid', () => {
   });
 });
 
-describe('a project’s list', () => {
-  const orchard = (sessions: Held[]) => {
-    hold([place('orchard'), place('other')], sessions);
-    offs.push(registerSessionActions());
-  };
-  const openList = () => act(() => useLayout.getState().openDestination({ kind: 'projects', project: keyOf('orchard') }));
-
-  it('opens from its card, takes the keyboard, and gives it back to the card', async () => {
-    const user = userEvent.setup();
-    orchard([{ name: 'new-layout', in: 'orchard', ago: 1 }]);
-    render(<Page />);
-    act(() => card(/^orchard/).focus());
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('orchard');
-    expect(screen.getByText('~/code/orchard')).toBeTruthy();
-    expect(document.activeElement).toBe(row(/^new-layout/));
-    await user.click(screen.getByRole('button', { name: 'All projects' }));
-    expect(document.activeElement).toBe(card(/^orchard/));
+it('opens a project’s sessions as its block on the Fleet page, from its card and from a list stored by an earlier build', async () => {
+  const user = userEvent.setup();
+  hold([place('orchard')], [{ name: 'new-layout', in: 'orchard', ago: 1 }]);
+  const view = render(<Page />);
+  const opened = () => [useLayout.getState().destination, useFleetLeft.getState().part, useFleetLeft.getState().block];
+  await user.click(card(/^orchard/));
+  expect(opened()).toEqual([{ kind: 'taskBoard', task: null }, 'fleet', keyOf('orchard')]);
+  view.unmount();
+  act(() => {
+    useFleetLeft.setState({ part: 'messages', block: null });
+    useLayout.getState().openDestination({ kind: 'projects', project: keyOf('orchard') });
   });
-
-  it('puts its sessions under their places, folds Quiet inside Snoozed, and leaves out a place with none', async () => {
-    const user = userEvent.setup();
-    orchard([
-      { name: 'asks', in: 'orchard', ago: 1 },
-      { name: 'open', in: 'orchard', ago: 2 },
-      { name: 'later', in: 'orchard', ago: 3 },
-      { name: 'still', in: 'orchard', ago: 24 * 5 },
-      { name: 'elsewhere', in: 'other', ago: 1 },
-    ]);
-    asks('asks', 'Which one?');
-    put('later', 'snoozed', Date.now() + 5 * HOUR);
-    openList();
-    render(<Page />);
-    expect(screen.getAllByRole('grid').map((grid) => grid.getAttribute('aria-label'))).toEqual(['Needs attention', 'Working', 'Snoozed']);
-    expect(screen.getAllByRole('row').map((one) => one.getAttribute('aria-label')!.split(',')[0])).toEqual(['asks', 'open', 'later']);
-    expect(row(/^asks/).getAttribute('aria-label')).toContain('Needs attention, Which one?');
-    const quiet = screen.getByRole('button', { name: /^Quiet for 3 days/ });
-    expect(quiet.getAttribute('aria-expanded')).toBe('false');
-    await user.click(quiet);
-    expect(row(/^still/)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: /^Working/ }));
-    expect(screen.queryByRole('row', { name: /^open/ })).toBeNull();
-  });
-
-  it('shows a selected session’s status and marks nothing; Enter opens it', async () => {
-    const user = userEvent.setup();
-    orchard([{ name: 'first', in: 'orchard', ago: 1, line: 'All tests pass', over: { branch: 'faster-lists' } }, { name: 'second', in: 'orchard', ago: 2 }]);
-    openList();
-    render(<Page />);
-    expect(status()).toBeNull();
-    await user.click(row(/^first/));
-    expect(row(/^first/).getAttribute('aria-selected')).toBe('true');
-    expect(within(status()!).getByRole('heading', { name: 'first' })).toBeTruthy();
-    expect(within(status()!).getByText('All tests pass')).toBeTruthy();
-    expect(within(status()!).getByText('faster-lists')).toBeTruthy();
-    act(() => row(/^first/).focus());
-    await user.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(row(/^second/));
-    expect(within(status()!).getByRole('heading', { name: 'second' })).toBeTruthy();
-    expect(useLayout.getState().destination?.kind).toBe('projects');
-    expect(marks()).toEqual([]);
-    await user.keyboard('{Enter}');
-    expect(useLayout.getState().destination).toBeNull();
-    expect(useLayout.getState().main.panes[0]!.activeTabId).toContain('second');
-  });
-
-  it('closes the status by Esc with the keyboard on its row, and keeps a reply that was being written', async () => {
-    const user = userEvent.setup();
-    orchard([{ name: 'first', in: 'orchard', ago: 1 }, { name: 'second', in: 'orchard', ago: 2 }]);
-    openList();
-    render(<Page />);
-    await user.click(row(/^first/));
-    await user.type(screen.getByRole('textbox', { name: 'Reply to first' }), 'Use the second one');
-    await user.keyboard('{Escape}');
-    expect(status()).toBeNull();
-    expect(document.activeElement).toBe(row(/^first/));
-    await user.click(row(/^second/));
-    expect(screen.getByRole('textbox', { name: 'Reply to second' })).toHaveProperty('value', '');
-    await user.click(row(/^first/));
-    expect(screen.getByRole('textbox', { name: 'Reply to first' })).toHaveProperty('value', 'Use the second one');
-  });
-
-  it('says who holds a session that takes no reply here', async () => {
-    const user = userEvent.setup();
-    orchard([{ name: 'held', in: 'orchard', ago: 1, over: { holder: { kind: 'terminal', pid: 12, tty: null } as SessionRecord['holder'] } }]);
-    openList();
-    render(<Page />);
-    await user.click(row(/^held/));
-    expect(within(status()!).queryByRole('textbox')).toBeNull();
-    expect(within(status()!).getByText(/^Held by .* Reply there, or open it to take it over\.$/)).toBeTruthy();
-  });
-
-  it('hands the keyboard to the next row when the row it is on goes', () => {
-    orchard([{ name: 'first', in: 'orchard', ago: 1 }, { name: 'second', in: 'orchard', ago: 2 }]);
-    openList();
-    render(<Page />);
-    act(() => row(/^first/).focus());
-    act(() => useSessions.setState((s) => ({ records: new Map([...s.records].filter(([id]) => id !== sid('first'))) })));
-    expect(document.activeElement).toBe(row(/^second/));
-  });
-
-  it('goes back to the grid when its project is taken out of MAWS', async () => {
-    orchard([{ name: 'first', in: 'orchard', ago: 1 }]);
-    openList();
-    render(<Page />);
-    act(() => useSessions.setState((s) => ({ projects: new Map([...s.projects].map(([id, p]) => [id, id === pid('orchard') ? { ...p, hidden: true } : p])) })));
-    await waitFor(() => expect(useLayout.getState().destination).toEqual({ kind: 'projects' }));
-  });
-
-  const list = () => document.querySelector<HTMLElement>('[data-project-list]')!;
-  const heading = (name: string) => screen.queryByRole('button', { name: new RegExp(`^${name}`) });
-  const under = (name: string) => within(screen.getByRole('grid', { name })).getAllByRole('row').map((one) => one.getAttribute('aria-label')!.split(',')[0]);
-  const lift = async (name: RegExp) => {
-    const data = new Map<string, string>();
-    const dataTransfer = { types: [] as string[], effectAllowed: '', dropEffect: '', setData: (type: string, value: string) => void (data.set(type, value), dataTransfer.types.push(type)), getData: (type: string) => data.get(type) ?? '' };
-    fireEvent.dragStart(row(name), { dataTransfer });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    return dataTransfer;
-  };
-
-  it('says that a session comes to need the person while the pointer is in the list, moves no row, and lists it once they leave', () => {
-    orchard([{ name: 'first', in: 'orchard', ago: 1 }, { name: 'second', in: 'orchard', ago: 2 }]);
-    openList();
-    render(<Page />);
-    fireEvent.pointerEnter(list());
-    asks('second', 'Which one?');
-    expect(under('Working')).toEqual(['first', 'second']);
-    expect(screen.getByRole('heading', { level: 2, name: 'Needs attention 1 1 new' })).toBeTruthy();
-    fireEvent.pointerLeave(list());
-    expect([under('Needs attention'), under('Working')]).toEqual([['second'], ['first']]);
-    fireEvent.pointerEnter(list());
-    asks('first', 'And this?');
-    expect(heading('Needs attention')!.textContent).toBe('Needs attention21 new');
-    expect(under('Needs attention')).toEqual(['second']);
-  });
-
-  it('takes a dragged row on a heading, an empty one that could take it shown for as long as it is dragged', async () => {
-    orchard([{ name: 'asks', in: 'orchard', ago: 1 }, { name: 'open', in: 'orchard', ago: 2 }]);
-    asks('asks', 'Which one?');
-    openList();
-    render(<Page />);
-    const carried = await lift(/^open/);
-    expect([carried.types, carried.getData('application/x-maws-session')]).toEqual([['application/x-maws-session'], sid('open')]);
-    expect(heading('Snoozed')).toBeTruthy();
-    const completed = heading('Completed')!;
-    fireEvent.dragOver(completed, { dataTransfer: carried });
-    expect(completed.dataset.drop).toBe('true');
-    fireEvent.drop(completed, { dataTransfer: carried });
-    await waitFor(() => expect(under('Completed')).toEqual(['open']));
-    expect(heading('Snoozed')).toBeNull();
-    // Working would refuse one that waits for an answer, so it is not offered
-    await lift(/^asks/);
-    expect([heading('Working'), heading('Snoozed') !== null]).toEqual([null, true]);
-    fireEvent.dragEnd(row(/^asks/));
-    expect(heading('Snoozed')).toBeNull();
-  });
-
-  it('opens the snooze menu from a row’s own context menu, with no copy of it in the sidebar, and gives the row the keyboard back', async () => {
-    const user = userEvent.setup();
-    orchard([{ name: 'first', in: 'orchard', ago: 1 }]);
-    openList();
-    render(<><Page /><SnoozeMenuHost /></>);
-    fireEvent.contextMenu(row(/^first/));
-    await user.click(await screen.findByRole('menuitem', { name: /^Snooze…/ }));
-    expect(await screen.findByRole('dialog', { name: 'Snooze first' })).toBeTruthy();
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(document.activeElement).toBe(row(/^first/)));
-  });
+  render(<Page />);
+  expect(opened()).toEqual([{ kind: 'taskBoard', task: null }, 'fleet', keyOf('orchard')]);
 });

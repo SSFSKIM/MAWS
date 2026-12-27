@@ -1,7 +1,6 @@
-// The words of the Projects page and one project's list (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md).
+// The words of the Projects page, of the field that starts a session of a project, and of a reply to one
+// (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md).
 import type { Counts } from '../triage/groups';
-
-const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 
 export const PROJECTS = {
   search: 'Search projects',
@@ -35,11 +34,7 @@ export const needWords = (n: number): string => (n === 1 ? 'needs you' : 'need y
 export const countWords = ({ attention, working, snoozed }: Counts, quiet: number): string[] =>
   [attention > 0 && `${attention} ${needWords(attention)}`, working > 0 && `${working} working`, snoozed > 0 && `${snoozed} snoozed`, quiet > 0 && `${quiet} quiet`].filter((part) => part !== false);
 
-export const LIST = {
-  back: 'All projects',
-  empty: 'No sessions here yet.',
-  showMore: (n: number) => `Show ${n} more`,
-  agents: (n: number) => `${many(n, 'subagent')} running`,
+export const START = {
   start: (name: string) => `Start a session in ${name}`,
   startChat: 'Start a chat with no project',
   startNow: 'Start',
@@ -67,9 +62,4 @@ export const STATUS = {
   unsure: 'It may already have arrived. Open the session to see before you send it again.',
   notSent: 'The reply was not sent',
   noReply: (held: string, waits: boolean) => `${held}. ${waits ? 'Answer it' : 'Reply'} there, or open it to take it over.`,
-  subagents: 'Subagents',
-  noSubagents: 'None running',
-  running: (n: number) => `${n} running`,
-  branch: 'Branch',
-  machine: 'Machine',
 } as const;

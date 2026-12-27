@@ -1,10 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { at } from '../../../../test/support/machine';
-import { resetShellStores } from '../test-support/shell-stores';
-import type { Listing } from '../triage/places';
-import { useTriage } from '../triage/store';
+import { at } from '../../../../../test/support/machine';
+import { resetShellStores } from '../../test-support/shell-stores';
+import type { Listing } from '../../triage/places';
+import { useTriage } from '../../triage/store';
 import { useHeldPlacement, type Hold } from './order';
 
 const id = (name: string) => at(name as AppSessionId);

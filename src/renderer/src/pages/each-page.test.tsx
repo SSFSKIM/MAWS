@@ -65,20 +65,13 @@ afterEach(() => {
 });
 
 describe('Projects', () => {
-  it('goes to a project’s list and back in the tab, and finds the grid searched as it was left', async () => {
+  it('is searched as it was left, from behind another tab too', async () => {
     const user = userEvent.setup();
     const first = tab('projects');
     await user.type(screen.getByRole('searchbox'), 'orch');
-    await user.click(await screen.findByRole('button', { name: /^orchard,/ }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'orchard' })).toBeTruthy();
-    expect(stored('projects')).toEqual({ at: { kind: 'projects', project: expect.stringContaining('orchard') } });
-    expect(layout().destination, 'the page was not opened').toBeNull();
-    await user.click(screen.getByRole('button', { name: 'All projects' }));
-    expect(stored('projects')).toEqual({ at: { kind: 'projects' } });
-    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('orch');
     first.unmount();
     tab('projects');
-    expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'from behind another tab too').toBe('orch');
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('orch');
   });
 
   it('takes the page’s search with it from the control on the page', async () => {
