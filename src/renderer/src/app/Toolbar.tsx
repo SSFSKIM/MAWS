@@ -57,7 +57,6 @@ const LEADING_CONTROLS = 28 + 12;
 const leadingFloor = (zoom: number) => Math.ceil(LIGHTS_CLEAR_PT / zoom) + LEADING_CONTROLS;
 
 export function Toolbar() {
-  const sidebar = useLayout((s) => s.regions.sidebar);
   const geometry = useShellGeometry();
   const overlay = useShellView((s) => s.sidebarOverlay);
   const tab = useLayout((s) => activeTab(s.main));
