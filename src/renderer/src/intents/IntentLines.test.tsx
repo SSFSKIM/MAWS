@@ -6,13 +6,18 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { lightOf, marksApart } from '@shared/graph/light-event';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { item, T0 } from '../../../../test/support/builders';
+import { item, record, T0 } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
+import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
+import { useRemoteLaneB } from '../lane-b/remote-session';
 import { useAttention } from '../stores/attention';
+import { handing } from '../stores/intents';
+import { useLaneA } from '../stores/lane-a';
 import { useNotices } from '../stores/notices';
 import { resetQueueStore, useQueueStore } from '../stores/queue';
+import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type TranscriptEntry } from '../stores/transcript';
 import { resetShellStores } from '../test-support/shell-stores';
 import { applyEvents, createState } from '../transcript/model/reduce';
@@ -23,6 +28,7 @@ import { IntentLines } from './IntentLines';
 
 const S = at('app-s' as AppSessionId);
 const ID = '00000000-0000-4000-8000-000000000001';
+const OTHER = '00000000-0000-4000-8000-000000000002';
 const UUID = '11111111-1111-4111-8111-111111111111';
 let fake: FakeClient;
 let off: () => void;
@@ -57,7 +63,7 @@ const buttons = () => within(line() as HTMLElement).queryAllByRole('button').map
 function conversation(uuids: string[], phase = 'live') {
   const b = builder();
   for (const uuid of uuids) b.turn(uuid);
-  useTranscriptStore.setState({ entries: { [S]: { phase, rows: [], state: applyEvents(createState(null, null), b.events) } as unknown as TranscriptEntry } });
+  useTranscriptStore.setState({ entries: { [S]: { phase, rows: [], state: applyEvents(createState(null, null), b.events) } as unknown as TranscriptEntry }, attached: () => true });
 }
 
 describe('a line', () => {
@@ -144,6 +150,53 @@ describe('a line', () => {
     expect(line()).toBeNull();
   });
 
+  // the defect: the wait runs on while the machine is out of reach, and the words go before anyone could see their row
+  it('of a message with no row yet stays while its machine’s view is not current, however long, and counts anew after', async () => {
+    const view = (state: 'current' | 'behind') => useRemoteLaneB.setState({ views: new Map([[S, { state } as never]]) });
+    conversation([]);
+    view('current');
+    await load({ id: ID, stands: 'landed', messageUuid: UUID });
+    await act(() => vi.advanceTimersByTimeAsync(NO_ROW_MS - 1_000));
+    act(() => view('behind'));
+    await act(() => vi.advanceTimersByTimeAsync(NO_ROW_MS * 2));
+    expect(line()).not.toBeNull();
+    act(() => view('current'));
+    await act(() => vi.advanceTimersByTimeAsync(NO_ROW_MS - 1));
+    expect(line()).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(line()).toBeNull();
+  });
+
+  // the defect: Cancel stays disabled for as long as the message sent again waits to go
+  it('sent again and waiting, can be taken back', async () => {
+    useSessions.setState({ records: new Map([[S, record(S)]]) });
+    fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined });
+    await load({ id: ID, stands: 'not-sent', why: 'Not sent: no', doc: { from: 'content', content: 'carry on', options: { origin: 'reply' } } });
+    handing.set(S, new Promise(() => {})); // an earlier message of the session still uploads its files
+    act(() => screen.getByRole('button', { name: 'Send again' }).click());
+    await settle();
+    const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' });
+    expect(cancel.disabled).toBe(false);
+    act(() => cancel.click());
+    await settle();
+    expect(line()).toBeNull();
+    expect(fake.invoked('intent.send')).toEqual([]);
+  });
+
+  // the defect: Edit puts a comment's drawn words, its files and its anchor gone, into the plain field beside the line
+  it('gives a plain message back to the field beside it, and any other to the session’s box', async () => {
+    const give = vi.fn();
+    const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } }, { type: 'text', text: 'carry on' }];
+    await load({ id: ID, stands: 'not-sent', doc: { from: 'content', content, options: { origin: 'comment' } } }, { id: OTHER, stands: 'not-sent', text: 'and this', doc: { from: 'content', content: 'and this', options: { origin: 'reply' } } });
+    cleanup();
+    render(<IntentLines appSessionId={S} client={fake.client} give={give} />);
+    for (const button of screen.getAllByRole('button', { name: 'Edit' })) act(() => button.click());
+    await settle();
+    expect(give.mock.calls).toEqual([['and this']]);
+    const saved = fake.invoked('session.drafts.set').at(-1) as { draft: { doc: ComposerDoc } };
+    expect(attachmentsOf(saved.draft.doc)).toHaveLength(1);
+  });
+
   it('whose Cancel came too late says so, until what became of the message is known', async () => {
     await load({ id: ID, stands: 'ready' });
     const button = screen.getByRole('button', { name: 'Cancel' });
@@ -165,6 +218,50 @@ describe('what a window does of the records by itself', () => {
     await load({ id: ID, stands: 'landed', draft: V }, { id: '00000000-0000-4000-8000-000000000002', to: at('app-t' as AppSessionId), stands: 'not-sent', draft: '2026-12-27T09:00:00.000Z' });
     await act(() => vi.advanceTimersByTimeAsync(50));
     expect(fake.invoked('session.drafts.set')).toEqual([{ appSessionId: S, draft: null, replaces: V }]);
+  });
+
+  // the defect: dismissed as the machine goes out of reach, its draft is a draft again at the next start, and may go twice
+  it('a dismissed message’s draft is cleared before its record goes, at the next start if not now', async () => {
+    const V = '2026-12-27T10:00:00.000Z';
+    fake = fakeClient({ 'session.drafts.get': null });
+    await load({ id: ID, stands: 'unknown', draft: V });
+    act(() => screen.getByRole('button', { name: 'Dismiss' }).click());
+    await settle();
+    expect(line()).toBeNull();
+    fake.fail('session.drafts.set', 'no answer', 'timeout');
+    await settle();
+    expect(fake.intents.intents.get(ID)).toMatchObject({ hidden: true, draft: V });
+    off();
+    cleanup();
+    resetShellStores();
+    await load();
+    expect(fake.invoked('session.drafts.set').at(-1)).toEqual({ appSessionId: S, draft: null, replaces: V });
+    fake.reply('session.drafts.set', undefined);
+    await settle();
+    expect(fake.intents.intents.size).toBe(0);
+  });
+
+  // the defect: words kept in a window alone go without a question at a quit after its page loaded again
+  it('tells main at its start of every session whose words it alone keeps', async () => {
+    sessionStorage.setItem(`maws.draft.apart:${S}`, '{}');
+    await load();
+    expect(fake.invoked('intent.unkept')).toEqual([{ to: S, held: true }]);
+    sessionStorage.clear();
+  });
+
+  // the defect: an answer's end is said on a request raised again since; a terminal's card is closed to a new answer for ever
+  it('says an answer’s end on the raise it was given to alone, and leaves a terminal’s card to be answered', async () => {
+    const other = at('app-t' as AppSessionId);
+    const [mine, terminal] = [item(S, 'permission', T0), item(other, 'permission', T0)];
+    useAttention.setState({ bySession: new Map([[S, [mine]], [other, [terminal]]]), requests: new Map([[mine.id, { id: 'raise-2' } as never]]), deliveries: new Map([[mine.id, { phase: 'unconfirmed', detail: 'asking' }]]) });
+    useLaneA.setState({ states: new Map([[other, { pending: [{ request: terminal.request.requestId, appearance: 'r-1' }] } as never]]) });
+    const said = { kind: 'answer', stands: 'unknown', text: null, why: 'nobody can say' } as const;
+    await load({ ...said, id: ID, request: mine.request.requestId, lane: 'B', appearance: 'raise-1' }, { ...said, id: OTHER, to: other, request: terminal.request.requestId, lane: 'A', appearance: 'r-1' });
+    expect(useAttention.getState().deliveries.get(mine.id)).toMatchObject({ detail: 'asking' });
+    expect(useAttention.getState().deliveries.get(terminal.id)).toMatchObject({ phase: 'failed', unsure: true, detail: 'nobody can say' });
+    act(() => fake.intents.add({ ...said, id: '00000000-0000-4000-8000-000000000003', to: S, stands: 'not-sent', why: 'Not answered', request: mine.request.requestId, lane: 'B', appearance: 'raise-2' }));
+    await settle(); // whenever main comes to know it, in a window that stayed open
+    expect(useAttention.getState().deliveries.get(mine.id)).toMatchObject({ phase: 'failed', detail: 'Not answered' });
   });
 
   // the window that pressed is gone: the one that loads says it, once, in the place that act has
