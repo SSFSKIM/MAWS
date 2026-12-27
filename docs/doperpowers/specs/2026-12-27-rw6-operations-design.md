@@ -1,6 +1,6 @@
 # One intention, one result
 
-> **Parent:** RW6 of [One workstation across machines](2026-12-20-remote-workstation-design.md), contract X5, and the identity and eligibility half of X4, which RW5's saved copies need too. **Status:** DRAFT, not approved; one architectural review folded in (2026-12-27). **Evidence:** [the operations study](../ledgers/2026-12-27-rw6-operations-study.md), from reading only.
+> **Parent:** RW6 of [One workstation across machines](2026-12-20-remote-workstation-design.md), contract X5, and the identity and eligibility half of X4, which RW5's saved copies need too. **Status:** approved by the owner on 2026-12-27, all four deliveries ("Build it"), and the short grace ("Yes, up to 5 seconds"); one architectural review folded in before. **Evidence:** [the operations study](../ledgers/2026-12-27-rw6-operations-study.md), from reading only.
 
 ## Purpose
 
@@ -21,13 +21,13 @@ Much of the machinery exists: every machine keeps a ledger in which an operation
 
 Stop and answers say the same three things in their own places: done, not done and why, or not known. They are never repeated by themselves and never wait for a machine to come back.
 
-**[an amendment for the owner to decide]** *A short grace.* The rule so far is that a Send without a connection stays a draft. Reconnecting now takes under a second. So a Send pressed on a view that was current until that moment may wait up to 5 s from the press, "Sending…" with Cancel, and then goes back as "Not sent". It never outlives the app, and it covers no Stop and no answer.
+**[binding: the owner, 2026-12-27]** *A short grace*, the one exception to the parent's rule that a Send without a connection stays a draft. Reconnecting now takes under a second. So a Send pressed on a view that was current until that moment may wait up to 5 s from the press, "Sending…" with Cancel, and then goes back as "Not sent". It never outlives the app, and it covers no Stop and no answer.
 
 ## Design
 
 ### An intention, and its attempts
 
-**[proposed as binding: contract X5]** Main keeps one record of each thing a person sends. The record is the *intention*: one for each version of what was typed, whichever window it was pressed in; the machine, session and point in the conversation it was meant for; and its standing. An *attempt* is one operation sent for it. The record is on disk before an attempt goes out, without the words. The composer, the pending line and the notices read it, and none keeps a second idea of a send. After a quit the app takes up each unsettled record and asks its machine.
+**[binding: contract X5]** Main keeps one record of each thing a person sends. The record is the *intention*: one for each version of what was typed, whichever window it was pressed in; the machine, session and point in the conversation it was meant for; and its standing. An *attempt* is one operation sent for it. The record is on disk before an attempt goes out, without the words. The composer, the pending line and the notices read it, and none keeps a second idea of a send. After a quit the app takes up each unsettled record and asks its machine.
 
 - **Once an attempt may have left this Mac, it is only asked about, never sent again.** Today an unanswered copy is sealed and sent anew; that is safe only while the machine's ledger is the same one.
 - **A further attempt needs a proof or a person:** the machine's word, from the ledger that would have claimed the first, that it never came and never will; or someone who was told that nobody can say.
@@ -60,7 +60,7 @@ What was on screen at the press is what counts, not what main knows when its tur
 
 ### What a machine states about a session
 
-**[proposed as binding: contract X4]** With each view's state, a machine that can states these over the authenticated channel, and again when they change:
+**[binding: contract X4]** With each view's state, a machine that can states these over the authenticated channel, and again when they change:
 
 - **The conversation and how far it is:** a name for this branch of it, new after `/clear`, a rewind, a fork or a move to another session, and a mark that advances with everything added. A relaunch keeps the name only if the machine can show that nothing was lost.
 - **The launch and the ledger** that act on it now.
