@@ -257,7 +257,7 @@ function settled(entry: Pick<Kept, 'alone' | 'member'>, teamed: Teamed | undefin
   return was !== undefined && samePlace(was, next) ? was : next;
 }
 
-const kinFrom = ({ fleet }: Stores): Inputs => [fleet.sessions, fleet.heirs, fleet.stands];
+const kinFrom = ({ fleet }: Stores): Inputs => [fleet.known, fleet.sessions, fleet.heirs, fleet.stands];
 
 function derive(at: Stores, filing: Filing, facts: Facts, kin: Inputs, now: number): Places {
   const { sessions, attention, triage, shown } = at;

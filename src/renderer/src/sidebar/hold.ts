@@ -43,7 +43,8 @@ const calls = (then: Listing | undefined, live: Listing): boolean =>
 // Which project it is filed under is not held. The page can hear of a session in a new folder a moment before that folder's
 // project, and of the project before the key its machine derives for it: held as it was filed first, it would be in no
 // project's list for as long as someone is in the lists.
-const filed = (then: Listing, { group, inProject }: Listing): Listing => (then.group === group && then.inProject === inProject ? then : { ...then, group, inProject });
+// Nor is whose team it is in: a team is counted and opened as it is, and one held under a lead that is gone would be out of sight.
+const filed = (then: Listing, { group, inProject, lead }: Listing): Listing => (then.group === group && then.inProject === inProject && then.lead === lead ? then : { ...then, group, inProject, lead });
 
 /** What the lists show next, from what they showed last. Asked again with its own answer, it answers the same one. */
 export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer, focused, own }: Holding): Held {

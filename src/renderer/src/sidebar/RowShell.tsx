@@ -18,7 +18,7 @@ import { formatAge } from './derive';
 import { beginDrag } from '../shell/transfer';
 import { SESSION_DRAG_TYPE } from './drop';
 import { focusVisible } from './HoverCard';
-import { LeadName, TeamFold } from './TeamFold';
+import { LeadName, RowUnread, TeamFold } from './TeamFold';
 import { memberNodeId, sessionNodeId, useTree, useTreeMark } from './tree';
 
 export interface RowProps {
@@ -112,6 +112,7 @@ export function RowShell({ id, kind, level, nested, within, inTeam, teamSize, te
       </span>
       {children}
       {inTeam === undefined && listing?.lead != null && <LeadName lead={listing.lead} />}
+      {(teamSize !== undefined || inTeam !== undefined) && <RowUnread id={id} />}
       {teamSize !== undefined && <TeamFold lead={id} size={teamSize} open={teamOpen === true} />}
       {acting ? (
         (acts ?? <RowActs listing={listing!} className="-mr-1 shrink-0" />)

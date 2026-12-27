@@ -29,16 +29,21 @@ export class TeamsStore {
     return this.db.all<Row>('SELECT * FROM session_stands WHERE stand IS NOT NULL ORDER BY revision').map(entryOf).filter(({ stand }) => stand !== null);
   }
 
-  /** `from`: only while that is the session's last revision; without it, whatever stands. */
-  stand(session: string, stand: Stand | null, from?: number): { entry: StandEntry | null; changed: boolean } {
+  /** The last revision given. */
+  through(): number {
+    return this.db.get<{ last: number | null }>('SELECT MAX(revision) AS last FROM session_stands')?.last ?? 0;
+  }
+
+  /** `from`: only while that is the session's last revision; `heir`: only where nothing was ever kept of it; with neither, whatever stands. */
+  stand(session: string, stand: Stand | null, { from, heir = false }: { from?: number; heir?: boolean } = {}): { entry: StandEntry | null; changed: boolean } {
     return this.db.transaction(() => {
       const row = this.row(session);
-      if (from !== undefined && row?.revision !== from) return { entry: row === null ? null : entryOf(row), changed: false };
+      if ((from !== undefined && row?.revision !== from) || (heir && row !== null)) return { entry: row === null ? null : entryOf(row), changed: false };
       const said = stand === null ? null : JSON.stringify(StandSchema.parse(stand));
       if (said === (row?.stand ?? null)) return { entry: row === null ? null : entryOf(row), changed: false };
       // Numbered over every session, and the newest row is never let go: a revision is never given twice, and an Undo made
       // before its row was let go matches none
-      const revision = (this.db.get<{ last: number | null }>('SELECT MAX(revision) AS last FROM session_stands')?.last ?? 0) + 1;
+      const revision = this.through() + 1;
       if (row === null) this.db.insert('session_stands', { session, stand: said, revision });
       else this.db.update('session_stands', 'session', session, { stand: said, revision });
       this.db.run('DELETE FROM session_stands WHERE session IN (SELECT session FROM session_stands ORDER BY stand IS NOT NULL DESC, revision DESC LIMIT -1 OFFSET ?) AND revision < ?', STANDS_KEPT, revision);

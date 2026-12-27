@@ -12,8 +12,8 @@ export function startTeams({ index, register, emit }: { index: Pick<Index, 'team
       if (archived) teams.stand(appId, null);
     }),
   ];
-  register('fleet.kept', () => ({ stands: teams.stands(), written: teams.written() }));
-  register('fleet.stand', ({ session, stand, from }) => teams.stand(session, stand, from));
+  register('fleet.kept', () => ({ stands: teams.stands(), through: teams.through(), written: teams.written() }));
+  register('fleet.stand', ({ session, stand, from, heir }) => teams.stand(session, stand, { from, heir }));
   register('fleet.keep', (written) => teams.write(written));
   return { stop: () => offs.forEach((off) => off()) };
 }

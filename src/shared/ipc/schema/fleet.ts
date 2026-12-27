@@ -29,10 +29,12 @@ export const commands = {
     owner: 'main',
   },
 
-  'fleet.kept': { input: z.void(), output: z.strictObject({ stands: z.array(StandEntrySchema), written: z.array(WrittenSchema) }), owner: 'machine' },
+  // The stands there are, up to the revision `through`: one the asker knows by it or an earlier one, and that is not here, was taken away
+  'fleet.kept': { input: z.void(), output: z.strictObject({ stands: z.array(StandEntrySchema), through: z.number().int().nonnegative(), written: z.array(WrittenSchema) }), owner: 'machine' },
+  // `heir`: only where nothing was ever kept of it, for the session a hand-off made, which takes its predecessor's place over.
   // `from`: only while that is the session's last revision, else nothing changes and `entry` says what holds (null: nothing kept)
   'fleet.stand': {
-    input: z.strictObject({ session: SessionKeySchema, stand: StandSchema.nullable(), from: RevisionSchema.optional() }),
+    input: z.strictObject({ session: SessionKeySchema, stand: StandSchema.nullable(), from: RevisionSchema.optional(), heir: z.literal(true).optional() }),
     output: z.strictObject({ entry: StandEntrySchema.nullable(), changed: z.boolean() }),
     owner: 'machine',
   },

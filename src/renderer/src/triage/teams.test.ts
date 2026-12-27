@@ -71,6 +71,14 @@ describe('teams', () => {
     expect([place('one'), place('under')]).toEqual(['attention', 'attention']);
   });
 
+  it('has no team, by hand or by lineage, before a listing was read', () => {
+    fleet({ lead: {}, moved: { person: wrote } });
+    useFleet.setState({ known: false, sessions: new Map(), stands: new Map([[id('moved'), { lead: id('lead'), block: of('lead').group, revision: 1 }]]) });
+    expect([leadOf('moved'), place('moved')]).toEqual([null, 'attention']);
+    useFleet.setState({ known: true });
+    expect([leadOf('moved'), place('moved')]).toEqual([id('lead'), 'working']);
+  });
+
   it('holds what the person did by hand over who started it, through hand-offs of either', () => {
     const block = 'p-mill' as GroupKey;
     fleet({ lead: {}, other: { former: ['was'] }, moved: { by: 'lead', former: ['moved-before'], person: wrote }, out: { by: 'lead', person: wrote } });

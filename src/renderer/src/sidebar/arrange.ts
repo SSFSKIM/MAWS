@@ -97,14 +97,19 @@ export const PROJECT_FIRST = 20;
 
 // A list held still loses none of the rows it drew to its limit, whatever comes in before them: the keyboard may be on
 // the last one.
-const idsOf = (rows: readonly RowAt[] = []): ReadonlySet<AppSessionId> => new Set(rows.map((row) => row.id));
-const cutRows = (rows: readonly RowAt[], limit: number, drawn: ReadonlySet<AppSessionId>): RowAt[] => rows.filter((row, at) => at < limit || drawn.has(row.id));
+// A team opened in it goes with its lead and counts for nothing.
+const heads = (rows: readonly RowAt[]): RowAt[] => rows.filter((row) => row.inTeam === undefined);
+const idsOf = (rows: readonly RowAt[] = []): ReadonlySet<AppSessionId> => new Set(heads(rows).map((row) => row.id));
+function cutRows(rows: readonly RowAt[], limit: number, drawn: ReadonlySet<AppSessionId>): RowAt[] {
+  const kept = new Set(heads(rows).flatMap((row, at) => (at < limit || drawn.has(row.id) ? [row.id] : [])));
+  return rows.filter((row) => kept.has(row.inTeam ?? row.id));
+}
 
 function cut(groups: RowGroup[], limit: number, drawn: ReadonlySet<AppSessionId>): Omit<ListAt, 'any'> {
   const all = groups.flatMap((group) => group.rows);
-  const kept = idsOf(cutRows(all, limit, drawn));
-  const left = groups.map((group) => ({ ...group, rows: group.rows.filter((row) => kept.has(row.id)) }));
-  return { groups: left.filter((group) => group.rows.length > 0), more: all.length - kept.size };
+  const kept = new Set(cutRows(all, limit, drawn));
+  const left = groups.map((group) => ({ ...group, rows: group.rows.filter((row) => kept.has(row)) }));
+  return { groups: left.filter((group) => group.rows.length > 0), more: heads(all).length - heads([...kept]).length };
 }
 
 export interface ListAt { groups: RowGroup[]; more: number; any: boolean } // `any`: it holds a row, drawn or not
@@ -139,14 +144,14 @@ export function projectLists(listings: readonly Listing[], { sort, open, limits,
   const teams = teamsIn({ attention: sorted(at.attention), working: sorted(at.working) }, arranging.teams);
   const waiting = withTeams(nestRows(sorted(at.attention), arranging.records), teams, arranging.records);
   const working = withTeams(nestRows(ofTeams(led(sorted(at.working), arranging), teams), arranging.records), teams, arranging.records);
-  const first = cutRows(working, (limits.get('top') ?? PROJECT_FIRST) - waiting.length, idsOf(drawn?.top));
+  const first = cutRows(working, (limits.get('top') ?? PROJECT_FIRST) - heads(waiting).length, idsOf(drawn?.top));
   const fold = (key: ProjectFold): FoldAt => {
     if (!open.has(key)) return { count: at[key].length, rows: [], more: 0 };
     const rows = nestRows(at[key], arranging.records);
     const shown = cutRows(rows, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.folds[key].rows));
     return { count: rows.length, rows: shown, more: rows.length - shown.length };
   };
-  return { top: [...waiting, ...(arranging.drafts ?? []).map(draftRow), ...first], more: working.length - first.length, folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
+  return { top: [...waiting, ...(arranging.drafts ?? []).map(draftRow), ...first], more: heads(working).length - heads(first).length, folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
 }
 
 /** What a search found in one project, in the order of the places and whole: a session is found wherever it is listed. */

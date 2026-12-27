@@ -3,7 +3,7 @@
 // own, whose team it is in.
 import type { AppSessionId } from '@shared/graph/ids';
 import { useWhileShown, readable } from '../app/shown';
-import { useTeamUnread } from '../fleet-page/roster';
+import { useTeamUnread, useUnread } from '../fleet-page/roster';
 import { useSessions } from '../stores/sessions';
 import { ChevronDownIcon } from '../ui/icons';
 import { titleOf } from '../triage/copy';
@@ -28,11 +28,18 @@ export function TeamFold({ lead, size, open }: { lead: AppSessionId; size: numbe
       }}
       className="-my-1 flex shrink-0 items-center gap-1 rounded-sm px-1 py-1 text-ui-sm text-fg-muted tabular-nums hover:bg-bg-active hover:text-fg"
     >
-      {unread > 0 && <span className="font-medium text-info">+{unread}</span>}
+      {unread > 0 && <span className="text-fg-muted">+{unread}</span>}
       <span>{size}</span>
       <ChevronDownIcon className={`size-3 text-fg-faint transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
     </button>
   );
+}
+
+/** Its own unread messages, on the rows a team counts together: its lead's, and each member's in it. */
+export function RowUnread({ id }: { id: AppSessionId }) {
+  const unread = useUnread(id);
+  const label = `${unread} unread message${unread === 1 ? '' : 's'}`;
+  return unread === 0 ? null : <span role="img" aria-label={label} title={label} className="shrink-0 text-ui-sm font-medium text-info tabular-nums">{unread}</span>;
 }
 
 export function LeadName({ lead }: { lead: AppSessionId }) {
