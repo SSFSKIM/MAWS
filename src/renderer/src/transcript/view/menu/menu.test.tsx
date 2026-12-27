@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // Mod client repair, U4: a mounted transcript's right-click menu and the rows its mods place, over a session attached as
 // the engine's surface: MAWS's own acts at once, the mods' rows as they arrive, what the engine is told was clicked, a
 // pick as a press, and the same at rest.

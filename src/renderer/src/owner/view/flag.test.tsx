@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // The flag (UX wave U2b; the execution document, M1's "The flag", ruling R5): the to-human view is in force once the
 // session holds a message, wherever that message is: in the store's events, in a streaming block of the store, or in
 // rows the mount hands the transcript from outside the store (lane A's streamed reply here). Each route stages the same

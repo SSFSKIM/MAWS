@@ -48,8 +48,8 @@ export const ASK_MS = 30_000;
 // refusal of a stream sminos chose from a stale view: a stop, as sminos takes it, the position never signed with its
 // body (sminos voids it once the stream is current again, and the void signed there lifts the stop). A position the
 // signer can't decide yet (the policy cache's rebuild is incomplete, or the hub can't filter streams) is held: a hole
-// parked until `release`, then asked as any. A queued stream event is held the same way when it leaves over a link
-// whose hub can't filter streams (`waits`).
+// parked until `release`, then asked as any. A queued stream event, or a `moved`, is held the same way, with what its
+// writer wrote after it, when it leaves over a link whose hub can't filter streams, or takes no `moved` (`waits`).
 
 /** The refusals after which sminos uploads none of the writer from the refused position on (`HubLog.on_refused`). */
 const STOPS = new Set(['conflict', 'writer-not-yours', 'bad-shape', 'too-large', 'audience']);
@@ -65,7 +65,7 @@ export type UplinkContext = {
    * Whether `writer`'s uploads wait for the hub now (a stream's, while its welcome lacks `audience`): checked as each
    * upload leaves, since the link may have been replaced since it was queued, and held as the signer holds it.
    */
-  waits?(writer: string): boolean;
+  waits?(event: Record<string, unknown>): boolean;
   now(): number;
   log(line: string): void;
   /** The cap, the reserve and the ask's wait (UPLINK_BYTES, UPLINK_RESERVE and ASK_MS unless given). */
@@ -364,10 +364,14 @@ export class Uplink {
         const next = this.#queue.shift()!;
         this.#bytes -= next.bytes;
         for (const e of next.events) this.#queued.delete(at(next.project, e));
-        const going = next.events.filter((e) => this.#ctx.waits?.(e.writer as string) !== true);
+        const waiting = new Set<unknown>();
+        const going = next.events.filter((e) => {
+          if (this.#ctx.waits?.(e) === true) waiting.add(e.writer); // and what its writer wrote after it
+          return !waiting.has(e.writer);
+        });
         for (const e of next.events) {
           if (going.includes(e)) continue;
-          if (this.holding(next.project, e.writer as string) === null) this.#ctx.log(`endpoint: holding ${e.writer as string}:${e.seq as number} in project ${next.project}, signed but not sent: the hub now connected can't filter its stream`);
+          if (this.holding(next.project, e.writer as string) === null) this.#ctx.log(`endpoint: holding ${e.writer as string}:${e.seq as number} in project ${next.project}, signed but not sent: the hub now connected can't filter its stream, or takes no \`moved\``);
           this.hold(next.project, e.writer as string, e.seq as number);
         }
         if (going.length === 0) continue;

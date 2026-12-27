@@ -52,24 +52,28 @@ describe('the edge, over hand-written rows', () => {
     expect(deriveEdges(rows, { machine: HERE, sessions: [dangling.session] }).spawner).toBe('withheld');
   });
 
-  it('with `by_machine`, looks for the spawner on that machine alone (hand-written: another machine’s rows)', () => {
+  it('finds a spawner on the one machine that shows it, whatever machine `by_machine` names or none (hand-written: another machine’s rows)', () => {
     const spawner = row({ alias: 'mac-lead', machine: MAC, local: true });
     const seat = row(spawnedBy(spawner.session, { alias: 'far', machine: VM, local: false, by_machine: MAC }));
     const rows = [spawner, seat];
     expect(deriveEdges(rows, { machine: HERE, sessions: [spawner.session] }).spawned).toEqual([seat]);
     expect(deriveEdges(rows, { machine: { name: VM }, sessions: [seat.session] }).spawner).toBe(spawner);
-    // the same id named on a machine that holds no such row: no edge, whatever another machine holds
-    const wrong = row(spawnedBy(spawner.session, { alias: 'wrong', machine: VM, local: false, by_machine: OTHER }));
-    expect(deriveEdges([spawner, wrong], { machine: { name: VM }, sessions: [wrong.session] }).spawner).toBe('withheld');
-    expect(deriveEdges([spawner, wrong], { machine: HERE, sessions: [spawner.session] }).spawned).toEqual([]);
+    // the machine it was on when it spawned, before it moved
+    const left = row(spawnedBy(spawner.session, { alias: 'left', machine: VM, local: false, by_machine: OTHER }));
+    expect(deriveEdges([spawner, left], { machine: { name: VM }, sessions: [left.session] }).spawner).toBe(spawner);
+    expect(deriveEdges([spawner, left], { machine: HERE, sessions: [spawner.session] }).spawned).toEqual([left]);
   });
 
-  it('without `by_machine`, looks on the seat’s own machine alone: a row of the id elsewhere is no edge (hand-written)', () => {
-    const elsewhere = row({ alias: 'mac-lead', machine: MAC, local: true });
-    const seat = row(spawnedBy(elsewhere.session, { alias: 'far', machine: VM, local: false }));
-    const rows = [elsewhere, seat];
-    expect(deriveEdges(rows, { machine: { name: VM }, sessions: [seat.session] }).spawner).toBe('withheld');
-    expect(deriveEdges(rows, { machine: HERE, sessions: [elsewhere.session] }).spawned).toEqual([]);
+  it('keeps a moved session under its spawner and over what it spawned, on whichever machine each is (hand-written)', () => {
+    const lead = row({ alias: 'lead', machine: MAC, local: true });
+    const moved = row(spawnedBy(lead.session, { alias: 'moved', machine: VM, local: false })); // spawned beside `lead`, so with no `by_machine`
+    const child = row(spawnedBy(moved.session, { alias: 'child', machine: MAC, local: true })); // spawned beside `moved`, before it left
+    const rows = [lead, moved, child];
+    const edges = deriveEdges(rows, { machine: { name: VM }, sessions: [moved.session] });
+    expect(edges.spawner).toBe(lead);
+    expect(edges.spawned).toEqual([child]);
+    expect(deriveEdges(rows, { machine: HERE, sessions: [child.session] }).spawner).toBe(moved);
+    expect(deriveEdges(rows, { machine: HERE, sessions: [lead.session] }).spawned).toEqual([moved]);
   });
 
   it('matches a machine name without regard to case (hand-written)', () => {

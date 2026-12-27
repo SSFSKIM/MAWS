@@ -4,7 +4,6 @@
 // context starts a session on the owner's Comment (never on mount) and opens the card on it with Send to main chosen,
 // and with no context the card says why. The notice in the card's place is withdrawn with its draft by Close, Escape,
 // a later card, or the editor going, and a start that settles after that opens nothing.
-// Runs in `renderer` and, compiled, in `renderer-compiled` (vitest.config.ts): every render reads stores through hooks.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

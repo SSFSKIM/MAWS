@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // The reader's place through an older page (`keep-place.ts`), with the list's geometry under the suite's control: a
 // scroller at the viewport's top and one kept row whose drawn position the suite moves as the list would. The browser
 // suite (`e2e/depth.spec.ts`, older rows) proves it against MAWS's real list; these pin the cases a fixture's short

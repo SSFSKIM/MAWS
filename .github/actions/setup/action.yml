@@ -23,7 +23,7 @@ inputs:
   renders:
     description: >-
       The job starts a browser or Electron. 'false' on a GitHub-hosted Linux runner: of ci-kit.yml's apt list, setup
-      takes only what `apt` names, none of the fonts and browser libraries.
+      takes only what `apt` names, none of the fonts and browser libraries, and no browser.
     default: 'true'
   apt:
     description: Apt packages this job needs on a Linux runner, space-separated, installed where missing.
@@ -163,10 +163,15 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       with:
-        install: 'true'
+        # The declared install also fetches the browsers desk-web's e2e drives, 13 s of a job that renders nothing; the
+        # step below installs the packages alone there.
+        install: ${{ steps.skip.outcome == 'success' && 'false' || 'true' }}
         # The inputs are a complete dependency signal only on hosted runners. Self-hosted unit, packaged and default jobs
         # can need these tools without setting them, so they keep the declaration's full presence check.
         skip: ${{ steps.skip.outputs.apt || runner.os == 'macOS' && runner.environment == 'github-hosted' && format('{0} {1}', inputs.libreoffice != 'true' && 'cask:libreoffice' || '', inputs.poppler != 'true' && 'brew:poppler' || '') || '' }}
+    - if: steps.skip.outcome == 'success'
+      shell: bash
+      run: pnpm install --frozen-lockfile
     - if: steps.setup.outcome == 'failure'
       name: LibreOffice from libreoffice-still
       shell: bash
