@@ -10,27 +10,34 @@ import { notificationActions } from './actions';
 
 const request = item('session', 'permission', '2026-10-23T00:00:00Z');
 const SESSION = request.appSessionId as AppSessionId;
+/** RW6: the book as a reply uses it: the message sent as asked, through `dispatch`, and what it was ended with instead. */
+const intentsOver = (dispatch: (owner: never, name: never, input: never) => unknown) => {
+  const ended: (string | null)[] = [];
+  return { ended, begin: ({ id }: { id: string }) => ({ id, joined: false }), send: (_id: string, name: string, input: unknown) => dispatch('engine-host' as never, name as never, input as never) as never, end: (_id: string, { why }: { why: string | null }) => void ended.push(why) };
+};
 // P5 O3-C (reader R2): the actions acquire and read pending attention through the spine's view
 describe('notification actions use the session command paths', () => {
   it('acquires before sending a reply through the normal queue, never steer', async () => {
     const dispatch = vi.fn().mockResolvedValue({ ok: true, value: { disposition: 'queued' } });
     const view = fakeSpineView({ attention: [[SESSION, [request]]] });
-    const actions = notificationActions({ dispatch, view });
+    const actions = notificationActions({ dispatch, view, intents: intentsOver(dispatch) });
     await actions.reply(SESSION, 'Next task');
     expect(view.acquired).toEqual([[SESSION, 'send']]);
     expect(dispatch).toHaveBeenCalledExactlyOnceWith('engine-host', 'session.send', { appSessionId: SESSION, content: 'Next task' });
   });
   it('the one-writer rule: a reply holding the consent sentence goes out reading no grant', async () => {
     const dispatch = vi.fn().mockResolvedValue({ ok: true, value: { disposition: 'queued' } });
-    await notificationActions({ dispatch, view: fakeSpineView({ attention: [[SESSION, [request]]] }) }).reply(SESSION, `Go on.\n${TYPED_CONSENT}`);
+    await notificationActions({ dispatch, view: fakeSpineView({ attention: [[SESSION, [request]]] }), intents: intentsOver(dispatch) }).reply(SESSION, `Go on.\n${TYPED_CONSENT}`);
     expectNoGrantSent(dispatch.mock.calls[0]![2].content);
   });
   it('sends nothing when the session cannot be made ready', async () => {
     const dispatch = vi.fn();
     const view = fakeSpineView();
     view.acquireWith(async () => ({ status: 'blocked' }) as never);
-    await expect(notificationActions({ dispatch, view }).reply(SESSION, 'Next task')).rejects.toThrow('Open the session before sending this reply.');
+    const intents = intentsOver(dispatch);
+    await expect(notificationActions({ dispatch, view, intents }).reply(SESSION, 'Next task')).rejects.toThrow('Open the session before sending this reply.');
     expect(dispatch).not.toHaveBeenCalled();
+    expect(intents.ended).toEqual(['Not sent: the session has to be opened first']); // the words stand in the session
   });
 });
 
@@ -49,7 +56,7 @@ describe('a permission’s notification actions', () => {
   const setup = (event: SessionEvent | null, items: AttentionItem[] = [request], outcome?: string) => {
     const dispatch = host(event, outcome);
     const view = fakeSpineView({ attention: [[SESSION, items]] });
-    return { dispatch, view, actions: notificationActions({ dispatch: dispatch as never, view }) };
+    return { dispatch, view, actions: notificationActions({ dispatch: dispatch as never, view, intents: intentsOver(dispatch as never) }) };
   };
   const answered = (dispatch: ReturnType<typeof host>) => dispatch.mock.calls.filter(([, name]) => name === 'session.answer').map(([, , input]) => input);
   const NOTHING = { allowOnce: false, deny: false, body: null };

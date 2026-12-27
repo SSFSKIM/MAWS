@@ -125,6 +125,9 @@ import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote';
 import { OPERATION_COMMANDS, type OperationCommand } from '@shared/engine/operations';
 import { listenLoopback, type LocalListener } from '../forwards';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
+import type { Attempt } from '../intents/book'; // RW6
+import { GRACE_MS } from '@shared/intent/words'; // RW6
+import type { RecordAct } from '../intents/ways'; // RW6
 import type { LayoutFileStore } from '../layout/store';
 import { budgetedMs } from '../machines/budgets'; // U9 (M2): a fork's answer within its command's budget
 import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f): the link's hold of a carried call
@@ -263,6 +266,8 @@ export interface RemoteLaneBDeps {
    * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
    */
   standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
+  /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
+  record?: RecordAct;
   timing?: Partial<RemoteLaneBTiming>;
   now?(): number;
   log(line: string): void;
@@ -308,6 +313,8 @@ export interface RemoteLaneB {
    * `appSessionId` to; a lane let go takes its record with it. `onRecords` is told at each record read and each lane let go.
    */
   records(): readonly RemoteLaneBRecord[];
+  /** RW6: the engine session the machine's session is live in, as this app last heard; null while it isn't, or isn't followed here. */
+  conversation(machine: MachineRef, app: string): string | null;
   onRecords(listener: () => void): () => void;
 }
 
@@ -395,6 +402,9 @@ export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['sess
  * follows it keeps track of for them (`fs.agentEvents`, m8-3's task review).
  */
 export const TARGETED_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['fs.tasks', 'fs.unfollow', 'fs.agentEvents']);
+/** RW6: a Stop or an answer whose channel goes as it is written down waits this long for the next, no more. */
+const PRESSED_WAITS_MS = 2_000;
+const takenBack = (name: CommandName, machine: string): CommandResult<CommandName> => outcomeAsResult(name, machine, { state: 'refused', reason: 'withdrawn' });
 const SENDS: ReadonlySet<CommandName> = new Set<CommandName>(['session.send', 'session.steer']);
 /** Engine-host acts that act on a live launch alone: with none, nothing is acquired and nothing is sent. */
 const LIVE_ONLY: ReadonlySet<CommandName> = new Set<CommandName>(['maws.pane.answer', 'session.steer.sendNow', 'session.steer.cancel']);
@@ -524,7 +534,7 @@ function chooserReadOf(name: CommandName, input: unknown): ChooserRead | null {
 }
 
 type Fields = Record<string, unknown>;
-type Send = { name: CommandName; fields: Fields; pressedAt: number; resolve(result: CommandResult<CommandName>): void };
+type Send = { name: CommandName; fields: Fields; pressedAt: number; /** RW6: the person's message it is a go of. */ attempt?: Attempt; resolve(result: CommandResult<CommandName>): void };
 /** One session's lane: its fold, whether a tab holds it, its sends, and the resume out for it. */
 type Lane = { session: RemoteSession; open: boolean; /** RW4: a window showed it when its tabs were last read. */ shown: boolean; sends: Send[]; sending: boolean; acquiring: Promise<CommandResult<CommandName>> | null };
 type Context = { launchId: string; engineSessionId: string };
@@ -900,7 +910,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       action: name,
       args: fields,
       executor: 'machine',
-      sendBy: deadline,
+      sendBy: options.sendBy ?? deadline,
       ...(options.oneChannel === true ? { oneChannel: true as const } : {}),
       ...(STEPPED_UP.has(name) ? { stepUp: 'required' as const } : {}),
       ...(requiredBy(name, fields) === undefined ? {} : { requires: requiredBy(name, fields) }), // judged at each transmission
@@ -935,9 +945,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** The session resumed and its live context, or why not. */
-  async function resumed(link: RemoteLink, app: string, lane: Lane, deadline: number): Promise<Context | CommandResult<CommandName>> {
+  async function resumed(link: RemoteLink, app: string, lane: Lane, deadline: number, attempt?: Attempt): Promise<Context | CommandResult<CommandName>> {
     if (lane.acquiring === null) {
-      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send' }, deadline);
+      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send' }, deadline, attempt === undefined ? {} : { sendBy: Math.min(deadline, Math.max(attempt.pressedAt + GRACE_MS, now() + PRESSED_WAITS_MS)) }); // RW6: nothing is started later for a message that then doesn't go
       lane.acquiring = acquiring;
       void acquiring.then(() => {
         if (lane.acquiring === acquiring) lane.acquiring = null;
@@ -1016,8 +1026,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, pending?: () => void, pressedAt?: number): Promise<CommandResult<CommandName>> {
+  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef } = {}): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
+    const { pending, attempt } = by;
+    // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
+    const pressed = name === 'session.interrupt' || name === 'session.answer';
+    if (pressed && link.peerCapabilities() === null) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
     const { resume, presented, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
@@ -1057,7 +1071,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       // A launch already on its way is waited for; one that ended (its row kept, `exited`) or none is resumed first.
       const resumedTo = lane.session.launching()
         ? ((await lane.session.whenContext(deadline, now)) ?? failure('host_unavailable', `Not sent: ${link.name} didn’t resume the session in time`))
-        : await resumed(link, app, lane, deadline);
+        : await resumed(link, app, lane, deadline, attempt);
       if ('ok' in resumedTo) return resumedTo;
       context = resumedTo;
     }
@@ -1092,7 +1106,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const bound = name === 'session.interrupt' && presented !== undefined;
     const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: deadline, ...(pressedAt !== undefined && { pressedAt }), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
+      const kept = pressed ? deps.record?.(name, link.machine, app, answering ? String(fields.requestId) : null, by.client ?? null) : undefined;
+      const pressedAt = attempt?.pressedAt ?? by.pressedAt;
+      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      attempt?.made(handle);
+      if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);
       // RW1: an answer stays out to its outcome, however late the ledger gives it: the window bounds its own wait and shows
       // the answer unconfirmed (the renderer's stores/attention.ts), and only this result can settle what it shows
@@ -1190,8 +1209,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     try {
       for (let head = lane.sends[0]; head !== undefined; head = lane.sends[0]) {
         lane.session.state.sends = lane.sends.length - 1;
-        const { name, fields, pressedAt } = head;
-        head.resolve(await answered(link, name, (pending) => engineAct(link, lane, name, fields, now() + timing.sendPendingMs, pending, pressedAt)));
+        const { name, fields, pressedAt, attempt } = head;
+        // RW6: one taken back while it waited its turn is passed over
+        if (attempt !== undefined && !attempt.open()) head.resolve(takenBack(name, link.name));
+        else head.resolve(await answered(link, name, (pending) => engineAct(link, lane, name, fields, now() + timing.sendPendingMs, { pending, pressedAt, attempt })));
         lane.sends.shift();
       }
     } finally {
@@ -1201,13 +1222,13 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
   }
 
-  function send(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields): Promise<CommandResult<CommandName>> {
+  function send(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields, attempt?: Attempt): Promise<CommandResult<CommandName>> {
     if (lane.sends.length - (lane.sending ? 1 : 0) >= timing.sendQueueMax) return Promise.resolve(failure('internal', `${name}: too many messages waiting for ${link.name}`, { refusal: 'busy' }));
     return new Promise((resolve) => {
       // RW6: a message whose files went up first (a path mention names one without `uploads`) was pressed before they did,
       // how long before not known here, so it never goes again by itself
       const sinceUpload = now() - (uploadedAt.get(`${link.machine}\n${lane.session.state.app}`) ?? -Infinity);
-      lane.sends.push({ name, fields, pressedAt: fields.uploads !== undefined || sinceUpload < REMOTE_TIMING.FOLLOW_MS ? 0 : now(), resolve });
+      lane.sends.push({ name, fields, pressedAt: fields.uploads !== undefined || sinceUpload < REMOTE_TIMING.FOLLOW_MS ? 0 : now(), attempt, resolve });
       void pump(link, lane);
     });
   }
@@ -1380,9 +1401,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
-    if (SENDS.has(name)) return send(link, lane, name, fields);
-    if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, pending));
-    return engineAct(link, lane, name, fields, deadline);
+    if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt);
+    if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client }));
+    return engineAct(link, lane, name, fields, deadline, { client: ctx.client });
   }
 
   return {
@@ -1393,6 +1414,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           return record === null ? [] : [{ machine, appSessionId: app, engineSessionId: record.engineSessionId ?? null, continuedFrom: record.continuedFrom ?? [] }];
         }),
       ),
+    conversation: (machine, app) => machines.get(machine)?.lanes.get(app)?.session.context()?.engineSessionId ?? null,
     onRecords: (listener) => {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);

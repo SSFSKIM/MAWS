@@ -126,6 +126,9 @@ const MOVED_WORDS = 'the session moved to the background (← in the terminal)';
 export const MOVED_UNKNOWN_REASON = 'the session moved before its old bridge said whether this entered';
 const sameKey = (a: DeliveryKey, b: { writer?: unknown; seq?: unknown }) => a.writer === b.writer && a.seq === b.seq;
 
+/** A send as the session's state says it. */
+const entryOf = ({ key, at, state, uuid, reason, hold, code, resentAs }: Send): LaneADelivery => ({ key, at, state, ...(uuid !== undefined && { uuid }), ...(reason !== undefined && { reason }), ...(hold !== undefined && { hold }), ...(code !== undefined && { code }), ...(resentAs !== undefined && { resentAs }) });
+
 function answerOf(send: Send): LaneASendOutput {
   return {
     key: send.key,
@@ -172,6 +175,7 @@ export class DeliveryLane {
       timing: LaneTiming;
       moveWindowMs?: number; // board 940: how long a `moved` refusal waits for the re-point (the driver's MOVE_WINDOW_MS)
       gated?: boolean; // board 940: a successor's lane, which posts nothing until `openGate`
+      settled?(delivery: LaneADelivery): void; // RW6: each send's end as it is said, a later word on it too
     },
   ) {
     this.gated = options.gated === true;
@@ -412,7 +416,7 @@ export class DeliveryLane {
   entries(): LaneADelivery[] {
     return this.sends
       .filter((s) => s.place === null) // a place not yet carried is the old lane's entry still
-      .map(({ key, at, state, uuid, reason, hold, code, resentAs }) => ({ key, at, state, ...(uuid !== undefined && { uuid }), ...(reason !== undefined && { reason }), ...(hold !== undefined && { hold }), ...(code !== undefined && { code }), ...(resentAs !== undefined && { resentAs }) }));
+      .map(entryOf);
   }
 
   // The bridge went away: what is waiting behind the send being posted is refused. The lane stays, so a send still
@@ -585,6 +589,7 @@ export class DeliveryLane {
     if (extra.code !== undefined) send.code = extra.code;
     if (extra.resentAs !== undefined) send.resentAs = extra.resentAs;
     if (send.reply !== null) answer(send.reply);
+    this.options.settled?.(entryOf(send));
     this.options.changed();
     this.successor?.wake();
     if (send.expiry) clearTimeout(send.expiry); // kept a while from its latest settlement
@@ -595,5 +600,38 @@ export class DeliveryLane {
       this.options.changed();
     }, this.options.timing.keepMs);
     send.expiry.unref();
+  }
+}
+
+/** RW6: how long a send's end is kept past its entry in the session's state, as long as an operation's ledger answers for it. */
+const FATE_KEPT_MS = 24 * 3600_000;
+const FATES_KEPT = 5000;
+
+/**
+ * RW6: what became of this driver's sends, by their keys, after their entries left the state: what main asks for a message
+ * it sent (`laneA.fate`). Never its words. In memory: a daemon started since knows of none before it.
+ */
+export class DeliveryFates {
+  private readonly ends = new Map<string, { delivery: LaneADelivery; at: number }>();
+
+  keep(delivery: LaneADelivery): void {
+    const key = `${delivery.key.writer}#${delivery.key.seq}`;
+    this.ends.delete(key); // the last word goes last
+    this.ends.set(key, { delivery, at: Date.now() });
+    for (const [old, end] of this.ends) {
+      if (this.ends.size <= FATES_KEPT && Date.now() - end.at < FATE_KEPT_MS) break;
+      this.ends.delete(old);
+    }
+  }
+
+  /** The send's own entry in `open`, the lanes' present ones, else its kept end; through each key it was sent again under. */
+  of(key: DeliveryKey, open: readonly LaneADelivery[]): LaneADelivery | null {
+    for (let at = key, hops = 0; hops < 50; hops += 1) {
+      const found = open.find((d) => sameKey(d.key, at)) ?? this.ends.get(`${at.writer}#${at.seq}`)?.delivery;
+      if (found === undefined) return null;
+      if (found.resentAs === undefined) return found;
+      at = found.resentAs;
+    }
+    return null;
   }
 }

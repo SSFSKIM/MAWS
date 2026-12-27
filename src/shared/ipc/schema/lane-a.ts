@@ -272,6 +272,9 @@ export const commands = {
   // it before the bridge's settlement. `session`: the engine's session id, bare, as the act's digest names it; no app
   // session address, since the command crosses no link (a row of no offer: a caller on another machine cannot send it).
   'laneA.accepted': { input: z.strictObject({ session: z.string().min(1), request: z.string().min(1) }), output: z.void(), owner: 'machine' },
+  // RW6: what this machine's driver knows of a send of its own by its key, followed to the key it was sent again under
+  // (`resentAs`), for a day after its end; null: nothing (this daemon started since, or it was longer ago). Main-only
+  'laneA.fate': { input: z.strictObject({ key: DeliveryKeySchema }), output: LaneADeliverySchema.nullable(), owner: 'machine' },
 } as const satisfies Record<`laneA.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 const watchEvent = <S extends z.ZodRawShape>(shape: S) => z.strictObject({ ...session, watch: z.string(), ...shape });
