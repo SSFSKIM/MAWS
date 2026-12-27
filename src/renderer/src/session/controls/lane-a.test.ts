@@ -176,6 +176,11 @@ describe('attachments', () => {
   it('says the files went when the words then are refused', async () => {
     const { controls } = port({}, { 'laneA.media': done, 'laneA.send': { key: null, state: 'refused', reason: 'too many messages waiting for this session', code: 'busy' } });
     expect(await controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.wordsAfterFiles('too many messages waiting for this session') });
+    const gone = port({}, { 'laneA.media': done });
+    const sending = gone.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' });
+    await vi.waitFor(() => expect(gone.fake.pending('laneA.send')).toBe(1));
+    await gone.fake.fail('laneA.send', 'the services host exited', 'host_unavailable', { unknown: 'host-gone' });
+    expect(await sending, 'its host went with them, which may have sent them').toMatchObject({ disposition: 'refused', reason: LANE_A_WORDS.wordsAfterFilesUnknown });
   });
 });
 

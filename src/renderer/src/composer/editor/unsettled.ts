@@ -14,6 +14,9 @@ export function sameWords(sent: ComposerDoc, now: ComposerDoc): boolean {
   return attachmentsOf(now).every((a) => went.has(a.id));
 }
 
+/** Whether `now` is all of `sent`: its words and every attachment, so sending the box again sends the same message. */
+export const sameMessage = (sent: ComposerDoc, now: ComposerDoc): boolean => sameWords(sent, now) && attachmentsOf(now).length === attachmentsOf(sent).length;
+
 const NONE: readonly UnsettledSend[] = [];
 export const useUnsettled = (appSessionId: AppSessionId): readonly UnsettledSend[] => useRemoteLaneB((s) => s.unsettled.get(appSessionId) ?? NONE);
 const find = (sends: readonly UnsettledSend[] | undefined, doc: ComposerDoc): UnsettledSend | null => sends?.find((send) => sameWords(send.doc, doc)) ?? null;

@@ -52,7 +52,7 @@ import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortA
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
-import { sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { mayHaveArrivedHere, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
 import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
@@ -88,6 +88,7 @@ export const LANE_A_WORDS = {
   commandWithFiles: 'A command goes without images or PDFs: send them as a message',
   unknownMedia: 'The images or PDFs may have reached the session: check the transcript before sending them again',
   wordsAfterFiles: (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`,
+  wordsAfterFilesUnknown: 'The images or PDFs went, and the words may have too: check the transcript before sending them again',
   otherContent: 'A terminal session takes words, images and PDFs only',
   widget: 'Not available for a terminal session',
   catalog: 'The command catalog has not arrived yet',
@@ -474,7 +475,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       }
       if (text.trimStart().startsWith('/')) return slashSend(text);
       const result = await client.invoke('laneA.send', { appSessionId, text });
-      if (!result.ok && files.length > 0) return refuse(LANE_A_WORDS.wordsAfterFiles(result.error.message));
+      if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
       if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error }); // the composer shows the error with its Retry, as lane B's host error
       const out = result.value;
       if (out.state === 'entered') return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false, ...(out.uuid !== undefined && { messageUuid: out.uuid as MessageUuid }) };

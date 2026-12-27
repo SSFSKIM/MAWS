@@ -13,6 +13,7 @@ X is the machine's name.
 | An answer, app session elsewhere | The card says it is unconfirmed, no Retry (unchanged) | The card settles | The reason | "It’s unclear whether X received your answer. Check the session before acting again." |
 | A message to a terminal session | "Sending…", then "Checking whether X got this…"; on this Mac "Queued" while the terminal holds it | The row goes. When the terminal has it and nothing more will be heard: "The terminal has it" or "The terminal on X has it", with Dismiss alone | "Not sent: " and why, with Send again | "The terminal (or X) can’t say whether this arrived", with Send again |
 | Stop, terminal session | "Sent to X, waiting for its answer", or "Checking whether X got this…" | The turn ends | "Not stopped: " and why | "The terminal (or X) can’t say whether it stopped" |
+| An answer, terminal session or this Mac | The card's controls wait | The card settles | "Couldn't deliver the answer", the reason on hover, with Retry | "Couldn’t confirm the answer · it may have been applied", with Retry: a request takes one answer, so a second does nothing |
 | Stop on this Mac | "Stopping…" | The turn ends | "Not stopped: " and why | "Can’t say whether it stopped: " and why |
 
 Refusals for what was on screen:
@@ -34,7 +35,7 @@ This is what the owner meets first, on terminal sessions of a Mac whose sminos h
 | sminos says a message failed | "Not sent: refused by X (failed)", Send again | "X can’t say whether this arrived", Send again |
 | sminos says the session refused the message | "Not sent: the session refused the message", Send again | "X can’t say whether this arrived", Send again. Most of these were real refusals: this is the price of not being wrong about the rest |
 | sminos says a Stop failed | "Not stopped: …" | "X can’t say whether it stopped" |
-| sminos says an answer failed | The refusal | "The answer may have been taken: the card settles if it was" |
+| sminos says an answer failed | "Couldn't deliver the answer" | "Couldn’t confirm the answer · it may have been applied", with Retry |
 | The terminal has the message and has not said that it went in | "May not have arrived", Send again | "The terminal on X has it", Dismiss alone (with a new sminos too) |
 | The machine says it never got it | Said as before, taken at its word | "Not sent: X never got it", Send again. MAWS sends nothing more by itself |
 
@@ -65,7 +66,7 @@ Each was seen failing in a test before its fix, except where it says so.
 ## What was decided on the way
 
 - **The proof.** An act notes the name of the ledger it goes to. "Never came" from that ledger is "not sent"; from any other, or where only one of the two has a name, "not known". A machine that names none is taken at its word, as today.
-- **The second attempt.** Today a copy goes out again whenever the connection drops after the first left and before its receipt: on every such short drop, not a rare path. Now the machine is asked first, which costs one more round trip, and the message goes once more by itself only with the proof and within 5 s of the press. Where: `FOLLOW_MS` in `src/main/machines/remote/timing.ts`; 0 turns it off everywhere. The clock starts when MAWS's main process is given the message, so one that waited behind another counts that wait; one with files, whose upload came before, never goes by itself. No Stop and no answer ever does, answers on MAWS's own cards and question sheets included.
+- **The second attempt.** Today a copy goes out again whenever the connection drops after the first left and before its receipt: on every such short drop, not a rare path. Now the machine is asked first, which costs one more round trip, and the message goes once more by itself only with the proof and within 5 s of the press. Where: `FOLLOW_MS` in `src/main/machines/remote/timing.ts`; 0 turns it off everywhere. The clock starts when MAWS's main process is given the message, so one that waited behind another counts that wait; one whose files went up just before it never goes by itself. No Stop and no answer ever does, answers on MAWS's own cards and question sheets included.
 - **Names are told up front**, in a message of their own (`ledgers`), and with each "never came". The terminal host's name is learnt with its first answer, since asking would wake it.
 - **An unwritten result** is final: "not known", and nobody is asked again.
 - **A draft cleared or sent elsewhere** leaves one version, so the words typed here are saved. The spec says so now.

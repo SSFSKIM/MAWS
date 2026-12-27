@@ -634,6 +634,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   const follows = new Map<RemoteLink, Map<string, Follows>>();
   /** Each session's upload in flight (machine and session): the next waits for it. */
   const uploads = new Map<string, Promise<unknown>>();
+  const uploadedAt = new Map<string, number>(); // RW6: when each session's last upload ended (`send`)
   /** P5 O7 M4: each New chat tab's spawn, kept by the tab it is made from (remote-spawn.ts). */
   const spawns = createSpawnAttempts({ now, log: deps.log, pendingMs: timing.spawnPendingMs, tombstoneMs: timing.spawnKeptMs, bounded: (handle, deadline) => bounded(handle, deadline) });
   // P5 O7 M3: terminals and forwarded ports
@@ -927,6 +928,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     );
     uploads.set(key, settled);
     void settled.then(() => {
+      uploadedAt.set(key, now());
       if (uploads.get(key) === settled) uploads.delete(key);
     });
     return run;
@@ -1202,8 +1204,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   function send(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields): Promise<CommandResult<CommandName>> {
     if (lane.sends.length - (lane.sending ? 1 : 0) >= timing.sendQueueMax) return Promise.resolve(failure('internal', `${name}: too many messages waiting for ${link.name}`, { refusal: 'busy' }));
     return new Promise((resolve) => {
-      // RW6: one naming uploads was pressed before they went up, how long before not known here, so it never goes again by itself
-      lane.sends.push({ name, fields, pressedAt: fields.uploads === undefined ? now() : 0, resolve });
+      // RW6: a message whose files went up first (a path mention names one without `uploads`) was pressed before they did,
+      // how long before not known here, so it never goes again by itself
+      const sinceUpload = now() - (uploadedAt.get(`${link.machine}\n${lane.session.state.app}`) ?? -Infinity);
+      lane.sends.push({ name, fields, pressedAt: fields.uploads !== undefined || sinceUpload < REMOTE_TIMING.FOLLOW_MS ? 0 : now(), resolve });
       void pump(link, lane);
     });
   }

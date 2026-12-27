@@ -27,7 +27,7 @@ import { attachmentsOf, type ComposerDoc } from './doc';
 import { liveDraftDoc, submitLiveDraft } from './drafts'; // RW6
 import { composeRemoteSend, forgetUploads, planRemoteSend, STALE_UPLOADS } from './remote-uploads'; // P5 O7 M4; M8: forgetUploads, STALE_UPLOADS
 import type { Serialized } from './serialize';
-import { beginUnsettled, isUnsettled, sameWords } from './unsettled'; // RW6
+import { beginUnsettled, isUnsettled, sameMessage } from './unsettled'; // RW6
 
 // A dispatch answers null when the host accepted the submission, else the error to show.
 export type Dispatch = () => Promise<string | null>;
@@ -123,7 +123,7 @@ interface RemoteExtras {
 function lateRetry(appSessionId: AppSessionId, remote: RemoteExtras, s: Serialized, when?: 'after'): { named: string; retry?: () => void } {
   const holds = () => {
     const box = liveDraftDoc(appSessionId);
-    return box === undefined ? 'none' : sameWords(remote.doc, box) ? 'these' : 'others';
+    return box === undefined ? 'none' : sameMessage(remote.doc, box) ? 'these' : 'others';
   };
   const box = holds();
   // read again at the press: the words may have left the box since, or come back to it, or be on their way already

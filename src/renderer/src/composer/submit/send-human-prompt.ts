@@ -83,7 +83,7 @@ export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSession
 /** Peers M3: why a send that may not acquire was refused where it would have (`HumanPromptOptions.acquire`). */
 export const NOT_RUNNING = RESUME_REFUSED.notRunning;
 
-const mayHaveArrivedHere = (error: IpcError): boolean => {
+export const mayHaveArrivedHere = (error: IpcError): boolean => {
   const unknown = (error.issues as { unknown?: unknown } | null | undefined)?.unknown;
   return unknown === HOST_GONE || (error.code === 'timeout' && unknown === undefined);
 };
