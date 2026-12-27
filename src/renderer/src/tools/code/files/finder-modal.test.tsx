@@ -24,7 +24,6 @@ import { openPalette, usePalette } from '../../../palette/CommandPalette';
 import { connectPanelHost, registerPanelTool } from '../../../panel/host';
 import { PanelHost } from '../../../panel/PanelHost';
 import { Sheet } from '../../../sessions/Sheet';
-import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { fail, installFakeMain, ok } from '../../../test-support/code';
 import { A, resetPanelStores } from '../../../test-support/panel';

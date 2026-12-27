@@ -5,8 +5,7 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { installFakeMain, ok } from '../../test-support/code';
-import { A, mainShowing, ref, resetPanelStores } from '../../test-support/panel'; // P3-F wave S (F6)
-import { floatPanel } from '../../shell/floating';
+import { A, resetPanelStores } from '../../test-support/panel';
 import { useLayout } from '../../stores/layout';
 import { useNotices } from '../../stores/notices';
 import { coverAcknowledged, coverPane, holdCover, resetCovering, sessionsOnScreen } from './covering';

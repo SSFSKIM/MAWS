@@ -50,7 +50,6 @@ const withActive = (tab: TabRef): Strip => ({ ...LAYOUT_DEFAULTS.main, panes: [{
 const region = (name: string) => document.querySelector<HTMLElement>(`[data-region="${name}"]`)!;
 const grid = () => region('main').parentElement!;
 const offs: (() => void)[] = [];
-const chromeTabs = () => screen.getByRole('banner').querySelector<HTMLElement>('[data-chrome-tabs]')!;
 const renderShell = () => render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
 // Geometry and maximize checks need a selected surface; an empty panel reserves no space.
 // A narrow tool by default (UX wave U8b, Addendum 6: a terminal opens wide, so Background tasks stands for "any other tool").

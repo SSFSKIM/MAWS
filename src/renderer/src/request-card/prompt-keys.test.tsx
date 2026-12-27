@@ -6,7 +6,6 @@
 // prompt's geometry; every command, question and id is invented.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -32,7 +31,6 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { resetComposerStore } from '../stores/composer';
 import { useHosts } from '../stores/hosts';
 import { useLayout } from '../stores/layout';
-import { activeTab } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { resetQueueStore } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -51,7 +49,6 @@ const APP = at('app-keys' as AppSessionId);
 const OTHER = at('app-keys-beside' as AppSessionId); // the session of the main pane beside the floating card
 const addressing = addressingOf(REGISTRY);
 const GRACE = 400;
-const QUESTIONS = [{ question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: null, preview: null }, { label: 'Blue', description: null, preview: null }] }];
 const permissionOf = (requestId: string, toolUseId: string, command: string) => ({
   requestId: request(requestId), toolUseId: tool(toolUseId), toolName: 'Bash', displayName: 'Bash', input: { command }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null,
 });
