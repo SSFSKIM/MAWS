@@ -1981,7 +1981,6 @@ test('a long session opens at its latest work: what is above says it is loading,
       const asked = () => maws.app.evaluate(() => (globalThis as unknown as { __contentReads: { asked: number } }).__contentReads.asked);
 
       await show(s, id);
-      await expect(pane.getByText(long.prompts.at(-1)!, { exact: true })).toBeVisible();
       await expect(pane.getByText('Everything passes.', { exact: false })).toBeVisible();
       // what it holds is less than a pane, and stands where it will be once the rest is above it
       const [scroller, line] = [pane.locator('[data-transcript-scroller]'), pane.getByTestId('earlier-work')];

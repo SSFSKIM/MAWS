@@ -74,8 +74,9 @@ function humanTurns() {
 }
 
 // RW5: a launch with more behind it than an opening carries whole (src/shared/host/light-launch.ts): `turns` finished
-// turns, about 24 KB each, then one that runs: a few calls that fill what an opening carries whole and draw as one line,
-// so it opens with less than a pane of rows; then one that answered with `largeBytes`, more than a page brings.
+// turns, about 24 KB each, then one that runs: a few calls that fill what an opening carries whole, the turn's prompt
+// not among it, and draw as one line, so it opens with less than a pane of rows; then one that answered with
+// `largeBytes`, more than a page brings.
 export interface LongLaunch { path: string; prompts: string[]; largeCall: string; largeEnd: string }
 export function longLaunchJournal(dir: string, name: string, turns: number, largeBytes: number): LongLaunch {
   const PARTS = ['the outbox', 'the retry queue', 'the session index', 'the attachment store', 'the sign-in page', 'the search box', 'the export', 'the sidebar', 'the updater', 'the crash reporter', 'the settings page', 'the notification list', 'the composer', 'the file tree', 'the command palette', 'the usage meter'];
