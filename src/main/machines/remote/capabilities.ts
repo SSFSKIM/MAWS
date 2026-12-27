@@ -53,9 +53,13 @@ export const DEVICE_CAPABILITIES = [
   // sends (sealed-channel.ts), so that what is large holds back nothing small. The device then says the class of what it
   // asks (`as` on a `call` and a `sub`).
   'rl2.paced', // PACED_CAPABILITY
+  // RW6: a session's `checkout` feed says `session.stated`: whose the session is and where an app session's conversation
+  // stands (src/shared/sessions/stated.ts), read by one place (src/main/sessions/stated.ts).
+  'rl2.stated',
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 export const LEDGER_NAMES_CAPABILITY: Capability = 'rl2.ledger-names';
+export const STATED_CAPABILITY: Capability = 'rl2.stated';
 
 /**
  * The endpoint's additions this device sends without reading anything new back, so it lists none of them in its own

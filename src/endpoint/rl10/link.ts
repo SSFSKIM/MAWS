@@ -127,6 +127,8 @@ export function welcomeCapabilities(offers: Offers = OFFERS, press = false): str
 
 /** RW6: sminos names its operation ledger (its hello's `ledger`, a `ledger` frame, `queried` and `tombstoned`), and the endpoint reads it. */
 export const LEDGER_NAME_CAPABILITY = 'ledger-name';
+/** RW6: a plane subscription may carry `conversation` (a snapshot's, and a message of that kind), which the devices read as it comes. */
+export const CONVERSATION_CAPABILITY = 'conversation';
 
 /** Why `draw` sends nothing (P5 O8 M6b: `not-offered` and `no-session`, a record act's). */
 export type DrawRefusal = 'unavailable' | 'malformed' | 'context' | 'not-offered' | 'no-session';
@@ -890,7 +892,7 @@ export class Rl10 {
       // P5 O18 D9: sminos may send a member's access, shares and policyRev, and ask `reach?`; P5 O8 M6b: `record`, while
       // this build serves the record acts; the project registry: `locations`, to an sminos that reads them; sminos's
       // declared channels: `channels`, to an sminos that sends them; the session transfer: `moved`, last, to one that lists it.
-      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? [LEDGER_NAME_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : []), ...(this.#moves ? [MOVED_CAPABILITY] : [])],
+      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? [LEDGER_NAME_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : []), ...(this.#moves ? [MOVED_CAPABILITY] : []), CONVERSATION_CAPABILITY],
       build: this.#ctx.build,
       identity: { org: identity.org, hub: identity.hub, name: identity.name, former: formerNames(head.state, identity.ref, identity.name), ref: identity.ref, enrolled: identity.enrolled },
       policy: { read_only: current.read_only, ceiling: current.ceiling, ...(current.allow_peer_rpc !== undefined ? { allow_peer_rpc: current.allow_peer_rpc } : {}) },

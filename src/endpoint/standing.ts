@@ -13,11 +13,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { machineOwners, stateHash, type Certificates, type OrgState, type SignedOrgState } from 'org-protocol';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
+import type { Standing } from '@shared/sessions/stated';
 import * as z from 'zod';
 import { resolveOwners } from './listings';
 import type { SessionRecord } from './sources';
 
-export type Standing = { yours: boolean; mark: string | null };
 const NOT_YOURS: Standing = { yours: false, mark: null };
 
 /** `at`, the version read to and `hash` its state's; `read`, what that state says of the member and the machine. */

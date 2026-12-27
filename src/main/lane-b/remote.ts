@@ -150,6 +150,7 @@ import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { ownerOf } from '../machines/remote/owner';
+import type { StatedSessions } from '../sessions/stated';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
@@ -263,6 +264,8 @@ export interface RemoteLaneBDeps {
    * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
    */
   standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
+  /** RW6: what each machine states of a session, held in one place (../sessions/stated.ts). */
+  stated?: Pick<StatedSessions, 'streamed' | 'fed'>;
   timing?: Partial<RemoteLaneBTiming>;
   now?(): number;
   log(line: string): void;
@@ -594,6 +597,11 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       else if (granted) void sessionOf(machine, app)?.doubt();
     },
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
+    stated(machine, app, payload) {
+      const terminal = terminals.sessionOf(machine, app);
+      if (terminal !== null) deps.stated?.fed(machine, terminal, 'A', payload);
+      deps.stated?.fed(machine, app, 'B', payload);
+    },
     log: deps.log,
   });
   /**
@@ -736,12 +744,22 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lanes = lanesOf(link);
     let lane = lanes.get(app);
     if (lane === undefined) {
+      const stream = { lane: 'B' as const, conversation: undefined as unknown, launch: null as string | null, current: false }; // RW6
       const session = new RemoteSession({
         machine,
         app,
         link,
         emit: <N extends EventName>(on: MachineRef, name: N, payload: EventPayload<N>) => {
           deps.emit(on, name, payload);
+          if (name === 'session.status') {
+            const { status } = payload as EventPayload<'session.status'>;
+            Object.assign(stream, { conversation: status.conversation, launch: status.launchId });
+            deps.stated?.streamed(machine, app, { ...stream });
+          } else if (name === 'remote.view') {
+            const { view } = payload as EventPayload<'remote.view'>;
+            stream.current = view?.state === 'current' && !view.missing.includes('status');
+            deps.stated?.streamed(machine, app, view === null ? null : { ...stream });
+          }
           if (name !== 'session.changed') return;
           opens.get(`${machine}/${app}`)?.record();
           recordsChanged(); // the Peers spec's M1

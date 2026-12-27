@@ -60,6 +60,8 @@
 import { randomBytes } from 'node:crypto';
 import { sanitiseListId } from '@shared/engine/task-list';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
+import { ConversationPointSchema, UNSAID, type ConversationPoint } from '@shared/sessions/point';
+import type { SessionStated, Standing } from '@shared/sessions/stated';
 import type { ArtifactRanks } from './artifacts';
 import { ArtifactsFeeds, type ArtifactsFeedsContext } from './artifacts-feed';
 import { AttentionFeeds, type AttentionFeedsContext } from './attention-feed';
@@ -70,7 +72,6 @@ import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import { SheetFeeds } from './sheet-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
-import type { Standing } from './standing';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type SheetBindingSource } from './targets';
 
@@ -255,7 +256,7 @@ export class PlaneFeeds implements Plane {
         };
         const [standing, conversation] = await Promise.all([stated.standing(sub).catch(unsaid('the standing')), target?.lane === 'B' ? this.#point(sub.session.id).catch(unsaid('the conversation')) : undefined]);
         if (open.stated.again || !this.#live(open)) continue;
-        const payload = { appSessionId: sub.session.id, session: target?.session ?? null, standing, ...(conversation !== undefined && { conversation: conversation ?? { name: null, mark: null } }) };
+        const payload: SessionStated = { appSessionId: sub.session.id, standing, ...(conversation !== undefined && { conversation: conversation ?? UNSAID }) };
         const said = JSON.stringify(payload);
         if (said === open.stated.last) continue;
         open.stated.last = said;
@@ -264,10 +265,10 @@ export class PlaneFeeds implements Plane {
     })();
   }
 
-  async #point(appSessionId: string): Promise<unknown> {
+  async #point(appSessionId: string): Promise<ConversationPoint> {
     const answer = await this.#ctx.dispatch('machine', 'session.point', { appSessionId });
     if (!answer.ok) throw new Error(answer.error.message);
-    return answer.value;
+    return ConversationPointSchema.parse(answer.value);
   }
 
   /** A machine event (`onEvent`; the engine host's `artifacts.changed` too, P5 O7 M5a): to every feed it concerns. */
