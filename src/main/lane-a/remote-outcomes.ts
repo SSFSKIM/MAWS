@@ -35,6 +35,10 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
       return 'the request is no longer pending';
     case 'digest-mismatch':
       return 'the request changed since it was shown; nothing was decided';
+    case 'moving':
+      return 'the session is on its way to another machine, or there already; nothing was given to it here';
+    case 'moved':
+      return 'the session has moved; nothing was given to it here';
     case 'refused-delivery':
       return 'the session refused the message';
     case 'duplicate':
