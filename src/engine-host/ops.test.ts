@@ -4,7 +4,7 @@
 // nothing. `host.opQuery` answers RL4's states with the stored binding and tombstones an absent id when asked.
 // The first block drives the commands over a stand-in handler table; the second through registerEngineIpc's own handlers
 // and a replayed engine session, so a reseal shows one effect in a real session.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,7 +105,7 @@ describe('host.op', () => {
     expect(await h.op(stop('op-stop-000000001', { launchId: 'launch-1', turnId: 'app-1:launch-1:2:0' }), CTX)).toEqual({ state: 'refused', reason: 'context' });
     expect(await h.op(stop('op-stop-000000002', { launchId: 'launch-0', turnId }), CTX)).toEqual({ state: 'refused', reason: 'context' });
     expect(stopped).toEqual([]);
-    expect(h.opQuery({ opId: 'op-stop-000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    expect(h.opQuery({ opId: 'op-stop-000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     expect(await h.op(stop('op-stop-000000003', { launchId: 'launch-1', turnId }), CTX)).toEqual({ state: 'done', result: { ok: true, value: { stillQueued: [], cancelled: [] } } });
     // null says no turn was open: refused while one is, never taken as "whatever turn runs now"
     expect(await h.op(stop('op-stop-000000004', { launchId: 'launch-1', turnId: null }), CTX)).toEqual({ state: 'refused', reason: 'context' });
@@ -143,6 +143,23 @@ describe('host.op', () => {
     const done = await h.op(steer, CTX);
     expect(done).toMatchObject({ state: 'done', result: { ok: false, error: { code: 'internal', message: expect.stringContaining('not ready') } } });
     expect(await h.op(steer, CTX)).toEqual(done);
+  });
+
+  it('never answers `done` for a run whose result could not be kept, or that ended on a ledger another op’s write closed', async () => {
+    const file = join(dir, 'ops.jsonl');
+    const spoil = () => (rmSync(file), mkdirSync(file)); // no append to it from here
+    const sent = { messageUuid: null, disposition: 'queued', queueId: 'q1' };
+    const own = ops({ handler: () => async () => (spoil(), sent) });
+    expect(await own.op(op(), CTX)).toEqual({ state: 'in-progress', ledger: 'write-failed' });
+
+    rmSync(file, { recursive: true });
+    let end!: () => void;
+    const other = ops({ handler: () => async () => (await new Promise<void>((resolve) => (end = resolve)), sent) });
+    const running = other.op(op(), CTX);
+    spoil();
+    await other.op(op({ opId: 'op-000000000000002' }), CTX); // its claim fails, which closes the ledger
+    end();
+    expect(await running).toEqual({ state: 'in-progress', ledger: 'write-failed' });
   });
 
   it('answers every op `unavailable` when its ledger is closed, saying why (`ledger`) so the endpoint can show it', async () => {
@@ -207,7 +224,7 @@ describe('host.artifactOp (an act on no session)', () => {
     expect(await h.artifactOp(save({ input: { artifactId: ARTIFACT_ID, label: 'Draft', extra: 1 } }), CTX)).toEqual({ state: 'refused', reason: 'malformed' });
     expect(h.ran).toEqual([]);
     expect(h.statusReads).toEqual([]);
-    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     // and host.op still runs an artifact command only on a session: with a context it is `unavailable`, as before
     expect(await h.op(op({ name: 'artifacts.saveVersion', input: { artifactId: ARTIFACT_ID, label: 'Draft' } }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' });
   });

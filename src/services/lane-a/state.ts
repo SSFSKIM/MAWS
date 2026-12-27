@@ -118,7 +118,7 @@ export class SessionFold {
       const running = typeof state.mainTurn === 'string';
       const unknown = state.isTurnUnknown === true;
       const mode = modeOf(state);
-      const turn = running !== this.mainTurns.size > 0 || unknown !== this.unknown;
+      const turn = running !== this.mainTurns.size > 0 || unknown !== this.unknown || (running && !this.mainTurns.has(String(state.mainTurn)));
       if (!turn && sameMode(mode, this.mode)) return false;
       if (turn) {
         this.mainTurns = running ? new Set([String(state.mainTurn)]) : new Set();
@@ -165,8 +165,9 @@ export class SessionFold {
   }
 
   view(): FoldView {
+    const turnId = [...this.mainTurns].at(-1);
     return {
-      turn: { running: this.mainTurns.size > 0, unknown: this.unknown },
+      turn: { running: this.mainTurns.size > 0, unknown: this.unknown, ...(turnId !== undefined && { id: turnId }) },
       model: this.ran?.model ?? this.model,
       effort: this.ran?.effort ?? null,
       override: this.override,

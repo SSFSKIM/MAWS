@@ -370,7 +370,7 @@ describe('an answered request', () => {
 // UX wave U1a §H (M6, A14): a permission's notification carries what the one rule admits for the request it reads, in the
 // order Allow once, Deny; a short command is its body; each button's index reaches its own act, read again at the press.
 describe('a permission’s notification buttons', () => {
-  const ev = (toolName: string, input: Record<string, unknown>) => ({ kind: 'permission.requested', requestId: 'req-x', toolName, input });
+  const ev = (toolName: string, input: Record<string, unknown>) => ({ id: 'ev-x', kind: 'permission.requested', requestId: 'req-x', toolName, input });
   const READ = ev('Read', { file_path: '/w/notes.txt' });
   const SHORT = ev('Bash', { command: 'make build' });
   const EDIT = ev('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' });

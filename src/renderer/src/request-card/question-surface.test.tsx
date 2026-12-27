@@ -62,7 +62,7 @@ it('asks with the tool-use identity and engine question shape, while an unhooked
   fireEvent.click(screen.getByRole('radio', { name: 'Local' }));
   fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
   await waitFor(() => expect(answers()).toEqual([{ appSessionId: MAIN_APP, requestId: question.requestId,
-    answer: { kind: 'question', answers: { 'Where should we deploy?': 'Local' } },
+    answer: { kind: 'question', answers: { 'Where should we deploy?': 'Local' } }, presentedEventId: question.id,
   }]));
 });
 
@@ -74,7 +74,7 @@ it('an engine slot renders rewritten questions and submits answers against those
   fireEvent.click(screen.getByRole('radio', { name: 'Europe' }));
   fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
   await waitFor(() => expect(answers()).toEqual([{ appSessionId: MAIN_APP, requestId: question.requestId,
-    answer: { kind: 'question', answers: { 'Which region?': 'Europe' } },
+    answer: { kind: 'question', answers: { 'Which region?': 'Europe' } }, presentedEventId: question.id,
   }]));
 });
 

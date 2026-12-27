@@ -21,6 +21,15 @@
 // each event), for a member reader. The link's bound is made small here (2 KiB), so the attachments are small and the runs fast;
 // the fitting itself is the production code. The drain answers every act out, so the runs say what holds once the link
 // answers again, not while it never does.
+//
+// RW6 ("Two devices, one draft"): every order of up to four of those and two more, another device of the member's
+// writing over what is kept (`theirs`) and sending or clearing it (`theirClear`), with at least one of the two in it.
+// Then, whatever comes:
+//   (iii) a draft the other device left is what is kept, until this window has shown it (a `read` that loads it); where
+//   it sent or cleared the draft, what is kept is none or the newest typed here; and
+//   (iv) the newest typed here outlives a quit: it is kept there, or was as the other device wrote or cleared (so that
+//   device saw it). Only under a draft the other device left may it be this window's own instead, and past that draft's
+//   clear until something is typed here again, since no one tells this window of the clear.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,14 +46,16 @@ import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { resetReaderRows } from '../../src/renderer/src/lane-b/reader-rows';
 import { UNREAD } from '../../src/renderer/src/composer/editor/unread';
-import { loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft } from '../../src/renderer/src/lane-b/remote-drafts';
+import { draftStandsApart, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, tookRemoteDraft, unsavedRemoteDraft } from '../../src/renderer/src/lane-b/remote-drafts';
 import { useNotices } from '../../src/renderer/src/stores/notices';
 
 vi.mock('@shared/ipc/schema/remote', async (original) => ({ ...(await original<object>()), REMOTE_INLINE_MAX_BYTES: 2048 }));
 
 const EVENTS = ['edit', 'grow', 'clear', 'read', 'deliver', 'timeout', 'late'] as const;
-type Event = (typeof EVENTS)[number];
+const THEIRS = ['theirs', 'theirClear'] as const;
+type Event = (typeof EVENTS)[number] | (typeof THEIRS)[number];
 const MAX_EVENTS = 5;
+const MAX_WITH_THEIRS = 4;
 /** A member reader: the queue asks the same of an owner's draft, which the machine keeps in another table. */
 const READER: Reader = 'b'.repeat(32);
 /** Past one answer's bound: a read leaves it on the machine. */
@@ -135,14 +146,22 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
     load: async () => {
       const loaded = await loadRemoteDraft(m.client, app, () => null);
       held = attachmentsOf(loaded === UNREAD ? null : loaded); // a draft not read restores nothing, as the composer does
+      if (loaded === UNREAD) return;
+      tookRemoteDraft(app, loaded);
+      if (other === undefined || textOf(loaded) !== other) return;
+      newest = other; // the box shows what the other device left
+      other = undefined;
     },
     save: (draft: Draft | null) => saveRemoteDraft(m.client, app, draft, () => {}),
   };
-  await port.load(); // the composer opens
-  await settle();
   let newest: string | null = 'kept there';
   let typed = 0;
   let cleared = false;
+  let other: string | null | undefined; // what the other device left there and this window hasn't shown
+  const seen = new Set<string | null>(); // what was kept as the other device wrote or cleared
+  let aside: string | null = null; // what stood apart here as it cleared
+  await port.load(); // the composer opens
+  await settle();
   for (const event of events) {
     if (event === 'edit' || event === 'grow') {
       typed += 1;
@@ -153,6 +172,12 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
       cleared = true;
       held = [];
       port.save(null);
+    } else if (event === 'theirs' || event === 'theirClear') {
+      typed += 1;
+      seen.add(textOf(index.drafts.get(bare, READER)));
+      aside = event === 'theirClear' && draftStandsApart(app) ? textOf(unsavedRemoteDraft(app)) : null;
+      other = event === 'theirs' ? `theirs ${typed}` : null;
+      index.drafts.set(bare, other === null ? null : draftOf(other, typed), READER);
     } else if (event === 'read') await port.load();
     else if (event === 'deliver') {
       if (m.out() === 0) return null;
@@ -184,14 +209,21 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   index.sessions.remove(bare); // the next run's index as small as this one's
   const keptText = textOf(kept);
   const violations: string[] = [];
+  if (events.some((event) => (THEIRS as readonly Event[]).includes(event))) {
+    const here = typeof other === 'string' || newest === aside ? textOf(unsavedRemoteDraft(app)) : null; // a quit ends it
+    if (other !== undefined && keptText !== other && !(other === null && keptText === newest)) violations.push(`(iii) kept ${JSON.stringify(keptText)}, theirs ${JSON.stringify(other)}`);
+    if (other === undefined && keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
+    if (newest !== null && keptText !== newest && !seen.has(newest) && here !== newest) violations.push(`(iv) ${JSON.stringify(newest)} is nowhere`);
+    return violations;
+  }
   if (keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
   for (const attachment of [PDF, NOTE]) if (!cleared && !attachmentIds(kept).includes(attachment.id)) violations.push(`(ii) ${attachment.name} is gone, with no clear`);
   return violations;
 }
 
-function* orders(length: number): Generator<Event[]> {
+function* orders(length: number, alphabet: readonly Event[] = EVENTS): Generator<Event[]> {
   if (length === 0) return yield [];
-  for (const shorter of orders(length - 1)) for (const event of EVENTS) yield [...shorter, event];
+  for (const shorter of orders(length - 1, alphabet)) for (const event of alphabet) yield [...shorter, event];
 }
 
 describe('every order of draft events, up to five', () => {
@@ -207,6 +239,22 @@ describe('every order of draft events, up to five', () => {
       }
     }
     expect(runs).toBeGreaterThan(1000);
+    expect(failed.slice(0, 40)).toEqual([]);
+  }, 120_000);
+
+  it('with another device of the member’s in it, keeps each device’s version whole', async () => {
+    const failed: string[] = [];
+    let runs = 0;
+    for (let length = 1; length <= MAX_WITH_THEIRS; length++) {
+      for (const events of orders(length, [...EVENTS, ...THEIRS])) {
+        if (!events.some((event) => (THEIRS as readonly Event[]).includes(event))) continue;
+        const violations = await play(events);
+        if (violations === null) continue;
+        runs += 1;
+        if (violations.length > 0) failed.push(`${events.join(' ')}: ${violations.join('; ')}`);
+      }
+    }
+    expect(runs).toBeGreaterThan(500);
     expect(failed.slice(0, 40)).toEqual([]);
   }, 120_000);
 });

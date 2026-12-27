@@ -109,6 +109,25 @@ describe('a remote lane A session’s state', () => {
     });
   });
 
+  // RW6: a Stop names the turn on screen. The records of its end come late, so the presence's own word is taken over them
+  it('names the main turn that runs: the presence’s where it says one, else its model requests’', () => {
+    const says = (fold: RemoteFold, turn: string | null, status = 'busy') => fold.message(env('presence', presence({ record: { status }, turn }), null, null));
+    const fold = new RemoteFold(S);
+    fold.message(snapshot({ presence: presence({ record: { status: 'busy' }, turn: 't1' }) }));
+    expect(state(fold).turn).toEqual({ running: true, unknown: false, id: 't1' });
+    says(fold, null);
+    expect(state(fold).turn).toEqual({ running: false, unknown: false }); // agents still work in the background
+    says(fold, 't2', 'idle');
+    expect(state(fold).turn).toEqual({ running: true, unknown: false, id: 't2' });
+
+    const older = new RemoteFold(S); // an sminos before `turn`
+    older.message(snapshot({ presence: presence({ record: { status: 'busy' } }) }));
+    expect(state(older).turn).toEqual({ running: true, unknown: false });
+    older.message(env('chunk', { turnId: 't3', agentId: null, step: 1, chunkIndex: 0, chunk: {} }));
+    older.message(env('step-end', { turnId: 't3', agentId: null, step: 1 }));
+    expect(state(older).turn).toEqual({ running: true, unknown: false, id: 't3' }); // between its steps
+  });
+
   it('takes model and effort from a main-loop step-end that carries them, else the model `read status` gave and no effort', () => {
     const fold = new RemoteFold(S);
     fold.message(snapshot());

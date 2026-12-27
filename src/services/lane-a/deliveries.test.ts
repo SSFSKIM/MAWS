@@ -85,7 +85,7 @@ describe('the delivery lane', () => {
 
   it('reads duplicate to a first copy as refused, never a success', async () => {
     const { lane } = laneWith(async () => ({ kind: 'answer', status: 200, body: { ok: true, result: { duplicate: true } } }));
-    expect(await lane.send('one')).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'refused', reason: 'the bridge had already taken this key' });
+    expect(await lane.send('one')).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'refused', reason: 'the terminal took it for an older message' });
   });
 
   it('posts nothing more once the lane closes while a post is out, the send settled unconfirmed', async () => {
@@ -126,11 +126,17 @@ describe('the delivery lane', () => {
     await other.send('two');
     other.fate({ writer: 'maws/ref', seq: 1 }, 'refused', undefined, 'the prompt was dropped');
     expect(other.entries()[0]).toMatchObject({ state: 'refused', reason: 'the prompt was dropped' });
+    // RW6: refused `unconfirmed`, the bridge can't say that it didn't enter
+    const { lane: unsure } = laneWith(async () => ({ kind: 'answer', status: 200, body: { ok: true, result: { submitted: true } } }));
+    void unsure.send('three');
+    await new Promise((r) => setTimeout(r, 0));
+    unsure.fate({ writer: 'maws/ref', seq: 1 }, 'refused', undefined, 'the engine failed', 'unconfirmed');
+    expect(unsure.entries()[0].state).toBe('unconfirmed');
     await new Promise((r) => setTimeout(r, 100));
     expect(posts).toBe(3);
   });
 
-  it('makes a send whose post was out when the stream was lost unconfirmed, once the snapshot and the late answer are both in', async () => {
+  it('says a send was handed over when its post was out as the stream was lost, once the snapshot and the late answer are both in', async () => {
     const gate = deferred<PostResult>();
     const { lane } = laneWith(() => gate.promise);
     const answer = lane.send('one');
@@ -138,7 +144,17 @@ describe('the delivery lane', () => {
     lane.streamLost(); // the post is still out
     lane.snapshotArrived();
     gate.resolve(submitted); // the late acknowledgement, no fate with it
-    expect(await answer).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'unconfirmed', reason: 'the bridge’s stream was lost before it said whether this entered' });
+    expect(await answer).toEqual({ key: { writer: 'maws/ref', seq: 1 }, state: 'unconfirmed', code: 'handed-over', reason: 'the bridge’s stream was lost before it said whether this entered' });
+  });
+
+  // RW6: the bridge names a key it took on the stream too, so three posts whose answers were lost can still be known taken
+  it('takes the stream’s word that the terminal has a send whose posts went unanswered, and follows it to its fate', async () => {
+    const { lane } = laneWith(async () => ({ kind: 'lost' }));
+    expect(await lane.send('one')).toMatchObject({ state: 'unconfirmed' });
+    lane.fate({ writer: 'maws/ref', seq: 1 }, 'submitted');
+    expect(lane.entries()).toMatchObject([{ state: 'submitted' }]);
+    lane.fate({ writer: 'maws/ref', seq: 1 }, 'entered', 'row-1');
+    expect(lane.entries()).toMatchObject([{ state: 'entered', uuid: 'row-1' }]);
   });
 
   it('marks a send posted while the stream is down, so it ends unconfirmed at the snapshot, freeing its place', async () => {

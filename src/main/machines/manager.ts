@@ -49,6 +49,7 @@ export interface MachineLink {
 export interface ConnectionManager {
   local: MachineRef;
   dispatch(machine: MachineRef, name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // host_unavailable when not up
+  linked(machine: MachineRef): boolean; // whether it is a profile this app links to by its socket, up or not
   list(): MachineState[];
   onChanged(listener: (machines: MachineState[]) => void): () => void;
   close(): void; // every link stops; no far side is stopped
@@ -293,6 +294,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
       if (name === 'session.answer' && entry.dir === null) return { ok: false, error: ipcError('host_unavailable', 'Not answered: open the request on its machine') };
       return entry.link.dispatch(name, input, ctx.client, ctx.session);
     },
+    linked: (machine) => entries.some((entry) => entry.ref === machine && entry.dir !== null),
     list,
     onChanged(listener) {
       listeners.add(listener);
