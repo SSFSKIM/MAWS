@@ -39,7 +39,8 @@ const newestFirst = (a: ToldMessage, b: ToldMessage) => Date.parse(b.at) - Date.
 export function merged(held: readonly ToldMessage[], page: MessagesPage, filter: Filter): ToldMessage[] {
   const read = new Map(page.messages.map((message) => [message.id, message]));
   const oldest = page.messages.at(-1);
-  if (page.more && held.length > 0 && !held.some((message) => read.has(message.id))) return page.messages; // more came than one page holds: those between are not known
+  const top = held[0]; // held as they are drawn, the newest first
+  if (page.more && top !== undefined && oldest !== undefined && newestFirst(oldest, top) < 0) return page.messages; // more came than one page holds: those between are not known
   const kept = held.filter((message) => !read.has(message.id)).map((message) => {
     // in the page's reach and not in it, of the unread ones: it was read
     const covered = !page.more || (oldest !== undefined && newestFirst(message, oldest) < 0);
