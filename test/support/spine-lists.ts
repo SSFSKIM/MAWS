@@ -14,6 +14,7 @@ export const SPINE_COMMANDS = [
   'delivery.cancel', 'delivery.connect', 'delivery.deliver', 'delivery.receipts', 'delivery.send' /* P5 O7 M5c: on the machine */, 'delivery.status',
   // P5 O3-E M2 (docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, Interfaces §C, D4): the checkouts, the root's last
   // parts, interleaved here in sorted order
+  'fleet.keep', 'fleet.kept', 'fleet.stand', // the Fleet page: where the person put sessions, and what was written for them
   'files.admit', 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.grant', 'files.list', 'files.listOutside', 'files.openExternal', 'files.read', 'files.readOutside', 'files.readResolved', 'files.readUploads', 'files.reveal', 'files.unwatch', 'files.upload', 'files.watch', 'files.write', 'files.writeOutside', // UX wave U6e: files.grant, files.writeOutside; U6f: files.readOutside, files.listOutside, files.chooseOutside
   'git.branchCommits', 'git.branches', 'git.changesSince', 'git.commitDiff', 'git.diff', 'git.log', 'git.lsFiles', 'git.status', 'git.unwatch', 'git.watch', // UX wave U5b-2: the three reads
   'git.worktree.add', 'git.worktree.branch', 'git.worktree.deleteBranch', 'git.worktree.list', 'git.worktree.remove', 'git.worktree.status',
@@ -49,5 +50,5 @@ export const SPINE_COMMANDS = [
   'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.closed', 'sheet.closedBody', 'sheet.closedQuestion' /* C11 */, 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
   'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.linked' /* B9 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
-  'triage.act', 'triage.folders', 'triage.list', 'triage.setTerminalMod', 'triage.takeHidden', 'triage.terminalMod', 'triage.undo', // the attention sidebar
+  'triage.act', 'triage.completeAll', 'triage.folders', 'triage.list', 'triage.setTerminalMod', 'triage.takeHidden', 'triage.terminalMod', 'triage.undo', 'triage.undoAll', // the attention sidebar
 ];

@@ -13,7 +13,7 @@ import { summaryAnswers } from '@shared/owner/ask-summary';
 import { clickTarget, linkPaths } from '@shared/files/named';
 import type { DoorReply } from '@shared/inbox-store/source';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, putAway, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage, type ToldReply } from '@shared/messages/model';
+import { PAGE, putAway, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type MessagesWithin, type ToldMessage, type ToldReply } from '@shared/messages/model';
 import { ownWords, replyWords } from '@shared/messages/reply-words';
 import { QUIET_MS } from '@shared/triage/place';
 import { laneBQuestionOf } from '../channel/lane-b';
@@ -30,7 +30,7 @@ export interface MessagesService {
   filed(): InboxOverview; // the Inbox's: as the app files each session
   project(id: string, asked: { unread: boolean; before: string | null }): MessagesPage;
   /** The Inbox's list: of the places named (`InboxPlace.id`; null: all), the unread ones or the read ones, newest first. */
-  list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList;
+  list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null; within?: MessagesWithin }): MessagesList;
   read(mark: MessagesRead | MessagesMark): void;
   /** Sends the person's words to the session the message is of. Asked again under one key, it answers what became of the first. */
   reply(asked: MessageReply): Promise<MessageReplied>;
@@ -69,6 +69,12 @@ const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void pr
 // `owed`: unread but for the session's having been put away
 interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; place: string }
 const FOLDER = 'folder:';
+// A message of no session MAWS has a record of is never among named ones
+const isWithin = (within: MessagesWithin | undefined): ((counted: Counted) => boolean) => {
+  if (within === undefined) return () => true;
+  const sessions = new Set(within.sessions);
+  return ({ record }) => (record !== null && sessions.has(record.appId)) === within.listed;
+};
 
 // What an answer names its question by: the sheet's own question, else the call that asked, else where lane B read it; null
 // for one of lane A's kept before calls were
@@ -255,6 +261,17 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     };
   }
 
+  function unreadBySession(entries: readonly Counted[]): InboxOverview['sessions'] {
+    const sessions = new Map<string, { app: string; project: string; unread: number; at: number }>();
+    for (const { entry, record, unread, place } of entries) {
+      if (!unread) continue;
+      const key = `${record!.appId} ${place}`;
+      const kept = sessions.get(key);
+      sessions.set(key, { app: record!.appId, project: place, unread: (kept?.unread ?? 0) + 1, at: Math.max(entry.at, kept?.at ?? 0) });
+    }
+    return [...sessions.values()].map(({ at, ...session }) => ({ ...session, through: new Date(at).toISOString() }));
+  }
+
   // What the person read: `rule` picks a message's word on whether it still was unread
   function markRead(entries: readonly Counted[], wanted: (counted: Counted) => boolean, rule: 'unread' | 'owed'): void {
     const read = new Map<SessionRecord, string[]>();
@@ -382,7 +399,10 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     inbox,
 
     overview: () => overviewBy(({ entry }) => entry.project),
-    filed: () => ({ projects: overviewBy(({ place }) => place).projects.map((project) => ({ ...project, folder: project.id.startsWith(FOLDER) ? (project.id.slice(FOLDER.length) as ProjectId) : null })) }),
+    filed: () => ({
+      projects: overviewBy(({ place }) => place).projects.map((project) => ({ ...project, folder: project.id.startsWith(FOLDER) ? (project.id.slice(FOLDER.length) as ProjectId) : null })),
+      sessions: unreadBySession(counted().entries),
+    }),
 
     project(id, { unread: only, before }) {
       const owed = counted().entries.filter(({ entry, unread }) => unread && entry.project === id);
@@ -398,12 +418,13 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       return { messages: messagesOf(index.channel.spoken(rest.slice(0, PAGE).map((entry) => entry.id)), unread).map(unfiled), more: rest.length > PAGE };
     },
 
-    list({ projects, of, before }) {
+    list({ projects, of, before, within }) {
       const wanted = projects === null ? null : new Set(projects);
       const asked = counted().entries.filter(({ place }) => wanted === null || wanted.has(place)).reverse(); // newest first
       const from = before === null ? 0 : asked.findIndex(({ entry }) => entry.id === Number(before)) + 1;
       if (before !== null && from === 0) return { messages: [], more: false }; // let go since, with all before it
-      const rest = asked.slice(from).filter(({ unread }) => unread === (of === 'unread'));
+      const named = isWithin(within); // after the place in the list was found: a session may have joined a team since the page before
+      const rest = asked.slice(from).filter((each) => each.unread === (of === 'unread') && named(each));
       const places = new Map(rest.slice(0, PAGE).map(({ entry, place }) => [entry.id, place]));
       const ids = [...places.keys()];
       return { messages: messagesOf(index.channel.spoken(ids), new Set(of === 'unread' ? ids : [])).map((message) => ({ ...message, project: places.get(Number(message.id)) ?? message.project })), more: rest.length > PAGE };
@@ -413,9 +434,10 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
       const through = 'projects' in mark ? new Map(mark.projects.map(({ id, through }) => [id, Date.parse(through)])) : null;
       const until = 'through' in mark ? Date.parse(mark.through) : 0;
+      const inside = isWithin('within' in mark ? mark.within : undefined);
       const wanted = ({ entry, place }: Counted): boolean =>
         through !== null ? entry.at <= (through.get(place) ?? Number.NEGATIVE_INFINITY) : (!('project' in mark) || entry.project === mark.project) && (named === null ? entry.at <= until : named.has(entry.id));
-      markRead(counted().entries, wanted, 'unread');
+      markRead(counted().entries, (each) => wanted(each) && inside(each), 'unread');
     },
 
     reply(asked) {
