@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import type { SessionHolder } from '@shared/graph/session';
+import type { SessionRecord } from '@shared/graph/session';
 import { pointFileName, UNSAID } from '@shared/sessions/point';
 import { ConversationKeeper } from '../../engine-host/conversation-point';
 import { sessionPoint } from './point';
 
 const ID = 'app' as AppSessionId;
 let dir: string;
-let holder: SessionHolder;
+let holder: SessionRecord['holder'];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'maws-point-'));
   holder = { kind: 'none' };
