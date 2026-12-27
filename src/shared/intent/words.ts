@@ -11,7 +11,7 @@ export const LINE_AFTER_MS = 300;
 export const SENDING = 'Sending…';
 export const checkingWords = (machine: string | null): string => (machine === null ? 'Checking whether this arrived…' : `Checking whether ${machine} got this…`);
 export const takenWords = (machine: string | null): string => (machine === null ? 'The terminal has it' : `The terminal on ${machine} has it`);
-export const notSentWords = (why: string): string => (/^not sent\b/i.test(why) ? why : `Not sent: ${why}`);
+export const notSentWords = (why: string): string => (/^(not sent|the message wasn’t sent)\b/i.test(why) ? why : `Not sent: ${why}`);
 export const noAnswerWords = (machine: string): string => notSentWords(`${machine} doesn’t answer`);
 export const unknownWords = (machine: string | null): string => (machine === null ? 'MAWS can’t say whether this arrived' : `${machine} can’t say whether this arrived`);
 export const CLEARED_WORDS = notSentWords('the conversation was cleared');

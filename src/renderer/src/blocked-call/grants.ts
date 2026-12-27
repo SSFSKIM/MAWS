@@ -17,7 +17,7 @@ import { ipc } from '../ipc/client';
 import { wordsIn } from '../intents/words';
 import { drivenByBridge, heldWords, sendToSession, sessionControls, useSessionControls } from '../session/controls/controls-for';
 import { LANE_A_WORDS } from '../session/controls/lane-a';
-import { useIntents } from '../stores/intents'; // RW6
+import { linesOf, useIntents } from '../stores/intents'; // RW6
 import { laneAStateOf, useLaneA } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { useQueueStore } from '../stores/queue';
@@ -63,10 +63,10 @@ function newestTurnStopped(appSessionId: AppSessionId): boolean {
 
 const keysIn = (content: string | readonly ContentBlock[]): string[] => personsGrants(messageText(content as string | ContentBlock[])).map(blockedKey);
 
-/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, and the messages on their way to it that may arrive or have (RW6). */
+/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, and the messages whose line stands and that may arrive or have (RW6). */
 export function waitingGrants(appSessionId: AppSessionId): ReadonlySet<string> {
   const queue = useQueueStore.getState().bySession.get(appSessionId);
-  const onTheirWay = [...useIntents.getState().intents.values()].filter((intent) => intent.kind === 'message' && intent.to === appSessionId && !intent.seen && intent.stands !== 'not-sent');
+  const onTheirWay = linesOf(useIntents.getState(), appSessionId).filter((intent) => intent.stands !== 'not-sent');
   return new Set([
     ...(queue?.entries ?? []).filter((entry) => entry.state !== 'released').flatMap((entry) => keysIn(entry.content)),
     ...(queue?.steers ?? []).flatMap((steer) => keysIn(steer.content)),

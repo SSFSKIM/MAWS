@@ -1,6 +1,7 @@
 // Every string E3's renderer shows (E3 execution document, Constraints: copy through `SIDE_COPY`): the comment
 // composer's sheet, the Side pane and its question view, the `/btw` widget, the transcript's side-thread row (its view
 // and its markdown export), and the sidebar's lineage captions.
+import type { Intent } from '@shared/ipc/schema/intent';
 import { SEND_TO_MAIN_LABEL } from '@shared/side/copy'; // UX wave U5a (Decision Log 52): main's refusal names the box by it
 import { SENDS_AT_NEXT_STEP } from '../composer/submit/submit-state';
 

@@ -10,7 +10,7 @@
 import type { PastedContent } from '@shared/composer/history-entry';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import type { CommandInput, CommandOutput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, CommandOutput, CommandResult, MachineOptions, MawsBridge } from '@shared/ipc/schema';
 import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { SendUpload } from '@shared/ipc/schema/files';
 import { RESUME_REFUSED, type Resume } from '@shared/ipc/schema/session';
@@ -60,9 +60,10 @@ export interface HumanPromptOptions {
   press?: Press;
 }
 
+const NO_OPTIONS = <N extends IntentSend>() => [] as unknown as MachineOptions<N>; // none of these names a machine beside its session
 /** The message as its command: by its press's record, whose answer is the command's own at its end. */
 export const postMessage = <N extends IntentSend>(client: MawsBridge, press: Press | undefined, name: N, input: CommandInput<N>): Promise<CommandResult<N>> =>
-  press === undefined ? client.invoke(name, input) : press.send(name, input);
+  press === undefined ? client.invoke(name, input, ...NO_OPTIONS<N>()) : press.send(name, input);
 export interface HumanPromptResult {
   // RW6: 'unconfirmed': the message has not ended, or nobody can say whether it arrived; its line says the rest
   disposition: 'sent' | 'steered' | 'queued' | 'held' | 'refused' | 'unconfirmed';

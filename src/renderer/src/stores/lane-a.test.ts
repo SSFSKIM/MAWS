@@ -1,5 +1,5 @@
 // The lane A store (P5 O9 M5): each bridged foreign session's `LaneAState` from `laneA.changed` and `laneA.list`, its
-// catalog's body by fingerprint, and the pending-send strip's entries following the state's deliveries.
+// catalog's body by fingerprint.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -14,7 +14,6 @@ import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetL
 
 const A = at('app-a') as AppSessionId;
 const B = at('app-b') as AppSessionId;
-const key = { writer: 'maws/m', seq: 7 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => resetLaneAStore());

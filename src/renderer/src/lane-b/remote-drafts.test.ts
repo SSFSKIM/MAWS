@@ -230,7 +230,7 @@ describe('a take-back’s save among the session’s ordinary saves', () => {
   it.each([
     ['refused (the machine offers no drafts)', async (fake: FakeClient) => fake.fail('session.drafts.set', 'refused', 'internal', NOT_OFFERED)],
     ['dropped (a newer save went to memory)', async (fake: FakeClient) => {
-      dropRemoteDraftSaves(REMOTE);
+      dropRemoteDraftSaves(fake.client, REMOTE);
       await fake.reply('session.drafts.set', undefined);
     }],
   ])('goes once the ordinary save before it ends %s', async (_name, end) => {

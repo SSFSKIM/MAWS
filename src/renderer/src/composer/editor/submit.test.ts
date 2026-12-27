@@ -3,17 +3,17 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useNotices } from '../../stores/notices';
-import { docOf, emptyDoc, paragraph, textNode, type Attachment } from './doc';
-import { sameMessage, sameWords } from './unsettled';
+import { docOf, paragraph, textNode } from './doc';
 import { serializeDraft, type Serialized } from './serialize';
 import { expectNoGrantSent, TYPED_CONSENT } from '../../../../../test/support/grant-readers';
-import { appendHistory, submitHumanSerialized, submitSerialized } from './submit';
+import { appendHistory, submitMessage, submitSerialized } from './submit';
 import { leaveRl2, overRl2 } from '../../test-support/code-disk'; // ticket 627
 import { addressOf } from '@shared/machine/address'; // board 525
+import { fakeClient } from '../../../../../test/support/fake-client'; // RW6
 import { remoteRow } from '../../../../../test/support/builders'; // board 525
 import { OTHER_MACHINE } from '../../../../../test/support/machine'; // board 525
 import type { SessionControls } from '../../session/controls/types'; // board 525
-import { learnReaderGrade, resetReader } from '../../sessions/share/reader'; // board 525
+import { resetReader } from '../../sessions/share/reader'; // board 525
 import { useSessions } from '../../stores/sessions'; // board 525
 
 const APP = 'app-1' as AppSessionId;
@@ -93,8 +93,6 @@ describe('the editor submits by mode and records history', () => {
   });
 });
 
-// Board 525: another machine's terminal session has no record, and a send it refused is said all the same, never
-// nothing; one refused at the member's grade there offers no Retry.
 // Ticket 627: a session on another machine over RL2 keeps its own prompt history, a terminal's (lane A) as lane B's
 describe('the prompt history of a session on another machine', () => {
   it('appends nothing for a session over RL2, in either lane', () => {
@@ -109,6 +107,7 @@ describe('the prompt history of a session on another machine', () => {
   });
 });
 
+// Board 525: another machine's terminal session has no record, and a send it can't take is said all the same, never nothing.
 describe('a session on another machine with no record', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
   const port = (result: object) => ({ send: vi.fn(async () => result) }) as unknown as SessionControls;
@@ -118,22 +117,14 @@ describe('a session on another machine with no record', () => {
     useSessions.setState({ records: new Map(), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', owners: ['member-ana'], mine: false }), appId: REMOTE }]]), member: 'member-me' });
   });
 
-  it('says a refused send, with Retry, and without it once the member’s grade there refused it', async () => {
-    const { bridge } = client();
-    const retry = () => {};
-    expect(await submitHumanSerialized(port({ disposition: 'refused', started: false, reason: 'mini isn’t reachable' }), bridge, REMOTE, serialized({}), retry)).toBe(false);
-    expect(toasts()).toEqual(['mini isn’t reachable']);
-    expect(actions()[0]).toHaveLength(1);
-    useNotices.setState({ notices: [] });
-    learnReaderGrade(REMOTE, 'view');
-    await submitHumanSerialized(port({ disposition: 'refused', started: false, reason: 'Not sent: no' }), bridge, REMOTE, serialized({}), retry);
-    expect(toasts()).toEqual(['Not sent: no']);
-    expect(actions()[0]).toEqual([]);
+  // RW6: refused before anything was handed to main, so the words stay in the box and no line is drawn
+  it('says why its message can’t go, and leaves the words in the box', async () => {
+    const { client, intents } = fakeClient();
+    const back = vi.fn();
+    const message = { appSessionId: REMOTE, s: serialized({}), doc: docOf([paragraph(textNode('hi'))]), cwd: '/', controls: port({ disposition: 'refused', started: false, reason: 'This Mac can’t act on it' }), conversation: null, draft: null, back };
+    expect(await submitMessage(client, message)).toBe(false);
+    expect(toasts()).toEqual(['This Mac can’t act on it']);
+    expect(actions()).toEqual([[]]);
+    expect([intents.intents.size, back.mock.calls.length]).toEqual([0, 0]);
   });
-});
-
-// RW6: a late Send again takes the box only where it holds the whole message, else it would go without its file
-it('a box that lost the message’s file holds its words, not the message', () => {
-  const sent = emptyDoc([{ id: 'a1' } as Attachment]);
-  expect([sameWords(sent, emptyDoc()), sameMessage(sent, emptyDoc()), sameMessage(sent, emptyDoc([{ id: 'a1' } as Attachment]))]).toEqual([true, false, true]);
 });

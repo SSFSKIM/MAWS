@@ -7,7 +7,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { deliverableUrl } from '@shared/maws/deliverable';
 import { artifactUrl } from '@shared/artifacts/scheme'; // P3-L (M5b)
 import { fileLineAnchor } from '../../tools/code/anchor/anchor';
-import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { applyIntent, forgetIntent, resetIntents } from '../../stores/intents';
 import { CLAIM_DEADLINE_MS, claimCard, closeCard, dropSession, dropSubject, notePlace, openCard, passKey, placeNoteOf, registerCardHost, resetPlaceNotes, SENT_NOTE_MS, setCommentText, targetOf, useCommentCard } from './store';

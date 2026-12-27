@@ -3,6 +3,7 @@
 // its words, what is known of it, and what the person can do. A line goes in the same pass in which the conversation or
 // the stack draws the message's own row.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
@@ -20,10 +21,9 @@ const BUTTON = 'shrink-0 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outli
 
 /** The session's lines as they stand, those whose message has its own row left out. */
 export function useLines(appSessionId: AppSessionId): readonly Intent[] {
-  const store = useIntents();
-  const lines = useMemo(() => linesOf(store, appSessionId), [store, appSessionId]);
-  const queues = useQueueStore();
-  const drawn = useTranscriptStore((s) => lines.filter((line) => rowShown(line, s, queues)).map((line) => line.id).join(' '));
+  const lines = useIntents(useShallow((s) => linesOf(s, appSessionId)));
+  const queue = useQueueStore((s) => (lines.length === 0 ? undefined : s.bySession.get(appSessionId))); // no line, nothing to compare
+  const drawn = useTranscriptStore((s) => lines.filter((line) => rowShown(line, s, queue)).map((line) => line.id).join(' '));
   return useMemo(() => {
     const own = new Set(drawn.split(' '));
     return lines.filter((line) => !own.has(line.id));

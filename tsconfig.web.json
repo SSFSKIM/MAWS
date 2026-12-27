@@ -45,6 +45,7 @@
     "test/support/engine-pin/index.ts",
     "test/support/events.ts",
     "test/support/fake-client.ts",
+    "test/support/fake-intents.ts", // RW6: main's records of the messages sent, which the fake client answers by
     "test/support/fixtures.ts",
     "test/support/grant-readers.ts", // UX wave U1c, the one-writer rule: what a sender sends, read by the grant readers
     "test/support/later-changes.ts", // UX wave U1c, the one-writer rule: what a later layer might do to a person's text

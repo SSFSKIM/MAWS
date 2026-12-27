@@ -27,6 +27,8 @@ import { PLACEHOLDER_ENTER, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-stat
 import { useMachines } from '../stores/machines'; // P5 O7 M2
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
+import { connectIntents } from '../intents/connect'; // RW6
+import { ipc } from '../ipc/client'; // RW6
 import { forgetSubmissions } from './editor/controller';
 import { resetRemoteDrafts } from './editor/drafts'; // P5 O7 M2
 import { resetRemoteUploads } from './editor/remote-uploads'; // P5 O7 M4
@@ -96,6 +98,14 @@ vi.mock('@shared/engine/grant', async (importOriginal) => {
   return { ...actual, neutraliseGrant: (text: string, work?: { steps: number }) => ((fold.characters += text.length), actual.neutraliseGrant(text, work)) };
 });
 
+// RW6: when a message's line takes its words from the box: not at all, unless a case is about that step, so how long a run
+// takes to answer never decides where a case finds the words
+const lineStep = vi.hoisted(() => ({ after: 60_000 }));
+vi.mock('@shared/intent/words', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/intent/words')>();
+  return { ...actual, get LINE_AFTER_MS() { return lineStep.after; } };
+});
+
 // P5 O6 M2: `A` and `B` are the page's ids (addresses); `fake`, installed as `window.maws`, stands for main, so what it is
 // asked, answers and emits holds the bare `A_ID` and `B_ID`. The builders make main's values; the page's are lifted.
 const A_ID = 'app-a' as AppSessionId;
@@ -107,6 +117,7 @@ const pageRecord = (id: AppSessionId, over?: Partial<SessionRecord>) => addressi
 const pageStatus = (id: AppSessionId, compact?: Parameters<typeof status>[1]) => addressing.output('engine.sessions').lift([status(bareOf(id), compact)], TEST_MACHINE)[0]!;
 let fake: FakeClient;
 let disconnect: () => void;
+let offIntents = () => {}; // RW6: main's records followed, where a case has a message's line
 let queryClient: QueryClient;
 
 const rules = { state: { rules: [], workspaceDirectories: ['/work/app-a/extra'], originalCwd: '/work/app-a', managedOnly: false } };
@@ -155,10 +166,13 @@ beforeEach(() => {
   window.maws = preloadOf(fake);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   disconnect = connectKeys();
+  offIntents = connectIntents(ipc);
 });
 afterEach(() => {
   disconnect();
   cleanup();
+  offIntents();
+  lineStep.after = 60_000;
   resetTakeBack(); // a take-back left in hand holds the next test's box
   registerSetupIntentHook(() => null);
   delete (window as { maws?: PreloadBridge }).maws;
@@ -209,6 +223,9 @@ const key = (target: HTMLElement, init: KeyboardEventInit) => act(async () => vo
 const primary = (index: 0 | 1 = 0) => composerOf(index).querySelector<HTMLButtonElement>('[data-submit-state]')!;
 // The submit control greyed: disabled, or, with a reason, drawn aria-disabled and keeping Tab (ticket 815)
 const greyed = (control: HTMLButtonElement): boolean => control.disabled || control.getAttribute('aria-disabled') === 'true';
+// RW6: the lines of the messages that are not in the conversation yet, or did not go
+const lineOf = (index: 0 | 1 = 0) => within(composerOf(index)).queryByRole('region', { name: 'Messages being sent' });
+const lineButton = (name: string, index: 0 | 1 = 0) => within(lineOf(index)!).getByRole('button', { name });
 const invoked = (name: Parameters<FakeClient['invoked']>[0]) => fake.invoked(name);
 // Board ticket 421: the machine's spine's answer, with its default set when it knows the choice
 const machineAnswer = (mawsTools?: typeof FULL_MAWS_TOOL_SET) => ({ settings: machineSettingsDefaults(), version: 1, ...(mawsTools && { mawsTools }) });
@@ -1408,16 +1425,51 @@ describe('Send on a session with a record and no ready process', () => {
     expect(invoked('session.history.append')).toEqual([]);
   });
 
-  it('a refusal says why with Retry, and the text stays', async () => {
+  // RW6: nothing was tried yet, so the words are still a draft and nothing repeats them
+  it('a refusal says why, and the text stays', async () => {
     exitedBy(A, 'stop');
     mount([{ index: 0, id: A }]);
     await type('carry on');
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
     await act(() => fake.reply('session.acquire', { status: 'missing_directory', appSessionId: A_ID, directory: '/work/gone' }));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([['Directory not found: /work/gone', ['Retry']]]));
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([['Directory not found: /work/gone', []]]));
     expect(editorOf().editor.getText()).toBe('carry on');
+    expect([lineOf(), fake.intents.intents.size]).toEqual([null, 0]);
     expect(invoked('session.send')).toEqual([]);
+  });
+
+  // RW6: while the engine starts the box is already free, and until the message is handed over it can be taken back
+  it('a message whose engine is starting stands in its line; Cancel gives its words back before what was typed since, and nothing goes', async () => {
+    lineStep.after = 0;
+    exitedBy(A, 'stop');
+    mount([{ index: 0, id: A }]);
+    await type('carry on');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(lineOf()?.textContent).toContain('carry on'));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    await type('with the tests');
+    await act(async () => lineButton('Cancel').click());
+    await waitFor(() => expect(editorOf().editor.getText()).toMatch(/^carry on\s+with the tests$/));
+    expect(lineOf()).toBeNull();
+    await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: A_ID, launched: true, joined: false }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(invoked('session.send')).toEqual([]);
+  });
+
+  it('a trust card met after the box was freed has its message back in the box', async () => {
+    lineStep.after = 0;
+    exitedBy(A, 'stop');
+    mount([{ index: 0, id: A }]);
+    await type('carry on');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(lineOf()?.textContent).toContain('carry on'));
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    await act(() => fake.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe('carry on'));
+    expect(lineOf()).toBeNull();
+    expect(useSetup.getState().cards.get(A)).toMatchObject({ kind: 'trust', message: { content: 'carry on' } });
   });
 
   it('`!` acquires before it runs; a trust card it meets carries no message and the text stays', async () => {
@@ -1450,8 +1502,7 @@ describe('Send on a session with a record and no ready process', () => {
 // P2-A end
 
 // P5 O7 M2: a lane B session on another machine, its commands carried over that machine's RL2 link by main's adapter.
-// A send says "Sending to <machine>…" while on its way (A4's hold can take a minute), clears the draft only once the
-// machine took it, and on an error keeps the text with main's words and Send again. P5 O8 M6a: the draft is the member's
+// RW6: a send on its way (A4's hold can take a minute), and one that did not go, is its line's. P5 O8 M6a: the draft is the member's
 // own on the machine (`session.drafts.*`), or in this app's memory where the machine offers none.
 // Board 951 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "Typing resumes", DL-18): the first
 // keystroke in a released session's composer acquires the session, once per release, through Send's path; a refusal is
@@ -1550,24 +1601,29 @@ describe('a lane B session on another machine', () => {
     resetRemoteSpawn(); // P5 O7 M4
     resetStops();
     remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.history.append': undefined, 'session.interrupt': { stillQueued: [], cancelled: [] }, 'session.drafts.get': null, 'session.drafts.set': undefined });
-    window.maws = preloadOf(remote);
+    serve(remote);
   });
+  const noticesOf = () => useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)]);
+  const serve = (by: FakeClient) => {
+    offIntents();
+    window.maws = preloadOf(by);
+    offIntents = connectIntents(ipc);
+  };
 
-  it('says “Sending to <machine>…” while a send is on its way, and clears the text once the machine took it', async () => {
+  it('keeps the words while the machine has not answered, and clears them once it took the message', async () => {
     mount([{ index: 0, id: R }]);
     await type('over there');
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-    expect(within(composerOf(0)).getByRole('status', { name: 'Sending' }).textContent).toBe('Sending to mini…');
     expect(editorOf().editor.getText()).toBe('over there');
     await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
     await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
-    expect(within(composerOf(0)).queryByRole('status', { name: 'Sending' })).toBeNull();
+    expect(lineOf()).toBeNull();
     expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
   });
 
   // Board 525: another member's session refuses the words at the member's grade (View): the refusal says so with whom to
-  // ask and no Send again, and the composer closes, its line naming Converse and the owner, the editor read-only
+  // ask, and the composer closes, naming Converse and the owner, the editor read-only
   it('closes on another member’s session once the machine refused a send at the member’s grade, naming Converse and the owner', async () => {
     resetReader();
     const ana = { id: 'member-ana', email: 'ana@example.test', name: 'Ana' };
@@ -1577,12 +1633,13 @@ describe('a lane B session on another machine', () => {
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
     await act(() => remote.fail('session.send', 'session.send: refused grade by machine mini', 'internal', { refusal: 'grade' }));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([[READER.notSent('Ana'), []]]));
+    await waitFor(() => expect(lineOf()?.textContent).toContain(READER.notSent('Ana')));
+    expect(lineOf()!.textContent).toContain('over there'); // the words, beside why
+    expect(useNotices.getState().notices).toEqual([]);
     expect(within(composerOf(0)).getByRole('status', { name: 'Your access' }).textContent).toBe(READER.cantTalk('Ana'));
     expect(greyed(primary())).toBe(true);
     expect(accessibleDescription(primary())).toContain(READER.cantTalk('Ana'));
     await waitFor(() => expect(editorOf().getAttribute('contenteditable')).toBe('false'));
-    expect(editorOf().editor.getText()).toBe('over there'); // the words stay
     resetReader();
   });
 
@@ -1633,7 +1690,6 @@ describe('a lane B session on another machine', () => {
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
     expect(remote.invoked('files.upload')).toEqual([{ appSessionId: 'app-r', files: [{ name: 'notes.txt', bytes: 'aGk=' }] }]);
-    expect(within(composerOf(0)).getByRole('status', { name: 'Sending' }).textContent).toBe('Sending to mini…');
     act(() => remote.event('remote.upload', { appSessionId: 'app-r', file: 0, name: 'notes.txt', sent: 1, parts: 1 }, OTHER_MACHINE));
     expect(within(composerOf(0)).getByRole('status', { name: 'notes.txt upload' }).textContent).toBe('Uploading 1 of 1');
     await act(() => remote.reply('files.upload', { status: 'ok', paths: ['/work/app-r/.claude/desk-uploads/app-r/u.0.txt'] }));
@@ -1644,7 +1700,7 @@ describe('a lane B session on another machine', () => {
     expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
   });
 
-  it('keeps the text and the file when its upload fails, with the words and Send again, and sends nothing', async () => {
+  it('keeps the text and the file when its upload fails, with the words, and sends nothing', async () => {
     window.maws = { ...preloadOf(remote), pathForFile: () => '' } as PreloadBridge;
     mount([{ index: 0, id: R }]);
     await type('look');
@@ -1653,10 +1709,31 @@ describe('a lane B session on another machine', () => {
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
     await act(() => remote.fail('files.upload', 'Not sent: mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)])).toEqual([['Not sent: mini is offline', ['Send again']]]));
+    await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini is offline', []]]));
     expect(remote.invoked('session.send')).toEqual([]);
     expect(editorOf().editor.getText().trim()).toBe('look');
     expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt');
+  });
+
+  it('says on its line that an upload failed once the box is free; Edit gives the text and the file back before what was typed since', async () => {
+    lineStep.after = 0;
+    window.maws = { ...preloadOf(remote), pathForFile: () => '' } as PreloadBridge;
+    mount([{ index: 0, id: R }]);
+    await type('look');
+    queueComposerAttachment(R, { files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })], text: '' });
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Sending…'));
+    await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
+    await waitFor(() => expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull());
+    await type('and next');
+    await act(() => remote.fail('files.upload', 'mini is offline', 'host_unavailable'));
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
+    expect([noticesOf(), remote.invoked('session.send')]).toEqual([[], []]);
+    await act(async () => lineButton('Edit').click());
+    await waitFor(() => expect(editorOf().editor.getText()).toMatch(/^look\s+and next$/));
+    expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt');
+    expect(lineOf()).toBeNull();
   });
 
   // P5 O7 M4 (the M4b report's order for a spawn with attachments): the session a New chat tab spawned is handed that
@@ -1781,7 +1858,6 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
   };
   const PDF_SEND = { appSessionId: 'app-r', content: 'read\n\n@.claude/desk-uploads/app-r/u.0.pdf', uploads: [{ uploadId: 'u.0.pdf', as: 'document' }] };
-  const noticesOf = () => useNotices.getState().notices.map((n) => [n.text, n.actions.map((a) => a.label)]);
 
   it('sends a dropped PDF as a document too: its upload named in the send’s uploads, its mention kept in the text', async () => {
     await dropPdf();
@@ -1790,86 +1866,92 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
   });
 
-  // RW6: the first can still be acted on, so nothing offers a second; the words stay the person's meanwhile
-  describe('a send main is still asking about', () => {
-    const CHECKING = 'Checking whether mini got this…';
-    const line = () => within(composerOf(0)).queryByRole('status', { name: 'Sending' })?.textContent ?? null;
+  // RW6: from 300 ms the message's line has the words, whatever becomes of them, and the box is the next message's
+  describe('a message whose line stands', () => {
+    let kept: unknown; // the draft its machine keeps
     beforeEach(() => {
-      let kept: unknown = null; // the draft its machine keeps
+      lineStep.after = 0;
+      kept = null;
       remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.drafts.get': () => kept, 'session.drafts.set': (input: unknown) => void (kept = (input as { draft: unknown }).draft) });
-      window.maws = preloadOf(remote);
+      serve(remote);
     });
     afterEach(forgetSubmissions); // the sends these leave out are not the next box's
-    async function checkedOn(text = 'over there') {
+    const messages = () => [...remote.intents.intents.values()];
+    async function sent(text = 'over there') {
       const view = mount([{ index: 0, id: R }]);
       await type(text);
       await key(editorOf(), { key: 'Enter' });
       await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-      await act(() => remote.fail('session.send', CHECKING, 'timeout', { pending: 'act-1' }));
-      await waitFor(() => expect(line()).toBe(CHECKING));
+      await waitFor(() => expect(lineOf()?.textContent).toContain(text));
       return view;
     }
 
-    it('keeps the words and closes Send for them, saying why, with no Send again; other words go', async () => {
-      await checkedOn();
-      expect([editorOf().editor.getText(), noticesOf()]).toEqual(['over there', []]);
-      expect([greyed(primary()), accessibleDescription(primary())]).toEqual([true, CHECKING]);
+    // a frame that shows the words twice, or nowhere, is what the person would see as a flicker
+    it('takes the words from the box in one step, and the box is free: the same words go again as another message', async () => {
+      mount([{ index: 0, id: R }]);
+      await type('over there');
+      const frames: string[] = [];
+      const look = () => frames.push([editorOf().editor.getText(), lineOf()?.querySelector('[data-row-text]')?.textContent ?? ''].join('|'));
+      const watch = new MutationObserver(() => void setTimeout(look, 0)); // after the step's microtasks, before the next paint
+      watch.observe(composerOf(0), { childList: true, subtree: true, characterData: true });
       await key(editorOf(), { key: 'Enter' });
-      expect(remote.invoked('session.send')).toHaveLength(1);
-      await type(' and more');
-      expect(greyed(primary())).toBe(false);
+      await waitFor(() => expect(frames.at(-1)).toBe('|over there'));
+      watch.disconnect();
+      expect(new Set(frames.filter((frame) => frame !== 'over there|'))).toEqual(new Set(['|over there']));
+      await type('over there');
       await key(editorOf(), { key: 'Enter' });
       await waitFor(() => expect(remote.invoked('session.send')).toHaveLength(2));
+      expect(messages().map(({ text }) => text)).toEqual(['over there', 'over there']);
     });
 
-    it('clears the words once the message is known to have gone, a box opened meanwhile included, but not words changed since', async () => {
-      const view = await checkedOn();
-      view.unmount();
-      mount([{ index: 0, id: R }]);
-      await waitFor(() => expect(editorOf().editor.getText()).toBe('over there'));
-      expect([line(), greyed(primary())]).toEqual([CHECKING, true]);
-      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-1' } }));
-      await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
-      expect([line(), noticesOf()]).toEqual([null, []]);
-      await type('next');
-      await key(editorOf(), { key: 'Enter' });
-      await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-      await act(() => remote.fail('session.send', CHECKING, 'timeout', { pending: 'act-2' }));
-      await type(' thought');
-      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-2' } }));
-      await waitFor(() => expect(line()).toBeNull());
-      expect(editorOf().editor.getText()).toBe('next thought');
+    it('says its machine is being asked, with nothing to press, and says why once nobody can say; Send again sends its own words', async () => {
+      await sent();
+      act(() => remote.intents.set(messages()[0]!.id, { asking: true, machine: 'mini' }));
+      expect(lineOf()!.textContent).toContain('Checking whether mini got this…');
+      expect(within(lineOf()!).queryAllByRole('button')).toEqual([]);
+      await type('something else');
+      await act(() => remote.fail('session.send', 'mini can’t say whether this arrived', 'timeout', { unknown: 'expired' }));
+      await waitFor(() => expect(within(lineOf()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Send again', 'Dismiss']));
+      expect(noticesOf()).toEqual([]);
+      await act(async () => lineButton('Send again').click());
+      await waitFor(() => expect(remote.invoked('session.send')).toHaveLength(2));
+      expect(remote.invoked('session.send')[1]).toMatchObject({ content: 'over there' });
+      expect(editorOf().editor.getText()).toBe('something else');
     });
 
-    it('leaves nothing for a box opened after the message is known to have gone', async () => {
-      const view = await checkedOn();
+    it('keeps the words as the stored draft its record names, which no box opened meanwhile takes for one, and clears it once the session has them', async () => {
+      const view = await sent();
+      await waitFor(() => expect(JSON.stringify(kept)).toContain('over there'));
+      expect(messages()[0]!.draft).toBe((kept as { updatedAt: string }).updatedAt);
       view.unmount();
-      await act(() => remote.reply('remote.outcome', { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q-1' } }));
+      resetRemoteDrafts(); // this run's memory of the draft gone, as after a reload
       mount([{ index: 0, id: R }]);
-      await waitFor(() => expect(remote.invoked('session.drafts.set').at(-1)).toMatchObject({ draft: null }));
+      await waitFor(() => expect(lineOf()?.textContent).toContain('over there'));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
       expect(editorOf().editor.getText()).toBe('');
+      await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
+      await waitFor(() => expect(kept).toBeNull());
     });
 
-    it('says why and offers Send again once the machine says it never came, or that nobody can say', async () => {
-      await checkedOn();
-      const unknown = 'mini can’t say whether this arrived. Check the conversation before sending it again.';
-      await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: unknown, issues: { unknown: 'expired' } } }));
-      await waitFor(() => expect(noticesOf()).toEqual([[unknown, ['Send again']]]));
-      expect([line(), greyed(primary())]).toEqual([null, false]);
-      await type(' and more'); // the press sends the message the notice is about, not what the box holds by then
-      act(() => useNotices.getState().notices[0].actions[0].run());
-      await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-      expect(remote.invoked('session.send').at(-1)).toMatchObject({ content: 'over there' });
+    it('stores what is typed next over it, telling main first that the message’s words are stored no more', async () => {
+      await sent();
+      await waitFor(() => expect(JSON.stringify(kept)).toContain('over there'));
+      await type('next thought');
+      await waitFor(() => expect(JSON.stringify(kept)).toContain('next thought'));
+      expect(messages()[0]!.draft).toBeNull();
+      await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(JSON.stringify(kept)).toContain('next thought'); // the message's end clears its own words alone
+      expect(editorOf().editor.getText()).toBe('next thought');
     });
   });
 
-  it('shows the machine’s refusal of a send for its upload as a send error with Send again, which sends the file up again', async () => {
+  it('says on its line that the machine refused a send for its upload; Send again sends the file up again', async () => {
     await dropPdf();
     await act(() => remote.fail('session.send', REMOTE_UPLOAD_REFUSED_WORDS, 'invalid_input', { refusal: 'malformed', uploads: 'refused' }));
-    await waitFor(() => expect(noticesOf()).toEqual([[REMOTE_UPLOAD_REFUSED_WORDS, ['Send again']]]));
-    expect(editorOf().editor.getText().trim()).toBe('read');
-    expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('paper.pdf');
-    act(() => useNotices.getState().notices[0].actions[0].run());
+    await waitFor(() => expect(lineOf()?.textContent).toContain(REMOTE_UPLOAD_REFUSED_WORDS));
+    expect([editorOf().editor.getText(), noticesOf()]).toEqual(['', []]);
+    await act(async () => lineButton('Send again').click());
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1)); // the refused upload forgotten: it goes up afresh
     await act(() => remote.reply('files.upload', { status: 'ok', paths: ['/work/app-r/.claude/desk-uploads/app-r/v.0.pdf'] }));
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
@@ -1883,9 +1965,9 @@ describe('a lane B session on another machine', () => {
     try {
       await dropPdf();
       await act(() => remote.fail('session.send', 'Not sent: mini is offline', 'host_unavailable'));
-      await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini is offline', ['Send again']]]));
+      await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
       now.mockReturnValue(Date.now() + UPLOAD_KEPT_MS + 1);
-      act(() => useNotices.getState().notices[0].actions[0].run());
+      await act(async () => lineButton('Send again').click());
       await waitFor(() => expect(remote.pending('session.send')).toBe(1));
       expect(noticesOf()).toEqual([[STALE_UPLOADS(['paper.pdf']), []]]);
       expect(remote.invoked('files.upload')).toHaveLength(1); // a warning, not a block
@@ -2264,7 +2346,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
           stored = input.draft ?? null;
           return { ok: true, value: undefined };
         }
-        if (name === 'session.send' && sendAnswer === null) return new Promise((resolve) => (sendAnswer = resolve as (value: unknown) => void));
+        if (name === 'intent.send' && sendAnswer === null) return new Promise((resolve) => (sendAnswer = (value) => resolve({ ok: true, value }))); // RW6: the message's end is its command's own
         return base.invoke(name as never, input as never);
       }) as PreloadBridge['invoke'],
     } as PreloadBridge;

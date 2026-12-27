@@ -150,7 +150,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
       clearTimeout(timer);
       resolve(answer);
     };
-    const take = (line = id) => {
+    const take = (line: string = id) => {
       if (over) return;
       standLine(line);
       settle({ line });

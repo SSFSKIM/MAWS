@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { expectNoGrantSent, TYPED_CONSENT } from '../../../../test/support/grant-readers';
-import { clearReplies, sendReply, useReply, writeReply } from './reply';
+import { clearReplies, putBackReply, sendReply, useReply, writeReply } from './reply';
 
 interface Answer { disposition: 'sent' | 'queued' | 'refused' | 'unconfirmed'; started: false; reason?: string; intent?: string }
 const sendToSession = vi.hoisted(() => vi.fn<(id: unknown, content: unknown, options: unknown) => Promise<Answer>>());

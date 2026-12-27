@@ -54,7 +54,7 @@ import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { plainTextOf } from '../composer/editor/serialize';
-import { boxWords } from '../intents/words';
+import { boxWords } from '../intents/box-words';
 import { draftKept, draftSaving, draftsNamed, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
 

@@ -6,15 +6,14 @@ import { remoteViewOf } from '../lane-b/remote-session';
 import { useQueueStore } from '../stores/queue';
 import { useTranscriptStore, type TranscriptStore } from '../stores/transcript';
 
-type Queues = ReturnType<typeof useQueueStore.getState>;
+type Queue = ReturnType<ReturnType<typeof useQueueStore.getState>['bySession']['get']>;
 
-export function rowShown(intent: Pick<Intent, 'to' | 'messageUuid' | 'queueId'>, transcripts: Pick<TranscriptStore, 'entries'>, queues: Queues): boolean {
+export function rowShown(intent: Pick<Intent, 'to' | 'messageUuid' | 'queueId'>, transcripts: Pick<TranscriptStore, 'entries'>, queue: Queue): boolean {
   const { messageUuid, queueId } = intent;
   if (messageUuid === null && queueId === null) return false;
   const rows = transcripts.entries[intent.to]?.state.index.messages;
   const inConversation = (uuid: string | null) => uuid !== null && rows?.has(uuid as MessageUuid) === true;
   if (inConversation(messageUuid)) return true;
-  const queue = queues.bySession.get(intent.to as AppSessionId);
   if (queue === undefined) return false;
   if (queue.steers.some((steer) => steer.messageUuid === messageUuid)) return true;
   // an entry on its way to the engine is drawn by neither for a moment: the line keeps it until one has it

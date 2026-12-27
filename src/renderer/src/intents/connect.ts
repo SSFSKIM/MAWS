@@ -46,7 +46,7 @@ export function connectIntents(client: MawsBridge): () => void {
         void clearLineDraft(client, intent.to as AppSessionId, intent.draft);
       }
       if (intent.seen || told.has(intent.id)) continue;
-      if (rowShown(intent, useTranscriptStore.getState(), useQueueStore.getState())) seen(intent.id);
+      if (rowShown(intent, useTranscriptStore.getState(), useQueueStore.getState().bySession.get(intent.to as AppSessionId))) seen(intent.id);
       else rowless(intent);
     }
     for (const id of [...told, ...cleared, ...waits.keys()]) {

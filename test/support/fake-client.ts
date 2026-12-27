@@ -3,6 +3,7 @@
 import { isBridgedEventName } from '../../src/shared/ipc/names';
 import type { CommandName, CommandResult, EventName, EventPayload, MawsBridge, SessionEventsInterest } from '../../src/shared/ipc/schema';
 import type { IpcError } from '../../src/shared/ipc/errors';
+import { bareOf, isAddress, machineOf } from '../../src/shared/machine/address';
 import type { MachineRef } from '../../src/shared/machine/ref';
 import { fakeIntents, type FakeIntents } from './fake-intents';
 import { TEST_MACHINE } from './machine';
@@ -80,8 +81,12 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
         const given = auto[name];
         return Promise.resolve({ ok: true, value: typeof given === 'function' ? (given as (i: unknown, m: MachineRef | undefined) => unknown)(input, machine) : given });
       }
-      // RW6: a message goes on as the command it names, to the machine its session is on
-      const recorded = intents.answer(name, input, opts);
+      // RW6: a message goes on as the command it names, to the machine its session is on; from the page's client it names
+      // its session as the window does, and main lowers it
+      const message = name === 'intent.send' && typeof opts === 'string' ? (input as { input: { appSessionId: string } }) : null;
+      const recorded = message !== null && isAddress(message.input.appSessionId)
+        ? intents.answer(name, { ...message, input: { ...message.input, appSessionId: bareOf(message.input.appSessionId) } }, machineOf(message.input.appSessionId))
+        : intents.answer(name, input, opts);
       if (recorded !== undefined) return recorded as Promise<CommandResult<CommandName>>;
       return new Promise<CommandResult<CommandName>>((resolve) => waiting.set(name, [...(waiting.get(name) ?? []), resolve]));
     },

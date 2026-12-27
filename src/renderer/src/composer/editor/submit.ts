@@ -26,7 +26,7 @@ import { composeRemoteSend, forgetUploads, planRemoteSend, STALE_UPLOADS } from 
 import type { Serialized } from './serialize';
 import type { SentDraft, Submitted } from './controller';
 import { press, type Go } from '../../intents/press'; // RW6
-import { boxWords } from '../../intents/words';
+import { boxWords } from '../../intents/box-words';
 
 // A dispatch answers null when the host accepted the submission, else the error to show.
 export type Dispatch = () => Promise<string | null>;

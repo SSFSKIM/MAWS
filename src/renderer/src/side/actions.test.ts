@@ -15,7 +15,7 @@ import { record, remoteRow, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { laneAState } from '../lane-a/test-support/lane-a-state';
-import { applyLaneAState, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { resetQueueStore } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
 import { registerMessageReturn } from '../sessions/message-return';

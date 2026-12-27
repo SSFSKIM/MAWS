@@ -25,8 +25,8 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { contentWords } from '../intents/words';
-import { applyIntent, resetIntents } from '../stores/intents';
-import { applyLaneAState, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyIntent, resetIntents, standLine } from '../stores/intents';
+import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { attachQueue, resetQueueStore, useQueueStore, type SessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -120,6 +120,7 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
     const intent = (over: Partial<Intent>): Intent => ({ id: 'i-1', kind: 'message', to: id, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, doubt: false, ...contentWords(content, { origin: 'answer' }), draft: null, messageUuid: null, queueId: null, seen: false, request: null, ...over });
     for (const stands of ['ready', 'out', 'taken', 'landed', 'unknown'] as const) {
       applyIntent(intent({ stands }));
+      standLine('i-1');
       expect([...waitingGrants(id)], stands).toEqual([blockedKey(BUILD)]);
     }
     applyIntent(intent({ stands: 'not-sent' }));
