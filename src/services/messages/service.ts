@@ -43,9 +43,9 @@ export interface MessagesService {
 /** The hosted page's side (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md): messages go by name there, from the journal's `src`, since its numbers start again with a new index. */
 export interface MessagesInbox {
   /** What the page shows, by a mark that moves with it, and when time alone may next move it. */
-  now(): { mark: string; until: number };
+  now(): { mark: string; until: number; strangers: string[] };
   /** The same moment as the store's records. Of the person's replies, those made from `repliesFrom` on go with their words. */
-  read(asked: { repliesFrom: number }): { mark: string; until: number; records: StoreRecord[] };
+  read(asked: { repliesFrom: number }): { mark: string; until: number; strangers: string[]; records: StoreRecord[] };
   /** The person saw these. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. Answers those kept: not one of a message no longer here, or of a session with no record yet. */
   saw(names: readonly string[]): string[];
   /** Tells of what may move `now`: `soon` for a message, an answer, a mark or a reply. */
@@ -98,6 +98,7 @@ const WORDS = {
   ended: 'This session has ended.',
   notRunning: 'This session is not running, and only opening it starts it.',
 } as const;
+const STRANGER_MS = 24 * 3_600_000; // a session heard of longer ago and not met by now is not looked for
 const RELEASED = /^MAWS stopped the session\b/; // to save memory: words held for it start it again (../sessions/held-reader.ts)
 const whyRefused = (words: string): string => (ENDED.test(words) ? WORDS.ended : / is not live \(/.test(words) ? WORDS.notRunning : words);
 
@@ -304,7 +305,9 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
         replies: replies(entry, record),
       };
     });
-    return inboxNow({ entries: told, turns }, now());
+    const fresh = now() - STRANGER_MS;
+    const strangers = [...new Set(entries.flatMap(({ entry, record }) => (record === null && entry.at > fresh ? (entry.engineSessionId ?? []) : [])))];
+    return { ...inboxNow({ entries: told, turns }, now()), strangers };
   }
 
   const recordsOf = createInboxRecords((group) => {
@@ -329,12 +332,12 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   const inbox: MessagesInbox = {
     onMoved: (listener) => onMoved?.(listener) ?? (() => {}),
     now() {
-      const { mark, until } = inboxEntries();
-      return { mark, until };
+      const { mark, until, strangers } = inboxEntries();
+      return { mark, until, strangers };
     },
     read({ repliesFrom }) {
-      const { entries, mark, until } = inboxEntries();
-      return { mark, until, records: recordsOf(entries, repliesFrom) };
+      const { entries, mark, until, strangers } = inboxEntries();
+      return { mark, until, strangers, records: recordsOf(entries, repliesFrom) };
     },
     saw(names) {
       const { entries } = counted(); // the one count throughout: a minute later is another
