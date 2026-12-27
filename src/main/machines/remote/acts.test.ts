@@ -653,3 +653,102 @@ describe('a turn-bound Stop', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
   });
 });
+
+describe('an act written down before it goes (RW6)', () => {
+  /** A caller's `leaving`, its writes answered by the test, and what it was told. */
+  const recorded = () => {
+    const ops: { opId: string; ledger: string | null }[] = [];
+    const noted: { opId: string; ledger: string | null }[] = [];
+    const writes: { done(): void; fail(): void }[] = [];
+    const request: ActRequest = {
+      ...SEND,
+      leaving: ({ opId, ledger }) => new Promise((done, fail) => void (ops.push({ opId, ledger }), writes.push({ done, fail: () => fail(new Error('disk full')) }))),
+      noted: ({ opId, ledger }) => void noted.push({ opId, ledger }),
+    };
+    return { ops, noted, writes, request };
+  };
+  const tick = () => vi.advanceTimersByTimeAsync(0);
+
+  it('sends no copy before its write is done, and none when it fails', async () => {
+    const h = await harness();
+    const r = recorded();
+    const first = h.table.act(r.request, null);
+    await tick();
+    expect(h.acts()).toEqual([]);
+    r.writes[0].done();
+    await tick();
+    expect(h.acts().map((m) => m.action.opId)).toEqual([first.opId]);
+    const second = h.table.act(r.request, null);
+    r.writes[1].fail();
+    expect(await settled(second.outcome)).toEqual({ state: 'refused', reason: 'unrecorded' });
+    expect(h.acts()).toHaveLength(1);
+  });
+
+  it('is written again, under its new operation, before the following copy goes', async () => {
+    const h = await harness();
+    const r = recorded();
+    h.table.told({ 'engine-host': 'L1' });
+    const handle = h.table.act(r.request, null);
+    const before = handle.opId;
+    r.writes[0].done();
+    await tick();
+    h.drop();
+    h.reconnect();
+    h.answer({ t: 'ledgers', names: { 'engine-host': 'L1' } });
+    h.answer({ t: 'queried', opId: before, state: 'not-received', ledger: 'L1' });
+    expect(r.ops).toEqual([{ opId: before, ledger: 'L1' }, { opId: handle.opId, ledger: 'L1' }]);
+    expect(h.acts()).toHaveLength(1);
+    r.writes[1].done();
+    await tick();
+    expect(h.acts().map((m) => m.action.opId)).toEqual([before, handle.opId]);
+    expect(handle.opId).not.toBe(before);
+  });
+
+  it('waits for the next channel, written once, when its channel went during the write', async () => {
+    const h = await harness();
+    const r = recorded();
+    h.table.act(r.request, null);
+    h.drop();
+    r.writes[0].done();
+    await tick();
+    expect(h.acts()).toEqual([]);
+    h.reconnect();
+    expect(h.acts()).toHaveLength(1);
+    expect(r.ops).toHaveLength(1);
+  });
+
+  it('says the ledger it went under when that was not known at the write', async () => {
+    const h = await harness();
+    const r = recorded();
+    const handle = h.table.act(r.request, null);
+    r.writes[0].done();
+    await tick();
+    h.answer({ t: 'ledgers', names: { 'engine-host': 'L1' } });
+    expect(r.noted).toEqual([{ opId: handle.opId, ledger: 'L1' }]);
+  });
+
+  it('is taken back while no copy went, the write under way included, and never after', async () => {
+    const h = await harness();
+    const r = recorded();
+    const taken = h.table.act(r.request, null);
+    expect(taken.withdraw!()).toBe(true);
+    r.writes[0].done();
+    expect(await settled(taken.outcome)).toEqual({ state: 'refused', reason: 'withdrawn' });
+    expect(h.acts()).toEqual([]);
+    const gone = h.table.act(SEND, null);
+    expect(gone.withdraw!()).toBe(false);
+    h.drop(); // it may have arrived: still not to be taken back
+    expect(gone.withdraw!()).toBe(false);
+  });
+
+  it('asks after an op of an earlier run by the ledger its caller kept', async () => {
+    const h = await harness();
+    const op = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const };
+    const same = h.table.requery({ ...op, ledger: 'L1' }, null);
+    h.answer({ t: 'queried', opId: op.opId, state: 'not-received', ledger: 'L1' });
+    expect(await settled(same.outcome)).toEqual({ state: 'not-sent' });
+    const other = h.table.requery({ ...op, ledger: 'L1' }, null);
+    h.answer({ t: 'queried', opId: op.opId, state: 'not-received', ledger: 'L2' });
+    expect(await settled(other.outcome)).toEqual({ state: 'unknown', reason: 'other-ledger' });
+  });
+});

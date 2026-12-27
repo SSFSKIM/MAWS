@@ -156,7 +156,7 @@ export interface RemoteLink extends MachineLink {
   /** P5 O8 M6b: several step-up acts signed under one confirmation, each sent when its caller says (acts.ts's `actMany`). */
   actMany(requests: readonly ActRequest[]): Promise<ActManyResult>;
   /** P5 O7 M4: the machine's ledger asked again about an op settled `unknown` (ActTable.requery): query only, never the act. */
-  requery(op: { opId: string; opCreated: string; executor: Executor }): ActHandle;
+  requery(op: { opId: string; opCreated: string; executor: Executor; ledger?: string | null }): ActHandle;
   subscribe(request: SubscribeRequest, sink: SubscriptionSink, options?: SubscribeOptions): Subscription;
   /**
    * RW4: when a read may go: at once for what is on screen (`first`), else once that was served on this channel (subs.ts).
