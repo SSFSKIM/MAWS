@@ -77,6 +77,7 @@ Each was seen failing in a test before its fix, except where it says so.
 
 ## For deliveries 2 and 3
 
+- **The short grace (delivery 3) and `FOLLOW_MS` are two windows of one length**: the grace is for a message that never left, `FOLLOW_MS` for one that left and is proved never to have arrived. Both run from the press (`ActRequest.pressedAt`), so a message that waited out part of the grace has only the rest for a second copy. Hand the press on from the renderer then: today it is the moment main got the message, or 0 (never) right after an upload.
 - **A page reload forgets what is being asked** (delivery 3's record closes this). The words stand in the box, and Send is open. `remote.outcome` gives an act's end by the name its pending answer carried, however late; the names are this run's.
 - **`ActHandle.opId` changes** when a message goes a second time. A record must take the id at the end, or keep both.
 - **A terminal that has a message says no more.** sminos could say later whether it went in: its mod already reports it, and about 15 lines would keep it for `query`. Two cases would stay open: words a hook rewrote, and a report lost as the mod reloads. Then "The terminal has it" could end by itself.
