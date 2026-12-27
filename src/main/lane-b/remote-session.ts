@@ -982,8 +982,8 @@ export class RemoteSession {
   #parts(launchId: string, value: unknown): void {
     if (!isObject(value)) return;
     const app = this.state.app;
+    if (value.status !== undefined) this.#statuses += 1;
     if (isObject(value.status)) {
-      this.#statuses += 1;
       this.state.status = value.status;
       if (typeof value.status.launchId === 'string') this.state.launch = value.status.launchId;
       const read = this.#emit('session.status', { appSessionId: app, status: value.status });

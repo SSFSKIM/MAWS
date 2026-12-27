@@ -166,7 +166,7 @@ export class ConversationKeeper {
     const waits = row !== null && got?.saw !== true && !(this.inherited && (await heldBefore(path, kept.read.offset, row)));
     if (asked !== this.asked || this.kept !== kept) return;
     if (got === null) return this.say(UNSAID);
-    if (got.read.file === '' ? kept.began : waits) {
+    if (waits || (got.read.file === '' && kept.began)) {
       // the transcript doesn't hold what was seen yet; after the last read the point stays unsaid until the next turn
       if (attempt + 1 < READS_MS.length && !this.ended) this.read(attempt + 1);
       return;

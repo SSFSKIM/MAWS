@@ -153,8 +153,18 @@ it('waits, as that host, for a message that came while no host ran, and not for 
   const busy = keeper({ adopted: true, resumed: true });
   busy.message('b');
   busy.note('s', true);
+  // and for the first message of a conversation that was empty until then
+  const fresh = keeper({ file: join(dir, 'state', 'new.point.json') });
+  fresh.note('new', true);
+  expect((await stated(fresh)).mark).toBe('empty');
+  fresh.leave();
+  const next = keeper({ file: join(dir, 'state', 'new.point.json'), adopted: true });
+  next.message('first');
+  next.note('new', true);
   await new Promise((resolve) => setTimeout(resolve, 400));
-  expect(busy.point.mark).toBeNull();
+  expect([busy.point.mark, next.point.mark]).toEqual([null, null]);
+  write('new', 'first');
+  expect((await stated(next)).mark).toBe('first');
 }, 10_000);
 
 it('keeps the name of a transcript that was another one meanwhile, though it ends as before', async () => {
