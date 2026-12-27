@@ -15,7 +15,8 @@
 // and never runs: the engine host and the endpoint's own ledger look and tombstone under one turn (`host.opQuery
 // {tombstoneIfAbsent: true}`); sminos is asked `query`, then `tombstone`, whose claim check is atomic under its
 // `op_lock`. A tombstone that fails because the original claimed the id meanwhile answers the claim's state instead,
-// after the same check. An `opCreated` past OP_HORIZON is `expired` whether or not a ledger still holds the op. An
+// after the same check. RW6: a `not-received` names the ledger that says it, to a device that reads names
+// (ledger-names.ts). An `opCreated` past OP_HORIZON is `expired` whether or not a ledger still holds the op. An
 // outcome reads as `done`'s does (actions.ts's `outcomeOf`).
 //
 // P5 O7 M5a: an artifact act's stored target is `artifact:<id>` (`artifact:` for the orphan form), which the binding
@@ -53,6 +54,7 @@ import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
 import { outcomeAsSeen } from './sheet-handover';
 import { judgedOnce } from './judged-once';
+import { LEDGER_NAMES, ledgerName } from './ledger-names';
 import { classFloor, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { TERMINAL_ROWS } from './offers';
@@ -60,11 +62,13 @@ import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, Shee
 
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
-  own: Pick<EndpointActions, 'query'>;
+  own: Pick<EndpointActions, 'query' | 'ledgerName'>;
   rl10: Pick<Rl10, 'query' | 'tombstone'>;
   dispatch: EndpointServices['dispatch'];
   /** As actions.ts's: what the engine host's last ledger answer said of its ledger. */
   engineHostLedger?(closed: string | null): void;
+  /** RW6: the name an executing side's ledger gave with an answer (ledger-names.ts). */
+  ledgerNamed?(executor: QueryMessage['executor'], name: string | null): void;
   now(): number;
   log(line: string): void;
   /** P5 O7 M5a2 fix wave 1: what an artifact op's result says of sessions (session-safe.ts). */
@@ -95,7 +99,7 @@ export type QueriesContext = {
  * engine session a sheet act's stored target names.
  */
 // C8 (M4's fix round): `kept`, a sheet put's latest evidence of the record's keeper (the door's `moved`), judged as an answer's
-type Answer = { state: string; outcome?: unknown; fateUnknown?: true; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; kept?: SheetKept; name: string } | null | 'unplaceable' | 'class' };
+type Answer = { state: string; ledger?: string | null; outcome?: unknown; fateUnknown?: true; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; kept?: SheetKept; name: string } | null | 'unplaceable' | 'class' };
 /** A reply, or (a sheet act's) the step that makes it as it is sent, which may hand back a later step. */
 type Reply = QueriedMessage | (() => QueriedMessage | Promise<Reply>);
 
@@ -140,7 +144,9 @@ export class Queries {
       : executor === 'pty-host' ? await this.#ledger('pty-host', 'pty.opQuery', opId, opCreated, who)
       : executor === 'endpoint' ? this.#own(opId, opCreated)
       : await this.#sminos(opId, opCreated, who.clientClass);
-    if (SILENT.has(answer.state)) return queried({ state: answer.state as QueriedMessage['state'] });
+    if (answer.ledger !== undefined) this.ctx.ledgerNamed?.(executor, answer.ledger);
+    const ledger = answer.state === 'not-received' && typeof answer.ledger === 'string' && channel.capabilities.includes(LEDGER_NAMES) ? { ledger: answer.ledger } : {};
+    if (SILENT.has(answer.state)) return queried({ state: answer.state as QueriedMessage['state'], ...ledger });
     if (!REVEALING.has(answer.state)) return queried({ state: 'unavailable' });
     if (answer.binding === 'unplaceable') return queried({ state: 'unavailable' });
     if (answer.binding === 'class') return queried({ state: 'refused', reason: 'class' });
@@ -229,7 +235,7 @@ export class Queries {
     if (response.ok && owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(response.value));
     if (!response.ok || !isObject(response.value) || !isText(response.value.state)) return { state: 'unavailable', binding: null };
     const value = response.value;
-    if (!REVEALING.has(value.state as string)) return { state: value.state as string, binding: null };
+    if (!REVEALING.has(value.state as string)) return { state: value.state as string, ...(value.state === 'not-received' ? { ledger: ledgerName(value.ledgerName) } : {}), binding: null };
     if (!isText(value.member) || !isText(value.name)) return { state: value.state as string, binding: null };
     // The stored target is the lane B session's stable id; its record is read through the engine session it has now.
     // A pty op acts on the machine (`shell`), whatever session its claim names: its standing is the machine's right.
@@ -331,7 +337,7 @@ export class Queries {
   /** The endpoint's own ledger: its actions' target is the machine. */
   #own(opId: string, opCreated: string): Answer {
     const answer = this.ctx.own.query(opId, opCreated);
-    if (answer.state !== 'done' && answer.state !== 'in-progress') return { state: answer.state, binding: null };
+    if (answer.state !== 'done' && answer.state !== 'in-progress') return { state: answer.state, ...(answer.state === 'not-received' ? { ledger: this.ctx.own.ledgerName } : {}), binding: null };
     return { state: answer.state, ...(answer.state === 'done' ? { outcome: outcomeOf(answer.outcome) } : {}), binding: { member: answer.member, target: null, name: answer.name } };
   }
 
@@ -340,7 +346,7 @@ export class Queries {
     let answer: QueryAnswer = await this.ctx.rl10.query(opId, opCreated);
     if (answer.state === 'not-received') {
       const stone = await this.ctx.rl10.tombstone(opId, opCreated);
-      if (stone.ok === true) return { state: 'not-received', binding: null };
+      if (stone.ok === true) return { state: 'not-received', ledger: ledgerName(stone.ledger), binding: null }; // the ledger the tombstone is in
       // The original claimed the id meanwhile (or the ledger can't be written): the claim's state, read whole again,
       // since a failed tombstone carries no outcome.
       answer = stone.state === 'done' || stone.state === 'refused' ? await this.ctx.rl10.query(opId, opCreated) : stone;

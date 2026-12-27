@@ -226,7 +226,7 @@ describe('the put (Z5)', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     expect(answers).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(answers).toEqual([{ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } }]);
+    expect(answers).toEqual([{ ok: false, error: { code: 'timeout', message: 'mini hasn’t confirmed this yet' } }]);
     const act: FakeAct = l.link.acts[0]!;
     expect(act.settled).toBeNull(); // not abandoned: the link goes on querying it
     act.settle({ state: 'done', result: SENT });

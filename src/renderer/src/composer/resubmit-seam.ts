@@ -33,6 +33,7 @@ import { goneNow } from '../sessions/gone-folder';
 import { runFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { inlineEditOf, resubmitRecordOf, setInlineEdit, setResubmit, useComposerStore, type InlineEdit, type Resubmit, type ResubmitState } from '../stores/composer';
+import { untilKnown } from '../lane-b/late-outcome'; // RW6
 import { useLayout } from '../stores/layout';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -46,6 +47,7 @@ import { prefillToDoc } from './editor/recall';
 import { serializeDraft, type Serialized } from './editor/serialize';
 import { anchoredTextOf } from '../transcript/model/user-text';
 import { precheck, submitSerialized, type Dispatch } from './editor/submit';
+import { sendErrorWords } from './submit/send-human-prompt';
 import type { ContentBlock } from '@shared/graph/events';
 
 // ---- the fork seam (C10 registers; null until then) ------------------------------------------------------------------
@@ -231,8 +233,8 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
   const s = serialized(appSessionId, edit);
   const before = record(appSessionId);
   const dispatch: Dispatch = async () => {
-    const result = await client.invoke('session.send', { appSessionId, content: s.content });
-    return result.ok ? null : result.error.message;
+    const result = await untilKnown(client, await client.invoke('session.send', { appSessionId, content: s.content }));
+    return result.ok ? null : sendErrorWords(result.error);
   };
   const failed = before.state === 'rewound_awaiting_send' ? { state: before.state, sendFailed: true } : before;
   return submitOnce(client, appSessionId, () => submitSerialized(client, appSessionId, s, 'send', null, { dispatch }), failed);

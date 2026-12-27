@@ -14,7 +14,8 @@
 //   opened. So the latest main row that marks a turn says whether one runs: its end (`turn_duration`, an interrupt's
 //   marker), or a row of a turn running (a prompt that opens one, a response, a tool's result). A command typed at the
 //   terminal and the rows around a turn (attachments, notices, a command's records) mark nothing. With no such row
-//   seen, the record says alone.
+//   seen, the record says alone. RW6: an sminos whose presence carries the main turn's id (`turn`; null: none runs) says it
+//   in place of the record and the rows, which come late. `turn.id` is the latest such word or main-loop chunk's turn.
 // - `model` and `effort` are, each on its own, what the main loop's latest step-end naming it said (sminos 1.27.12; a
 //   present `effort: null` names the default), else the model `read status` gave and no effort; `override` is `read status`'s, since the plane carries none (item 4).
 // - `mode` is the later, by its `at`, of the one `read status` reported (sminos 1.27.14), from a bridge that reports one
@@ -77,6 +78,7 @@ export class RemoteFold {
   #catalog: LaneACatalog | null = null;
   #open = new Set<string>(); // the main loop's open model requests, by (turnId, step)
   #ended: boolean | null = null; // whether the latest main row that marks a turn is its end; null: none seen
+  #turnId: string | null = null; // RW6: the turn last named, by the presence or a main-loop model request; null once it is said to be over
   #caveat: unknown = null; // the uuid of the engine's `<local-command-caveat>` when it is the latest row
   #ranModel: string | null = null; // what the main loop's latest step-end that named it said
   #ranEffort: string | null = null;
@@ -92,7 +94,9 @@ export class RemoteFold {
     switch (m.kind) {
       case 'snapshot': {
         this.#snapshot = true;
-        this.#presence = record(body.presence);
+        this.#turnId = null;
+        this.#presence = null;
+        this.#present(record(body.presence));
         const catalog = record(body.catalog);
         if (catalog !== null && typeof catalog.fingerprint === 'string') this.#catalog = catalog as unknown as LaneACatalog;
         this.#open = new Set((Array.isArray(body.streaming) ? body.streaming : []).map(record).filter((s): s is Fields => s !== null && isMain(s)).map(stepKey));
@@ -100,12 +104,12 @@ export class RemoteFold {
         this.#ended = null;
         this.#caveat = null;
         for (const row of (Array.isArray(body.rows) ? body.rows : []).toReversed()) this.#mark(record(row));
+        for (const step of Array.isArray(body.streaming) ? body.streaming : []) this.#ran(record(step));
         this.#pending = new Map();
         return;
       }
       case 'presence':
-        this.#presence = body;
-        return;
+        return this.#present(body);
       case 'raised':
         if (typeof body.request === 'string') this.#pending.set(body.request, { ...body, session: typeof body.session === 'string' ? body.session : this.session } as unknown as LaneARaised);
         return;
@@ -123,6 +127,7 @@ export class RemoteFold {
         return this.#mark(record(body.row));
       case 'chunk':
         if (isMain(body)) this.#open.add(stepKey(body));
+        this.#ran(body);
         return;
       case 'step-end': {
         if (!isMain(body)) return;
@@ -148,6 +153,31 @@ export class RemoteFold {
     if (kind === 'echo' && caveat !== null && caveat !== undefined && row.parentUuid === caveat) return;
     const mark = turnMark(row);
     if (mark !== null) this.#ended = mark === 'ended';
+    if (mark === 'ended' && !this.#saysTurn()) this.#turnId = null;
+  }
+
+  #present(presence: Fields | null): void {
+    const before = this.#presence?.turn;
+    this.#presence = presence;
+    if (this.#saysTurn() && presence!.turn !== before) this.#turnId = presence!.turn as string | null;
+  }
+
+  /** RW6: whether the presence says which main turn runs, or that none does. */
+  #saysTurn(): boolean {
+    return typeof this.#presence?.turn === 'string' || this.#presence?.turn === null;
+  }
+
+  /** RW6: a main-loop model request names the turn it runs in. */
+  #ran(step: Fields | null): void {
+    if (step !== null && isMain(step) && typeof step.turnId === 'string') this.#turnId = step.turnId;
+  }
+
+  /** The main loop's turn: whether one runs and, where something named it, its id. */
+  #turn(): LaneAState['turn'] {
+    const status = record(this.#presence?.record)?.status;
+    const recorded = typeof status === 'string' && !IDLE_LOOP.has(status) && this.#ended !== true;
+    const running = this.#open.size > 0 || (this.#saysTurn() ? this.#presence?.turn !== null : recorded);
+    return { running, unknown: false, ...(running && this.#turnId !== null && { id: this.#turnId }) };
   }
 
   hasSnapshot(): boolean {
@@ -175,8 +205,6 @@ export class RemoteFold {
     const presence = this.#presence;
     const capabilities = record(presence?.capabilities);
     const controls = record(capabilities?.controls);
-    const engineRecord = record(presence?.record);
-    const status_ = engineRecord?.status;
     const sminos = typeof capabilities?.sminos === 'string' ? capabilities.sminos : null;
     const bridge = this.#bridge();
     return {
@@ -188,7 +216,7 @@ export class RemoteFold {
       ops: strings(capabilities?.ops),
       reads: strings(capabilities?.reads),
       controls: (controls ?? {}) as LaneAState['controls'],
-      turn: { running: this.#open.size > 0 || (typeof status_ === 'string' && !IDLE_LOOP.has(status_) && this.#ended !== true), unknown: false },
+      turn: this.#turn(),
       model: this.#ranModel ?? status?.model ?? null,
       effort: this.#ranEffort,
       override: status?.override ?? null,

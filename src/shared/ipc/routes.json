@@ -168,6 +168,7 @@
   "remote.forward.close",
   "remote.forward.open",
   "remote.openCopy",
+  "remote.outcome",
   "side.comment.content",
   "ssh.add.answer",
   "ssh.add.approve",

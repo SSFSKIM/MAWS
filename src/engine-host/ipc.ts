@@ -867,7 +867,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   });
   // P2-C end
   handle('session.queue.setPaused', async ({ appSessionId, paused }) => sessionOf(appSessionId).queue.setPaused(paused));
-  handle('session.interrupt', async ({ appSessionId, cancelEngineQueued, holdEngineQueued, presented }) => bounded(() => sessionOf(appSessionId).interrupt({ cancelEngineQueued, holdEngineQueued: holdEngineQueued ?? false, ...(presented !== undefined && { presented: presented as PresentedStop }) }))); // RW1: `presented`, its turnId an event id the schema checked
+  const interrupt = (overLink: boolean) => async ({ appSessionId, cancelEngineQueued, holdEngineQueued, presented }: CommandInput<'session.interrupt'>) =>
+    bounded(() => sessionOf(appSessionId).interrupt({ cancelEngineQueued, holdEngineQueued: holdEngineQueued ?? false, overLink, ...(presented !== undefined && { presented: presented as PresentedStop }) })); // RW1: `presented`, its turnId an event id the schema checked
+  handle('session.interrupt', interrupt(false));
   // RL2's request-bound answer: `presentedEventId` binds the answer to its broker item's own event
   handle('session.answer', async ({ appSessionId, requestId, answer, presentedEventId }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1], presentedEventId === undefined ? {} : { presentedEventId }) }));
   handle('session.bash', async ({ appSessionId, command }) => sessionOf(appSessionId).bash(command));
@@ -1426,7 +1428,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // P5 O16 M3c: `orphanAtOpen` (O7 M4's option): a claim the last engine host left without a result (killed, or a run
     // that outlasted its exit order's bound across a handover) answers `expired`, and a replay runs nothing
     ledger: OpLedger.open(join(deps.userData, 'supervisor'), SUPERVISOR_FILES.ops, { log, orphanAtOpen: true }),
-    handler: (name) => own.get(name),
+    // RW6: a Stop that came as a host.op is held to its binding more strictly than this Mac's own window's
+    handler: (name) => (name === 'session.interrupt' ? (input) => interrupt(true)(input as CommandInput<'session.interrupt'>) : own.get(name)),
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();

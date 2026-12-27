@@ -4,9 +4,10 @@
 // An act's `ActOutcome` (which never rejects) as the command's own result: `done` its output, checked with the link
 // surface's codec as `dispatchOverLink` checks a call's; `failed` the error as the command's; `refused` by §F, but A4's
 // `offline` ("Not sent: <machine> is offline", which the composer shows with Send again) and the channel's image bound;
-// `not-sent` (the machine tombstoned it: nothing ran) and `unknown` (it may have run; its answer is lost) in words. A send
-// the channel carried and whose outcome hasn't come by the pending bound answers `pendingResult`: the act goes on
-// querying, and only the transcript says whether it ran.
+// `not-sent` (the machine tombstoned it: nothing ran) and `unknown` (it may have run; its answer is lost) in words, with
+// `issues.unknown` naming why. An act the channel carried and whose outcome hasn't come by the pending bound answers
+// `pendingResult`: the act goes on querying. RW6: a send's or a Stop's names the act (`issues.pending`), and the window
+// waits for its end by that name (`remote.outcome`); neither says that the machine or the session took it.
 //
 // The capability list (RL7's per-session half): the link as this device sees it, and every control of the session's
 // lane B port with the remote overlay. A reason (the machine refused this device, the link closed, the session isn't
@@ -18,7 +19,7 @@ import { isRefusalReason } from '../../../apps/org-protocol/src/index.ts';
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
 import { STALE_STOP } from '@shared/ipc/schema/session'; // RW1
 import { ipcError, IPC_ERROR_CODES, type IpcErrorCode } from '@shared/ipc/errors';
-import { ACT_WORDS, failureWords, refusalWords } from '@shared/ipc/remote-unavailable';
+import { ACT_WORDS, failureWords, refusalWords, unsureWords } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { CONTROL_KEYS, MACHINE_RIGHTS, REMOTE_TOO_LARGE_WORDS, type ControlKey, type RemoteCapability, type RemoteLinkState, type RemoteView } from '@shared/ipc/schema/remote';
 import { READ_REFUSED } from '@shared/org/reader';
@@ -33,9 +34,6 @@ const codec = codecOf(LINK_REGISTRY);
 const isIpcCode = (code: string): code is IpcErrorCode => (IPC_ERROR_CODES as readonly string[]).includes(code);
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const failure = (code: IpcErrorCode, message: string, issues?: unknown): CommandResult<CommandName> => ({ ok: false, error: ipcError(code, message, issues) });
-
-/** A person's words to the session (a send, a steer) are a message; anything else a request. */
-const isMessage = (name: CommandName) => name === 'session.send' || name === 'session.steer';
 
 /** The channel's image bound, as the composer words it (MESSAGE_MAX_BYTES less headroom, base64): one sentence, shared. */
 export const TOO_LARGE_WORDS = REMOTE_TOO_LARGE_WORDS;
@@ -85,6 +83,8 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       // U9 (M2): a failure of an act with words that names one of RL4's refusals (a fork above the machine's ceiling,
       // refused where the services allocate it) keeps it, and reads as that refusal does, the mode it names included
       const issues = record(error?.issues) ?? {};
+      // RW6: the machine's engine host gave no answer in time, so it may have run: not a failure
+      if (code === 'timeout' && (name === 'session.send' || name === 'session.steer' || name === 'session.interrupt')) return failure('timeout', unsureWords(name, machine, 'gone'), { unknown: 'timeout' });
       const refusal = issues.refusal;
       // UX wave U6f (decision 4): the services' ledger kept no answer for this operation, so the adapter asks afresh;
       // the word survives the projection, whatever words the act has
@@ -107,8 +107,8 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
     case 'unknown':
       if (name === 'session.answer') return unconfirmedAnswer(machine);
       // P5 O7 M5c: a channel-bound act (a page's lease) whose channel ended with a copy out: it may have run
-      if (outcome.reason === 'channel-lost') return failure('host_unavailable', `${name}: the connection to ${machine} ended before it answered; it is unknown whether it ran`);
-      return failure('timeout', isMessage(name) ? `${machine} took the message but its answer was lost; check the transcript` : `${machine} took the request but its answer was lost`);
+      if (outcome.reason === 'channel-lost') return failure('host_unavailable', `${name}: the connection to ${machine} ended before it answered; it is unknown whether it ran`, { unknown: outcome.reason });
+      return failure('timeout', unsureWords(name, machine, 'gone'), { unknown: outcome.reason });
   }
 }
 
@@ -117,10 +117,13 @@ function unconfirmedAnswer(machine: string): CommandResult<CommandName> {
   return failure('timeout', `It’s unclear whether ${machine} received your answer. Check the session before acting again.`, { refusal: 'answer-unconfirmed' });
 }
 
-/** The renderer's answer at the pending bound, for an act the channel carried whose outcome hasn't come. */
-export function pendingResult(name: CommandName, machine: string): CommandResult<CommandName> {
-  return failure('timeout', isMessage(name) ? `${machine} took the message but hasn’t confirmed it; check the transcript` : `${machine} took the request but hasn’t confirmed it`);
+/** The renderer's answer at the pending bound, for an act the channel carried whose outcome hasn't come; `act`: what its end is asked by. */
+export function pendingResult(name: CommandName, machine: string, act?: string): CommandResult<CommandName> {
+  return failure('timeout', unsureWords(name, machine, 'asking'), act === undefined ? undefined : { pending: act });
 }
+
+/** RW6: the end of an act this main process never answered pending, or let go: nothing here says what became of it. */
+export const lostOutcome = (): CommandResult<CommandName> => failure('timeout', 'MAWS can’t say what became of this', { unknown: 'lost' });
 
 /** The link as a remote session's state carries it (§K). */
 export function remoteLinkView(link: Pick<RemoteLink, 'state' | 'carrier' | 'refusal' | 'caps'>): RemoteLinkState {

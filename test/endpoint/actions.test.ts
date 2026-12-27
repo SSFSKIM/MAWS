@@ -233,9 +233,9 @@ async function until<T>(check: () => T | null | false | undefined, what: string,
 
 type Remote = { device: Device; channel: Channel; inbox: ChannelMessage[] };
 
-async function open(f: Fixture, who: TestDevice, member: string): Promise<Remote> {
+async function open(f: Fixture, who: TestDevice, member: string, capabilities: string[] = []): Promise<Remote> {
   const device = new Device({
-    identity: { org: ORG, member, device: who.device.id, clientClass: who.device.class, channelKey: who.channel, build: 'actions', capabilities: [] },
+    identity: { org: ORG, member, device: who.device.id, clientClass: who.device.class, channelKey: who.channel, build: 'actions', capabilities },
     org: memoryOrgView({ chain: [...f.chain] }),
     stepUpKey: who.stepUp,
   });
@@ -609,6 +609,25 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await s.next((x) => x.t === 'query' && x.opId === steer.opId, 'the query');
     s.send({ t: 'queried', opId: steer.opId, state: 'done', outcome: { state: 'done', result: { secret: 'steered' } }, member: B, device: 'b1', fingerprint: rpc.fingerprint, target: { kind: 'session', session: 'la-b' } });
     expect(await asked).toEqual({ state: 'refused', reason: 'grade' });
+  });
+
+  it('tells a device that reads them the ledgers’ names, sminos’s as it says them, and which one never got an operation', async () => {
+    const f = await start();
+    const s = await sminos(f);
+    const [first, second] = ['f'.repeat(22), 's'.repeat(22)];
+    const a = await open(f, a1, A, ['rl2.ledger-names']);
+    const named = (name: string) => find(a, (x) => x.t === 'ledgers' && (x as unknown as { names: Record<string, unknown> }).names.sminos === name, `sminos's ledger ${name}`);
+    s.send({ t: 'ledger', name: first });
+    await named(first);
+    const lost = laneA(f, a, 'steer', { text: 'lost' });
+    const asked = query(a, lost.opId, lost.opCreated, 'sminos');
+    await s.next((x) => x.t === 'query' && x.opId === lost.opId, 'the query');
+    s.send({ t: 'queried', opId: lost.opId, state: 'not-received', ledger: first });
+    await s.next((x) => x.t === 'tombstone' && x.opId === lost.opId, 'the tombstone');
+    s.send({ t: 'ledger', name: second }); // the file was replaced between the two
+    s.send({ t: 'tombstoned', opId: lost.opId, ok: true, ledger: second });
+    expect(await asked).toEqual({ state: 'not-received', ledger: second });
+    await named(second);
   });
 
   it('answers `not-received` only after sminos’s tombstone took; one that fails returns the claim’s state; no binding reveals nothing', async () => {

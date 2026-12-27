@@ -47,11 +47,14 @@ export const DEVICE_CAPABILITIES = [
   // stopped answering (`paused {reason: 'service'}`), read by the machine's owner (owner.ts), which takes a view of a
   // machine that didn't list it as unverified.
   'rl2.ready-mark',
+  // RW6: the machine's ledgers by name (`ledgers`, `queried.ledger`), which an act notes as it goes (acts.ts).
+  'rl2.ledger-names',
   // RW5: a lane B session's stream is asked for `light` where the endpoint listed it (subs.ts), and what comes packed is
   // read (apps/org-protocol/src/sealed-channel.ts): an opening's pages, and `session.content`'s answers.
   'rl2.light-opening',
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
+export const LEDGER_NAMES_CAPABILITY: Capability = 'rl2.ledger-names';
 
 /**
  * The endpoint's additions this device sends without reading anything new back, so it lists none of them in its own

@@ -70,20 +70,25 @@ export class EndpointActions {
     return this.#ledger?.closed ?? null;
   }
 
+  /** RW6: its ledger's name; null before the start and while it is closed. */
+  get ledgerName(): string | null {
+    return this.#ledger?.name ?? null;
+  }
+
   /**
    * Runs `action` once under the ledger: a known opId answers what the ledger holds and runs nothing. `channel`: the one
    * it came on, which holds the forward a `forward.open` names.
    */
-  async run(action: Action, who: { member: string; device: string }, fingerprint: string, channel?: RemoteChannel): Promise<OpAnswer> {
+  async run(action: Action, who: { member: string; device: string }, fingerprint: string, channel?: RemoteChannel): Promise<OpAnswer & { ledger?: string }> {
     const ledger = this.#ledger;
     if (ledger === null || !OWN_ACTIONS.has(action.action)) return { state: 'refused', reason: 'unavailable' };
     const begun = ledger.begin(action.opId, action.opCreated, { member: who.member, device: who.device, fingerprint, target: null, name: action.action }, () => null);
-    let answer: OpAnswer;
+    let answer: OpAnswer & { ledger?: string };
     if (begun.kind === 'answered') answer = begun.answer;
     else {
       const result = await this.#effect(action, who);
-      ledger.finish(action.opId, result);
-      answer = { state: 'done', result };
+      // RW6: a result that could not be kept is not `done` (actions.ts tells it `unwritten`)
+      answer = ledger.finish(action.opId, result) ? { state: 'done', result } : { state: 'in-progress', ledger: ledger.closed ?? 'write-failed' };
     }
     if (action.action === 'forward.open' && channel !== undefined && answer.state === 'done') {
       const forward = forwardOf(answer.result);

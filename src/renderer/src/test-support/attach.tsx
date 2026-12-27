@@ -198,7 +198,7 @@ export const textOf = (doc: JSONContent | null | undefined): string => {
 
 /**
  * A composer for the session, mounted as the Composer mounts one: the real editor over its port (the window's
- * `session.drafts.*` on this Mac, the remote queue over the link), and a focus target whose `attachPasted` is the
+ * `ipcDrafts` on this Mac, `rememberingRemoteDrafts` over it for the link), and a focus target whose `attachPasted` is the
  * Composer's (`takeIntoBox`). `covered`: a card holds its box.
  */
 export function mountComposer(appSessionId: AppSessionId, client: MawsBridge, options: { overLink?: boolean; covered?: boolean; port?: DraftPort; onSubmit?: (s: Serialized) => Promise<boolean>; takingBack?: () => boolean } = {}) {
