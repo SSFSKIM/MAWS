@@ -98,10 +98,10 @@ describe('the ways in', () => {
     const user = userEvent.setup();
     render(<AddTabMenu place="main" pane={0} />);
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Inbox' }));
+    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Fleet' }));
     expect(placeOfTab(layout(), A, boards(A)[0]!.id)).toBe('main');
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    expect(screen.queryByRole('menuitem', { name: 'Inbox' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Fleet' })).toBeNull();
   });
 
   it('the palette’s row is there while a session is in front', () => {
@@ -143,14 +143,14 @@ describe('the tab', () => {
     open('taskBoard');
     expect(paramsOf(B)).toEqual({ at: { kind: 'taskBoard', task: null } });
     at('t1');
-    press('All tasks');
+    press('Close');
     at(null);
   });
 
   it('goes back by Esc, the keyboard with it', () => {
     open('taskBoard', { at: { kind: 'taskBoard', task: 't2' } });
     render(<Tab />);
-    expect(document.activeElement).toBe(document.querySelector('[data-page-tab]'));
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     at(null);
     expect(document.querySelector('[data-page-tab]')!.contains(document.activeElement)).toBe(true);

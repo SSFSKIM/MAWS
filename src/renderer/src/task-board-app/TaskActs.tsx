@@ -1,9 +1,10 @@
 // Done on a task outside its card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md; the picture's "Task for
-// you"): under a task on a session's cards, with Open. It is the board's own (../task-board/TaskBoard.tsx): the same line under a key minted at
-// the press, the board's one memory, the window's one host, the same wake choice, said here since no box is drawn. A task
-// the person began a note or attached a file for has no Done here: it would send words that are not shown. Another Mac's
-// goes to its copy as from its card, and is taken back or sent again there. The pointer's press counts once the block has
-// stood where it is (../request-card/steady-press.ts), since a task that goes leaves the next one in its place.
+// you"): under a task on a session's cards, with Open. It is the board's own (../task-board/TaskBoard.tsx): the same line
+// under a key minted at the press, the board's one memory, the window's one host, the same wake choice, said here since no
+// box is drawn. A task the person began a note or attached a file for has no Done here: it would send words that are not
+// shown. Another Mac's goes to its copy as from its card, and is taken back or sent again there. The pointer's press counts
+// once the block has stood where it is (../request-card/steady-press.ts), since a task that goes leaves the next one in
+// its place.
 import { useRef, type MouseEvent, type RefObject } from 'react';
 import type { BoardActLine, BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';

@@ -205,7 +205,7 @@ describe('one list of every Mac’s tasks (section 3)', () => {
   it('counts a stub with a notice where this Mac’s own board is off', async () => {
     await opened(heldOf([mini()], { [MINI]: [readOf(RENEW), stubOf('t8', 'A long one', true)] }), { state: { on: false } });
     await counted('2');
-    expect(rows(), 'the one part’s rows, with no Mac to tell apart').toEqual(['mini/t5']);
+    expect(rows(), 'the one part’s rows, with no Mac to tell apart').toEqual(['mini/t8', 'mini/t5']);
     expect(document.querySelector('[data-task-columns] [data-task-mac]')).toBeNull();
     expect(screen.queryByText(TASKS.off)).toBeNull();
   });
@@ -637,6 +637,7 @@ describe('an act taken back (section 4)', () => {
     expect(told()).toEqual([]);
     await answer('org.store.press', { sent: 'recorded', press: PRESS });
     expect(told()).toEqual([{ press: PRESS }]);
+    chooseMini();
     expect(field().value).toBe('Reads well.');
   });
 });

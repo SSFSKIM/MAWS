@@ -73,7 +73,7 @@ async function opened(task: string | null, state: BoardState = ON(), board: Boar
 describe('the board’s page', () => {
   it('draws the snapshot; a row chosen opens the page at its task, the page kept mounted, and writes nothing', async () => {
     await opened(null, ON(), { ok: true, board: PIN_LIST, defers: true });
-    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't6', 't3']); // t4, the pin's deferred task, is Later's (B8's M3); t6, B10's, needed and undated after t2
+    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't6', 't3', 't2']); // under each session that asked, t2's another; t4, the pin's deferred task, is Later's (B8's M3)
     const board = document.querySelector('[data-task-board]');
     act(() => fireEvent.click(document.querySelector('[data-task-row="t2"] a, [data-task-row="t2"] button')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't2' });

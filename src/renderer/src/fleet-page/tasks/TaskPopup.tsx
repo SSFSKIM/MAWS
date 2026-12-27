@@ -42,7 +42,10 @@ export function TaskPopup({ title, onClose, onClosed, children }: { title: strin
           }}
           className="fixed top-[5vh] left-1/2 z-50 flex max-h-[90vh] w-[min(760px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border-strong bg-bg-overlay text-ui text-fg shadow-float outline-none"
         >
-          <Dialog.Title className="sr-only">{title ?? W.task}</Dialog.Title>
+          {/* the dialog's name; the heading is the card's own */}
+          <Dialog.Title asChild>
+            <span className="sr-only">{title ?? W.task}</span>
+          </Dialog.Title>
           {children}
           <Dialog.Close asChild>
             <NamedGlyph label={W.closeNote} data-task-popup-close="" className="absolute top-3.5 right-3.5 inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
