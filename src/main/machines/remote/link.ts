@@ -65,6 +65,8 @@ import {
   type EndpointMessage,
   type Executor,
   type OrgState,
+  type SendAs,
+  type SendClass,
   type SessionRef,
 } from '../../../../apps/org-protocol/src/index.ts';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -227,8 +229,8 @@ export type CallResult = ({ ok: true; output: unknown } | { ok: false; error: { 
  * sent only on the channel current when it was made: with none current it fails `offline` at once, and it fails
  * `offline` at that channel's end, never carried to the next one.
  */
-/** `first` (RW4): a read of a view, and whether that one is on screen: with another first at the channel, one that is not waits its turn (./subs.ts). */
-export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true; first?(): boolean };
+/** `first` (RW4): a read of a view, and whether that one is on screen: with another first at the channel, one that is not waits its turn (./subs.ts). `as` (RW7): the class of its answer, where `first` alone doesn't say it. */
+export type CallOptions = { timeoutMs?: number; session?: SessionRef; lacking?: { capability: string; input: unknown }; oneChannel?: true; first?(): boolean; as?: SendClass };
 /** P5 O7 M5c: a machine service's request of this device through the client port (`client`; `src/shared/client/port.ts`'s kinds). */
 export type ClientRequest = { id: string; kind: string; request: unknown };
 
@@ -314,7 +316,7 @@ type Lane = {
 type Phase = 'today' | 'lanes' | 'draining' | 'probing';
 const BUCKET_SHORT = 'the bucket holds fewer than two tokens';
 const SIGNED_OUT: Failed = { failed: 'signed out', reached: true };
-type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; first: CallOptions['first']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
+type PendingCall = { id: string; name: string; input: unknown; session: SessionRef | undefined; lacking: CallOptions['lacking']; oneChannel: boolean; arriving(): void; first: CallOptions['first']; as: CallOptions['as']; fellBack: boolean; sentOn: number | null; timer: ReturnType<typeof setTimeout>; resolve(result: CallResult): void };
 
 /** P5 O7 M5c: the client port's answer when this device performs nothing (`src/shared/client/port.ts`'s `NO_CLIENT`). */
 const NO_CLIENT_ANSWER = { noClient: true } as const;
@@ -471,9 +473,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let skippedRecord: string | null = null;
 
   const isCurrent = () => current !== null && (state === 'up' || state === 'reconnecting');
-  const send = (message: DeviceMessage): boolean => {
+  const send = (message: DeviceMessage, as?: SendAs): boolean => {
     if (current === null || current.channel.closed) return false;
-    current.channel.send(message as ChannelMessage).catch(() => {});
+    current.channel.send(message as ChannelMessage, as).catch(() => {});
     return true;
   };
   const ended = (): 'removed' | 'closed' | null => (state === 'closed' ? 'closed' : state === 'refused' ? 'removed' : null);
@@ -494,7 +496,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   };
 
   const peerCapabilities = (): readonly string[] | null => current?.channel.peer.capabilities ?? null;
-  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
+  const acts = new ActTable({ machine: ref, signedIn: () => deps.session.current(), send, waits: (flow) => current?.channel.waits?.(flow) === true, current: () => current !== null, peerCapabilities, timing, now, eased: () => eased(), log });
   const subs = new SubTable({ send, current: () => current !== null, wentOn: () => flushCalls(), peerCapabilities, timing, log });
   const streams = new StreamTable({ send, current: () => current !== null, peerCapabilities, eased: () => eased(), log });
 
@@ -767,6 +769,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     current = mine;
     mine.channel.onMessage((message) => {
       if (current === mine) receive(message);
+    });
+    mine.channel.onPart?.((flow) => {
+      if (current === mine && flow.startsWith('call:')) calls.get(flow.slice(5))?.arriving();
     });
     mine.channel.onClose((reason) => {
       if (current === mine) lost(reason);
@@ -1881,7 +1886,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       eased();
       return pending.resolve({ ok: false, error: { code: 'not-offered', message: `${pending.name}: machine ${name} carries no bytes (it lists no rl2.bytes)` } });
     }
-    if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
+    const first = pending.first?.();
+    const asked = pending.as ?? (first === undefined ? undefined : first ? 'live' : 'bulk');
+    const as = asked !== undefined && peerLists({ peerCapabilities }, 'rl2.paced') ? { as: asked } : {};
+    if (send({ t: 'call', id: pending.id, name: pending.name, input: (tagged ? toWire(input) : input) ?? null, ...session, ...as })) [pending.sentOn, pending.fellBack] = [current.serial, fellBack];
   }
 
   function answered(message: Extract<EndpointMessage, { t: 'result' }>): void {
@@ -1975,9 +1983,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           lacking: options.lacking,
           oneChannel: options.oneChannel === true,
           first: options.first,
+          as: options.as,
           fellBack: false,
           sentOn: null,
           resolve,
+          // RW7: a large answer shares the way, so it has its time from each part that comes
+          arriving: () => void pending.timer.refresh(),
           timer: setTimeout(() => {
             calls.delete(id);
             eased();
