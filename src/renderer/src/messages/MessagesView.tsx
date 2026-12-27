@@ -30,7 +30,8 @@ export interface ShownProject<M extends ToldMessage = ToldMessage> {
 export interface MessagesActs {
   choose(filter: Filter): void;
   older(): void;
-  seen(ids: readonly string[]): void;
+  seen(ids: readonly string[]): void; // told for as long as they are looked at and unread
+  left?(id: string): void; // it is looked at no longer
   readAll(): void;
 }
 export interface MessagesViewProps<M extends ToldMessage> {
@@ -98,7 +99,7 @@ type ProjectProps<M extends ToldMessage> = Pick<MessagesViewProps<M>, 'trouble' 
 
 function Project<M extends ToldMessage>({ shown, project, trouble, now, acts, told, end }: ProjectProps<M>) {
   const scroller = useRef<HTMLDivElement>(null);
-  useSeen(scroller, shown.messages, acts.seen);
+  useSeen(scroller, shown.messages, acts.seen, false, acts.left);
   const unread = project?.unread ?? 0;
   const filter = (to: Filter, words: string) => (
     <button type="button" aria-pressed={shown.filter === to} onClick={() => acts.choose(to)} className={TAB}>

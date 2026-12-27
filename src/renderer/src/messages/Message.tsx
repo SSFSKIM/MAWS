@@ -5,15 +5,15 @@
 // `replies`: where the person can answer it, each with the words they are writing; a question that still waits is answered
 // as a question and nowhere else.
 //
-// `whole`: drawn in full; else one line that opens where it stands. Its end is a mark of its own, by which `useSeen` knows
-// that the message was read to its end.
+// `whole`: drawn in full; else one line that opens where it stands, and opens by itself once the message is unread. Its end
+// is a mark of its own, by which `useSeen` knows that the message was read to its end: one line has none.
 import { useState, type ReactNode } from 'react';
 import { REPLY_MAX, takesReply, type ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
 import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
-import { Reply, Replies } from './Reply';
+import { repliedWords, Reply, Replies, type Mine } from './Reply';
 import { useDraft, type ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
@@ -28,6 +28,7 @@ export interface MessageProps {
   note?: ReactNode; // under the name
   foot?: ReactNode; // after its words
   unworded?: string; // under a reply it lists without its words, why they are not here
+  mine?: Mine; // which of the replies it lists without their words are the person's own
   sent?: ReactNode; // after the replies it lists: those of the person's that it does not list yet
   fileLink?: FileLink | null; // opens a file its words link; without one the link is its plain name
   diagrams?: boolean; // false: a diagram's fence is drawn as its code
@@ -36,12 +37,13 @@ export interface MessageProps {
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, unworded, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
+export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, unworded, mine, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
+  if (unread && !opened) setOpened(true); // and it stays so once read, under the person's eyes
   const draft = useDraft(replies, message.id);
   const open = !coming && (whole || opened || draft !== null);
-  const name = `min-w-0 truncate rounded-sm ${whole ? 'font-medium' : 'text-fg-muted'}`;
+  const name = `min-w-0 truncate rounded-sm ${whole || unread ? 'font-medium' : 'text-fg-muted'}`;
   return (
     <li data-message={message.id} data-unread={unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
       <div className="flex min-w-0 items-baseline gap-2">
@@ -56,7 +58,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
         )}
         {kind === 'question' && <span className="transcript-badge flex-none">{W.question}</span>}
         {beside}
-        {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{message.replies.some(({ state }) => state !== 'unsure') ? W.replied : W.replyUnsure}</span>}
+        {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{repliedWords(message.replies, mine)}</span>}
         <time dateTime={message.at} title={fullOf(message.at)} className="ml-auto flex-none pl-2 text-ui-sm text-fg-muted tabular-nums">
           {when(message.at)}
         </time>
@@ -89,11 +91,11 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
           </button>
         )}
         {foot}
-        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} />}
+        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} mine={mine} />}
         {open && sent}
         {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} />}
       </div>
-      {!coming && <span data-message-end={message.id} aria-hidden className="block h-px" />}
+      {open && <span data-message-end={message.id} aria-hidden className="block h-px" />}
     </li>
   );
 }

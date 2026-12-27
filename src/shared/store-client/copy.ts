@@ -79,6 +79,8 @@ const FEED_RETRY_MAX_MS = 60_000;
 /** The first wait before a failed read is made again; it doubles to `READ_RETRY_MAX_MS`. */
 export const READ_RETRY_MS = 2_000;
 export const READ_RETRY_MAX_MS = 60_000;
+/** The longest a press's answer waits to be told once it is read, so that those read one after another are told together. */
+const TOLD_WITHIN_MS = 250;
 /** The presses of one machine read side by side. */
 const PRESSES_AT_ONCE = 8;
 /** The feed's close when what admitted it ended (H1's M2). */
@@ -156,6 +158,8 @@ export class LiveCopy implements StoreCopy {
   #socket: FeedSocket | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #retry: ReturnType<typeof setTimeout> | null = null;
+  /** Runs while something read is still to be told. */
+  #telling: ReturnType<typeof setTimeout> | null = null;
   #retryMs: number;
   /** One read a machine at a time; a request made meanwhile runs once more after it. */
   #reading = new Map<string, { again: boolean; done: Promise<void> }>();
@@ -567,42 +571,44 @@ export class LiveCopy implements StoreCopy {
 
   /** Drops the fates of presses the index no longer names (but one noted since it was asked for), reads each open press
    * whose lines the page holds none of once with its lines, and each answered press whose `parts` rose past what was
-   * read. The open ones first, told as they are had, then the latest answered: a page draws by those, and there can be a
-   * month's. Answers whether anything of a press is to be read again. */
+   * read. The open ones first, then the latest answered: a page draws by those, and there can be a month's. Each is told
+   * soon after it is had, and none waits for another. Answers whether anything of a press is to be read again. */
   async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<boolean> {
     const held = this.#held.get(ref)!;
     const keys = new Set(presses.map((p) => p.key));
     for (const [key, read] of [...held.fates]) if (!keys.has(key) && read.tick <= since) held.fates.delete(key);
     for (const { key } of presses) this.#arrived(pressId(ref, key));
-    let failed = false;
-    const readEach = async (lacking: IterableIterator<StorePressSummary>, open: boolean) => {
-      for (const { key } of lacking) {
-        let view: StorePressView;
-        try {
-          view = await (open ? this.client.pressLines(ref, key) : this.client.fate(ref, key));
-        } catch (error) {
-          // Asked again at the next read; the other presses are read meanwhile.
-          failed = this.#failed(`reading ${open ? 'the lines' : 'the fate'} of ${key}`, error) || failed;
-          if (!live()) return;
-          continue;
-        }
-        if (!live()) return;
-        if (open) this.#linesAsked.add(pressId(ref, key));
-        this.#note(held, view);
-      }
-    };
-    const readAll = (lacking: StorePressSummary[], open: boolean) => {
-      const left = lacking.values(); // one between them all, so each is read once
-      return Promise.all(Array.from({ length: Math.min(PRESSES_AT_ONCE, lacking.length) }, () => readEach(left, open)));
-    };
     const open = presses.filter((p) => p.state !== 'answered' && !this.#lines.has(pressId(ref, p.key)) && !this.#linesAsked.has(pressId(ref, p.key)));
-    await readAll(open, true);
-    if (!live()) return false;
-    if (open.length > 0 || !held.pressed) {
+    const lacks = ({ key, parts }: StorePressSummary) => (held.fates.get(key)?.parts ?? -1) < parts;
+    const answered = presses.filter((p) => p.state === 'answered' && lacks(p)).reverse();
+    let failed = false;
+    let opens = open.length;
+    const openRead = () => {
       held.pressed = true;
       this.#publish();
-    }
-    await readAll(presses.filter((p) => p.state === 'answered' && (held.fates.get(p.key)?.parts ?? -1) < p.parts).reverse(), false);
+    };
+    if (opens === 0 && !held.pressed) openRead();
+    const left = [...open, ...answered].values(); // one between them all, so each is read once
+    const readEach = async () => {
+      for (const press of left) {
+        const { key } = press;
+        const isOpen = press.state !== 'answered';
+        if (!isOpen && !lacks(press)) continue; // the feed told of it meanwhile
+        try {
+          const view = await (isOpen ? this.client.pressLines(ref, key) : this.client.fate(ref, key));
+          if (!live()) return;
+          if (isOpen) this.#linesAsked.add(pressId(ref, key));
+          this.#note(held, view);
+          this.#publishSoon();
+        } catch (error) {
+          // Asked again at the next read; the other presses are read meanwhile.
+          failed = this.#failed(`reading ${isOpen ? 'the lines' : 'the fate'} of ${key}`, error) || failed;
+          if (!live()) return;
+        }
+        if (isOpen && --opens === 0) openRead();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PRESSES_AT_ONCE, open.length + answered.length) }, readEach));
     return failed && live();
   }
 
@@ -713,7 +719,13 @@ export class LiveCopy implements StoreCopy {
     for (const listener of [...this.#listeners]) listener();
   }
 
+  #publishSoon(): void {
+    this.#telling ??= setTimeout(() => this.#publish(), TOLD_WITHIN_MS);
+  }
+
   #publish(): void {
+    if (this.#telling !== null) clearTimeout(this.#telling);
+    this.#telling = null;
     this.#records.clear();
     this.#presses.clear();
     this.#snapshot = this.#order.flatMap((ref) => {

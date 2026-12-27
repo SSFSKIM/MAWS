@@ -72,6 +72,25 @@ describe('a part’s presses', () => {
     copy.stop();
   });
 
+  it('tell each answer as it is read, whatever else of the machine is still being read', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    let release!: () => void;
+    state.holdLines = new Promise<void>((resolve) => (release = resolve));
+    const answered: PressFate = { key: 'press-0014', state: 'answered', at: AT, receipt: { applied: true }, verdicts: {} };
+    state.presses = [summary('press-0014', 'answered', 'task', 1), summary('press-0015', 'waiting', 'question')];
+    state.views.set('press-0014', view(answered));
+    state.views.set('press-0015', { ...view({ key: 'press-0015', state: 'waiting' }), kind: 'question' });
+    const told: unknown[] = [];
+    copy.subscribe(() => told.push(copy.presses(M, 'task')[0]?.standing));
+    const reading = copy.readMachine(M);
+    await expect.poll(() => told.at(-1)).toEqual(answered);
+    release();
+    await reading;
+    copy.stop();
+  });
+
   it('hold one this page sent from the moment its sending settled, before the index names it, and the same list until something changed', async () => {
     const { state, copy } = stand();
     copy.start();

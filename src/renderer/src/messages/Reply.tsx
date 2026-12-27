@@ -4,16 +4,30 @@ import type { ToldMessage, ToldReply } from '@shared/messages/model';
 import type { Draft, ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
-export function Replies({ replies, when, unworded }: { replies: readonly ToldReply[]; when(at: string): string; unworded?: string }) {
-  return replies.map(({ key, at, text, state, why }) => (
-    <div key={key} data-reply={state} className="mt-2 border-l-2 border-border-strong pl-3">
-      <p className="m-0 text-ui-sm text-fg-muted">
-        {state === 'unsure' ? W.replyUnsure : W.replied} · <time dateTime={at}>{when(at)}</time>
-      </p>
-      {text !== '' ? <p className="m-0 break-words whitespace-pre-wrap">{text}</p> : unworded !== undefined && <p className="m-0 text-ui-sm text-fg-muted">{unworded}</p>}
-      {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
-    </div>
-  ));
+/** Whether a reply is known here by its key as the person's own. */
+export type Mine = (key: string) => boolean;
+
+/** What is said of these replies in a word: the person's own only where the words are here, which are the replier's
+ * alone, or their own press shows it. */
+export function repliedWords(replies: readonly ToldReply[], mine?: Mine): string {
+  const sent = replies.filter(({ state }) => state !== 'unsure');
+  const yours = (sent.length > 0 ? sent : replies).some(({ key, text }) => text !== '' || mine?.(key) === true);
+  return sent.length > 0 ? (yours ? W.replied : W.someReplied) : yours ? W.replyUnsure : W.someReplyUnsure;
+}
+
+export function Replies({ replies, when, unworded, mine }: { replies: readonly ToldReply[]; when(at: string): string; unworded?: string; mine?: Mine }) {
+  return replies.map((reply) => {
+    const { key, at, text, state, why } = reply;
+    return (
+      <div key={key} data-reply={state} className="mt-2 border-l-2 border-border-strong pl-3">
+        <p className="m-0 text-ui-sm text-fg-muted">
+          {repliedWords([reply], mine)} · <time dateTime={at}>{when(at)}</time>
+        </p>
+        {text !== '' ? <p className="m-0 break-words whitespace-pre-wrap">{text}</p> : unworded !== undefined && <p className="m-0 text-ui-sm text-fg-muted">{unworded}</p>}
+        {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
+      </div>
+    );
+  });
 }
 
 export function Reply({ message: { id, session }, max, draft, desk }: { message: ToldMessage; max: number; draft: Draft | null; desk: ReplyDesk }) {

@@ -11,6 +11,9 @@ export const MESSAGE = {
   replyPlaceholder: 'Reply to this session',
   replied: 'You replied',
   replyUnsure: 'Your reply may not have arrived',
+  // where nothing here says who wrote it
+  someReplied: 'Replied',
+  someReplyUnsure: 'A reply may not have arrived',
   send: 'Send',
   sending: 'Sending…',
   cancel: 'Cancel',

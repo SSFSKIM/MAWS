@@ -141,9 +141,10 @@ test('with its Mac away a message read stays read, here, in a second browser and
   const at = new Date().toISOString();
   await berg.answer([{ v: 1, key: press!.key, at, part: 'receipt', receipt: { v: 1, key: line.key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'taken' } }]);
   await expect(reply).toContainText('You replied');
-  await berg.inbox(oldest(bergs.map((each) => (each === green ? { ...each, unread: false, replies: [{ key: line.key, at, state: 'sent', why: null }] } : each))));
-  await expect(told.locator('[data-reply="sent"]')).toHaveCount(1);
-  await expect(told.locator('[data-reply="sent"]')).toContainText('Its words are on berg.'); // no text record holds them
+  const listed = [line.key as string, uuid(9)].map((key) => ({ key, at, state: 'sent' as const, why: null })); // the second is another owner's
+  await berg.inbox(oldest(bergs.map((each) => (each === green ? { ...each, unread: false, replies: listed } : each))));
+  // No text record holds their words, so only this owner's press says which is theirs
+  await expect(told.locator('[data-reply="sent"]')).toHaveText([/^You replied · .*Its words are on berg\.$/, /^Replied · .*Its words are on berg\.$/]);
   await expect(reply).toHaveCount(0);
 });
 
@@ -179,7 +180,7 @@ test('Mark all read names what the list held at the press, drawn or not, and lea
   await expect(unreadOf(page, 'burst')).toHaveText('1', { timeout: 20_000 });
 });
 
-test('an agent’s HTML, script link and diagram are drawn as text; a message whose words are not here holds its place and is not marked read', async ({ rig }) => {
+test('an agent’s HTML, script link and diagram are drawn as text; a message whose words are not here holds its place and is not marked read, nor is one drawn as one line when it turns unread', async ({ rig }) => {
   const hostile = { id: 'hostile', name: 'Hostile' };
   const text = [
     '<script>window.ran = true</script>',
@@ -188,7 +189,9 @@ test('an agent’s HTML, script link and diagram are drawn as text; a message wh
     '```mermaid\nflowchart LR\n  A --> B\n```',
   ].join('\n\n');
   await atlas.inbox(oldest([...atlases, said('hostile', 5, { project: hostile, text })]));
-  await berg.inbox(oldest([...bergs, said('withheld', 6, { project: hostile, text: 'Here at last.' })]));
+  const long = `One more line.\n\n${'And another.\n\n'.repeat(80)}The end of it.`;
+  const withLong = (unread: boolean) => berg.inbox(oldest([...bergs, said('withheld', 6, { project: hostile, text: 'Here at last.' }), said('long', 7, { project: hostile, unread, text: long })]));
+  await withLong(false);
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
   await page.route(`**/api/store/machines/${berg.ref}/records`, async (route: Route) => {
@@ -216,6 +219,18 @@ test('an agent’s HTML, script link and diagram are drawn as text; a message wh
   await expect(withheld).toContainText('Here at last.', { timeout: 15_000 });
   await expect(withheld).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
   await page.unroute(`**/api/store/machines/${berg.ref}/records`);
+
+  // Read before, it is one line; its session speaks again, and it is unread until its end, far below, was on screen
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  const turned = message(berg, 'long');
+  await expect(turned.getByRole('button', { name: /One more line/ })).toBeVisible();
+  await withLong(true);
+  await expect(turned).toHaveAttribute('data-unread', '', { timeout: 15_000 });
+  await expect(turned).toContainText('The end of it.');
+  await page.waitForTimeout(2_000);
+  await expect(turned).toHaveAttribute('data-unread', '');
+  await turned.getByText('The end of it.').scrollIntoViewIfNeeded();
+  await expect(turned).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
 });
 
 test('7,000 messages of 9 MB: the list and its counts are drawn with no text record fetched, and a project fetches the words of its page alone', async ({ rig }) => {

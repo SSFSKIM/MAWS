@@ -15,6 +15,7 @@ export const HOSTED = {
   cancel: 'Cancel',
   sendAgain: 'Send again',
   rewrite: 'Edit and send again',
+  dismiss: 'Dismiss',
   notMarked: (why: string) => `Not marked read. ${why}`,
   notCancelled: (why: string) => `Not cancelled. ${why}`,
   unsendable: 'This message’s session cannot be replied to from here.',
@@ -32,7 +33,7 @@ export function sentWords(standing: ReplyStanding, mac: string): string {
     case 'ended':
       return `${mac} did not confirm your reply: ${ENDS[standing.end]}.`;
     case 'machine-refused':
-      return `Not sent. ${mac} refused it: ${causeOf(standing.refusal, standing.detail, mac)}.`;
+      return `${mac} refused your reply: ${causeOf(standing.refusal, standing.detail, mac)}. It may have arrived before that, so check the session before you send it again.`;
     case 'unreadable':
       return `${mac} answered in words this page cannot read.`;
     case 'answered': {

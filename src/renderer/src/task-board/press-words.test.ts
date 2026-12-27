@@ -134,7 +134,7 @@ describe('notAppliedWhy (KS7)', () => {
     expect(refusals).toEqual([
       'Not applied: studio could not read it.',
       'Not applied: studio could not read it.',
-      'Not applied: studio does not list this device. Pair it again at a machine.',
+      'Not applied: studio does not list this device. Pair it again at a Mac.',
       'Not applied: you are no longer an owner of studio.',
       'Not applied: studio is set read-only.',
       'Not applied: tasks are switched off on studio.',

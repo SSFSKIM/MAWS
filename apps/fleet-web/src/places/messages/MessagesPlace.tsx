@@ -19,11 +19,11 @@ import type { Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { PageLink } from '../../shell/link';
 import { useWide } from '../../shell/wide';
-import { unsent, type HostedMessage, type HostedMessages, type SentReply } from './store';
+import { stands, unsent, type HostedMessage, type HostedMessages, type SentReply } from './store';
 import { HOSTED as W, sentWords } from './words';
 
 const LINK = 'rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2';
-const PRESS = '-ml-2 flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
+const PRESS = 'flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
 export function MessagesPlace({ route }: { route: Route }) {
   const { copy, places: { messages } } = useShell();
@@ -106,6 +106,7 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
         ))
       }
       unworded={message.settled ? W.replyOn(message.mac.name) : undefined}
+      mine={(key) => message.mine.has(key)}
       sent={sent.map((reply) => (
         <Sent key={reply.press} reply={reply} message={message} when={when} messages={messages} />
       ))}
@@ -128,21 +129,28 @@ function Sent({ reply, message, when, messages }: { reply: SentReply; message: H
         )}
       </p>
       {text !== null && <p className="m-0 break-words whitespace-pre-wrap">{text}</p>}
-      {standing.is === 'waiting' && !standing.handed && (
-        <button type="button" onClick={() => messages.cancel(message, reply)} className={PRESS}>
-          {W.cancel}
-        </button>
-      )}
-      {standing.is === 'unknown' && (
-        <button type="button" onClick={() => messages.again(reply)} className={PRESS}>
-          {W.sendAgain}
-        </button>
-      )}
-      {unsent(standing) && text !== null && (
-        <button type="button" onClick={() => messages.rewrite(message, reply)} className={PRESS}>
-          {W.rewrite}
-        </button>
-      )}
+      <div className="-ml-2 flex">
+        {standing.is === 'waiting' && !standing.handed && (
+          <button type="button" onClick={() => messages.cancel(message, reply)} className={PRESS}>
+            {W.cancel}
+          </button>
+        )}
+        {standing.is === 'unknown' && (
+          <button type="button" onClick={() => messages.again(reply)} className={PRESS}>
+            {W.sendAgain}
+          </button>
+        )}
+        {unsent(standing) && text !== null && (
+          <button type="button" onClick={() => messages.rewrite(message, reply)} className={PRESS}>
+            {W.rewrite}
+          </button>
+        )}
+        {stands(standing) && (
+          <button type="button" onClick={() => messages.dismiss(reply)} className={PRESS}>
+            {W.dismiss}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
