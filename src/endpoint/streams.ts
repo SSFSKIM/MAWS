@@ -157,6 +157,7 @@ type InputRecord = { epoch: string; next: number; carry: Uint8Array; chain: Prom
 const OUTCOME_UNKNOWN = new Set(['timeout', 'host_unavailable']);
 
 class PtyStream extends Stream {
+  protected override readonly sendClass = 'live';
   /** The next output offset the device is owed; earlier bytes of a frame are trimmed. */
   sent = 0;
   /** Frames that came while the ring was read, applied after it. */
@@ -391,6 +392,7 @@ export class Streams {
     if (channel.closed) return;
     if (m.t === 'streamOpen') return void (isReadStreamKind(m.kind) ? this.#openRead(channel, m as ReadOpen) : this.#open(channel, m as ActOpen));
     const stream = this.#channels.get(channel)?.get(m.id);
+    if (m.t === 'streamClose' && stream === undefined) return channel.drop?.(`stream:${m.id}`); // RW7: over here, its last bytes still on their turn
     if (stream === undefined || stream.ended) return;
     switch (m.t) {
       case 'streamData':

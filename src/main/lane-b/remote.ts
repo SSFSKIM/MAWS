@@ -1361,6 +1361,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const read = () =>
         readEventsInPages(link, fields, {
           first: () => shown(link.machine, app),
+          older: fields.before !== undefined || fields.seek !== undefined,
           budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
           launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
           gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
