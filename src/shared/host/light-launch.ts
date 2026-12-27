@@ -49,6 +49,7 @@ interface Held {
   seq: number | null;
   json: string | null; // null: a piece of a block that has since finished
   cut: boolean; // light for its age: its content is to be asked for
+  bytes: number; // whole, as JSON, where the light form cuts it; else 0
 }
 
 // An event of the newest part, as an opening carries it there: whole, or with the larger head where whole it has no room
@@ -94,7 +95,9 @@ export class LightLaunch {
     if (isEdge(event)) this.streaming.clear();
     const calledBy = event.kind === 'tool.result' || event.kind === 'permission.resolved' ? (this.answers.get(event.toolUseId) ?? null) : null;
     const light = isLight(event) ? event : lightOf(event, { calledBy });
-    const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light), cut: isLight(light) && !isUndrawn(event) };
+    const cut = isLight(light) && !isUndrawn(event);
+    const whole = cut && !old ? newestOf(event) : null;
+    const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light), cut, bytes: whole?.bytes ?? 0 };
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
       const pieces = this.streaming.get(blockOf(event, event.blockType));
@@ -105,14 +108,15 @@ export class LightLaunch {
     if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
     if (event.kind === 'process.exited') this.dropWaiting(0); // none of them is answered now
     if (old && event.kind === 'tool.use') this.waiting.set(event.toolUseId, null);
-    if (!old && !isUndrawn(event)) this.addNewest(event, isLight(light), calledBy);
+    if (!old && !isUndrawn(event)) this.addNewest(event, whole, calledBy);
   }
 
-  private addNewest(event: OpeningEvent, cut: boolean, calledBy: string | null): void {
+  // `whole`: of one that the light form cuts
+  private addNewest(event: OpeningEvent, whole: Newest | null, calledBy: string | null): void {
     const call = event.kind === 'tool.result' ? this.settled(event.toolUseId) : null;
-    if (call === undefined || (!cut && call === null)) return; // a result whose call is no longer kept stays light, as its call
+    if (call === undefined || (whole === null && call === null)) return; // a result whose call is no longer kept stays light, as its call
     const larger = (of: OpeningEvent) => newestOf(isLight(of) ? of : lightOf(of, { calledBy, head: LARGE_HEAD }));
-    let entry = newestOf(event);
+    let entry = whole ?? newestOf(event);
     if (entry.bytes > this.newestBytes || (call !== null && entry.bytes + call.bytes > this.newestBytes)) {
       entry = larger(event);
       if (call !== null) this.resize(call, larger(JSON.parse(call.json) as OpeningEvent));
@@ -205,6 +209,28 @@ export class LightLaunch {
   text(): OpeningText {
     const { events, ...places } = this.told(null);
     return { ...places, text: `[${events.join(',')}]` };
+  }
+
+  /**
+   * The rows whose content a reader of the opening wants first: the newest of what it has light for its age, as much as
+   * `maxBytes` of whole events hold. Null where nothing is light, or the newest alone passes that.
+   */
+  recent(maxBytes: number): { after: number; through: number } | null {
+    const newest = this.newestPart();
+    const through = this.held.findLast(({ id, json, cut }) => json !== null && cut && !newest.has(id))?.seq ?? null; // `lightThrough`
+    if (through === null) return null;
+    let after: number | null = null;
+    let bytes = 0;
+    for (let n = this.held.findLastIndex(({ seq }) => seq === through); n >= 0; ) {
+      const { seq } = this.held[n]!;
+      for (; n >= 0 && this.held[n]!.seq === seq; n -= 1) { // a row is read whole
+        const { json, bytes: whole } = this.held[n]!;
+        if (json !== null) bytes += whole > 0 ? whole : Buffer.byteLength(json) + 1;
+      }
+      if (seq === null || bytes > maxBytes) break;
+      after = seq - 1;
+    }
+    return after === null ? null : { after, through };
   }
 
   private told(after: LaunchPlace | null): OpeningPlaces & { events: string[] } {

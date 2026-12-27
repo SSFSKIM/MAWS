@@ -310,6 +310,12 @@ export class SessionStream {
     return this.read(afterSeq, null, maxBytes, { through: throughSeq, holds: (event) => this.light?.holds(event) ?? true });
   }
 
+  /** RW5: the newest of what an opening leaves light, for a reader that asks for it with the opening, before it knows its places. */
+  async recent(maxBytes: number): Promise<EventsSnapshot | null> {
+    const range = this.lightFromStart ? (this.light?.recent(maxBytes - LIVE_ENVELOPE_BYTES) ?? null) : null;
+    return range === null ? null : this.content(range.after, range.through, maxBytes);
+  }
+
   // UX wave, ticket 777: what the ring holds now, read without the journal, and whether it holds the launch from its
   // first row (nothing evicted, no adopted range before it): the launch's messages a live answer's seam is placed by
   // perf-under-load M12's confirming review: the launch this stream is, which a still-reading cursor names

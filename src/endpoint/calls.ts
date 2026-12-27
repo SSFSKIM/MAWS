@@ -436,7 +436,7 @@ export class Calls {
       // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
       const as: SendAs = { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
-      if (m.name !== 'session.content' || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
+      if ((m.name !== 'session.content' && m.name !== 'session.recentContent') || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
       packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);

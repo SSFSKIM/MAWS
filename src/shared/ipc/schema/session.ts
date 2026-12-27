@@ -191,9 +191,12 @@ const c3Commands = {
   // whole, or past `OPENING_MAX_BYTES`), and `session.events` answers as ever. `after`, where the asker stands in the
   // launch it names: it is answered with what came since, or, that launch over, with the one here. `session.content`, the whole events of that launch after `after` up to
   // `through`, paged within `maxBytes` as `session.events` is (an `omitted` row alone passes them); null once the launch
-  // the reader opened is not the one here. Asked only of a host that lists `engine.opening`.
+  // the reader opened is not the one here. Asked only of a host that lists `engine.opening`. `session.recentContent`, the
+  // newest of what an opening leaves light, up to `maxBytes` of it: asked with the opening, before its places are known, so
+  // that a short first screen fills with no further exchange. Null where there is none; an older host doesn't know it.
   'session.opening': host(input({ after: LaunchPlaceSchema.extend({ launchId: z.string().min(1) }).optional() }), z.strictObject({ opening: OpeningSchema.nullable() })),
   'session.content': host(input({ launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
+  'session.recentContent': host(input({ maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ recent: z.strictObject({ launchId: z.string().min(1), page: ContentPageSchema }).nullable() })),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
   // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
   // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting

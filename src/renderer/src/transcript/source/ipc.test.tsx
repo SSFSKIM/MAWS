@@ -85,6 +85,8 @@ function fakeClient() {
           ? Promise.resolve({ ok: true, value: host.status })
           : name === 'session.open' && !opens.light
             ? opened((input as { appSessionId: AppSessionId }).appSessionId)
+            : name === 'session.recentContent' // what a launch opened light asks first: nothing of it here
+              ? Promise.resolve({ ok: true, value: { recent: null } })
             : name === 'session.events'
               ? read(input as { appSessionId: AppSessionId }, opts?.machine)
               : made(name, input, opts?.machine).answer) as MawsBridge['invoke'],

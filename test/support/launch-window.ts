@@ -18,7 +18,7 @@ import { LaunchPages, launchPages } from '../../src/renderer/src/transcript/sour
 import { HistoryPager } from '../../src/renderer/src/transcript/source/older';
 import { launchOf, numbers } from './launches';
 
-/** `session.opening` and `session.content` over a launch's rows, as the engine host answers them (src/engine-host/ipc.ts, session-stream.ts). */
+/** `session.opening`, `session.content` and `session.recentContent` over a launch's rows, as the engine host answers them (src/engine-host/ipc.ts, session-stream.ts). */
 export function openingOf(launchId: string, rows: readonly (readonly SessionEvent[])[], after?: LaunchPlace & { launchId: string }): OpeningAnswer {
   const light = new LightLaunch(4096);
   light.push(rows.flat());
@@ -47,6 +47,13 @@ export function contentOf(rows: readonly (readonly SessionEvent[])[], { after, t
     bytes += size;
   }
   return { events: taken, lastSeq: taken.at(-1)?.seq ?? through, complete: true };
+}
+
+export function recentOf(launchId: string, rows: readonly (readonly SessionEvent[])[], maxBytes: number): { launchId: string; page: ContentPage } | null {
+  const light = new LightLaunch(4096);
+  light.push(rows.flat());
+  const range = light.recent(maxBytes);
+  return range === null ? null : { launchId, page: contentOf(rows, { ...range, maxBytes }) };
 }
 
 /** A made-up launch's rows under the ids the engine host gives them. */

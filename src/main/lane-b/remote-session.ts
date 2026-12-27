@@ -90,7 +90,7 @@ import { OpeningSchema } from '@shared/ipc/schema/session';
 import { sanitiseListId } from '@shared/engine/task-list';
 import type { SessionRecord } from '@shared/graph/session';
 import { REGISTRY } from '@shared/ipc/registry';
-import type { EventName, EventPayload } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import type { RemoteAnswer, RemoteStreamState, RemoteView } from '@shared/ipc/schema/remote';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
@@ -167,6 +167,8 @@ export interface RemoteSessionDeps {
   nextAnswer?(): number;
   /** RW4: access to the session was taken away, and nothing of it is held here any more: what is held beside it goes too. */
   revoked?(): void;
+  /** RW5: the newest of what an opening leaves light, asked of the machine: sent with the subscription that brings one. */
+  recentContent?(): Promise<CommandResult<CommandName>>;
   /** RW4: whether a window shows the session now: its subscription and its reads go before the others'. */
   shown?(): boolean;
   log(line: string): void;
@@ -275,6 +277,8 @@ export class RemoteSession {
   /** RW5: where the windows stand: given nothing; at `#held`'s place, or whole before a launch to come; or nobody knows. */
   #windows: 'nothing' | 'here' | 'unsure' = 'nothing';
   readonly #asks = new Set<(told: boolean) => void>();
+  /** RW5: what was asked with the opening, for the first window that wants it. */
+  #recent: Promise<CommandResult<CommandName>> | null = null;
 
   constructor(deps: RemoteSessionDeps) {
     this.#deps = deps;
@@ -690,6 +694,7 @@ export class RemoteSession {
       },
     };
     this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const }) }, sink);
+    if (this.#held === null && this.#cursor === null && this.#mayOpen()) this.#recent ??= this.#deps.recentContent?.() ?? null;
     if (this.state.record !== null) this.#deps.subscribed?.();
   }
 
@@ -713,6 +718,13 @@ export class RemoteSession {
       const timer = setTimeout(() => answer(this.#refuse()), OPEN_WAIT_MS);
       this.#asks.add(answer);
     });
+  }
+
+  /** The newest of what the opening left light, as it was asked with it; null where that was not, or is given already. */
+  recent(): Promise<CommandResult<CommandName>> | null {
+    const asked = this.#recent;
+    this.#recent = null;
+    return asked;
   }
 
   /** Whether the machine may answer with an opening: it listed that it does, or no channel says yet what it lists. */
@@ -916,6 +928,7 @@ export class RemoteSession {
     this.#held = null;
     this.#rows = [];
     this.#rowsOwed = [];
+    this.#recent = null;
     this.#starting = null;
     this.#windows = quiet && this.#windows !== 'nothing' ? 'unsure' : 'nothing';
     for (const answer of [...this.#asks]) answer(false);

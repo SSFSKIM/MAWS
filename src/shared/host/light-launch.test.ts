@@ -244,6 +244,20 @@ describe('the newest part of an opening', () => {
     expect(light.opening().events.slice(-2).map(isLight), 'the first one’s call is no longer kept, and a result does not go whole without it').toEqual([true, false]);
   });
 
+  it('has before it, for a reader that asks with the opening, the newest whole rows its bytes hold, up to where the content ends', async () => {
+    const old = Array.from({ length: 9 }, (_, n) => [call(`o${n}`, text(600)), result(`o${n}`, '글'.repeat(3000 + n))]).flat();
+    const light = new LightLaunch();
+    light.push([...old, result('n', text(2 * HALF - 1000))]);
+    const { lightThrough } = light.opening();
+    expect(lightThrough).toBe(old.at(-1)!.seq);
+    const bytes = (events: SessionEvent[]) => events.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)) + 1, 0);
+    const room = bytes(old.slice(-3));
+    expect(light.recent(room)).toEqual({ after: old.at(-3)!.seq! - 1, through: lightThrough });
+    expect(light.recent(room - 1)).toEqual({ after: old.at(-2)!.seq! - 1, through: lightThrough });
+    expect(light.recent(1024), 'not even the newest').toBeNull();
+    expect(new LightLaunch().recent(room)).toBeNull();
+  });
+
   it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {
     const work = result('a', text(HALF));
     const ask = (n: number) => ({ ...ev('notice.posted'), id: `ask-${n}`, kind: 'plugin.ask', requestId: `r-${n}`, ask: 'prompt_read', plugin: 'a', text: null, mode: null }) as unknown as SessionEvent;

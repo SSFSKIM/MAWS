@@ -160,6 +160,11 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     const [from, through] = [events[2]!.seq!, events[events.length - 8]!.seq!];
     const range = events.filter((e) => e.seq! > from && e.seq! <= through && held.has(e.id));
     expect((await ringed.content(from, through)).events).toEqual(range);
+    for (const stream of [ringed, evicted]) {
+      const { lightThrough } = stream.opening()!;
+      const recent = await stream.recent(1024 * 1024);
+      expect(recent?.events ?? [], 'what is asked with the opening').toEqual(lightThrough === null ? [] : events.filter((e) => e.seq! <= lightThrough && held.has(e.id)));
+    }
 
     const today = [await evicted.snapshot(null, 5)];
     const pages = [await evicted.content(from, through, 3_000)];

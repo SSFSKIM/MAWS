@@ -3,7 +3,7 @@
 // the renderer already consumes, its gaps, its idle retries, and its `remote.session` at each change.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { EventName } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { humanTurn, item, record, status } from '../../../test/support/builders';
@@ -32,7 +32,7 @@ const operation = (opId: string, command: 'session.mcpReconnect' | 'session.gene
 
 type Emitted = { machine: MachineRef; name: EventName; payload: Record<string, unknown> };
 
-function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void } = {}) {
+function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void; recentContent?: () => Promise<CommandResult<CommandName>> } = {}) {
   const link = new FakeLink();
   const emitted: Emitted[] = [];
   const logs: string[] = [];
@@ -51,6 +51,7 @@ function lab(options: { followed?: () => boolean; others?: boolean; subscribed?:
     revision: () => ++revision,
     ...(options.followed && { followed: options.followed }),
     ...(options.subscribed && { subscribed: options.subscribed }),
+    ...(options.recentContent && { recentContent: options.recentContent }),
     ...(options.others !== undefined && { othersSession: () => options.others! }),
     log: (line) => void logs.push(line),
   });
@@ -723,6 +724,20 @@ describe('the launch held here', () => {
     await vi.advanceTimersByTimeAsync(0);
     return sub;
   }
+
+  it('asks for the newest content with the subscription that brings an opening, and gives it to the first window that wants it', async () => {
+    const answer = { ok: true, value: { recent: null } } as const;
+    const recentContent = vi.fn(async () => answer);
+    const l = light({ recentContent });
+    l.session.start();
+    expect([recentContent.mock.calls.length, l.link.open().length], 'in one exchange').toEqual([1, 1]);
+    const sub = await told(l, [said(1)]);
+    expect(await l.session.recent()).toBe(answer);
+    expect(l.session.recent(), 'the next window asks the machine').toBeNull();
+    sub.sink.ended('unavailable');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(recentContent, 'a stream that goes on from what is held asks nothing').toHaveBeenCalledTimes(1);
+  });
 
   it('tells a side thread’s row that came during an outage among the events missed, by its time', async () => {
     const l = light();
