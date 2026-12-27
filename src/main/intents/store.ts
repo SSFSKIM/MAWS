@@ -17,7 +17,7 @@ export const KeptAttemptSchema = z.union([
     opId: z.string(),
     opCreated: z.string(),
     /** Whose ledger holds it: `machine` this Mac's services', the others as the link names them. */
-    executor: z.enum(['engine-host', 'sminos', 'machine', 'endpoint']),
+    executor: z.enum(['engine-host', 'sminos', 'machine', 'endpoint', 'pty-host']),
     ledger: z.string().nullable(),
     name: z.string(), // the command it went as
     key: z.strictObject({ writer: z.string(), seq: z.number() }).optional(), // a terminal of this Mac: its delivery's

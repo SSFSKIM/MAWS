@@ -422,8 +422,8 @@ describe('a Stop bound to what the window showed', () => {
     const l = boundLab();
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
-    l.link.lose(); // no channel current: the act waits under the link's hold, its `requires` judged where it goes
     l.link.onAct = (act) => {
+      l.link.lose(); // its channel drops as it is pressed: the act waits under the link's hold, its `requires` judged where it goes
       l.link.relink(['rl2.executor.machine']); // the next channel's endpoint is older (a rollback)
       act.settle(act.request.requires !== undefined && !l.link.peers.includes(act.request.requires) ? { state: 'refused', reason: 'not-offered' } : STOPPED); // as the act table judges it
     };
