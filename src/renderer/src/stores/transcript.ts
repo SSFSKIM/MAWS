@@ -401,9 +401,10 @@ export const RETURN_HOLD_MS = 1_000;
 export const RUNNING_HOLD_MS = 200;
 // Drawn rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
 const FILLS_A_PANE = 60;
-// RW5: after the frame that draws what is there, when the page has nothing better to do, or soon
+// RW5: after the frame that draws what is there, when the page has nothing better to do, or soon. The next frame may come
+// before the rows are committed and placed, so it is the one after.
 const whenIdle = (run: () => void): void => {
-  requestAnimationFrame(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 500 }) : setTimeout(run, 0)));
+  requestAnimationFrame(() => requestAnimationFrame(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 500 }) : setTimeout(run, 0))));
 };
 
 /**
