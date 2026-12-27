@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // UX wave U2b, M5 (the execution document, R6; decision 15): a jump's target is revealed (its rows ask no site, so they
 // draw MAWS's own), and the reveal ends when the row that holds the target has entered the list's mounted range and left
 // it. A jump to a row not yet mounted keeps its reveal until then. Every text is invented.

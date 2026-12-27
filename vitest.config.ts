@@ -7,6 +7,7 @@ import react from '@vitejs/plugin-react';
 import { createRequire } from 'node:module';
 // C8c end
 import { compiledRendererSuites } from './test/support/compiled-suites'; // P3-F
+import { resolutionKey } from './test/support/resolution-key';
 
 const alias = { '@shared': resolve(__dirname, 'src/shared'), '@artifacts': resolve(__dirname, 'src/artifacts') }; // P3-A: @artifacts
 // C8c start: `lowlight` aliased to a grammar-less build (ruled 2026-09-29, the C8c document's M1 fold (2)): the diff
@@ -86,6 +87,9 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/rl10/conversation.local.test.ts', // P5 O10 M6: RL10's conversation replayed against the real socket and desk-hub's Worker in Miniflare
   'test/endpoint/projects.local.test.ts', // the project registry's M9: two endpoints' projects records through desk-hub's Worker in Miniflare, sminos's stand-in told the locations, a restart with the hub away
   'test/endpoint/peer-rpc.local.test.ts', // Phase 3 A3: live host presence, RL10 peer-hello door, and end-to-end confidential peer-machine RL2 RPC through desk-hub's Worker in Miniflare
+  'test/endpoint/session-move.local.test.ts', // the session transfer: three endpoints' policy caches and the hub's binding across a session's moves, through desk-hub's Worker in Miniflare
+  'test/endpoint/session-move-messages.local.test.ts', // the session transfer's app part: a moved session's messages at both machines, through desk-hub's Worker in Miniflare with the store on
+  'test/endpoint/session-move-sminos.local.test.ts', // the session transfer with real sminos daemons: run by hand with MAWS_SMINOS_TREE, skipped without it
   'test/endpoint/rl10/uplink.test.ts', // P5 O10: the log plane's uploads held at a stand-in hub's real socket and RL10's, a burst queued behind them
   'test/endpoint/rl10/held-read.test.ts', // P5 O10: a started endpoint's held events and revocations against a stand-in hub's real socket and RL10's
   'test/lane-a/remote.test.ts', // P5 O9 M9: remote lane A through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)
@@ -98,23 +102,23 @@ const TIMING_NODE_TESTS = [
   'test/org/projects.local.test.ts', // the project registry's M10: a real endpoint's projects records through desk-hub's Worker in Miniflare and the app's feed
   'src/mawsd/process-endpoint.test.ts', // P5 O10 M10: the built mawsd and its endpoint as processes, enrolling against desk-hub's Worker in Miniflare
 ];
-// Suites that hold what the compiled build does, and so run under the React Compiler alone (`renderer-compiled`): the
-// render-count gate's commit counts (perf-under-load M2) are the compiled renderer's, and an uncompiled run counts others.
-const COMPILED_ONLY_RENDERER_TESTS = ['src/renderer/src/perf/render-count.test.tsx'];
 const TIMING_RENDERER_TESTS = [
   'src/renderer/src/App.test.tsx',
   'src/renderer/src/sessions/resource.test.tsx', // the whole tree mounted twice (gate offload, Decision Log 11)
 ];
+// The app's React is compiled wherever it runs (electron.vite.config.ts, the apps' vite configs), so a suite that renders
+// it runs once, under the React Compiler; the `renderer` and `artifacts-dom` projects hold the suites that render none.
+const COMPILED_RENDERER_TESTS = compiledRendererSuites(__dirname, TIMING_RENDERER_TESTS);
 // P3-B: the portable artifact layer's DOM suites (docs/doperpowers/plans/2026-10-12-p3-b-documents.md); P3-C M4 shares the
 // project (the slide canvas, the deck editor).
-const ARTIFACTS_DOM_TESTS = 'src/artifacts/**/*.dom.test.{ts,tsx}';
+const ARTIFACTS_DOM_TESTS = 'src/artifacts/**/*.dom.test.{ts,tsx}'; // the `.tsx` ones render React
 // Their stylesheets read as text: the document editor's sheets and the app's tokens (the theme suite), and the deck,
 // design, comment and dashboard-sheet sheets as `?raw` only (P3-F F3, the toolbar suite; P4-B1; the word cut M5), never injected into their DOM suites (the
 // plain `import './chrome.css'` stays blank: the pattern is read against the id's query).
 const ARTIFACTS_DOM_CSS = { include: [/\/document\/editor\/.+\.css/, /\/renderer\/src\/styles\/tokens\.css/, /\/(slides|design)\/editor\/.+\.css\?raw$/, /\/artifacts\/comments\/.+\.css\?raw$/, /\/dashboard\/editor\/.+\.css\?raw$/] };
 // Every happy-dom project drops KaTeX's one quirks-mode advisory (happy-dom has no `document.compatMode`, so no doctype
 // silences it); every other warning passes through.
-const HAPPY_DOM_SETUP = ['test/support/artifacts-dom-setup.ts', 'test/support/renderer-machine-setup.ts', 'src/renderer/src/test-support/pointer-setup.ts']; // P5 O6 M2: the page's local machine; board 939: no pointer position carried between cases
+const HAPPY_DOM_SETUP = ['test/support/artifacts-dom-setup.ts', 'test/support/renderer-machine-setup.ts', 'src/renderer/src/test-support/pointer-setup.ts', 'test/support/dom-settled-setup.ts']; // P5 O6 M2: the page's local machine; board 939: no pointer position carried between cases
 
 // P4 Decision Log 4 (English throughout): the suites of the code that writes what the owner reads (the renderer, the
 // artifacts, and main's and the host's display words in DISPLAY_NODE_TESTS) run under the owner's Korean system locale,
@@ -124,12 +128,26 @@ const HAPPY_DOM_SETUP = ['test/support/artifacts-dom-setup.ts', 'test/support/re
 const OWNER_LOCALE = { LC_ALL: 'ko_KR.UTF-8', LANG: 'ko_KR.UTF-8' };
 const DISPLAY_NODE_TESTS = ['src/shared/app/*.test.ts'];
 
+// The happy-dom projects' pool: a worker that lives on, and in it a VM context of its own for each file, so a file still
+// starts with its own window and modules (gate offload, Decision Log 169: with a process for each file, about half of
+// these suites' time went to starting it and compiling the same modules again). What a context doesn't hold is put right
+// in the environment. A compute-heavy case takes up to half as long again there, a global being looked up through the
+// window, so a hang fails at 10 s rather than 5.
+const DOM = { environment: resolve(__dirname, 'test/support/dom-environment.ts'), pool: 'vmForks' as const, testTimeout: 10_000 };
+// The Vite environment vitest adds for such a pool, with its dependency optimizer off as vitest turns it off in the
+// others: left on, each project scans every .html file in the repository for dependencies to bundle, and uses none.
+const DOM_ENVIRONMENTS = { __vitest_vm__: { optimizeDeps: { noDiscovery: true, include: [] } } };
+// Suites that can't run in a context, and so take a process each (`dom-forks`).
+const FORKED_DOM_TESTS = ['src/artifacts/document/editor/nodes/mermaid.dom.test.ts']; // imports mermaid itself, whose `khroma` vitest's context linker resolves from the wrong directory
+
 // A project under the React Compiler as electron-vite builds the app, over happy-dom (C8a; the `renderer-compiled`
-// projects), each with its own plugin instance.
+// projects), each with its own plugin instance. One set of Babel options for them all: vitest's module cache keys a
+// transform by the plugins' names, not their options, so a project with others would read these projects' transforms.
 const compiled = (test: { name: string; include: string[]; exclude?: string[]; testTimeout?: number; hookTimeout?: number; css?: typeof ARTIFACTS_DOM_CSS }) => ({
   resolve: { alias: domAlias }, // U10a
-  plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } })],
-  test: { environment: 'happy-dom' as const, env: { MAWS_REACT_COMPILER: '1', ...OWNER_LOCALE }, setupFiles: HAPPY_DOM_SETUP, ...test },
+  environments: DOM_ENVIRONMENTS,
+  plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), resolutionKey()],
+  test: { ...DOM, env: OWNER_LOCALE, setupFiles: [...HAPPY_DOM_SETUP, 'test/support/react-waits-setup.ts'], ...test },
 });
 
 // C3 start: the `live` project runs the engine-host suite against the pinned binary through the relay
@@ -170,9 +188,11 @@ const reporters: TestUserConfig['reporters'] = junit
 export default defineConfig({
   test: {
     ...(reporters ? { reporters } : {}),
+    vmMemoryLimit: '800MB', // a `vmForks` worker whose heap passes it ends with its file: a closed context isn't all given back
     projects: [
       {
         resolve: { alias },
+        plugins: [resolutionKey()],
         test: {
           name: 'node',
           environment: 'node',
@@ -183,27 +203,28 @@ export default defineConfig({
           // including them; a second pass here only re-checked them (gate-offload Decision Log 35, P5).
         },
       },
-      { resolve: { alias }, test: { name: 'node-timing', environment: 'node', include: TIMING_NODE_TESTS, ...TIMING_TIMEOUTS } },
-      { resolve: { alias }, test: { name: 'node-display', environment: 'node', include: DISPLAY_NODE_TESTS, env: OWNER_LOCALE } }, // P4-W2L
+      { resolve: { alias }, plugins: [resolutionKey()], test: { name: 'node-timing', environment: 'node', include: TIMING_NODE_TESTS, ...TIMING_TIMEOUTS } },
+      { resolve: { alias }, plugins: [resolutionKey()], test: { name: 'node-display', environment: 'node', include: DISPLAY_NODE_TESTS, env: OWNER_LOCALE } }, // P4-W2L
       {
         resolve: { alias: domAlias }, // U10a
+        environments: DOM_ENVIRONMENTS,
+        plugins: [resolutionKey()],
         test: {
           name: 'renderer',
-          environment: 'happy-dom',
+          ...DOM,
           include: ['src/renderer/**/*.test.{ts,tsx}', 'src/main/artifacts/*.dom.test.tsx'],
-          exclude: [...configDefaults.exclude, RENDERER_NODE_TESTS, ...TIMING_RENDERER_TESTS, ...COMPILED_ONLY_RENDERER_TESTS],
+          exclude: [...configDefaults.exclude, RENDERER_NODE_TESTS, ...TIMING_RENDERER_TESTS, ...COMPILED_RENDERER_TESTS],
           setupFiles: HAPPY_DOM_SETUP,
           env: OWNER_LOCALE, // P4-W2L
         },
       },
-      { resolve: { alias }, test: { name: 'renderer-timing', environment: 'happy-dom', include: TIMING_RENDERER_TESTS, setupFiles: HAPPY_DOM_SETUP, env: OWNER_LOCALE, ...TIMING_TIMEOUTS } },
       ...liveProjects, // C3
       // P3-A start: the portable artifact layer (src/artifacts/, docs/doperpowers/plans/2026-10-12-p3-a-store.md) under
       // Node; its code imports no Node or Electron module (eslint.config.js), so it runs here as it will in a renderer.
       // P3-B M6: `css` reads the editor's stylesheets as text, so the HTML export (run in main, tested here under Node)
       // inlines theme.css rather than the blank vitest gives a `.css?raw` import outside `css.include`.
       // P3-D M5: a design system's `document.css` is bundled as text (`?raw`); vitest empties unprocessed CSS, raw included.
-      { resolve: { alias }, test: { name: 'artifacts', environment: 'node', include: ['src/artifacts/**/*.test.ts'], exclude: [...configDefaults.exclude, ARTIFACTS_DOM_TESTS], env: OWNER_LOCALE /* P4-W2L */, css: { include: [/\/document\/editor\/.+\.css/, /\/design_system\/defaults\/.+\.css/ /* P3-D */] } } }, // P3-B: exclude, css
+      { resolve: { alias }, plugins: [resolutionKey()], test: { name: 'artifacts', environment: 'node', include: ['src/artifacts/**/*.test.ts'], exclude: [...configDefaults.exclude, ARTIFACTS_DOM_TESTS], env: OWNER_LOCALE /* P4-W2L */, css: { include: [/\/document\/editor\/.+\.css/, /\/design_system\/defaults\/.+\.css/ /* P3-D */] } } }, // P3-B: exclude, css
       // P3-A end
       // P3-B start: the document kind's suites that need a DOM (a real Tiptap editor: UniqueID through split and paste,
       // the editor, comments, history) run under happy-dom; its model, markdown and writer stay in `artifacts` (Node).
@@ -211,29 +232,31 @@ export default defineConfig({
       // imports, `?raw` included, outside `css.include`).
       {
         resolve: { alias },
+        environments: DOM_ENVIRONMENTS,
+        plugins: [resolutionKey()],
         // fix wave 1 of M4: the setup drops KaTeX's quirks-mode warning, happy-dom having no `document.compatMode`
         test: {
           name: 'artifacts-dom',
-          environment: 'happy-dom',
-          include: [ARTIFACTS_DOM_TESTS],
+          ...DOM,
+          include: ['src/artifacts/**/*.dom.test.ts'],
+          exclude: [...configDefaults.exclude, ...FORKED_DOM_TESTS],
           setupFiles: HAPPY_DOM_SETUP,
           env: OWNER_LOCALE, // P4-W2L
           css: ARTIFACTS_DOM_CSS, // P3-F F3, P4-B1
         },
       },
+      { resolve: { alias }, plugins: [resolutionKey()], test: { name: 'dom-forks', environment: 'happy-dom', include: FORKED_DOM_TESTS, setupFiles: HAPPY_DOM_SETUP, env: OWNER_LOCALE } },
       // P3-B end
-      // C8a start: the renderer's component suites again under the React Compiler, as electron-vite builds the app, so a
-      // render that reads mutable module state (the instance map, a tool's state, a module's cache) without selecting it
-      // is caught in a test. C8a compiled the panel host; C8c, C8b, E6, E4a, P3-D, P3-H, P3-F1 and E3 each added their
-      // own suites; P3-F widened it to every renderer component and hook suite, `.ts` ones that render or call hooks
-      // included (test/support/compiled-suites.ts; the tracker's compiled-include row: the library's first Export of a
-      // kind never showed, its formats read from the module's cache in render, while its uncompiled hook suite passed).
-      // The whole-app suites keep their timing budget in a project of their own.
-      compiled({ name: 'renderer-compiled', include: [...compiledRendererSuites(__dirname, TIMING_RENDERER_TESTS), 'src/artifacts/design-system/**/*.test.tsx' /* P3-D M4 */], exclude: [...configDefaults.exclude, ...TIMING_RENDERER_TESTS] }),
+      // C8a start: the renderer's component suites, under the React Compiler, as electron-vite builds the app, so a render
+      // that reads mutable module state (the instance map, a tool's state, a module's cache) without selecting it is
+      // caught in a test: every component and hook suite, `.ts` ones that render or call hooks included
+      // (test/support/compiled-suites.ts). They ran a second time uncompiled until 2026-12-27, a build no one ships
+      // (gate offload, Decision Log 169). The whole-app suites keep their timing budget in a project of their own.
+      compiled({ name: 'renderer-compiled', include: [...COMPILED_RENDERER_TESTS, 'src/artifacts/design-system/**/*.test.tsx' /* P3-D M4 */], exclude: [...configDefaults.exclude, ...TIMING_RENDERER_TESTS] }),
       compiled({ name: 'renderer-compiled-timing', include: TIMING_RENDERER_TESTS, ...TIMING_TIMEOUTS }),
       // C8a end
       // P4 (the tracker's portable compiled-coverage row): the portable artifact layer's React suites (its `.tsx` DOM
-      // suites; its `.ts` ones render no React) again under the compiler, with artifacts-dom's sheets as text.
+      // suites; its `.ts` ones render no React) under the compiler, with artifacts-dom's sheets as text.
       compiled({ name: 'artifacts-dom-compiled', include: ['src/artifacts/**/*.dom.test.tsx'], css: ARTIFACTS_DOM_CSS }),
       // The desk's hub (apps/desk-hub, DC3 of docs/doperpowers/specs/2026-10-15-desk-design.md): its own config, under
       // this vitest, so `pnpm test` and the unit job's `--maxWorkers` reach it as they reach every project above.

@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // A jump in the to-human view (UX wave U2b; the execution document, M1's "The jump"): it opens the stretch the list
 // draws its target in, over the rows the view composes, not only the store's. A standalone browser activity stays in
 // sight and so splits the work around it into two stretches; a jump to the work after it opens the second, and only it.

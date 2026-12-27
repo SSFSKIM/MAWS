@@ -8,7 +8,8 @@
 //
 // It is judged on the session the press names and on no other (the design's rule 3, binding). The endpoint drops a
 // session's record when sminos withdraws it, so a reply to the session a thread held before a `/clear` meets no record
-// and is lost, exactly as a session the member may not speak to is.
+// and is lost, exactly as a session the member may not speak to is. One this machine gave to another keeps a record of
+// its owners alone (`rl10.recordOrGiven`), and sminos carries a reply to it there.
 //
 // The preparation reads the machine's owners; the step it answers reads everything else as it is in that step, in this
 // order, the first that answers: the owners' read no longer stands, `moved`; sminos's link not whole (the records are

@@ -1,8 +1,9 @@
 // Message reach (P5 O18, docs/doperpowers/plans/2026-11-05-p5-o18-message-reach.md, Interfaces §A): what an event
-// names of sessions, the `unlisted` transition notice, and the hub's tombstone of a position it withheld; and X8's
+// names of sessions, the `unlisted` transition notice, the `moved` event that hands a session to another machine
+// (docs/doperpowers/plans/2026-12-27-session-transfer.md), and the hub's tombstone of a position it withheld; and X8's
 // machine's notice (`noticeOf`, `noticeSender`), which the endpoint's `words?` and the app's channel read alike. The stream
 // names themselves (`audienceDigest`, `streamOf`, `isAudience`) are in names.ts, beside the writer grammar.
-import { isAudience, isLogSeq, isMachineName, streamOf, writerMachine } from './names.ts';
+import { isAudience, isLogSeq, isMachineName, isMachineRef, streamOf, writerMachine } from './names.ts';
 
 /** A session an event names (D4): `addressing` joins its audience's intersection; `provenance` never widens what a
  * session's id reaches, and is redacted when that session's audience does not contain the event's. `path` names the
@@ -12,6 +13,10 @@ export type EventSessionRef = { session: string; role: 'addressing' | 'provenanc
 /** The transition notice a session's machine writes when a change withdraws members from its audience (D6): content
  * free, under the session's own writer namespace, its audience the withdrawn members, at the new `policyRev`. */
 export type UnlistedNotice = { kind: 'unlisted'; session: string; policyRev: number; audience: string[] };
+
+/** A session handed to another machine, as its `moved` event states it: `to`, the ref of the machine it goes to, and
+ * `home`, which counts the machines it lived on (the first is 0, each move adds one). */
+export type SessionMove = { session: string; to: string; home: number };
 
 /** What the hub stores in place of an event it withheld (`not-reachable`, D5), and serves in the writer's stream so the
  * writer continues at the next seq. */
@@ -98,6 +103,19 @@ export function isUnlistedNotice(event: unknown): event is UnlistedNotice & Reco
     !('text' in event) &&
     !('to' in event)
   );
+}
+
+/**
+ * What a `moved` event hands over, or null for any other event and one that is not a whole `moved`: under its session's
+ * own writer (or a stream of it), `to: {machine, ref}` and `home` from 1. Whether the writing machine may hand the
+ * session over is the hub's to judge (its policy registry), and each endpoint's (its policy cache).
+ */
+export function movedOf(event: unknown): SessionMove | null {
+  if (!isObject(event) || event.kind !== 'moved' || !isObject(event.to)) return null;
+  const session = writerSession(event.writer);
+  if (session === null || event.session !== session || !isLogSeq(event.home) || !isMachineRef(event.to.ref)) return null;
+  if (typeof event.to.machine !== 'string' || event.to.machine === '') return null;
+  return { session, to: event.to.ref, home: event.home };
 }
 
 /** Whether `value` is the hub's tombstone of a withheld position, exactly. */
