@@ -66,8 +66,10 @@ Staging's org is rooted by a test device whose keys are on the Mac that runs the
 live tests (`DESK_STAGING_DEVICE`, below) and nowhere else. Were they lost, no one
 could sign its state again: give staging a new org id (here, in `config.ts`,
 `vm/scene.sh` and the two staging scripts), take `orgGenesis` out of
-`staging.json`, deploy, then `admin init` and `admin genesis`, and commit the hash
-it prints. That is how `staging-ssfskim2` replaced `staging-ssfskim` on 2026-12-27.
+`staging.json`, deploy, post the genesis with a new device's keys (`admin init` and
+`admin genesis` at a terminal, or `OrgAdmin.open` with the org given as a throwaway
+one, which signs it unattended), and commit the hash. That is how `staging-ssfskim2`
+replaced `staging-ssfskim` on 2026-12-27.
 
 ## Credentials
 
