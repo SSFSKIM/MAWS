@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // When a mounted view starts a round of reads of the mod's summaries (UX wave U2b; the execution document, §M, "The
 // reads"; M7's review, finding 1): at each close of a stretch and each end of a turn, told by their own identities (a
 // stretch newly closed, by its key; a turn newly ended, by its id), so a batch that brings several of them, or one

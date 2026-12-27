@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // Mod client repair, U4: an agent's row as a mod changes it (mod-row.ts), in the Subagents card and the panel's row: the
 // label, a drawing read as one line, the row hidden and shown again, and the ask an agent that works is sent again.
 import { act, cleanup, render, screen } from '@testing-library/react';

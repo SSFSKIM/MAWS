@@ -422,6 +422,7 @@ describe('a press that appended nothing (clause 11, KS12)', () => {
     ['a refusal `malformed`', ended({ refusal: 'malformed' }), W.notApplied.unread('studio')],
     ['a refusal `switched-off` of a record no longer shared', ended({ refusal: 'switched-off', detail: 'no-record' }), W.notApplied['no-record']('studio')],
     ['the hub’s `cancelled`', ended({ end: 'cancelled' }), null],
+    ['a refusal of a sheet whose session moved to another machine', ended({ refusal: 'not-theirs', detail: '@mini' }), 'Not sent: this session has moved to mini. Answer it there.'],
     ['the hub’s `expired`', ended({ end: 'expired' }), W.notApplied['too-old']('studio')],
   ];
 

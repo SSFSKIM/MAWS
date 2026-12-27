@@ -69,6 +69,7 @@ import {
   decodeChannelFrame,
   encodeChannelFrame,
   HUB_CAPABILITIES,
+  movedOf,
   isEndpointHello,
   isNotify,
   isPeerStatus,
@@ -716,7 +717,11 @@ export class Relay {
     }
     const result = await this.inOrder(`project:${project}`, async () => {
       try {
-        return await this.project(current.org, project).fromMachine(this.context(current, project), [frame]);
+        const at = this.project(current.org, project);
+        // A Project on the code before `moved` lacks this, and would store one and bind nothing: the frame is not
+        // handed to it, and the machine sends it again on its next connection.
+        if (frame.t === 'events' && Array.isArray(frame.events) && frame.events.some((e) => movedOf(e) !== null)) await at.takesMoves();
+        return await at.fromMachine(this.context(current, project), [frame]);
       } catch (error) {
         note({ event: 'run-failed', machine: current.name, generation: current.generation, project, error: described(error) });
         return { applied: 0, stale: false, failed: true, refused: [] };

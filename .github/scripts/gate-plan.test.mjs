@@ -734,16 +734,17 @@ test('every source reader, reader tree and data directory the selection names ex
   for (const dir of READ_AS_DATA) assert.ok(existsSync(join(root, dir)), dir);
 });
 
-// The pool runs the whole unit suite as UNIT_SHARDS jobs, each with its --shard and its JUnit artifact's suffix, which
+// The pool and hosted Linux run the whole unit suite as UNIT_SHARDS jobs, each with its --shard and its JUnit artifact's suffix, which
 // ci-kit's collector reads as one `unit` report; vitest's related mode, and a runner off the pool, keep the one job.
 test('on the pool and hosted Linux the whole unit suite runs in shards; related mode and macOS keep one unit job', () => {
   const shards = (env) => JSON.parse(plan(env).outputs.unit_shards);
+  const split = (n) => Array.from({ length: n }, (_, i) => ({ shard: `${i + 1}/${n}`, slug: `-${i + 1}of${n}` }));
   const sharded = shards({ HEAD_MESSAGE: 'ci-gate: 0123abcd\n\nGates: static,unit,probes\nClass1a: pool' });
-  const n = sharded.length;
-  assert.ok(n > 1);
-  assert.deepEqual(sharded, Array.from({ length: n }, (_, i) => ({ shard: `${i + 1}/${n}`, slug: `-${i + 1}of${n}` })));
+  const hosted = shards({ HEAD_MESSAGE: 'ci-gate: 0123abcd\n\nGates: unit\nClass1a: linux' });
+  assert.ok(sharded.length > 1 && hosted.length > 1);
+  assert.deepEqual(sharded, split(sharded.length));
+  assert.deepEqual(hosted, split(hosted.length));
   const one = [{ shard: '', slug: '' }];
-  assert.deepEqual(shards({ HEAD_MESSAGE: 'ci-gate: 0123abcd\n\nGates: unit\nClass1a: linux' }), sharded, 'linux');
   assert.deepEqual(shards({ HEAD_MESSAGE: 'ci-gate: 0123abcd\n\nGates: unit\nClass1a: macos' }), one, 'macos');
   assert.deepEqual(shards({ HEAD_MESSAGE: selected(['M\tsrc/shared/a.ts']) }), one);
   // A selected run that falls back to the whole suite runs it in shards, as any whole-suite run on the pool does.
