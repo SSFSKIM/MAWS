@@ -161,3 +161,14 @@ it('a cancelled reply’s words go back to the box for the message as it was dra
   await vi.waitFor(() => expect(press).toHaveBeenCalledOnce());
   expect(press.mock.calls[0]![0].lines).toMatchObject([{ session: uuid(1), text: expect.stringMatching(/> Told\.\n\nOne\.$/) }]);
 });
+
+it('reading everything on screen of a project with more unread than two pages hold leaves it on screen', () => {
+  const many = Array.from({ length: 100 }, (_, n) => ({ name: `m${String(n).padStart(21, '0')}`, at: new Date(Date.parse(AT) + n * 60_000).toISOString() }));
+  const heads = [head(many), record('text/1', { v: 1, is: 'text', day: '2026-12-27', words: many.map(({ name }) => ({ name, text: 'Told.' })) })];
+  const { messages } = page(heads, () => heads);
+  messages.show('p');
+  const read = messages.state().shown!.messages!.map(({ id }) => id);
+  messages.seen(read);
+  expect(messages.state().projects![0]!.unread).toBe(100 - read.length);
+  expect(messages.state().shown!.messages!.map(({ id }) => id)).toEqual(expect.arrayContaining(read));
+});
