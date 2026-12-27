@@ -35,13 +35,18 @@ export const IntentSchema = z.strictObject({
   hold: z.enum(['panel', 'stalled']).nullable(), // `taken`: what the terminal says it waits for
   why: z.string().nullable(), // `not-sent`, `unknown`: the whole sentence
   code: z.string().nullable(), // a refusal's code, for the surface that acts on it (`uploads-refused`, `not-running`)
+  press: z.number().int(), // which press of it this is: 1, and one more with each Send again
+  hidden: z.boolean(), // dismissed: drawn nowhere, and kept only until its terminal has said what became of it and its draft is cleared
+  after: z.boolean(), // asked to go after the running turn, not into it
   doubt: z.boolean(), // an earlier attempt of these words may have arrived
   ...WordsShape,
   draft: z.string().nullable(), // the version (`updatedAt`) of the stored draft that holds exactly these words
   messageUuid: z.string().nullable(), // `landed`: its row in the conversation, where the session named one
   queueId: z.string().nullable(), // `landed`: its row in the session's queue
   seen: z.boolean(), // `landed`: a window has it in the conversation or the queue; the record waits only for its draft's clear
-  request: z.string().nullable(), // an answer's request
+  request: z.string().nullable(), // an answer's request, and which raise of it was on screen (the one its answer was bound to)
+  appearance: z.string().nullable(),
+  lane: z.enum(['A', 'B']).nullable(), // a Stop's or an answer's: a terminal session's (A) or an app session's
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
@@ -50,35 +55,42 @@ export const INTENT_SENDS = ['session.send', 'session.steer', 'laneA.send', 'lan
 export type IntentSend = (typeof INTENT_SENDS)[number];
 
 const one = z.strictObject({ id: IdSchema });
+// `press`: the press the caller was given, by `intent.begin` or `intent.again`. One that is no longer the record's, or was
+// handed over already, changes nothing: each press is one message at most, whichever run of a window comes late.
+const given = { id: IdSchema, press: z.number().int() };
 
 export const commands = {
-  // The press. `draft` is the version these words are, or are about to be, stored under: named here before that save goes
+  // The press. `files`: some of it goes up by itself first, over operations of its own that outlast a short loss. `draft` is the version these words are, or are about to be, stored under: named here before that save goes
   // (`stored`: it was answered). A press of a version that already has a record joins it: its `id` is the answer, and the
   // window sends nothing (`joined`).
   'intent.begin': {
-    input: z.strictObject({ id: IdSchema, to: z.string().min(1), pressedAt: z.number(), conversation: z.string().nullable(), draft: z.string().nullable(), stored: z.boolean(), ...WordsShape }),
-    output: z.strictObject({ id: IdSchema, joined: z.boolean() }),
+    input: z.strictObject({ id: IdSchema, to: z.string().min(1), pressedAt: z.number(), conversation: z.string().nullable(), draft: z.string().nullable(), stored: z.boolean(), after: z.boolean(), files: z.boolean(), ...WordsShape }),
+    output: z.strictObject({ id: IdSchema, joined: z.boolean(), press: z.number().int() }),
     owner: 'main',
   },
   // Something of it goes into the session before its text does (a file to a terminal of this Mac): written down first, and
   // from here it can't be cancelled. False: it was taken back, and nothing may go.
-  'intent.start': { input: one, output: z.strictObject({ started: z.boolean() }), owner: 'main' },
+  'intent.start': { input: z.strictObject(given), output: z.strictObject({ started: z.boolean() }), owner: 'main' },
   // The message, as the command it is; answers that command's own result at its end, however late. The record says the rest.
-  'intent.send': { input: z.strictObject({ id: IdSchema, name: z.enum(INTENT_SENDS), input: z.unknown() }), output: CommandResultEnvelopeSchema, owner: 'main' },
+  'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown() }), output: CommandResultEnvelopeSchema, owner: 'main' },
   // False: it had already gone out.
   'intent.cancel': { input: one, output: z.strictObject({ won: z.boolean() }), owner: 'main' },
-  // The window ends one it sent nothing of: `why` null, the box has the words again and nothing is left to say; else it
-  // stands `not-sent` with that sentence, holding `text` and `doc` where only part of it is left to send.
-  'intent.end': { input: z.strictObject({ id: IdSchema, why: z.string().nullable(), code: z.string().optional(), text: z.string().optional(), doc: z.unknown().optional() }), output: z.void(), owner: 'main' },
+  // The window ends one it did not hand over: `back`, its words are where they were pressed and nothing is left to say;
+  // `landed`, all of it was files, which are in; `not-sent` and `unknown` with `why`, the whole sentence. `text` and `doc`
+  // where only part of it is left to send. A `not-sent` one takes another sentence this way too.
+  'intent.end': { input: z.strictObject({ ...given, is: z.enum(['back', 'landed', 'not-sent', 'unknown']), why: z.string().optional(), code: z.string().optional(), text: z.string().optional(), doc: z.unknown().optional() }), output: z.void(), owner: 'main' },
   // Send again, a new press on a `not-sent` or `unknown` one: the first taker gets it `ready` and sends it.
-  'intent.again': { input: z.strictObject({ id: IdSchema, pressedAt: z.number() }), output: z.strictObject({ won: z.boolean() }), owner: 'main' },
-  // Edit and Dismiss: ends a `not-sent`, `unknown` or `taken` one. The first taker's.
-  'intent.close': { input: one, output: z.strictObject({ won: z.boolean() }), owner: 'main' },
+  'intent.again': { input: z.strictObject({ id: IdSchema, pressedAt: z.number(), conversation: z.string().nullable() }), output: z.strictObject({ won: z.boolean(), press: z.number().int() }), owner: 'main' },
+  // Edit and Dismiss, of a `not-sent`, `unknown` or `taken` one; the first taker's. Edit ends it. Dismiss hides it
+  // (`hidden`), and it ends once nothing is left to hear of it and its draft is cleared.
+  'intent.close': { input: z.strictObject({ id: IdSchema, as: z.enum(['edit', 'dismiss']) }), output: z.strictObject({ won: z.boolean() }), owner: 'main' },
   // A window has a `landed` one in the conversation or the queue, or its current view says there is no row to come.
   'intent.seen': { input: one, output: z.void(), owner: 'main' },
-  // Which stored draft its words are now (null: none any more: cleared, or another version is kept there), whether that
-  // save was answered, and the words, read back from the draft after a quit.
-  'intent.words': { input: z.strictObject({ id: IdSchema, draft: z.string().nullable().optional(), stored: z.boolean().optional(), text: z.string().optional(), doc: z.unknown().optional() }), output: z.void(), owner: 'main' },
+  // What became of the stored draft its words are: `of` names the version this is said of, and nothing changes where the
+  // record names another by now. `draft`: the version that holds them instead, or null, said only once the store has
+  // answered that this one is gone from it. `stored`: whether the store is known to hold it. And the words: read back from
+  // the draft after a quit, or what is left of them once its files are in the session.
+  'intent.words': { input: z.strictObject({ id: IdSchema, of: z.string().optional(), draft: z.string().nullable().optional(), stored: z.boolean().optional(), text: z.string().optional(), doc: z.unknown().optional() }), output: z.void(), owner: 'main' },
   'intent.list': { input: z.void(), output: z.strictObject({ intents: z.array(IntentSchema) }), owner: 'main' },
   // Whether this window holds words for a session that are stored nowhere else: they stand apart from another device's draft.
   'intent.unkept': { input: z.strictObject({ to: z.string().min(1), held: z.boolean() }), output: z.void(), owner: 'main' },
