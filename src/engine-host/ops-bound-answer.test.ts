@@ -124,3 +124,27 @@ describe('a request-bound answer through the engine host’s broker and stream',
     await s.stop();
   });
 });
+
+// RW6: a fast stream on a loaded Mac can have output unread at every look. This Mac's own window pressed milliseconds ago,
+// and its Stop goes by everything read so far; one that came over a link may be old, and is refused as before.
+describe('a bound Stop while the engine’s output never stops', () => {
+  it('is written for this Mac’s own window, and refused as a host.op', async () => {
+    const s = await readySession();
+    const { messageUuid } = (await s.call('session.send', { appSessionId: ID, content: 'go' })) as { messageUuid: string };
+    s.transport.push({ type: 'command_lifecycle', command_uuid: messageUuid, state: 'started', uuid: 'lc-1', session_id: 's' });
+    const status = () => s.ipc.table.get(ID)!.status();
+    await expect.poll(() => status().turn).not.toBeNull();
+    const { launchId, engineSessionId, turn } = status();
+    Object.defineProperty(s.transport.frames, 'drained', { get: () => false });
+    const input = { appSessionId: ID, cancelEngineQueued: false, presented: { launchId, turnId: turn!.id } };
+    expect(await s.call('host.op', {
+      opId: 'op-bound-stop-0001', opCreated: iso(Date.now()), member: 'm-a', device: 'd-a', fingerprint: 'fp-stop', name: 'session.interrupt', context: { launchId, engineSessionId }, input,
+    })).toMatchObject({ state: 'done', result: { ok: false, error: { issues: { refusal: 'stale-stop' } } } });
+    expect(s.transport.requestsOf('interrupt')).toEqual([]);
+    const stopping = s.call('session.interrupt', input);
+    await expect.poll(() => s.transport.requestsOf('interrupt').length, { timeout: 3_000 }).toBe(1);
+    s.transport.answer('interrupt', { still_queued: [] });
+    expect(await stopping).toEqual({ stillQueued: [], cancelled: [] });
+    await s.stop();
+  }, 15_000);
+});

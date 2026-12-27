@@ -65,8 +65,8 @@ describe('lane B’s compact', () => {
   });
 });
 
-// RW6: a Stop on this Mac names what was on screen at the press, as one on another machine does; nothing running there, it
-// stops nothing. Without the binding it interrupted whatever turn ran once it landed.
+// RW6: a Stop on this Mac names what was on screen at the press, as one on another machine does. Without the binding it
+// interrupted whatever turn ran once it landed.
 describe('lane B’s Stop on this Mac', () => {
   it('names the launch and turn shown at the press', async () => {
     ready({ turn: humanTurn });
@@ -76,11 +76,13 @@ describe('lane B’s Stop on this Mac', () => {
     expect(fake.invoked('session.interrupt')).toEqual([{ appSessionId: APP, cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: shown.launchId, turnId: shown.turn!.id } }]);
   });
 
-  it('is refused with no turn on screen, invoking nothing', async () => {
-    ready(); // a message sent, its turn not started
+  // the composer shows Stop from the send on, and prompt hooks can hold the turn's start for many seconds
+  it('names the launch alone for a message whose turn has not started', async () => {
+    ready();
+    const { launchId } = useSessions.getState().engine.get(APP)!;
     const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
-    expect(await laneBControls(null, { appSessionId: APP, client: fake.client }).interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: 'no turn had started when you pressed Stop' } });
-    expect(fake.invoked('session.interrupt')).toEqual([]);
+    expect(await laneBControls(null, { appSessionId: APP, client: fake.client }).interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: true });
+    expect(fake.invoked('session.interrupt')).toEqual([{ appSessionId: APP, cancelEngineQueued: false, presented: { launchId, turnId: null } }]);
   });
 });
 

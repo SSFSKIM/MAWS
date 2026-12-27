@@ -1238,7 +1238,7 @@ describe('RW1: a Stop bound to what its window showed', () => {
     await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: a.id } });
     expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
     // null is "no turn was open", not "whatever turn runs now"
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject({ ipcError: { message: 'that turn started just as you pressed Stop; press it again', issues: { refusal: 'stale-stop' } } });
     expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
   });
 
@@ -1317,6 +1317,36 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await stopping;
     await flush();
     expect(marks).toEqual([]);
+    t.transport.exit(0);
+    await t.session.exited;
+  });
+
+  // RW6: Stop pressed right after Send. The turn that opens while the Stop is taken is the message's own, which it names no
+  // other way; a turn the engine opened by itself is not
+  it.each([['the message’s own', true], ['another', false]] as const)('pressed on a message not yet started, stops the turn that opens meanwhile only when it is %s', async (_which, own) => {
+    const store = new MemorySessionStateStore();
+    const t = setup({ session: { store }, responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }) });
+    await t.session.start();
+    const sent = await t.session.send('go');
+    expect(t.session.status().turn).toBeNull();
+    let release!: () => void;
+    const saving = new Promise<void>((resolve) => (release = resolve));
+    const save = store.saveQueue.bind(store);
+    store.saveQueue = async (id, queue) => {
+      if (queue.paused) await saving; // the Stop's pause, saved, held
+      await save(id, queue);
+    };
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } }).then(() => 'stopped', (error: unknown) => error);
+    await flush();
+    t.transport.push(own
+      ? { type: 'command_lifecycle', command_uuid: sent.messageUuid, state: 'started', uuid: 'lc-a', session_id: 's' }
+      : { type: 'system', subtype: 'init', cwd: '/w', session_id: 's', model: 'm', permissionMode: 'default', tools: [], slash_commands: [], mcp_servers: [], claude_code_version: '2.1.283' });
+    await flush();
+    expect(t.session.status().turn).not.toBeNull();
+    release();
+    if (own) expect(await stopping).toBe('stopped');
+    else expect(await stopping).toMatchObject(STALE);
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(own ? 1 : 0);
     t.transport.exit(0);
     await t.session.exited;
   });

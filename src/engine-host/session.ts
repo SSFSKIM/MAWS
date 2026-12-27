@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'; // P5 O16 M3
 import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { HostCommandError } from '@shared/host/runtime'; // RW1: a stale Stop's refusal
 import { STALE_STOP, type PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { liveEventIdOf } from '@shared/graph/event-id'; // RL2's request-bound answer
@@ -663,7 +663,8 @@ export class EngineSession {
   // a Stop `presented` with the launch and turn its window showed is refused
   // (`stale-stop`) unless both still stand, before it is accepted, and at each of the queue's steps (`interruptBound`).
   // RW6: its sheet hold is taken only at its handoff, so a bound Stop refused before its write holds nothing.
-  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+  // `overLink`: it came as a `host.op`, so its press may be old and it takes neither of a local window's allowances below.
+  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop; overLink?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
     const presented = opts.presented;
     this.checkPresented(presented);
@@ -683,7 +684,7 @@ export class EngineSession {
   }
 
   // RW1: the open turn's id as the status names it (the turn.started event's), or null when none is open
-  private openTurnId(): string | null {
+  private openTurnId(): EventId | null {
     return this.normalizer.state.currentTurn !== null ? this.tracker.turnEventId : null;
   }
 
@@ -693,7 +694,10 @@ export class EngineSession {
   private checkPresented(presented: PresentedStop | undefined): void {
     if (presented === undefined) return;
     if (this.turnUnsure) throw staleStop('output was lost since that turn was shown, so it may have ended');
-    if (presented.launchId === this.plan.launchId && presented.turnId === this.openTurnId()) return;
+    if (presented.launchId === this.plan.launchId) {
+      if (presented.turnId === this.openTurnId()) return;
+      if (presented.turnId === null) throw staleStop('that turn started just as you pressed Stop; press it again');
+    }
     throw staleStop('the turn you stopped had already ended');
   }
 
@@ -706,16 +710,27 @@ export class EngineSession {
   // hold, taken in that same synchronous stretch, is a written Stop's. The write is the transport's next, never resent after a reconnect
   // (OutboundWriter.immediate). Left: output the engine wrote that this process has not read whole yet, which no check here
   // can see; the interrupt request itself names no turn, so it stops whatever turn the engine runs when it lands.
-  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }, presented: PresentedStop, takeHold: () => void): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+  // A Stop from this Mac's own window was pressed milliseconds ago, so it is let through where one over a link is refused:
+  // pressed on messages written and not started, it takes the turn that opens for one of them as its own; and past
+  // its wait for unread output (a stream too fast ever to be caught up with), it goes by everything read so far.
+  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; overLink?: boolean }, pressed: PresentedStop, takeHold: () => void): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     this.markUsed(); // C12
-    const stands = (phase: StopPhase) => {
+    const overLink = opts.overLink === true;
+    let presented = pressed;
+    const written = overLink || pressed.turnId !== null ? [] : this.queue.state.entries.flatMap((e) => (e.state !== 'queued' && e.messageUuid !== null ? [e.messageUuid] : []));
+    const check = () => {
+      const turnId = this.openTurnId();
+      if (presented.turnId === null && turnId !== null && this.normalizer.state.currentTurn?.userMessageUuids.some((uuid) => written.includes(uuid)) === true) presented = { ...presented, turnId };
       this.checkPresented(presented);
-      if (phase === 'write') this.checkHandoff(client);
+    };
+    const stands = (phase: StopPhase) => {
+      check();
+      if (phase === 'write') this.checkHandoff(client, overLink);
     };
     // RW6: a write in flight or a burst of output is over in milliseconds, and what it says settles whether the turn stands
     const settled = async () => {
       for (const until = Date.now() + UNREAD_WAIT_MS; this.unread() && Date.now() < until; ) {
-        this.checkPresented(presented);
+        check();
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
     };
@@ -744,11 +759,11 @@ export class EngineSession {
   // transport handed on processed (one read of the pipe can hold a withdrawal's answer, which this Stop went on from, and
   // the turn's end after it), since the engine may have ended the turn in either, and its transport able to hand the write
   // on now (a session host's connection attached), so the interrupt neither waits behind another write nor fails before it
-  // is handed on
-  private checkHandoff(client: ControlClient): void {
+  // is handed on. Output unread refuses only a Stop that came over a link (`interruptBound`)
+  private checkHandoff(client: ControlClient, overLink: boolean): void {
     const writer = this.writer;
     if (this.processState !== 'ready' || this.client !== client || this.frozen || writer === null) throw staleStop('the session was not ready to take it');
-    if (this.unread()) throw staleStop('the engine had output not yet read, so that turn may have ended');
+    if (overLink && this.unread()) throw staleStop('the engine had output not yet read, so that turn may have ended');
     if (this.transport?.writable?.() === false) throw staleStop('the session host\'s connection was being re-established, so that turn may have ended'); // its replay unread
   }
 
