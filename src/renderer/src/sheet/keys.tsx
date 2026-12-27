@@ -6,7 +6,7 @@
 // They are taken in the capture phase, before the choices' own: a radio group picks as its arrows move, and here nothing is
 // picked but by ↩ (or Space, or a press). A field keeps every key but ⌘↩ and Esc, which leaves it for its question; an
 // input method, a menu or dialog drawn in a portal, a preview, a player and the previous questions keep all of theirs. A
-// framed preview's keys never come here.
+// framed preview's keys never come here. In a card with keys of its own (`data-own-keys`) only ← → are the sheet's.
 //
 // `SheetRound`: the sheet is one of several gone through in turn, and what is past its ends is the surface's.
 import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type RefObject } from 'react';
@@ -20,7 +20,8 @@ export interface SheetRound {
 }
 
 const STEPS = '[data-sheet-question], [data-ask-question], [data-sheet-step]'; // `data-sheet-step`: a card of a surface's own beside the questions
-const CHOICES = ':is([role="radio"], [role="checkbox"]):not(:disabled)';
+const OURS = ':not(:disabled):not([data-own-keys] *)';
+const CHOICES = `:is([role="radio"], [role="checkbox"])${OURS}`;
 const OWN_KEYS = '[data-sheet-previous], [data-sheet-preview], video, audio, select, input';
 
 const allIn = <T extends HTMLElement>(root: HTMLElement, selector: string): T[] => [...root.querySelectorAll<T>(selector)];
@@ -70,6 +71,7 @@ export function useSheetKeys(root: RefObject<HTMLElement | null>, { onSend, roun
       event.stopPropagation(); // from the choices, whose arrows pick, and from whatever lists this region
     };
     const step = target.closest<HTMLElement>(STEPS);
+    if (target.closest('[data-own-keys]') !== null && ((key !== 'ArrowLeft' && key !== 'ArrowRight') || target.matches('[role="radio"], [role="tab"], [role="slider"]'))) return;
 
     if (key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
       take();
@@ -110,7 +112,7 @@ export function useSheetKeys(root: RefObject<HTMLElement | null>, { onSend, roun
         if (!event.repeat) choice.click();
       } else if (target === step) {
         const entry = entryOf(step);
-        const to = entry === step ? step.querySelector<HTMLElement>('textarea:not(:disabled)') : entry; // a question with no choices is answered in its field
+        const to = entry === step ? step.querySelector<HTMLElement>(`textarea${OURS}`) : entry; // a question with no choices is answered in its field
         if (to === null) return;
         take();
         bring(step, to);

@@ -316,7 +316,7 @@ export function SessionSheet(props: SessionSheetProps) {
     }
     return (
       <>
-        {waits === null && plan.left === 0 && <SheetKeysHint />}
+        {density === 'full' && waits === null && plan.left === 0 && <SheetKeysHint />}
         {waits !== null && (
           <p className="m-0 min-w-0 flex-1 text-ui-sm text-fg-muted" data-sheet-parked="">
             {waits.unsure === true && waits.note ? S.unsureWaits(waits.note) : SHEET_WORDS.notSent}

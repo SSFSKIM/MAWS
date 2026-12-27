@@ -11,6 +11,7 @@ import type { SheetModel } from '@shared/sheet/model';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { digest, item, project, record } from '../../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { registerSlot, resetSlots } from '../../app/slots';
 import { connectInboxWaiting } from '../../inbox/waiting';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { SessionSheet } from '../../sheet';
@@ -115,6 +116,24 @@ describe('the sessions’ sheets', () => {
     expect(field(asked()).value).toBe('the earlier');
     expect(lines()).toHaveLength(2);
   });
+});
+
+it('comes to the card of a session stopped at a permission without its keys, and puts no other request under the person’s hands', async () => {
+  registerSlot('requestCard', ({ item: { id } }) => <button type="button" data-request={id}>Allow once</button>);
+  const permission = (id: string) => item(NEXT, 'permission', LATER, { id: at(id as never), summary: 'Run the pump test' });
+  attention(...onSheet(ASKS, OF_ASKS), permission('first'));
+  await opened();
+  await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('radio'));
+  key('ArrowRight');
+  await waitFor(() => expect(asked().getAttribute('aria-label')).toBe('Fix the pump'));
+  expect(document.querySelector('[data-request]')).not.toBeNull();
+  expect(document.activeElement?.hasAttribute('data-sheet-step'), 'beside the card, whose own keys ↩ and ⌘↩ allow').toBe(true);
+  attention(...onSheet(ASKS, OF_ASKS), permission('second'));
+  await settle();
+  expect(document.querySelector('[data-request]')).toBeNull();
+  fireEvent.click(within(asked()).getByRole('button', { name: 'Show it' }));
+  expect(document.querySelector('[data-request]')?.getAttribute('data-request')).toBe(at('second' as never));
+  resetSlots();
 });
 
 it('does not say that nothing asks before it was read what does', async () => {
