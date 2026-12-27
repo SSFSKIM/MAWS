@@ -22,7 +22,7 @@ import { useRegisteredActions } from '../../transcript/view/registry';
 import type { Listing } from '../../triage/places';
 
 const FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
-const SHEET = 'min-w-0 overflow-hidden rounded-md border border-border'; // as tall as what it holds: the status scrolls
+const SHEET = '-mx-3 min-w-0'; // its cards stand on the status's own lines; as tall as what it holds, since the status scrolls
 
 export function Waits({ listing, title }: { listing: Listing; title: string }) {
   const { id, placed } = listing;
