@@ -5,6 +5,8 @@
 //   out, two presses of one draft, Edit and Send again) the first wins and the second is told.
 // - A record is written down before anything of its message leaves (./store.ts); one that nothing of can have left is on no
 //   disk, so nothing goes out after a quit. The file never holds a word of what it says.
+// - Each press is handed over once (`press`, and the window that holds it): a run of the window that comes late with an
+//   earlier press, or with one already handed over, sends nothing.
 // - What a way out says (./ways.ts) is believed only from the run it was made for: a run taken back, or superseded by
 //   another press, changes nothing when its answer comes.
 // - What is not known of an earlier attempt is not forgotten because a later one did not go (`doubt`).
@@ -13,19 +15,24 @@ import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { Intent, IntentSend, IntentStands } from '@shared/ipc/schema/intent';
-import { CLEARED_WORDS, GRACE_MS, noAnswerWords, unknownWords, UNRECORDED_WORDS, WINDOW_GONE_WORDS } from '@shared/intent/words';
+import { CLEARED_WORDS, GRACE_MS, noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS, WINDOW_GONE_WORDS } from '@shared/intent/words';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
 import type { Fate } from './fates';
 import { isPlain, type IntentStore, type KeptAttempt, type KeptIntent, type KeptOp } from './store';
+
+/** What an act of a record's is made with. */
+export type ActHooks = Required<Pick<ActRequest, 'leaving' | 'noted' | 'open'>>;
 
 /** One go of a message, as the way that carries it sees it. */
 export interface Attempt {
   /** The person's press, which the grace and a following copy are counted from. */
   readonly pressedAt: number;
-  /** Whether it may still go: asked in the step in which something of it would leave. */
+  /** The engine session it was pressed in; null where the press knew none. */
+  readonly conversation: string | null;
+  /** Whether it may still go: asked in the step in which something of it would leave. One that may not is ended by the asking. */
   open(): boolean;
   /** To another machine: the act's hooks, which write its operation down before a copy goes; and the act, which Cancel then takes back. */
-  hooks(name: string): Required<Pick<ActRequest, 'leaving' | 'noted'>>;
+  hooks(name: string): ActHooks;
   made(handle: ActHandle): void;
   /** On this Mac: writes the attempt down; false if the message was taken back meanwhile, else it goes in this very step. */
   out(attempt: KeptAttempt): Promise<boolean>;
@@ -52,8 +59,8 @@ export interface Way {
   send(name: IntentSend, input: unknown, attempt: Attempt, client: ClientRef): Promise<{ result: CommandResult<CommandName>; fate: Fate }>;
   /** What became of an operation of an earlier run, however long it takes; `asking`: whether its machine is being asked. */
   ask(op: KeptOp, asking: (is: boolean) => void): Promise<Fate>;
-  /** What becomes of a message its terminal has: told until it is no longer `taken`. */
-  follow(op: KeptOp, heard: (fate: Fate) => void): () => void;
+  /** What becomes of a message its terminal has, or may have: told until something is proved of it, or nobody is left to say. */
+  follow(attempt: KeptAttempt, heard: (fate: Fate) => void): () => void;
 }
 
 export interface BookDeps {
@@ -76,6 +83,11 @@ type Rec = {
   hold: Intent['hold'];
   why: string | null;
   code: string | null;
+  press: number;
+  hidden: boolean;
+  after: boolean;
+  /** Some of it goes up by itself first, over operations that outlast a short loss. */
+  files: boolean;
   doubt: boolean;
   text: string | null;
   doc: unknown;
@@ -87,8 +99,10 @@ type Rec = {
   queueId: string | null;
   seen: boolean;
   request: string | null;
+  appearance: string | null;
+  lane: Intent['lane'];
   attempt: KeptAttempt | null;
-  /** The window that holds it while it is `ready` and not handed over: it alone can send it. */
+  /** The window that holds this press while it is not handed over: it alone can send it, once. */
   holder: ClientRef | null;
   run: Run | null;
   /** Ends what follows its present stand: the grace's watch, a terminal's fate. */
@@ -116,14 +130,14 @@ const TAKEN_BACK = () => refusal('The message was taken back before it went', 'w
 /** `landed` records no window came to look for, at most. */
 const LANDED_KEPT = 200;
 
-export type Begun = { id: string; joined: boolean };
-export type BeginInput = { id: string; to: string; pressedAt: number; conversation: string | null; draft: string | null; stored: boolean; text: string | null; doc: unknown };
+export type Begun = { id: string; joined: boolean; press: number };
+export type BeginInput = Pick<Rec, 'id' | 'to' | 'pressedAt' | 'conversation' | 'draft' | 'stored' | 'after' | 'files' | 'text' | 'doc'>;
 /** What a quit would lose: how many messages, and for how many sessions a window holds words kept nowhere else. */
 export type Unkept = { messages: number; drafts: number };
 
 /** A Stop's or an answer's own record, for the act that carries it. */
 export interface ActRecord {
-  hooks: Required<Pick<ActRequest, 'leaving' | 'noted'>>;
+  hooks: ActHooks;
   ended(fate: Fate): void;
 }
 
@@ -139,13 +153,12 @@ export class IntentBook {
 
   /** Reads what the last run left, and asks about each message whose end it did not know. */
   async start(): Promise<void> {
-    for (const kept of await this.deps.store.load()) {
-      if (this.#recs.has(kept.id)) continue;
-      const rec: Rec = { ...kept, asking: false, hold: null, code: null, text: null, doc: null, stored: kept.draft !== null, seen: false, holder: null, run: null, off: null };
-      this.#recs.set(rec.id, rec);
-      if (rec.stands === 'out') this.#ask(rec);
-      else if (rec.stands === 'taken') this.#follow(rec);
+    const left = (await this.deps.store.load()).map((kept): Rec => ({ ...kept, press: 1, files: false, asking: false, hold: null, code: null, text: null, doc: null, stored: kept.draft !== null, seen: false, holder: null, run: null, off: null }));
+    for (const rec of left) this.#recs.set(rec.id, rec); // all of them, before the first end of one is written: a write is of the whole book
+    for (const rec of left) {
       this.#say(rec);
+      if (rec.stands === 'out') this.#ask(rec);
+      else if (rec.stands === 'taken' || rec.stands === 'unknown') this.#follow(rec);
     }
   }
 
@@ -163,49 +176,57 @@ export class IntentBook {
 
   begin(input: BeginInput, client: ClientRef): Begun {
     const same = [...this.#recs.values()].find((rec) => rec.id === input.id || (rec.kind === 'message' && rec.to === input.to && input.draft !== null && rec.draft === input.draft));
-    if (same !== undefined) return { id: same.id, joined: true };
+    if (same !== undefined && !same.hidden) return { id: same.id, joined: true, press: same.press };
+    if (same !== undefined) this.words(same.id, { draft: null }); // dismissed: what a person presses now is a message of its own
     const way = this.deps.way(input.to);
     const { machine } = way;
     const rec: Rec = {
-      ...input, named: way.named(), kind: 'message', machine, stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false,
-      messageUuid: null, queueId: null, seen: false, request: null, attempt: null, holder: null, run: null, off: null,
+      ...input, named: way.named(), kind: 'message', machine, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, doubt: false,
+      messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null, attempt: null, holder: null, run: null, off: null,
     };
     this.#recs.set(rec.id, rec);
     this.#held(rec, client);
     this.#say(rec);
     this.#grace(rec);
-    return { id: rec.id, joined: false };
+    return { id: rec.id, joined: false, press: rec.press };
   }
 
-  /** `Send again`: the record is this window's to send, once. */
-  again(id: string, pressedAt: number, client: ClientRef): boolean {
+  /** `Send again`, in `conversation`: a new press of the record, this window's to send. The same press again (a lost answer's) is told so. */
+  again(id: string, pressedAt: number, conversation: string | null, client: ClientRef): { won: boolean; press: number } {
     const rec = this.#recs.get(id);
-    if (rec === undefined || (rec.stands !== 'not-sent' && rec.stands !== 'unknown') || rec.text === null) return false;
-    rec.doubt = rec.stands === 'unknown';
-    Object.assign(rec, { stands: 'ready', pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation: null, named: this.deps.way(rec.to).named() } satisfies Partial<Rec>);
+    if (rec === undefined || (rec.stands !== 'not-sent' && rec.stands !== 'unknown') || rec.text === null || rec.hidden) return { won: false, press: rec?.press ?? 0 };
+    rec.doubt ||= rec.stands === 'unknown';
+    Object.assign(rec, { stands: 'ready', press: rec.press + 1, pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation, named: this.deps.way(rec.to).named() } satisfies Partial<Rec>);
     this.#held(rec, client);
     this.#say(rec);
     this.#grace(rec);
-    return true;
+    return { won: true, press: rec.press };
+  }
+
+  /** The record, if `client` holds this press of it and has not handed it over. */
+  #pressed(id: string, press: number, client: ClientRef): Rec | null {
+    const rec = this.#recs.get(id);
+    return rec !== undefined && rec.press === press && rec.holder?.id === client.id && (rec.stands === 'ready' || rec.stands === 'out') ? rec : null;
   }
 
   /** Something of it goes into its terminal here before its text does: from now on it may have run. */
-  async depart(id: string): Promise<boolean> {
-    const rec = this.#recs.get(id);
-    if (rec === undefined || (rec.stands !== 'ready' && rec.stands !== 'out') || rec.run?.over === true) return false;
-    rec.run ??= new Run();
-    return this.#out(rec, rec.run, { plain: true, name: 'laneA.media' });
+  async depart(id: string, press: number, client: ClientRef): Promise<boolean> {
+    const rec = this.#pressed(id, press, client);
+    if (rec === null) return false;
+    const run = (rec.run ??= new Run());
+    const { open, out } = this.#attempt(rec, run, this.deps.way(rec.to));
+    return open() && out({ plain: true, name: 'laneA.media' });
   }
 
-  async send(id: string, name: IntentSend, input: unknown, client: ClientRef): Promise<CommandResult<CommandName>> {
-    const rec = this.#recs.get(id);
-    if (rec === undefined || !(rec.stands === 'ready' || (rec.stands === 'out' && rec.holder !== null))) return TAKEN_BACK();
-    rec.holder = null; // its end no longer hangs on the window
+  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef): Promise<CommandResult<CommandName>> {
+    const rec = this.#pressed(id, press, client);
+    if (rec === null) return TAKEN_BACK();
+    rec.holder = null; // its end no longer hangs on the window, and no second hand-over finds it
     const way = this.deps.way(rec.to);
-    const run = rec.run ?? new Run();
-    rec.run = run;
+    const run = (rec.run ??= new Run());
     const attempt = this.#attempt(rec, run, way);
-    if (!attempt.open()) return rec.why === null ? TAKEN_BACK() : refusal(rec.why, rec.code ?? 'withdrawn');
+    const ended = () => (rec.press !== press || rec.why === null ? TAKEN_BACK() : refusal(rec.why, rec.code ?? 'withdrawn'));
+    if (!attempt.open()) return ended();
     let answer: Awaited<ReturnType<Way['send']>>;
     try {
       answer = await way.send(name, input, attempt, client);
@@ -215,39 +236,41 @@ export class IntentBook {
       const fate: Fate = run.left || run.handle !== null ? { is: 'unknown', why: unknownWords(rec.machine) } : { is: 'not-sent', why, code: null };
       answer = { result: refusal(why, 'failed'), fate };
     }
-    if (!run.over) {
-      run.over = true;
-      this.#fate(rec, answer.fate);
-    }
+    if (run.over) return ended(); // taken back, or refused as it would have left
+    run.over = true;
+    this.#fate(rec, answer.fate);
     return answer.result;
   }
 
   #attempt(rec: Rec, run: Run, way: Way): Attempt {
+    const refuse = (why: string, code: string) => {
+      run.over = true; // asked before anything goes, so nothing of what was asked about is out
+      run.handle?.withdraw?.();
+      this.#never(rec, why, code);
+      return false;
+    };
     const open = () => {
       if (run.over) return false;
-      if (this.#late(rec, way)) {
-        if (run.take()) this.#never(rec, noAnswerWords(way.machine ?? ''), 'offline');
-        return false;
-      }
+      if (this.#late(rec, way)) return refuse(noAnswerWords(way.machine ?? ''), 'offline');
       const now = rec.conversation === null ? null : way.conversation();
-      if (now === null || now === rec.conversation) return true;
-      if (run.take()) this.#never(rec, CLEARED_WORDS, 'cleared');
-      return false;
+      return now === null || now === rec.conversation || refuse(CLEARED_WORDS, 'cleared');
     };
     return {
       pressedAt: rec.pressedAt,
+      conversation: rec.conversation,
       open,
       hooks: (name) => this.#hooks(rec, name, open), // asked again before each copy: it may have waited for its channel
       made: (handle) => {
         run.handle = handle;
         handle.onProgress((progress) => this.#progress(rec, run, progress));
       },
-      out: (attempt) => this.#out(rec, run, attempt),
+      out: (attempt) => this.#out(rec, run, attempt, open),
     };
   }
 
-  #hooks(rec: Rec, name: string, open: () => boolean): ActRecord['hooks'] {
+  #hooks(rec: Rec, name: string, open: () => boolean): ActHooks {
     return {
+      open,
       leaving: async (op) => {
         if (!open()) throw new Error('it was taken back');
         rec.attempt = { opId: op.opId, opCreated: op.opCreated, executor: op.executor, ledger: op.ledger, name };
@@ -269,7 +292,7 @@ export class IntentBook {
     this.#asked(rec, progress === 'unknown');
   }
 
-  async #out(rec: Rec, run: Run, attempt: KeptAttempt): Promise<boolean> {
+  async #out(rec: Rec, run: Run, attempt: KeptAttempt, open: () => boolean): Promise<boolean> {
     if (run.over) return false;
     const before = { stands: rec.stands, attempt: rec.attempt };
     rec.attempt = attempt;
@@ -283,11 +306,11 @@ export class IntentBook {
       Object.assign(rec, before);
       if (!run.left) {
         run.over = true;
-        this.#end(rec, 'not-sent', UNRECORDED_WORDS, 'unrecorded');
+        this.#never(rec, UNRECORDED_WORDS, 'unrecorded');
       }
       return false;
     }
-    if (run.over) return false;
+    if (!open()) return false; // the write took a moment, in which a Cancel, a /clear or its time's end may have come
     run.left = true;
     return true;
   }
@@ -302,23 +325,40 @@ export class IntentBook {
     return true;
   }
 
-  /** The window's own end of one it handed nothing over of, or whose text it could not send after its files. */
-  end(id: string, end: { why: string | null; code?: string; text?: string; doc?: unknown }): void {
+  /** The window's own end of a press it did not hand over, or what is left to send of one whose files went and whose text did not. */
+  end(id: string, press: number, end: { is: 'back' | 'landed' | 'not-sent' | 'unknown'; why?: string; code?: string; text?: string; doc?: unknown }, client: ClientRef): void {
     const rec = this.#recs.get(id);
-    if (rec === undefined) return;
-    const part = () => void (end.text !== undefined && Object.assign(rec, { text: end.text, doc: end.doc ?? null, draft: null, stored: false }));
-    // its text did not go after its files did: what is left to send, in the window's words
-    if (rec.stands === 'not-sent' && end.why !== null) return part(), this.#end(rec, 'not-sent', end.why, end.code ?? null);
-    if (rec.holder === null || (rec.stands !== 'ready' && rec.stands !== 'out')) return;
+    if (rec === undefined || rec.press !== press) return;
+    const part = () => void (end.text !== undefined && Object.assign(rec, { text: end.text, doc: end.doc ?? null, files: false, stored: false }));
+    const { why = null, code = null } = end;
+    if (rec.stands === 'not-sent' && end.is === 'not-sent' && why !== null) return part(), this.#end(rec, 'not-sent', why, code);
+    if (this.#pressed(id, press, client) === null) return;
+    rec.holder = null;
     if (rec.run !== null) rec.run.over = true;
     part();
-    this.#never(rec, end.why, end.code ?? null);
+    switch (end.is) {
+      case 'back':
+        return this.#never(rec, null, null);
+      case 'landed':
+        return this.#fate(rec, { is: 'landed', messageUuid: null, queueId: null });
+      case 'not-sent':
+        return this.#never(rec, why ?? notSentWords('it didn’t go'), code);
+      case 'unknown':
+        return this.#end(rec, 'unknown', why ?? unknownWords(rec.machine), null);
+    }
   }
 
-  close(id: string): boolean {
+  /**
+   * Edit: its words are a window's to change, and it ends. Dismiss: it is drawn no more, and ends once its terminal has said
+   * what became of it and the draft that holds its words is gone: until then that draft is no one's to show or send.
+   */
+  close(id: string, as: 'edit' | 'dismiss'): boolean {
     const rec = this.#recs.get(id);
-    if (rec === undefined || !['taken', 'not-sent', 'unknown'].includes(rec.stands)) return false;
-    this.#drop(rec);
+    if (rec === undefined || rec.hidden || !['taken', 'not-sent', 'unknown'].includes(rec.stands)) return false;
+    if (as === 'edit' || rec.kind !== 'message') return this.#drop(rec), true;
+    rec.hidden = true;
+    this.#saveSoon(false);
+    this.#settled(rec);
     return true;
   }
 
@@ -326,20 +366,25 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.stands !== 'landed' || rec.seen) return;
     rec.seen = true;
-    if (rec.draft === null) this.#drop(rec);
+    this.#settled(rec);
+  }
+
+  /** Whether nothing is left of it to show or to wait for: then it goes, else it is said. */
+  #settled(rec: Rec): void {
+    if (rec.draft === null && (rec.hidden ? rec.stands !== 'taken' : rec.stands === 'landed' && rec.seen)) this.#drop(rec);
     else this.#say(rec);
   }
 
-  words(id: string, is: { draft?: string | null; stored?: boolean; text?: string; doc?: unknown }): void {
+  words(id: string, is: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown }): void {
     const rec = this.#recs.get(id);
-    if (rec === undefined) return;
+    if (rec === undefined || (is.of !== undefined && is.of !== rec.draft)) return;
     const { draft } = rec;
+    const was = onDisk(rec);
     if (is.draft !== undefined) Object.assign(rec, { draft: is.draft, stored: is.draft !== null && is.draft === rec.draft && rec.stored });
     if (is.stored !== undefined) rec.stored = is.stored;
     if (is.text !== undefined) Object.assign(rec, { text: is.text, doc: is.doc ?? null });
-    if (rec.stands === 'landed' && rec.draft === null && rec.seen) return this.#drop(rec);
-    if (draft !== rec.draft && rec.stands !== 'ready' && rec.stands !== 'not-sent') this.#saveSoon(false);
-    this.#say(rec);
+    if (draft !== rec.draft && (was || onDisk(rec))) this.#saveSoon(false);
+    this.#settled(rec);
   }
 
   /** Nothing of this press went. With `why` it stands `not-sent`; with doubt it is again what it was. */
@@ -354,33 +399,35 @@ export class IntentBook {
     switch (fate.is) {
       case 'landed':
         if (rec.kind !== 'message') return this.#drop(rec);
-        this.#stand(rec, { stands: 'landed', messageUuid: fate.messageUuid, queueId: fate.queueId, asking: false, hold: null, doubt: false });
+        this.#stand(rec, { stands: 'landed', messageUuid: fate.messageUuid, queueId: fate.queueId, asking: false, hold: null, why: null, code: null, doubt: false });
         this.#saveSoon(false);
         this.#thin();
         return;
       case 'taken':
-        if (fate.key !== undefined && rec.attempt !== null && !isPlain(rec.attempt)) rec.attempt = { ...rec.attempt, key: fate.key };
-        this.#stand(rec, { stands: 'taken', asking: false, hold: fate.hold ?? null });
+        if (fate.key !== undefined && rec.attempt !== null) rec.attempt = { ...rec.attempt, key: fate.key };
+        this.#stand(rec, { stands: 'taken', asking: false, hold: fate.hold ?? null, why: null });
         this.#saveSoon(false);
         return this.#follow(rec);
       case 'not-sent':
         return this.#never(rec, fate.why, fate.code);
       case 'unknown':
-        return this.#end(rec, 'unknown', fate.why, null);
+        if (fate.key !== undefined && rec.attempt !== null) rec.attempt = { ...rec.attempt, key: fate.key };
+        this.#end(rec, 'unknown', fate.why, null);
+        return this.#follow(rec);
       case 'later':
         return this.#ask(rec);
     }
   }
 
   #end(rec: Rec, stands: 'not-sent' | 'unknown', why: string, code: string | null): void {
-    this.#stand(rec, { stands, why, code, asking: false, hold: null, doubt: false, holder: null, run: null });
+    this.#stand(rec, { stands, why, code, asking: false, hold: null, holder: null, run: null });
     this.#saveSoon(false);
   }
 
   #stand(rec: Rec, is: Partial<Rec>): void {
     this.#unwatch(rec);
     Object.assign(rec, is);
-    this.#say(rec);
+    this.#settled(rec);
     for (const settled of [...this.#settles]) settled();
   }
 
@@ -421,8 +468,9 @@ export class IntentBook {
     rec.off = off;
   }
 
+  /** Past its time with no channel. One whose files are still going up has until the link is said to be down. */
   #late(rec: Rec, { reach }: Way): boolean {
-    return reach !== null && this.deps.now() >= rec.pressedAt + GRACE_MS && !(rec.run === null ? reach.up() : reach.channel());
+    return reach !== null && this.deps.now() >= rec.pressedAt + GRACE_MS && !(rec.run === null && rec.files ? reach.up() : reach.channel());
   }
 
   /** One that may have left and whose answer this process does not wait for: its ledger is asked, to the horizon. */
@@ -440,14 +488,17 @@ export class IntentBook {
     );
   }
 
+  /** A terminal's word on what it has, or may have: `unknown` waits for it too, for as long as someone could say. */
   #follow(rec: Rec): void {
+    if (this.#recs.get(rec.id) !== rec) return;
     this.#unwatch(rec);
     const { attempt } = rec;
-    if (attempt === null || isPlain(attempt)) return;
+    if (attempt === null || (rec.stands === 'unknown' && attempt.key === undefined)) return;
     let over = false;
     const off = this.deps.way(rec.to).follow(attempt, (fate) => {
-      if (over || this.#recs.get(rec.id) !== rec || rec.stands !== 'taken') return;
-      if (fate.is === 'taken') {
+      if (over || this.#recs.get(rec.id) !== rec || (rec.stands !== 'taken' && rec.stands !== 'unknown')) return;
+      if (fate.is === 'unknown' && rec.stands === 'unknown') return;
+      if (fate.is === 'taken' && rec.stands === 'taken') {
         if ((fate.hold ?? null) === rec.hold) return;
         rec.hold = fate.hold ?? null;
         return this.#say(rec);
@@ -493,12 +544,13 @@ export class IntentBook {
   // ---- Stop and answers --------------------------------------------------------------------------------------------------
 
   /** A Stop or an answer to another machine, kept from the moment it may leave so that a quit does not forget it. */
-  act(kind: 'stop' | 'answer', name: string, to: string, request: string | null, client: ClientRef | null): ActRecord {
+  act(name: string, to: string, answered: { request: string; appearance: string | null } | null, client: ClientRef | null): ActRecord {
     const rec: Rec = {
-      id: randomUUID(), kind, to, machine: this.deps.way(to).machine, pressedAt: this.deps.now(), stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false, text: null, doc: null,
-      draft: null, stored: false, conversation: null, named: null, messageUuid: null, queueId: null, seen: false, request, attempt: null, holder: null, run: null, off: null,
+      id: randomUUID(), kind: answered === null ? 'stop' : 'answer', to, machine: this.deps.way(to).machine, pressedAt: this.deps.now(), stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false,
+      after: false, files: false, doubt: false, text: null, doc: null, draft: null, stored: false, conversation: null, named: null, messageUuid: null, queueId: null, seen: false, request: answered?.request ?? null,
+      appearance: answered?.appearance ?? null, lane: name.startsWith('laneA.') ? 'A' : 'B', attempt: null, holder: null, run: null, off: null,
     };
-    const { leaving, noted } = this.#hooks(rec, name, () => true);
+    const { open, leaving, noted } = this.#hooks(rec, name, () => true);
     let gone = client === null;
     const off = client?.onGone(() => (gone = true));
     return {
@@ -508,6 +560,7 @@ export class IntentBook {
           return leaving(op);
         },
         noted,
+        open,
       },
       ended: (fate) => {
         if (this.#recs.get(rec.id) !== rec || this.#stopped) return;
@@ -529,9 +582,9 @@ export class IntentBook {
     this.#unkept.set(client.id, mine);
   }
 
-  /** What a quit now would lose of a person's words: each message neither its session nor its terminal is known to have, and no stored draft holds. */
+  /** What a quit now would lose of a person's words: each message its session is not known to have, and no stored draft holds. A terminal that has one may still refuse it. */
   lost(): Unkept {
-    const messages = [...this.#recs.values()].filter((rec) => rec.kind === 'message' && rec.text !== null && !rec.stored && rec.stands !== 'landed' && rec.stands !== 'taken').length;
+    const messages = [...this.#recs.values()].filter((rec) => rec.kind === 'message' && rec.text !== null && !rec.stored && !rec.hidden && rec.stands !== 'landed').length;
     return { messages, drafts: new Set([...this.#unkept.values()].flatMap((held) => [...held])).size };
   }
 
@@ -576,16 +629,16 @@ export class IntentBook {
   }
 }
 
-/** What may have left, or did and isn't over for its draft; one with doubt stays as it was until its new attempt goes. */
-const onDisk = (rec: Rec): boolean => rec.stands === 'out' || rec.stands === 'taken' || rec.stands === 'unknown' || (rec.stands === 'landed' && rec.draft !== null) || (rec.stands === 'ready' && rec.doubt);
+/** What may have left, or did and isn't over for its draft, as one dismissed isn't; one with doubt stays as it was until its new attempt goes. */
+const onDisk = (rec: Rec): boolean => ['out', 'taken', 'unknown'].includes(rec.stands) || ((rec.stands === 'landed' || rec.hidden) && rec.draft !== null) || (rec.stands === 'ready' && rec.doubt);
 
 function kept(rec: Rec): KeptIntent {
-  const { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, why, messageUuid, queueId, request, attempt } = rec;
+  const { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, why, messageUuid, queueId, request, appearance, lane, attempt } = rec;
   const stands = rec.stands === 'ready' || rec.stands === 'not-sent' ? 'unknown' : rec.stands;
-  return { id, kind, to, machine, pressedAt, stands, conversation, named, draft, doubt, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, attempt };
+  return { id, kind, to, machine, pressedAt, stands, conversation, named, draft, doubt, hidden, after, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, appearance, lane, attempt };
 }
 
 function shown(rec: Rec): Intent {
-  const { id, kind, to, machine, pressedAt, stands, asking, hold, why, code, doubt, text, doc, draft, messageUuid, queueId, seen, request } = rec;
-  return { id, kind, to, machine, pressedAt, stands, asking, hold, why, code, doubt, text, doc: doc ?? null, draft, messageUuid, queueId, seen, request };
+  const { id, kind, to, machine, pressedAt, stands, asking, hold, why, code, press, hidden, after, doubt, text, doc, draft, messageUuid, queueId, seen, request, appearance, lane } = rec;
+  return { id, kind, to, machine, pressedAt, stands, asking, hold, why, code, press, hidden, after, doubt, text, doc: doc ?? null, draft, messageUuid, queueId, seen, request, appearance, lane };
 }

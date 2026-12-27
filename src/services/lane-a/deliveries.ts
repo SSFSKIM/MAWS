@@ -5,7 +5,8 @@
 // must reach the child in order, and none is ever reused. So, per session:
 //
 // - one `deliver` in flight, in the order the sends arrived, from every page; at most `capacity` sends held;
-// - each send's seq is the last allocated plus one, written to `<userData>/lane-a/deliveries.json` as the send is taken,
+// - each send's seq is past every one allocated before it, in whichever session (RW6: main asks what became of a send by
+//   its key alone, so no two sends of this Mac's share one), written to `<userData>/lane-a/deliveries.json` as the send is taken,
 //   before its post, so a crash leaves a gap rather than a reuse;
 // - a post that times out or loses its socket is retried under the same key; `duplicate` to a retry means the first copy
 //   was taken, to a first copy that the bridge had the key already (refused, never a success); three failed posts make
@@ -43,7 +44,7 @@ import type { DeliveryKey, LaneADelivery, LaneASendOutput } from '@shared/ipc/sc
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 
 export interface SeqStore {
-  allocate(session: string): number; // the session's next seq, written before it is returned
+  allocate(session: string): number; // the session's next seq, past every session's, written before it is returned
   last(session: string): number; // the session's last allocated seq, 0 for none (board 940)
   seed(session: string, past: number): void; // raises the session's last allocated seq to at least `past`, written before it returns (board 940)
 }
@@ -72,7 +73,7 @@ export function fileSeqStore(file: string, warn: (line: string) => void = (line)
   };
   return {
     allocate(session) {
-      const next = Math.max((seq[session] ?? 0) + 1, floor);
+      const next = Math.max(Math.max(0, ...Object.values(seq)) + 1, floor);
       write(session, next);
       return next;
     },

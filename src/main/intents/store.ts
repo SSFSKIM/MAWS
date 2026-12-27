@@ -1,8 +1,8 @@
 // RW6: the intentions' file, `<userData>/intents/intents.json` (docs/doperpowers/specs/2026-12-27-rw6-intent-report.md, "On
 // disk"): every record of something that may have left, and never a word of what it says. Written whole beside itself and
 // renamed over, one write at a time; a caller hears of the first write that began after it asked, so writes asked for
-// together are one. `sync`: on the platter before it is answered, for what goes to another machine; else it outlives this
-// process, not a power loss, and costs about a millisecond.
+// together are one. `sync`, and every write while something is out to another machine: on the platter, and in its place,
+// before it is answered; else it outlives this process, not a power loss, and costs about a millisecond.
 //
 // A file that doesn't read is set aside and said in the log: its messages can't be asked about any more, and the app
 // goes on sending.
@@ -10,9 +10,11 @@ import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
 
+/** A terminal of this Mac: its delivery's, whose end the terminals' driver may name when no ledger can. */
+const KeySchema = z.strictObject({ writer: z.string(), seq: z.number() });
 export const KeptAttemptSchema = z.union([
   /** No ledger can answer for it: its lost answer is final. */
-  z.strictObject({ plain: z.literal(true), name: z.string() }),
+  z.strictObject({ plain: z.literal(true), name: z.string(), key: KeySchema.optional() }),
   z.strictObject({
     opId: z.string(),
     opCreated: z.string(),
@@ -20,7 +22,7 @@ export const KeptAttemptSchema = z.union([
     executor: z.enum(['engine-host', 'sminos', 'machine', 'endpoint', 'pty-host']),
     ledger: z.string().nullable(),
     name: z.string(), // the command it went as
-    key: z.strictObject({ writer: z.string(), seq: z.number() }).optional(), // a terminal of this Mac: its delivery's
+    key: KeySchema.optional(),
   }),
 ]);
 export type KeptAttempt = z.infer<typeof KeptAttemptSchema>;
@@ -39,10 +41,14 @@ export const KeptIntentSchema = z.strictObject({
   named: z.string().nullable(),
   draft: z.string().nullable(),
   doubt: z.boolean(),
+  hidden: z.boolean(),
+  after: z.boolean(),
   why: z.string().nullable(),
   messageUuid: z.string().nullable(),
   queueId: z.string().nullable(),
   request: z.string().nullable(),
+  appearance: z.string().nullable(),
+  lane: z.enum(['A', 'B']).nullable(),
   attempt: KeptAttemptSchema.nullable(),
 });
 export type KeptIntent = z.infer<typeof KeptIntentSchema>;
@@ -72,6 +78,13 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       await file.close();
     }
     await rename(beside, path);
+    if (!sync) return;
+    const directory = await open(dirname(path), 'r');
+    try {
+      await directory.sync(); // the rename itself
+    } finally {
+      await directory.close();
+    }
   }
 
   async function drain(): Promise<void> {
@@ -81,7 +94,8 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       const asked = waiting;
       waiting = [];
       try {
-        await write(JSON.stringify({ version: 1, intents: latest!() }), asked.some((one) => one.sync));
+        const intents = latest!();
+        await write(JSON.stringify({ version: 1, intents }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null));
         for (const one of asked) one.done();
       } catch (error) {
         for (const one of asked) one.failed(error);

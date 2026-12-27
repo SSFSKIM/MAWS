@@ -45,12 +45,12 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   const ready = book.start().catch((error: Error) => deps.log(`the last run's messages could not be read: ${error.message}`));
   const { register } = deps;
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
-  register('intent.start', async ({ id }) => ({ started: await book.depart(id) }));
-  register('intent.send', ({ id, name, input }, { client }) => book.send(id, name, input, client));
+  register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
+  register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
   register('intent.cancel', ({ id }) => ({ won: book.cancel(id) }));
-  register('intent.end', ({ id, ...end }) => book.end(id, end));
-  register('intent.again', ({ id, pressedAt }, { client }) => ({ won: book.again(id, pressedAt, client) }));
-  register('intent.close', ({ id }) => ({ won: book.close(id) }));
+  register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
+  register('intent.again', ({ id, pressedAt, conversation }, { client }) => book.again(id, pressedAt, conversation, client));
+  register('intent.close', ({ id, as }) => ({ won: book.close(id, as) }));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));
   register('intent.list', async () => (await ready, { intents: book.list() }));

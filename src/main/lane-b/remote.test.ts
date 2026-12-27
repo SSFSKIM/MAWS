@@ -397,7 +397,7 @@ describe('a Stop bound to what the window showed', () => {
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     l.link.onAct = settleWith(STOPPED);
     expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), requires: BOUND }]);
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), atOnce: true, requires: BOUND }]);
   });
 
   it('refuses, nothing sent, a Stop pressed while no turn was open: no turn to bind it to, and never "whatever runs now"', async () => {

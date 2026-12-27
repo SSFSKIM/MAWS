@@ -1307,7 +1307,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
 
   // ---- C5: notifications, dock badge and the quit guard ----
   startAttention(view, {
-    actions: notificationActions({ dispatch: hosts.dispatch, view, intents }),
+    actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
     settings: () => settings.state().settings,
     port: clientPort,
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows

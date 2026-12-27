@@ -113,6 +113,19 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
   }
 }
 
+/**
+ * RW1/RW6: the refusal of a bound Stop the engine host would not write, after this device's check passed (./remote.ts), as
+ * its caller hears it and as a later run reads it from the machine's ledger (src/main/intents/ways.ts).
+ * Its refusal does not say the turn ended: the host also refuses when it cannot tell (output unread or lost, a session
+ * not ready, a transport reconnecting, a status naming no turn), so it is worded as unconfirmed, its own words never
+ * shown. One refused at its claim (`context`) touched nothing; one refused at a later step of its stop (`stale-stop`)
+ * may have held waiting steers back into the app queue first, which stay there, so the person is pointed at the queue.
+ */
+export function unconfirmedStop(machine: string, refusal: 'context' | typeof STALE_STOP): CommandResult<CommandName> & { ok: false } {
+  const unconfirmed = `${machine} couldn’t confirm the turn you stopped was still running`;
+  return { ok: false, error: ipcError('internal', failureWords('session.interrupt', refusal === 'context' ? unconfirmed : `${unconfirmed}; check the session’s queue for messages held back`), { refusal: STALE_STOP }) };
+}
+
 // Unknown does not mean a failed write. A new approval would have a different operation id.
 function unconfirmedAnswer(machine: string): CommandResult<CommandName> {
   return failure('timeout', `It’s unclear whether ${machine} received your answer. Check the session before acting again.`, { refusal: 'answer-unconfirmed' });
