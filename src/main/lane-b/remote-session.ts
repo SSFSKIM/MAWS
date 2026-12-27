@@ -1117,7 +1117,7 @@ export class RemoteSession {
     const answer = await this.link.call('fs.subagents', { appSessionId: this.state.app });
     if (this.#token !== token || !this.#running || this.#subagentParts !== parts) return;
     const read = answer.ok ? link.readCommandOutput('fs.subagents', answer.output) : null;
-    if (read?.ok === true) return this.#emit('fs.subagentsChanged', { appSessionId: this.state.app, agents: (read.value as { agents: unknown }).agents });
+    if (read?.ok === true) return void this.#emit('fs.subagentsChanged', { appSessionId: this.state.app, agents: (read.value as { agents: unknown }).agents });
     this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: fs.subagents at a reopening ${answer.ok ? 'answered what doesn’t read' : `failed (${answer.error.code})`}; its panel lists at its next change`);
   }
 
