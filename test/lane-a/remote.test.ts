@@ -62,7 +62,7 @@ function tapped(inner: ByteDuplex, tap: Tap): ByteDuplex {
   };
 }
 
-type Emitted = { name: 'laneA.changed' | 'laneA.plane'; payload: Record<string, unknown> };
+type Emitted = { name: 'laneA.changed' | 'laneA.plane' | 'remote.view'; payload: Record<string, unknown> };
 type Lab = {
   f: Fixture;
   plane: FakePlane;
@@ -100,7 +100,7 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
   const session = heldOrgSession();
   let signs = 0;
   const signedIn: SignedIn = {
-    identity: { org: ORG, member: org.A, device: 'mac1', clientClass: 'native-mac', channelKey: keys.channel, build: 'o9-m9', capabilities: [] },
+    identity: { org: ORG, member: org.A, device: 'mac1', clientClass: 'native-mac', channelKey: keys.channel, build: 'o9-m9', capabilities: ['rl2.ready-mark'] },
     view: watchedView(memoryOrgView({ chain }), () => session.changed()),
     stepUp: createStepUp({ device: { org: ORG, device: 'mac1' }, key: keys.stepUp, confirm: async () => (signs++, { ok: true }) }),
     hub: options.relay === true ? { url: 'http://127.0.0.1:9', headers: async () => ({}) } : null,

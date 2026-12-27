@@ -328,8 +328,8 @@ export const PTY_HOST_EVENTS = ['pty.data', 'pty.exit'] as const satisfies reado
 // services front in `mawsd` on the daemon shape (main's embedded binding emits the same in process): every event the
 // spine's parts emit through the services bus, and the front's own (the machine half's settings, the visible set, the
 // client port). They join the wire manifest beside the other two lists; a name in two lists (`session.eventBatch`, which
-// the spine synthesises too) is one entry and one schema. src/services/spine-root.test.ts holds the list to what the
-// spine's source emits; the front's emit gate is M2's.
+// the spine synthesises too) is one entry and one schema. src/services/spine-root.test.ts holds that every
+// event the spine's source emits is in the list; the front's emit gate is M2's.
 export const MACHINE_EVENTS = [
   'attention.changed',
   'session.changed', 'session.removed', 'session.projects.changed', 'session.digest', 'session.setup', 'session.intent.changed',

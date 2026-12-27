@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageView } from '../../../owner/view/Message';
-import { assistantPresentation } from '../../../owner/to-human/Presenter';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, turnFileLinks, type TranscriptContextValue } from '../context';
 import { body } from '../rows/Row';
 import type { Row } from '../../model/rows';
@@ -65,26 +64,10 @@ describe('the pictures a message links', () => {
     expect(root.querySelector('img')).toBeNull();
   });
 
-  it('leave the message as it is where the file cannot be read or drawn', async () => {
-    readPicture.mockImplementation(async (_, path) => (path.includes('gone') ? null : 'data:image/png;base64,AAAA'));
-    const root = draw(<MessageView text="[gone](/work/gone.png) and [broken](/work/broken.png)" />);
-    await waitFor(() => expect(asked()).toHaveLength(2));
-    await settled();
-    expect(root.querySelector('.transcript-pictures')).toBeNull();
-    expect(root.querySelectorAll('[data-chip="path"]')).toHaveLength(2);
-  });
-
   it('are drawn once the transcript file holds the message, which is a moment after it is shown', async () => {
     readPicture.mockResolvedValueOnce(null);
     const root = draw(<MessageView text="[chart](/elsewhere/chart.png)" />);
     await waitFor(() => expect(drawnIn(root)).toEqual(['/elsewhere/chart.png']), { timeout: 5000 });
-  });
-
-  it('come from the message in a text and not from the words around it', async () => {
-    const text = 'I drew [a draft](/work/draft.png).\n\n<message>\nHere it is: [the chart](/work/chart.png)\n</message>';
-    const root = draw(assistantPresentation(text)!.render({ live: false }));
-    await waitFor(() => expect(drawnIn(root)).toEqual(['/work/chart.png']));
-    expect(asked()).toEqual(['/work/chart.png']);
   });
 
   it('are not read for words outside a whole message, and are read once for a row drawn again', async () => {

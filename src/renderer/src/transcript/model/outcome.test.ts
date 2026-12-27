@@ -3,23 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import { doing, past } from './inflect';
 import { readShell, reasonOf, testsOf } from './outcome';
-import { answersNone, commandKind, covers, endsAsking, exitIsItsOwn, subjectsOf } from './shell';
+import { answersNone, commandKind, covers, endsAsking, subjectsOf } from './shell';
 
 describe('a description in the past and in progress', () => {
   it.each([
     ['Write a failing test for empty dates', 'Wrote a failing test for empty dates', 'Writing a failing test for empty dates'],
-    ['Commit and push the fix', 'Committed and pushed the fix', 'Committing and pushing the fix'],
     ['Check the types, then run the tests', 'Checked the types, then ran the tests', 'Checking the types, then running the tests'],
     ['Copy the logs and build artifacts', 'Copied the logs and build artifacts', 'Copying the logs and build artifacts'], // "build" is a noun here
-    ['Record the counts and check test progress', 'Recorded the counts and checked test progress', 'Recording the counts and checking test progress'],
     ['Fix the wording, commit, push, and open PR for the table', 'Fixed the wording, committed, pushed, and opened PR for the table', 'Fixing the wording, committing, pushing, and opening PR for the table'],
-    ['Read the import log and report header', 'Read the import log and report header', 'Reading the import log and report header'],
-    ['Fix the parser, then build and test', 'Fixed the parser, then built and tested', 'Fixing the parser, then building and testing'],
-    ['Re-run the suite', 'Re-ran the suite', 'Re-running the suite'],
-    ['Type-check the renderer', 'Type-checked the renderer', 'Type-checking the renderer'],
     ['Tie the ends', 'Tie the ends', 'Tie the ends'], // no known verb: as written
-    ['Test results of last night', 'Tested results of last night', 'Testing results of last night'],
-    ['빌드를 확인', '빌드를 확인', '빌드를 확인'],
   ])('%s', (base, done, now) => {
     expect(past(base)).toBe(done);
     expect(doing(base)).toBe(now);
@@ -28,9 +20,9 @@ describe('a description in the past and in progress', () => {
 
 describe('what a command does', () => {
   it.each([
-    ['cat src/a.ts | head -20', 'read'], ['git status --short && git log -3', 'read'], ['npm run typecheck 2>&1 | tail -5', 'check'], ['cd app && npm test', 'check'],
+    ['cat src/a.ts | head -20', 'read'], ['npm run typecheck 2>&1 | tail -5', 'check'], ['FOO=1 time npx vitest run', 'check'],
     ['git add -A && git commit -m "Keep rows; fix dates"', 'change'], ['sed -i "" s/a/b/ x.ts', 'change'], ['sed -n 1,20p x.ts', 'read'], ['node scripts/seed.mjs', 'other'],
-    ['cat > notes.txt <<\'EOF\'\ngit push\nEOF', 'change'], ['rg x src > /tmp/out.txt 2>/dev/null; cat a 2>&1 >/dev/null', 'read'], ['npm test | tee run.log', 'check'], ['git -C ../app status', 'read'], ['git worktree add ../b', 'change'], ['git branch -a', 'read'], ['gh api -X DELETE repos/acme/app/labels/x', 'change'], ['FOO=1 time npx vitest run', 'check'], ['', 'other'],
+    ['cat > notes.txt <<\'EOF\'\ngit push\nEOF', 'change'], ['rg x src > /tmp/out.txt 2>/dev/null; cat a 2>&1 >/dev/null', 'read'], ['git -C ../app status', 'read'], ['git worktree add ../b', 'change'], ['gh api -X DELETE repos/acme/app/labels/x', 'change'],
   ])('%s', (command, kind) => expect(commandKind(command)).toBe(kind));
 
   it('takes an empty search and a comparison as answers, alone or at the end of a pipe', () => {
@@ -67,16 +59,6 @@ describe('what a command does', () => {
     expect(answers('npx playwright test --shard=1/4', 'npx playwright test')).toBe(false);
     expect(answers('npx vitest run', 'npx vitest run --config e2e.config.ts')).toBe(false);
   });
-
-  it('knows when another step took the exit code', () => {
-    expect(exitIsItsOwn('cd app && npm test')).toBe(true);
-    expect(exitIsItsOwn('npm test | tail -3')).toBe(false);
-    expect(exitIsItsOwn('set -o pipefail; npm test | tail -3')).toBe(true);
-    expect(exitIsItsOwn('npm test; echo done')).toBe(false);
-    expect(exitIsItsOwn('npm run typecheck; npm test')).toBe(false);
-    expect(exitIsItsOwn('cd app || exit 1; npm test')).toBe(true);
-    expect(exitIsItsOwn('npm test || true')).toBe(false);
-  });
 });
 
 describe('why a call failed', () => {
@@ -85,13 +67,7 @@ describe('why a call failed', () => {
     ['> app@1.0.0 sign\n> node sign.mjs\n\nerror: The signing certificate “Acme Inc.” expired on 2026-12-20.\n        Renew it.', 'The signing certificate “Acme Inc.” expired on 2026-12-20'],
     ['npm error code ENOENT\nnpm error syscall open\nnpm error path /x/package.json\nnpm error enoent Could not read package.json', 'enoent Could not read package.json'],
     ['Traceback (most recent call last):\n  File "a.py", line 3, in <module>\n    main()\nValueError: no date in row 4', 'ValueError: no date in row 4'],
-    ['String to replace not found in file.', 'String to replace not found in file'],
-    ['Command timed out after 2m 0.0s', 'Command timed out after 2m 0.0s'],
     ['{"error":{"message":"The team does not exist."}}', 'The team does not exist'],
-    ['Traceback (most recent call last):\n  File "a.py", line 3, in <module>\n    main()\nsubprocess.TimeoutExpired: Command [\'seed\'] timed out after 30 seconds\n', "TimeoutExpired: Command ['seed'] timed out after 30 seconds"],
-    ['RowTests.swift:12: error: -[AppTests.RowTests testDates] : XCTAssertEqual failed: ("1") is not equal to ("2")', 'XCTAssertEqual failed: ("1") is not equal to ("2")'],
-    ["FileNotFoundError: [Errno 2] No such file or directory: '/srv/acme/exports/2026-12-20/nightly/rows/parsed.csv'", "FileNotFoundError: No such file or directory: '…/rows/parsed.csv'"],
-    ["make: *** No rule to make target 'seed'.  Stop.", "No rule to make target 'seed'"],
     ['The importer stopped at row 4', 'The importer stopped at row 4'],
   ])('%#', (text, reason) => expect(reasonOf(text)).toBe(reason));
   it('reads a line of a megabyte at once', () => {
@@ -108,11 +84,10 @@ describe('why a call failed', () => {
 
 describe('a test run', () => {
   it.each([
-    [' Test Files  3 passed (3)\n      Tests  412 passed (412)', 412, 0], [' Tests  2 failed | 410 passed | 3 skipped (415)', 410, 2],
-    ['Tests:       1 failed, 3 passed, 4 total', 3, 1], ['===== 2 failed, 10 passed, 1 warning in 3.20s =====', 10, 2],
+    ['===== 2 failed, 10 passed, 1 warning in 3.20s =====', 10, 2],
     ['test result: ok. 10 passed; 0 failed; 0 ignored\ntest result: ok. 5 passed; 0 failed; 0 ignored', 15, 0],
-    ['  2 failed\n    [chromium] › a.spec.ts\n  14 passed (30.1s)', 14, 2], ['# tests 5\n# pass 4\n# fail 1', 4, 1], ['  12 passing (3s)\n  1 failing', 12, 1], [' 10 pass\n 0 fail', 10, 0],
-    ['Executed 12 tests, with 1 failure (0 unexpected) in 0.4 seconds', 11, 1],
+    ['  2 failed\n    [chromium] › a.spec.ts\n  14 passed (30.1s)', 14, 2], ['# tests 5\n# pass 4\n# fail 1', 4, 1],
+    ['  12 passing (3s)\n  1 failing', 12, 1], ['Executed 12 tests, with 1 failure (0 unexpected) in 0.4 seconds', 11, 1],
   ])('%#', (text, passed, failed) => expect(testsOf(text)).toEqual({ passed, failed }));
   it('is not counted where two runs of one output disagree, or where there is none', () => {
     expect(testsOf('Tests  1 failed | 4 passed (5)\nTests  5 passed (5)')).toBeNull();

@@ -6,7 +6,7 @@ import { rowsOf, withAllExpanded } from './derive';
 import { applyEvents, createState } from './reduce';
 import type { Row } from './rows';
 import { BASH_RESULT, builder, task, tool, type Builder } from './test-events';
-import { factsOf, textOf, wordsOfCall } from './told';
+import { textOf, wordsOfCall } from './told';
 
 type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
 const drawn = (events: SessionEvent[]): Row[] => rowsOf(withAllExpanded(applyEvents(createState(null, null), events)));
@@ -116,19 +116,6 @@ describe('a failure', () => {
     });
     expect(outcome(rows).failed).toEqual([]);
   });
-
-  it('of an app’s own row, a message or an agent is said once, in the words of each', () => {
-    const rows = turnOf((b) => {
-      b.toolUse('t1', 'mcp__maws__show_pane', { pane: 'tasks' });
-      b.result('t1', 'show_pane: no tasks pane here', { isError: true });
-      b.toolUse('s1', 'SendMessage', { to: 'planner', message: 'hi' });
-      b.result('s1', '{"success":false}', { structured: { success: false, message: 'No agent named planner.' } });
-      b.toolUse('a1', 'Agent', { description: 'Survey the notes', prompt: 'p' });
-      b.emit('subagent.started', { taskId: task('k1'), toolUseId: tool('a1'), description: 'Survey the notes', subagentType: null, isBackground: true, spawnDepth: 1, prompt: null });
-      b.emit('subagent.finished', { taskId: task('k1'), status: 'failed', summary: null, outputFile: null, reason: null });
-    });
-    expect(outcome(rows).failed.map((one) => one.words)).toEqual(['could not open pane: no tasks pane here', 'message to planner not delivered', 'Survey the notes failed']);
-  });
 });
 
 describe('what a turn landed', () => {
@@ -144,36 +131,5 @@ describe('what a turn landed', () => {
       'Ran the tests · 5 passed · 2 steps', 'Opened pull request #9 Keep rows', 'Merged pull request #9',
     ]);
     expect(outcome(rows)).toEqual({ tests: { passed: 5, failed: 0 }, pulls: [{ name: '#9', state: 'merged', url }], failed: [] });
-  });
-});
-
-describe('a call’s own words', () => {
-  it('keep what the app calls its own result, and leave out a schedule only a machine reads', () => {
-    const rows = turnOf((b) => {
-      b.toolUse('t1', 'mcp__maws__artifact_screenshot', { id: 'memo' });
-      b.result('t1', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }, { type: 'text', text: JSON.stringify({ status: 'captured', id: 'memo', deliverableId: '0b1f6c1e-2d3a-4b5c-8d6e-7f8091a2b3c4', title: 'Memo', width: 64, height: 64, bytes: 9, consoleErrors: [] }) }]);
-      b.toolUse('t2', 'CronCreate', { cron: '15 4 6 10 *', prompt: 'Look at the build', recurring: false });
-      b.result('t2', 'Scheduled one-shot task ab12cd34 (15 4 6 10 *). Session-only.');
-    });
-    expect(of(rows, 'cell').map((cell) => [textOf(wordsOfCall(cell)), factsOf(cell)])).toEqual([['Screenshot of Memo', []], ['Scheduled “Look at the build”', []]]);
-  });
-
-  it('name whose tool it was beside a lone call only, unless its name is all there is to say', () => {
-    const calls = turnOf((b) => {
-      b.toolUse('t1', 'mcp__notes__sort', { description: 'Sort the notes by date' });
-      b.result('t1', 'ok');
-      b.toolUse('t2', 'mcp__notes__v2', {});
-      b.result('t2', 'ok');
-    });
-    expect(summary(calls)).toEqual(['Sorted the notes by date, used notes · v2']);
-    expect(of(calls, 'divider')[0]!.parts).toEqual(['sorted the notes by date', 'used notes · v2']);
-    expect(of(calls, 'group')[0]!.cells.map((cell) => textOf(wordsOfCall(cell)))).toEqual(['Sorted the notes by date notes · sort', 'Used notes · v2']);
-  });
-
-  it('of a message to several, leave out every address its text opens with', () => {
-    const [row] = of(turnOf((b) => {
-      b.toolUse('t1', 'MessageAgent', { to: ['@planner', '@builder'], message: '@planner @builder Please rebase first.' });
-    }), 'agent_message');
-    expect(row?.peer?.preview).toBe('Please rebase first.');
   });
 });

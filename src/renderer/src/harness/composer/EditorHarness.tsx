@@ -1,7 +1,7 @@
 // The editor harness page (`#editor`; C7 execution document, M3 and Acceptance item 2's editor cases): one session's
 // editor over the app's real stores, C5's real key dispatcher and the engine behind them (C3's replay under
 // MAWS_ENGINE_REPLAY=1), with the session's transcript attached so recall reads its rows. Submissions go through the
-// editor's own dispatch (`session.send`, `session.bash`, …) and are recorded for the test beside what the host wrote.
+// editor's own dispatch (`session.send`, `session.bash`, …).
 // Playwright drives it through `window.__maws_editor`, since main blocks navigation within a launch. The frame, the
 // submit control and the strip are M4's; this page shows the "+" menu and the attachments' names beside the editor.
 // P5 O6 M2: `show` takes the raw bridge's bare session id, which the page holds as the local machine's address.
@@ -16,11 +16,10 @@ import { connectKeys } from '../../keymap/dispatcher';
 import { attachmentsOf, type ComposerDoc } from '../../composer/editor/doc';
 import { Editor, type EditorHandle } from '../../composer/editor/Editor';
 import { submitSerialized } from '../../composer/editor/submit';
-import { registerSlashWidget, type WidgetCommandName } from '../../composer/mentions/widgets';
 import { PlusMenu } from '../../composer/plus-menu/PlusMenu';
 import { memoryTargetOf, useComposerStore } from '../../stores/composer';
 import { ipcSource, useTranscriptStore } from '../../transcript';
-import type { EditorHarnessApi, EditorPane, EditorSubmission } from './editor-api';
+import type { EditorHarnessApi, EditorPane } from './editor-api';
 
 declare global {
   interface Window {
@@ -28,22 +27,10 @@ declare global {
   }
 }
 
-function StubWidget({ args, close }: { args: string; close(): void }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span>Stub widget{args ? ` · ${args}` : ''}</span>
-      <button type="button" onClick={close} className="rounded-sm border border-border px-2 text-ui-sm">
-        Close
-      </button>
-    </div>
-  );
-}
-
 export function EditorHarness() {
   const [pane, setPane] = useState<EditorPane | null>(null);
   const [doc, setDoc] = useState<ComposerDoc | null>(null);
   const handle = useRef<EditorHandle>(null);
-  const submissions = useRef<EditorSubmission[]>([]);
 
   useEffect(() => {
     const theme = new URLSearchParams(location.search).get('theme');
@@ -51,10 +38,7 @@ export function EditorHarness() {
     const off = connectKeys();
     window.__maws_editor = {
       show: (next) => setPane(next),
-      registerWidget: (name) => void registerSlashWidget(name as WidgetCommandName, { title: `/${name} widget`, component: StubWidget }),
       serialize: () => handle.current?.serialize() ?? null,
-      attachments: () => (handle.current ? attachmentsOf(handle.current.doc()).map((a) => ({ kind: a.kind, name: a.name, mediaType: a.mediaType })) : []),
-      submissions: () => [...submissions.current],
     };
     return () => {
       off();
@@ -85,11 +69,7 @@ export function EditorHarness() {
             sessionId={pane.sessionId}
             handle={handle}
             onDocChange={setDoc}
-            onSubmit={async (s) => {
-              const accepted = await submitSerialized(ipc, appSessionId, s, 'send', memoryTargetOf(useComposerStore.getState(), appSessionId));
-              submissions.current.push({ mode: s.mode, content: s.content, display: s.display, accepted });
-              return accepted;
-            }}
+            onSubmit={(s) => submitSerialized(ipc, appSessionId, s, 'send', memoryTargetOf(useComposerStore.getState(), appSessionId))}
           />
           <div className="flex items-center gap-2 text-ui-sm text-fg-muted">
             {/* UX wave U11a: the menu's Connectors rows come from a hook over the query client, as in the app */}

@@ -1,8 +1,7 @@
 // The spine's files on a profile (P5 O3-A; docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §1's table, binding; P5 O9:
 // and lane A's driver files): every file at or under SPINE_PATHS with its bytes, and each directory, so two readings
 // compare equal only when no spine file changed and none appeared. e2e/spine-lock.spec.ts compares them across a run
-// refused the spine (O3-A acceptance 5); e2e/cross-build.spec.ts's `(pre-O3 app, daemon)` scene across an O2-era app's
-// idle after `mawsd` yielded to it (P5 O3-D acceptance 11), and src/mawsd/process-yield.test.ts across the yield itself.
+// refused the spine (O3-A acceptance 5), and src/mawsd/process-yield.test.ts across `mawsd`'s yield to an older app.
 // spineFilesOpen: the spine files a process holds open, by lsof on macOS and /proc/<pid>/fd on Linux, whose images
 // carry no lsof (P5 O3-D M6 fix rounds 1, 2: the yield's per-process proof).
 // indexContents: the index's logical contents, schema and rows, read from a copy (fix round 2: what a checkpoint keeps).

@@ -27,9 +27,12 @@ export const PROBE_STAGGER_MS = 100;
 export const PROBE_CONNECT_MS = 3_000;
 export const WINDOW_FLOOR_MS = 10_000; // §F row 8, §G rule 3
 
+/** Why a window opens: a wake or an address change, everyone's; a link's launch or loss, the links' own. */
+export type WindowReason = 'wake' | 'network' | 'launch' | 'loss';
+
 export interface Reach {
   /** Opens the window for REACH_WINDOW_MS from now; called while it is open, the count starts again. */
-  openWindow(reason: 'wake' | 'network'): void;
+  openWindow(reason: WindowReason): void;
   windowOpen(): boolean;
   /**
    * true at the first TCP connect to `target`'s host and port that succeeds while the window is open; false at once
@@ -87,7 +90,7 @@ function interleaved(answer: readonly LookupAddress[]): readonly string[] {
   return order;
 }
 
-type Waiter = { answer(reachable: boolean): void };
+type Waiter = { links: boolean; answer(reachable: boolean): void };
 type Probe = { address: string; controller: AbortController; deadline: ReturnType<typeof setTimeout> };
 /** One key's round of waiting: from its first waiter to the answer, or to its last waiter leaving. */
 type Round = {
@@ -111,13 +114,19 @@ type Round = {
 const NO_PROBE_ENDED = 'no probe ended';
 const MAX_IN_FLIGHT = PROBE_CONNECT_MS / PROBE_STAGGER_MS; // thirty
 
-export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): number; log(line: string): void }): Reach {
+/**
+ * `links` is the machines' links' view (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md): their launches
+ * and losses open a window of their own, through the same probers, so one machine's drop does not put the hub's feed and
+ * project sockets behind a probe and a 2 s open. A wake or an address change opens everyone's, from either view.
+ */
+export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): number; log(line: string): void }): Reach & { links: Reach } {
   const connect = deps.connect ?? tcpConnect;
   const lookup = deps.lookup ?? allAddresses;
   const now = deps.now ?? Date.now;
   const rounds = new Map<string, Round>();
   const lookups = new Map<string, Promise<readonly LookupAddress[]>>(); // by name, each outstanding lookup; one at most a name
-  let windowTimer: ReturnType<typeof setTimeout> | null = null;
+  const windows: Record<'all' | 'links', ReturnType<typeof setTimeout> | null> = { all: null, links: null };
+  const open = (links: boolean) => windows.all !== null || (links && windows.links !== null);
   let closed = false;
 
   const destroy = (round: Round, probe: Probe) => {
@@ -220,10 +229,20 @@ export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): 
     }
   }
 
-  const closeWindow = (log: boolean) => {
-    if (windowTimer !== null) clearTimeout(windowTimer);
-    windowTimer = null;
+  /** One window closed: the waiters no window holds any more are answered false, and a round with no other ends. */
+  const closeWindow = (which: 'all' | 'links', log: boolean) => {
+    const timer = windows[which];
+    if (timer !== null) clearTimeout(timer);
+    windows[which] = null;
     for (const round of [...rounds.values()]) {
+      const out = [...round.waiters].filter((waiter) => !open(waiter.links));
+      if (out.length < round.waiters.size) {
+        for (const waiter of out) {
+          round.waiters.delete(waiter);
+          waiter.answer(false);
+        }
+        continue;
+      }
       if (log) {
         const why =
           round.lastError !== null ? errorWords(round.lastError) : round.started === 0 ? `no answer from the lookup of ${round.host}` : NO_PROBE_ENDED;
@@ -233,15 +252,18 @@ export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): 
     }
   };
 
-  return {
+  const viewOf = (links: boolean): Reach => ({
     openWindow(reason) {
       if (closed) return;
-      if (windowTimer !== null) clearTimeout(windowTimer);
-      windowTimer = setTimeout(() => closeWindow(true), REACH_WINDOW_MS);
-      (windowTimer as { unref?: () => void }).unref?.();
+      const which = reason === 'wake' || reason === 'network' ? 'all' : 'links';
+      const was = windows[which];
+      if (was !== null) clearTimeout(was);
+      const timer = setTimeout(() => closeWindow(which, true), REACH_WINDOW_MS);
+      (timer as { unref?: () => void }).unref?.();
+      windows[which] = timer;
       deps.log(`[reach] window open for ${REACH_WINDOW_MS / 1_000} s (${reason})`);
     },
-    windowOpen: () => windowTimer !== null,
+    windowOpen: () => open(links),
     reachable(target, signal) {
       let where: ReturnType<typeof keyOf>;
       try {
@@ -249,7 +271,7 @@ export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): 
       } catch (error) {
         return Promise.reject(error);
       }
-      if (windowTimer === null || signal?.aborted) return Promise.resolve(false);
+      if (!open(links) || signal?.aborted) return Promise.resolve(false);
       return new Promise<boolean>((resolve) => {
         let round = rounds.get(where.key);
         if (round === undefined) {
@@ -280,6 +302,7 @@ export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): 
           if (inRound.waiters.size === 0) end(inRound, false); // the last waiter left: the key is probed no more
         };
         const waiter: Waiter = {
+          links,
           answer(reachable) {
             signal?.removeEventListener('abort', leave);
             resolve(reachable);
@@ -291,9 +314,11 @@ export function createReach(deps: { connect?: Connect; lookup?: Lookup; now?(): 
     },
     close() {
       closed = true;
-      closeWindow(false);
+      closeWindow('all', false);
+      closeWindow('links', false);
     },
-  };
+  });
+  return { ...viewOf(false), links: viewOf(true) };
 }
 
 /** A reach whose window never opens: every `reachable` is false at once, and a link or a feed given it is today's. */

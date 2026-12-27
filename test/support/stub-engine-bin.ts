@@ -16,10 +16,7 @@ export interface StubEngineOptions {
   fixtureFor?: Record<string, string>; // by the engine session id a launch's `--session-id` or `--resume` names
   fixtureDir?: string; // `<dir>/<that id>.jsonl`, looked up at each spawn (e2e/support/stub-engine.ts)
   rowMs?: number; // each `in` row's pace (the scenes' MAWS_E2E_REPLAY_ROW_MS, read by the harness that writes this)
-  spawnChild?: boolean; // a `sleep` the stub parents, its pid on stderr
-  countStdin?: boolean; // the frames it read, on stderr at its exit
   printEnv?: string[]; // these variables of its environment, on stderr at its start
-  mcpStatus?: unknown; // every `mcp_status` read answered with this response (the question sheet's C5, M4)
   inbox?: string; // MAWS #974: the peer inbox's directory (stub-engine.ts `--stub-inbox`)
 }
 
@@ -50,10 +47,7 @@ export function writeStubEngine(path: string, bundle: string, opts: StubEngineOp
   for (const [id, fixture] of Object.entries(opts.fixtureFor ?? {})) args.push('--stub-fixture-for', `${id}=${abs(fixture)}`);
   if (opts.fixtureDir) args.push('--stub-fixture-dir', opts.fixtureDir);
   if (opts.rowMs) args.push('--stub-row-ms', String(opts.rowMs));
-  if (opts.spawnChild) args.push('--stub-spawn-child');
-  if (opts.countStdin) args.push('--stub-count-stdin');
   if (opts.printEnv?.length) args.push('--stub-print-env', opts.printEnv.join(','));
-  if (opts.mcpStatus !== undefined) args.push('--stub-mcp-status', JSON.stringify(opts.mcpStatus));
   if (opts.inbox !== undefined) args.push('--stub-inbox', opts.inbox);
   writeFileSync(path, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(bundle)} ${args.map(quote).join(' ')} -- "$@"\n`, { mode: 0o755 });
   return path;

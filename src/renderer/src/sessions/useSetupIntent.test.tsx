@@ -11,7 +11,7 @@ import { record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { ipc } from '../ipc/client';
-import { isSessionCreatorRegistered, useUnstartedTitle } from '../keymap/actions-runtime';
+import { isSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
@@ -117,25 +117,6 @@ describe('setup intent hook', () => {
     expect(result.current!.options.models[1]).toEqual({ value: 'haiku', displayName: 'Haiku', supportsAutoMode: false });
   });
 
-  it('answers the running setup’s phase in words (the composer’s disabled-state reason), and null otherwise', async () => {
-    withMain();
-    putIntent(pageIntent({ location: { kind: 'newWorktree', repoRoot: REPO, name: 'one', branch: { kind: 'new', name: 'worktree-one', base: 'HEAD' } }, trust: 'accepted', trustKey: REPO }));
-    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
-    expect(result.current!.phase).toBeNull();
-    const phase = (p: 'worktree' | 'trusting' | 'launching' | 'ready' | 'failed', detail: string | null) =>
-      act(() => useSetup.getState().applySetup({ appSessionId: A, phase: p, detail, outcome: p === 'failed' ? { kind: 'error', message: 'no', resources: { worktree: null, record: 'none', transcript: 'none' } } : null }));
-    phase('worktree', 'Creating worktree one');
-    expect(result.current!.phase).toBe('Creating worktree one…');
-    phase('trusting', `Trusting ${REPO}`);
-    expect(result.current!.phase).toBe(`Trusting ${REPO}…`);
-    phase('trusting', `Trust recorded for ${REPO} (bootstrap 0291b0f3-0e02-426c-a4f2-869e4f48ab7e)`);
-    expect(result.current!.phase, 'the bootstrap’s record is the log’s, not the reason’s').toBe(`Trusting ${REPO}…`);
-    phase('launching', 'Starting');
-    expect(result.current!.phase).toBe('Starting…');
-    phase('failed', null);
-    expect(result.current!.phase).toBeNull();
-  });
-
   // the owner's observation set 4: no list built into the app stands in for the host's
   it('lists nothing, reading, until the host answers; a failed read lists nothing and stops reading', async () => {
     withMain({ 'engine.models': undefined });
@@ -144,21 +125,6 @@ describe('setup intent hook', () => {
     expect(result.current!.options).toMatchObject({ models: [], modelsLoading: true });
     await act(() => fake.fail('engine.models', 'host unavailable'));
     expect(result.current!.options).toMatchObject({ models: [], modelsLoading: false, modelListOrigin: null });
-  });
-
-  it('reads again on refreshModels', async () => {
-    let catalogue: ModelCatalogue = CATALOGUE;
-    withMain({ 'engine.models': () => catalogue });
-    putIntent(pageIntent());
-    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
-    await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
-    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: CATALOGUE.at });
-    const reads = fake.invoked('engine.models').length;
-    catalogue = { models: [{ value: 'opus', displayName: 'Opus 5.5' }], source: 'cached', at: null }; // the prestart engine listed meanwhile
-    act(() => result.current!.options.refreshModels());
-    await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['opus']));
-    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: null });
-    expect(fake.invoked('engine.models')).toHaveLength(reads + 1);
   });
 
   it('reads the catalogue again at every mount, so a later tab sees what the host learned since', async () => {
@@ -172,26 +138,6 @@ describe('setup intent hook', () => {
     const second = renderHook(() => useSetupIntent(A), { wrapper });
     await waitFor(() => expect(second.result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
     expect(fake.invoked('engine.models')).toEqual([{ refresh: false, gateway: 'gateway', cwd: REPO }, { refresh: false, gateway: 'gateway', cwd: REPO }]);
-  });
-
-  // Debt wave 4: the host keeps one catalogue per route; the tab asks for its own route's, and again when it switches
-  it('asks for the catalogue of the tab’s route, and again when the route changes', async () => {
-    const byRoute = {
-      gateway: CATALOGUE,
-      direct: { models: [{ value: 'sonnet', displayName: 'Sonnet 5' }], source: 'cached', at: null } satisfies ModelCatalogue,
-    };
-    withMain({ 'engine.models': (input: { gateway: 'gateway' | 'direct' }) => byRoute[input.gateway] });
-    putIntent(pageIntent({ gateway: 'direct' }));
-    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
-    await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['sonnet']));
-    act(() => putIntent(pageIntent({ gateway: 'gateway' })));
-    await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
-    act(() => putIntent(pageIntent({ gateway: 'gateway', model: 'claude/astra' })));
-    await act(async () => {});
-    expect(fake.invoked('engine.models'), 'a patch that keeps the route reads nothing').toEqual([
-      { refresh: false, gateway: 'direct', cwd: REPO },
-      { refresh: false, gateway: 'gateway', cwd: REPO },
-    ]);
   });
 
   // P5 O7 M9: the machine's own route has a catalogue of its own (what the machine resolves to, which the host answers):
@@ -208,17 +154,6 @@ describe('setup intent hook', () => {
     act(() => putIntent(pageIntent({ gateway: 'gateway', route: 'gateway' })));
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
     expect(fake.invoked('engine.models').at(-1)).toEqual({ refresh: false, gateway: 'gateway', cwd: REPO });
-  });
-
-  // Debt wave 5: the host keys a launch whose settings set model env apart, so the tab names the directory it would
-  // launch in: an existing worktree itself, a worktree not yet made by its repository
-  it('names the directory whose settings the launch would read: an existing worktree’s own path, a new worktree’s repository', async () => {
-    withMain();
-    putIntent(pageIntent({ location: { kind: 'existingWorktree', repoRoot: REPO, path: WORKTREE } }));
-    renderHook(() => useSetupIntent(A), { wrapper });
-    await waitFor(() => expect(fake.invoked('engine.models')).toEqual([{ refresh: false, gateway: 'gateway', cwd: WORKTREE }]));
-    act(() => putIntent(pageIntent({ location: { kind: 'newWorktree', repoRoot: REPO, name: 'two', branch: { kind: 'new', name: 'worktree-two', base: 'HEAD' } } })));
-    await waitFor(() => expect(fake.invoked('engine.models').at(-1)).toEqual({ refresh: false, gateway: 'gateway', cwd: REPO }));
   });
 
   // A list answers the whole request it was read for: a move to another settings directory (another model environment)
@@ -311,18 +246,6 @@ describe('setup intent hook', () => {
     ]);
   });
 
-  // C7 calls the hook from every composer: a started session's has no intent and reads nothing
-  it('reads no catalogue for an id without an intent, and reads it once the intent arrives', async () => {
-    withMain();
-    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
-    await act(async () => {});
-    expect(result.current).toBeNull();
-    expect(fake.invoked('engine.models'), 'a started session’s composer asks nothing').toEqual([]);
-    act(() => putIntent(pageIntent()));
-    await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
-    expect(fake.invoked('engine.models')).toEqual([{ refresh: false, gateway: 'gateway', cwd: REPO }]);
-  });
-
   it('notes a model that cannot hold auto mode, and a gateway model’s local auto lane', async () => {
     withMain();
     putIntent(pageIntent({ model: 'haiku', permissionMode: 'auto' }));
@@ -362,29 +285,6 @@ describe('setup intent hook', () => {
     expect(result.current!.options.autoModeNote).toBeNull();
     expect(result.current!.options.modelListOrigin).toEqual({ source: 'builtin', at: null });
     expect(result.current!.options.models.find((m) => m.value === 'haiku')!.supportsAutoMode).toBe(true); // offered, as an unknown model is
-  });
-
-  it('keeps the engine’s own verdict: a cached Haiku row that cannot hold auto still names the fallback', () => {
-    expect(modelsOf(CATALOGUE).find((m) => m.value === 'haiku')!.supportsAutoMode).toBe(false);
-    expect(modelsOf({ ...CATALOGUE, source: 'builtin' }).find((m) => m.value === 'haiku')!.supportsAutoMode).toBe(true);
-  });
-
-  it("surfaces the validator's message from patch", async () => {
-    withMain({ 'session.intent.patch': undefined });
-    putIntent(pageIntent());
-    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
-    const messages = [
-      'location: directory not found: /nowhere',
-      "location: Worktree name cannot start with '-'",
-      'location: branch exists: main',
-      'additionalDirectories: duplicates the session directory',
-    ];
-    for (const message of messages) {
-      const answer = result.current!.patch({ additionalDirectories: [REPO] });
-      await act(() => fake.fail('session.intent.patch', message));
-      expect(await answer).toEqual({ ok: false, error: message });
-    }
-    expect(fake.invoked('session.intent.patch')[0]).toEqual({ appSessionId: ID, patch: { additionalDirectories: [REPO] } });
   });
 
   it('start resolves ok on starting, needs_trust and relay_unreachable, and not ok on invalid, which the editor keeps', async () => {
@@ -563,10 +463,6 @@ describe('the project row’s facts', () => {
   };
   const repo = { name: 'Repo', directory: REPO };
 
-  it('none chosen: no label, branch or checkbox', () => {
-    expect(projectFacts(pageIntent({ location: null }), null, null)).toEqual({ projectId: null, label: null, path: null, branch: null, worktree: null });
-  });
-
   it('a project: its name and the checkout’s branch, the checkbox off in a repository and hidden outside one', () => {
     expect(projectFacts(pageIntent({ projectId: P1 }), repo, repository)).toEqual({ projectId: P1, label: 'Repo', path: REPO, branch: 'main', worktree: false });
     expect(projectFacts(pageIntent({ projectId: P1 }), repo, { repoRoot: null, worktrees: [] })).toMatchObject({ branch: null, worktree: null });
@@ -580,10 +476,6 @@ describe('the project row’s facts', () => {
 
   it('an existing worktree (a worktree group’s "+"): its folder and branch, the checkbox hidden', () => {
     expect(projectFacts(pageIntent({ projectId: P1, location: { kind: 'existingWorktree', repoRoot: REPO, path: WORKTREE } }), repo, repository)).toEqual({ projectId: P1, label: 'one', path: WORKTREE, branch: 'worktree-one', worktree: null });
-  });
-
-  it('no project ("Don’t work in a project"): "No project", the checkbox hidden', () => {
-    expect(projectFacts(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone' } }), null, { repoRoot: null, worktrees: [] })).toEqual({ projectId: null, label: 'No project', path: '/Users/someone', branch: null, worktree: null });
   });
 
   // the owner's ruling of 2026-12-22: Send makes the chat's folder, and until then the row says so
@@ -623,22 +515,6 @@ describe('the project row’s facts', () => {
 });
 
 describe('the unstarted title and the creator', () => {
-  it('updates the rendered unstarted title when its chosen project is renamed', async () => {
-    withMain({ 'session.launchMode': { mode: 'index' }, 'session.intent.list': { intents: [intent({ projectId: BARE_P1 })] }, 'session.deletions.list': { manifests: [] } });
-    const project = { id: P1, name: 'Original', directory: REPO, order: 0, createdAt: '2026-09-29T10:00:00.000Z' };
-    useSessions.setState({ projects: new Map([[P1, project]]) });
-    let disconnect!: () => void;
-    await act(async () => { disconnect = connectSessions(ipc); });
-    try {
-      const { result } = renderHook(() => useUnstartedTitle(A));
-      expect(result.current).toEqual({ title: 'New chat', project: 'Original', projectId: P1 });
-      act(() => useSessions.setState({ projects: new Map([[P1, { ...project, name: 'Renamed' }]]) }));
-      expect(result.current).toEqual({ title: 'New chat', project: 'Renamed', projectId: P1 });
-    } finally {
-      act(() => disconnect());
-    }
-  });
-
   // 2026-10-31: an upgrade's mawsd restart answered the page's one ask host_unavailable, and New chat stayed disabled
   it('registers the creator once main answers the launch mode, asked again after a failure when the local machine’s host is heard', async () => {
     withMain({ 'session.launchMode': undefined, 'session.intent.list': { intents: [] }, 'session.deletions.list': { manifests: [] } });

@@ -14,8 +14,7 @@
 //
 // P3-L (M6b): what E2's deliverables side did for both store schemes is the artifact scheme's alone now: the frame and
 // permission policies on both sessions (`installStorePolicies`, before the first window loads) and `artifact_screenshot`'s
-// capture service (capture.ts), which renders an `html` artifact's revision through the same scheme. Under MAWS_E2E=1
-// `globalThis.__maws_captures` runs a capture in main directly (no IPC command exists for it).
+// capture service (capture.ts), which renders an `html` artifact's revision through the same scheme.
 //
 // P5 O5 M2 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §A, §D): the scheme's serving is the plain-Node
 // library's (src/services/artifacts/scheme/) and its Electron half src/render/scheme.ts. The two sessions' handler goes
@@ -127,7 +126,7 @@ export function startArtifacts({ hosts, register, registerMachine, emit, env, op
   const stopResync = hosts.onStreaming('engine-host', () => void emit('artifacts.resync', {})); // P3-A M5
   const seam = globalThis as { __maws_documents?: { openWindow(): number } };
   if (env.MAWS_E2E === '1') seam.__maws_documents = { openWindow: () => openWindow().id };
-  const stopSeams = installRenderSeams({ content, env }); // P5 O5 M3: the render library's own, as the render host installs them
+  const stopSeams = installRenderSeams(env); // P5 O5 M3: the render library's own, as the render host installs them
   return {
     exporters: render.exporters,
     exports: render, // P4-B5

@@ -196,7 +196,7 @@ export function resetPanelStores(opts: { hydrated?: boolean } = {}): void {
 export const panelOf = (id: AppSessionId) => useLayout.getState().panelBySession.get(id);
 export const pinIds = () => useLayout.getState().panelPinned.map((r) => r.id);
 
-// ---- a held hydration (M1's barrier pins, M3's Shell suite) --------------------------------------------------------------
+// ---- a held hydration (M1's barrier pins) ------------------------------------------------------------------------------
 
 // A main process whose `layout.get` answers only once released, recording every `layout.set` (layout.json's writes).
 export function heldBridge(values: Record<string, unknown>) {

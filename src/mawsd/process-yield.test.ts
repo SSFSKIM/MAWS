@@ -5,8 +5,7 @@
 // released` its only spine writes are its stores closing: the index's WAL checkpointed into index.sqlite and the -wal and
 // -shm files removed, the index's logical contents (schema and every row) unchanged by it (fix round 2: the files'
 // allowance is for the checkpoint alone), every other spine file (SPINE_PATHS) byte-identical and none new; once released it holds no spine
-// file open. e2e/cross-build.spec.ts's `(pre-O3 app, daemon)` scene rests its window from the refusal on this, and checks
-// the open files (lsof) and the idle there. Skipped without a build, as the bundle guard is; class 1a builds first.
+// file open. Skipped without a build, as the bundle guard is; class 1a builds first.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';

@@ -7,7 +7,8 @@ import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
-import { phaseOf, useLinkPhase } from './machine-mark';
+import { useHubAccess, type HubAccess } from '../stores/hub-access';
+import { phaseOf, useLinkPhase, useLinkWords } from './machine-mark';
 
 const THIRD_MACHINE = 'ThirdMachineRef0000000' as MachineRef;
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
@@ -31,6 +32,34 @@ describe('phaseOf: O-39’s table in roster terms', () => {
       ['down, the machine removed this Mac', studio({ state: 'down', refusal: 'removed', since: ago(1_000) }), 'removed'],
     ];
     for (const [what, entry, phase] of rows) expect(phaseOf(entry, NOW), what).toBe(phase);
+  });
+});
+
+// RW4: each reason only where the side that knows said it, and with nothing known, what was tried
+describe('the words of a link that is not up', () => {
+  it('names this Mac’s own network, a protocol it can’t read, and the hub’s refusal, each only while it keeps the link down', () => {
+    vi.useFakeTimers({ now: NOW });
+    const offline = { state: 'down', owner: true, since: ago(REMOTE_ACT_PENDING_MS) } as const;
+    const { result, unmount } = renderHook(() => useLinkWords(OTHER_MACHINE, 'Studio'));
+    const words = (entry: Partial<MachineState>, hub: HubAccess | null = 'connected') => {
+      act(() => useHubAccess.setState({ access: hub }));
+      roster(studio(entry));
+      return result.current;
+    };
+    expect(words(offline)).toBe('Studio doesn’t answer');
+    expect(words(offline, 'unreachable')).toBe('Neither Studio nor the hub answers');
+    expect(words(offline, 'expired')).toBe('Studio doesn’t answer directly, and this Mac’s hub sign-in has expired. Sign in again in Settings');
+    expect(words(offline, 'denied')).toBe('Studio doesn’t answer directly, and the hub no longer admits this account');
+    expect(words({ ...offline, owner: undefined }, 'expired'), 'a profile’s socket: no hub between').toBe('Studio doesn’t answer');
+    expect(words({ ...offline, since: ago(0) }, 'expired'), 'a loss a moment ago').toBe('Reconnecting to Studio…');
+    expect(words({ ...offline, since: ago(0), incompatible: true })).toBe('Connecting to Studio got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs');
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event('offline')));
+    expect(result.current).toBe('This Mac is offline');
+    expect(words({ state: 'up' }, 'expired'), 'the machine’s own route works').toBeNull();
+    onLine.mockRestore();
+    act(() => useHubAccess.setState({ access: null }));
+    unmount();
   });
 });
 

@@ -5,14 +5,13 @@
 // and one failed read hides nothing else; the empty state is decided by plugins, skills and connectors alone. Every name
 // here is invented.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CommandName, EventName, PreloadBridge } from '@shared/ipc/schema';
-import type { ConnectorSignInChanged } from '@shared/ipc/schema/connectors';
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
-import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { ProjectId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import type { ModRow } from '@shared/mods/registry';
-import { project, status } from '../../../../test/support/builders';
+import { project } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
@@ -20,11 +19,8 @@ import { mountCustomize } from '../test-support/customize-page';
 import { useLibraryStore } from '../widgets/plugins/library-store';
 import { forgetKeptOperations } from '../widgets/plugins/operation';
 import { resetCatalogStore } from '../stores/catalog';
-import { CONNECTORS } from './connectors/copy';
-import { heard, resetSignIns } from './connectors/sign-in';
 import { useCustomizeProject } from './open';
 import { useCustomizePage } from './page';
-import { accessibleText } from '../test-support/accessible-text';
 import { showing } from '../test-support/spaces';
 
 const A = at('project-quay' as ProjectId);
@@ -45,9 +41,6 @@ const RADIO = { name: 'harbour-radio', scope: 'project', path: `${QUAY}/.mcp.jso
 
 let calls: { name: string; input: unknown }[];
 let listeners: Map<string, Set<(payload: unknown) => void>>;
-let held: Map<string, (outcome?: unknown, reload?: unknown) => void>;
-let holdReceipt: Set<CommandName>;
-let holdDone: Set<CommandName>;
 let installed: ReturnType<typeof plugin>[];
 let listAnswer: Promise<unknown> | null; // plugins.list's answer, when a test holds it
 let inventoryAnswer: Promise<unknown> | null; // customization.inventory's, when a test holds it
@@ -63,7 +56,7 @@ const emit = (name: EventName, payload: unknown) => {
   });
 };
 const invoked = (name: string) => calls.filter((call) => call.name === name).map((call) => call.input);
-const ACTION_OF: Partial<Record<CommandName, string>> = { 'plugins.disable': 'disable', 'plugins.uninstall': 'uninstall', 'connectors.remove': 'mcp-remove' };
+const ACTION_OF: Partial<Record<CommandName, string>> = { 'plugins.uninstall': 'uninstall', 'connectors.remove': 'mcp-remove' };
 
 function answer(name: CommandName, input: unknown): unknown {
   switch (name) {
@@ -87,20 +80,11 @@ function answer(name: CommandName, input: unknown): unknown {
       return { servers: servers.map((s) => ({ name: s.name, scope: s.scope, path: s.path, authPosture: 'auth_required', fingerprint: 'print-1', revision: null, iconUrl: null })), plugins: [] };
     case 'session.mcpStatus':
       return { mcpServers: [] };
-    case 'connectors.signInCancel':
-      return { cancelled: true };
-    case 'plugins.disable':
     case 'plugins.uninstall':
-    case 'connectors.remove':
-    case 'connectors.signIn': {
+    case 'connectors.remove': {
       const opId = `op-${++opSeq}`;
-      if (name === 'connectors.signIn') {
-        if (holdReceipt.has(name)) return new Promise((resolve) => held.set(name, () => resolve({ opId })));
-        return { opId };
-      }
-      const event = (outcome: unknown = { ok: true, result: { message: `${ACTION_OF[name]} done` } }, reload?: unknown) => ({ opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome, ...(reload !== undefined && { reload }) });
-      if (holdDone.has(name)) held.set(name, (outcome, reload) => emit('plugins.operation', event(outcome ?? undefined, reload)));
-      else queueMicrotask(() => deliver('plugins.operation', event()));
+      const event = { opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome: { ok: true, result: { message: `${ACTION_OF[name]} done` } } };
+      queueMicrotask(() => deliver('plugins.operation', event));
       return { opId };
     }
     default:
@@ -111,9 +95,6 @@ function answer(name: CommandName, input: unknown): unknown {
 beforeEach(() => {
   calls = [];
   listeners = new Map();
-  held = new Map();
-  holdReceipt = new Set();
-  holdDone = new Set();
   installed = [BUOY, KEEL, ANCHOR];
   listAnswer = null;
   inventoryAnswer = null;
@@ -147,7 +128,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   forgetKeptOperations();
-  resetSignIns();
   resetCatalogStore();
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: undefined }, true);
@@ -185,90 +165,8 @@ const menu = (id: string, item: string) => {
   fireEvent.keyDown(within(document.querySelector<HTMLElement>(`[data-plugin-row="${CSS.escape(id)}"]`)!).getByRole('button', { name: /^More actions for / }), { key: 'Enter' });
   fireEvent.click(screen.getByRole('menuitem', { name: item }));
 };
-const NOT_REFLECTED = { sessions: [{ appSessionId: 'quay-live', outcome: 'not_reflected', error: null }] };
-// A ready session MAWS runs in the page's folder: the page's attachment, whose reloads a plugin's line offers.
-const attachLive = () => {
-  const live = { ...status('quay-live'), appSessionId: at('quay-live' as AppSessionId), cwd: QUAY };
-  useSessions.setState({ engine: new Map([[live.appSessionId, live]]) });
-};
 
 describe('My items, All', () => {
-  it('lists the plugins, then the mods, the skills and the connectors, each part by name, each row ending in its kind word in one column; no heading, loaded line, live list or kind’s menu', async () => {
-    mountCustomize({ view: 'mine', show: 'all' });
-    await drawn();
-    // the kind word is the cell before each row's two last controls, the switch's and the menu's: a plugin's switch (the
-    // word cut, G215) and its menu, the mod's switch and an empty menu cell, else two empty cells of those controls'
-    // widths, so the words, and the versions before them, stand in one column (the M4 picture review)
-    const words = [...list().querySelectorAll<HTMLElement>('[data-kind-word]')];
-    expect(words).toHaveLength(8);
-    for (const word of words) {
-      expect(word.nextElementSibling!.nextElementSibling).toBe(word.parentElement!.lastElementChild);
-      expect(word.className).toBe(words[0]!.className);
-    }
-    const after = (word: HTMLElement) => [word.nextElementSibling!, word.nextElementSibling!.nextElementSibling!];
-    const [pluginSwitch, pluginMenu] = after(words[0]!);
-    expect(pluginSwitch.getAttribute('role')).toBe('switch');
-    expect(pluginMenu.querySelector('button')!.getAttribute('aria-label')).toMatch(/^More actions for /);
-    expect(words[0]!.previousElementSibling!.hasAttribute('data-plugin-version')).toBe(true);
-    expect(after(words[2]!).map((cell) => cell.getAttribute('role') ?? cell.getAttribute('aria-hidden'))).toEqual(['switch', 'true']);
-    expect(words[2]!.previousElementSibling!.hasAttribute('data-mod-version')).toBe(true);
-    expect(after(words[3]!).map((cell) => cell.getAttribute('aria-hidden'))).toEqual(['true', 'true']);
-    expect(after(words[7]!).map((cell) => cell.getAttribute('aria-hidden'))).toEqual(['true', 'true']);
-    expect(list().querySelector('h2, h3, h4, [data-plugins-group], [data-skills-group]')).toBeNull();
-    expect(document.querySelector('[data-plugins-loaded], [data-plugins-session-unavailable]')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Live connectors' })).toBeNull();
-    expect(screen.queryByText(CONNECTORS.noLive)).toBeNull();
-    for (const name of ['Filter', 'Sort by', 'Add']) expect(screen.queryByRole('button', { name })).toBeNull();
-    expect(screen.queryByText('Inventory coverage')).toBeNull(); // the word cut (G205, N135)
-  });
-
-  it('narrow, a row is one column: the name, its badges and kind, then the switch or action; the facts under it, then a path, read whole', async () => {
-    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 420, 600));
-    try {
-      mountCustomize({ view: 'mine', show: 'all' });
-      await drawn();
-      const row = (selector: string) => {
-        const [line, ...under] = [...list().querySelector(`${selector} [data-narrow-row]`)!.children].filter((element) => accessibleText(element) !== '');
-        const end = line!.lastElementChild!.querySelector('button');
-        return [accessibleText(line!), end?.getAttribute('aria-label') ?? null, ...under.map(accessibleText)];
-      };
-      expect(row('[data-plugin-row="buoy-log@harbour-market"]')).toEqual(['Buoy logPlugin', 'Enable Buoy log', '1.0.0']);
-      expect(row('[data-mod-row]')).toEqual(['To-humanBuilt inMod', expect.stringContaining('To-human'), 'Version 1']);
-      expect(row('[data-skill-row="tide-tables"]')).toEqual(['tide-tablesSkill', null]);
-      expect(row('[data-connector="harbour-radio"]')).toEqual(['harbour-radioConnectorRemove', 'Remove harbour-radio', expect.stringMatching(/stdio/), `${QUAY}/.mcp.json`]);
-      expect(list().querySelector('[data-connector="tides"] [data-row-facts]')!.textContent, 'what a sign-in waits for, among the facts').toContain('Open a session, then sign in');
-    } finally {
-      box.mockRestore();
-    }
-  });
-
-  it('a plugin’s menu opens its sheet from All and its line reads on the row, with Reload again; a connector’s line offers none', async () => {
-    attachLive();
-    holdDone.add('plugins.disable');
-    holdDone.add('connectors.remove');
-    mountCustomize({ view: 'mine', show: 'all' });
-    await drawn();
-    fireEvent.click(within(document.querySelector<HTMLElement>('[data-plugin-row="buoy-log@harbour-market"]')!).getByRole('switch')); // the word cut (G215)
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(invoked('plugins.disable')).toEqual([{ cwd: QUAY, binary: BINARY, plugin: 'buoy-log@harbour-market', scope: 'user' }]));
-    act(() => held.get('plugins.disable')!(undefined, NOT_REFLECTED));
-    const buoy = () => document.querySelector<HTMLElement>('[data-plugin-row="buoy-log@harbour-market"]')!;
-    await waitFor(() => expect(within(buoy()).getByRole('status').textContent).toContain('not reflected'));
-    expect(within(buoy()).getByRole('button', { name: 'Reload again' })).toBeTruthy();
-
-    fireEvent.click(within(part('connectors')).getByRole('button', { name: 'Remove tides' }));
-    const removal = await screen.findByRole('dialog', { name: 'Remove tides?' });
-    await within(removal).findByRole('button', { name: 'Details' });
-    fireEvent.click(within(removal).getByRole('checkbox'));
-    fireEvent.click(within(removal).getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(invoked('connectors.remove')).toEqual([{ cwd: QUAY, binary: BINARY, name: 'tides', scope: 'user' }]));
-    act(() => held.get('connectors.remove')!(undefined, NOT_REFLECTED));
-    const tides = () => part('connectors').querySelector<HTMLElement>('[data-connector="tides"]')!;
-    await waitFor(() => expect(tides().textContent).toContain('not reflected'));
-    expect(within(part('connectors')).queryByRole('button', { name: 'Reload again' })).toBeNull();
-  });
-
   it('a result whose row has left stands at the head of its kind’s part: an uninstall’s, a removal’s', async () => {
     mountCustomize({ view: 'mine', show: 'all' });
     await drawn();
@@ -470,55 +368,5 @@ describe('My items, All', () => {
     fireEvent.click(within(detail).getByRole('button', { name: /^Back to / }));
     await waitFor(() => expect(document.querySelector('[data-skill-detail]')).toBeNull());
     expect(document.activeElement?.closest('li')).toBe(secondRow);
-  });
-
-  // UX wave U2b, M7 (the execution document, §M, "The switch"; reported point 26 as ruled): the summaries' switch is the
-  // mods list's alone; the same row here is as it was, whatever the row carries.
-  it('the to-human row draws no summaries’ switch here, and is as it was', async () => {
-    mods = [{ ...MOD, summaries: true }];
-    mountCustomize({ view: 'mine', show: 'all' });
-    await drawn();
-    const row = list().querySelector<HTMLElement>('[data-mod-row="maws.to-human"]')!;
-    expect(within(row).getAllByRole('switch').map((control) => control.getAttribute('aria-label'))).toEqual(['To-human in every session']);
-    expect(row.textContent).not.toContain('Summaries on fold lines');
-    expect(row.querySelector('[data-mod-summaries]')).toBeNull();
-  });
-
-  it('beside one skill alone the mods are drawn', async () => {
-    installed = [];
-    skills = [SKILLS[0]!];
-    servers = [];
-    mountCustomize({ view: 'mine', show: 'all' });
-    await waitFor(() => expect(rows()).toEqual(['Mod maws.to-human', 'Skill tide-tables']));
-  });
-
-  it('held open: a sign-in started under Connectors reads its steps on the row under All, and Cancel there reaches it', async () => {
-    const signer = { ...status('quay-signer'), appSessionId: at('quay-signer' as AppSessionId), cwd: QUAY };
-    useSessions.setState({ engine: new Map([[signer.appSessionId, signer]]) });
-    holdReceipt.add('connectors.signIn');
-    mountCustomize({ view: 'mine', show: 'connectors' });
-    fireEvent.click(await within(await found('[data-connector="tides"]')).findByRole('button', { name: 'Sign in to tides' }));
-    await waitFor(() => expect(held.has('connectors.signIn')).toBe(true));
-    const changed = (state: ConnectorSignInChanged['state']) => act(() => heard({ opId: 'op-1', name: 'tides', state, reason: null, message: null, where: null }));
-    changed('starting'); // before the receipt
-    chooseShow('All');
-    await drawn();
-    await act(async () => held.get('connectors.signIn')!());
-    changed('waiting_callback');
-    const row = () => part('connectors').querySelector<HTMLElement>('[data-connector="tides"]')!;
-    await waitFor(() => expect(within(row()).getByText('Finish signing in in your browser…')).toBeTruthy());
-    fireEvent.click(within(row()).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(invoked('connectors.signInCancel')).toEqual([{ opId: 'op-1' }]));
-    chooseShow('Connectors');
-    expect(await screen.findByText('Finish signing in in your browser…')).toBeTruthy();
-  });
-
-  it('a connector’s Sign in works from All', async () => {
-    attachLive();
-    mountCustomize({ view: 'mine', show: 'all' });
-    await drawn();
-    fireEvent.click(await within(part('connectors')).findByRole('button', { name: 'Sign in to tides' }));
-    await waitFor(() => expect(invoked('connectors.signIn')).toHaveLength(1));
-    expect(invoked('connectors.signIn')).toEqual([{ name: 'tides', scope: 'user', cwd: QUAY, path: TIDES.path, appSessionId: 'quay-live' }]); // the session's local id: the command is this Mac's
   });
 });

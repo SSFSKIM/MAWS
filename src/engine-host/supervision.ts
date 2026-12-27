@@ -40,7 +40,6 @@ import type { SupervisorStatus } from '@shared/ipc/schema/host';
 import type { IdleCollector } from '@shared/host/idle-collect';
 import { isIdleRow, turnUnderWay } from './budget';
 import { HANDOVER_GRACE_MS, HandoverDrain, type DrainingRow } from './handover';
-import type { HandoverRace } from './e2e-handover-race';
 import type { PluginsRunner } from './plugins/runner';
 import type { ProcessTable } from './process-table';
 import type { MachineRole } from './role';
@@ -85,8 +84,6 @@ export interface SupervisionDeps {
   // dataset refreshes, whose connector leg runs only on a ready host); their calls answer, and the drain waits for that
   handingOver?(): void;
   stopIndexStore?(): Promise<void>; // SB-17: one writer across the handover; bounded by the store
-  // P5 O16 M3c fix wave 2: the e2e's race into a deferred handover (e2e-handover-race.ts), under MAWS_E2E alone
-  e2eRace?: HandoverRace;
   // MAWS #974 (spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): false where the daemon that spawned this host said it runs no
   // idle release (a private daemon's); absent, it runs
   idleRelease?: boolean;
@@ -112,7 +109,6 @@ export class Supervision {
   private adopting: boolean; // P5 O16 M3b: a detached host's start-up adoptions have not ended (the crash toast's count waits)
   private drain: HandoverDrain | null = null; // P5 O16 M3b: armed once, for the host's remaining life
   private detached = false; // P5 O16 M3c fix wave 2: the drain settled and every row's detach ended
-  private racing = false; // P5 O16 M3c fix wave 2: the e2e race has run (or runs) for the first ask
   private answering = 0; // P5 O16 M3b: `host.handover` answers not yet posted; the exit waits for them
   private serving: boolean; // a utility host serves from its register, a detached one from `started`
   private settled: boolean; // the startup gate resolved or rejected
@@ -162,17 +158,8 @@ export class Supervision {
       if (this.deps.mode !== 'detached') throw new HostCommandError({ code: 'internal', message: 'the handover is the detached supervisor’s; a utility host ends with the app' });
       this.answering += 1;
       try {
-        let grace = graceMs ?? HANDOVER_GRACE_MS;
-        const race = this.drain === null && !this.racing ? this.deps.e2eRace : undefined; // fix wave 2: the first ask's alone
-        if (race) {
-          this.racing = true;
-          this.deps.log('e2e: the handover waits for a call to start before its freeze');
-          const waited = await race(() => this.delivering(this.deps.table.list()).inFlight, () => this.drain !== null);
-          this.deps.log(`e2e: the race ended after ${waited} ms, ${this.delivering(this.deps.table.list()).inFlight} calls in flight`);
-          grace = Math.max(0, grace - waited);
-        }
         const drain = this.armHandover();
-        const settled = drain.settled || (await drain.settledWithin(grace));
+        const settled = drain.settled || (await drain.settledWithin(graceMs ?? HANDOVER_GRACE_MS));
         if (settled) return { state: 'detaching' as const };
         const inFlight = drain.inFlight();
         const tool = drain.tool(); // P5 O16 M3c fix wave 2

@@ -211,7 +211,7 @@ export function diffViewHunks(file: { path: string; oldPath: string | null; hunk
 }
 
 // A cheap signature of a file's hunks (FNV-1a over the text), so a viewed mark can tell the hunks changed since.
-export function hunksSignature(hunks: readonly string[]): string {
+function hunksSignature(hunks: readonly string[]): string {
   let hash = 0x811c9dc5;
   for (const hunk of hunks) {
     for (let i = 0; i < hunk.length; i++) {
@@ -364,7 +364,7 @@ export const viewedSignature = (file: Pick<ReviewFile, 'kind' | 'header'>, hunks
 export function latestTurnWithFiles(rows: readonly Row[]): TurnId | null {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if (row.kind === 'divider' && (row.files?.length ?? 0) > 0) return row.turnId;
+    if (row.kind === 'divider' && ((row.files?.length ?? 0) > 0 || row.partial?.edits === true /* RW5: Review reads it whole */)) return row.turnId;
   }
   return null;
 }

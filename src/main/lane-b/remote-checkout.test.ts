@@ -197,6 +197,18 @@ describe('the checkout feed', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(l.link.open()).toHaveLength(1);
   });
+
+  it('opens a feed ended while the machine went away once it is back, not before', async () => {
+    const l = lab();
+    l.checkout.open(l.link, APP);
+    l.opened();
+    l.link.set('down');
+    l.feed().sink.ended('unavailable');
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(l.link.open()).toEqual([]);
+    l.link.set('up');
+    expect(l.link.open()).toHaveLength(1);
+  });
 });
 
 describe('the watches across a reopening', () => {

@@ -34,7 +34,7 @@ const CAPTURE_CONCURRENCY = 2;
 const CONSOLE_ERRORS_MAX = 20;
 const CONSOLE_ERROR_CHARS = 500;
 
-export interface CaptureDeps {
+interface CaptureDeps {
   content: ContentLookup; // the host's `artifacts.content`, as the scheme resolves through it
   env: SeamEnv;
 }

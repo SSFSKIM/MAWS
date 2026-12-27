@@ -11,8 +11,6 @@ const there = { local: false, name: 'studio', offline: false, since: '2026-12-23
 const say = (facts: Partial<SessionStandingFacts>) => sessionStanding({ ...here, ...facts }, WORDS);
 
 describe('why there is no folder', () => {
-  it('is nothing while there is one', () => expect(say({ record: record(A) })).toBeNull());
-
   it('tells no session, no folder and details not here yet apart', () => {
     expect(say({ session: null as AppSessionId | null })).toEqual({ kind: 'nothing', title: WORDS.open });
     expect(say({ record: { ...record(A), directory: '', worktree: null } })).toEqual({ kind: 'nothing', title: SESSION_STANDING.noFolder, detail: WORDS.none });

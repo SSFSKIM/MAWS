@@ -70,9 +70,10 @@ export type PlaneAContext = {
 type Entry = { seq: number; kind: 'snap' | 'ev'; body: unknown; bytes: number };
 /**
  * A cards subscription: its epoch and last seq, the pending set the device will hold once what is queued arrives
- * (`sent`), and whether its stream was dropped for the whole set, owed when credit comes (`stale`).
+ * (`sent`), whether its stream was dropped for the whole set, owed when credit comes (`stale`), and whether it is owed a
+ * ready mark (RW4), sent after the whole set.
  */
-type Card = { epoch: string; seq: number; sent: string; stale: boolean };
+type Card = { epoch: string; seq: number; sent: string; stale: boolean; owes: boolean };
 
 class Upstream {
   readonly epoch = randomBytes(16).toString('base64url');
@@ -148,7 +149,7 @@ export class PlaneA implements Plane<SessionSubscription> {
 
   open(sub: SessionSubscription): void {
     if (sub.view === 'cards') return this.#openCards(sub);
-    if (!this.#ctx.connected()) return sub.end('unavailable');
+    if (!this.#ctx.connected()) return sub.end('unavailable', 'service');
     const cursor = sub.cursor;
     const up = cursor === null ? undefined : this.#upstreams.get(cursor.epoch);
     if (cursor !== null && up !== undefined) {
@@ -163,6 +164,7 @@ export class PlaneA implements Plane<SessionSubscription> {
           this.#attach(up, sub);
           sub.subbed('replay', { epoch: up.epoch, seq: cursor.seq });
           for (const entry of [...up.ring]) if (entry.seq > cursor.seq && up.sub === sub) this.#emit(up, entry);
+          this.#ready(up);
           return;
         }
         this.#drop(up);
@@ -231,8 +233,14 @@ export class PlaneA implements Plane<SessionSubscription> {
       const sub = up.sub;
       if (sub !== null) {
         this.#detach(up);
-        sub.end('unavailable');
+        sub.end('unavailable', 'service');
       }
+    }
+    // A cards view has no upstream: it stands, told that nothing vouches for it until sminos restates its set.
+    for (const [sub, card] of this.#cards) {
+      if (sub.ended) continue;
+      card.owes = true;
+      sub.stalled();
     }
   }
 
@@ -245,7 +253,7 @@ export class PlaneA implements Plane<SessionSubscription> {
 
   #openCards(sub: SessionSubscription): void {
     const epoch = randomBytes(16).toString('base64url');
-    const card: Card = { epoch, seq: 0, sent: '', stale: false };
+    const card: Card = { epoch, seq: 0, sent: '', stale: false, owes: true };
     this.#cards.set(sub, card);
     // Room again (credit came, the stream drained, a hold ended): a stale view gets its whole set.
     sub.onRoom = () => {
@@ -263,9 +271,14 @@ export class PlaneA implements Plane<SessionSubscription> {
     card.stale = false;
     const body = this.#cardBody(sub);
     const text = JSON.stringify(body);
-    if (text === card.sent) return;
-    card.sent = text;
-    sub.snap({ epoch: card.epoch, seq: card.seq }, body, 'cards');
+    const at = { epoch: card.epoch, seq: card.seq };
+    if (text !== card.sent) {
+      card.sent = text;
+      sub.snap(at, body, 'cards');
+    }
+    if (!card.owes || !this.#ctx.connected()) return;
+    card.owes = false;
+    sub.ready(at);
   }
 
   /**
@@ -298,6 +311,7 @@ export class PlaneA implements Plane<SessionSubscription> {
       sub.clear();
       card.sent = '';
       card.stale = true;
+      card.owes = true;
       return;
     }
     sub.ev({ epoch: card.epoch, seq: ++card.seq }, m);
@@ -317,7 +331,7 @@ export class PlaneA implements Plane<SessionSubscription> {
   /** A fresh upstream subscription for `sub`, answered `snapshot` at its new epoch. */
   #fresh(sub: SessionSubscription): void {
     const member = this.#ctx.member(sub.session.id);
-    if (member === null || member.lane !== 'A') return sub.end('unavailable');
+    if (member === null || member.lane !== 'A') return sub.end('unavailable', 'not-running');
     const up = new Upstream(sub.session.id, member.project, sub.who, sub.agentId);
     this.#upstreams.set(up.epoch, up);
     this.#attach(up, sub);
@@ -366,12 +380,21 @@ export class PlaneA implements Plane<SessionSubscription> {
     if (m.kind !== 'snapshot') return;
     up.snapshot = true;
     this.#add(up, 'snap', m);
-    if (up.agentId !== null) return;
+    if (up.agentId !== null) return this.#ready(up);
     // What is pending now (sminos's snapshot carries none), then what came before the snapshot.
     for (const raised of this.pending.of(up.session)) {
       this.#add(up, 'ev', { project: up.project, machine: m.machine, session: up.session, kind: 'raised', sub: null, n: null, body: raised });
     }
     for (const early of up.early.splice(0)) if (early.kind !== 'raised' && early.kind !== 'settled') this.#add(up, 'ev', early);
+    this.#ready(up);
+  }
+
+  /**
+   * RW4: its subscription stands current at the last message numbered: the snapshot, the requests waiting on it and what
+   * came before it all went (a resume before the snapshot came waits for it).
+   */
+  #ready(up: Upstream): void {
+    if (up.snapshot) up.sub?.ready({ epoch: up.epoch, seq: up.next - 1 });
   }
 
   /** Numbers a message into the upstream's ring and sends it on to its subscription. */

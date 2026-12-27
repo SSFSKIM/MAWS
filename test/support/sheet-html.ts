@@ -23,7 +23,7 @@ export const MOCKUP_RAN = { sidebar: '#rows > *', tabs: '[role="tab"]', dashboar
 export const MOCKUP_TITLES = Object.values(MOCKUPS).map((html) => /<title>([^<]+)<\/title>/.exec(html)![1]!);
 
 /** A Markdown preview and a context, each holding a block of HTML, which a surface draws as its text. */
-export const MARKDOWN_BLOCK = '<div id="markdown-block" style="color: red">a block in Markdown</div>';
+const MARKDOWN_BLOCK = '<div id="markdown-block" style="color: red">a block in Markdown</div>';
 export const CONTEXT_BLOCK = '<div id="context-block"><script>window.__contextRan = 1</script>a block in the context</div>';
 
 type Stored = Record<string, unknown>;
@@ -63,30 +63,6 @@ export const dashboardQuestion = (n = 2): Stored =>
       { label: 'Chart first', description: 'The month’s chart, then the table', recommended: true, preview: MOCKUPS.dashboard, previewFormat: 'html' },
       { label: 'Table first', description: 'The table alone, as today' },
     ],
-  });
-
-/**
- * The timing question (M4's figure, §I7): the three mockups as its three options, so a pick of any one shows a preview of
- * another label and makes that option's frame anew (a pick of an option with no preview would keep the recommended one's).
- */
-export const timingQuestion = (n: number): Stored =>
-  stored(n, {
-    header: 'Timing',
-    question: 'Which of the three should the first screen be?',
-    options: [
-      { label: 'Sidebar', recommended: true, preview: MOCKUPS.sidebar, previewFormat: 'html' },
-      { label: 'Tabs', preview: MOCKUPS.tabs, previewFormat: 'html' },
-      { label: 'Dashboard', preview: MOCKUPS.dashboard, previewFormat: 'html' },
-    ],
-  });
-
-/** A question of plain options whose context is long, to stand below a preview and scroll it away. */
-export const longQuestion = (n: number): Stored =>
-  stored(n, {
-    header: `Part ${n}`,
-    question: `Which way should part ${n} go?`,
-    context: Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of part ${n}, which says nothing that matters here.`).join('\n\n'),
-    options: [{ label: `Way ${n}a`, recommended: true }, { label: `Way ${n}b` }],
   });
 
 /** The address a reporting preview posts with no press, a moment after its first press. */

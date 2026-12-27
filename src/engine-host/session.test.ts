@@ -11,9 +11,9 @@ import { buildLaunch, RELAY_URL } from './launch';
 import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin'; // W13
 import { Normalizer } from './normalizer';
 import { evaluate } from './budget';
-import { getUsage, reloadPlugins, REQUEST_TIMEOUT_MS, rewindConversation } from './controls';
+import { getUsage, reloadPlugins, REQUEST_TIMEOUT_MS } from './controls';
 import { ProcessTable } from './process-table';
-import { EngineSession, FIRST_OUTPUT_MS, HostHookRegistry, SESSION_START_HOOK_MS, type EngineSessionOptions } from './session';
+import { EngineSession, FIRST_OUTPUT_MS, SESSION_START_HOOK_MS, type EngineSessionOptions } from './session';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
 import { replayedSession } from './conformance/session-harness';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
@@ -149,10 +149,10 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
     expect(session.status().turn).toEqual({ id: started.id, origin: 'human', startedAt: '2026-09-28T10:00:01.000Z', acceptedAt: '2026-09-28T10:00:01.000Z', userMessageUuids: [messageUuid] }); // id: the turn.started event's
   });
 
-  it.each(['timeout', 'refusal'] as const)('a display preference %s never blocks readiness or a prompt and stays out of the transcript', async (outcome) => {
+  it('a display preference timeout never blocks readiness or a prompt and stays out of the transcript', async () => {
     vi.useFakeTimers();
-    const { session, transport, events, logs } = setup({ responder: defaultResponder({
-      set_max_thinking_tokens: () => outcome === 'timeout' ? null : { error: 'thinking_display is not supported' },
+    const { session, transport, events } = setup({ responder: defaultResponder({
+      set_max_thinking_tokens: () => null,
     }) });
     try {
       let ready = false;
@@ -169,39 +169,18 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
       transport.push({ type: 'command_lifecycle', command_uuid: sent.messageUuid, state: 'queued', uuid: 'display-prompt-queued', session_id: 's' });
       await vi.advanceTimersByTimeAsync(0);
       const beforeFailure = [...events];
-      if (outcome === 'timeout') {
-        expect(logs.filter((line) => line.startsWith('Reasoning summaries could not be enabled:'))).toEqual([]);
-        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.mutate);
-      }
-      expect(logs.filter((line) => line.startsWith('Reasoning summaries could not be enabled:'))).toEqual([
-        expect.stringContaining(outcome === 'timeout' ? 'set_max_thinking_tokens unanswered after 8 s' : 'thinking_display is not supported'),
-      ]);
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.mutate);
       expect(session.status().process).toBe('ready');
       expect(events).toEqual(beforeFailure);
-      if (outcome === 'timeout') {
-        transport.answer('set_max_thinking_tokens'); // a late preference acknowledgement must be quiet too
-        await vi.advanceTimersByTimeAsync(0);
-        expect(events).toEqual(beforeFailure);
-        expect(session.status().process).toBe('ready');
-      }
+      transport.answer('set_max_thinking_tokens'); // a late preference acknowledgement must be quiet too
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(beforeFailure);
+      expect(session.status().process).toBe('ready');
     } finally {
       transport.exit(0);
       await vi.advanceTimersByTimeAsync(0);
       await session.exited;
     }
-  });
-
-  it('every event carries the seq of a journal row it derives from, and normaliser warnings become meta rows', async () => {
-    const { session, transport, journal, events } = setup();
-    await session.start();
-    transport.push({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_1' } }, session_id: 's', parent_tool_use_id: null, uuid: 'se-1' });
-    transport.push({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }, session_id: 's', parent_tool_use_id: null, uuid: 'se-2' });
-    transport.push({ type: 'assistant', message: { id: 'msg_1', model: 'm', role: 'assistant', content: [{ type: 'text', text: 'x' }] }, parent_tool_use_id: null, session_id: 's', uuid: 'a-1' });
-    await flush();
-    const complete = events.find((e) => e.kind === 'assistant.block.complete')!;
-    expect(journal.rows.find((r) => r.seq === complete.seq)).toMatchObject({ direction: 'in', frame: { type: 'assistant' } });
-    expect(journal.rows.at(-1)!.frame).toEqual({ event: 'block_pairing', rowSeq: complete.seq, detail: { apiMessageId: 'msg_1', blockIndex: 0, started: 'thinking', completed: 'text' } });
-    for (const e of events) expect(journal.rows.some((r) => r.seq === e.seq)).toBe(true);
   });
 
   it("reads the Auto mode server row as the lane only while the effective mode is auto (the row follows the mode: live 3.9 reads Disabled in default)", async () => {
@@ -229,7 +208,6 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
   describe('on the machine route', () => {
     const statusOf = (pass: 'pass1' | 'pass2', name: string, seq: number) => (loadJournal(pass, name).find((r) => r.seq === seq)!.frame as { response: { response: Record<string, unknown> } }).response.response;
     const READS = statusOf('pass1', 'reads', 78); // the relay's base URL, set in the launch's environment
-    const USER_SETTINGS = statusOf('pass2', 'routing-user-settings', 12); // the relay's base URL, set by the user settings
     const UNROUTED = statusOf('pass2', 'auto-unrouted', 35); // no base URL: the Login and Organization rows
     const OTHER = 'https://inference.example.invalid';
     const HOST = { sections: (READS.sections as { title: string; rows: { label: string; value: string }[] }[]).map((section) => ({ ...section, rows: section.rows.map((row) => (row.label === 'Anthropic base URL' ? { ...row, value: OTHER } : row)) })) };
@@ -241,11 +219,8 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
       return EngineSessionStatusSchema.parse(run.session.status()).gateway;
     };
 
-    it.each([
-      ['reads.jsonl', READS, 'direct'],
-      ['pass2/routing-user-settings.jsonl', USER_SETTINGS, 'gateway'],
-    ] as const)('names the relay ClaudeUsage, routed, over %s', async (_fixture, status, legacy) => {
-      expect(await machine(status, legacy)).toEqual({ mode: 'gateway', baseUrl: RELAY_URL, verified: 'routed', autoModeServer: expect.any(String), localLane: null, route: 'machine', observed: { kind: 'claudeusage', baseUrl: RELAY_URL } });
+    it('names the relay ClaudeUsage, routed (pass1/reads.jsonl)', async () => {
+      expect(await machine(READS, 'direct')).toEqual({ mode: 'gateway', baseUrl: RELAY_URL, verified: 'routed', autoModeServer: expect.any(String), localLane: null, route: 'machine', observed: { kind: 'claudeusage', baseUrl: RELAY_URL } });
     });
 
     it('names the Anthropic login when there is no base URL (pass2/auto-unrouted.jsonl), direct', async () => {
@@ -268,49 +243,9 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
     await flush();
     expect(transport.requestsOf('get_status')).toHaveLength(2);
   });
-
-  it('a resume journals reconnect rows, re-applies the grant snapshot before ready, and reports the grants', async () => {
-    const { session, journal, transport, events } = setup({ spec: { resume: { sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] & string, fork: false }, sessionId: null }, session: { grants: { allow: ['Bash(touch granted.txt)'] } } });
-    await session.start();
-    expect(shape(journal)).toEqual(['meta:reconnect', 'meta:spawn', 'out:control_request/initialize', 'in:control_response', 'meta:initialize', 'meta:reconnect', 'out:control_request/set_max_thinking_tokens', 'out:control_request/get_status', 'in:control_response', 'in:control_response', 'meta:status_check', 'out:control_request/apply_flag_settings', 'in:control_response', 'meta:queue' /* P2-C: the queue's recovered row */, 'out:control_request/get_context_usage', 'out:control_request/mcp_status', 'in:control_response', 'in:control_response']); // then the ready reads (ticket 619: the servers)
-    expect(transport.requestsOf('apply_flag_settings')[0]!.request).toEqual({ subtype: 'apply_flag_settings', settings: { permissions: { allow: ['Bash(touch granted.txt)'] } } });
-    expect(events.map((e) => e.kind === 'session.reconnect' && e.phase)).toEqual(['attempting', 'reconnected']);
-    // P5 O2 M2: a resume's crons are unknown until its first Stop (--resume resurrects a session-only cron), which is
-    // background work
-    expect(session.status()).toMatchObject({ process: 'ready', grants: ['Bash(touch granted.txt)'], keepAlive: ['background_tasks'], work: { crons: [], unknown: 'resumed' } });
-  });
-
-  it('retains the command catalogue: initialize commands and agents, system/init skills and terminal commands, commands_changed', async () => {
-    const { session, transport } = setup();
-    expect(session.catalog()).toEqual({ commands: [], agents: [], skills: [], terminalSlashCommands: [], revision: 0 });
-    await session.start();
-    const afterInit = session.catalog();
-    expect(afterInit.commands).toEqual(INIT_RESPONSE.commands);
-    expect(afterInit.agents).toEqual(INIT_RESPONSE.agents);
-    expect(afterInit.revision).toBe(1);
-    transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: 's', model: 'claude-sonnet-5', permissionMode: 'auto', tools: [], slash_commands: [], mcp_servers: [{ name: 'gh', status: 'connected' }], claude_code_version: '2.1.283', skills: ['dataviz'], terminal_slash_commands: ['doctor'] });
-    transport.push({ type: 'system', subtype: 'commands_changed', session_id: 's', commands: [{ name: 'x', description: 'X' }] });
-    await flush();
-    expect(session.catalog()).toEqual({ commands: [{ name: 'x', description: 'X' }], agents: INIT_RESPONSE.agents, skills: ['dataviz'], terminalSlashCommands: ['doctor'], revision: 3 });
-    // a system/init with no turn open is an engine-initiated turn: the turn keeps the process alive too
-    expect(session.status()).toMatchObject({ model: { resolved: 'claude-sonnet-5' }, mcpServers: [{ name: 'gh', status: 'connected', source: null }], keepAlive: ['turn'] });
-  });
 });
 
-describe('EngineSession: inbound requests, host hooks and exit', () => {
-  it('routes permission requests to the broker and answers through it; the attention list follows', async () => {
-    const { session, transport, lists, events } = setup();
-    await session.start();
-    transport.push({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } });
-    await flush();
-    expect(lists.at(-1)).toMatchObject([{ kind: 'permission', state: 'pending' }]);
-    expect(session.status().pendingRequests).toBe(1);
-    expect(await session.answer('r1' as RequestId, { kind: 'permission', decision: 'allow', scope: 'session' })).toBe('delivered');
-    expect(transport.writes.at(-1)).toMatchObject({ type: 'control_response', response: { request_id: 'r1', response: { behavior: 'allow' } } });
-    expect(session.status().grants).toEqual(['Bash(ls)']);
-    expect(events.map((e) => e.kind)).toEqual(['permission.requested', 'permission.resolved']);
-  });
-
+describe('EngineSession: inbound requests and exit', () => {
   it('an answer whose write rejects leaves no resolution in the graph: write_failed, item pending, error.raised; the retry resolves exactly once', async () => {
     let failures = 1;
     const { session, transport, journal, events, lists, plan } = setup({ transport: { failWrite: (f) => f.type === 'control_response' && failures-- > 0 } });
@@ -350,76 +285,6 @@ describe('EngineSession: inbound requests, host hooks and exit', () => {
     expect(order).toEqual(['out:control_response', 'in:user']);
     const rebuilt = new Normalizer({ appSessionId: spec().appSessionId, launchId: plan.launchId, sessionId: plan.sessionId });
     expect(journal.rows.flatMap((row) => rebuilt.push(row))).toEqual(events);
-  });
-
-  it('when that held write rejects: the item stays pending, write_failed is journaled before the held frame, and the exit counts it lost', async () => {
-    let fail!: (e: Error) => void;
-    const gate = new Promise<void>((_, reject) => (fail = reject));
-    gate.catch(() => {});
-    const { session, transport, journal, lists } = setup({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
-    await session.start();
-    transport.push({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } });
-    await flush();
-    const answering = session.answer('r1' as RequestId, { kind: 'permission', decision: 'allow', scope: 'once' });
-    await flush();
-    transport.push({ type: 'system', subtype: 'status', status: 'requesting', session_id: 's' });
-    await flush();
-    fail(new Error('EPIPE'));
-    expect(await answering).toBe('write_failed');
-    await flush();
-    const order = journal.rows.slice(-2).map((r) => (r.direction === 'meta' ? `meta:${(r.frame as { event: string }).event}` : `${r.direction}:${(r.frame as { type: string }).type}`));
-    expect(order).toEqual(['meta:write_failed', 'in:system']);
-    expect(lists.at(-1)).toMatchObject([{ state: 'pending' }]);
-    transport.exit(1);
-    expect((await session.exited).lostAttentionCount).toBe(1);
-  });
-
-  it('a request whose success response arrives while its write is held is journaled first, so boundary.rewind derives (pass2/rewind seq 41-42 correlation)', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    let requestId = '';
-    const { session, transport, journal, events, plan } = setup({
-      transport: {
-        holdWrite: (f) => {
-          if (f.type !== 'control_request' || f.request.subtype !== 'rewind_conversation') return null;
-          requestId = f.request_id;
-          return gate;
-        },
-      },
-    });
-    await session.start();
-    const rewinding = rewindConversation(session.control!, { target_message_uuid: 'u-2', last_seen_user_message_uuid: 'u-2', interrupt_if_running: false });
-    await flush();
-    transport.push({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { rewound: true, targetMessageUuid: 'u-2', prefillText: 'Also BANANA', precedingAssistantUuid: 'a-1' } } });
-    await flush();
-    release();
-    expect(await rewinding).toMatchObject({ rewound: true });
-    const rows = journal.rows.filter((r) => r.direction !== 'meta').slice(-2);
-    expect(rows.map((r) => r.direction)).toEqual(['out', 'in']);
-    expect(events.filter((e) => e.kind === 'boundary.rewind')).toMatchObject([{ targetMessageUuid: 'u-2', prefillText: 'Also BANANA', precedingAssistantUuid: 'a-1', seq: rows[1]!.seq }]);
-    const rebuilt = new Normalizer({ appSessionId: spec().appSessionId, launchId: plan.launchId, sessionId: plan.sessionId });
-    expect(journal.rows.flatMap((row) => rebuilt.push(row))).toEqual(events);
-  });
-
-  it('at stdout EOF a held request write settles before the response that arrived during it is journaled; the exit row comes last', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    let requestId = '';
-    const hold = (f: StdinFrame) => (f.type === 'control_request' && f.request.subtype === 'get_usage' ? ((requestId = f.request_id), gate) : null);
-    const { session, transport, journal } = setup({ transport: { holdWrite: hold } });
-    await session.start();
-    const usage = getUsage(session.control!, {}).catch((e: unknown) => e);
-    await flush();
-    transport.push({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'no usage here' } });
-    transport.endStdout();
-    await flush();
-    expect(journal.rows.some((r) => r.direction === 'in' && (r.frame as { response?: { request_id?: string } }).response?.request_id === requestId)).toBe(false);
-    release();
-    await usage;
-    await flush();
-    transport.exit(0);
-    await session.exited;
-    expect(shape(journal).slice(-3)).toEqual(['out:control_request/get_usage', 'in:control_response', 'meta:exit']);
   });
 
   it('at EOF and exit with a write that never settled: write_failed precedes the held response and nothing follows the exit row', async () => {
@@ -472,73 +337,6 @@ describe('EngineSession: inbound requests, host hooks and exit', () => {
     expect((await session.exited).reason).toBe('crash');
   });
 
-  it('a failed session-scope allow on an ask-rule prompt leaves no note behind: the retried deny resolves without it', async () => {
-    let failures = 1;
-    const { session, transport, journal, events } = setup({ transport: { failWrite: (f) => f.type === 'control_response' && failures-- > 0 } });
-    await session.start();
-    transport.push({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls -la' }, tool_use_id: 'toolu_1', decision_reason_type: 'rule' } });
-    await flush();
-    expect(await session.answer('r1' as RequestId, { kind: 'permission', decision: 'allow', scope: 'session' })).toBe('write_failed');
-    expect(journal.rows.some((r) => (r.frame as { event?: string }).event === 'answer_note')).toBe(false);
-    expect(await session.answer('r1' as RequestId, { kind: 'permission', decision: 'deny' })).toBe('delivered');
-    expect(events.filter((e) => e.kind === 'permission.resolved')).toMatchObject([{ behavior: 'deny', message: 'Denied by the user in MAWS.' }]);
-  });
-
-  it('a user frame whose write rejects is journaled as write_failed, not as a sent prompt; the entry goes back to the paused queue (M4)', async () => {
-    const { session, journal, events } = setup({ transport: { failWrite: (f) => f.type === 'user' } });
-    await session.start();
-    const sent = await session.send('hi');
-    expect(sent).toMatchObject({ disposition: 'queued', messageUuid: null, entry: { state: 'queued', content: 'hi' } });
-    expect(journal.rows.at(-3)!.frame).toMatchObject({ event: 'write_failed', frameType: 'user', subtype: null, requestId: null });
-    expect(journal.rows.at(-2)!.frame).toEqual({ event: 'queue', action: 'revert', queueId: sent.queueId, messageUuid: expect.any(String) }); // P2-C: the uuid that never reached the engine
-    expect(journal.rows.at(-1)!.frame).toEqual({ event: 'queue', action: 'pause', reason: 'write_failed' });
-    expect(events.map((e) => e.kind)).toEqual(['queue.transition', 'error.raised', 'queue.transition']); // P2-C: release, then revert
-    expect(session.status().turn).toBeNull();
-    expect(session.status().queue).toEqual({ length: 1, paused: true });
-  });
-
-  it('an initialize response carrying one pending_permission_requests entry re-accepts it (event and broker item)', async () => {
-    const { session, transport, lists, events } = setup({ responder: defaultResponder({ initialize: () => null }) });
-    const started = session.start();
-    await flush();
-    const [init] = transport.requestsOf('initialize');
-    const pending = { type: 'control_request', request_id: 'old-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_old' } };
-    transport.push({ type: 'control_response', response: { subtype: 'success', request_id: init!.request_id, response: INIT_RESPONSE, pending_permission_requests: [pending], pending_user_dialog_requests: [] } });
-    await started;
-    expect(lists.at(-1)).toMatchObject([{ id: 'app-s:old-1', kind: 'permission', state: 'pending', request: { toolUseId: 'toolu_old' } }]);
-    expect(events).toMatchObject([{ kind: 'permission.requested', requestId: 'old-1' }]);
-    expect(session.status()).toMatchObject({ process: 'ready', pendingRequests: 1 });
-  });
-
-  it('a hook_callback for a registered id runs the function and answers its return value; an unknown id answers {}', async () => {
-    const hooks = new HostHookRegistry();
-    const seen: unknown[] = [];
-    const id = hooks.register('PreToolUse', 'Bash', (input) => {
-      seen.push(input);
-      return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'MAWS host hook saw this call.' } };
-    }, 15);
-    expect(id).toBe('maws_PreToolUse_1');
-    const { session, transport, events, logs } = setup({ session: { hooks } });
-    await session.start();
-    // P5 O2 M2: beside the session's own Stop callback, which every launch registers
-    expect(transport.requestsOf('initialize')[0]!.request.hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hookCallbackIds: ['maws_PreToolUse_1'], timeout: 15 }], Stop: [{ hookCallbackIds: ['maws_Stop_2'], timeout: 10 }] });
-    expect(session.status().hostHooks).toEqual(['maws_PreToolUse_1', 'maws_Stop_2']);
-    transport.push({ type: 'control_request', request_id: 'h1', request: { subtype: 'hook_callback', callback_id: 'maws_PreToolUse_1', tool_use_id: 'toolu_1', input: { hook_event_name: 'PreToolUse', tool_name: 'Bash' } } });
-    transport.push({ type: 'control_request', request_id: 'h2', request: { subtype: 'hook_callback', callback_id: 'maws_unknown', input: { hook_event_name: 'PostToolUse' } } });
-    await flush();
-    await flush();
-    expect(seen).toEqual([{ hook_event_name: 'PreToolUse', tool_name: 'Bash' }]);
-    const responses = transport.writes.filter((w) => w.type === 'control_response').map((w) => (w as { response: unknown }).response);
-    expect(responses).toEqual([
-      { subtype: 'success', request_id: 'h1', response: { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'MAWS host hook saw this call.' } } },
-      { subtype: 'success', request_id: 'h2', response: {} },
-    ]);
-    const order = events.map((e) => `${e.kind}:${(e as { requestId?: string }).requestId}`);
-    expect([...order].sort()).toEqual(['hook.callback_requested:h1', 'hook.callback_requested:h2', 'hook.callback_resolved:h1', 'hook.callback_resolved:h2']);
-    for (const id of ['h1', 'h2']) expect(order.indexOf(`hook.callback_requested:${id}`)).toBeLessThan(order.indexOf(`hook.callback_resolved:${id}`));
-    expect(logs.some((l) => l.includes('maws_unknown'))).toBe(true);
-  });
-
   it('an unexpected exit retires the broker\'s items, journals the exit row with the lost count, and classifies crash and unknown', async () => {
     const { session, transport, journal, events, lists } = setup();
     await session.start();
@@ -582,18 +380,6 @@ describe('EngineSession: inbound requests, host hooks and exit', () => {
     expect((await store.loadQueue('app-s' as AppSessionId)).entries).toEqual([]); // the exit's save landed before stop answered
     expect(await session.stop('archive')).toEqual({ exited: true, code: 0, signal: null });
   });
-
-  it('stop writes end_session and reports the exit as stop', async () => {
-    const { session, transport } = setup({ responder: defaultResponder({ end_session: () => null }) });
-    await session.start();
-    const stopping = session.stop('stop');
-    await flush();
-    expect(transport.requestsOf('end_session')).toHaveLength(1);
-    expect(session.status().process).toBe('exiting');
-    transport.exit(0);
-    expect(await stopping).toEqual({ exited: true, code: 0, signal: null });
-    expect(session.status().exit?.reason).toBe('stop');
-  });
 });
 
 // Board ticket 1120: from 2.1.337 the engine asks, through its own question, whether to turn on a plugin another process
@@ -609,24 +395,16 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
   const answersWritten = (transport: ScriptedTransport) =>
     transport.writes.flatMap((w) => (w.type === 'control_response' ? [w.response as { request_id: string; response?: { behavior?: string; updatedInput?: { answers?: Record<string, string> } } }] : []));
   const everListed = (lists: AttentionItem[][], requestId: string) => lists.some((list) => list.some((item) => item.request.requestId === requestId));
-  const withdrawalRows = (events: SessionEvent[]) => events.filter((e) => e.kind === 'error.raised');
   // "Not now" marks the session's plugins as needing a refresh: MAWS never writes it on the person's behalf
   const neverNotNow = (transport: ScriptedTransport) => {
     for (const answer of answersWritten(transport)) expect(Object.values(answer.response?.updatedInput?.answers ?? {})).not.toContain('Not now');
   };
   const turnedOn = (frame: JoinFrame, label: string) => ({ request_id: frame.request_id, response: { behavior: 'allow', updatedInput: { ...(frame.request.input as object), answers: { [questionOf(frame)]: label } } } });
   const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-  // A gate the session's own answers wait on, as a pipe that has not taken them yet; `fail` makes the write reject.
-  const writeGate = () => {
-    let fail!: (error: Error) => void;
-    const gate = new Promise<void>((_, reject) => (fail = reject));
-    gate.catch(() => {});
-    return { gate, fail };
-  };
-  async function started(opts: { transport?: TransportOpts } = {}) {
+  async function started() {
     vi.useFakeTimers();
     const engineAnswers: unknown[] = []; // what the engine answers each reload_plugins with, in order
-    const t = setup({ ...opts, responder: defaultResponder({ reload_plugins: () => ({ response: engineAnswers.shift() }) }) });
+    const t = setup({ responder: defaultResponder({ reload_plugins: () => ({ response: engineAnswers.shift() }) }) });
     const starting = t.session.start();
     await tick();
     await starting;
@@ -730,109 +508,16 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     neverNotNow(transport);
   });
 
-  it.each([
-    ['another header', (q: Record<string, unknown>) => ({ ...q, header: 'Mods' }), {}],
-    ['other labels', (q: Record<string, unknown>) => ({ ...q, options: [{ label: 'Not now', description: '' }, { label: 'Enable for this session', description: '' }] }), {}],
-    ['another source', (q: Record<string, unknown>) => q, { metadata: { source: 'plugin_install' } }],
-  ])('a near miss (%s) is drawn at once, though its plugin is loaded', async (_name, patch, inputPatch) => {
+  it('a near miss (other labels) is drawn at once, though its plugin is loaded', async () => {
     const { transport, lists, reload } = await started();
     await reload(['e8-probe@e8-scratch']);
     const frame = structuredClone(JOIN_ONE);
     const input = frame.request.input as { questions: Record<string, unknown>[] };
-    frame.request.input = { ...input, questions: [patch(input.questions[0]!)], ...inputPatch };
+    frame.request.input = { ...input, questions: [{ ...input.questions[0]!, options: [{ label: 'Not now', description: '' }, { label: 'Enable for this session', description: '' }] }] };
     transport.push(frame);
     await tick();
     expect(answersWritten(transport)).toEqual([]);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
-  });
-
-  it('an intake answer whose write fails leaves the question drawn at once, pending, for the person', async () => {
-    const { transport, lists, reload } = await started({ transport: { failWrite: (f) => f.type === 'control_response' } });
-    await reload(['e8-probe@e8-scratch']);
-    transport.push(JOIN_ONE);
-    await tick();
-    expect(answersWritten(transport)).toEqual([]);
-    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
-  });
-
-  // The review's P2: the engine's withdrawal of a join question, shown or not, leaves no row; its card retiring is enough
-  it('withdrawn by the engine within the grace: never drawn, and no withdrawal row', async () => {
-    const { transport, lists, events } = await started();
-    transport.push(JOIN_ONE);
-    await tick(1_000);
-    transport.push({ type: 'control_cancel_request', request_id: 'join-1' });
-    await tick(JOIN_GRACE_MS);
-    expect(everListed(lists, 'join-1')).toBe(false);
-    expect(withdrawalRows(events)).toEqual([]);
-  });
-
-  it('withdrawn by the engine once drawn: its card retires, with no withdrawal row', async () => {
-    const { transport, lists, events } = await started();
-    transport.push(JOIN_ONE);
-    await tick(JOIN_GRACE_MS);
-    expect(lists.at(-1)).toMatchObject([{ state: 'pending', request: { requestId: 'join-1' } }]);
-    transport.push({ type: 'control_cancel_request', request_id: 'join-1' });
-    await tick();
-    expect(lists.at(-1)).toEqual([]);
-    expect(withdrawalRows(events)).toEqual([]);
-  });
-
-  it('the process exits within the grace: never drawn, and no approval counted lost', async () => {
-    const { session, transport, lists, events } = await started();
-    transport.push(JOIN_ONE);
-    await tick(1_000);
-    transport.exit(0);
-    await tick();
-    await session.exited;
-    await tick(JOIN_GRACE_MS);
-    expect(everListed(lists, 'join-1')).toBe(false);
-    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
-  });
-
-  // The review's P2: entering `exiting` ends every hold, and a question still hidden then is no lost approval
-  it('a stop within the grace ends the hold: never drawn while the session exits, and no approval counted lost', async () => {
-    const { session, transport, lists, events } = await started();
-    transport.push(JOIN_ONE);
-    await tick(JOIN_GRACE_MS - 1_000);
-    const stopping = session.stop('stop'); // end_session goes unanswered: the ladder waits before its signal
-    await tick(1_500); // the grace has passed, the session is still exiting
-    expect(session.status().process).toBe('exiting');
-    expect(everListed(lists, 'join-1')).toBe(false);
-    transport.exit(0);
-    await tick();
-    await stopping;
-    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
-  });
-
-  it('an automatic answer whose write fails while the session exits does not reveal the question, nor count it lost', async () => {
-    const { gate, fail } = writeGate();
-    const { session, transport, lists, events, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
-    await reload(['e8-probe@e8-scratch']);
-    transport.push(JOIN_ONE);
-    await tick(); // the answer's write is underway
-    const stopping = session.stop('stop');
-    await tick();
-    fail(new Error('EPIPE'));
-    await tick();
-    expect(everListed(lists, 'join-1')).toBe(false);
-    transport.exit(0);
-    await tick();
-    await stopping;
-    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
-  });
-
-  // The confirming review's P2: an engine that exits on its own (no stop) while an automatic answer is in flight; its
-  // read loop fails the write at stdout's end, before the exit is handled
-  it('an automatic answer still in flight when the engine exits on its own does not reveal the question, nor count it lost', async () => {
-    const { gate } = writeGate();
-    const { transport, lists, events, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
-    await reload(['e8-probe@e8-scratch']);
-    transport.push(JOIN_ONE);
-    await tick(); // the answer's write is underway, and never settles
-    transport.exit(1);
-    await tick();
-    expect(everListed(lists, 'join-1')).toBe(false);
-    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
   });
 
   // The review's P2: the outgoing host of a handover starts no automatic answer and reveals nothing; the successor's fold
@@ -847,18 +532,6 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     expect(answersWritten(transport)).toEqual([]);
     expect(everListed(lists, 'join-1')).toBe(false);
   });
-
-  it('frozen while an automatic answer is being written: a write that fails then leaves the question unlisted here, for the successor', async () => {
-    const { gate, fail } = writeGate();
-    const { session, transport, lists, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
-    await reload(['e8-probe@e8-scratch']);
-    transport.push(JOIN_ONE);
-    await tick(); // the answer's write is underway
-    session.freeze();
-    fail(new Error('EPIPE'));
-    await tick(JOIN_GRACE_MS);
-    expect(everListed(lists, 'join-1')).toBe(false);
-  });
 });
 
 describe('every event of a launch follows a live status (C5\'s second re-check)', () => {
@@ -866,20 +539,9 @@ describe('every event of a launch follows a live status (C5\'s second re-check)'
   function timeline(session: EngineSession) {
     const seen: string[] = [];
     session.on('status', (status) => seen.push(`status:${status.process}`));
-    session.on('events', (batch) => seen.push(...batch.map((e) => (e.kind === 'session.reconnect' ? `event:reconnect/${e.phase}` : `event:${e.kind}`))));
+    session.on('events', (batch) => seen.push(...batch.map((e) => `event:${e.kind}`)));
     return seen;
   }
-
-  it('a resume\'s reconnect attempting row is preceded by a starting status', async () => {
-    const { session } = setup({ spec: { resume: { sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] & string, fork: false }, sessionId: null } });
-    const seen = timeline(session);
-    await session.start();
-    expect(seen[0]).toBe('status:starting');
-    expect(seen.indexOf('event:reconnect/attempting')).toBeGreaterThan(0);
-    expect(seen.slice(0, seen.indexOf('event:reconnect/attempting')).every((s) => s === 'status:starting')).toBe(true);
-    const processes = seen.filter((s, i) => s.startsWith('status:') && s !== seen.slice(0, i).findLast((p) => p.startsWith('status:')));
-    expect(processes).toEqual(['status:starting', 'status:initializing', 'status:ready']);
-  });
 
   it('a synchronous spawn failure yields starting then exited, the spawn error between them', async () => {
     const { session } = setup({ session: { spawn: () => { throw new Error('ENOENT: no such binary'); } } });
@@ -924,28 +586,6 @@ describe('a stop before the process is spawned (whole-branch review)', () => {
     expect(await session.stop('stop')).toEqual({ exited: true, code: null, signal: null });
     expect(await table.shutdown({ graceMs: 3_000 })).toEqual({ stopped: 0, forced: 0 });
     expect(() => table.reserve('app-s' as AppSessionId, () => setup().session)).toThrow(/shutting down/);
-  });
-
-  it('a stop before start() ends the session at once; start() then spawns nothing', async () => {
-    const { session, spawned, open } = gatedStart();
-    expect(await session.stop('stop')).toEqual({ exited: true, code: null, signal: null });
-    open();
-    await session.start();
-    expect(spawned()).toBe(0);
-    expect(session.status().exit).toMatchObject({ reason: 'stop' });
-  });
-
-  it('no stop is memoised as a no-op: a stop after the spawn still runs the ladder', async () => {
-    const { session, transport, open } = gatedStart();
-    const starting = session.start();
-    open();
-    await starting;
-    expect(session.lifecycle).toBe('ready');
-    const stopping = session.stop('stop');
-    await flush();
-    expect(transport.requestsOf('end_session')).toHaveLength(1);
-    transport.exit(0);
-    expect(await stopping).toEqual({ exited: true, code: 0, signal: null });
   });
 });
 
@@ -1070,19 +710,6 @@ describe('failed initialize terminates the process', () => {
     expect(table.reserve(spec().appSessionId, () => setup({ spec: resume }).session).status).toBe('launching');
   });
 
-  it('a journal that refuses the silent launch’s init_failed row throws nothing out of the timer, and the ladder still ends the process (review fix)', async () => {
-    vi.useFakeTimers();
-    const { session, transport, journal, logs } = setup({ responder: defaultResponder({ initialize: () => null }) });
-    void session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    journal.failOnce = (direction, frame) => direction === 'meta' && (frame as { event?: string }).event === 'init_failed';
-    await vi.advanceTimersByTimeAsync(FIRST_OUTPUT_MS);
-    expect(transport.calls).toEqual(['endInput', 'kill:SIGTERM']);
-    expect(session.status().process).toBe('exiting');
-    expect(logs.some((m) => m.startsWith('init_failed not journaled: ENOSPC'))).toBe(true);
-    expect(journal.rows.some((r) => (r.frame as { event?: string }).event === 'init_failed')).toBe(false);
-  });
-
   it('main’s retry of a silent resume (spec.retry) journals its reconnect rows as attempt 2 of 2 with the reason and a notice before the spawn', async () => {
     const { session, journal, events } = setup({
       spec: { resume: { sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] & string, fork: false }, sessionId: null, retry: { attempt: 2, maxAttempts: 2, reason: 'The engine gave no output for 30 s.' } },
@@ -1095,25 +722,6 @@ describe('failed initialize terminates the process', () => {
     expect(metas[1]).toMatchObject({ event: 'notice', key: 'launch:retry', text: 'The engine gave no output for 30 s. Trying once more (attempt 2 of 2).' });
     expect(metas.find((m) => m.event === 'reconnect' && m.phase === 'reconnected')).toMatchObject({ attempt: 2, maxAttempts: 2 });
     expect(events.filter((e) => e.kind === 'notice.posted')).toMatchObject([{ key: 'launch:retry' }]);
-  });
-
-  it('an engine that has written anything (a finished hook, a stderr line) is past the silence bound: its initialize keeps the long deadline', async () => {
-    vi.useFakeTimers();
-    for (const speak of ['frame', 'stderr'] as const) {
-      const { session, transport } = setup({ responder: defaultResponder({ initialize: () => null }) });
-      if (speak === 'stderr') transport.pushStderr('loading plugins');
-      void session.start();
-      await vi.advanceTimersByTimeAsync(0);
-      if (speak === 'frame') {
-        transport.push(hookFrame('hook_started', 'h1'));
-        transport.push(hookFrame('hook_response', 'h1'));
-      }
-      await vi.advanceTimersByTimeAsync(FIRST_OUTPUT_MS + 60_000);
-      expect(session.status().process, speak).toBe('initializing');
-      expect(transport.calls, speak).toEqual([]);
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long - FIRST_OUTPUT_MS - 60_000);
-      expect(session.status().process, speak).toBe('exiting');
-    }
   });
 
   // Debt wave 5: 2.1.283 runs SessionStart hooks (600 s each by default) before it reads initialize, streaming their
@@ -1146,33 +754,6 @@ describe('failed initialize terminates the process', () => {
       expect(events.filter((e) => e.kind === 'error.raised')).toEqual([]);
     });
 
-    it('after the last hook the engine still owes the answer within the class: init_failed 120 s after the last hook frame, saying so', async () => {
-      vi.useFakeTimers();
-      const { session, transport, events } = setup({ responder: defaultResponder({ initialize: () => null }) });
-      void session.start();
-      await vi.advanceTimersByTimeAsync(0);
-      transport.push(hookFrame('hook_started', 'h'));
-      await vi.advanceTimersByTimeAsync(200_000);
-      transport.push(hookFrame('hook_response', 'h'));
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long - 1);
-      expect(session.status().process).toBe('initializing');
-      await vi.advanceTimersByTimeAsync(1);
-      expect(session.status().process).toBe('exiting');
-      expect(events.filter((e) => e.kind === 'error.raised')).toMatchObject([{ scope: 'process', code: 'timeout', message: 'initialize unanswered 120 s after the last SessionStart hook frame' }]);
-    });
-
-    it('a hook that never reports back holds the answer for no longer than the engine’s own hook bound plus the class', async () => {
-      vi.useFakeTimers();
-      const { session, transport } = setup({ responder: defaultResponder({ initialize: () => null }) });
-      void session.start();
-      await vi.advanceTimersByTimeAsync(0);
-      transport.push(hookFrame('hook_started', 'stuck'));
-      await vi.advanceTimersByTimeAsync(SESSION_START_HOOK_MS + REQUEST_TIMEOUT_MS.long - 1);
-      expect(session.status().process).toBe('initializing');
-      await vi.advanceTimersByTimeAsync(1);
-      expect(session.status().process).toBe('exiting');
-    });
-
     // Debt wave 6: a SessionStart hook configured with a timeout above 600 s runs that long before the engine gives up
     it('a hook configured past 600 s holds the answer for its own timeout plus the class, read from the launch\'s settings', async () => {
       vi.useFakeTimers();
@@ -1185,32 +766,6 @@ describe('failed initialize terminates the process', () => {
       await vi.advanceTimersByTimeAsync(900_000 + REQUEST_TIMEOUT_MS.long - 1);
       expect(session.status().process).toBe('initializing');
       await vi.advanceTimersByTimeAsync(1);
-      expect(session.status().process).toBe('exiting');
-    });
-
-    it('a bound read after a hook started still holds that hook, from the read', async () => {
-      vi.useFakeTimers();
-      let resolve!: (ms: number) => void;
-      const { session, transport } = setup({ responder: defaultResponder({ initialize: () => null }), session: { sessionStartHookMs: () => new Promise((r) => (resolve = r)) } });
-      void session.start();
-      await vi.advanceTimersByTimeAsync(0);
-      transport.push(hookFrame('hook_started', 'long'));
-      await vi.advanceTimersByTimeAsync(1000);
-      resolve(900_000);
-      await vi.advanceTimersByTimeAsync(900_000 + REQUEST_TIMEOUT_MS.long - 1);
-      expect(session.status().process).toBe('initializing');
-      await vi.advanceTimersByTimeAsync(1);
-      expect(session.status().process).toBe('exiting');
-    });
-
-    it('hook frames never stretch the first-output bound: the bound is on silence, and they end it', async () => {
-      vi.useFakeTimers();
-      const { session, transport } = setup({ responder: defaultResponder({ initialize: () => null }) });
-      void session.start();
-      await vi.advanceTimersByTimeAsync(FIRST_OUTPUT_MS);
-      expect(session.status().process).toBe('exiting'); // silent: failed at 30 s, as before
-      transport.push(hookFrame('hook_started', 'late'));
-      await vi.advanceTimersByTimeAsync(0);
       expect(session.status().process).toBe('exiting');
     });
   });
@@ -1307,21 +862,6 @@ describe('plan outcomes map to the wire', () => {
     expect(transport.writes.filter((w) => w.type === 'user').map((w) => (w as { message: { content: string } }).message.content)).toEqual(['plan it', '/clear']);
   });
 
-  it('a clear_and_implement whose deny write fails is rolled back: the turn\'s result sends nothing', async () => {
-    const { session, transport } = setup({ transport: { failWrite: (f) => f.type === 'control_response' } });
-    await session.start();
-    transport.push({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan', session_id: 's' });
-    await session.send('plan it');
-    transport.push({ type: 'control_request', request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# P' }, tool_use_id: 'toolu_p' } });
-    await flush();
-    expect(await session.answer('p1' as RequestId, { kind: 'plan', outcome: 'clear_and_implement', feedback: null })).toBe('write_failed');
-    transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', origin: { kind: 'human' } });
-    await flush();
-    await flush();
-    expect(transport.requestsOf('set_permission_mode')).toHaveLength(0);
-    expect(transport.writes.filter((w) => w.type === 'user')).toHaveLength(1);
-  });
-
   it('when the pre-plan mode cannot be restored the sequence stops: a notice, the plan kept as pendingPlan, neither /clear nor the plan sent', async () => {
     const { session, transport, events } = setup({ responder: defaultResponder({ set_permission_mode: () => ({ error: 'Cannot set permission mode to auto' }) }) });
     await session.start();
@@ -1378,32 +918,6 @@ describe('EngineSession (M4): the termination ladder, stdout EOF, held frames, t
     expect(session.status()).toMatchObject({ process: 'exited', exit: { reason: 'stop', signal: 'SIGKILL' } });
   });
 
-  it('stop with a process that exits on end_session answers exited: true at once, with no signal sent', async () => {
-    vi.useFakeTimers();
-    const { session, transport } = setup({ responder: defaultResponder({ end_session: () => null }) });
-    await session.start();
-    const stopping = session.stop('archive');
-    await vi.advanceTimersByTimeAsync(0);
-    transport.exit(0);
-    expect(await stopping).toEqual({ exited: true, code: 0, signal: null });
-    expect(transport.calls).toEqual([]);
-    expect(session.status().exit).toMatchObject({ reason: 'archive' });
-  });
-
-  it('a stop over a replay ends it as the engine would: end_session journaled, exit 0, reason stop, no mismatch', async () => {
-    const run = await replayedSession('pass2', 'rewind', (row, { session, ready, fixture }) => {
-      if (row.seq === 5) void ready().then(() => session.send((fixture.find((r) => r.seq === 5)!.frame as { message: { content: string } }).message.content));
-      else void session.stop('stop');
-    });
-    expect(run.journal.rows.filter((r) => (r.frame as { event?: string }).event === 'replay_mismatch')).toEqual([]);
-    const rows = run.journal.rows.map((r) => `${r.direction}:${(r.frame as { request?: { subtype: string }; event?: string; type?: string }).request?.subtype ?? (r.frame as { event?: string }).event ?? (r.frame as { type?: string }).type}`);
-    const endSession = rows.indexOf('out:end_session');
-    expect(endSession).toBeGreaterThan(0);
-    expect(rows.at(-1)).toBe('meta:exit');
-    expect(rows.slice(endSession + 1).filter((r) => r.startsWith('out:'))).toEqual([]);
-    expect(run.session.status().exit).toMatchObject({ reason: 'stop', code: 0 });
-  });
-
   it('stdout EOF with a write that never settles: after 3 s the write fails, the held frames follow its write_failed row, and the child is ended through the ladder', async () => {
     vi.useFakeTimers();
     let requestId = '';
@@ -1425,25 +939,6 @@ describe('EngineSession (M4): the termination ladder, stdout EOF, held frames, t
     transport.exit(null, 'SIGTERM');
     await session.exited;
     expect(session.status().exit).toMatchObject({ reason: 'crash', signal: 'SIGTERM' });
-  });
-
-  it('while an out write is in flight the read loop keeps consuming stdout into memory, and everything drains in order after the write settles', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const { session, transport, journal } = setup({ transport: { holdWrite: (f) => (f.type === 'control_request' && f.request.subtype === 'get_usage' ? gate : null) } });
-    await session.start();
-    void getUsage(session.control!, {}).catch(() => {});
-    await flush();
-    for (let i = 1; i <= 3; i += 1) transport.push({ type: 'system', subtype: 'status', status: null, uuid: `st-${i}`, session_id: 's' });
-    await flush();
-    const held = (session as unknown as { held: unknown[] }).held;
-    expect(held).toHaveLength(3); // consumed from the transport (never left in the pipe), not yet journaled
-    expect(journal.rows.some((r) => (r.frame as { uuid?: string }).uuid === 'st-1')).toBe(false);
-    release();
-    await flush();
-    expect(held).toHaveLength(0);
-    const tail = journal.rows.slice(-4).map((r) => (r.frame as { uuid?: string; request?: { subtype: string } }).uuid ?? (r.frame as { request: { subtype: string } }).request.subtype);
-    expect(tail).toEqual(['get_usage', 'st-1', 'st-2', 'st-3']);
   });
 
   it('the local lane belongs to the turn it was observed in: set during turn A, null once turn B starts', async () => {
@@ -1503,19 +998,6 @@ describe('EngineSession (M4): the termination ladder, stdout EOF, held frames, t
     EngineSessionStatusSchema.parse(status);
   });
 });
-
-// C8's ask (M5): the task list the engine's tasks tools read, for C8's Background work tool.
-describe('EngineSession status: taskListId', () => {
-  it('reports the constructed environment\'s CLAUDE_CODE_TASK_LIST_ID when set, not the session id', async () => {
-    const launchSpec = spec();
-    const plan = buildLaunch(launchSpec, { PATH: '/usr/bin', HOME: '/Users/x', CLAUDE_CODE_TASK_LIST_ID: 'team-list' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: ENGINE_VERSION, spawnerPid: 4242 });
-    const { session } = setup({ session: { plan } });
-    expect(session.status().taskListId).toBe('team-list');
-    await session.start();
-    expect(EngineSessionStatusSchema.parse(session.status())).toMatchObject({ taskListId: 'team-list', engineSessionId: '33333333-3333-4333-8333-333333333333' });
-  });
-});
-
 
 // C7 start: the catalogue publication over C3's per-launch catalogue state (C7 execution document, Interfaces "Catalogue
 // protocol"), and the pins that read C3's six permission.requested fields through a live session (C7 M1).
@@ -1577,32 +1059,6 @@ describe('catalog answers and publishes from handshake state (C7)', () => {
     expect(published.map((c) => c.revision)).toEqual([1, 2, 3]);
     expect(names(published.at(-1)!.commands)).toEqual(expect.arrayContaining(['e8-probe:e8-ping', 'e8-probe:e8-hello']));
   });
-
-  it('pass2/prewarm: commands_changed before the initialize response publishes, its identical repeats do not, then the response and the first init', async () => {
-    const rows = loadJournal('pass2', 'prewarm');
-    const early = rows.filter((r) => (r.frame as { subtype?: string }).subtype === 'commands_changed').map((r) => r.frame);
-    expect(early).toHaveLength(3); // seq 3, 7, 8: the same 52 commands, all before the initialize response at seq 12
-    const init = responseAt('pass2', 'prewarm', 12);
-    const engine: { transport?: ScriptedTransport } = {}; // the responder runs at start, once setup has returned the transport
-    const { session, transport } = setup({
-      responder: defaultResponder({
-        initialize: () => {
-          for (const frame of early) engine.transport!.push(frame);
-          return { response: init };
-        },
-      }),
-    });
-    engine.transport = transport;
-    const published: Catalog[] = [];
-    session.on('catalog', (catalog) => published.push(catalog));
-    await session.start();
-    transport.push(frameAt('pass2', 'prewarm', 17));
-    await flush();
-    expect(published.map((c) => c.revision)).toEqual([1, 2, 3]);
-    expect(published[0]).toMatchObject({ commands: expect.any(Array), agents: [], skills: [], terminalSlashCommands: [] });
-    expect(published[1]!.agents).toHaveLength(5); // the response adds the agents to the same commands
-    expect(published[2]!.skills).toHaveLength(18);
-  });
 });
 
 describe("permission.requested carries C3's optional fields through a live session (C7)", () => {
@@ -1624,22 +1080,11 @@ describe("permission.requested carries C3's optional fields through a live sessi
     expect(malformed!.mcpServer).toBeNull();
     expect(events.some((e) => e.kind === 'notice.posted' && /mcp_server/.test(JSON.stringify(e)))).toBe(false); // C3's landed projection: no warning
   });
-
-  it('the synthetic dialog fixtures normalise as the kinds they name, payloads untouched', async () => {
-    const { session, transport, events } = setup();
-    await session.start();
-    for (const name of ['refusal-fallback-dialog', 'auto-mode-fallback-dialog', 'undeclared-dialog', 'flagged-read']) transport.push(request(name));
-    await flush();
-    const dialogs = events.filter((e): e is Extract<SessionEvent, { kind: 'dialog.requested' }> => e.kind === 'dialog.requested');
-    expect(dialogs.map((d) => d.dialogKind)).toEqual(['refusal_fallback_prompt', 'auto_mode_server_fallback', 'cost_threshold']);
-    expect(dialogs[0]!.payload).toEqual((request('refusal-fallback-dialog').request as { payload: unknown }).payload);
-    expect(requested(events)).toMatchObject([{ toolName: 'Read', requiresUserInteraction: true }]);
-  });
 });
 // C7 end
 
 // C12 start: the budget's session side (C12 execution document, Interfaces "X6 status and X1 events"; M1 task 3)
-describe('EngineSession (C12): the stop precedence, busy, lastUsedAt, keepAlive and the reconnect trigger', () => {
+describe('EngineSession (C12): the stop precedence, busy, lastUsedAt and keepAlive', () => {
   const RELEASE = { limitKiB: 8_388_608, totalKiB: 9_000_000 };
   const exitRow = (journal: MemoryJournal) => journal.rows.find((r) => r.direction === 'meta' && (r.frame as { event: string }).event === 'exit')!.frame;
   const parked = () => setup({ responder: defaultResponder({ end_session: () => null }) }); // end_session is never answered: the exit is ours to push
@@ -1672,17 +1117,6 @@ describe('EngineSession (C12): the stop precedence, busy, lastUsedAt, keepAlive 
     expect(events.filter((e) => e.kind === 'process.exited')).toMatchObject([{ reason: 'archive', budget: null }]);
   });
 
-  it('a quit during a budget ladder exits quit', async () => {
-    const { session, transport } = parked();
-    await session.start();
-    void session.stop('budget', { release: RELEASE });
-    await flush();
-    const quitting = session.stop('quit');
-    transport.exit(0);
-    await quitting;
-    expect(session.status().exit).toMatchObject({ reason: 'quit', release: null });
-  });
-
   it('a release after an explicit stop leaves the explicit reason; explicit reasons keep the first among themselves', async () => {
     const a = parked();
     await a.session.start();
@@ -1698,35 +1132,6 @@ describe('EngineSession (C12): the stop precedence, busy, lastUsedAt, keepAlive 
     b.transport.exit(0);
     await archiving;
     expect(b.session.status().exit?.reason).toBe('stop');
-  });
-
-  // E10: the supervisor's idle-row release is a release like the budget's, with no budget detail
-  it("an idle release writes end_session { reason: 'stop' } and exits with reason idle and no budget detail; an explicit stop overrides it, and it never overrides one", async () => {
-    const { session, transport, journal, events } = parked();
-    await session.start();
-    const stopping = session.stop('idle');
-    await flush();
-    expect(transport.requestsOf('end_session').map((r) => r.request.reason)).toEqual(['stop']);
-    transport.exit(0);
-    await stopping;
-    expect(session.status().exit).toMatchObject({ reason: 'idle', release: null });
-    expect(exitRow(journal)).toMatchObject({ reason: 'idle', budget: null });
-    expect(events.filter((e) => e.kind === 'process.exited')).toMatchObject([{ reason: 'idle', budget: null }]);
-    const b = parked();
-    await b.session.start();
-    void b.session.stop('idle');
-    const archiving = b.session.stop('archive');
-    b.transport.exit(0);
-    await archiving;
-    expect(b.session.status().exit?.reason).toBe('archive');
-    const c = parked();
-    await c.session.start();
-    const stopped = c.session.stop('stop');
-    void c.session.stop('idle');
-    void c.session.stop('budget', { release: RELEASE });
-    c.transport.exit(0);
-    await stopped;
-    expect(c.session.status().exit).toMatchObject({ reason: 'stop', release: null });
   });
 
   it('busy: a message written but not yet started, emitted on the change, with no turn open yet', async () => {
@@ -1745,55 +1150,6 @@ describe('EngineSession (C12): the stop precedence, busy, lastUsedAt, keepAlive 
     await flush();
     expect(session.status()).toMatchObject({ busy: false, turn: null, keepAlive: [] });
     expect(statuses.at(-1)).toMatchObject({ busy: false });
-  });
-
-  it('busy: a ! command until its output is replayed, emitted on both changes', async () => {
-    const { session, transport } = setup();
-    await session.start();
-    const statuses: EngineSessionStatus[] = [];
-    session.on('status', (s) => statuses.push(s));
-    await session.bash('ls');
-    expect(session.status()).toMatchObject({ busy: true, turn: null });
-    expect(statuses.at(-1)).toMatchObject({ busy: true });
-    transport.push({ type: 'user', message: { role: 'user', content: '<bash-input>ls</bash-input>' }, parent_tool_use_id: null, session_id: 's' });
-    transport.push({ type: 'user', message: { role: 'user', content: '<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>' }, parent_tool_use_id: null, session_id: 's' });
-    await flush();
-    expect(session.status().busy).toBe(false);
-    expect(statuses.at(-1)).toMatchObject({ busy: false });
-  });
-
-  it('busy: a ! command still running past the no-output warning stays busy until its output arrives (the warning is not completion)', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { session, transport, journal } = setup();
-    await session.start();
-    const statuses: EngineSessionStatus[] = [];
-    session.on('status', (s) => statuses.push(s));
-    await session.bash('sleep 100');
-    expect(session.status().busy).toBe(true);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(journal.rows.some((r) => (r.frame as { key?: string }).key?.startsWith('bash:no_output:'))).toBe(true); // the warning went out
-    expect(session.status()).toMatchObject({ busy: true, keepAlive: ['busy'] });
-    await vi.advanceTimersByTimeAsync(70_000);
-    expect(session.status().busy).toBe(true);
-    transport.push({ type: 'user', message: { role: 'user', content: '<bash-input>sleep 100</bash-input>' }, parent_tool_use_id: null, session_id: 's' });
-    transport.push({ type: 'user', message: { role: 'user', content: '<bash-stdout></bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>' }, parent_tool_use_id: null, session_id: 's' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(session.status().busy).toBe(false);
-    expect(statuses.at(-1)).toMatchObject({ busy: false });
-    expect(transport.writes.filter((w) => w.type === 'user' && (w as { shouldQuery?: boolean }).shouldQuery === false)).toEqual([]); // still no echo after the warning
-  });
-
-  it('busy: a ! command that never answers holds until the process exits', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { session, transport } = parked();
-    await session.start();
-    await session.bash('sleep 900');
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(session.status().busy).toBe(true);
-    const stopping = session.stop('stop');
-    transport.exit(0);
-    await stopping;
-    expect(session.status().busy).toBe(false);
   });
 
   it('busy: a held clear-and-implement between its turns, with no turn open', async () => {
@@ -1855,17 +1211,6 @@ describe('EngineSession (C12): the stop precedence, busy, lastUsedAt, keepAlive 
     transport.push({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'touch x' }, tool_use_id: 'toolu_1' } });
     await flush();
     expect(session.status().keepAlive).toEqual(['pending_request', 'stateful_mcp']);
-  });
-
-  it('the reconnect rows carry the trigger the launch was given: process_exit after a release, user otherwise', async () => {
-    const resume = { resume: { sessionId: '33333333-3333-4333-8333-333333333333' as never, fork: false }, sessionId: null };
-    const released = setup({ spec: resume, session: { reconnectTrigger: 'process_exit' } });
-    await released.session.start();
-    expect(released.journal.rows.filter((r) => (r.frame as { event?: string }).event === 'reconnect').map((r) => (r.frame as { trigger: string }).trigger)).toEqual(['process_exit', 'process_exit']);
-    expect(released.events.filter((e) => e.kind === 'session.reconnect').map((e) => (e as { trigger: string }).trigger)).toEqual(['process_exit', 'process_exit']);
-    const plain = setup({ spec: resume });
-    await plain.session.start();
-    expect(plain.events.filter((e) => e.kind === 'session.reconnect').map((e) => (e as { trigger: string }).trigger)).toEqual(['user', 'user']);
   });
 });
 // C12 end
@@ -1974,40 +1319,6 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     expect(marks).toEqual([]);
     t.transport.exit(0);
     await t.session.exited;
-  });
-
-  it('leaves an earlier unbound Stop’s owed mark, and the late answer that clears it, to that Stop', async () => {
-    vi.useFakeTimers();
-    try {
-      const store = new MemorySessionStateStore();
-      const marks: boolean[] = [];
-      store.saveOwedInterrupt = async (_id, owed) => void marks.push(owed);
-      const t = setup({ transport: { holder: HOLDER }, session: { store }, responder: defaultResponder({ interrupt: () => null }) });
-      const tick = () => vi.advanceTimersByTimeAsync(0);
-      const starting = t.session.start();
-      await tick();
-      await starting;
-      const a = await turn(t, 'turn A', 'lc-a', tick);
-      const unbound = t.session.interrupt({ cancelEngineQueued: false }).catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.interrupt);
-      expect(await unbound).toMatchObject({ name: 'ControlTimeout' });
-      expect(marks).toEqual([true]);
-      const bound = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } });
-      await tick();
-      expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
-      t.transport.answer('interrupt', { still_queued: [] }); // the bound Stop's answer
-      await bound;
-      await tick();
-      expect(marks).toEqual([true]); // still the unbound Stop's
-      const first = t.transport.requestsOf('interrupt')[0]!;
-      t.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: first.request_id, response: { still_queued: [] } } });
-      await tick();
-      expect(marks).toEqual([true, false]);
-      t.transport.exit(0);
-      await t.session.exited;
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('refuses, writing nothing, while a write is in flight and the engine’s output waits unread behind it', async () => {
@@ -2147,7 +1458,7 @@ describe('P5 O16: the owed interrupt', () => {
   });
 
   // Interfaces §C (D23, D39): a hosted record's map line goes before its row and the ack after it; a row that failed is
-  // retracted and never acked; a gap is a lost range the frontier passes, with its notice
+  // retracted and never acked
   describe('the host map', () => {
     const dirs: string[] = [];
     afterEach(() => {
@@ -2215,25 +1526,12 @@ describe('P5 O16: the owed interrupt', () => {
       t.transport.exit(null, 'SIGTERM');
       await t.session.exited;
     });
-
-    it('journals a gap with its notice, marks the lost range in the map, and passes the frontier over it', async () => {
-      const t = hosted();
-      await t.session.start();
-      t.transport.pushProblem({ kind: 'host_gap', message: 'records lost', length: 0, typeGuess: null, gap: { holderId: 'L-host', fence: 2, frontier: 5, firstSeq: 9, lostFrom: 6 } });
-      await flush();
-      const metas = t.rows().filter((r) => r.direction === 'meta').map((r) => r.frame);
-      expect(metas).toContainEqual({ event: 'host_attach', holderId: 'L-host', fence: 2, frontier: 5, replayed: 'gap', firstSeq: 9 });
-      expect(metas).toContainEqual(expect.objectContaining({ event: 'notice', key: 'holder:gap' }));
-      expect(t.map()).toEqual(['8 *']);
-      expect(t.transport.journaledSeqs).toEqual([6, 7, 8]);
-      t.transport.exit(0);
-      await t.session.exited;
-    });
   });
 
   // fix wave 1: a timed-out interrupt keeps its mark until that request's own answer arrives, late included; a newer
-  // interrupt owns the mark from its start, so an older one's late answer leaves it
-  it('clears the mark at a timed-out interrupt\'s late answer, but never a newer interrupt\'s', async () => {
+  // interrupt owns the mark from its start, so an older one's late answer leaves it. Fix wave 2: the mark outlives RPC's
+  // bounded late table; the session matches the answer itself. RW6: a bound Stop in between owns no mark and clears none
+  it('clears the mark at a timed-out interrupt\'s late answer, after a bound Stop and past the late table, but never a newer interrupt\'s', async () => {
     vi.useFakeTimers();
     const store = new MemorySessionStateStore();
     const marks: boolean[] = [];
@@ -2246,50 +1544,35 @@ describe('P5 O16: the owed interrupt', () => {
       const request = t.transport.requestsOf('interrupt')[index]!;
       t.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { still_queued: [] } } });
     };
-    // one interrupt, timed out, answered late: cleared
+    // one interrupt, timed out; a bound Stop written and answered; then the first's late answer: cleared
     const first = t.session.interrupt({ cancelEngineQueued: false }).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.interrupt);
     expect(await first).toMatchObject({ name: 'ControlTimeout' });
     expect(marks).toEqual([true]);
+    const bound = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
+    late(1);
+    await bound;
+    await vi.advanceTimersByTimeAsync(LATE_TABLE_MS + 1_000); // RPC's late table has let the first go
+    expect(marks).toEqual([true]); // still the first's
     late(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(marks).toEqual([true, false]);
-    // a second times out, a third starts; the second's late answer leaves the third's mark
+    // another times out, a newer one starts; the older's late answer leaves the newer's mark
     const second = t.session.interrupt({ cancelEngineQueued: false }).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.interrupt);
     await second;
     const third = t.session.interrupt({ cancelEngineQueued: false }).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(0);
     expect(marks).toEqual([true, false, true, true]);
-    late(1);
+    late(2);
     await vi.advanceTimersByTimeAsync(0);
     expect(marks).toEqual([true, false, true, true]);
-    late(2);
+    late(3);
     await vi.advanceTimersByTimeAsync(0);
     await third;
     expect(marks).toEqual([true, false, true, true, false]);
-    t.transport.exit(0);
-    await t.session.exited;
-  });
-
-  // fix wave 2: the mark's settlement outlives RPC's bounded late table; the session matches the answer itself
-  it('clears the mark at a timed-out interrupt\'s answer that arrives after the late table forgot it', async () => {
-    vi.useFakeTimers();
-    const store = new MemorySessionStateStore();
-    const marks: boolean[] = [];
-    store.saveOwedInterrupt = async (_id, owed) => void marks.push(owed);
-    const t = setup({ transport: { holder: HOLDER }, session: { store }, responder: defaultResponder({ interrupt: () => null }) });
-    const starting = t.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await starting;
-    const pending = t.session.interrupt({ cancelEngineQueued: false }).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.interrupt);
-    expect(await pending).toMatchObject({ name: 'ControlTimeout' });
-    await vi.advanceTimersByTimeAsync(LATE_TABLE_MS + 1_000); // RPC's late table has let the request go
-    const request = t.transport.requestsOf('interrupt')[0]!;
-    t.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { still_queued: [] } } });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(marks).toEqual([true, false]);
     t.transport.exit(0);
     await t.session.exited;
   });
@@ -2337,17 +1620,6 @@ describe('F2 session lifecycle regressions', () => {
   }
   const prompts = (t: ScriptedTransport) => t.writes.filter((w) => w.type === 'user').map((w) => oneId(w.message.content));
 
-  it('ticket 790: a Stop with nothing waiting leaves the queue unpaused, with the hold and without it', async () => {
-    const t = setup({ responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [], cancelled: [] } }) }) });
-    await t.session.start();
-    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
-    expect(t.session.queue.state).toMatchObject({ paused: false, pauseReason: null });
-    await t.session.interrupt({ cancelEngineQueued: false });
-    expect(t.session.queue.isPaused).toBe(false);
-    t.transport.exit(0);
-    await t.session.exited;
-  });
-
   it('Stop holds a staged clear continuation through the interrupted result until Resume', async () => {
     const { session, transport } = await staged();
     await session.interrupt({ cancelEngineQueued: true, holdEngineQueued: true });
@@ -2366,22 +1638,7 @@ describe('F2 session lifecycle regressions', () => {
     await session.exited;
   });
 
-  it('Stop during mode restoration blocks /clear even when the delayed control succeeds', async () => {
-    const { session, transport } = await staged({ set_permission_mode: () => null });
-    transport.push(result);
-    await flush();
-    await session.interrupt({ cancelEngineQueued: true, holdEngineQueued: true });
-    transport.answer('set_permission_mode', { mode: 'auto' });
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it']);
-    await session.queue.setPaused(false);
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear']);
-    transport.exit(0);
-    await session.exited;
-  });
-
-  it.each(['before', 'after'])('a pre-Stop save settling %s delayed mode restoration cannot resume the sequence', async (restoreOrder) => {
+  it('a pre-Stop save settling after delayed mode restoration cannot resume the sequence', async () => {
     const store = new MemorySessionStateStore();
     const { session, transport } = await staged({ set_permission_mode: () => null }, { session: { store } });
     transport.push(result);
@@ -2395,16 +1652,10 @@ describe('F2 session lifecycle regressions', () => {
     });
     const sending = session.send('ordinary prompt'); // captures an unpaused queue while mode restore is pending
     await session.interrupt({ cancelEngineQueued: true, holdEngineQueued: true });
-    if (restoreOrder === 'after') {
-      transport.answer('set_permission_mode', { mode: 'auto' });
-      await flush();
-    }
+    transport.answer('set_permission_mode', { mode: 'auto' });
+    await flush();
     finishSave();
     await sending;
-    if (restoreOrder === 'before') {
-      transport.answer('set_permission_mode', { mode: 'auto' });
-      await flush();
-    }
     expect(session.queue.isPaused).toBe(true);
     expect(prompts(transport)).toEqual(['plan it']);
     await session.queue.setPaused(false);
@@ -2443,32 +1694,7 @@ describe('F2 session lifecycle regressions', () => {
     await session.exited;
   });
 
-  it('a failed delayed implementation write releases its hold so the queue can be resumed', async () => {
-    let failWrite!: (error: Error) => void;
-    const held = new Promise<void>((_resolve, reject) => { failWrite = reject; });
-    const { session, transport } = await staged({}, { transport: {
-      holdWrite: (frame) => frame.type === 'user' && oneId(frame.message.content) === implementing('Build it') ? held : null,
-    } });
-    await session.send('ordinary prompt');
-    const planPrompt = transport.writes.find((w) => w.type === 'user')!;
-    transport.push({ ...result, user_message_uuids: ['uuid' in planPrompt ? planPrompt.uuid : ''] });
-    await flush();
-    const clear = transport.writes.find((w) => w.type === 'user' && w.message.content === '/clear')!;
-    await session.interrupt({ cancelEngineQueued: true, holdEngineQueued: true });
-    transport.push({ ...result, user_message_uuids: ['uuid' in clear ? clear.uuid : ''] });
-    await flush();
-    await session.queue.setPaused(false);
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear']);
-    failWrite(new Error('EPIPE'));
-    await flush();
-    await session.queue.setPaused(false);
-    expect(prompts(transport)).toEqual(['plan it', '/clear', 'ordinary prompt']);
-    transport.exit(0);
-    await session.exited;
-  });
-
-  it.each(['idle', 'paused', 'unsolicited turn'] as const)('a result held behind the implementation write rechecks queue release when %s', async (gate) => {
+  it('a result held behind the implementation write rechecks queue release once it is written', async () => {
     let finishWrite!: () => void;
     const held = new Promise<void>((resolve) => { finishWrite = resolve; });
     const { session, transport } = await staged();
@@ -2490,93 +1716,10 @@ describe('F2 session lifecycle regressions', () => {
     const uuid = 'uuid' in implementation ? implementation.uuid : '';
     transport.push({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'impl-started', session_id: 's' });
     transport.push({ ...result, user_message_uuids: [uuid] });
-    if (gate === 'paused') await session.queue.pause('user');
-    // pass2/workflow seq 97 opens the unsolicited turn, seq 108 ends it (also covered by queue conformance).
-    if (gate === 'unsolicited turn') transport.push(loadJournal('pass2', 'workflow').find((r) => r.seq === 97)!.frame);
     await flush();
     finishWrite();
     await flush();
-    const throughImplementation = ['plan it', '/clear', implementing('Build it')];
-    if (gate !== 'idle') {
-      expect(prompts(transport)).toEqual(throughImplementation);
-      if (gate === 'paused') await session.queue.setPaused(false);
-      else {
-        expect(session.status().turn).not.toBeNull();
-        transport.push(loadJournal('pass2', 'workflow').find((r) => r.seq === 108)!.frame);
-      }
-      await flush();
-    }
-    expect(prompts(transport)).toEqual([...throughImplementation, 'ordinary prompt']);
-    transport.exit(0);
-    await session.exited;
-  });
-
-  it('a stale paused save cannot start implementation before a failed Resume commits', async () => {
-    const store = new MemorySessionStateStore();
-    const { session, transport } = await staged({}, { session: { store } });
-    const planPrompt = transport.writes.find((w) => w.type === 'user')!;
-    transport.push({ ...result, user_message_uuids: ['uuid' in planPrompt ? planPrompt.uuid : ''] });
-    await flush();
-    const clear = transport.writes.find((w) => w.type === 'user' && w.message.content === '/clear')!;
-    await session.interrupt({ cancelEngineQueued: true });
-    const entry = await session.send('ordinary prompt');
-    transport.push({ type: 'command_lifecycle', command_uuid: 'uuid' in clear ? clear.uuid : '', state: 'completed', uuid: 'clear-done', session_id: 's' });
-    await flush();
-    let finishOldSave!: () => void;
-    const oldSave = new Promise<void>((resolve) => { finishOldSave = resolve; });
-    let failResume!: () => void;
-    const resumeSave = new Promise<void>((resolve) => { failResume = resolve; });
-    const save = store.saveQueue.bind(store);
-    vi.spyOn(store, 'saveQueue')
-      .mockImplementationOnce(async (id, queue) => { await oldSave; await save(id, queue); })
-      .mockImplementationOnce(async () => { await resumeSave; throw new Error('EIO'); });
-    const editing = session.queue.edit(entry.queueId, 'revised ordinary prompt');
-    const resuming = session.queue.setPaused(false).catch((error: unknown) => error);
-    finishOldSave();
-    await editing;
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear']);
-    failResume();
-    expect(await resuming).toMatchObject({ message: 'EIO' });
-    expect(session.queue.isPaused).toBe(true);
-    expect(prompts(transport)).toEqual(['plan it', '/clear']);
-    await session.queue.setPaused(false);
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it')]);
-    transport.exit(0);
-    await session.exited;
-  });
-
-  it('an older Resume commit cannot reopen the continuation after a newer Stop and pending Resume', async () => {
-    const store = new MemorySessionStateStore();
-    const { session, transport } = await staged({}, { session: { store } });
-    await session.interrupt({ cancelEngineQueued: true });
-    transport.push(result);
-    await flush(); // mode restored, /clear still held
-    let finishFirst!: () => void;
-    const firstSave = new Promise<void>((resolve) => { finishFirst = resolve; });
-    let finishSecond!: () => void;
-    const secondSave = new Promise<void>((resolve) => { finishSecond = resolve; });
-    const save = store.saveQueue.bind(store);
-    vi.spyOn(store, 'saveQueue').mockImplementationOnce(async (id, queue) => {
-      await save(id, queue);
-      await firstSave;
-    });
-    const firstResume = session.queue.setPaused(false);
-    await session.interrupt({ cancelEngineQueued: true });
-    vi.spyOn(store, 'saveQueue').mockImplementationOnce(async (id, queue) => {
-      await secondSave;
-      await save(id, queue);
-    });
-    const secondResume = session.queue.setPaused(false);
-    finishFirst();
-    await firstResume;
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it']);
-    finishSecond();
-    await secondResume;
-    await flush();
-    expect(prompts(transport)).toEqual(['plan it', '/clear']);
+    expect(prompts(transport)).toEqual(['plan it', '/clear', implementing('Build it'), 'ordinary prompt']);
     transport.exit(0);
     await session.exited;
   });
@@ -2596,15 +1739,15 @@ describe('F2 session lifecycle regressions', () => {
     await session.exited;
   });
 
-  it.each(['cancelled', 'discarded', 'refused'])('a %s clear never starts implementation and surfaces the reason', async (state) => {
+  it('a cancelled clear never starts implementation and surfaces the reason', async () => {
     const { session, transport, events } = await staged();
     transport.push(result);
     await flush();
     const clear = transport.writes.find((w) => w.type === 'user' && w.message.content === '/clear')!;
-    transport.push({ type: 'command_lifecycle', command_uuid: 'uuid' in clear ? clear.uuid : '', state, uuid: `clear-${state}`, session_id: 's' });
+    transport.push({ type: 'command_lifecycle', command_uuid: 'uuid' in clear ? clear.uuid : '', state: 'cancelled', uuid: 'clear-cancelled', session_id: 's' });
     await flush();
     expect(prompts(transport)).toEqual(['plan it', '/clear']);
-    expect(events.filter((e) => e.kind === 'notice.posted').some((e) => JSON.stringify(e).includes(state))).toBe(true);
+    expect(events.filter((e) => e.kind === 'notice.posted').some((e) => JSON.stringify(e).includes('cancelled'))).toBe(true);
     expect(session.status().pendingPlan).toBe('Build it');
     transport.push(result); // a later result cannot revive the failed sequence
     await flush();

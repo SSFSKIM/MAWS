@@ -15,7 +15,7 @@ import { isAlive, procStartOf, readLock, takeLock, type LockDeps, type LockFile 
 
 export const SPINE_LOCK = 'spine.lock';
 export const SPINE_LOCK_NAMES = { lock: SPINE_LOCK, breaker: `${SPINE_LOCK}.break` } as const;
-export const SPINE_LOCK_WAIT_MS = 5_000; // a holder that is exiting: an app whose single-instance lock has gone, still in its last steps
+const SPINE_LOCK_WAIT_MS = 5_000; // a holder that is exiting: an app whose single-instance lock has gone, still in its last steps
 export const SPINE_LOCK_RETRY_MS = 250;
 
 export interface SpineLock {

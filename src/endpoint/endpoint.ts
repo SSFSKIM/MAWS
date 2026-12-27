@@ -345,6 +345,10 @@ export class Endpoint implements EndpointModule {
   sheetCardsListed(channel: RemoteChannel): boolean {
     return this.sheetCardsOffered() && channel.capabilities.includes('rl2.sheet-cards');
   }
+  /** RW4: both sides listed `rl2.ready-mark` on this channel. */
+  readyMarkListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has('rl2.ready-mark') && channel.capabilities.includes('rl2.ready-mark');
+  }
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
   /** The hosted store's engine (store/engine.ts), where a kind was given; else null. */
@@ -390,7 +394,7 @@ export class Endpoint implements EndpointModule {
   /** The changes of the enrollment begun, one after another (`EnrollContext.lifecycle`). */
   #lifecycle: Promise<unknown> = Promise.resolve();
   /**
-   * 2026-11-06: e2e:remote's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
+   * 2026-11-06: the paired rig's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
    * names, a comma list, withheld from its `h2`, so a scene meets a device's old-peer path against this build.
    */
   readonly #withheld: ReadonlySet<string>;
@@ -1067,6 +1071,7 @@ export class Endpoint implements EndpointModule {
     this.rl10.onPending((project, raised) => this.planeA.pendingSet(project, raised));
     this.rl10.onLink((connected) => connected || this.planeA.linkLost());
     this.subscriptions = new Subscriptions({
+      marks: (channel) => this.readyMarkListed(channel),
       recheckRetryMs: seams.recheckRetryMs,
       transmitDeadlineMs: seams.transmitDeadlineMs,
       authorize: (request, who, now) => this.authorizer.authorize(request, who, now),
@@ -1238,6 +1243,7 @@ export class Endpoint implements EndpointModule {
       this.#options.projectsSource?.onChange(() => this.registry.own.kick()) ?? (() => {}),
       services.onUpstream((link) => {
         if (!link.connected) {
+          this.planeB.unlinked(); // RW4
           this.rl10.members.hostLinkLost(); // ticket 851 (the prestart panel, scalpel-5#1): a settlement begun on it decides nothing more
           return this.assetHolds.upstreamLost(); // P5 O7 M5c round 3: the host released its connection's holds
         }

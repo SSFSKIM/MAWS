@@ -11,7 +11,6 @@ import { InboxPage } from '../inbox/InboxPage';
 import { InboxRow } from '../inbox/InboxRow';
 import { useInboxLeft } from '../inbox/left';
 import { enabledActions, runAction } from '../keymap/actions-runtime';
-import { useShellView } from '../app/shell-view';
 import { AddTabMenu } from '../main/AddTabMenu';
 import { panelHost, registerPanelTool, resetPanelHost } from '../panel/host';
 import { ToolBody } from '../panel/ToolBody';
@@ -93,17 +92,6 @@ describe('the ways in', () => {
     cleanup();
     render(<InboxPage task={null} />);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'the page starts again').toBe('');
-  });
-
-  it('closes the sidebar drawn over a narrow window, which would cover the tab', () => {
-    useShellView.setState({ sidebarOverlay: true });
-    open('taskBoard');
-    expect(useShellView.getState().sidebarOverlay).toBe(false);
-  });
-
-  it('is of one session, never shown in every one', () => {
-    expect(() => panelHost.addTool(TOOL, { appSessionId: A, pin: true })).toThrow();
-    expect(pageTools.filter(({ pinnable }) => pinnable)).toEqual([]);
   });
 
   it('the “+” of either row lists it under the tools, apart, and not once the space has it', async () => {

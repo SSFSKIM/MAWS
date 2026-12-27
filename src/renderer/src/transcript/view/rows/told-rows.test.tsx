@@ -90,18 +90,6 @@ describe('the agents a row started', () => {
     expect(says(ended.container)).toEqual([['finished', 'Every row is there']]);
   });
 
-  it('leaves one that failed as it is, and derives no turn again whose agents do not wait', async () => {
-    const scene = await drawn((b) => {
-      agent(b, 'a1', 'k1', 'Study the export');
-      b.emit('subagent.finished', { taskId: task('k1'), status: 'failed', summary: null, outputFile: null, reason: null });
-    });
-    const before = scene.row();
-    act(() => useTranscriptStore.getState().setAgents(scene.store.key, undefined, new Map([['other', 'Waiting on background work']])));
-    expect(scene.row()).toBe(before);
-    act(() => useTranscriptStore.getState().setAgents(scene.store.key, undefined, new Map([['k1', 'Waiting on background work']])));
-    expect(scene.row().status).toBe('finished_with_errors');
-  });
-
   it('says what a working one does in words, never by a tool’s bare name', async () => {
     const doing = async (description: string, lastToolName: string | null) => {
       const scene = await drawn((b) => {

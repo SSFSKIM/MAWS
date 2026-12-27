@@ -130,6 +130,49 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     expect((await stream.snapshot(through, null)).events, 'after the adoption: the ring').toEqual(after);
   });
 
+  // RW5: the light form of the launch and a read of what it left out
+  it('an adopted launch opens from its fold and what followed, by its ids; with no fold it has no opening', async () => {
+    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
+    const through = events[Math.floor(events.length / 2)]!.seq!;
+    const options = { appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit };
+    const lived = new SessionStream(options);
+    lived.events(events);
+    const adopted = new SessionStream({ ...options, historyThrough: through });
+    adopted.events(events.filter((e) => e.seq! > through));
+    expect(adopted.opening(), 'its beginning is not known').toBeNull();
+    const folded = new SessionStream({ ...options, historyThrough: through });
+    for (const event of events.filter((e) => e.seq! <= through)) folded.folded([event]);
+    folded.events(events.filter((e) => e.seq! > through));
+    expect(folded.opening()).toEqual(lived.opening());
+    expect(folded.opening()!.lastSeq).toBe(events.at(-1)!.seq);
+    folded.dispose();
+    expect(folded.opening()).toBeNull();
+  });
+
+  it('a content read gives the whole events of a range from the ring and from the journal alike, those an opening has a place for, and moves no other reader’s paging', async () => {
+    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
+    const options = { appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit };
+    const ringed = new SessionStream(options);
+    const evicted = new SessionStream({ ...options, ringSize: 5 });
+    for (const stream of [ringed, evicted]) stream.events(events);
+    const held = new Set(ringed.opening()!.events.map((event) => event.id));
+    expect(held.size, 'pieces of finished blocks are left out').toBeLessThan(events.length);
+    const [from, through] = [events[2]!.seq!, events[events.length - 8]!.seq!];
+    const range = events.filter((e) => e.seq! > from && e.seq! <= through && held.has(e.id));
+    expect((await ringed.content(from, through)).events).toEqual(range);
+
+    const today = [await evicted.snapshot(null, 5)];
+    const pages = [await evicted.content(from, through, 3_000)];
+    while (!pages.at(-1)!.complete) {
+      if (!today.at(-1)!.complete) today.push(await evicted.snapshot(today.at(-1)!.lastSeq, 5));
+      pages.push(await evicted.content(pages.at(-1)!.lastSeq, through, 3_000));
+    }
+    while (!today.at(-1)!.complete) today.push(await evicted.snapshot(today.at(-1)!.lastSeq, 5));
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.flatMap((page) => page.events)).toEqual(range);
+    expect(today.flatMap((page) => page.events)).toEqual(events);
+  });
+
   it('a limit never splits one row\'s events and marks the answer incomplete; lastSeq is the cursor for the next page', async () => {
     const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
     const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit });

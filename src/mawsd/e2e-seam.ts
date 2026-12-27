@@ -1,8 +1,9 @@
 // `daemon.e2eSeam` (M5b fix round 2; docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, D11): the end-to-end seams
 // that live where the spine runs, read from `mawsd`'s own globals on the daemon shape as main's `app.evaluate` reads them
 // in process on the embedded one: the scenario's manual clock (src/services/sessions/stub-source.ts) and the library's
-// held refreshes (src/services/library/index.ts). Main relays to it under MAWS_E2E=1 (src/main/sessions/daemon-e2e-seams.ts),
-// so a spec's seam reads the same on both shapes. Refused unless `mawsd` was started under MAWS_E2E=1: `allowed` is
+// held refreshes (src/services/library/index.ts), which no end-to-end test asks for any more: the variant stays only
+// because the wire can drop it at a major alone. Main relays the clock's to it under MAWS_E2E=1
+// (src/main/sessions/daemon-e2e-seams.ts), so a spec's seam reads the same on both shapes. Refused unless `mawsd` was started under MAWS_E2E=1: `allowed` is
 // mawsd's own reading of its environment at its start (daemon.ts), never anything a request carries.
 import { randomUUID } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';

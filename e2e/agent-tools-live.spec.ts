@@ -1,29 +1,24 @@
-// C8b's live acceptance (C8b execution document, acceptance item 4, steps (i) to (x)), through Playwright against the
-// built app with the renderer's development surface on (`window.__maws_agents`, which App.tsx's C8b block sets only in a
-// development build; `e2e/support/dev-surface.vite.config.mjs` builds the product that way), with the window hidden.
-// One session, created with the pinned binary through ClaudeUsage's relay in a scratch clone of this repository, lives
-// in a scratch CLAUDE_CONFIG_DIR that the app runs over; MAWS resumes it and drives each step's turn through
-// `session.send`, while the panel's tools are read and clicked as the owner would. The event log each step reads is
-// `session.events` filtered to the task kinds; the relay's delivery evidence is the child's inbox file and the
-// `queued_command` attachment in its disk transcript (O3). A second app launch over the same home reads the session from
-// disk (x) and then resumes it under CLAUDE_CODE_TASK_LIST_ID (ix's override) with the engine's fork gate off, so that a
-// foreground dispatch really runs in the foreground (vii; the product's launch backgrounds every agent). Children run on haiku
-// (`subagentModel`), the parent on Haiku too (E11 S2(a): the standing rule's Haiku only; E7 and C8b ran it on Sonnet). What the run measured is printed as `[c8b-live]` lines and written to
-// `<scratch>/observations.json`, the journals copied beside it. The owner's ~/.claude and ~/.claude.json are only read,
-// after the run, to check that nothing names it. Run on purpose only; it spends money (about US$1.7–1.9
-// per full run on a Sonnet parent, measured 2026-09-29):
-//   pnpm exec electron-vite build -c e2e/support/dev-surface.vite.config.mjs
+// C8b's live acceptance (C8b execution document, acceptance item 4; the steps the live group runs), through Playwright
+// against the built app with the window hidden: two background agents (i), a workflow run and a stopped one (v), a
+// message to a running agent (vi) and the session read back from disk (x). One session, created with the pinned binary
+// through ClaudeUsage's relay in a scratch clone of this repository, lives in a scratch CLAUDE_CONFIG_DIR that the app
+// runs over; MAWS resumes it and drives each step's turn through `session.send`, while the panel's tools are read and
+// clicked as the owner would. The event log each step reads is `session.events` filtered to the task kinds; a message's
+// delivery evidence is the child's inbox file and the `queued_command` attachment in its disk transcript (O3). A second
+// app launch over the same home reads the session from disk. Children run on haiku (`subagentModel`), the parent on Haiku
+// too (E11 S2(a): the standing rule's Haiku only). What the run measured is printed as `[c8b-live]` lines and written to
+// `<scratch>/observations.json`, the journal copied beside it. The owner's ~/.claude and ~/.claude.json are only read,
+// after the run, to check that nothing names it. Run on purpose only; it spends money:
+//   MAWS_HARNESS=0 pnpm exec electron-vite build
 //   MAWS_C8B_LIVE=1 pnpm exec playwright test e2e/agent-tools-live.spec.ts
 // The direct tell (docs/charter.md, Decision Log 2026-11-24): where the engine runs mods, MAWS's built-in mod is loaded
 // and the drill-in's box tells the agent itself, so step vi sends directly and reads Sent, and asserts the relay through
-// the parent only in plan mode (where the box falls back to it); a finished or foreground agent's box is open there.
-// Where the engine runs no mods (its function-hooks rollout off), the session's status has no `tell` and the steps read
-// the relay as before.
-// MAWS_C8B_LIVE_STEPS=i,ii,… runs a subset (setup always runs); MAWS_C8B_LIVE_KEEP=1 keeps the scratch clone and home.
+// the parent only in plan mode (where the box falls back to it). Where the engine runs no mods (its function-hooks
+// rollout off), the session's status has no `tell` and the step reads the relay.
+// MAWS_C8B_LIVE_STEPS=i,v,… runs a subset (setup always runs); MAWS_C8B_LIVE_KEEP=1 keeps the scratch clone and home.
 // MAWS_C8B_LIVE_MAX_USD (default 3) is the run's cap: every launch carries what the run has left of it as its
-// `--max-budget-usd` (the seed at most US$0.5, the second launch at most US$1), so no session can spend past it unseen.
-// In the gate it is the live group e2e:agents-live (`ci-gate.sh --live`): the build above, E11 S2(a)'s steps i, v and x
-// (the ones E7 adapted), its cap and the installed engine in its script.
+// `--max-budget-usd` (the seed at most US$0.5), so no session can spend past it unseen.
+// In the gate it is the live group e2e:agents-live (`ci-gate.sh --live`), its cap and the installed engine in its script.
 import { isolatedGitEnv } from '../test/support/git-env';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,26 +29,20 @@ import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../src/engine-host/launch';
 import type { JournalRow } from '@shared/wire/journal';
 import { ENGINE_BIN, ENGINE_VERSION } from '../test/support/engine-pin'; // FX4: the resolved live engine
 import { scratchConfigHome } from '../test/live/support/live';
-import { addressed } from './support/address';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { latencyBudgets } from './support/latency';
 import { chargeOf } from './support/p1-live';
-import { showChat } from './support/chat';
 import { sidebarRow } from './support/sidebar';
-import { openSurface, sideColumn, sideTab, surface } from './support/shell';
+import { openSurface } from './support/shell';
 
 test.skip(process.env.MAWS_C8B_LIVE !== '1', 'the C8b live acceptance runs only under MAWS_C8B_LIVE=1');
-// Under the flag only: the engine, the relay and the build the run needs.
+// Under the flag only: the engine and the relay the run needs.
 function skipReason(): string | null {
   if (!existsSync(ENGINE_BIN)) return `engine binary missing at ${ENGINE_BIN}`;
   if (!ENGINE_VERSION) return `engine did not report a version at ${ENGINE_BIN}`;
   console.info(`[live engine] ${ENGINE_BIN} (${ENGINE_VERSION})`);
   const code = execFileSync('/usr/bin/curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', `${RELAY_URL}/api/hello`], { encoding: 'utf8' }).trim();
   if (code !== '200') return `relay at ${RELAY_URL} answered ${code}: start ClaudeUsage`;
-  const main = readdirSync(join(REPO_ROOT, 'out/renderer/assets')).filter((f) => f.startsWith('index-') && f.endsWith('.js'));
-  if (!main.some((f) => readFileSync(join(REPO_ROOT, 'out/renderer/assets', f), 'utf8').includes('__maws_agents'))) {
-    return 'the build has no development surface: pnpm exec electron-vite build -c e2e/support/dev-surface.vite.config.mjs';
-  }
   return null;
 }
 const skip = process.env.MAWS_C8B_LIVE === '1' ? skipReason() : null;
@@ -64,19 +53,16 @@ test.describe.configure({ timeout: 75 * 60_000 });
 const CAP_USD = Number(process.env.MAWS_C8B_LIVE_MAX_USD ?? '3');
 if (!Number.isFinite(CAP_USD) || CAP_USD <= 0) throw new Error(`MAWS_C8B_LIVE_MAX_USD must be a positive amount in US$, not ${JSON.stringify(process.env.MAWS_C8B_LIVE_MAX_USD)}`);
 const left = (spentUsd: number, most = Infinity) => Number(Math.min(most, CAP_USD - spentUsd).toFixed(4));
-const STEPS = new Set((process.env.MAWS_C8B_LIVE_STEPS ?? 'i,ii,iii,iv,v,vi,vii,viii,ix,x').split(',').map((s) => s.trim()));
+const STEPS = new Set((process.env.MAWS_C8B_LIVE_STEPS ?? 'i,v,vi,x').split(',').map((s) => s.trim()));
 const RUN = Date.now().toString(36);
 // Distinct /tmp paths per run (the dispatch's rule), each named in the step's prompt.
 const TMP = {
-  perm: `/tmp/maws-c8b-${RUN}-perm-probe`,
-  bg: `/tmp/maws-c8b-${RUN}-bg.txt`,
   stop: `/tmp/maws-c8b-${RUN}-relay-stop`,
   inbox: `/tmp/maws-c8b-${RUN}-inbox.txt`,
 };
-const TASK_LIST_OVERRIDE = `maws-live-test-${RUN}`;
 const TASK_KINDS = new Set(['subagent.started', 'subagent.progress', 'subagent.finished', 'task.started', 'task.updated', 'task.notification', 'tasks.snapshot', 'workflow.progress', 'process.exited']);
 // The pass-2 script (scenarios/pass2/workflow.mjs) and the pass-3 slow one (scenarios/pass3/stop-task.mjs). The slow agent's
-// command, like the parent's and the foreground agent's in vi and vii, is a `node` timer rather than a `sleep`: the engine's
+// command, like the parent's in vi, is a `node` timer rather than a `sleep`: the engine's
 // Bash tool refuses a foreground command that starts with `sleep N`, N ≥ 25, on for every session since 2.1.310
 // (spikes/protocol-probe/findings-p5-e312-engine.txt).
 const WORKFLOW_SCRIPT = `export const meta = { name: 'maws-probe', description: 'Two echo agents in one phase', phases: [{ title: 'Echo' }] }
@@ -89,8 +75,7 @@ return await agent('Run \`node -e "setTimeout(() => {}, 90000)"\` with Bash in t
 
 type Ev = { id: string; kind: string; seq: number | null; at: string; agentId: string | null } & Record<string, unknown>;
 type Status = {
-  process: string; turn: { origin: string } | null; taskListId: string | null; journalPath: string; launchId: string; engineSessionId: string | null;
-  backgroundTasks: { taskId: string; taskType: string }[]; permissionMode: { effective: string }; pendingRequests: number;
+  process: string; turn: { origin: string } | null; journalPath: string; permissionMode: { effective: string }; pendingRequests: number;
   tell?: true; // the direct tell (docs/charter.md, Decision Log 2026-11-24): the engine took MAWS's built-in mod
 };
 type Invoke = (name: string, input: Record<string, unknown>) => Promise<unknown>;
@@ -99,10 +84,10 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: isolatedGitEnv() }).trim();
 
 // ---- the in-page probe ---------------------------------------------------------------------------------------------------
-// Installed once per page: DOM readers for the three tools (the selectors the harness's agentsProbes reads) and a
+// Installed once per page: DOM readers for the two tools (the selectors the harness's agentsProbes reads) and a
 // recorder that notes, on every DOM mutation, when an agent row first showed and in which section, each row's elapsed and
 // line, each run's phase progress (E7: the compact card's summary line while the list shows, the run widget's phase
-// rows once it is open, both as `<phase> <done>/<total>`), a `stopping…` sighting per card, shell or widget and the relay
+// rows once it is open, both as `<phase> <done>/<total>`), a `stopping…` sighting per card or widget and the relay
 // line's history.
 function installProbes(): void {
   const w = window as unknown as { __c8b?: unknown };
@@ -143,8 +128,8 @@ function installProbes(): void {
       const phases = all(run, '[role="option"]:not([data-phase-option="all"])').map((o) => `${text(o.querySelector('[data-part="title"]'))} ${text(o.querySelector('[data-part="count"]'))}`);
       push((rec.cards[run.dataset.run!] ??= []), phases.join(' | '), 60);
     }
-    for (const el of all<HTMLElement>(root, '[data-workflow], [data-shell], [data-view="run"][data-run]')) {
-      if (all(el, 'button').some((b) => text(b) === 'stopping…')) rec.stopping[el.dataset.workflow ?? el.dataset.shell ?? el.dataset.run!] ??= Date.now();
+    for (const el of all<HTMLElement>(root, '[data-workflow], [data-view="run"][data-run]')) {
+      if (all(el, 'button').some((b) => text(b) === 'stopping…')) rec.stopping[el.dataset.workflow ?? el.dataset.run!] ??= Date.now();
     }
     const line = root.querySelector('[data-part="relay-line"]');
     push(rec.relay, line ? text(line) : '', 600);
@@ -161,8 +146,6 @@ function installProbes(): void {
         title: text(row.querySelector('[data-part="title"]')),
         elapsed: text(row.querySelector('[data-part="elapsed"]')),
         line: text(row.querySelector('[data-part="line"]')),
-        waiting: row.dataset.waiting !== undefined, // the UX wave's U8b: the row's mark (the word cut, T166: Approval needed its tooltip)
-        nested: row.querySelector('[data-part="nested"]') !== null,
       }));
     const agent = body?.querySelector<HTMLElement>('[data-view="agent"]');
     const box = agent?.querySelector('textarea');
@@ -176,20 +159,15 @@ function installProbes(): void {
         ? {
             header: text(agent.querySelector('h2')),
             meta: text(agent.querySelector('[data-part="agent-meta"]')),
-            requestCards: agent.querySelectorAll('[data-request-card]').length,
             label: text(agent.querySelector('[data-key-sink="composer"] label')),
             disabled: box?.disabled ? box.placeholder : null,
-            tooltip: box?.title || null,
             line: agent.querySelector('[data-part="relay-line"]') ? text(agent.querySelector('[data-part="relay-line"]')) : null,
           }
         : null,
-      pending: Boolean(body?.querySelector('[data-view="pending"]')),
     };
   };
   const background = () => {
     const body = bodyOf('background');
-    const tasks = body?.querySelector('section[data-section="tasks"]');
-    const earlier = all(tasks, 'button').map(text).find((t) => /^\d+ done$/.test(t)); // `4 done` (the word cut, T231)
     return {
       headings: all(body, 'section[data-section] h3 > button').map(text), // the UX wave's U8b: `Running N`, `Done N · …`
       notes: all(body, 'p').map(text).filter(Boolean),
@@ -201,21 +179,6 @@ function installProbes(): void {
         summary: text(card.querySelector('[data-part="summary"]')), // E7: the compact card's one line
         buttons: all(card, 'button').map(text),
       })),
-      shells: all<HTMLElement>(body, '[data-shell]').map((row) => ({
-        taskId: row.dataset.shell!,
-        line: text(row.querySelector('[data-part="line"]')),
-        output: all<HTMLButtonElement>(row, 'button').find((b) => text(b) === 'Output')?.disabled === false ? 'enabled' : 'disabled',
-        buttons: all(row, 'button').map(text),
-      })),
-      monitors: all<HTMLElement>(body, '[data-monitor]').map((row) => text(row)),
-      // the UX wave's U8b: headed `Tasks`, drawn only while the list holds a task; its open rows and the completed fold's count
-      tasks: {
-        heading: text(tasks?.querySelector('h3 > button')),
-        label: tasks?.querySelector('[data-part="label"]') ? text(tasks.querySelector('[data-part="label"]')) : null,
-        rows: all(tasks, '[data-task]').map(text),
-        earlier: earlier ? Number(earlier.split(' ')[0]) : 0,
-        text: text(tasks),
-      },
     };
   };
   // E7: the run widget Background tasks shows for one run (its phases and the selected phase's agent table).
@@ -233,39 +196,27 @@ function installProbes(): void {
       buttons: all(run.querySelector('header'), 'button').map(text),
     };
   };
-  const log = () => {
-    const body = bodyOf('log');
-    const shown = body?.querySelector('[data-log]');
-    return shown
-      ? { heading: text(shown.querySelector('h2')), path: text(shown.querySelector('[data-part="path"]')), size: text(shown.querySelector('[data-part="size"]')), pages: body!.querySelectorAll('pre[data-log-page]').length }
-      : { noFile: text(body?.querySelector('p')) };
-  };
-  w.__c8b = { rec, subagents, background, widget, log };
+  w.__c8b = { rec, subagents, background, widget };
 }
 
 type Probe = {
   rec: { rows: Record<string, { firstSeen: number; sections: { t: number; v: string }[]; elapsed: { t: number; v: string }[]; lines: { t: number; v: string }[] }>; cards: Record<string, { t: number; v: string }[]>; stopping: Record<string, number>; relay: { t: number; v: string }[] };
   subagents(): {
     headings: string[]; notes: string[];
-    agents: { agentId: string; depth: number; title: string; elapsed: string; line: string; waiting: boolean; nested: boolean }[];
-    done: { agentId: string; depth: number; title: string; elapsed: string; line: string; waiting: boolean; nested: boolean }[];
-    disk: { agentId: string; depth: number; title: string; elapsed: string; line: string; waiting: boolean; nested: boolean }[];
-    drillIn: { header: string; meta: string; requestCards: number; label: string; disabled: string | null; tooltip: string | null; line: string | null } | null;
-    pending: boolean;
+    agents: { agentId: string; depth: number; title: string; elapsed: string; line: string }[];
+    done: { agentId: string; depth: number; title: string; elapsed: string; line: string }[];
+    disk: { agentId: string; depth: number; title: string; elapsed: string; line: string }[];
+    drillIn: { header: string; meta: string; label: string; disabled: string | null; line: string | null } | null;
   };
   background(): {
     headings: string[]; notes: string[];
     workflows: { taskId: string; title: string; line: string; status: string; summary: string; buttons: string[] }[];
-    shells: { taskId: string; line: string; output: string; buttons: string[] }[];
-    monitors: string[];
-    tasks: { heading: string; label: string | null; rows: string[]; earlier: number; text: string };
   };
   widget(): {
     taskId: string; title: string; line: string; status: string; phases: string[];
     agents: { label: string; model: string; state: string; time: string; tokens: string }[];
     buttons: string[];
   } | null;
-  log(): { heading?: string; path?: string; size?: string; pages?: number; noFile?: string };
 };
 const probe = <T,>(page: Page, read: (p: Probe) => T): Promise<T> => page.evaluate(`(${read.toString()})(window.__c8b)`) as Promise<T>;
 
@@ -273,11 +224,10 @@ const probe = <T,>(page: Page, read: (p: Probe) => T): Promise<T> => page.evalua
 
 // One engine launch of the session, seen from the app: its event log (`session.events` read incrementally), its status,
 // sends, and the waits the steps need. Permission requests nobody asked for are allowed once and recorded (auto mode's
-// classifier may escalate a scratch-directory write), except while a step holds them for its own card.
+// classifier may escalate a scratch-directory write).
 class Session {
   events: Ev[] = [];
   private lastSeq: number | null = null;
-  holdChildPermissions = false;
   readonly stray: { toolName: string; agentId: string | null; input: unknown }[] = [];
   private answered = new Set<string>();
 
@@ -306,7 +256,6 @@ class Session {
     const resolved = new Set(this.events.filter((e) => e.kind === 'permission.resolved').map((e) => e.requestId as string));
     for (const e of this.events) {
       if (e.kind !== 'permission.requested' || resolved.has(e.requestId as string) || this.answered.has(e.requestId as string)) continue;
-      if (this.holdChildPermissions && e.agentId !== null) continue;
       this.answered.add(e.requestId as string);
       this.stray.push({ toolName: e.toolName as string, agentId: e.agentId, input: e.input });
       await this.invoke('session.answer', { appSessionId: this.appId, requestId: e.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } });
@@ -385,13 +334,12 @@ function expectStopOrder(order: string[], taskId: string): void {
   expect(order[notification]).toMatch(/ stopped$/);
 }
 
-// A panel's section unfolded, once listed, unless it is open already: Done (E7; the UX wave's U8b for Background tasks
-// too) and Earlier (U8b; the word cut, T158: was On disk) are folded at first.
-async function unfold(page: Page, tool: 'subagents' | 'background', section: 'done' | 'disk'): Promise<void> {
-  const toggle = page.locator(`[data-region="panel"] [data-surface="${tool}"] section[data-section="${section}"] h3 > button`);
+// An Agents section unfolded, once listed, unless it is open already: Done (E7) and Earlier (U8b; the word cut, T158: was
+// On disk) are folded at first.
+async function unfold(page: Page, section: 'done' | 'disk'): Promise<void> {
+  const toggle = page.locator(`[data-region="panel"] [data-surface="subagents"] section[data-section="${section}"] h3 > button`);
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
-const openDone = (page: Page) => unfold(page, 'subagents', 'done');
 
 // The owner's home after the run, read only (C8c's check): nothing in ~/.claude/history.jsonl or ~/.claude.json names the
 // run's session or scratch, and ~/.claude/projects has no folder for it.
@@ -429,7 +377,7 @@ function launchCost(path: string, budgetUsd: number): number {
   return chargeOf(rows, budgetUsd).usd;
 }
 
-test('live: the agent tools over a real session (acceptance item 4, steps i to x)', async () => {
+test('live: the agent tools over a real session (acceptance item 4, steps i, v, vi and x)', async () => {
   const within = latencyBudgets(); // the load the run starts under (e2e/support/latency.ts)
   const observed: Record<string, unknown> = { run: RUN, tmp: TMP };
   const failures: string[] = [];
@@ -444,7 +392,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
     writeFileSync(join(scratch, 'observations.json'), JSON.stringify(observed, null, 2));
     console.log(`[c8b-live] ${key} ${JSON.stringify(value)}`);
   };
-  const journals: { path: string; budgetUsd: number }[] = []; // each launch's journal and the budget it launched with
+  const journals: { path: string; budgetUsd: number }[] = []; // the session's journal and the budget it launched with
   const kept = join(scratch, 'journals');
   mkdirSync(kept, { recursive: true });
   // C3 journals under the app's profile, which the launch's cleanup removes: copied before each cleanup.
@@ -485,8 +433,8 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
     }
   };
 
-  const open = async (env: Record<string, string>) => {
-    const launch = await launchMaws({ defaultRoute: 'gateway', env: { MAWS_E2E_ENGINE_BIN: ENGINE_BIN, CLAUDE_CONFIG_DIR: config, MAWS_HARNESS: '0', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', ...env } });
+  const open = async () => {
+    const launch = await launchMaws({ defaultRoute: 'gateway', env: { MAWS_E2E_ENGINE_BIN: ENGINE_BIN, CLAUDE_CONFIG_DIR: config, MAWS_HARNESS: '0' } });
     await launch.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
     const page = launch.page;
     const invoke: Invoke = (name, input) => page.evaluate(([n, i]) => window.maws.invoke(n as never, i as never), [name, input] as const);
@@ -507,11 +455,11 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
     await (await sidebarRow(page, { appSessionId: record!.appId })).click();
     return { launch, page, invoke, record: record! };
   };
-  const launchSession = async (invoke: Invoke, record: { appId: string; directory: string }, maxBudgetUsd: number, extraEnv: Record<string, string> | null = null) => {
+  const launchSession = async (invoke: Invoke, record: { appId: string; directory: string }, maxBudgetUsd: number) => {
     const spec = {
       appSessionId: record.appId, cwd: record.directory, additionalDirectories: [], model: 'haiku', effort: null, permissionMode: 'auto',
       gateway: 'gateway', subagentModel: 'haiku', resume: { sessionId: created.session_id, fork: false }, sessionId: null, trust: null, mcpConfig: null,
-      extraSettings: { enableWorkflows: true, skipWorkflowUsageWarning: true, ...(extraEnv ? { env: extraEnv } : {}) }, maxBudgetUsd, replay: null, inheritGrantsFrom: null,
+      extraSettings: { enableWorkflows: true, skipWorkflowUsageWarning: true }, maxBudgetUsd, replay: null, inheritGrantsFrom: null,
     };
     const launched = (await invoke('session.launch', { spec })) as { ok: boolean };
     expect(launched, JSON.stringify(launched)).toMatchObject({ ok: true });
@@ -520,7 +468,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
 
   try {
     // ---- launch 1: the live steps ---------------------------------------------------------------------------------------
-    const first = await open({});
+    const first = await open();
     maws = first.launch;
     const { page, invoke, record } = first;
     const budget1 = left(created.total_cost_usd);
@@ -528,11 +476,9 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
     const s = new Session(page, invoke, record.appId, record.title.text);
     const status0 = await s.status();
     journals.push({ path: status0.journalPath, budgetUsd: budget1 });
-    note('session', { appId: record.appId, title: record.title.text, directory: record.directory, taskListId: status0.taskListId, mode: status0.permissionMode });
+    note('session', { appId: record.appId, title: record.title.text, directory: record.directory, mode: status0.permissionMode });
     const panel = page.locator('[data-region="panel"]');
-    const agents = <T,>(read: string) => page.evaluate(`(() => { const a = window.__maws_agents; return (${read})(a); })()`) as Promise<T>;
-    const appAddress = await addressed(page, record.appId); // the page's stores key the session by its address
-    const ids = { first: [] as string[], perm: '', relayBusy: '', relayIdle: '', foreground: '' };
+    const ids = { first: [] as string[], relayBusy: '', relayIdle: '' };
 
     await step('i', 'two background agents under Agents, then Done', async () => {
       await openSurface(page, 'Agents');
@@ -558,148 +504,13 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       }
       await s.until('both agents finished', (ev) => ids.first.every((id) => ev.some((e) => e.kind === 'subagent.finished' && e.taskId === id)), 240_000);
       await expect.poll(() => probe(page, (p) => p.subagents().headings), { timeout: 15_000 }).toContain('Done 2');
-      await openDone(page);
+      await unfold(page, 'done');
       const done = await probe(page, (p) => p.subagents().done);
       note('i.done', { rows: done, finished: s.after(from).filter((e) => e.kind === 'subagent.finished').map((e) => ({ taskId: e.taskId, status: e.status, summary: e.summary })) });
       // the word cut (T162): a finished agent's line is its age, with no `finished` word
       for (const row of done.filter((r) => ids.first.includes(r.agentId))) expect(row.line).toMatch(/^(?!finished|failed|stopped)\S/);
       await s.idle();
       note('i.log', s.taskLog(from));
-    });
-
-    await step('ii', 'the transcript row opens the drill-in; the agent tab shares its attachment', async () => {
-      const opened = (await s.pull()).find((e) => e.kind === 'subagent.started' && (ids.first[0] === undefined || e.taskId === ids.first[0]));
-      if (!opened) throw new Error('no agent to open (step i did not run)');
-      const agentId = opened.taskId as string;
-      const description = opened.description as string;
-      await agents(`(a) => a.transcript.getState().expandAll(${JSON.stringify(appAddress)})`);
-      await sleep(500);
-      // The transcript is virtualised: the turn that dispatched the agents sits above the fold, so the list is walked
-      // from its top until this agent's control (its name, in the list of the agents started together, which is closed
-      // once all of them have ended) is mounted, and that is clicked as the owner would.
-      const found = await page.evaluate(async (want) => {
-        const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-        const main = document.querySelector('[data-region="main"]')!;
-        let el: HTMLElement | null = main.querySelector<HTMLElement>('[data-index]')?.parentElement ?? null;
-        while (el && el !== main && el.scrollHeight <= el.clientHeight) el = el.parentElement;
-        if (!el || el === main) return { labels: [] as string[], clicked: false };
-        el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); // the owner walks the main transcript
-        el.scrollTop = 0;
-        for (let i = 0; i < 400; i += 1) {
-          await frame();
-          const closed = main.querySelector<HTMLButtonElement>('.transcript-subagent > .transcript-run-line[aria-expanded="false"]');
-          if (closed) {
-            closed.click();
-            continue;
-          }
-          const controls = Array.from(main.querySelectorAll<HTMLButtonElement>('.transcript-subagent button.transcript-name-link'));
-          const labels = controls.map((c) => c.textContent?.trim() ?? '');
-          const index = labels.indexOf(want);
-          if (index >= 0) {
-            controls[index].click();
-            return { labels, clicked: true };
-          }
-          if (el.scrollTop + el.clientHeight >= el.scrollHeight) break;
-          el.scrollTop += Math.max(200, el.clientHeight / 2);
-        }
-        return { labels: [] as string[], clicked: false };
-      }, description);
-      if (!found.clicked) {
-        await page.screenshot({ path: join(scratch, 'ii-main.png') }).catch(() => undefined);
-        throw new Error(`no control "${description}" in the main transcript, walked from its top`);
-      }
-      const labels = found.labels;
-      await expect(surface(page, 'subagents')).toBeVisible();
-      await expect.poll(() => probe(page, (p) => p.subagents().drillIn?.header ?? null), { timeout: 10_000 }).not.toBeNull();
-      const drill = await probe(page, (p) => p.subagents().drillIn);
-      expect(drill?.header, 'the drill-in is on the agent whose control was clicked').toBe(description);
-      const key = `${appAddress}:${agentId}`;
-      const childTools = s.events.filter((e) => e.kind === 'tool.use' && e.agentId === agentId).map((e) => e.toolName);
-      const rowsBefore = await agents<number>(`(a) => a.transcript.getState().rows(${JSON.stringify(key)}).length`);
-      await agents(`(a) => a.layout.getState().openTab({ kind: 'agent', appSessionId: ${JSON.stringify(appAddress)}, agentId: ${JSON.stringify(agentId)} })`);
-      await sleep(1_500);
-      const keys = await agents<string[]>(`(a) => Object.keys(a.transcript.getState().entries).filter((k) => k.endsWith(${JSON.stringify(`:${agentId}`)}))`);
-      const count = (selector: string) =>
-        page.evaluate((sel) => {
-          const root = document.querySelector(sel);
-          const indexed = root ? Array.from(root.querySelectorAll<HTMLElement>('[data-index]')) : [];
-          return indexed.length ? Math.max(...indexed.map((el) => Number(el.dataset.index))) + 1 : null;
-        }, selector);
-      const drillRows = await count('[data-region="panel"] [data-view="agent"]');
-      const tabRows = await count('[data-region="main"]');
-      const rowsAfter = await agents<number>(`(a) => a.transcript.getState().rows(${JSON.stringify(key)}).length`);
-      note('ii', { transcriptControls: labels, drillIn: drill, childTools, storeRows: { before: rowsBefore, after: rowsAfter }, drillInRows: drillRows, agentTabRows: tabRows, keys });
-      expect(keys).toEqual([key]);
-      expect(drillRows).not.toBeNull();
-      expect(drillRows).toBe(tabRows);
-      // back to the session's chat for the steps below
-      await showChat(page, record.appId);
-    });
-
-    await step('iii', 'a child’s permission renders inline and Allow lets it finish', async () => {
-      const mode = (await invoke('session.setPermissionMode', { appSessionId: record.appId, mode: 'default' })) as { value?: { effective: string } };
-      note('iii.mode', mode);
-      expect(mode.value?.effective).toBe('default');
-      s.holdChildPermissions = true;
-      await openSurface(page, 'Agents');
-      const from = await s.send(`Dispatch one general-purpose agent in the background, model haiku: run "touch ${TMP.perm}" with Bash and reply OK.`);
-      const asked = await s.until('the child’s permission request', (ev) => ev.find((e) => e.seq !== null && e.seq > from && e.kind === 'permission.requested' && e.agentId !== null), 180_000);
-      ids.perm = asked.agentId!;
-      await expect.poll(() => probe(page, (p) => p.subagents().agents.find((r) => r.waiting) ?? null), { timeout: 15_000 }).not.toBeNull();
-      const row = (await probe(page, (p) => p.subagents().agents)).find((r) => r.agentId === ids.perm);
-      expect(row?.waiting, 'the waiting agent’s row is marked').toBe(true);
-      // the word cut (T166): the row keeps its line; its mark and its open button's description say it waits
-      expect(row?.line, 'the row keeps its own line').not.toBe('Approval needed');
-      await expect(panel.locator(`[data-agent-row="${ids.perm}"] [data-part="waiting"]`)).toBeVisible();
-      await expect(panel.locator(`[data-agent-row="${ids.perm}"] [data-part="open"]`)).toHaveAccessibleDescription('Approval needed');
-      await panel.locator(`[data-agent-row="${ids.perm}"]`).click();
-      const card = panel.locator('[data-view="agent"] [data-request-card]');
-      await expect(card).toHaveCount(1, { timeout: 15_000 });
-      const cardText = await card.textContent();
-      await card.getByRole('button', { name: 'Allow once', exact: true }).click();
-      await s.until('the permission resolved', (ev) => ev.find((e) => e.kind === 'permission.resolved' && e.requestId === asked.requestId));
-      await s.until('the agent finished', (ev) => ev.find((e) => e.kind === 'subagent.finished' && e.taskId === ids.perm), 180_000);
-      await expect.poll(() => existsSync(TMP.perm), { timeout: 10_000 }).toBe(true);
-      note('iii', { agentId: ids.perm, request: { toolName: asked.toolName, input: asked.input, decisionReasonType: asked.decisionReasonType }, row, card: cardText, touched: existsSync(TMP.perm) });
-      s.holdChildPermissions = false;
-      await s.idle();
-      const back = (await invoke('session.setPermissionMode', { appSessionId: record.appId, mode: 'auto' })) as { value?: { effective: string } };
-      note('iii.modeBack', back);
-      await panel.getByRole('button', { name: '‹ Agents' }).click();
-    });
-
-    await step('iv', 'a background shell: Output opens the Log, Stop reads stopping then stopped', async () => {
-      await openSurface(page, 'Background');
-      const from = await s.send(`Run exactly "sleep 300 && echo done > ${TMP.bg}" with Bash, run_in_background true; reply STARTED.`);
-      const started = await s.until('the shell’s task.started', (ev) => ev.find((e) => e.seq !== null && e.seq > from && e.kind === 'task.started' && e.taskType === 'local_bash' && e.isBackground === true));
-      const taskId = started.taskId as string;
-      const row = panel.locator(`[data-shell="${taskId}"]`);
-      await expect(row).toBeVisible({ timeout: 15_000 });
-      await expect(row.getByRole('button', { name: 'Output' })).toBeEnabled({ timeout: 30_000 });
-      const enabledAfterMs = Date.now() - Date.parse(started.at);
-      const shell = (await probe(page, (p) => p.background().shells)).find((r) => r.taskId === taskId);
-      const result = s.events.find((e) => e.kind === 'tool.result' && e.toolUseId === started.toolUseId);
-      await row.getByRole('button', { name: 'Output' }).click();
-      await expect(sideTab(sideColumn(page), /^Log(?: · |$)/), 'one Log tab in the side strip (the UX wave\'s U8b)').toHaveCount(1);
-      await expect(surface(page, 'log')).toBeVisible();
-      await expect.poll(() => probe(page, (p) => p.log().path ?? null), { timeout: 10_000 }).not.toBeNull();
-      const log = await probe(page, (p) => p.log());
-      note('iv.shell', { taskId, command: started.description, row: shell, outputEnabledAfterStartMs: enabledAfterMs, resultText: result?.content, log });
-      expect(log.path).toMatch(/^\/private\/tmp\/claude-\d+\/.+\/tasks\/[^/]+\.output$/);
-      await openSurface(page, 'Background');
-      const stopFrom = s.seq;
-      await row.getByRole('button', { name: 'Stop', exact: true }).click();
-      await s.until('the shell’s task.notification', (ev) => ev.find((e) => e.kind === 'task.notification' && e.taskId === taskId), 30_000);
-      await unfold(page, 'background', 'done'); // the UX wave's U8b: the stopped shell is under Done, folded at first
-      await expect.poll(() => probe(page, (p) => p.background().shells.find((r) => r.line.includes('stopped'))?.line ?? null), { timeout: 10_000 }).not.toBeNull();
-      const rec = await probe(page, (p) => p.rec.stopping);
-      const order = s.taskLog(stopFrom, taskId);
-      const stoppedLine = (await probe(page, (p) => p.background().shells)).find((r) => r.taskId === taskId)?.line;
-      note('iv.stop', { stoppingSeen: rec[taskId] ?? null, line: stoppedLine, order });
-      expect(rec[taskId], 'the shell’s row showed stopping…').toBeDefined();
-      expect(stoppedLine).toMatch(/ · stopped /);
-      expectStopOrder(order, taskId);
-      await s.idle();
     });
 
     // E7: the card is compact; its phases and agent table live in the run's widget, opened from the card's title. The
@@ -750,7 +561,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       expect(stopped?.taskId).toBe(slowId);
       expect(stopped?.status).toBe('stopped');
       expectStopOrder(order, slowId);
-      await panel.getByRole('button', { name: '‹ Background' }).click(); // the list again, for the checklist's step
+      await panel.getByRole('button', { name: '‹ Background' }).click(); // the list again
       await s.idle();
     });
 
@@ -874,70 +685,6 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       await s.idle();
     });
 
-    // A foreground dispatch and its drill-in. MAWS launches the engine with CLAUDE_CODE_FORK_SUBAGENT=true (X6, charter
-    // §4.1), under which the engine runs every Agent call asynchronously (SPEC 18, `forceAsync = fZ()`), so on the
-    // product's launch the "foreground" agent starts backgrounded and its composer is enabled; launch 2 turns the fork
-    // gate off through the flag settings' env to show a genuine foreground child.
-    const foreground = async (pg: Page, sess: Session) => {
-      const pnl = pg.locator('[data-region="panel"]');
-      await openSurface(pg, 'Agents');
-      const back = pnl.getByRole('button', { name: '‹ Agents' });
-      if (await back.isVisible()) await back.click();
-      const from = await sess.send('Dispatch one general-purpose agent in the foreground, model haiku: run `node -e "setTimeout(() => {}, 30000)"` with Bash, a 30-second job, and reply OK; wait for it.');
-      const started = await sess.until('the foreground agent’s start', (ev) => ev.find((e) => e.seq !== null && e.seq > from && e.kind === 'subagent.started'));
-      const dispatch = sess.events.find((e) => e.kind === 'tool.use' && e.toolUseId === started.toolUseId);
-      await pnl.locator(`[data-agent-row="${started.taskId as string}"]`).click();
-      await expect.poll(() => probe(pg, (p) => p.subagents().drillIn?.label ?? null), { timeout: 10_000 }).not.toBeNull();
-      await sleep(500);
-      const drill = (await probe(pg, (p) => p.subagents().drillIn))!;
-      const direct = (await sess.status()).tell === true; // the direct tell: the box names no parent
-      return { agentId: started.taskId as string, isBackground: started.isBackground as boolean, dispatchInput: dispatch?.input ?? null, drill, direct, session: direct ? sess.title : drill.label.replace(/^Relay via /, '') };
-    };
-    const finishedReads = async (pg: Page, sess: Session, agentId: string) => {
-      const pnl = pg.locator('[data-region="panel"]');
-      await sess.until('the agent finished', (ev) => ev.find((e) => e.kind === 'subagent.finished' && e.taskId === agentId), 180_000);
-      await openSurface(pg, 'Agents');
-      const back = pnl.getByRole('button', { name: '‹ Agents' });
-      if (await back.isVisible()) await back.click();
-      await openDone(pg); // E7: a finished root is listed under Done, collapsed by default
-      await pnl.locator(`[data-agent-row="${agentId}"]`).click();
-      // the direct tell: a finished agent takes a message (the engine resumes it with it); the relay's box is closed
-      const direct = (await sess.status()).tell === true;
-      if (direct) await expect.poll(() => probe(pg, (p) => p.subagents().drillIn?.label ?? null), { timeout: 10_000 }).not.toBeNull();
-      if (direct) expect(await probe(pg, (p) => p.subagents().drillIn?.disabled ?? null)).toBeNull();
-      else await expect.poll(() => probe(pg, (p) => p.subagents().drillIn?.disabled ?? null), { timeout: 10_000 }).toBe('This agent has finished');
-      const drill = await probe(pg, (p) => p.subagents().drillIn);
-      await pnl.getByRole('button', { name: '‹ Agents' }).click();
-      return drill;
-    };
-
-    await step('vii', 'a "foreground" dispatch on the product launch: what the engine does and what the composer says', async () => {
-      const fg = await foreground(page, s);
-      ids.foreground = fg.agentId;
-      note('vii.productLaunch', fg);
-      if (fg.isBackground || fg.direct) expect(fg.drill.disabled, 'a backgrounded child’s composer is enabled, and any child’s with the direct tell').toBeNull();
-      else expect(fg.drill.disabled).toBe(`${fg.session} is waiting on this agent`); // the word cut (T195)
-    });
-
-    await step('viii', 'a finished agent’s composer: open to a direct message, else This agent has finished', async () => {
-      const agentId = ids.foreground || ids.first[0];
-      note('viii', { agentId, drillIn: await finishedReads(page, s, agentId) });
-      await s.idle();
-    });
-
-    await step('ix', 'the checklist reads the list TaskCreate writes', async () => {
-      await openSurface(page, 'Background');
-      const from = await s.send('Create three tasks with TaskCreate, one call each: "Survey docs", "Survey mockups", "Write the summary". Then mark "Survey docs" completed with TaskUpdate. Reply OK.');
-      await s.idle(240_000);
-      const st = await s.status();
-      const tools = s.after(from).filter((e) => e.kind === 'tool.use' && e.agentId === null).map((e) => e.toolName);
-      // the UX wave's U8b: the heading is `Tasks`; the list's three are its open rows and its completed fold
-      await expect.poll(() => probe(page, (p) => ({ heading: p.background().tasks.heading, total: p.background().tasks.rows.length + p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', total: 3 });
-      const tasks = await probe(page, (p) => p.background().tasks);
-      const dir = join(config, 'tasks', (st.taskListId ?? '').replace(/[^A-Za-z0-9_-]/g, '-'));
-      note('ix.list', { taskListId: st.taskListId, tools, tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });
-    });
-
     const status1 = await s.status();
     note('launch1', { cost: launchCost(status1.journalPath, budget1), stray: s.stray });
     await invoke('session.stop', { appSessionId: record.appId, reason: 'stop' });
@@ -945,72 +692,30 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
     await maws.cleanup();
     maws = null;
 
-    // ---- launch 2: the session from disk (x), then resumed under CLAUDE_CODE_TASK_LIST_ID (ix's override) -----------------
-    if (STEPS.has('x') || STEPS.has('ix') || STEPS.has('vii')) {
-      const second = await open({ CLAUDE_CODE_TASK_LIST_ID: TASK_LIST_OVERRIDE });
+    // ---- launch 2: the session from disk ------------------------------------------------------------------------------
+    // the word cut: On disk is Earlier (T158)
+    await step('x', 'a disk-only session: Earlier, runs from disk, the shells sentence', async () => {
+      const second = await open();
       maws = second.launch;
       const p2 = second.page;
-      const panel2 = p2.locator('[data-region="panel"]');
-
-      // the word cut: On disk is Earlier (T158), and the disk-only session's list is no longer labelled (T230)
-      await step('x', 'a disk-only session: Earlier, runs from disk, the shells sentence, the list unlabelled', async () => {
-        await openSurface(p2, 'Agents');
-        await expect.poll(() => probe(p2, (p) => p.subagents().headings.find((h) => h.startsWith('Earlier')) ?? null), { timeout: 20_000 }).not.toBeNull();
-        await unfold(p2, 'subagents', 'disk'); // the UX wave's U8b: Earlier is folded at first
-        const lists = await probe(p2, (p) => p.subagents());
-        if (lists.disk[0]) {
-          await panel2.locator(`[data-agent-row="${lists.disk[0].agentId}"]`).click();
-          await expect.poll(() => probe(p2, (p) => p.subagents().drillIn?.disabled ?? null), { timeout: 10_000 }).not.toBeNull();
-        }
-        const drill = await probe(p2, (p) => p.subagents().drillIn);
-        await openSurface(p2, 'Background');
-        // The UX wave's U8b: the Tasks section is drawn only while the list holds a task, which step ix made.
-        if (STEPS.has('ix')) await expect.poll(() => probe(p2, (p) => p.background().tasks.heading), { timeout: 20_000 }).toBe('Steps');
-        // The runs step (v) leaves this session's two workflow runs on disk: under Done (U8b), with nothing running.
-        if (STEPS.has('v')) await expect.poll(() => probe(p2, (p) => p.background().headings.join(' | ')), { timeout: 20_000 }).toMatch(/Done 2 · 2 workflows/);
-        const bg = await probe(p2, (p) => p.background());
-        note('x', { headings: lists.headings, notes: lists.notes, disk: lists.disk.map((r) => ({ agentId: r.agentId, title: r.title, line: r.line, depth: r.depth })), drillIn: drill, background: bg });
-        expect(lists.disk.map((r) => r.line)).toEqual(lists.disk.map(() => '')); // the word cut (T167): no second line
-        expect(bg.notes).toContain('Commands and monitors are known only while this session runs');
-        if (STEPS.has('v')) expect(bg.notes).toContain('Nothing running');
-        expect(bg.tasks.label).toBeNull();
-      });
-
-      if (STEPS.has('ix') || STEPS.has('vii')) {
-        // Resumed under the task-list override, with the fork gate off (see `foreground`).
-        const budget2 = left(created.total_cost_usd + launchCost(join(kept, basename(status1.journalPath)), budget1), 1);
-        await launchSession(second.invoke, second.record, budget2, { CLAUDE_CODE_FORK_SUBAGENT: 'false' });
-        const s2 = new Session(p2, second.invoke, second.record.appId, second.record.title.text);
-        journals.push({ path: (await s2.status()).journalPath, budgetUsd: budget2 });
-
-        await step('ix', 'CLAUDE_CODE_TASK_LIST_ID shows that list instead', async () => {
-          const st = await s2.status();
-          expect(st.taskListId).toBe(TASK_LIST_OVERRIDE);
-          await openSurface(p2, 'Background');
-          const empty = await probe(p2, (p) => p.background().tasks);
-          await s2.send('Create two tasks with TaskCreate, one call each: "Override one", "Override two". Reply OK.');
-          await s2.idle(240_000);
-          await expect.poll(() => probe(p2, (p) => ({ heading: p.background().tasks.heading, rows: p.background().tasks.rows.length, earlier: p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', rows: 2, earlier: 0 });
-          const tasks = await probe(p2, (p) => p.background().tasks);
-          const dir = join(config, 'tasks', TASK_LIST_OVERRIDE);
-          note('ix.override', { taskListId: st.taskListId, before: empty, after: tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });
-          await s2.idle();
-        });
-
-        await step('vii', 'a genuine foreground child (fork gate off): the composer is open to a direct message, else disabled with the reason; then finished', async () => {
-          const fg = await foreground(p2, s2);
-          note('vii.forkGateOff', fg);
-          expect(fg.isBackground).toBe(false);
-          if (fg.direct) expect(fg.drill.disabled, 'the direct tell reaches a child its parent waits on').toBeNull();
-          else expect(fg.drill.disabled).toBe(`${fg.session} is waiting on this agent`);
-          note('viii.forkGateOff', await finishedReads(p2, s2, fg.agentId));
-          await s2.idle();
-        });
-
-        note('launch2', { cost: launchCost((await s2.status()).journalPath, budget2), stray: s2.stray });
-        await second.invoke('session.stop', { appSessionId: second.record.appId, reason: 'stop' });
+      await openSurface(p2, 'Agents');
+      await expect.poll(() => probe(p2, (p) => p.subagents().headings.find((h) => h.startsWith('Earlier')) ?? null), { timeout: 20_000 }).not.toBeNull();
+      await unfold(p2, 'disk'); // the UX wave's U8b: Earlier is folded at first
+      const lists = await probe(p2, (p) => p.subagents());
+      if (lists.disk[0]) {
+        await p2.locator(`[data-region="panel"] [data-agent-row="${lists.disk[0].agentId}"]`).click();
+        await expect.poll(() => probe(p2, (p) => p.subagents().drillIn?.disabled ?? null), { timeout: 10_000 }).not.toBeNull();
       }
-    }
+      const drill = await probe(p2, (p) => p.subagents().drillIn);
+      await openSurface(p2, 'Background');
+      // The runs step (v) leaves this session's two workflow runs on disk: under Done (U8b), with nothing running.
+      if (STEPS.has('v')) await expect.poll(() => probe(p2, (p) => p.background().headings.join(' | ')), { timeout: 20_000 }).toMatch(/Done 2 · 2 workflows/);
+      const bg = await probe(p2, (p) => p.background());
+      note('x', { headings: lists.headings, notes: lists.notes, disk: lists.disk.map((r) => ({ agentId: r.agentId, title: r.title, line: r.line, depth: r.depth })), drillIn: drill, background: bg });
+      expect(lists.disk.map((r) => r.line)).toEqual(lists.disk.map(() => '')); // the word cut (T167): no second line
+      expect(bg.notes).toContain('Commands and monitors are known only while this session runs');
+      if (STEPS.has('v')) expect(bg.notes).toContain('Nothing running');
+    });
   } finally {
     keepJournals();
     if (maws) await maws.cleanup().catch((error) => note('cleanupError', String(error)));

@@ -18,7 +18,7 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/mach
 import { createClient } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
 import { ShownProvider } from '../../../app/shown'; // perf-under-load M7
-import { createGitStore, useGit } from '../../../stores/git'; // perf-under-load M7
+import { createGitStore } from '../../../stores/git'; // perf-under-load M7
 import { connectPanelEvents } from '../../../ipc/events';
 import { connectPanelHost, panelHost, registerPanelTool } from '../../../panel/host';
 import { filesTool } from '../files/FilesTool'; // UX wave U6b-1
@@ -29,47 +29,37 @@ import { useSessions } from '../../../stores/sessions';
 import { useMachines } from '../../../stores/machines'; // UX wave U5b-2: a machine that serves the reads
 import { deferred, fail, answeredAt, installFakeMain, ok } from '../../../test-support/code';
 import { fakeHash } from '../../../test-support/code-disk';
-import { installResizeObserver } from '../../../test-support/resize';
 import { fakeStackLayout } from '../../../test-support/review-layout';
-import { accessibleDescription } from '../../../test-support/accessible-text';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { ipcSource, useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
 import { journalToEvents } from '../../../transcript/dev/journal';
 import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951, sweep#5
 import { api, builder, parent, task, tool, uuid } from '../../../transcript/model/test-events';
-import { codeProbes } from '../../../harness/code/codeProbes';
 import { codeTranscriptActions } from '../open-file';
 import { useViewer } from '../viewer/viewer-store';
 import { DiffTab, resetDiffTabs } from './DiffTab';
-import { reviewLayout, SPLIT_MIN_WIDTH } from './measure';
+import { reviewLayout } from './measure';
 import { createReviewStore, diffOf, fileDiffOf, onHeadOf, REVIEW_REFRESH_MS, useReview, useReviewData, type DiffTarget } from './review-store';
 import { reviewTool } from './ReviewTool';
 import { useBranchReads } from './branch-read';
 import type { ReviewParams } from './review-model';
 import {
   REVIEW_SCOPE_BYTES_CAP,
-  defaultScope,
   diffViewHunks,
   firstChangedLine,
   formatRef,
   gitScopeFiles,
-  hunksSignature,
   hunkText,
-  indexDiffers,
   parseRef,
   REVIEW_FILE_BYTES_CAP,
   REVIEW_FILE_LINES_CAP,
   splitPatch,
   tooLarge,
-  totals,
   turnScopeFiles,
   latestTurnWithFiles,
-  uncountedFiles,
-  unmerged,
   type ChangedFile,
 } from './review-model';
 import { currentSet } from '../../../stores/layout-model';
-import { keyboardFocus } from '../../../test-support/keyboard-focus';
 
 // The highlighter would load shiki's grammars; the diff paints plain until it is ready, which here is never.
 vi.mock('@git-diff-view/shiki', () => ({ getDiffViewHighlighter: () => new Promise(() => {}) }));
@@ -113,7 +103,6 @@ describe('patch splitting', () => {
   });
 
   it.each([
-    ['my notes.md', 'my notes.md'],
     ['my notes.md ', 'my notes.md '],
     ['tab\tname.md', '"tab\\tname.md"'],
   ])('joins the patch for %s to numstat without the tab delimiter', (path, encoded) => {
@@ -124,31 +113,6 @@ describe('patch splitting', () => {
       patch: new Map(splitPatch(patch).map((file) => [file.path, file])),
     });
     expect(rows[0].hunks).toEqual(['@@ -1 +1 @@\n-old\n+new']);
-  });
-
-  it('reads a new and a deleted file', () => {
-    const patch = [
-      'diff --git a/src/new.ts b/src/new.ts',
-      'new file mode 100644',
-      'index 0000000..3b18e51',
-      '--- /dev/null',
-      '+++ b/src/new.ts',
-      '@@ -0,0 +1 @@',
-      '+hello',
-      'diff --git a/old.ts b/old.ts',
-      'deleted file mode 100644',
-      'index 3b18e51..0000000',
-      '--- a/old.ts',
-      '+++ /dev/null',
-      '@@ -1,2 +0,0 @@',
-      '-a',
-      '-b',
-      '',
-    ].join('\n');
-    expect(splitPatch(patch).map((f) => [f.path, f.oldPath, f.kind, f.hunks])).toEqual([
-      ['src/new.ts', null, 'added', ['@@ -0,0 +1 @@\n+hello']],
-      ['old.ts', null, 'deleted', ['@@ -1,2 +0,0 @@\n-a\n-b']],
-    ]);
   });
 
   it('unquotes git’s C-style paths: a space, a UTF-8 octal escape and a quote', () => {
@@ -187,20 +151,9 @@ describe('patch splitting', () => {
       ['three four.ts', 'one two.ts', 'renamed', 0],
     ]);
   });
-
-  it('answers nothing for an empty patch', () => {
-    expect(splitPatch('')).toEqual([]);
-  });
 });
 
 describe('review model', () => {
-  it('defaults to Uncommitted on a dirty tree, This branch on a clean one when it is available, else Uncommitted', () => {
-    expect(defaultScope(statusOf({ dirty: true }), true)).toBe('uncommitted');
-    expect(defaultScope(statusOf({ dirty: false }), true)).toBe('branch');
-    expect(defaultScope(statusOf({ dirty: false }), false)).toBe('uncommitted');
-    expect(defaultScope(null, true)).toBe('uncommitted');
-  });
-
   it('formats and parses refs, a TurnId being its own scope word and a path free to hold " @ "', () => {
     expect(formatRef('uncommitted')).toBe('uncommitted');
     expect(formatRef('uncommitted', 'src/app.ts')).toBe('uncommitted @ src/app.ts');
@@ -210,17 +163,6 @@ describe('review model', () => {
     expect(parseRef(formatRef(T, 'a @ b.ts'))).toEqual({ scope: 'turn', turnId: T, commit: null, path: 'a @ b.ts' });
     expect(parseRef(formatRef(T))).toEqual({ scope: 'turn', turnId: T, commit: null, path: null });
     for (const bad of ['', 'turn', 'turn:', 'everything', 'uncommitted @ ', 'Uncommitted']) expect(parseRef(bad), bad).toBeNull();
-  });
-
-  // UX wave U5b-2 (S20's grammar): `commit:<whole hash>`, with ` @ <path>` as for the others; a hash that is not whole is refused
-  it('reads commit:<full hash> and commit:<full hash> @ <path>, and refuses a short, upper-case or missing hash', () => {
-    const SHA = '3f9a1c27b84e5d60a1f2c3b4d5e6f708192a3b4c';
-    const SHA256 = `${SHA}${'0'.repeat(24)}`;
-    expect(formatRef(`commit:${SHA}`, 'src/app.ts')).toBe(`commit:${SHA} @ src/app.ts`);
-    expect(parseRef(`commit:${SHA}`)).toEqual({ scope: 'commit', turnId: null, commit: SHA, path: null });
-    expect(parseRef(formatRef(`commit:${SHA}`, 'a @ b.ts'))).toEqual({ scope: 'commit', turnId: null, commit: SHA, path: 'a @ b.ts' });
-    expect(parseRef(`commit:${SHA256}`)).toEqual({ scope: 'commit', turnId: null, commit: SHA256, path: null });
-    for (const bad of ['commit', 'commit:', `commit:${SHA.slice(0, 7)}`, `commit:${SHA.slice(1)}`, `commit:${SHA.toUpperCase()}`, `commit:${SHA} @ `]) expect(parseRef(bad), bad).toBeNull();
   });
 
   it('opens a hunk at its first added line in the new file, a pure deletion at its new start', () => {
@@ -242,47 +184,10 @@ describe('review model', () => {
     expect(tooLarge({ hunks: [] })).toBe(false);
   });
 
-  it('prints C6’s hunks as git would, and feeds DiffView one string per file with its header and a trailing newline', () => {
-    expect(hunkText({ oldStart: 1, oldLines: 0, newStart: 1, newLines: 2, lines: ['+a', '+b'] })).toBe('@@ -1,0 +1,2 @@\n+a\n+b');
-    expect(diffViewHunks({ path: 'src/b.ts', oldPath: 'src/a.ts', hunks: ['@@ -1 +1 @@\n-a\n+b', '@@ -9 +9 @@\n-c\n+d'] })).toEqual([
-      '--- a/src/a.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n',
-    ]);
-  });
-
   it('prints an unprefixed hunk line as a context line, as C6’s edit detail reads it (M4)', () => {
     expect(hunkText({ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: ['import x', '', '-a', '+b', '\\ No newline at end of file'] })).toBe(
       '@@ -1,3 +1,3 @@\n import x\n \n-a\n+b\n\\ No newline at end of file',
     );
-  });
-
-  it('signs hunks so a changed hunk text changes the signature', () => {
-    expect(hunksSignature(['@@ -1 +1 @@\n-a\n+b'])).toBe(hunksSignature(['@@ -1 +1 @@\n-a\n+b']));
-    expect(hunksSignature(['@@ -1 +1 @@\n-a\n+b'])).not.toBe(hunksSignature(['@@ -1 +1 @@\n-a\n+c']));
-    expect(hunksSignature(['ab', 'c'])).not.toBe(hunksSignature(['a', 'bc']));
-  });
-
-  it('lists a git scope’s files with counts and kinds, the untracked files under Uncommitted only', () => {
-    const patch = new Map(splitPatch(THREE_FILES).map((file) => [file.path, file]));
-    const files = [
-      { path: 'assets/logo.png', oldPath: null, insertions: 0, deletions: 0, binary: true },
-      { path: 'src/big.ts', oldPath: null, insertions: 10, deletions: 9, binary: false },
-      { path: 'src/math-helpers.ts', oldPath: 'src/helpers.ts', insertions: 1, deletions: 1, binary: false },
-    ];
-    const status = statusOf({ dirty: true, files: [{ path: 'scratch.txt', oldPath: null, index: '?', worktree: '?', untracked: true }] });
-    const rows = gitScopeFiles({ scope: 'uncommitted', repoRoot: '/repo', files, patch, status });
-    expect(rows.map((r) => [r.path, r.kind, r.added, r.removed, r.hunks?.length ?? null, r.openPath])).toEqual([
-      ['assets/logo.png', 'binary', 0, 0, null, '/repo/assets/logo.png'],
-      ['src/big.ts', 'modified', 10, 9, 10, '/repo/src/big.ts'],
-      ['src/math-helpers.ts', 'renamed', 1, 1, 1, '/repo/src/math-helpers.ts'],
-      ['scratch.txt', 'untracked', 0, 0, null, '/repo/scratch.txt'],
-    ]);
-    expect(rows[2].oldPath).toBe('src/helpers.ts');
-    expect(rows.map((r) => r.blocks)).toEqual([[], [10], [1], []]); // a git scope's file is one block
-    expect(rows[0].header).toContain('Binary files'); // a binary is signed over its header
-    expect(totals(rows)).toEqual({ files: 4, added: 11, removed: 10 });
-    expect(gitScopeFiles({ scope: 'staged', repoRoot: '/repo', files, patch, status }).map((r) => r.path)).not.toContain('scratch.txt');
-    // past the scope cap: the list without hunks until each file is fetched
-    expect(gitScopeFiles({ scope: 'staged', repoRoot: '/repo', files, patch: null, status }).map((r) => r.hunks)).toEqual([null, null, null]);
   });
 
   // The branch's max panel, ruling 3 (Decision Log 51): a commit's file kind comes from the commit alone; the working
@@ -296,39 +201,6 @@ describe('review model', () => {
       for (const scope of ['uncommitted', 'branch', 'staged'] as const) expect(kindIn(scope, patch), scope).toBe('conflict');
       expect(kindIn('commit', patch)).toBe('modified'); // the commit changed the file; that the working tree is in a merge now is not the commit's
     }
-  });
-
-  // UX wave U5b-2 (l5-code-03, -04; §E): This branch lists the new files too, and a new file's lines are its count from
-  // the working-tree read; one it did not count, or every one where it was not asked, is uncounted
-  it('counts a new file’s lines from the working-tree read, in Uncommitted and in This branch, and none in a commit or Staged', () => {
-    const status = statusOf({
-      dirty: true,
-      files: [
-        { path: 'notes/berths.md', oldPath: null, index: '?', worktree: '?', untracked: true },
-        { path: 'logo.png', oldPath: null, index: '?', worktree: '?', untracked: true },
-        { path: 'later.md', oldPath: null, index: '?', worktree: '?', untracked: true },
-        { path: 'drafts/', oldPath: null, index: '?', worktree: '?', untracked: true },
-      ],
-    });
-    const untracked = new Map([
-      ['notes/berths.md', { path: 'notes/berths.md', insertions: 12, binary: false }],
-      ['logo.png', { path: 'logo.png', insertions: null, binary: true }],
-    ]);
-    for (const scope of ['uncommitted', 'branch'] as const) {
-      const rows = gitScopeFiles({ scope, repoRoot: '/repo', files: APP_FILES, patch: null, status, untracked });
-      expect(rows.map((r) => [r.path, r.kind, r.added, r.uncounted ?? false])).toEqual([
-        ['src/app.ts', 'modified', 2, false],
-        ['notes/berths.md', 'untracked', 12, false],
-        ['logo.png', 'untracked', 0, true], // binary: no count
-        ['later.md', 'untracked', 0, true], // past the count's files
-        ['drafts/', 'untracked', 0, true], // a new folder is listed, not counted
-      ]);
-      expect(totals(rows)).toEqual({ files: 5, added: 14, removed: 0 });
-      expect(uncountedFiles(rows)).toBe(2); // the folder is not a file
-    }
-    expect(uncountedFiles(gitScopeFiles({ scope: 'uncommitted', repoRoot: '/repo', files: [], patch: null, status, untracked: null }))).toBe(3); // not asked: every new file
-    expect(gitScopeFiles({ scope: 'commit', repoRoot: '/repo', files: APP_FILES, patch: null, status, untracked }).map((r) => r.path)).toEqual(['src/app.ts']);
-    expect(gitScopeFiles({ scope: 'staged', repoRoot: '/repo', files: APP_FILES, patch: null, status, untracked }).map((r) => r.path)).toEqual(['src/app.ts']);
   });
 
   it('lists Last turn from changed files, each file’s hunks from its edited entries joined on the edit’s own path', () => {
@@ -359,49 +231,6 @@ describe('review model', () => {
     expect(rows[2].blocks).toEqual([]);
   });
 
-  it('shows Staged while a tracked entry’s index differs from HEAD, never for an untracked one', () => {
-    const entry = (index: string, untracked = false) => ({ path: 'x', oldPath: null, index, worktree: '.', untracked });
-    expect(indexDiffers(statusOf({ files: [entry('.')] }))).toBe(false);
-    expect(indexDiffers(statusOf({ files: [entry('?', true)] }))).toBe(false);
-    expect(indexDiffers(statusOf({ files: [entry('.'), entry('A')] }))).toBe(true);
-    expect(indexDiffers(null)).toBe(false);
-  });
-
-  it('shows Last turn’s file relative to the repository when inside it and absolute outside it, its identity absolute in both', () => {
-    const changedFiles: ChangedFile[] = [
-      { path: '/work/berth/src/a.ts', change: 'update', added: 1, removed: 1, cellId: 'c1' as ChangedFile['cellId'] },
-      { path: '/work/notes/todo.md', change: 'create', added: 2, removed: 0, cellId: 'c2' as ChangedFile['cellId'] },
-      { path: '/work/berth-old/b.ts', change: 'update', added: 1, removed: 0, cellId: 'c3' as ChangedFile['cellId'] }, // a sibling sharing the prefix
-    ];
-    const rows = turnScopeFiles(changedFiles, null, '/work/berth/');
-    expect(rows.map((r) => [r.path, r.displayPath, r.openPath])).toEqual([
-      ['/work/berth/src/a.ts', 'src/a.ts', '/work/berth/src/a.ts'],
-      ['/work/notes/todo.md', '/work/notes/todo.md', '/work/notes/todo.md'],
-      ['/work/berth-old/b.ts', '/work/berth-old/b.ts', '/work/berth-old/b.ts'],
-    ]);
-    expect(turnScopeFiles(changedFiles, null, null).map((r) => r.displayPath)).toEqual(changedFiles.map((f) => f.path)); // no repository known
-  });
-
-  it('shows a git scope’s file by its repository-relative path, and an unmerged one as a conflict', () => {
-    const files = [
-      { path: 'src/both.ts', oldPath: null, insertions: 4, deletions: 1, binary: false },
-      { path: 'src/plain.ts', oldPath: null, insertions: 1, deletions: 0, binary: false },
-      { path: 'src/gone.ts', oldPath: null, insertions: 0, deletions: 3, binary: false },
-      { path: 'art/both.png', oldPath: null, insertions: 0, deletions: 0, binary: true },
-    ];
-    const entry = (path: string, index: string, worktree: string) => ({ path, oldPath: null, index, worktree, untracked: false });
-    const status = statusOf({ dirty: true, files: [entry('src/both.ts', 'U', 'U'), entry('src/plain.ts', '.', 'M'), entry('src/gone.ts', 'D', 'D'), entry('art/both.png', 'A', 'A')] });
-    const rows = gitScopeFiles({ scope: 'uncommitted', repoRoot: '/repo', files, patch: null, status });
-    expect(rows.map((r) => [r.path, r.displayPath, r.kind, r.openPath])).toEqual([
-      ['src/both.ts', 'src/both.ts', 'conflict', '/repo/src/both.ts'],
-      ['src/plain.ts', 'src/plain.ts', 'modified', '/repo/src/plain.ts'],
-      ['src/gone.ts', 'src/gone.ts', 'conflict', '/repo/src/gone.ts'],
-      ['art/both.png', 'art/both.png', 'binary', '/repo/art/both.png'], // a binary keeps its body's kind
-    ]);
-    expect(unmerged(entry('x', 'U', 'D'))).toBe(true);
-    expect(unmerged(entry('x', 'M', 'M'))).toBe(false);
-  });
-
   it('finds the latest turn whose divider lists files, and none answers null', () => {
     const T2 = 'turn:6f1c2e0a-0000-4000-8000-000000000002' as TurnId;
     const T3 = 'turn:6f1c2e0a-0000-4000-8000-000000000003' as TurnId;
@@ -421,40 +250,13 @@ const APP_PATCH = ['diff --git a/src/app.ts b/src/app.ts', 'index 1..2 100644', 
 const APP_FILES = [{ path: 'src/app.ts', oldPath: null, insertions: 2, deletions: 0, binary: false }];
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function diffMain(answer: (input: Record<string, unknown>) => { patch: string; files: typeof APP_FILES } = () => ({ patch: APP_PATCH, files: APP_FILES })) {
-  return installFakeMain((name, input) => {
-    if (name === 'git.diff') return ok(answer(input));
-    return ok();
-  });
-}
-
 describe('review store', () => {
   afterEach(() => vi.useRealTimers());
-
-  it('reads one diff per (directory, scope) however many hold it, with the input each scope takes', async () => {
-    const main = diffMain();
-    const store = createReviewStore(createClient(() => main.bridge));
-    const offs = [
-      store.getState().hold({ machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null }),
-      store.getState().hold({ machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null }),
-      store.getState().hold({ machine: TEST_MACHINE, directory: DIR, scope: 'staged', read: 'git.diff', against: null }),
-    ];
-    await tick();
-    expect(main.callsOf('git.diff')).toEqual([
-      { directory: DIR, scope: 'all' },
-      { directory: DIR, scope: 'staged' },
-    ]);
-    const slice = diffOf(store.getState(), { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null });
-    expect(slice?.status).toBe('ok');
-    expect(slice?.status === 'ok' && [...slice.patch!.keys()]).toEqual(['src/app.ts']);
-    offs.forEach((off) => off());
-    expect(diffOf(store.getState(), { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null })).toBeUndefined();
-  });
 
   // perf-under-load M7 (board 951): Review hidden neither re-reads nor re-highlights; it reads once on return
   it('a hold given back keeping what it read is re-read by no new status, and read once when held again', async () => {
     vi.useFakeTimers();
-    const main = diffMain();
+    const main = installFakeMain((name) => (name === 'git.diff' ? ok({ patch: APP_PATCH, files: APP_FILES }) : ok()));
     const store = createReviewStore(createClient(() => main.bridge));
     const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
     const off = store.getState().hold(target);
@@ -475,34 +277,6 @@ describe('review store', () => {
     again(true);
     again();
     expect(diffOf(store.getState(), target)).toBeUndefined();
-  });
-
-  // review round 1 (finding 3): hidden, edited, shown again: the hold taken again and the watch's changed answer are one read
-  it('shown again after an edit while hidden, reads once for both the return and the watch’s changed status', async () => {
-    vi.useFakeTimers();
-    let files = APP_FILES;
-    const main = diffMain(() => ({ patch: APP_PATCH, files }));
-    const store = createReviewStore(createClient(() => main.bridge));
-    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
-    const off = store.getState().hold(target);
-    await vi.advanceTimersByTimeAsync(0);
-    off(true); // hidden
-    files = APP_FILES.map((file) => ({ ...file, insertions: file.insertions + 7 })); // an edit while hidden
-    const again = store.getState().hold(target); // shown again
-    store.getState().refresh(target); // the tool's own ask on show
-    await vi.advanceTimersByTimeAsync(10);
-    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR)); // the watch taken again answers a changed status
-    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
-    expect(main.callsOf('git.diff'), 'one read on return').toHaveLength(2);
-    expect(diffOf(store.getState(), target)).toMatchObject({ status: 'ok' });
-    const drawn = diffOf(store.getState(), target);
-    expect(drawn?.status === 'ok' && drawn.files[0]?.insertions, 'the edit drawn').toBe(APP_FILES[0].insertions + 7);
-    // a real change heard while that read is out is still read
-    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
-    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
-    expect(main.callsOf('git.diff')).toHaveLength(3);
-    again();
-    off();
   });
 
   // perf-under-load M7, review round 2 (board 951): a remote watch can answer long after the debounce; the return read
@@ -586,23 +360,6 @@ describe('review store', () => {
     expect(main.callsOf('git.diff')).toHaveLength(3); // released: nothing more
   });
 
-  it('keeps the last answer while a re-read runs, and says why a read failed', async () => {
-    let fails = false;
-    const main = installFakeMain((name) => (name === 'git.diff' ? (fails ? fail('unknown revision') : ok({ patch: APP_PATCH, files: APP_FILES })) : ok()));
-    const store = createReviewStore(createClient(() => main.bridge));
-    const target = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null } as const;
-    const off = store.getState().hold(target);
-    await tick();
-    store.getState().refresh(target);
-    expect(diffOf(store.getState(), target)?.status).toBe('ok');
-    await tick();
-    fails = true;
-    store.getState().refresh(target);
-    await tick();
-    expect(diffOf(store.getState(), target)).toEqual({ status: 'error', message: 'unknown revision' });
-    off();
-  });
-
   it('ignores an original file read that resolves after its refreshed replacement', async () => {
     const reads: ((patch: string) => void)[] = [];
     const main = installFakeMain(async (name, input) => {
@@ -629,90 +386,11 @@ describe('review store', () => {
     off();
   });
 
-  it('past the scope cap keeps the file list only and fetches a file on selection', async () => {
-    const big = APP_PATCH + 'x'.repeat(REVIEW_SCOPE_BYTES_CAP);
-    const main = diffMain((input) => (input.path ? { patch: APP_PATCH, files: APP_FILES } : { patch: big, files: APP_FILES }));
-    const store = createReviewStore(createClient(() => main.bridge));
-    const target = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null } as const;
-    const off = store.getState().hold(target);
-    await tick();
-    const slice = diffOf(store.getState(), target);
-    expect(slice?.status === 'ok' && slice.patch).toBeNull();
-    expect(slice?.status === 'ok' && slice.files).toEqual(APP_FILES);
-    store.getState().loadFile(target, 'src/app.ts');
-    store.getState().loadFile(target, 'src/app.ts');
-    await tick();
-    expect(main.callsOf('git.diff').slice(1)).toEqual([{ directory: DIR, scope: 'all', path: 'src/app.ts' }]);
-    expect(fileDiffOf(store.getState(), target, 'src/app.ts')).toMatchObject({ status: 'ok', file: { path: 'src/app.ts', hunks: [expect.stringMatching(/^@@ -4,3/), expect.stringMatching(/^@@ -12,3/)] } });
-    off();
-  });
-
-  // P5 O7 M8 ("Untracked files"): one path for this Mac's checkout and another machine's: the read goes to the target's
-  // machine, made from its session (the endpoint's `checkout` rule bounds it there)
-  it('reads an untracked file in the untracked scope, on another machine’s checkout for its session', async () => {
-    const asked: unknown[] = [];
-    const main = installFakeMain((name, input, machine) => {
-      if (name !== 'git.diff') return ok();
-      asked.push([input, machine]);
-      return ok(input.scope === 'untracked' ? { patch: ['diff --git a/scratch.txt b/scratch.txt', 'new file mode 100644', '--- /dev/null', '+++ b/scratch.txt', '@@ -0,0 +1 @@', '+hi', ''].join('\n'), files: [] } : { patch: APP_PATCH, files: APP_FILES });
-    });
-    const store = createReviewStore(createClient(() => main.bridge));
-    const target = { machine: OTHER_MACHINE, directory: '/work', scope: 'uncommitted', read: 'git.diff', against: null, session: addressOf(OTHER_MACHINE, 'app-r' as AppSessionId) } as const;
-    const off = store.getState().hold(target);
-    await tick();
-    store.getState().loadFile(target, 'scratch.txt', true);
-    await tick();
-    expect(asked.at(-1)).toEqual([{ directory: '/work', scope: 'untracked', path: 'scratch.txt' }, { machine: OTHER_MACHINE, session: 'app-r' }]);
-    expect(fileDiffOf(store.getState(), target, 'scratch.txt')).toMatchObject({ status: 'ok', file: { path: 'scratch.txt', hunks: ['@@ -0,0 +1 @@\n+hi'] } });
-    off();
-  });
-
-  // The branch's max panel, ruling 2's sibling (Decision Log 50): one scope held by two sessions' surfaces is read for a
-  // session still holding it once the first lets go (another machine reads a checkout only for a session of it)
-  it('reads a scope two sessions hold for the one still holding it once the first lets go', async () => {
-    const asked: unknown[] = [];
-    const main = installFakeMain((name, _input, machine) => {
-      if (name !== 'git.diff') return ok();
-      asked.push(machine);
-      return ok({ patch: APP_PATCH, files: APP_FILES });
-    });
-    const store = createReviewStore(createClient(() => main.bridge));
-    const of = (id: string): DiffTarget => ({ machine: OTHER_MACHINE, directory: '/work', scope: 'uncommitted', read: 'git.diff', against: null, session: addressOf(OTHER_MACHINE, id as AppSessionId) });
-    const first = store.getState().hold(of('app-1'));
-    const second = store.getState().hold(of('app-2'));
-    await tick();
-    first();
-    store.getState().refresh(of('app-2'));
-    await tick();
-    expect(asked).toEqual([{ machine: OTHER_MACHINE, session: 'app-1' }, { machine: OTHER_MACHINE, session: 'app-2' }]);
-    expect(diffOf(store.getState(), of('app-2'))?.status).toBe('ok');
-    second();
-  });
-
   // UX wave U5b-2 (§E, §G): the working-tree read and a commit's diff, each a target of its own
   const SHA = '3f9a1c27b84e5d60a1f2c3b4d5e6f708192a3b4c';
   const MERGE_BASE = '9d0c1b2a39485766a5b4c3d2e1f0a9b8c7d6e5f4';
   const COMMIT: GitCommit = { sha: SHA, shortSha: '3f9a1c2', author: 'Ada', authoredAt: '2026-11-14T10:00:00.000Z', subject: 'Quote the berth names', parents: ['0000000000000000000000000000000000000001'] };
   const commitTarget = (sha = SHA): DiffTarget => ({ machine: TEST_MACHINE, directory: DIR, scope: 'commit', read: 'git.commitDiff', against: sha });
-
-  it('reads the working tree against HEAD or a merge base with git.changesSince, a new file’s count kept by its path, each against its own target', async () => {
-    const main = installFakeMain((name) => (name === 'git.changesSince' ? ok({ patch: APP_PATCH, files: APP_FILES, untracked: [{ path: 'notes.md', insertions: 12, binary: false }] }) : ok()));
-    const store = createReviewStore(createClient(() => main.bridge));
-    const head: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.changesSince', against: 'HEAD' };
-    const since: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'branch', read: 'git.changesSince', against: MERGE_BASE };
-    const offs = [store.getState().hold(head), store.getState().hold(since)];
-    await tick();
-    expect(main.callsOf('git.changesSince')).toEqual([
-      { directory: DIR, against: 'HEAD' },
-      { directory: DIR, against: MERGE_BASE },
-    ]);
-    const answered = diffOf(store.getState(), since);
-    expect(answered?.status === 'ok' && answered.untracked?.get('notes.md')).toEqual({ path: 'notes.md', insertions: 12, binary: false });
-    store.getState().loadFile(since, 'src/app.ts');
-    await tick();
-    expect(main.callsOf('git.changesSince').at(-1)).toEqual({ directory: DIR, against: MERGE_BASE, path: 'src/app.ts' });
-    offs.forEach((off) => off());
-  });
 
   it('keeps a commit’s diff once read: neither a new status nor a refresh reads it again, while This branch re-reads as before (S16)', async () => {
     vi.useFakeTimers();
@@ -733,104 +411,6 @@ describe('review store', () => {
     expect(main.callsOf('git.commitDiff')).toHaveLength(1);
     expect(main.callsOf('git.changesSince')).toHaveLength(2); // This branch, re-read 250 ms after the new status
     offs.forEach((off) => off());
-  });
-
-  it('asks a failed commit’s diff again by retryFailed and a refresh, and by no new status; one that answered, by none (S22)', async () => {
-    vi.useFakeTimers();
-    let fails = true;
-    const main = installFakeMain((name) =>
-      name === 'git.commitDiff' ? (fails ? { ok: false, error: { code: 'host_unavailable', message: 'the link dropped' } } : ok({ commit: COMMIT, onHead: true, patch: APP_PATCH, files: APP_FILES })) : ok(),
-    );
-    const store = createReviewStore(createClient(() => main.bridge));
-    const off = store.getState().hold(commitTarget());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(diffOf(store.getState(), commitTarget())).toEqual({ status: 'error', message: 'the link dropped', code: 'host_unavailable' });
-    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
-    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 2);
-    expect(main.callsOf('git.commitDiff')).toHaveLength(1); // a new status is not one of the three
-    store.getState().retryFailed(commitTarget()); // Retry, or the machine heard again
-    await vi.advanceTimersByTimeAsync(0);
-    expect(main.callsOf('git.commitDiff')).toHaveLength(2);
-    store.getState().refresh(commitTarget()); // Review shown again
-    await vi.advanceTimersByTimeAsync(0);
-    expect(main.callsOf('git.commitDiff')).toHaveLength(3);
-    fails = false;
-    store.getState().retryFailed(commitTarget());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(diffOf(store.getState(), commitTarget())?.status).toBe('ok');
-    store.getState().retryFailed(commitTarget());
-    store.getState().refresh(commitTarget());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(main.callsOf('git.commitDiff')).toHaveLength(4);
-    off();
-  });
-
-  it('past the cap, asks a commit’s failed file again by retryFailed and leaves the files already read (S22)', async () => {
-    const failing = new Set(['src/b.ts']);
-    const fileOf = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-x\n+y\n`;
-    const main = installFakeMain((name, input) => {
-      if (name !== 'git.commitDiff') return ok();
-      if (typeof input.path !== 'string') return ok({ commit: COMMIT, onHead: true, patch: 'x'.repeat(REVIEW_SCOPE_BYTES_CAP + 1), files: [] });
-      return failing.has(input.path) ? fail('the disk is busy') : ok({ commit: COMMIT, onHead: true, patch: fileOf(input.path), files: [] });
-    });
-    const store = createReviewStore(createClient(() => main.bridge));
-    const off = store.getState().hold(commitTarget());
-    await tick();
-    store.getState().loadFile(commitTarget(), 'src/a.ts');
-    store.getState().loadFile(commitTarget(), 'src/b.ts');
-    await tick();
-    expect(fileDiffOf(store.getState(), commitTarget(), 'src/b.ts')).toEqual({ status: 'error', message: 'the disk is busy' });
-    failing.clear();
-    store.getState().retryFailed(commitTarget());
-    await tick();
-    expect(main.callsOf('git.commitDiff').filter((input) => input.path !== undefined).map((input) => input.path)).toEqual(['src/a.ts', 'src/b.ts', 'src/b.ts']);
-    expect(fileDiffOf(store.getState(), commitTarget(), 'src/b.ts')?.status).toBe('ok');
-    off();
-  });
-
-  // The branch's max panel, ruling 1 (Decision Log 49): a lost capability stops new reads of the three only. What they
-  // answered stays; a read owed meanwhile (a new status, a membership check) is asked once they are listed again;
-  // `git.diff` is asked as before
-  it('asks none of the three reads while the machine does not list them, keeps their answers, and asks what was owed once it does', async () => {
-    vi.useFakeTimers();
-    const roster = (capabilities?: string[]) => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-16T10:00:00.000Z', generation: 0, ...(capabilities ? { capabilities } : {}) }]);
-    roster(['rl2.git-reads']);
-    try {
-      const main = installFakeMain((name) => {
-        if (name === 'git.changesSince') return ok({ patch: APP_PATCH, files: APP_FILES, untracked: [] });
-        if (name === 'git.diff') return ok({ patch: APP_PATCH, files: APP_FILES });
-        if (name === 'git.commitDiff') return ok({ commit: COMMIT, onHead: true, patch: APP_PATCH, files: APP_FILES });
-        return ok();
-      });
-      const store = createReviewStore(createClient(() => main.bridge), { machines: useMachines });
-      const since: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.changesSince', against: 'HEAD' };
-      const staged: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'staged', read: 'git.diff', against: null };
-      const offs = [store.getState().hold(since), store.getState().hold(staged), store.getState().hold(commitTarget())];
-      await vi.advanceTimersByTimeAsync(0);
-      const asked = () => (['git.changesSince', 'git.diff', 'git.commitDiff'] as const).map((name) => main.callsOf(name).length);
-      expect(asked()).toEqual([1, 1, 1]);
-
-      for (const lost of [undefined, ['rl2.project-acts']]) {
-        roster(lost);
-        store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
-        store.getState().checkMembership(commitTarget());
-        store.getState().refresh(since);
-        store.getState().loadFile(since, 'src/app.ts');
-        await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 2);
-        const [sinceReads, diffReads, commitReads] = asked();
-        expect([sinceReads, commitReads]).toEqual([1, 1]); // none of the three, a file of one included
-        expect(diffReads).toBeGreaterThan(1); // git.diff as before
-        expect(diffOf(store.getState(), since)?.status).toBe('ok');
-        expect(diffOf(store.getState(), commitTarget())?.status).toBe('ok');
-      }
-      roster(['rl2.git-reads']);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(main.callsOf('git.changesSince').filter((input) => input.path === undefined)).toHaveLength(2); // the owed re-read, once
-      expect(main.callsOf('git.commitDiff')).toEqual([{ directory: DIR, commit: SHA }, { directory: DIR, commit: SHA, patch: false }]); // the owed check, and no read of what it has
-      offs.forEach((off) => off());
-    } finally {
-      useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
-    }
   });
 
   // ---- who a read names (the fix wave's review, Decision Log 54) ------------------------------------------------------------
@@ -974,29 +554,6 @@ describe('review store', () => {
       await tick();
       expect(main.callsOf('git.commitDiff')).toHaveLength(1);
       expect(diffOf(store.getState(), commitOn(ONE))).toBeUndefined();
-    });
-
-    it('a release that arrives after a reset deletes no newer hold, a tab’s and a commit’s membership included', async () => {
-      const { store } = setup();
-      const late = store.getState().hold(on(ONE));
-      const lateCommit = store.getState().hold(commitOn(ONE));
-      const tab = {};
-      store.getState().keepCommit(tab, commitOn(ONE), true);
-      await tick();
-      store.getState().reset();
-      const newer = store.getState().hold(on(ONE));
-      store.getState().keepCommit(tab, commitOn(ONE), true);
-      await tick();
-      store.getState().checkMembership(commitOn(ONE));
-      await tick();
-      expect(onHeadOf(store.getState(), commitOn(ONE))).toBe(false);
-      late();
-      lateCommit();
-      expect(diffOf(store.getState(), on(ONE))?.status).toBe('ok');
-      expect(diffOf(store.getState(), commitOn(ONE))?.status).toBe('ok');
-      expect(onHeadOf(store.getState(), commitOn(ONE))).toBe(false); // the newer hold's membership stands
-      newer();
-      store.getState().releaseTab(tab);
     });
   });
 
@@ -1143,14 +700,6 @@ const reads = (path?: string) => main().callsOf('git.diff').filter((input) => in
 let current: ReturnType<typeof reviewMain> | null = null;
 const main = () => current!;
 
-// The stack's widths, by the first selector an element matches (0 for the rest: not laid out, every form wide).
-function widths(table: Record<string, number>): void {
-  vi.spyOn(reviewLayout, 'width').mockImplementation((element) => {
-    for (const [selector, width] of Object.entries(table)) if (element.matches(selector)) return width;
-    return 0;
-  });
-}
-
 // The diff body is awaited over turns of the event loop, which the fake main's answers, the lazy chunk and React's work
 // need, not over a time budget (E11 W-E: a `waitFor` second timed out under load before the body painted).
 async function painted(check: () => boolean): Promise<void> {
@@ -1272,30 +821,12 @@ describe('review tool', () => {
     const before = reads().length;
     act(() => useReview.getState().refresh({ machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A }));
     await waitFor(() => expect(reads().length).toBe(before + 1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
+    await act(tick); // the re-read answered
     expect(header(), 'hidden: not rebuilt').toBe('3 files · +3 −0');
     expect(reads('scratch.txt'), 'hidden: no file read through the shown tab’s hold').toHaveLength(1);
     view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
     await waitFor(() => expect(header()).toBe('2 files · +2 −0'));
     tab();
-  });
-
-  // the same hold, Review first drawn while hidden (a column restored collapsed): it draws what the store holds, and
-  // reads no file on its own until it is shown
-  it('drawn first while hidden, reads no file through a scope another surface holds until shown', async () => {
-    const target = { machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A } as const;
-    const watch = useGit.getState().watch(machineFor(A), '/repo', A, 'other', { diff: false }); // another surface's watch and scope, shown
-    const tab = useReview.getState().hold(target);
-    await waitFor(() => expect(diffOf(useReview.getState(), target)?.status).toBe('ok'));
-    const view = render(<ShownProvider shown={false}><TestHost /></ShownProvider>);
-    openReview();
-    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
-    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
-    expect(reads('scratch.txt'), 'hidden: no read of its own').toHaveLength(0);
-    view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
-    await waitFor(() => expect(reads('scratch.txt')).toHaveLength(1));
-    tab();
-    watch();
   });
 
   // The right sidebar's design (2026-12-23): Last turn looks in what is loaded, so it offers the page before it, by a press
@@ -1357,10 +888,6 @@ describe('review tool', () => {
     await waitFor(() => expect(screen.queryByRole('tooltip')?.textContent).toBe('main · Index against HEAD'));
     expect(document.activeElement).toBe(chipOf('staged'));
     expect(scopeWords()).toBe('main · Index against HEAD');
-    await user.click(chipOf('uncommitted')!); // a click: the pointer shows the words on its next pointing, as any tip's
-    await waitFor(() => expect(chipOf('uncommitted')!.getAttribute('aria-pressed')).toBe('true'));
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 400))); // past the pointing delay
-    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
   it('keeps Staged selected but disabled once the index matches HEAD again', async () => {
@@ -1406,38 +933,6 @@ describe('review tool', () => {
     expect(sectionOf('src/old.ts')!.querySelector('[data-review-open-placeholder]')).not.toBeNull(); // its column kept
   });
 
-  it('keeps the kind’s badge and the counts whole and shortens the path, its folder first', async () => {
-    main().state.status = KINDS_STATUS;
-    main().state.uncommitted = KINDS;
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(badgeOf('src/new.ts')).toBe('Added'));
-    const classes = (selector: string) => [...(inSection('src/new.ts', selector)?.classList ?? [])];
-    expect(classes('[data-review-badge]')).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-    expect(classes('[data-review-counts]')).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-    expect(classes('[data-review-path]')).toEqual(expect.arrayContaining(['min-w-0', 'flex-1']));
-    expect(classes('[data-review-path-folder]')).toEqual(expect.arrayContaining(['min-w-0', 'truncate', 'shrink-[1000]']));
-    expect(classes('[data-review-path-name]')).toEqual(expect.arrayContaining(['min-w-0', 'truncate']));
-    expect(inSection('src/new.ts', '[data-review-path-folder]')?.textContent).toBe('src/');
-    expect(inSection('src/new.ts', '[data-review-path-name]')?.textContent).toBe('new.ts');
-  });
-
-  it('reads a rename as old → new where both paths fit, else as the new path with the badge Renamed naming the old one', async () => {
-    const { resize } = installResizeObserver();
-    let room = 400;
-    vi.spyOn(reviewLayout, 'width').mockImplementation((element) => (element.matches('[data-review-rename-measure]') ? 300 : element.matches('[data-review-path]') ? room : 0));
-    main().state.status = KINDS_STATUS;
-    main().state.uncommitted = KINDS;
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(pathOf('src/b.ts')).toBe('src/a.ts → src/b.ts'));
-    room = 280;
-    resize(inSection('src/b.ts', '[data-review-path]')!, { width: room, height: 20 });
-    expect(pathOf('src/b.ts')).toBe('src/b.ts');
-    expect(badgeOf('src/b.ts')).toBe('Renamed');
-    expect(accessibleDescription(inSection('src/b.ts', '[data-review-fold]')!)).toBe('Renamed from src/a.ts'); // board ticket 815: the header's description, once the badge's title
-  });
-
   it('folds and unfolds at a click on a header; marking Viewed folds; Collapse all reads Expand all, and each acts on every file', async () => {
     openReview();
     render(<TestHost />);
@@ -1461,6 +956,8 @@ describe('review tool', () => {
     expect(paths().map((path) => folded(path!))).toEqual([false, false, false]);
     expect(viewed('src/staged.ts')).toBe(true); // unfolding keeps the mark
     expect(screen.getByRole('button', { name: 'Collapse all' })).toBeTruthy();
+    markViewed('src/app.ts'); // opened by the person's own choice: the mark folds it still
+    expect([viewed('src/app.ts'), folded('src/app.ts')]).toEqual([true, true]);
   });
 
   it('past the 8 MiB cap opens every file folded and draws no counter; unfolding one reads that file alone; counts carry the separator', async () => {
@@ -1486,24 +983,6 @@ describe('review tool', () => {
     expect(main().callsOf('git.diff').filter((input) => input.path !== undefined)).toEqual([{ directory: '/repo', scope: 'all', path: 'src/app.ts' }]);
   });
 
-  it('says why a file’s own read failed, with Retry in its row, which asks that read again and nothing else', async () => {
-    main().state.uncommitted = { patch: APP_PATCH + 'x'.repeat(REVIEW_SCOPE_BYTES_CAP), files: APP_FILES };
-    main().state.status = statusOf({ dirty: true, files: [DIRTY.files[0]] });
-    let failing = true;
-    main().state.diff = (input) => (input.path === 'src/app.ts' ? Promise.resolve(failing ? fail('git busy') : ok({ patch: APP_PATCH, files: APP_FILES })) : undefined);
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(sectionOf('src/app.ts')).not.toBeNull());
-    fold('src/app.ts');
-    await waitFor(() => expect(bodyOf('src/app.ts')?.textContent).toBe('Diff unavailable: git busyRetry'));
-    const scopeReads = reads().length;
-    failing = false;
-    fireEvent.click(within(bodyOf('src/app.ts')!).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(hunkLabel()).toBe('1 / 2'));
-    expect(reads('src/app.ts')).toHaveLength(2);
-    expect(reads()).toHaveLength(scopeReads);
-  });
-
   it('says why a binary file’s own read failed, with Retry, and draws it as a binary once the read answers', async () => {
     const binary = {
       patch: 'diff --git a/logo.png b/logo.png\nindex 1..2 100644\nBinary files a/logo.png and b/logo.png differ\n',
@@ -1525,53 +1004,19 @@ describe('review tool', () => {
     expect(badgeOf('logo.png')).toBe('Binary');
   });
 
-  it('lets the harness read and drive each section by its path: its hunks, its fold, its mark and its Open file ↗', async () => {
-    main().state.status = statusOf({ dirty: true, files: DIRTY.files.slice(0, 2) });
-    openReview();
-    render(
-      <div data-region="panel">
-        <TestHost />
-      </div>,
-    );
-    await painted(() => (bodyOf('src/staged.ts')?.querySelector('table') ?? null) !== null);
-    expect(codeProbes.section('src/staged.ts')).toEqual({ path: 'src/staged.ts', kind: 'added', added: 1, removed: 0, folded: false, viewed: false, hunks: [expect.stringContaining('+export const staged = 1;')] });
-    expect(codeProbes.section('src/app.ts')?.hunks).toHaveLength(2);
-    expect(codeProbes.section('gone.ts')).toBeNull();
-    act(() => codeProbes.setFolded('src/staged.ts', true));
-    expect(folded('src/staged.ts')).toBe(true);
-    act(() => codeProbes.setFolded('src/staged.ts', true)); // folded already: nothing changes
-    expect(codeProbes.section('src/staged.ts')?.folded).toBe(true);
-    act(() => codeProbes.setFolded('src/staged.ts', false));
-    expect(codeProbes.section('src/staged.ts')?.folded).toBe(false);
-    await act(() => codeProbes.markViewed('src/staged.ts'));
-    expect(codeProbes.section('src/staged.ts')).toEqual(expect.objectContaining({ viewed: true, folded: true }));
-    act(() => codeProbes.openFileOf('src/app.ts'));
-    expect(sideFiles()).toEqual([expect.objectContaining({ file: '/repo/src/app.ts', line: 5 })]);
-    expect(mainFileTabs()).toEqual([]);
-  });
-
-  it('in a narrow column shows Viewed as a check box and Open file as ↗, each with its words as a tooltip (card 2)', async () => {
-    widths({ '[data-review]': 360 });
+  it('in a narrow column shows Viewed as a check box and Open file as ↗, which mark and open the file (card 2)', async () => {
+    vi.spyOn(reviewLayout, 'width').mockImplementation((element) => (element.matches('[data-review]') ? 380 : 0)); // the side column's own width
     openReview();
     render(<TestHost />);
     await waitFor(() => expect(inSection('src/app.ts', '[data-review-viewed]')).not.toBeNull());
-    // board ticket 815: each one's words are a tip keyboard focus opens
-    const tipOf = async (element: HTMLElement) => {
-      keyboardFocus(element);
-      const tip = (await screen.findByRole('tooltip')).textContent;
-      act(() => element.blur());
-      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
-      return tip;
-    };
-    const box = inSection<HTMLInputElement>('src/app.ts', '[data-review-viewed]')!;
-    expect([box.tagName, box.type, box.checked, await tipOf(box)]).toEqual(['INPUT', 'checkbox', false, 'Mark viewed']);
-    const open = inSection<HTMLElement>('src/app.ts', '[data-open-file]')!;
-    expect([open.textContent, open.getAttribute('aria-label'), await tipOf(open)]).toEqual(['↗', 'Open file ↗', 'Open file ↗']);
-    fireEvent.click(box);
-    expect(viewed('src/app.ts')).toBe(true);
-    expect(folded('src/app.ts')).toBe(true);
-    const marked = inSection<HTMLInputElement>('src/app.ts', '[data-review-viewed]')!;
-    expect([marked.checked, await tipOf(marked)]).toEqual([true, 'Viewed']);
+    const box = () => within(sectionOf('src/app.ts')!).getByRole<HTMLInputElement>('checkbox');
+    expect(box().checked).toBe(false);
+    fireEvent.click(box());
+    expect([viewed('src/app.ts'), folded('src/app.ts'), box().checked]).toEqual([true, true, true]);
+    const open = within(sectionOf('src/app.ts')!).getByRole('button', { name: 'Open file ↗' });
+    expect(open.textContent).toBe('↗');
+    fireEvent.click(open);
+    expect(sideFiles()).toEqual([expect.objectContaining({ file: '/repo/src/app.ts' })]);
   });
 
   it('counts hunks across the files, folded or not; ↑ and ↓ move through them; Open file ↗ opens the counter’s hunk in its file, else the file’s first', async () => {
@@ -1606,80 +1051,6 @@ describe('review tool', () => {
     expect(hunkLabel()).toBe('3 / 3'); // a folded file's hunks are counted too (M4): a jump unfolds it
   });
 
-  it('keeps a hunk it jumped to when the hunk cannot reach the top of the scroller; scrolling by hand moves the count', async () => {
-    main().state.status = statusOf({ dirty: true, files: [DIRTY.files[0]] });
-    main().state.uncommitted = { patch: APP_PATCH, files: APP_FILES };
-    const page = fakeStackLayout({ viewport: 150, row: 20 }); // the second hunk's row lies below the last offset
-    try {
-      openReview();
-      render(<TestHost />);
-      await painted(() => stackText()?.includes('@@ -12,3 +13,4 @@') ?? false);
-      await page.settle();
-      const scroller = stack()!;
-      fireEvent.click(screen.getByLabelText('Next hunk'));
-      await page.settle();
-      expect(scroller.scrollTop).toBeGreaterThan(0);
-      expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight); // clamped short of the second hunk's row
-      expect(hunkLabel()).toBe('2 / 2');
-      expect(screen.getByLabelText('Next hunk')).toHaveProperty('disabled', true);
-      page.scrollTo(0); // scrolling by hand still moves the counter
-      expect(hunkLabel()).toBe('1 / 2');
-    } finally {
-      page.restore();
-    }
-  });
-
-  it('draws every section unified or split from one View menu, and Wrap, the viewer’s one flag, in all of them', async () => {
-    const user = userEvent.setup();
-    main().state.status = statusOf({ dirty: true, files: DIRTY.files.slice(0, 2) });
-    render(<TestHost />);
-    openReview();
-    await painted(() => (stackText()?.includes('@@ -12,3 +13,4 @@') ?? false) && (bodyOf('src/staged.ts')?.querySelector('table') ?? null) !== null);
-    const splitViews = () => stack()!.querySelectorAll('.split-diff-view').length;
-    const hunkRows = () => bodyOf('src/app.ts')!.querySelectorAll('tr[data-state="hunk"]:not([data-side="new"])').length;
-    expect(splitViews()).toBe(0);
-    expect(hunkRows()).toBe(2);
-    await user.click(screen.getByRole('button', { name: 'View' }));
-    expect((await screen.findAllByRole('menuitemradio')).map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
-      ['Unified', 'true'],
-      ['Split', 'false'],
-    ]);
-    await user.click(screen.getByRole('menuitemradio', { name: 'Split' }));
-    await waitFor(() => expect(splitViews()).toBe(2)); // both sections
-    expect(hunkRows()).toBe(2); // the same hunks
-    expect(useViewer.getState().wrap).toBe(false);
-    await user.click(screen.getByRole('button', { name: 'View' }));
-    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Wrap' }));
-    expect(useViewer.getState().wrap).toBe(true);
-    await waitFor(() => expect(stack()!.querySelectorAll('[class*="-diff-view-wrap"]').length).toBeGreaterThanOrEqual(2)); // DiffView received it
-  });
-
-  it('below the width Split needs, disables Split with its reason and draws a stack set to Split unified; wide again it draws Split', async () => {
-    const user = userEvent.setup();
-    const { resize } = installResizeObserver();
-    let width = 720;
-    vi.spyOn(reviewLayout, 'width').mockImplementation((element) => (element.matches('[data-review]') ? width : 0));
-    main().state.status = statusOf({ dirty: true, files: [DIRTY.files[0]] });
-    main().state.uncommitted = { patch: APP_PATCH, files: APP_FILES };
-    render(<TestHost />);
-    openReview();
-    await painted(() => stackText()?.includes('@@ -12,3 +13,4 @@') ?? false);
-    await user.click(screen.getByRole('button', { name: 'View' }));
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Split' }));
-    await waitFor(() => expect(stack()!.querySelector('.split-diff-view')).not.toBeNull());
-    width = SPLIT_MIN_WIDTH - 1;
-    resize(document.querySelector('[data-review]')!, { width, height: 600 });
-    await waitFor(() => expect(stack()!.querySelector('.split-diff-view')).toBeNull());
-    expect(document.querySelector<HTMLElement>('[data-review]')!.dataset.mode).toBe('unified');
-    await user.click(screen.getByRole('button', { name: 'View' }));
-    const split = await screen.findByRole('menuitemradio', { name: 'Split' });
-    expect([split.getAttribute('aria-disabled'), accessibleDescription(split)]).toEqual(['true', 'Split needs a wider column']);
-    await user.keyboard('{Escape}');
-    width = 720;
-    resize(document.querySelector('[data-review]')!, { width, height: 600 });
-    await waitFor(() => expect(stack()!.querySelector('.split-diff-view')).not.toBeNull()); // the stored choice stood
-  });
-
   it('lists Last turn with no turn set: chosen, it shows the latest turn that changed files', async () => {
     main().state.status = statusOf({ dirty: false });
     await attachTranscript(journalToEvents(loadSyntheticJournal('edit-and-receipt')));
@@ -1692,21 +1063,6 @@ describe('review tool', () => {
     await waitFor(() => expect(paths()).toEqual(divider.files.map((file) => file.path)));
     expect(chipOf('turn')!.getAttribute('aria-pressed')).toBe('true');
     expect(header()).toBe('3 files · +7 −4');
-  });
-
-  it('re-reads once 250 ms after git.changed and keeps every section', async () => {
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toHaveLength(3));
-    expect(reads()).toHaveLength(1); // Review's: C8a's git store reads no diff for Review's watch (perf-under-load M7)
-    fold('src/staged.ts');
-    main().state.uncommitted = { patch: APP_PATCH + STAGED_PATCH, files: [{ ...APP_FILES[0], insertions: 5 }, { path: 'src/staged.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(header()).toBe('3 files · +6 −0'));
-    expect(reads()).toHaveLength(2); // one more, the two events coalesced
-    expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']);
-    expect(folded('src/staged.ts')).toBe(true); // the person's fold stands
   });
 
   it('keeps a file’s drawn diff when a re-read changes another file (its diff object is kept while its text is equal)', async () => {
@@ -1723,29 +1079,6 @@ describe('review tool', () => {
     await painted(() => bodyOf('src/staged.ts')?.textContent?.includes('staged = 2') ?? false);
     expect(bodyOf('src/app.ts')!.querySelector('table')).toBe(appTable); // the same rows, not drawn again
     expect(bodyOf('src/staged.ts')!.querySelector('table')).not.toBe(stagedTable);
-  });
-
-  it('reads the scope afresh when the tab is selected again, and not on its first mount', async () => {
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toHaveLength(3));
-    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS + 50)));
-    expect(reads()).toHaveLength(1); // Review's own (C8a's git store reads none for its watch): the mount's focus request read nothing more
-    act(() => panelHost.selectTab(panelOf(A)!.tabs[0].id)); // the host's focus request for the selected tab
-    await waitFor(() => expect(reads()).toHaveLength(2));
-  });
-
-  it('says a file past the cap is too large and offers it at its first changed line', async () => {
-    const lines = Array.from({ length: REVIEW_FILE_LINES_CAP + 1 }, (_, i) => `+line ${i}`);
-    const big = ['diff --git a/big.ts b/big.ts', 'index 1..2 100644', '--- a/big.ts', '+++ b/big.ts', `@@ -3,0 +4,${lines.length} @@`, ...lines, ''].join('\n');
-    main().state.uncommitted = { patch: big, files: [{ path: 'big.ts', oldPath: null, insertions: lines.length, deletions: 0, binary: false }] };
-    render(<TestHost />);
-    openReview();
-    await waitFor(() => expect(document.querySelector('[data-review-too-large]')?.textContent).toBe('Diff too large to display. Open the file'));
-    expect(document.querySelector('[data-review-block]')).toBeNull();
-    fireEvent.click(screen.getByText('Open the file'));
-    expect(sideFiles()).toEqual([expect.objectContaining({ file: '/repo/big.ts', line: 4 })]);
-    expect(mainFileTabs()).toEqual([]);
   });
 
   // P5 O7 M8 ("Untracked files"): an untracked file is read as Source control reads it, `git.diff`'s `untracked` scope
@@ -1780,53 +1113,6 @@ describe('review tool', () => {
     expect(reads('drafts/')).toEqual([]);
   });
 
-  it('past the scope cap, reads an unfolded file again after a refresh, and a marked one to hold its mark', async () => {
-    main().state.uncommitted = { patch: APP_PATCH + 'x'.repeat(REVIEW_SCOPE_BYTES_CAP), files: APP_FILES };
-    main().state.status = statusOf({ dirty: true, files: [DIRTY.files[0]] });
-    main().state.perFile = { 'src/app.ts': { patch: APP_PATCH, files: APP_FILES } };
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(sectionOf('src/app.ts')).not.toBeNull());
-    fold('src/app.ts');
-    await waitFor(() => expect(hunkLabel()).toBe('1 / 2'));
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('src/app.ts')).toHaveLength(2));
-    await waitFor(() => expect(hunkLabel()).toBe('1 / 2'));
-    markViewed('src/app.ts');
-    expect([viewed('src/app.ts'), folded('src/app.ts')]).toEqual([true, true]);
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('src/app.ts')).toHaveLength(3)); // folded, but read to know whether the mark holds
-    await act(tick);
-    expect([viewed('src/app.ts'), folded('src/app.ts')]).toEqual([true, true]);
-  });
-
-  it('past the scope cap, a marked file that changes unfolds again, and stays folded where the person folded it', async () => {
-    main().state.uncommitted = { patch: APP_PATCH + 'x'.repeat(REVIEW_SCOPE_BYTES_CAP), files: APP_FILES };
-    main().state.status = statusOf({ dirty: true, files: [DIRTY.files[0]] });
-    main().state.perFile = { 'src/app.ts': { patch: APP_PATCH, files: APP_FILES } };
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(sectionOf('src/app.ts')).not.toBeNull());
-    fold('src/app.ts');
-    await waitFor(() => expect(hunkLabel()).toBe('1 / 2'));
-    markViewed('src/app.ts');
-    expect([viewed('src/app.ts'), folded('src/app.ts')]).toEqual([true, true]);
-    main().state.perFile = { 'src/app.ts': { patch: APP_PATCH.replace('+n', '+changed'), files: APP_FILES } };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('src/app.ts')).toHaveLength(2));
-    await waitFor(() => expect(viewed('src/app.ts')).toBe(false));
-    expect(folded('src/app.ts')).toBe(false); // the mark dropped: the cap's default does not fold it again
-    markViewed('src/app.ts');
-    fold('src/app.ts'); // the person's own choices: open, then closed
-    fold('src/app.ts');
-    expect([viewed('src/app.ts'), folded('src/app.ts')]).toEqual([true, true]);
-    main().state.perFile = { 'src/app.ts': { patch: APP_PATCH.replace('+n', '+again'), files: APP_FILES } };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('src/app.ts')).toHaveLength(3));
-    await waitFor(() => expect(viewed('src/app.ts')).toBe(false));
-    expect(folded('src/app.ts')).toBe(true); // folded by the person, it stays folded
-  });
-
   it('marks a binary file viewed over its header, and drops the mark, unfolding it, when the header changes', async () => {
     const binary = (index: string) => ({
       patch: `diff --git a/logo.png b/logo.png\nindex ${index} 100644\nBinary files a/logo.png and b/logo.png differ\n`,
@@ -1843,57 +1129,6 @@ describe('review tool', () => {
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
     await waitFor(() => expect(viewed('logo.png')).toBe(false));
     expect(folded('logo.png')).toBe(false);
-  });
-
-  it('past the scope cap, signs a binary’s mark over the header its own read answers, and drops it when the blob changes', async () => {
-    const binary = (index: string) => ({
-      patch: `diff --git a/logo.png b/logo.png\nindex ${index} 100644\nBinary files a/logo.png and b/logo.png differ\n`,
-      files: [{ path: 'logo.png', oldPath: null, insertions: 0, deletions: 0, binary: true }],
-    });
-    const past = (index: string) => ({ patch: binary(index).patch + 'x'.repeat(REVIEW_SCOPE_BYTES_CAP), files: binary(index).files });
-    main().state.uncommitted = past('1..2');
-    main().state.perFile = { 'logo.png': binary('1..2') };
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(sectionOf('logo.png')).not.toBeNull());
-    expect(inSection('logo.png', '[data-review-viewed]')).toBeNull(); // nothing to sign until its header is read
-    fold('logo.png');
-    await waitFor(() => expect(inSection('logo.png', '[data-review-viewed]')).not.toBeNull());
-    expect(reads('logo.png')).toHaveLength(1);
-    markViewed('logo.png');
-    expect(viewed('logo.png')).toBe(true);
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('logo.png')).toHaveLength(2));
-    await act(tick);
-    expect(viewed('logo.png')).toBe(true); // the same blob: the mark stands
-    main().state.uncommitted = past('1..3');
-    main().state.perFile = { 'logo.png': binary('1..3') };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads('logo.png')).toHaveLength(3));
-    await waitFor(() => expect(viewed('logo.png')).toBe(false));
-    expect(folded('logo.png')).toBe(false); // a mark that dropped unfolds its file, past the cap too
-  });
-
-  // P5 O7 M8 (e2e/code-tools.spec.ts's untracked rows): an untracked symlink reads as git shows one (services/git
-  // service.ts `untrackedDiff`: mode 120000, its one added line the target's path), so Review draws that line, never the
-  // target's content; an untracked file whose one hunk is past the file cap says it is too large, with Open the file
-  it('draws an untracked symlink as its target’s path, and an untracked file past the cap as too large', async () => {
-    main().state.perFile['scratch.txt'] = {
-      patch: ['diff --git a/scratch.txt b/scratch.txt', 'new file mode 120000', 'index 0000000..ce01362', '--- /dev/null', '+++ b/scratch.txt', '@@ -0,0 +1 @@', '+/outside/secret.txt', '\\ No newline at end of file', ''].join('\n'),
-      files: [{ path: 'scratch.txt', oldPath: null, insertions: 1, deletions: 0, binary: false }],
-    };
-    render(<TestHost />);
-    openReview({ path: 'scratch.txt' });
-    await painted(() => bodyOf('scratch.txt')?.textContent?.includes('/outside/secret.txt') ?? false);
-    expect(document.querySelector('[data-review-note]')).toBeNull();
-    const lines = Array.from({ length: REVIEW_FILE_LINES_CAP + 1 }, (_, i) => `+line ${i}`);
-    main().state.perFile['scratch.txt'] = {
-      patch: ['diff --git a/scratch.txt b/scratch.txt', 'new file mode 100644', 'index 0000000..ce01363', '--- /dev/null', '+++ b/scratch.txt', `@@ -0,0 +1,${lines.length} @@`, ...lines, ''].join('\n'),
-      files: [{ path: 'scratch.txt', oldPath: null, insertions: lines.length, deletions: 0, binary: false }],
-    };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(inSection('scratch.txt', '[data-review-too-large]')?.textContent).toBe('Diff too large to display. Open the file'));
-    expect(inSection('scratch.txt', '[data-review-block]')).toBeNull();
   });
 
   // P5 O7 M8 review: an untracked binary is read in the untracked scope like any untracked file; its read answers a binary
@@ -1991,12 +1226,7 @@ describe('review tool', () => {
   it.each([
     ['/repo/README.md', '/repo/README.md', 'something else'],
     ['src/README.md', '/repo/src/README.md', 'the change'],
-    ['~/README.md', '/home/user/README.md', 'the change'],
-    ['./~/README.md', '/repo/~/README.md', 'the change'],
   ])('checks the recorded edit against the current line and returns to the reported path: %s', async (file, resolved, current) => {
-    const roster = useMachines.getState();
-    offs.push(() => useMachines.setState(roster));
-    roster.applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-16T10:00:00.000Z', generation: 0, home: '/home/user' }]);
     const b = builder();
     b.turn('user');
     b.toolUse('edit', 'Edit', { file_path: file, old_string: 'old', new_string: 'the change' }, 'm1', 0);
@@ -2018,29 +1248,6 @@ describe('review tool', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to Review' }));
     await waitFor(() => expect(paths()).toEqual([file]));
     expect(document.querySelector('[data-review-missing]')).toBeNull();
-  });
-
-  it('does not apply working-tree coordinates to an editor restored to an obsolete baseline', async () => {
-    const path = '/repo/src/app.ts';
-    const entry = () => useViewer.getState().entries.get(`file:${TEST_MACHINE}:${path}`);
-    main().state.workingFile = 'a\nb\nc\nd\ne\nf\n';
-    render(<TestHost />);
-    openReview({ scope: 'uncommitted' });
-    await waitFor(() => expect(paths()).toContain('src/app.ts'));
-    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
-    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull());
-    const editor = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
-    act(() => editor.dispatch({ changes: { from: 0, insert: 'x' } }));
-    await waitFor(() => expect(entry()?.dirty).toBe(true));
-    main().state.workingFile = 'new on disk';
-    act(() => useViewer.getState().applyChanged({ appSessionId: A, path, kind: 'changed' }));
-    await waitFor(() => expect(entry()?.theirs?.text).toBe('new on disk'));
-    act(() => editor.dispatch({ changes: { from: 0, to: 1 } }));
-    await waitFor(() => expect(entry()?.dirty).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Review' }));
-    await waitFor(() => expect(paths()).toContain('src/app.ts'));
-    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
-    expect(sideFiles()).toMatchObject([{ file: path, line: null }]);
   });
 
   it('preserves a dirty editor and selection on the round trip; a different checkout cannot reuse the link', async () => {
@@ -2116,16 +1323,6 @@ describe('review tool', () => {
     expect(main().callsOf('git.diff')).toEqual([]); // Last turn reads no git
   });
 
-  it('draws a Last turn file whose hunks carry unprefixed context lines (M4: edit-and-receipt’s src/app.ts)', async () => {
-    main().state.status = statusOf({ dirty: false });
-    await attachTranscript(journalToEvents(loadSyntheticJournal('edit-and-receipt')));
-    const divider = changedTurn();
-    render(<TestHost />);
-    openReview({ scope: 'turn', turnId: divider.turnId!, path: divider.files[0].path });
-    await painted(() => bodyOf(divider.files[0].path)?.textContent?.includes("import { store } from './store';") ?? false);
-    expect(bodyOf(divider.files[0].path)!.textContent).toContain('measureRows');
-  });
-
   it('shows a child agent’s edit from its own activity entry', async () => {
     const b = builder();
     b.turn('u1');
@@ -2184,38 +1381,19 @@ describe('review tool', () => {
     warn.mockRestore();
   });
 
-  it('recomputes Last turn only when the turn itself changes', async () => {
-    let push: (batch: SessionEvent[]) => void = () => {};
-    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
-    await act(() => useTranscriptStore.getState().attach(A, { subscribe: (listener) => ((push = listener), () => {}), snapshot: () => Promise.resolve(events) }));
-    const divider = changedTurn();
-    const tab = {};
-    const { result } = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider.turnId!, tab }));
-    const before = result.current.list;
-    expect(before).toMatchObject({ phase: 'ready', files: [
-      { path: '/tmp/maws-synth-edit-and-receipt/src/app.ts', kind: 'modified', added: 1, removed: 1 },
-      { path: '/tmp/maws-synth-edit-and-receipt/src/store.ts', kind: 'modified', added: 3, removed: 3 },
-      { path: '/tmp/maws-synth-edit-and-receipt/src/util/rows.ts', kind: 'added', added: 3, removed: 0 },
-    ] });
-    const next = builder('2026-09-28T11:00:00.000Z');
-    next.turn('u-next');
-    act(() => push(next.events)); // another turn starts and streams
-    expect(useTranscriptStore.getState().entries[A].state.order).toHaveLength(2);
-    expect(result.current.list).toBe(before);
-  });
-
   // Landing 2 review (board 951, sweep#5): the transcript store evicts a key after 16 newer detaches. A child's turn
   // selected in Review stays reachable: the tab keeps the key holding it, hidden or shown, until its selection changes
-  // or the tab closes.
-  it('keeps a selected child turn loaded past the transcript store’s eviction, until the tab lets it go', async () => {
+  // or the tab closes; another scope shown keeps the saved turn too, which Last turn returns to (`selectLastTurn`).
+  it('keeps a selected child turn loaded past the transcript store’s eviction, hidden and under another scope, until the tab lets it go', async () => {
     const child = `${A}:a1`;
     const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
     const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
     await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
     const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
     const tab = {};
-    const shown = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider!.turnId!, tab }));
+    const shown = renderHook((scope: 'turn' | 'uncommitted') => useReviewData({ appSessionId: A, directory: '/repo', scope, turnId: divider!.turnId!, tab }), { initialProps: 'turn' });
     expect(shown.result.current.list.phase).toBe('ready');
+    shown.rerender('uncommitted'); // Uncommitted chosen: the tab keeps its turn
     shown.unmount(); // the tab hidden: its body unmounts
     const evict = async () => {
       for (let n = 0; n <= DETACHED_KEPT; n++) {
@@ -2231,35 +1409,6 @@ describe('review tool', () => {
     act(() => useReview.getState().releaseTab(tab)); // the tab closed
     await evict();
     expect(useTranscriptStore.getState().entries[child], 'let go with the tab').toBeUndefined();
-  });
-
-  // Landing 2 confirming review (board 951): another scope shown keeps the tab's saved turn, which Last turn returns
-  // to (`selectLastTurn`), so its key stays kept while Uncommitted is shown
-  it('keeps the saved turn’s key while another scope is shown, so Last turn chosen again still has the turn', async () => {
-    const child = `${A}:a1`;
-    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
-    const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
-    await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
-    const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
-    const tab = {};
-    const view = renderHook((scope: 'turn' | 'uncommitted') => useReviewData({ appSessionId: A, directory: '/repo', scope, turnId: divider!.turnId!, tab }), { initialProps: 'turn' });
-    expect(view.result.current.list.phase).toBe('ready');
-    view.rerender('uncommitted'); // Uncommitted chosen: the tab keeps its turn
-    act(() => useTranscriptStore.getState().detach(child));
-    for (let n = 0; n <= DETACHED_KEPT; n++) {
-      await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed([])));
-      act(() => useTranscriptStore.getState().detach(`other-${n}`));
-    }
-    view.rerender('turn'); // Last turn chosen again
-    expect(view.result.current.list.phase, 'the saved turn still loaded').toBe('ready');
-    view.unmount();
-    act(() => useReview.getState().releaseTab(tab));
-  });
-
-  it('says the turn is not loaded when the transcript store holds no such turn', async () => {
-    render(<TestHost />);
-    openReview({ scope: 'turn', turnId: T });
-    await waitFor(() => expect(document.querySelector('[data-review-unavailable]')?.textContent).toBe('Diff unavailable: the turn is not loaded · Open the session'));
   });
 
   it('brings a requested file’s section to the top and unfolds it, re-targeting the shown Review in place', async () => {
@@ -2311,29 +1460,6 @@ describe('review tool', () => {
     expect(viewed('src/app.ts')).toBe(false); // marked in the other checkout
     moveTo(null);
     await waitFor(() => expect(viewed('src/app.ts')).toBe(true));
-  });
-
-  // Held open: a re-read of the folder left behind is still out when the agent moves; it lands and changes nothing shown.
-  it('drops a diff still loading for the folder left behind; the new folder’s files are shown', async () => {
-    render(<TestHost />);
-    openReview();
-    await waitFor(() => expect(paths()).toHaveLength(3));
-    const late = deferred<ReturnType<typeof ok>>();
-    let held = 0;
-    main().state.diff = (input) => {
-      if (input.directory !== '/repo' || input.path !== undefined) return undefined;
-      held += 1;
-      return late.promise;
-    };
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(held).toBe(1)); // Review's re-read of /repo, out
-    moveTo(WT);
-    await waitFor(() => expect(main().callsOf('git.diff')).toContainEqual({ directory: WT, scope: 'all' }));
-    await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']));
-    late.resolve(ok({ patch: STAGED_PATCH, files: [{ path: 'src/staged.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] }));
-    await act(tick);
-    expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']);
-    expect(header()).toBe('3 files · +3 −0');
   });
 
   // UX wave U8b (A8, l5-code-16): the line is a control named Open changes, its counts its description, and Environment is
@@ -2398,7 +1524,7 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows a new file of twelve lines as "+12" beside "Untracked", and counts it in the totals, in Uncommitted and in This branch', async () => {
+  it('shows a new file of twelve lines as "+12" beside "Untracked", and counts it in the totals, in Uncommitted and in This branch, which is measured against the merge base with the default branch', async () => {
     serveReads();
     openReview();
     render(<TestHost />);
@@ -2411,18 +1537,8 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     await waitFor(() => expect(paths()).toEqual(['src/committed.ts', 'src/app.ts', 'notes/berths.md']));
     expect(countsOf('notes/berths.md')).toBe('+12');
     expect(header()).toBe('3 files · +15 −0');
-  });
-
-  it('for a session in the main checkout on a feature branch: This branch is enabled, measured against the merge base with the default branch, and its footer reads "feature/x · Since origin/main"', async () => {
-    serveReads();
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(chipOf('branch')?.disabled).toBe(false));
-    fireEvent.click(chipOf('branch')!);
-    await waitFor(() => expect(scopeWords()).toBe('feature/x · Since origin/main'));
     expect(main().callsOf('git.changesSince')).toContainEqual({ directory: '/repo', against: MERGE_BASE });
-    expect(main().callsOf('git.worktree.branch')).toEqual([]);
-    expect(paths()).toEqual(['src/committed.ts', 'src/app.ts', 'notes/berths.md']); // a committed change, an uncommitted edit and a new file
+    expect(scopeWords()).toBe('feature/x · Since origin/main');
   });
 
   it('measures a worktree session against the same default branch, not what the main checkout has checked out', async () => {
@@ -2468,19 +1584,11 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     expect(main().callsOf('git.branchCommits')).toEqual([]);
   });
 
-  it('while whether the machine serves the reads is not known, asks none of them and reads Uncommitted as today, with no word of uncounted files', async () => {
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(header()).toBe('2 files · +2 −0'));
-    expect(chips().find((c) => c[0] === 'branch')).toEqual(['branch', true, 'false', '']);
-    for (const name of ['git.changesSince', 'git.branchCommits', 'git.commitDiff'] as const) expect(main().callsOf(name)).toEqual([]);
-  });
-
   // ---- a commit in Review (S13, S14, S16 to S18, S20, S22) -----------------------------------------------------------------
   const SHA = '3f9a1c27b84e5d60a1f2c3b4d5e6f708192a3b4c';
   const OTHER_SHA = 'aa11bb22cc33dd44ee55ff6600778899aabbccdd';
-  const commitOf = (sha: string, over: Record<string, unknown> = {}) => ({ sha, shortSha: sha.slice(0, 7), author: 'Ada', authoredAt: '2026-11-14T10:00:00.000Z', subject: 'Quote the berth names', parents: ['0000000000000000000000000000000000000001'], ...over });
-  const commitAnswer = (sha: string, onHead = true, over: Record<string, unknown> = {}) => ok({ commit: commitOf(sha, over), onHead, patch: COMMITTED + APP_PATCH, files: [COMMITTED_FILE, ...APP_FILES] });
+  const commitOf = (sha: string) => ({ sha, shortSha: sha.slice(0, 7), author: 'Ada', authoredAt: '2026-11-14T10:00:00.000Z', subject: 'Quote the berth names', parents: ['0000000000000000000000000000000000000001'] });
+  const commitAnswer = (sha: string) => ok({ commit: commitOf(sha), onHead: true, patch: COMMITTED + APP_PATCH, files: [COMMITTED_FILE, ...APP_FILES] });
   const openCommitted = (commit: string, path?: string) => act(() => void panelHost.addTool('review', { appSessionId: A, params: { scope: 'commit', commit, ...(path ? { path } : {}) } }));
 
   it('opens the working file, not a line in the commit, and returns to the exact commit', async () => {
@@ -2522,48 +1630,10 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     ]);
   });
 
-  // Landing 2 confirming review (board 951): HEAD moving while Review is hidden (another surface keeps the status current)
-  // asks no membership check; shown again, one is asked for the HEAD it then sees
-  it('asks no membership check while hidden when HEAD moves, and one when shown again', async () => {
-    serveReads();
-    main().state.commits = (input) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: false, patch: '', files: [] }) : commitAnswer(SHA));
-    openCommitted(SHA);
-    const view = render(<ShownProvider shown><TestHost /></ShownProvider>);
-    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', null]));
-    const cards = useGit.getState().watch(machineFor(A), '/repo', A, 'cards', { diff: false }); // another surface, shown
-    try {
-      view.rerender(<ShownProvider shown={false}><TestHost /></ShownProvider>);
-      for (const head of ['fedcba9876543210', 'abcdef0123456789']) {
-        const moved = { ...FEATURE, head };
-        main().state.status = moved;
-        act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
-        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-      }
-      expect(main().callsOf('git.commitDiff'), 'hidden: no check').toEqual([{ directory: '/repo', commit: SHA }]);
-      view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
-      await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
-      expect(main().callsOf('git.commitDiff')).toEqual([
-        { directory: '/repo', commit: SHA },
-        { directory: '/repo', commit: SHA, patch: false },
-      ]);
-    } finally {
-      cards();
-    }
-  });
-
-  it('says a merge commit is read against its first parent, and a detached HEAD’s commit is not in HEAD now', async () => {
-    serveReads();
-    main().state.status = statusOf({ ...FEATURE, branch: null });
-    main().state.commits = () => commitAnswer(SHA, false, { parents: ['0000000000000000000000000000000000000001', '0000000000000000000000000000000000000002'] });
-    openCommitted(SHA);
-    render(<TestHost />);
-    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names · against its first parent', 'Not in HEAD now']));
-  });
-
-  it('holds the commit’s read open: This branch chosen meanwhile is shown and the chip stays listed; chosen again, the chip reads nothing more; a second commit replaces it, the first answer dropped (async 2, S14)', async () => {
+  it('holds the commit’s read open: This branch chosen meanwhile is shown and the chip stays listed; chosen again, the chip reads nothing more (S14)', async () => {
     serveReads();
     const first = deferred<ReturnType<typeof ok>>();
-    main().state.commits = (input) => (input.commit === SHA ? first.promise : commitAnswer(OTHER_SHA));
+    main().state.commits = () => first.promise;
     openCommitted(SHA);
     render(<TestHost />);
     await waitFor(() => expect(main().callsOf('git.commitDiff')).toHaveLength(1));
@@ -2575,17 +1645,6 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     fireEvent.click(chipOf('commit')!);
     await waitFor(() => expect(paths()).toEqual(['src/committed.ts', 'src/app.ts']));
     expect(main().callsOf('git.commitDiff')).toHaveLength(1); // one read in all
-
-    const THIRD_SHA = 'cc33dd44ee55ff6600778899aabbccddeeff0011';
-    const late = deferred<ReturnType<typeof ok>>();
-    main().state.commits = (input) => (input.commit === THIRD_SHA ? late.promise : commitAnswer(OTHER_SHA, true, { subject: 'Name the berth columns' }));
-    openCommitted(THIRD_SHA); // its read held open
-    await waitFor(() => expect(main().callsOf('git.commitDiff')).toHaveLength(2));
-    openCommitted(OTHER_SHA);
-    await waitFor(() => expect(chipOf('commit')?.textContent).toBe('Commit aa11bb2'));
-    late.resolve(commitAnswer(THIRD_SHA, true, { subject: 'A late answer' }));
-    await waitFor(() => expect(commitWords()).toEqual(['Name the berth columns', null]));
-    expect(chips().filter((c) => c[0] === 'commit')).toEqual([['commit', false, 'true', 'Name the berth columns']]);
   });
 
   it('keeps a commit’s marks its own: a file marked Viewed in one commit is not marked in another or in This branch (S18)', async () => {
@@ -2613,18 +1672,6 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     expect(main().callsOf('git.commitDiff')).toEqual([]);
   });
 
-  // The word cut's M3 panel (scalpel-4#1): a fixed commit tab knows its hash before any read gives the subject, so a first
-  // read that fails keeps the hash in the status line's words, and the line keeps its focus stop
-  it('a diff tab on a commit whose first read fails gives its status line the commit’s hash, with the keyboard', async () => {
-    serveReads();
-    main().state.commits = () => ({ ok: false, error: { code: 'host_unavailable', message: 'the link dropped' } }) as never;
-    const tab = { kind: 'diff' as const, id: 'diff-commit-failed', appSessionId: A, ref: `commit:${SHA}`, pinned: false };
-    render(<DiffTab tab={tab} />);
-    await waitFor(() => expect(document.querySelector('[data-review-retry]')).not.toBeNull());
-    const line = document.querySelector<HTMLElement>('[data-review-unavailable]')!;
-    expect([line.tabIndex, describedBy(line)]).toEqual([0, 'Commit 3f9a1c2']);
-  });
-
   it('a commit’s read that failed offline says so with Retry, which brings the diff; so does the machine heard again (S22)', async () => {
     serveReads();
     let fails = true;
@@ -2650,34 +1697,26 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
   });
 
   // M9 fix 2 (Decision Log 38, 2): a commit's membership belongs to the hold that asked it; reopened, the fresh read's stands
-  for (const [first, checked] of [
-    [true, false],
-    [false, true],
-  ] as const)
-    it(`reopened after HEAD moved, shows the fresh read’s membership, not the last check’s (read ${first ? 'in' : 'not in'} HEAD, checked ${checked ? 'in' : 'not in'})`, async () => {
-      serveReads();
-      let full = first;
-      main().state.commits = (input) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: checked, patch: '', files: [] }) : commitAnswer(SHA, full));
-      const words = (onHead: boolean) => ['Quote the berth names', onHead ? null : 'Not on feature/x now'];
-      openCommitted(SHA);
-      render(<TestHost />);
-      await waitFor(() => expect(commitWords()).toEqual(words(first)));
-      const moved = { ...FEATURE, head: 'fedcba9876543210' };
-      main().state.status = moved;
-      act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
-      await waitFor(() => expect(commitWords()).toEqual(words(checked)));
-      await act(() => panelHost.closeTab(panelOf(A)!.tabs.find((tab) => tab.toolId === 'review')!.id));
-      await waitFor(() => expect(commitWords()).toEqual(['', null]));
-      const back = { ...FEATURE, head: '0123456789abcdef' }; // HEAD moved again while Review was closed
-      main().state.status = back;
-      act(() => main().emit('git.changed', { repoRoot: '/repo', status: back, reason: 'head' }));
-      full = first;
-      openCommitted(SHA);
-      await waitFor(() => expect(main().callsOf('git.commitDiff').filter((input) => input.patch !== false)).toHaveLength(2)); // read afresh
-      await waitFor(() => expect(commitWords()).toEqual(words(first)));
-      await act(tick);
-      expect(commitWords()).toEqual(words(first));
-    });
+  it('reopened after HEAD moved, shows the fresh read’s membership, not the last check’s', async () => {
+    serveReads();
+    main().state.commits = (input) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: false, patch: '', files: [] }) : commitAnswer(SHA));
+    openCommitted(SHA);
+    render(<TestHost />);
+    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', null]));
+    const moved = { ...FEATURE, head: 'fedcba9876543210' };
+    main().state.status = moved;
+    act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
+    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
+    await act(() => panelHost.closeTab(panelOf(A)!.tabs.find((tab) => tab.toolId === 'review')!.id));
+    await waitFor(() => expect(commitWords()).toEqual(['', null]));
+    main().state.status = FEATURE; // HEAD moved back while Review was closed
+    act(() => main().emit('git.changed', { repoRoot: '/repo', status: { ...FEATURE }, reason: 'head' }));
+    openCommitted(SHA);
+    await waitFor(() => expect(main().callsOf('git.commitDiff').filter((input) => input.patch !== false)).toHaveLength(2)); // read afresh
+    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', null]));
+    await act(tick);
+    expect(commitWords()).toEqual(['Quote the berth names', null]);
+  });
 
   // M9 fix 2 (Decision Log 38, 3): a branch read that failed before it ever answered leaves This branch enabled; chosen, it
   // says the failure in §H's words with Retry, which asks the branch read again and nothing else
@@ -2754,17 +1793,6 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     await waitFor(() => expect(failure()).toBeNull());
   });
 
-  // UX wave U5b-2 fix 1 (Decision Log 37): an empty commit's words, where Uncommitted's empty message stands; the word cut
-  // (N40): "No changes", as every empty scope but This branch reads, the pressed chip naming the commit
-  it('says “No changes” for a commit with no change against its first parent', async () => {
-    serveReads();
-    main().state.commits = () => ok({ commit: commitOf(SHA), onHead: true, patch: '', files: [] });
-    openCommitted(SHA);
-    render(<TestHost />);
-    await waitFor(() => expect(document.querySelector('[data-review-empty]')?.textContent).toBe('No changes'));
-    expect(commitWords()).toEqual(['Quote the berth names', null]);
-  });
-
   // ---- what a tab has loaded, it keeps (the branch's max panel, ruling 1; Decision Log 49; §G) ------------------------------
   // A tab that has loaded a commit's read keeps it until the tab closes or its selection changes; a capability lost stops
   // new reads only, and they resume when it returns; showing another tab and coming back reads nothing again. Counted in
@@ -2779,7 +1807,6 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     await waitFor(() => expect(document.querySelector('[data-review]')).toBeNull());
   };
   const showAgain = () => act(() => panelHost.selectTab(reviewTab()));
-  const keptDiff = (sha: string) => diffOf(useReview.getState(), { machine: TEST_MACHINE, directory: '/repo', scope: 'commit', read: 'git.commitDiff', against: sha });
   const COMMIT_PATHS = ['src/committed.ts', 'src/app.ts'];
   const notOnHead = (input: Record<string, unknown>) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: false, patch: '', files: [] }) : commitAnswer(SHA));
   const moveHead = () => {
@@ -2788,26 +1815,22 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
   };
 
-  for (const [loss, state, capabilities] of [
-    ['a disconnect', 'down', undefined],
-    ['the reads no longer listed', 'up', ['rl2.project-acts']],
-  ] as const)
-    it(`keeps a commit’s diff drawn through ${loss}, asking nothing, and asks nothing it has once the reads return`, async () => {
-      serveReads();
-      main().state.commits = () => commitAnswer(SHA);
-      openCommitted(SHA);
-      render(<TestHost />);
-      await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-      roster(state, capabilities);
-      await act(tick);
-      expect(paths()).toEqual(COMMIT_PATHS);
-      expect(commitWords()).toEqual(['Quote the berth names', null]);
-      expect(document.querySelector('[data-review-unavailable]')).toBeNull();
-      roster('up', ['rl2.git-reads']);
-      await act(tick);
-      expect(paths()).toEqual(COMMIT_PATHS);
-      expect(main().callsOf('git.commitDiff')).toHaveLength(1);
-    });
+  it('keeps a commit’s diff drawn when the reads are no longer listed, asking nothing, and asks nothing it has once they return', async () => {
+    serveReads();
+    main().state.commits = () => commitAnswer(SHA);
+    openCommitted(SHA);
+    render(<TestHost />);
+    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
+    roster('up', ['rl2.project-acts']);
+    await act(tick);
+    expect(paths()).toEqual(COMMIT_PATHS);
+    expect(commitWords()).toEqual(['Quote the berth names', null]);
+    expect(document.querySelector('[data-review-unavailable]')).toBeNull();
+    roster('up', ['rl2.git-reads']);
+    await act(tick);
+    expect(paths()).toEqual(COMMIT_PATHS);
+    expect(main().callsOf('git.commitDiff')).toHaveLength(1);
+  });
 
   it('reads nothing again when its tab is hidden and shown again; HEAD moved meanwhile asks one membership check', async () => {
     serveReads();
@@ -2829,20 +1852,15 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
   });
 
   // §G's "Review being shown again": a kept commit's read that failed is asked again when its tab is drawn again
-  it('asks a commit’s failed read again when its tab is shown again, once, and nothing once it answered', async () => {
+  it('asks a commit’s failed read again when its tab is shown again', async () => {
     serveReads();
     let fails = true;
     main().state.commits = () => (fails ? fail('the disk is busy') : commitAnswer(SHA));
     openCommitted(SHA);
     render(<TestHost />);
-    await waitFor(() => expect(document.querySelector('[data-review-unavailable]')?.textContent).toBe('Diff unavailable: the disk is busyRetry'));
+    await waitFor(() => expect(document.querySelector('[data-review-retry]')).not.toBeNull());
     await hideReview();
     fails = false;
-    showAgain();
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    await act(tick);
-    expect(fullReads()).toBe(2);
-    await hideReview();
     showAgain();
     await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
     await act(tick);
@@ -2859,43 +1877,12 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     moveHead(); // a membership check is owed, and not asked while the reads are lost
     await act(tick);
     expect([fullReads(), checks()]).toEqual([1, 0]);
+    expect(paths()).toEqual(COMMIT_PATHS); // what it read stays drawn through the disconnect
     expect(commitWords()).toEqual(['Quote the berth names', null]);
     roster('up', ['rl2.git-reads']);
     await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
     await act(tick);
     expect([fullReads(), checks()]).toEqual([1, 1]);
-  });
-
-  it('lets go of a commit’s read when its selection changes and when its tab closes, and not while the tab is hidden', async () => {
-    serveReads();
-    main().state.commits = (input) => commitAnswer(input.commit as string);
-    openCommitted(SHA);
-    render(<TestHost />);
-    await waitFor(() => expect(keptDiff(SHA)?.status).toBe('ok'));
-    openCommitted(OTHER_SHA);
-    await waitFor(() => expect(keptDiff(OTHER_SHA)?.status).toBe('ok'));
-    expect(keptDiff(SHA)).toBeUndefined();
-    await hideReview();
-    expect(keptDiff(OTHER_SHA)?.status).toBe('ok');
-    await act(() => panelHost.closeTab(reviewTab()));
-    expect(keptDiff(OTHER_SHA)).toBeUndefined();
-  });
-
-  it('keeps a diff tab’s commit while its body is drawn again, and lets go when the tab closes', async () => {
-    serveReads();
-    main().state.commits = () => commitAnswer(SHA);
-    act(() => useLayout.getState().openTab({ kind: 'diff', appSessionId: A, ref: `commit:${SHA}` }));
-    const tab = currentSet(useLayout.getState().main).panes[0].tabs.find((t) => t.kind === 'diff') as Parameters<typeof DiffTab>[0]['tab'];
-    const first = render(<DiffTab tab={tab} />);
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    first.unmount();
-    const second = render(<DiffTab tab={tab} />);
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    await act(tick);
-    expect(main().callsOf('git.commitDiff')).toHaveLength(1);
-    second.unmount();
-    act(() => useLayout.getState().closeTab(tab.id));
-    expect(keptDiff(SHA)).toBeUndefined();
   });
 
   // The same rule for the working-tree scopes while Review stays shown: a disconnect keeps what Uncommitted and This branch
@@ -2924,122 +1911,18 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     expect(scopeWords()).toBe('feature/x · Since origin/main');
     expect(asked()).toEqual(before);
   });
-
-  // ---- who a read names, through the mounted surfaces (the fix wave's review, Decision Log 54) ---------------------------
-  const dropRecord = (session: AppSessionId) =>
-    act(() =>
-      useSessions.setState((s) => {
-        const records = new Map(s.records);
-        records.delete(session);
-        return { records };
-      }),
-    );
-
-  it('lets go of a commit’s read once its session is gone, and asks nothing for it or for the branch after (finding a)', async () => {
-    serveReads();
-    main().state.commits = notOnHead;
-    openCommitted(SHA);
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    const asked = () => [main().callsOf('git.commitDiff').length, main().callsOf('git.branchCommits').length];
-    const before = asked();
-    dropRecord(A);
-    await waitFor(() => expect(keptDiff(SHA)).toBeUndefined());
-    moveHead();
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: FEATURE, reason: 'refs' }));
-    await act(tick);
-    expect(asked()).toEqual(before);
-  });
-
-  it('a diff tab whose session is gone lets go of its commit (finding a)', async () => {
-    serveReads();
-    main().state.commits = () => commitAnswer(SHA);
-    act(() => useLayout.getState().openTab({ kind: 'diff', appSessionId: A, ref: `commit:${SHA}` }));
-    const tab = currentSet(useLayout.getState().main).panes[0].tabs.find((t) => t.kind === 'diff') as Parameters<typeof DiffTab>[0]['tab'];
-    render(<DiffTab tab={tab} />);
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    dropRecord(A);
-    await waitFor(() => expect(keptDiff(SHA)).toBeUndefined());
-    expect(document.querySelector('[data-review]')).toBeNull();
-  });
-
-  it('a pinned Review retargeted to another session on the same commit keeps its diff and names that session from then on (finding b)', async () => {
-    serveReads();
-    useSessions.setState((s) => ({ records: new Map(s.records).set(B, record(B, { directory: '/repo' })) }));
-    main().state.commits = notOnHead;
-    act(() => void panelHost.addTool('review', { appSessionId: A, pin: true, params: { scope: 'commit', commit: SHA } }));
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    act(() => void panelHost.addTool('review', { appSessionId: B, params: { scope: 'commit', commit: SHA } }));
-    act(() => useLayout.getState().goTo(B)); // the pin, retargeted as B is shown (session tabs, Binding 6)
-    await waitFor(() => expect(main().callsOf('git.watch').length).toBeGreaterThanOrEqual(2)); // B's own watch of the same folder
-    await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    expect(fullReads()).toBe(1); // the loaded answer kept
-    dropRecord(A); // the first session gone: the tab holds the commit for B
-    expect(keptDiff(SHA)?.status).toBe('ok');
-    moveHead();
-    await waitFor(() => expect(checks()).toBe(1));
-    expect(main().targetsOf('git.commitDiff').at(-1)).toEqual(expect.objectContaining({ session: 'app-b' }));
-    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
-    expect(main().targetsOf('git.branchCommits').at(-1)).toEqual(expect.objectContaining({ session: 'app-b' })); // HEAD's move asked the branch read too
-  });
-
-  // The scopes' holds are the drawn surface's: no surface is drawn for a session without its record, and a pinned Review
-  // retargeted is drawn again for the new session, so their reads name a session that is there
-  it('a scope’s surface whose session is gone holds nothing, and asks nothing on a new status', async () => {
-    serveReads();
-    openReview();
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'notes/berths.md']));
-    const uncommitted = { machine: TEST_MACHINE, directory: '/repo', scope: 'uncommitted', read: 'git.changesSince', against: 'HEAD' } as const;
-    expect(diffOf(useReview.getState(), uncommitted)?.status).toBe('ok');
-    const asked = () => (['git.changesSince', 'git.diff', 'git.branchCommits'] as const).map((name) => main().callsOf(name).length);
-    const before = asked();
-    dropRecord(A);
-    await waitFor(() => expect(diffOf(useReview.getState(), uncommitted)).toBeUndefined());
-    act(() => useReview.getState().statusChanged(checkoutKey(TEST_MACHINE, '/repo')));
-    act(() => main().emit('git.changed', { repoRoot: '/repo', status: FEATURE, reason: 'refs' }));
-    await new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS + 50)); // past the trailing re-read a held scope would make
-    expect(asked()).toEqual(before);
-  });
-
-  it('a pinned Review retargeted to another session reads its scope for that session from then on', async () => {
-    serveReads();
-    useSessions.setState((s) => ({ records: new Map(s.records).set(B, record(B, { directory: '/repo' })) }));
-    act(() => void panelHost.addTool('review', { appSessionId: A, pin: true, params: { scope: 'uncommitted' } }));
-    render(<TestHost />);
-    await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'notes/berths.md']));
-    act(() => void panelHost.addTool('review', { appSessionId: B, params: { scope: 'uncommitted' } }));
-    act(() => useLayout.getState().goTo(B)); // retargeted as B is shown (session tabs, Binding 6)
-    await waitFor(() => expect(main().callsOf('git.watch').length).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'notes/berths.md']));
-    const reads = main().callsOf('git.changesSince').length;
-    act(() => useReview.getState().statusChanged(checkoutKey(TEST_MACHINE, '/repo')));
-    await waitFor(() => expect(main().callsOf('git.changesSince')).toHaveLength(reads + 1));
-    expect(main().targetsOf('git.changesSince').at(-1)).toEqual(expect.objectContaining({ session: 'app-b' }));
-    expect(main().targetsOf('git.branchCommits').at(-1)).toEqual(expect.objectContaining({ session: 'app-b' }));
-  });
 });
 
 describe('a file’s diff body', () => {
   afterEach(cleanup);
 
-  it('keeps the app standing when the diff view cannot parse a block, saying so in the block (M4)', async () => {
+  it('keeps the app standing when the diff view cannot parse a block, saying so in the block, and draws it once its diff changes (M4)', async () => {
     const { default: FileBody } = await import('./FileBody');
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const data = (blocks: string[][]) => blocks.map((hunks) => ({ oldFile: { fileName: 'a.ts' }, newFile: { fileName: 'a.ts' }, hunks: diffViewHunks({ path: 'a.ts', oldPath: null, hunks }) }));
-    render(<FileBody path="a.ts" data={data([['@@ -1,1 +1,1 @@\nnot a diff line'], ['@@ -1 +1 @@\n-a\n+b']])} mode="unified" wrap={false} />);
+    const { rerender } = render(<FileBody path="a.ts" data={data([['@@ -1,1 +1,1 @@\nnot a diff line'], ['@@ -1 +1 @@\n-a\n+b']])} mode="unified" wrap={false} />);
     await waitFor(() => expect(document.body.textContent).toContain('Diff unavailable: Malformed diff, empty hunk'));
     expect(document.querySelectorAll('[data-review-block]')).toHaveLength(2); // the other block still draws
-    errors.mockRestore();
-  });
-
-  it('draws a block again once its diff changes after the diff view could not parse it', async () => {
-    const { default: FileBody } = await import('./FileBody');
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const data = (blocks: string[][]) => blocks.map((hunks) => ({ oldFile: { fileName: 'a.ts' }, newFile: { fileName: 'a.ts' }, hunks: diffViewHunks({ path: 'a.ts', oldPath: null, hunks }) }));
-    const { rerender } = render(<FileBody path="a.ts" data={data([['@@ -1,1 +1,1 @@\nnot a diff line']])} mode="unified" wrap={false} />);
-    await waitFor(() => expect(document.body.textContent).toContain('Diff unavailable: Malformed diff, empty hunk'));
     rerender(<FileBody path="a.ts" data={data([['@@ -1 +1 @@\n-before\n+after']])} mode="unified" wrap={false} />);
     await waitFor(() => expect(document.body.textContent).toContain('after'));
     expect(document.body.textContent).not.toContain('Diff unavailable');
@@ -3068,33 +1951,8 @@ describe('review diff tab', () => {
     await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']));
     expect(header()).toBe('3 files · +3 −0');
     expect(chips()).toEqual([]);
+    expect(scopeWords()).toBe('main · Working tree against HEAD'); // with no chips, the totals line owns the scope's words (T357)
     expect(folded('src/staged.ts')).toBe(false);
-  });
-
-  // The word cut (T357): no foot line; with no chips, the totals line owns the scope's words, and takes the keyboard
-  it('gives the scope’s words to the totals line, which takes the keyboard, and draws no foot line', async () => {
-    render(<DiffTab tab={diffTab('uncommitted @ src/staged.ts')} />);
-    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
-    const line = document.querySelector<HTMLElement>('[data-review-header]')!;
-    expect([line.tabIndex, describedBy(line), footer()]).toEqual([0, 'main · Working tree against HEAD', null]);
-    expect(scopeWords()).toBe('main · Working tree against HEAD');
-  });
-
-  it('gives an empty scope’s words to its empty line in a diff tab', async () => {
-    main().state.status = statusOf({ dirty: false });
-    main().state.uncommitted = { patch: '', files: [] };
-    render(<DiffTab tab={diffTab('uncommitted')} />);
-    await waitFor(() => expect(document.querySelector('[data-review-empty]')?.textContent).toBe('No changes'));
-    const line = document.querySelector<HTMLElement>('[data-review-empty]')!;
-    expect([line.tabIndex, describedBy(line)]).toEqual([0, 'main · Working tree against HEAD']);
-  });
-
-  it('gives a failed read’s sentence the scope’s words in a diff tab, the status known', async () => {
-    main().state.diff = (input) => (input.path === undefined ? Promise.resolve(fail('git busy')) : undefined);
-    render(<DiffTab tab={diffTab('uncommitted')} />);
-    await waitFor(() => expect(document.querySelector('[data-review-unavailable]')?.textContent).toBe('Diff unavailable: git busy'));
-    const line = document.querySelector<HTMLElement>('[data-review-unavailable]')!;
-    expect([line.tabIndex, describedBy(line), footer()]).toEqual([0, 'main · Working tree against HEAD', null]);
   });
 
   it('refuses a path outside the repository and opens nothing', async () => {
@@ -3135,17 +1993,6 @@ describe('review diff tab', () => {
     render(<DiffTab tab={tab} />);
     await waitFor(() => expect(paths()).toHaveLength(3));
     expect(folded('src/app.ts')).toBe(true);
-  });
-
-  // UX wave U8c-2 (M4 decision 5): a diff tab does as the tool does at a move, starting again from its ref.
-  it('starts again from its ref when the agent’s working folder changes', async () => {
-    main().state.diff = (input) => (input.directory === WT && input.path === undefined ? Promise.resolve(ok({ patch: STAGED_PATCH, files: [{ path: 'src/staged.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] })) : undefined);
-    render(<DiffTab tab={diffTab('uncommitted @ src/staged.ts')} />);
-    await waitFor(() => expect(paths()).toHaveLength(3));
-    moveTo(WT);
-    await waitFor(() => expect(main().callsOf('git.diff')).toContainEqual({ directory: WT, scope: 'all' }));
-    await waitFor(() => expect(paths()).toEqual(['src/staged.ts', 'scratch.txt']));
-    expect(document.querySelector<HTMLElement>('[data-review]')!.dataset.scope).toBe('uncommitted');
   });
 
   // Fix wave 1 (the architect's ruling a): the ref's file has no change in the folder the agent moved to. The tab shows

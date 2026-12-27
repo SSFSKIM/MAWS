@@ -22,7 +22,8 @@ import type { RendererKind, TerminalFont } from '../../terminal/renderer';
 import { readDocumentTheme } from '../../terminal/theme';
 import type { Metrics } from './metrics';
 import { Pane, type PaneDebug, type ProbeSnapshot } from './pane';
-import { RegistryPane, terminalsApi } from './RegistryPane';
+import { RegistryPane } from './RegistryPane';
+import { terminalsApi } from './terminals-api';
 import { useHarnessTheme } from './useHarnessTheme';
 import { Tip } from '../../ui/tip';
 

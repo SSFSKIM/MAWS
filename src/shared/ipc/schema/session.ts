@@ -121,6 +121,19 @@ export const EventsOmittedSchema = z.strictObject({ events: z.number().int().pos
 export const EventsSnapshotSchema = z.strictObject({ events: z.array(SessionEventSchema), lastSeq: z.number().int(), complete: z.boolean(), historyUnavailable: z.literal(true).optional(), earlier: EventIdSchema.optional(), sought: HistorySoughtSchema.optional(), cronHistory: z.array(SessionEventSchema).optional(), omitted: EventsOmittedSchema.optional(), provisional: z.literal(true).optional(), olderMessage: z.literal(true).optional() });
 export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): a launch as an opening carries it. `events` is every
+// event of the launch, in order; `light` names those whose long texts were cut, by their place in it, each with its cuts
+// (`shared/graph/light-event.ts`). The marks travel beside the events, so an event here has the shape it has everywhere.
+// `lightThrough` is where the content to ask for ends; `earlier` and `olderMessage` are `session.events`'.
+export const OpeningSchema = z.strictObject({
+  launchId: z.string().min(1), events: z.array(SessionEventSchema), light: z.array(z.strictObject({ at: z.number().int().nonnegative(), cuts: z.array(z.tuple([z.string(), z.number().int().positive()])).min(1) })),
+  lastSeq: z.number().int(), lightThrough: z.number().int().nullable(), earlier: EventIdSchema.optional(), olderMessage: z.literal(true).optional(),
+});
+export type OpeningAnswer = z.infer<typeof OpeningSchema>;
+export const CONTENT_MAX_BYTES = 16 * 1024 * 1024; // the most one content read may ask for: an event past it is not carried whole
+export const ContentPageSchema = EventsSnapshotSchema.pick({ events: true, lastSeq: true, complete: true, historyUnavailable: true, omitted: true });
+export type ContentPage = z.infer<typeof ContentPageSchema>;
+
 // C7's `session.catalog` (coordinator, C7's asks): the engine's command catalogue as the wire carries it.
 export const CatalogSchema = z.strictObject({
   commands: z.array(z.unknown()), agents: z.array(z.unknown()), skills: z.array(z.unknown()), terminalSlashCommands: z.array(z.unknown()), revision: z.number().int(),
@@ -166,6 +179,12 @@ const c3Commands = {
   // 2026-11-24, tail-first (minor 63): `provisional`, a newest window read from the transcript's end will do while the
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
   'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
+  // RW5: a live launch's opening; null where there is none to give (no live stream here, or a light form that is not
+  // whole), and `session.events` answers as ever. `session.content`, the whole events of that launch after `after` up to
+  // `through`, paged within `maxBytes` as `session.events` is (an `omitted` row alone passes them); null once the launch
+  // the reader opened is not the one here. Asked only of a host that lists `engine.opening`.
+  'session.opening': host(input({}), z.strictObject({ opening: OpeningSchema.nullable() })),
+  'session.content': host(input({ launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
   // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
   // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting

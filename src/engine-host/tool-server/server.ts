@@ -92,8 +92,6 @@ export interface MawsToolServerDeps {
   log: (message: string) => void;
   onChange?: () => void; // the calls in flight changed (the session's status counts them)
   fromSubagent?: (toolUseId: ToolUseId | null) => boolean; // P2-C3: the normaliser's reading of the frames before the call
-  hold?: () => Promise<void>; // P5 O16 M3c: the e2e's hold (./e2e-hold.ts), awaited before any tool but `ask` runs
-  gate?: () => Promise<void>; // P5 O16 M3c fix wave 2: the e2e's race's gate (../e2e-handover-race.ts), awaited before any call but `ask` is dispatched
 }
 
 export class MawsToolServer {
@@ -167,12 +165,7 @@ export class MawsToolServer {
         void this.result(requestId, id, { tools: [...this.tools.values()].map(({ name, title, description, inputSchema, annotations, _meta }) => ({ name, title, description, inputSchema, annotations, ...(_meta !== undefined && { _meta }) })) });
         return;
       case 'tools/call':
-        // fix wave 2: the e2e's race keeps a call out of flight until a handover is asked (under MAWS_E2E alone)
-        if (this.deps.gate && toolCallOf(params).name !== 'ask') {
-          this.deps.log(`e2e: ${requestId} waits for the call gate`);
-          void this.deps.gate().then(() => (this.deps.log(`e2e: ${requestId} passed the call gate`), this.call(requestId, id, params, opts.admitted)));
-        }
-        else void this.call(requestId, id, params, opts.admitted);
+        void this.call(requestId, id, params, opts.admitted);
         return;
       default:
         this.error(requestId, id, JSONRPC_METHOD_NOT_FOUND, `Method not found: ${message.method}`);
@@ -242,7 +235,6 @@ export class MawsToolServer {
     this.deps.onChange?.();
     let result: McpToolResult;
     try {
-      if (name !== 'ask' && this.deps.hold) await this.deps.hold();
       result = await tool.call(args, { appSessionId: this.deps.appSessionId, cwd: this.deps.cwd(), toolUseId, requestId, signal: controller.signal, fromSubagent: this.deps.fromSubagent?.(toolUseId) ?? false, ...(admitted && { admitted }) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

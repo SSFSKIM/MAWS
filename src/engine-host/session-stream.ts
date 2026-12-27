@@ -9,7 +9,8 @@
 // list, or without a listing when the broker retired the request unlisted (a re-delivered retired id; the exit). C12:
 // once the launch has exited, its ring keeps only the last EXITED_RING events (the budget's exited-history cap); older
 // ranges rebuild from the journal. P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, §L): such a
-// rebuild starts at the newest checkpoint before its cursor, not at the launch's first row.
+// rebuild starts at the newest checkpoint before its cursor, not at the launch's first row. RW5: beside the ring it keeps
+// the launch's light form (light-launch.ts), which `opening` and `content` read; nothing sends either yet.
 import { createReadStream } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -26,6 +27,7 @@ import type { HostEmit } from '@shared/host/runtime';
 import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
 import { JournalReader } from './journal';
+import { LightLaunch, type Opening } from './light-launch'; // RW5
 import { Normalizer, type NormalizerState } from './normalizer';
 import type { SurfacePush } from './surface';
 
@@ -114,9 +116,19 @@ interface JournalCursor {
   through: number; // the last page's lastSeq
 }
 
+// RW5: what a content read takes of the events after its cursor: those up to a row, that an opening has a place for. It
+// pages by a cursor of its own, so it moves no other reader's.
+interface ContentRange {
+  through: number;
+  holds: (event: SessionEvent) => boolean;
+}
+
 export class SessionStream {
   private readonly ring: SessionEvent[] = [];
+  private light: LightLaunch | null = new LightLaunch(); // RW5; null once disposed, or once it could not take an event
+  private lightFromStart: boolean; // RW5: false for an adopted launch until its fold has told what came before
   private cursor: JournalCursor | null = null;
+  private contentCursor: JournalCursor | null = null; // RW5
   private evictedThrough: number | null = null; // the seq of the last event the ring dropped
   private evictionLogged = false; // P5 O15 M2b: the launch's first eviction is in host.log
   private checkpoints: Checkpoint[] = []; // P5 O15 M2b (§L): oldest first, as the rule keeps them
@@ -140,6 +152,24 @@ export class SessionStream {
     this.exitedRingSize = opts.exitedRingSize ?? EXITED_RING; // C12
     this.checkpointRows = opts.checkpointRows ?? CHECKPOINT_ROWS; // P5 O15 M2b (§L)
     if (opts.historyThrough !== undefined && opts.historyThrough > 0) this.evictedThrough = opts.historyThrough; // P5 O16 M3c
+    this.lightFromStart = this.evictedThrough === null; // RW5
+  }
+
+  /** RW5: an adopted launch's events from before its adoption, in order, as the session's fold reads its journal. */
+  folded(events: SessionEvent[]): void {
+    this.lightFromStart = true;
+    this.lighten(events);
+  }
+
+  // The live events never wait on the light form or fail with it: one it cannot take ends it, and the launch opens whole.
+  private lighten(events: readonly SessionEvent[]): void {
+    if (this.light === null) return;
+    try {
+      this.light.push(events);
+    } catch (error) {
+      this.light = null;
+      this.opts.log?.(`light form dropped ${this.opts.appSessionId} launch ${this.opts.launchId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   events(batch: SessionEvent[]): void {
@@ -156,6 +186,7 @@ export class SessionStream {
       this.timer = setTimeout(() => this.flush(), this.batchMs);
       (this.timer as { unref?: () => void }).unref?.();
     }
+    this.lighten(batch); // RW5
   }
 
   flush(): void {
@@ -233,9 +264,30 @@ export class SessionStream {
   // UTF-8 JSON: whole rows while they fit, the answer then incomplete with `lastSeq` its cursor, and a row alone past the
   // bound left out (`omitted`, its seq the answer's `lastSeq`), so the next page goes on after it.
   async snapshot(afterSeq: number | null, limit: number | null, maxBytes: number | null = null): Promise<EventsSnapshot> {
+    return this.read(afterSeq, limit, maxBytes, null);
+  }
+
+  private async read(afterSeq: number | null, limit: number | null, maxBytes: number | null, range: ContentRange | null): Promise<EventsSnapshot> {
     const bound = maxBytes === null ? null : maxBytes - LIVE_ENVELOPE_BYTES;
-    if (this.evictedThrough === null || (afterSeq !== null && afterSeq >= this.evictedThrough)) return page(this.ring, afterSeq, limit, true, bound);
-    return (await this.fromJournal(afterSeq, limit, bound)) ?? { ...page(this.ring, afterSeq, limit, false, bound), historyUnavailable: true };
+    const ring = () => (range === null ? this.ring : this.ring.filter((e) => e.seq !== null && e.seq <= range.through && range.holds(e)));
+    if (this.evictedThrough === null || (afterSeq !== null && afterSeq >= this.evictedThrough)) return page(ring(), afterSeq, limit, true, bound);
+    return (await this.fromJournal(afterSeq, limit, bound, range)) ?? { ...page(ring(), afterSeq, limit, false, bound), historyUnavailable: true };
+  }
+
+  /**
+   * RW5: every event of the launch, light, then whole from the newest on (`LightLaunch.opening`), from memory. Null while
+   * the launch's beginning is not in it (an adopted launch whose journal was not folded): it opens by `snapshot`.
+   */
+  opening(): Opening | null {
+    return this.lightFromStart && this.light !== null ? this.light.opening() : null;
+  }
+
+  /**
+   * RW5: the whole events after `afterSeq` up to `throughSeq`, a page at a time as `snapshot` gives them, for a reader that
+   * holds an opening: each has its light event's id, and what the light form left out is left out here too.
+   */
+  async content(afterSeq: number | null, throughSeq: number, maxBytes: number | null = null): Promise<EventsSnapshot> {
+    return this.read(afterSeq, null, maxBytes, { through: throughSeq, holds: (event) => this.light?.holds(event) ?? true });
   }
 
   // UX wave, ticket 777: what the ring holds now, read without the journal, and whether it holds the launch from its
@@ -252,7 +304,9 @@ export class SessionStream {
   dispose(): void {
     this.flush();
     this.cursor = null;
+    this.contentCursor = null; // RW5
     this.checkpoints = []; // P5 O15 M2b (§L)
+    this.light = null; // RW5: it goes with the launch
   }
 
   // P5 O15 M2b start (§L): a checkpoint of the launch's journal, the live path's or a scan's; one already held for its
@@ -373,20 +427,21 @@ export class SessionStream {
   // P5 O15 M2b (§L): a read that starts over starts at the newest checkpoint at or before `afterSeq` where there is a
   // usable one, and so does a read whose kept cursor stands before that checkpoint; a read from a checkpoint that fails
   // is read again from the first row, so the answer is always the one a scan from the first row gives.
-  private async fromJournal(afterSeq: number | null, limit: number | null, bound: number | null = null): Promise<EventsSnapshot | null> {
+  private async fromJournal(afterSeq: number | null, limit: number | null, bound: number | null, range: ContentRange | null): Promise<EventsSnapshot | null> {
     const prefix = `${basename(this.opts.journalPath, '.jsonl')}.`; // `<file id>.jsonl`, then `<file id>.<n>.jsonl`
     const files = JournalReader.forSession(dirname(this.opts.journalPath)).filter((file) => basename(file).startsWith(prefix));
     const started = performance.now();
-    const kept = this.cursor;
-    this.cursor = null; // re-armed only by a page that read cleanly
+    const paging = range === null ? 'cursor' : 'contentCursor'; // RW5
+    const kept = this[paging];
+    this[paging] = null; // re-armed only by a page that read cleanly
     if (files.length === 0) return null;
     const checkpoint = afterSeq === null ? null : this.usableCheckpoint(afterSeq, files);
     // the kept cursor goes on unless a checkpoint stands past the rows it has read (never so for the page after it)
-    if (kept !== null && afterSeq !== null && afterSeq >= kept.through && (checkpoint === null || checkpoint.through < kept.expected)) return (await this.readJournal(files, kept, afterSeq, limit, bound)).answer;
+    if (kept !== null && afterSeq !== null && afterSeq >= kept.through && (checkpoint === null || checkpoint.through < kept.expected)) return (await this.readJournal(files, kept, afterSeq, limit, bound, range)).answer;
     let rows = 0;
     const restored = checkpoint === null ? null : this.cursorAt(checkpoint);
     if (restored !== null) {
-      const read = await this.readJournal(files, restored, afterSeq, limit, bound);
+      const read = await this.readJournal(files, restored, afterSeq, limit, bound, range);
       rows += read.rows;
       if (read.answer !== null) {
         this.opts.log?.(`session.events ${this.opts.appSessionId} after ${afterSeq}: from the journal, ${rows} rows read in ${Math.round(performance.now() - started)} ms, from the checkpoint at seq ${checkpoint!.through}`);
@@ -394,7 +449,7 @@ export class SessionStream {
       }
     }
     const fresh: JournalCursor = { normalizer: new Normalizer({ appSessionId: this.opts.appSessionId, launchId: this.opts.launchId, sessionId: this.opts.sessionId }), file: 0, offset: 0, expected: 1, carried: [], through: 0 };
-    const read = await this.readJournal(files, fresh, afterSeq, limit, bound);
+    const read = await this.readJournal(files, fresh, afterSeq, limit, bound, range);
     rows += read.rows;
     if (read.answer !== null) this.opts.log?.(`session.events ${this.opts.appSessionId} after ${afterSeq ?? 'start'}: from the journal, ${rows} rows read in ${Math.round(performance.now() - started)} ms`);
     return read.answer;
@@ -402,9 +457,10 @@ export class SessionStream {
 
   // One page read from `cursor` on, and the rows it parsed; the cursor is kept for the next page when the page read
   // cleanly. P5 O15 M2b (§L): at each boundary row it passes, the scan takes the stream's checkpoint where none is held.
-  private async readJournal(files: readonly string[], cursor: JournalCursor, afterSeq: number | null, limit: number | null, bound: number | null): Promise<{ answer: EventsSnapshot | null; rows: number }> {
+  private async readJournal(files: readonly string[], cursor: JournalCursor, afterSeq: number | null, limit: number | null, bound: number | null, range: ContentRange | null): Promise<{ answer: EventsSnapshot | null; rows: number }> {
     let rows = 0;
-    const wanted = (e: SessionEvent) => afterSeq === null || (e.seq !== null && e.seq > afterSeq);
+    const wanted = (e: SessionEvent) => (afterSeq === null || (e.seq !== null && e.seq > afterSeq)) && (range === null || range.holds(e));
+    const past = (seq: number | null) => range !== null && seq !== null && seq > range.through; // RW5: a row after the last one asked for is left for the next page
     const events: SessionEvent[] = [];
     let bytes = 0;
     let omitted: EventsSnapshot['omitted'] | null = null;
@@ -424,16 +480,18 @@ export class SessionStream {
       events.push(...row);
       return true;
     };
-    const carried = cursor.carried.filter(wanted);
-    cursor.carried = [];
+    const ahead = cursor.carried.length > 0 && past(cursor.carried[0]!.seq); // RW5
+    const carried = ahead ? [] : cursor.carried.filter(wanted);
+    if (!ahead) cursor.carried = [];
     let complete = true;
     try {
       if (carried.length > 0 && !admit(carried)) complete = false;
-      else reading: for (;;) {
+      else reading: while (!past(cursor.expected)) {
         const input = createReadStream(files[cursor.file]!, { encoding: 'utf8', start: cursor.offset });
         const lines = createInterface({ input, crlfDelay: Infinity });
         try {
           for await (const line of lines) {
+            if (past(cursor.expected)) break reading;
             cursor.offset += Buffer.byteLength(line, 'utf8') + 1;
             if (line.length === 0) continue;
             const row = parseJournalRow(JSON.parse(line));
@@ -462,7 +520,7 @@ export class SessionStream {
     const left = omitted as EventsSnapshot['omitted'] | null;
     const lastSeq = left?.seq ?? events.at(-1)?.seq ?? afterSeq ?? 0;
     cursor.through = lastSeq;
-    this.cursor = cursor;
+    this[range === null ? 'cursor' : 'contentCursor'] = cursor;
     return { answer: { events, lastSeq, complete, ...(left && { omitted: left }) }, rows }; // `lastSeq` is the cursor for the next call
   }
 }

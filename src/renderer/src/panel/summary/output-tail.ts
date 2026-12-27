@@ -30,7 +30,7 @@ export function lastLines(content: string, lines = TAIL_LINES): string {
   return all.slice(-lines).join('\n');
 }
 
-export const tailOfView = (view: OutputView | undefined): Tail => {
+const tailOfView = (view: OutputView | undefined): Tail => {
   switch (view?.phase) {
     case undefined:
     case 'checking':

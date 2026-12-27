@@ -1,16 +1,18 @@
 // What a tab shows, wherever it stands (session tabs, 2026-12-22): a tool's own view, or a tab of the main area's kinds
 // under its editor's header. Only `TabOutlet` draws it, so one tab has one body.
 import { useMemo } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { TabSet, MainTabRef, TabRef } from '@shared/ipc/schema/layout';
 import { sessionOfSpace, toSide, type SpaceKey } from '@shared/layout/spaces';
 import { Diagnostics } from '../app/Diagnostics';
-import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { IconButton, MaximizeIcon, RestoreIcon } from '../app/IconButton';
 import { ArtifactTab } from '../library/ArtifactTab'; // P3-L
 import { ChannelView } from '../channel/ChannelView'; // P5 O8 M7a
 import { useRemoteTranscriptHold } from '../lane-b/transcript-hold'; // P5 O15 M2b
-import { LinkMiddleWords, LinkStatusLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
+import { useAccessGone } from '../lane-b/access'; // RW4
+import { useRemoteView } from '../lane-b/remote-session'; // RW4
+import { LinkMiddleWords, LinkStatusLine, useLinkLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
@@ -29,8 +31,26 @@ type PaneIndex = 0 | 1;
 const paneOf = (place: BodyPlace): PaneIndex => (place === 'side' ? 1 : place);
 
 export function TabBody({ space, tab, place, shown }: { space: SpaceKey; tab: TabRef; place: BodyPlace; shown: boolean }) {
+  const gone = useAccessGone(contentOf(space, tab));
+  if (gone !== null) return <LinkMiddleWords phase="removed" words={gone} />;
   if (tab.kind === 'tool') return <ToolBody tab={toSide(tab)} appSessionId={sessionOfSpace(space)} visible={shown} />;
   return <MainTabBody space={space} tab={tab} place={place} />;
+}
+
+/** RW4: the session whose content a tab beside its chat shows, which goes with the access to it; null for a tab that shows none (the chat's own tab says so itself, under its header). */
+function contentOf(space: SpaceKey, tab: TabRef): AppSessionId | null {
+  switch (tab.kind) {
+    case 'agent':
+    case 'diff':
+      return tab.appSessionId;
+    case 'file':
+      return tab.appSessionId ?? sessionOfSpace(space);
+    case 'artifact':
+    case 'tool':
+      return sessionOfSpace(space);
+    default:
+      return null;
+  }
 }
 
 // P3-G (§D2.4, X32): the tab's body renders in its tab's scope, and a body that registers there gets the pane
@@ -129,16 +149,17 @@ function TabContent({ tab, scope, paneIndex }: { tab: MainTabRef; scope: EditorH
 // chat this window has read, or as the whole of the tab where it has read none.
 export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind: 'session' }>; paneIndex: PaneIndex }) {
   const inCard = useLayout((s) => cardSession(s) === tab.appSessionId);
-  const machine = useMachineMark(tab.appSessionId);
-  useRemoteTranscriptHold(tab.appSessionId);
+  const line = useLinkLine(tab.appSessionId);
+  const view = useRemoteView(tab.appSessionId);
+  useRemoteTranscriptHold(tab.appSessionId, line.gone === null);
   const keeps = usePaneToKeep(tab.appSessionId);
-  const words = phaseWords(machine.phase, machine.name);
-  const { waits, onAt } = useWhatWaits(tab.appSessionId, machine.phase === 'offline'); // H8
-  if (words !== null && !keeps && waits === null) return <LinkMiddleWords phase={machine.phase} words={words} />;
+  const { waits, onAt } = useWhatWaits(tab.appSessionId, line.phase === 'offline'); // H8
+  if (line.gone !== null) return inCard ? null : <LinkMiddleWords phase="removed" words={line.gone} />;
+  if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) return <LinkMiddleWords phase={line.phase} words={line.words} />;
   const page = waits?.page === true;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {words !== null && !page && <LinkStatusLine phase={machine.phase} words={words} />}
+    <div data-view={view?.state} className="flex h-full min-h-0 flex-col">
+      {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
       {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>}
     </div>

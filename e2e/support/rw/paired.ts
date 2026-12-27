@@ -104,13 +104,13 @@ async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:A
   mkdirSync(home,{mode:0o700});
   const sminos = join(root,'mws-client');
   mkdirSync(sminos,{mode:0o700});
-  return async (build = m.roots.product) => {
+  return async (build = m.roots.product,watched = false) => {
     const config = {bundle:join(build,'out/main'),socket,host,ref,address,alternates:m.pair.alternates,port,direct:route.direct};
     writeFileSync(preload,'require('+JSON.stringify(join(REPO_ROOT,'test/support/rw/watch-main.cjs'))+'); require('+JSON.stringify(factory)+').install('+JSON.stringify(config)+');\n',{mode:0o600});
     const opened = await launchMaws({
       root:build,privateEvidence:true,hostReady,userData:join(m.roots.scratch,role),requireFirst:preload,keepConfigHome:true,
       env:{HOME:home,TMPDIR:root,SMINOS_HOME:sminos,MAWS_MACHINE_NAME:'rw-'+role,
-        ...(!route.direct && {MAWS_E2E_REMOTE_CARRIER:'relay'})},
+        ...(!route.direct && {MAWS_E2E_REMOTE_CARRIER:'relay'}),...(watched && {RW_WATCH_LINKS:'1'})},
     });
     add(opened.cleanup);
     opened.page.setDefaultTimeout(60_000);
@@ -241,7 +241,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         await app.app.close();
         launches++;
         await beforeLaunch?.();
-        app = await open(build);
+        app = await open(build,cuts > 0);
         return app;
       },
       async transition(){
@@ -299,7 +299,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
             const confirm = restored;
             confirmed = observerLink.then(seen => {
               check(seen && revision === route.revision);
-              confirm({state:'up',carrier:seen.carrier});
+              confirm(seen);
               return true;
             }).catch(() => false);
           }

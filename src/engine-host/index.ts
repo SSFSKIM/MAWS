@@ -26,7 +26,6 @@ import { SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
 import { wireFingerprint } from '@shared/ipc/wire-fingerprint';
 import { runDetached } from './detached';
 import { Supervision } from './supervision';
-import { E2E_HANDOVER_RACE } from './e2e-handover-race'; // P5 O16 M3c fix wave 2
 import { readMachineRole } from './role'; // P5 O2 M2
 import { buildIdOf, isAlive, procStartOf } from './supervisor-files';
 import { signalOrphan, type LiveRow } from './live-ledger'; // P5 O16 M2; M3: LiveRow
@@ -308,7 +307,6 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     gate: { path: () => (gateFailed ? null : gatePath), counts: () => rows.gateCounts() }, // O16 M5
     stopIndexStore: () => indexStore.stop(), // SB-17: the writer stops at the freeze, before detach
     handingOver: () => datasetRefresh.handOver(), // P5 O16 M3b fix wave 4: a refresh in flight fails, retryable
-    e2eRace: E2E_HANDOVER_RACE?.race, // P5 O16 M3c fix wave 2: under MAWS_E2E alone
     idleRelease: idleReleaseAllowed, // MAWS #974
   });
   supervision.register(on, client);

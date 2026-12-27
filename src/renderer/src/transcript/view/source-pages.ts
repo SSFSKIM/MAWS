@@ -13,7 +13,7 @@ import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/ty
 import type { TranscriptListHandle } from './Transcript';
 import type { FindPages } from './find/controller';
 
-const NO_PAGES: OlderPages = {
+export const NO_PAGES: OlderPages = {
   state: createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 })),
   loadOlder: () => {},
 };

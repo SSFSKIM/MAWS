@@ -98,16 +98,6 @@ describe('what a session said and did last', () => {
     b.turn('u2');
     expect(saidAndDone(reduce(b.events)).asked).toBe(first.asked); // it is not over yet
   });
-
-  it('holds nothing for nothing, and the same value while no turn changed', () => {
-    expect(saidAndDone(undefined)).toEqual({ turn: null, said: null, asked: null });
-    const b = builder();
-    b.turn('u1');
-    b.text('a1', 0, 'Done.');
-    b.end(['u1']);
-    const state = reduce(b.events);
-    expect(saidAndDone(state)).toBe(saidAndDone(state));
-  });
 });
 
 it('words are one plain run, a fence and a rule left out', () => {

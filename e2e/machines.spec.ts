@@ -327,7 +327,7 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       const tab = mainTabById(a.page, `session:${bSharedAt}`);
       await expect(tab, 'B’s tab is kept with B down').toBeVisible({ timeout: 20_000 });
       // nothing to keep in this run (B's record was never read), so the words in the pane's middle (U9, #563)
-      await expect(linkWords(a.page, 'middle'), 'greyed: its content says B is offline').toHaveText(`${B_NAME} is offline`, { timeout: 15_000 }); // W25
+      await expect(linkWords(a.page, 'middle'), 'greyed: its content says B can’t be reached').toHaveText(`${B_NAME} doesn’t answer`, { timeout: 15_000 }); // W25
       await expect(linkWords(a.page, 'line')).toHaveCount(0);
       // its title in the disabled token (T5): the session's own, which the tab kept, since B has not loaded in this run
       await expect(tab.locator('span.text-fg-faint', { hasText: 'B’s shared session' })).toBeVisible();

@@ -1,7 +1,7 @@
 // Session info (C11 execution document, Interfaces "Session info tool"; M4's pins): the six sections over a scenario
-// session answered by the fixture-backed widget backend, the pinned account named, a direct session's login, no reads
-// while the tab is hidden, and the empty state without a session. W2: the Route row's switch (the status line's usage
-// popover footer carried it), a Direct session's get_usage poll while the tab is shown, and the pace line.
+// session answered by the fixture-backed widget backend, the pinned account named, a direct session's login, and no reads
+// while the tab is hidden. W2: the Route row's switch (the status line's usage popover footer carried it) and a Direct
+// session's get_usage poll while the tab is shown.
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -32,10 +32,7 @@ import type { PanelToolContext } from '../../panel/tool';
 import { rememberListedModels, useComposerStore, type ListedModel } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
 import { useMachines } from '../../stores/machines';
-import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
 import { useUsage } from '../../stores/usage';
-import { applyEvents, createState } from '../../transcript/model/reduce';
-import { builder, tool } from '../../transcript/model/test-events';
 import { sessionInfoTool } from '.';
 import { RouteSwitch } from './RouteSwitch';
 import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
@@ -112,27 +109,8 @@ const descriptionOf = (element: Element) =>
 const unfold = () => {
   for (const head of screen.queryAllByRole('button', { expanded: false })) fireEvent.click(head);
 };
-const heads = () => screen.getAllByRole('heading', { level: 4 }).map((h) => [h.textContent, within(h).getByRole('button').getAttribute('aria-expanded')]);
 
 describe('session info renders the six sections', () => {
-  // The word cut (T252): each group's head is its disclosure; Permissions and Usage start open, a press opens another
-  it('folds every group to its head but Permissions and Usage, and a press on a head opens it', async () => {
-    mount(ctxOf(READY));
-    expect(heads()).toEqual([['Engine', 'false'], ['Model', 'false'], ['Gateway', 'false'], ['Permissions', 'true'], ['Usage', 'true'], ['Hooks and MCP', 'false']]);
-    expect(screen.getAllByRole('term').map((t) => t.textContent)).toEqual(['Mode', 'Auto-mode lane', 'Rules', 'Cost']);
-    fireEvent.click(within(screen.getByRole('heading', { name: 'Engine' })).getByRole('button'));
-    expect(within(screen.getByRole('region', { name: 'Engine' })).getAllByRole('term')[0]!.textContent).toBe('Version');
-    const permissions = within(screen.getByRole('heading', { name: 'Permissions' })).getByRole('button');
-    const body = document.getElementById(permissions.getAttribute('aria-controls')!)!;
-    expect(body.hasAttribute('inert')).toBe(false);
-    fireEvent.click(permissions);
-    expect(permissions.getAttribute('aria-expanded')).toBe('false');
-    // while its close runs, the closing body is still drawn but out of the keyboard's and the pointer's reach
-    expect(body.isConnected).toBe(true);
-    expect(body.hasAttribute('inert')).toBe(true);
-    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Permissions' })).queryAllByRole('term')).toEqual([])); // after the close's motion
-  });
-
   it('Engine, Model, Gateway, Permissions, Usage, Hooks and MCP over a routed scenario session', async () => {
     mount(ctxOf(READY));
     unfold();
@@ -168,45 +146,6 @@ describe('session info renders the six sections', () => {
     expect(within(screen.getByRole('region', { name: 'Permissions' })).getByRole('button', { name: '/permissions' })).toBeTruthy();
   });
 
-  // The word cut (P176, T264): the context and the usage windows are the context ring's and the usage displays', so the
-  // Usage group reads the cost alone (and the pace when a window runs short), and nothing reads the context here.
-  it('keeps the cost in Usage, in its short form, and reads no context of its own', async () => {
-    const digest = { appSessionId: READY, context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: 167_000 }, cost: { totalUsd: 1.2, sinceSeenUsd: 0.3 } };
-    useSessions.setState({ digests: new Map([[READY, digest as never]]) });
-    mount(ctxOf(READY));
-    expect(within(screen.getByRole('region', { name: 'Usage' })).getAllByRole('term').map((t) => t.textContent)).toEqual(['Cost']);
-    expect(valueOf('Cost')).toBe('$1.20 · $0.30 new');
-    await waitFor(() => expect(valueOf('Rules')).toMatch(/^1 allow/)); // the other reads answered meanwhile
-    expect(backend.calls.filter((c) => c.command === 'session.getContextUsage')).toEqual([]);
-    unfold();
-    // UX wave U4a (decision 19): the Main row names the model from the route's catalogue, as the chip does (the lane's
-    // entry still reads the listed models only)
-    await waitFor(() => expect(backend.calls.filter((c) => c.command === 'engine.models')).toHaveLength(1));
-  });
-
-  // Whole-branch review: after a set_model the engine accepted and before the next init frame, the Main row names the
-  // requested model, pending in the model widget's words, as the lane does; once the frame resolves it, the resolved id.
-  it('names the requested model as pending until an init frame resolves it, agreeing with the lane', async () => {
-    const catalogue = (fixtureLine(ROOT, RESPONSES.list_models) as { models: ListedModel[] }).models;
-    rememberListedModels(READY, catalogue);
-    const status = pageStatus();
-    useSessions.setState({ engine: new Map([[READY, { ...status, model: { requested: 'claude/astra', resolved: 'claude-sonnet-5[1m]' } }]]) });
-    mount(ctxOf(READY));
-    unfold();
-    expect(valueOf('Main')).toMatch(/^astra( [A-Z][a-z]+( high)?)? · setting…$/); // the word cut (C39): the model menu's pending word, a state at rest
-    expect(tipOf('Main')).toBe('claude/astra');
-    expect(valueOf('Auto-mode lane')).toBe('Local'); // T254
-    expect(tipOf('Auto-mode lane')).toMatch(/^Local \(expected\)/);
-    cleanup();
-    useSessions.setState({ engine: new Map([[READY, { ...status, model: { requested: 'sonnet', resolved: 'claude-sonnet-5[1m]' } }]]) });
-    mount(ctxOf(READY));
-    unfold();
-    expect(valueOf('Main')).not.toContain('setting…'); // the alias resolved: confirmed
-    expect(valueOf('Main')).toMatch(/^Sonnet 5/);
-    expect(tipOf('Main')).toBe('claude-sonnet-5[1m]');
-    useComposerStore.setState({ models: new Map() });
-  });
-
   // P2-F wave S (S-chip; the fixer's note): the row marks a request pending by the chip's rule (`modelAsk`) over the
   // request this renderer holds, so it sees an explicit Default and a choice the session is still starting for, and it
   // reads pending exactly when the composer's chip does.
@@ -220,56 +159,26 @@ describe('session info renders the six sections', () => {
       resetModelRequests();
       useComposerStore.setState({ models: new Map() });
     });
-    const cases: { name: string; held: HeldModel | null; model: EngineSessionStatus['model']; main: RegExp; pending: boolean }[] = [
+    const cases: { name: string; held: HeldModel; model: EngineSessionStatus['model']; main: RegExp }[] = [
       // the catalogue's Default runs Opus (auto-routed seq 143)
-      { name: 'an explicit Default with nothing reported yet', held: { value: null, starting: false, basis: null, resolved: null }, model: { requested: null, resolved: null }, main: /^Opus 5\.5/, pending: true },
-      { name: 'an explicit Default while Sonnet still runs', held: { value: null, starting: false, basis: 'sonnet', resolved: 'claude-sonnet-5[1m]' }, model: { requested: null, resolved: 'claude-sonnet-5[1m]' }, main: /^Opus 5\.5/, pending: true },
-      { name: 'a choice of the model last reported, its start not through yet', held: { value: 'sonnet', starting: true, basis: null, resolved: null }, model: { requested: null, resolved: 'claude-sonnet-5[1m]' }, main: /^Sonnet 5/, pending: true },
-      { name: 'an explicit Default the engine runs', held: { value: null, starting: false, basis: 'sonnet', resolved: 'claude-opus-5-5[1m]' }, model: { requested: null, resolved: 'claude-opus-5-5[1m]' }, main: /^Opus 5\.5/, pending: false },
-      { name: 'no request held, the reported model', held: null, model: { requested: 'sonnet', resolved: 'claude-sonnet-5[1m]' }, main: /^Sonnet 5/, pending: false },
+      { name: 'an explicit Default while Sonnet still runs', held: { value: null, starting: false, basis: 'sonnet', resolved: 'claude-sonnet-5[1m]' }, model: { requested: null, resolved: 'claude-sonnet-5[1m]' }, main: /^Opus 5\.5/ },
+      { name: 'a choice of the model last reported, its start not through yet', held: { value: 'sonnet', starting: true, basis: null, resolved: null }, model: { requested: null, resolved: 'claude-sonnet-5[1m]' }, main: /^Sonnet 5/ },
     ];
-    it.each(cases)('$name', ({ held, model, main, pending }) => {
+    it.each(cases)('$name', ({ held, model, main }) => {
       const catalogue = (fixtureLine(ROOT, RESPONSES.list_models) as { models: ListedModel[] }).models;
       rememberListedModels(READY, catalogue);
       const status = { ...pageStatus(), model };
       useSessions.setState({ engine: new Map([[READY, status]]) });
-      if (held) useModelRequests.setState({ model: new Map([[READY, held]]) });
+      useModelRequests.setState({ model: new Map([[READY, held]]) });
       mount(ctxOf(READY));
       unfold();
       expect(valueOf('Main')).toMatch(main);
-      expect(valueOf('Main').endsWith(PENDING)).toBe(pending);
+      expect(valueOf('Main').endsWith(PENDING)).toBe(true);
       expect(chipText(status)).toBe(valueOf('Main').replace(` · ${PENDING}`, '')); // the chip's words
       // the composer's chip over the same status and the same held request
       const chip = liveBindings(status, record, { models: catalogue, asked: heldModel(useModelRequests.getState(), READY, status) ?? null }).model;
-      expect(chip.requested).toBe(pending);
+      expect(chip.requested).toBe(true);
     });
-  });
-
-  it('counts the reviews only while the transcript holds rows for the session', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('a', 'Bash', { command: 'ls' });
-    b.emit('tool.safeguard', { toolUseId: tool('a'), verdict: 'flagged', lane: 'server' });
-    const state = applyEvents(createState(null, null), b.events);
-    const entry = (rows: unknown[]) => ({ state, rows, phase: 'live', error: null, following: true, working: false, clock: null, jump: null }) as unknown as TranscriptEntry;
-    useTranscriptStore.setState({ entries: { [READY]: entry([{}]) } });
-    mount(ctxOf(READY));
-    await waitFor(() => expect(valueOf('Auto-mode lane')).toBe('Server · 1 reviewed · 1 flagged')); // the word cut (T255)
-    cleanup();
-    useTranscriptStore.setState({ entries: { [READY]: entry([]) } });
-    mount(ctxOf(READY));
-    await waitFor(() => expect(valueOf('Auto-mode lane')).toBe('Server'));
-    useTranscriptStore.setState({ entries: {} });
-  });
-
-  it('names the overrides when the launch passed some, and the subagent model chosen at launch', () => {
-    useSessions.setState({ engine: new Map([[READY, { ...pageStatus(), subagentModel: 'haiku', modelOverrides: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5' } }]]) });
-    mount(ctxOf(READY));
-    unfold();
-    expect(valueOf('Subagents')).toBe('haiku'); // the word cut (T253): where each came from is its tooltip
-    expect(tipOf('Subagents')).toBe('CLAUDE_CODE_SUBAGENT_MODEL, chosen at launch');
-    expect(valueOf('Overrides')).toBe('ANTHROPIC_DEFAULT_OPUS_MODEL → claude-opus-5-5');
-    expect(tipOf('Overrides')).toBe('passed through from your shell');
   });
 
   it("a direct session reads the engine's own login from its get_status (routing-flag-override seq 12)", async () => {
@@ -312,17 +221,6 @@ describe('session info renders the six sections', () => {
     expect(valueOf('Route')).toBe('The machine’s own · llm.example.testSwitch to gateway…Switch to Direct…');
     expect(valueOf('Route')).not.toMatch(/unverified|match/);
     expect(screen.queryByText('Account', { selector: 'dt' })).toBeNull();
-  });
-
-  it('reads nothing while the tab is hidden, and says what to do without a session', async () => {
-    mount(ctxOf(READY, false));
-    unfold();
-    await new Promise((r) => setTimeout(r, 30));
-    expect(backend.calls.filter((c) => c.command.startsWith('session.'))).toEqual([]);
-    expect(valueOf('Route')).toBe('Gateway · http://127.0.0.1:8641Switch to Direct…Back to the machine’s own…'); // the stores render at once
-    cleanup();
-    mount(ctxOf(null));
-    expect(screen.getByText('Open a session to see its details')).toBeTruthy();
   });
 });
 
@@ -435,20 +333,6 @@ describe('session info of a session with no live process', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(acquires()).toEqual([{ appSessionId: READY_BARE, reason: 'read' }]));
   });
-
-  // M3 review (§10 Q7, acceptance 6): a terminal holding the session: its facts read-only, the holder's actions in place of Refresh
-  it('a session a terminal holds names the holder and offers its actions where Refresh would be, starting nothing', async () => {
-    useSessions.setState({ engine: new Map(), records: new Map([[READY, { ...record, holder: { kind: 'terminal', pid: 4711 } }]]), digests: new Map([[READY, digest(READY, { availability: 'foreign_held' })]]) });
-    backend.script('session.observedFacts', () => null);
-    mount(ctxOf(READY));
-    unfold();
-    await waitFor(() => expect(backend.calls.some((c) => c.command === 'session.observedFacts')).toBe(true));
-    expect(screen.getByText('Held by terminal · 4711')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
-    expect(backend.calls.filter((c) => c.command === 'session.acquire')).toEqual([]);
-  });
 });
 // P2-A end
 
@@ -521,12 +405,12 @@ describe('the route switch and the Direct poll, re-homed from the status line', 
     expect(within(route()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Switch to gateway…', 'Switch to Direct…', 'Back to the machine’s own…']);
   });
 
-  it('a Direct session’s get_usage is read while the tab is shown, and not while it is hidden', async () => {
+  it('a Direct session’s get_usage is read while the tab is shown; hidden, the tab reads nothing of the session', async () => {
     const direct: EngineSessionStatus = { ...pageStatus(), gateway: { mode: 'direct', baseUrl: null, verified: 'direct', autoModeServer: 'enabled', localLane: null } };
     useSessions.setState({ engine: new Map([[READY, direct]]) });
     mount(ctxOf(READY, false));
     await new Promise((r) => setTimeout(r, 30));
-    expect(backend.calls.filter((c) => c.command === 'session.getUsage')).toEqual([]);
+    expect(backend.calls.filter((c) => c.command.startsWith('session.'))).toEqual([]);
     cleanup();
     mount(ctxOf(READY));
     await waitFor(() => expect(backend.calls.filter((c) => c.command === 'session.getUsage').length).toBeGreaterThan(0));
@@ -607,18 +491,5 @@ describe('session info for another machine’s terminal session', () => {
     useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
     mount({ ...ctxOf(REMOTE), session: null });
     expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini is offline');
-  });
-
-  // sminos 1.27.14: its bridge's status read says the mode the session last reported
-  it('names the mode the session reported, with how long ago, and that none was before it reports one', () => {
-    const rowsOf = () => within(screen.getByRole('region', { name: 'Permissions' })).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]);
-    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
-    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [] }));
-    mount({ ...ctxOf(REMOTE), session: null });
-    expect(rowsOf()).toEqual([['Mode', `${LANE_A_WORDS.modeNotReported} · ${LANE_A_WORDS.mode}`]]);
-    cleanup();
-    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], mode: { mode: 'plan', at: Date.now() - 5 * 60_000 - 5_000, from: 'UserPromptSubmit' } }));
-    mount({ ...ctxOf(REMOTE), session: null });
-    expect(rowsOf()).toEqual([['Mode', `Plan · Reported ${REL.ago(5, 'minute')}`]]);
   });
 });

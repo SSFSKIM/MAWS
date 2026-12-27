@@ -182,6 +182,21 @@ describe('a Mac shown offline', () => {
     expect(l.shows()).toEqual({ [S1]: `(${p.id}) ${q(S1, 'q1')}` });
   });
 
+  it('greys what only the hub could answer a minute after it went, however often the connection is tried meanwhile', () => {
+    const l = lab();
+    l.snapshot(asked(S1, 'q1'));
+    l.copy(S1, { open: ['q1'] });
+    l.offline();
+    const tries = 4;
+    for (let i = 0; i < tries; i++) {
+      l.store.state = { state: 'down', cause: 'unreachable', since: T };
+      l.tell();
+      expect(l.shows()).toEqual({ [S1]: q(S1, 'q1') });
+      vi.advanceTimersByTime(HUB_OUT_MS / tries);
+    }
+    expect(l.shows()).toEqual({ [S1]: `(${q(S1, 'q1')})` });
+  });
+
   it('adds nothing while the kind is not sent, or before the minute: the link’s items as today', () => {
     const l = lab();
     l.snapshot(asked(S1, 'q1'));

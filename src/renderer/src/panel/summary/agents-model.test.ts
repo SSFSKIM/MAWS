@@ -3,7 +3,7 @@ import type { TaskId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { event } from '../../../../../test/support/agents-events';
 import { applySnapshot, applyTaskEvents, emptyGraph, markExited } from '../../tools/agents/model/task-graph';
-import { AGENT_ROWS, agentCounts, agentsStand, firstLevel, foldedAgents, under } from './agents-model';
+import { AGENT_ROWS, agentCounts, agentsStand, foldedAgents } from './agents-model';
 
 const at = (seconds: number) => new Date(Date.parse('2026-12-20T10:00:00.000Z') + seconds * 1000).toISOString();
 let seq = 0;
@@ -14,12 +14,6 @@ const graphOf = (...events: SessionEvent[]) => applyTaskEvents(emptyGraph(), eve
 const NONE: ReadonlySet<string> = new Set();
 
 describe('the Agents card', () => {
-  it('lists the first level and what is under each in the order they started, ended or not', () => {
-    const graph = graphOf(starts('a', 0), starts('b', 1), ...child('a', 'a1', 2), ...child('a', 'a2', 3), ends('a1', 5), ends('b', 6), starts('c', 7));
-    expect(firstLevel(graph)).toEqual(['a', 'b', 'c']);
-    expect(under(graph, 'a' as TaskId)).toEqual(['a1', 'a2']);
-  });
-
   it('stays after the last ends, until something asked for later has ended having started none', () => {
     const graph = graphOf(starts('a', 10), ends('a', 20));
     expect(agentsStand(graph, at(5))).toBe(true); // of what was asked last

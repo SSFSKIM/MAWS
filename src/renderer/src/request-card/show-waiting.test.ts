@@ -31,7 +31,7 @@ const CARRIERS = {
 
 type Carrier = keyof typeof CARRIERS;
 const BOTH: Carrier[] = ['tab', 'card'];
-// A page, the Overview over a tab and a tab changed are walked through `showWaiting` in finding-waiting.test.tsx.
+// A page and a tab changed are walked through `showWaiting` in finding-waiting.test.tsx.
 const HIDDEN: [Carrier, string, () => void][] = [
   ['card', 'the Overview', () => useLayout.getState().setOverviewOpen(true)],
   ['card', 'the card closed', () => useFloatingCard.setState({ closed: true })],

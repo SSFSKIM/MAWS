@@ -73,7 +73,7 @@ export function runRenderHost(entryDir: string): Promise<void> {
     },
     compose(call, profile, hostGeneration) {
       const content: ContentLookup = (input) => call('artifacts.content', input);
-      installRenderSeams({ content, env: process.env });
+      installRenderSeams(process.env);
       return composeRender({ call, content, root: join(profile, 'artifacts'), env: process.env, hostGeneration });
     },
     browser: (link, paths) => {

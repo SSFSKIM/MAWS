@@ -118,7 +118,6 @@ import { contextWindowOf } from '../engine-host/context-window';
 import { SessionService } from './sessions/service';
 import { prestartSwitchedOn } from './sessions/prestart'; // ticket 851, M3
 import { engineHostSettled, registerSessionServiceHandlers } from './sessions/service-register';
-import { intentPatchHoldFor } from './sessions/e2e-patch-hold'; // board ticket 854's e2e
 import { registerSpawn } from './sessions/spawn'; // P5 O7 M4
 import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
@@ -137,7 +136,7 @@ import { locateReleaseCli } from './sheet/release'; // MAWS #974
  * session. The teller's and the board waker's last-writer reads (B3's whole-branch review: a stale row's file could say
  * MAWS wrote last while a terminal writes the current one) and the checkout reader's.
  */
-export async function currentTranscriptOf(known: string | null | undefined, record: { directory: string; engineSessionId: SessionId | null }, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
+async function currentTranscriptOf(known: string | null | undefined, record: { directory: string; engineSessionId: SessionId | null }, engineEnv: NodeJS.ProcessEnv): Promise<string | null> {
   if (record.engineSessionId === null) return null;
   return known?.endsWith(`/${record.engineSessionId}.jsonl`) ? known : transcriptPathOf(engineEnv, record.directory, record.engineSessionId);
 }
@@ -693,7 +692,6 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       streaming: () => hosts.streaming('engine-host'), emit: (name, payload) => void bus.emit(name, payload), onSettings: (listener) => machineSettings.onChange(() => listener()),
       foldSummariesChanged: () => void bus.emit('mods.foldSummariesChanged', {}), // UX wave U2b (panel finding 3)
       onTranscriptAttention: (listener) => indexSource.onTranscriptAttention(listener), // MAWS #1047
-      ...(deps.env.MAWS_E2E === '1' && deps.env.MAWS_E2E_TO_HUMAN_MOD_ROUTE === '1' && { modRoute: true }), // board ticket 850: the e2e seam that turns the mod's route on, for the scenes that prove it
     });
     parts.push(['owner channel', ownerChannel.stop]);
     settling.push(ownerChannel.work);
@@ -762,7 +760,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         },
       }),
     });
-    const unintercept = registerSessionServiceHandlers(service, bus, sessions.mode, intentPatchHoldFor(deps.env)); // P5 O3-D M4: the rewind repair's intercepts in launch mode index only; board ticket 854: the e2e's hold on a Tools choice's write
+    const unintercept = registerSessionServiceHandlers(service, bus, sessions.mode); // P5 O3-D M4: the rewind repair's intercepts in launch mode index only
     registerSpawn(bus, { sessions: service, projects: () => index.projects.list({ includeHidden: true }) }); // P5 O7 M4: a spawn from another device
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;

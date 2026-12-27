@@ -31,7 +31,7 @@ type Props = { place: 'main'; pane: 0 | 1 } | { place: 'side'; group: SideGroupN
 const MENU_ORDER: readonly string[] = ['subagents', 'peers', 'review', 'terminal', 'files', 'background', 'session-info'];
 
 /** The tools "+" offers, given the ones the space has. */
-export function menuTools(tools: PanelHostState['tools'], held: readonly { toolId: string }[]) {
+function menuTools(tools: PanelHostState['tools'], held: readonly { toolId: string }[]) {
   const rank = (id: string) => (MENU_ORDER.includes(id) ? MENU_ORDER.indexOf(id) : MENU_ORDER.length);
   return [...tools.values()]
     .filter((t) => t.menu !== false && t.offered?.() !== false && (t.multiInstance || !held.some((r) => r.toolId === t.id)))

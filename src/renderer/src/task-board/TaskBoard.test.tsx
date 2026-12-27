@@ -1045,5 +1045,34 @@ describe('Dismiss, and who closed a task (B8, M6)', () => {
     render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_YOU])} chosen="t2" />);
     expect(closing().getAttribute('data-task-closer')).toBe('person');
     expect(closing().textContent).toMatch(/^Done by you/);
+    expect(cardOf('t2').textContent, 'with no Reopen, over a door at 9 (K58)').toContain('Any session can reopen it.');
+  });
+
+  it('its Closed row says who closed a task, and once it is reopened its history does, with what a session’s reopen sent (K54, K56, K59)', () => {
+    wide();
+    const closed = render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_RELAY, DISMISSED, BY_YOU])} />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+    const who = (id: string) => document.querySelector(`[data-task-row="${id}"] [data-task-who]`)!;
+    expect(['t8', 't5', 't2'].map((id) => who(id).getAttribute('data-task-closer'))).toEqual(['session', 'dismissed', 'person']);
+    expect(who('t8').textContent).toMatch(/^Done by relay-fix · /);
+    expect(who('t5').textContent).toMatch(/^Dismissed · /);
+    closed.unmount();
+    const GAMMA: BoardCloser = { ...RELAY, session: '5eed0000-0000-4000-8000-0000000000a3', alias: 'gamma' };
+    const reopened = (task: BoardTask): BoardTask => ({
+      ...task,
+      state: 'open',
+      closed: null,
+      revision: 2,
+      comments: [{ n: 1, seq: 50, by: { session: GAMMA.session, alias: 'gamma', agent: null }, at: at(45), text: 'not yet', outcome: `${task.id}.2` }],
+      outcomes: [...task.outcomes, told({ key: `${task.id}.2`, seq: 50, kind: 'comment', at: at(45), revision: 2, text: '', form: 6, by: GAMMA })],
+    });
+    for (const [task, first] of [[BY_RELAY, 'relay-fixmarked it done'], [DISMISSED, 'Youdismissed it']] as const) {
+      const { unmount } = render(<Surface host={recordingHost()} board={at9([reopened(task)])} chosen={task.id} />);
+      const events = [...cardOf(task.id).querySelectorAll('[data-task-event]')];
+      expect(events.map((event) => event.getAttribute('data-task-event'))).toEqual(['closed', 'agent']);
+      expect(events[0]!.textContent).toContain(first);
+      expect(events[1]!.querySelector('[data-task-sent]')!.textContent, 'the session’s reopen was told').toBe('Sent to session 5eed0000');
+      unmount();
+    }
   });
 });

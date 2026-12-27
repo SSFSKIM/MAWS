@@ -9,13 +9,13 @@ import type { PtyInfo } from '@shared/ipc/schema';
 import { ipc } from '../../ipc/client';
 import { countLineEndings } from './metrics';
 
-export interface StreamCounters {
+interface StreamCounters {
   bytes: number;
   lineFeeds: number;
   carriageReturns: number;
 }
 
-export interface Pings {
+interface Pings {
   count: number;
   lastMs: number | null; // how long the last click's event waited before its handler ran
   maxMs: number | null;
@@ -56,11 +56,6 @@ export function countersOf(ptyId: string | null | undefined): StreamCounters | n
 }
 
 export const wasPausedSeen = (ptyId: string | null | undefined): boolean => !!ptyId && pausedSeen.has(ptyId);
-
-// Starts a new observation for one pty: a test phase that must prove its own pause clears what an earlier phase saw.
-export function resetPausedSeen(ptyId: string | null | undefined): void {
-  if (ptyId) pausedSeen.delete(ptyId);
-}
 
 export function ping(ev: { timeStamp: number }): void {
   const waited = Math.round((performance.now() - ev.timeStamp) * 10) / 10;

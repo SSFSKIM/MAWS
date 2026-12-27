@@ -32,8 +32,6 @@
     "src/artifacts/slides/ir.ts",
     "test/support/fake-github.ts", // the pull requests' stand-in GitHub
     "src/engine-host/binary-info.ts",
-    // P5 O16 M5: supervisor case (m)'s fake observer on the engine host's gate.sock
-    "src/engine-host/holder/fake-observer.ts",
     // P4-AGG M1: the Discover launch names the catalog's two test seams by their modules' constants
     "src/main/catalog/fetch.ts",
     "src/main/catalog/sources.ts",
@@ -48,10 +46,6 @@
     "src/engine-host/connectors/source-entry.ts",
     "src/engine-host/connectors/status.ts",
     "src/engine-host/mcp-call.ts",
-    // P4 W2-D: the widgets spec's Stop case bounds its wait by the plugin runner's own SIGKILL grace
-    "src/engine-host/plugins/cli-result.ts",
-    "src/engine-host/plugins/reload-after.ts",
-    "src/engine-host/plugins/runner.ts",
     "src/engine-host/outbound-writer.ts",
     "src/engine-host/rpc.ts",
     "src/engine-host/engine-compat.ts",
@@ -72,8 +66,6 @@
     "src/engine-host/relay-health.ts",
     "src/engine-host/supervisor-files.ts", // P5 O2 M3: src/shared/host's detached transport and identity read the supervisor's files
     "src/mawsd/machine-client.ts", // P5 O3-D M2: the mawsd-with-the-spine reading's bare machine.sock client
-    "src/mawsd/clocks.ts", // P5 O4 M4 (D45): the (pre-O4 app, daemon) scene's wait for a re-executed mawsd's default idle exit
-    "src/mawsd/discovery-wake.ts", // P5: e2e:supervisor-daemon case (n)'s bound, the one a discovery read keeps
     "src/pty-host/files.ts", // P5 O3-B: a launch's cleanup removes the pty host's socket fallback with the profile's processes
     "src/engine-host/transport.ts",
     "src/services/git/runner.ts",
@@ -116,7 +108,6 @@
     "test/support/task-board-html.ts", // the Task Board's B7 M6: the lane A spec writes the HTML bodies the page's spec writes too
     "test/support/sheet-html.ts", // the question sheet's C9 M2: the lane A spec seeds the HTML previews the page's spec seeds too
     "test/support/sheet-files.ts", // the question sheet's C9 M6: the lane A spec seeds the placed files the page's spec seeds too
-    "test/support/task-board-delivery.ts", // the Task Board's B10 M2: the lane A spec draws each delivery the pin's reader printed
     "test/support/task-toolbar.ts", // the Task Board's B6 M6: the lane A pictures judge K19's two rows by it
     "test/support/transcript-scrub.ts", // the question sheet's C3 M6: the live check records its transcript scrubbed
     // the Task Board's B3 M5: the MAWS-app live run (e2e/board-live.rig.ts) and the supports it shares with B2's
@@ -128,12 +119,6 @@
     "test/support/task-notice.ts", // the Task Board's B6 (M2): both live rigs read the notice by the pinned grammar's pattern
     "apps/sheet-page/e2e/sealed-frame.ts", // the Task Board's B7 (M4): the app's sealed-frame witnesses frame the page's documents and listener
     "test/support/live-waits.ts",
-    // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry
-    "src/renderer/src/app/session-actions.ts",
-    "src/renderer/src/shell/copy.ts",
-    "src/renderer/src/keymap/registry.ts",
-    "src/renderer/src/sessions/holder-custody.ts", // board 940: the custody rule session-actions.ts reads
-    "src/renderer/src/sessions/prestart.ts", // ticket 851, M5's review: e2e:remote reads the composer's prestart pace
     "src/renderer/src/composer/dev/resume-spec.ts",
     "src/renderer/src/harness/agents/api.ts",
     "src/renderer/src/harness/api.ts",
@@ -168,10 +153,7 @@
     "src/renderer/src/transcript/model/shell.ts",
     "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/model/time.ts",
-    "src/renderer/src/tools/agents/model/elapsed.ts",
     "src/renderer/src/tools/agents/model/relay.ts",
-    "src/renderer/src/tools/agents/model/task-graph.ts",
-    "src/renderer/src/tools/browser/comment/copy.ts",
     "src/renderer/src/tools/browser/copy.ts", // the word cut's M1: the words rig names Sync bookmarks now by the profile row's own words
     "src/renderer/src/tools/artifacts/viewers/connectors/copy.ts", // P3-HD M4b: route D's scenes read the sheet's own words
     "src/renderer/src/tools/presentation/drag-stats.ts", // P4-B2 M0: the scale spec reads the seam's drag probe by its type
@@ -227,7 +209,6 @@
     "test/support/panel-child-tail.ts",
     "test/support/plugin-cli-stub.ts",
     "test/support/plugins-audit.ts",
-    "test/support/process-group.ts", // the widgets spec's Stop case reads its CLI's process group through the shared probe
     "test/support/r3-surface.ts",
     "test/support/relay-health.ts",
     "test/support/replay-engine.ts",
@@ -238,8 +219,6 @@
     "test/support/store-fixture.ts",
     "test/support/staged-move.ts", // board 940 (the continued session's M5): e2e:lane-a stages the engine's move
     "test/support/stub-engine-bin.ts", // P5 O16 M2b: the hosted supervisor scenes' engine (e2e/support/stub-engine.ts)
-    "test/support/synth-transcript.ts",
-    "test/support/task-split.ts", // UX wave U3b, landing 2 (acceptance 26): the measured find scenes split a window at the jump
     "test/support/terminal-lines.ts", // UX wave U8b (Addendum 5): the terminal spec reads soft-wrapped rows joined
     "test/support/to-human-plugin.ts", // P4-R7z: the to-human spec installs the plugin's style and the plugin in its scratch home
     "test/support/widget-backend.ts",

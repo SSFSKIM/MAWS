@@ -1,7 +1,7 @@
 // The transcript's input (C6 execution document, Public surface): a source of X1 event batches under the hydration
 // protocol, and the player the harness and tests drive a replay with.
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, MessageUuid } from '@shared/graph/ids';
+import type { AgentId, EventId, MessageUuid } from '@shared/graph/ids';
 import type { StoreApi } from 'zustand';
 
 export interface TranscriptSource {
@@ -17,6 +17,9 @@ export interface TranscriptSource {
   // opened; and the older pages themselves, asked as the reader reaches the top (lane A's rule, `useOlderPages`).
   onRebuild?(listener: () => void): () => void;
   readonly older?: OlderPages;
+  // Additive (RW5): events the store holds light arrived whole; they take the light ones' place by id. None is news: no
+  // other listener of the session's events hears them.
+  onContent?(listener: (events: SessionEvent[]) => void): () => void;
   // Additive: whether the history older than what is loaded holds a message the agent sent the person, or must (lane A,
   // from the style the session runs under), so the to-human view is in force over a window that holds none (the store's
   // `inForce`); false when none does or the source cannot say. The pager's own word for a source with `older`.
@@ -35,6 +38,9 @@ export interface OlderPagesState {
   cronHistory?: readonly SessionEvent[];
   // Additive: the history older than what is loaded holds a message to the person, as the last answer said (`olderMessage`)
   olderMessage?: boolean;
+  // Additive (RW5, launch.ts): what is older and not loaded begins with events of the running launch that the key holds
+  // light: the line "Loading earlier work" stands above the first row
+  unread?: true;
 }
 
 export interface OlderPages {
@@ -44,7 +50,15 @@ export interface OlderPages {
   // the reader may give up on the way.
   seek?(target: MessageUuid, progress?: (share: number) => void): Promise<SeekResult>;
   stopSeek?(): void;
+  // Additive (RW5): of a launch that opened light, its content for what the reader or an action needs whole now (a
+  // result too large to travel with the rest, a turn to copy), and for what they will likely want next, of which no
+  // failure is said. A source without them holds every event whole.
+  whole?(ids: Iterable<EventId>): Promise<WholeResult>;
+  ahead?(ids: ReadonlySet<EventId>): void;
 }
+
+/** `whole`: every event asked for is; `too_large`: one passes the most a read carries; `stopped`: the key is read again. */
+export type WholeResult = 'whole' | 'too_large' | 'failed' | 'stopped';
 
 // How a seek ended: the message's page is in (`found`, the key rebuilding); the message is not older than what is loaded
 // (`held`: in it, on its way, or in no page the source can ask); in none of the history (`absent`); given up or

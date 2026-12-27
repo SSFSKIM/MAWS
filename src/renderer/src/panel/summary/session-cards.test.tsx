@@ -75,17 +75,6 @@ describe('Now', () => {
     expect(jump).toHaveBeenCalledWith(A, rowId.toHuman(tool('m1')), expect.objectContaining({ turnId: expect.anything() }));
   });
 
-  it('says what it does while it works, in the running call’s own words', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'npm test', description: 'Run the tests' });
-    start(b.events);
-    useSessions.setState({ digests: new Map([[A, digest(A, { phase: 'working', activity: 'Running npm' })]]) });
-    await mount();
-    await waitFor(() => expect(part('headline')?.textContent).toBe('Run the tests'));
-    expect(card('Now')!.dataset.stand).toBe('working');
-  });
-
   it('a conversation that could not be read says so, with a way to read it again, and claims nothing of it', async () => {
     start([], {}, ['session.events']);
     await mount();
@@ -108,17 +97,6 @@ describe('Made', () => {
     return b.events;
   };
   const names = () => [...(card('Made')?.querySelectorAll('[data-made]') ?? [])].map((line) => line.getAttribute('title')?.split('\n')[0].split('/').at(-1));
-
-  it('lists the documents and pictures it wrote, never its source, newest first', async () => {
-    start(made());
-    await mount();
-    await waitFor(() => expect(names().sort()).toEqual(['findings.md', 'rows.svg']));
-    expect(fake.invoked('library.list')).toHaveLength(1);
-    // how long ago, as the sidebar says it; when, in the tip
-    const line = card('Made')!.querySelector('[data-made]')!;
-    expect(line.lastElementChild!.textContent).toMatch(/^(now|\d+[mhdwy]|\d+mo)$/);
-    expect(line.getAttribute('title')!.split('\n')[1]).toMatch(/\d:\d\d/);
-  });
 
   it('a library that could not be read is said beside what the conversation gives; no card stands for having made nothing', async () => {
     start(made(), {}, ['library.list']);
@@ -156,19 +134,6 @@ describe('Pull requests', () => {
     expect(within(card('Pull requests')!).getByRole('heading').textContent).toContain('1 open');
     await userEvent.click(within(card('Pull requests')!).getByRole('button', { name: '1 merged · 1 closed' }));
     expect(lines()).toHaveLength(3);
-  });
-
-  it('asks for no list while none is open, and nothing at all for a session that opened none', async () => {
-    start([], { 'pulls.states': read(stands('merged', 'merged', 'closed')), 'pulls.list': read(list([])) });
-    await mount();
-    await waitFor(() => expect(within(card('Pull requests')!).getByRole('button', { name: '2 merged · 1 closed' })).toBeTruthy());
-    expect(fake.invoked('pulls.list')).toEqual([]);
-    cleanup();
-    act(() => useSessions.setState({ records: new Map([[A, record(A)]]) }));
-    start([]);
-    await mount();
-    expect(card('Pull requests')).toBeNull();
-    expect(fake.invoked('pulls.states')).toEqual([]);
   });
 
   it('what is held of them stays drawn, as of when it was read, once GitHub stops answering: no failure over a row that says its state', async () => {

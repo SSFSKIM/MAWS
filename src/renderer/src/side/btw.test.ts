@@ -18,7 +18,7 @@ import { A, B, panelOf, resetPanelStores } from '../test-support/panel';
 import { SIDE_TOOL_ID } from './actions';
 import { applyBtw } from './btw';
 import { connectSide, registerSidePane } from './register';
-import { askSide, btwCardOf, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
+import { askSide, btwCardOf, forgetSideQuestions, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
 
 // P5 O6 M2: the fake is main: asked and answering with bare ids
 const A_ID = bareOf(A);
@@ -121,6 +121,16 @@ describe('a `/btw` typed in a side thread drawn in its parent’s pane', () => {
 });
 
 describe('the side-question store', () => {
+  // RW4: access to the session was taken away
+  it('forgets a session’s questions and answers, a listing on its way included', async () => {
+    void refreshSide(A, fake.client);
+    await fake.reply('side.question.list', { exchanges: [entry({ state: 'answered', response: 'its words' })] });
+    void refreshSide(A, fake.client);
+    forgetSideQuestions((id) => id === A);
+    await fake.reply('side.question.list', { exchanges: [entry({ state: 'answered', response: 'its words' })] });
+    expect(exchanges()).toBeNull();
+  });
+
   it('a question is pending at once; the listing after its receipt holds the host’s entry in its place', async () => {
     const asked = askSide(A, 'Q?');
     expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:1', state: 'pending' })]);

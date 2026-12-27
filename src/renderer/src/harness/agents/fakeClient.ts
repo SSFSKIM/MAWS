@@ -4,7 +4,7 @@
 // and spills (`fakeFs`), announcing each change as C4's `fs.*Changed` events would, since main refuses `fs.*` for the
 // fake ids; its wire half is bound by `feed` to the loaded fixture's player, so the task graph and the relay see the
 // stream the transcript sees (until then `session.events` answers nothing, as a session whose stream is not connected
-// yet); its command half records the relay's steers and Stop's calls, a stop answered as `answerStop` set it. E7: its
+// yet); its command half takes the relay's steers and Stop's calls, a stop answered as `answerStop` set it. E7: its
 // files half serves the fake session's project files (the durable cron file) to `files.read` with their hash and
 // `utf8` as main answers `hash: true` (E5's rule), finds every directory a watch names, and announces each file
 // `fakeFs` sets as `files.changed`; a refusal staged for a path is answered with its message (M7), the session's roots
@@ -18,7 +18,7 @@ import type { FilesChanged } from '@shared/ipc/schema/files'; // E7
 import type { PersistedTask } from '@shared/wire/store';
 import type { AgentWorkClient } from '../../tools/agents/client';
 import { fakeFileHash } from '../../tools/agents/fake-work-client'; // E7
-import { FAKE_STOP_REFUSAL, type AgentsHarnessCalls } from './api';
+import { FAKE_STOP_REFUSAL } from './api';
 
 export interface FakeDisk {
   sidecars: SubagentEntry[];
@@ -41,7 +41,6 @@ export interface FakeAgentWorkClient {
   announceDisk(): void; // the disk half's change events again (a store entry started over re-merges them)
   bindWire(appSessionId: AppSessionId, wire: FakeWire | null): void;
   answerStop(taskId: string, outcome: 'ok' | 'error'): void;
-  calls(): AgentsHarnessCalls;
   idle(): Promise<void>; // resolves once no spill read or stop is in flight
 }
 
@@ -75,7 +74,6 @@ const upsert = <T>(list: T[], items: T[] | undefined, key: (item: T) => string):
 
 export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?: string[] } & Partial<FakeDisk>): FakeAgentWorkClient {
   const disk: FakeDisk = { sidecars: [], runs: [], tasks: {}, spills: {}, files: {}, refusals: {} };
-  const recorded: AgentsHarnessCalls = { steer: [], stopTask: [], readSpill: [] };
   const stopAnswers = new Map<string, 'ok' | 'error'>();
   const inFlight = new Set<Promise<unknown>>();
   let steers = 0;
@@ -124,7 +122,6 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
     workflows: async (appSessionId) => (ours(appSessionId) ? disk.runs : []),
     tasks: async (_machine, listId) => disk.tasks[listId] ?? [],
     readSpill(_machine, input) {
-      recorded.readSpill.push(input);
       const text = disk.spills[input.path];
       return track(text === undefined ? Promise.reject(new Error(`${SPILL_NOT_FOUND}: ${input.path}`)) : Promise.resolve(page(text, input)));
     },
@@ -135,13 +132,11 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
     },
     agentEvents: async () => [], // the harness's children have no disk transcript; a receipt comes on the wire it plays
     unfollowAgent: async () => {},
-    async steer(appSessionId, content, priority) {
-      recorded.steer.push({ appSessionId, content, priority });
+    async steer() {
       steers += 1;
       return { messageUuid: `harness-steer-${steers}` as MessageUuid };
     },
-    stopTask(appSessionId, taskId) {
-      recorded.stopTask.push({ appSessionId, taskId });
+    stopTask(_appSessionId, taskId) {
       const outcome = stopAnswers.get(taskId) ?? 'ok';
       return track(outcome === 'ok' ? Promise.resolve() : Promise.reject(new Error(FAKE_STOP_REFUSAL)));
     },
@@ -179,7 +174,6 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
       waiting.delete(appSessionId);
     },
     answerStop: (taskId, outcome) => void stopAnswers.set(taskId, outcome),
-    calls: () => ({ steer: [...recorded.steer], stopTask: [...recorded.stopTask], readSpill: [...recorded.readSpill] }),
     async idle() {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     },

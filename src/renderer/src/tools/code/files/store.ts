@@ -40,6 +40,7 @@ export interface FilesStore {
   holders(appSessionId: AppSessionId, path: string): number; // the holds on a directory now (diagnostics and tests)
   holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
   applyChanged(event: FilesChanged): void;
+  forget(of: (appSessionId: AppSessionId) => boolean): void; // RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
   reset(): void; // tests: forget every listing and hold without unwatching
 }
 
@@ -257,6 +258,21 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           const path = key.slice(cut + 1);
           if (key.slice(0, cut) !== event.appSessionId || path === '' || kept.has(key)) continue; // a kept listing is not kept current
           if (path === parent || path === event.path || (beneath !== null && path.startsWith(beneath))) list(event.appSessionId, path);
+        }
+      },
+
+      forget(of) {
+        for (const key of [...get().listings.keys()]) {
+          const cut = key.indexOf('\n');
+          const [appSessionId, path] = [key.slice(0, cut) as AppSessionId, key.slice(cut + 1)];
+          if (!of(appSessionId)) continue;
+          inflight.delete(key); // a listing on its way lands nowhere
+          if (!watched.has(key) && !kept.has(key) && path !== '') {
+            drop(key);
+            continue;
+          }
+          put(key, { status: 'loading' });
+          list(appSessionId, path === '' ? null : path);
         }
       },
 
