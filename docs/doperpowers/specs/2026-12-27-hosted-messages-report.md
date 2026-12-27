@@ -1,6 +1,6 @@
 # Hosted Messages: execution report
 
-Spec: [2026-12-27-hosted-messages-design.md](2026-12-27-hosted-messages-design.md). Scope: acceptance 1 to 11. Staging and production (12, 13) and turning the kind on by default are the design session's.
+Spec: [2026-12-27-hosted-messages-design.md](2026-12-27-hosted-messages-design.md). Scope: acceptance 1 to 11. Staging (12) is below; production (13) and turning the kind on by default are the design session's.
 
 ## What was built
 
@@ -52,9 +52,31 @@ Each landing had two rounds at high. The machine's: nine findings, then six; the
 - a reply in flight at the door while a machine's owners change from two to one is taken as the remaining one's;
 - a reply kept while a rebuilt index lacks its message reads as read on the Messages lists, but the app's session list can show that session unread until it is opened.
 
+## Staging (acceptance 12, 2026-12-28)
+
+The deployed hub and site behind the real sign-in; one enrolled Mac with its own daemon, sminos 1.151.0 and real Claude Code sessions, the model alone scripted; a browser with a software passkey.
+
+| What | Seen |
+|---|---|
+| The list after sign-in | 1.4 s after the sign-in's answer |
+| Read on the Mac's local page, then on the site | 2.8 s |
+| Read on the site, then on the local page | 8.6 s |
+| A reply to a running session, and to a stopped one | once each, with its quote; the stopped one was started for it, where the machine's sminos policy lets it be, and otherwise the site says that it is held and why |
+| A reply to one of four unread messages | the other three stayed unread |
+| A question with one answer and one with several, with text | the live session heard both; the page followed in 3 s |
+| A picture in an answer | on the Mac's own sheet, byte for byte the store's |
+| A task: Done with a note, and Defer | applied; the session that asked was told of Done |
+| A reply, an answer and a Done pressed with the Mac's daemon stopped | "waiting for ‹Mac›", all applied within a minute of its start |
+| An answer and a Defer pressed with sminos stopped and the daemon up | applied once sminos ran |
+
+It showed two faults, both mended in #1328: a session the app had never seen had no title, no project and no unread mark; and every row of Questions read "Session ‹id›".
+
+A stopped session is only started for a reply if sminos is installed as a plugin in that machine's settings. One given on a command line alone is started without it, does not hear the reply, and the site still says "You replied".
+
 ## Not verified
 
-- A real sminos taking a line from the page, a real machine, the list drawn within two seconds on real data: acceptance 12.
+- A Mac that sleeps: its daemon was stopped instead.
+- The app's own window beside the site: its service is the local page's, which was compared.
 - A Linux host as the machine. Nothing in the kind asks the platform, and the process suite ran on Linux, but no enrolled host has run it.
 - The refused reply's Dismiss and "Edit and send again" were clicked in a browser once, while the pictures were taken; the lasting tests of them are the store's own.
 - The notifications prompt, which headless Chromium does not show.

@@ -6,7 +6,7 @@ import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
 import type { MachineCopy } from '@shared/store-client/copy';
-import { copiedSheets, sheetAt } from './sheets';
+import { copiedSheets, sheetAt, sheetParts } from './sheets';
 
 const M = 'm-0123456789abcdef';
 const MODEL = pinModel('answer-applied', 'before')!;
@@ -63,4 +63,18 @@ describe('the record an address opens', () => {
     const keeps = sheetAt(kept, listing([uuid(5), uuid(8)]), new Set([uuid(5)]), both);
     expect(keeps.is === 'sheet' && keeps.sheet.session).toBe(uuid(5));
   });
+});
+
+it('names a session as the machine’s Messages last did, a sheet that outlived its conversation too', () => {
+  const [asked, now, unnamed] = [uuid(1), uuid(2), uuid(3)];
+  const head = (day: string, title: string): StoreRead =>
+    ({
+      envelope: { v: 1, kind: 'inbox', id: `head/${day}/a`, whose: { of: 'machine' }, lapses: null, bytes: [] },
+      body: { v: 1, is: 'head', day, project: { id: 'p', name: 'ferry' }, sessions: [{ id: now, title }], messages: [{ name: `m${'a'.repeat(21)}`, session: 0, kind: 'question', at: `${day}T09:00:00.000Z`, unread: true, answered: false, open: { in: 'sheet', sheet: asked }, words: ['text/1'] }] },
+      digest: 'b'.repeat(64),
+    }) as unknown as StoreRead;
+  const heads = [head('2026-12-07', 'Print the timetable'), head('2026-12-06', 'Get the timetable ready')];
+  const copy = { records: (_: string, kind: string) => (kind === 'inbox' ? heads : [sheet(asked, asked), sheet(unnamed, unnamed)]), presses: () => [] };
+  const [part] = sheetParts(copy, [listing([asked, unnamed])]);
+  expect(part!.sessions.map(({ title }) => title)).toEqual(['Print the timetable', null]);
 });
