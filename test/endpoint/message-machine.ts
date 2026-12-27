@@ -17,7 +17,8 @@ export type WordsRun = { args: string[]; stdin: string; parent: string | null };
 /** A reply the door kept: its signed line (the line less `press`) and the verdict it first printed. */
 export type KeptReply = { signed: string; verdict: Record<string, unknown> };
 
-export type MessageMachineOptions = { project?: string; relay?: boolean; env?: Record<string, string | undefined> };
+/** `printOpen`: the door prints only while the file of that name is among the machine's files, so a suite can end the daemon after it kept a reply. */
+export type MessageMachineOptions = { project?: string; relay?: boolean; env?: Record<string, string | undefined>; launch?: string; printOpen?: string };
 
 /** A machine whose messages the store carries. `fleet` is FV2's machine: the daemon, its proxy, sminos's RL10 side. */
 export class MessageMachine {
@@ -27,7 +28,8 @@ export class MessageMachine {
     // the paths FleetMachine.create makes for `name`, which the launcher's lines name before it runs
     const files = join(scratch, name, 'fleet');
     const at = (file: string) => shellQuoted(join(files, file));
-    const launch = `if [ "$1" = words ] || [ "$1" = sheet ]; then FAKE_SMINOS_LOG=${at('words-runs.jsonl')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
+    const printed = options.printOpen === undefined ? '' : `FAKE_SMINOS_PRINT_BARRIER=${at(options.printOpen)} `;
+    const launch = `${options.launch ?? ''}if [ "$1" = words ] || [ "$1" = sheet ]; then FAKE_SMINOS_LOG=${at('words-runs.jsonl')} ${printed}exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
     const machineOptions: MachineOptions = {
       env: { MAWS_FLEET_STORE: undefined, MAWS_MESSAGE_STORE: '1', ...options.env },
       launch,

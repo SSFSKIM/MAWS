@@ -71,6 +71,19 @@ export function waitsOf(tallies: Iterable<StoreWaits>): StoreWaits[] | undefined
   return [...sets.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, set]) => set);
 }
 
+/** A record as it goes and its entry, of each object once: a kind that gives the same object again (megabytes of words, of which one record moved) is not made to pay for its shape and digest again. */
+const measured = new WeakMap<StoreRecord, { sent: StoreRecord; entry: StoreEntry }>();
+function wholeOf(kind: StoreKind, record: StoreRecord): { sent: StoreRecord; entry: StoreEntry } | { error: string } {
+  const known = measured.get(record);
+  if (known !== undefined) return known;
+  if (!isStoreRecord(record) || record.envelope.kind !== kind.name || record.envelope.stream !== undefined) return { error: 'a record out of shape' };
+  const sent = sendable(kind, record);
+  if (sent === null) return { error: 'a stub out of shape' };
+  const made = { sent, entry: entryOf(sent) };
+  measured.set(record, made);
+  return made;
+}
+
 /** `read` made ready to send for `kind`, or why it makes no list (its shape, or a bound of H0's). */
 export function prepare(kind: StoreKind, read: KindRead): Prepared | { error: string } {
   if (read.form !== kind.form) return { error: `a read of form ${read.form}` };
@@ -83,15 +96,16 @@ export function prepare(kind: StoreKind, read: KindRead): Prepared | { error: st
   const records: StoreRecord[] = [];
   let body: ListBody;
   if (read.form === 'whole') {
+    const entries: StoreEntry[] = [];
     if (status.on) {
       for (const record of read.records) {
-        if (!isStoreRecord(record) || record.envelope.kind !== kind.name || record.envelope.stream !== undefined) return { error: 'a record out of shape' };
-        const sent = sendable(kind, record);
-        if (sent === null) return { error: 'a stub out of shape' };
-        records.push(sent);
+        const made = wholeOf(kind, record);
+        if ('error' in made) return made;
+        records.push(made.sent);
+        entries.push(made.entry);
       }
     }
-    body = { kind: kind.name, status, form: 'whole', entries: records.map(entryOf) };
+    body = { kind: kind.name, status, form: 'whole', entries };
   } else {
     const streams: StoreStream[] = [];
     if (status.on) {
