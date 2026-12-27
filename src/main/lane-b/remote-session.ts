@@ -689,7 +689,7 @@ export class RemoteSession {
         this.#ended(reason, why);
       },
     };
-    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(!this.#unlit && { light: true }) }, sink);
+    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const }) }, sink);
     if (this.state.record !== null) this.#deps.subscribed?.();
   }
 

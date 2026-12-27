@@ -53,7 +53,7 @@ describe('relay model', () => {
     // RW5: what a lost link held back is told with its long texts cut
     it('knows a cut message by its beginning and its length, and never takes a cut send for other words', () => {
       const long = 'Say PING in your next inbox line. '.repeat(20);
-      const cut = (e: SessionEvent, field: string, length: number) => ({ ...e, light: [[field, length]] }) as SessionEvent;
+      const cut = (e: SessionEvent, field: string, length: number) => ({ ...e, light: [[field, length]] }) as unknown as SessionEvent;
       const child = (content: string, length: number) => cut(event('user.message', { agentId: LOOPER, content }, { seq: 905 }), 'content', length);
       expect(matchesReceipt(child(long.slice(0, 256), long.length), relay(LOOPER, long))).toBe(true);
       expect(matchesReceipt(child(`From the owner: ${long}`.slice(0, 256), long.length + 16), relay(LOOPER, long))).toBe(true);

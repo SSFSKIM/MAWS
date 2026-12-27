@@ -4,6 +4,7 @@
 // side log read for one launch is never published under another. The parts themselves are proved end to end at the
 // endpoint (test/endpoint/subscriptions-b.test.ts).
 import { describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '../graph/events';
 import { FakeEngineHost } from '../../../test/mawsd/fake-engine-host';
 import { BACKLOG_BYTES, SessionStreams, type StreamRead, type StreamSink } from './stream-catchup';
 
@@ -150,7 +151,13 @@ describe('a launch told as one opening (RW5)', () => {
   it('lets what came while it was read for a window go in its order, the last of the old launch before a new one', async () => {
     const host = new FakeEngineHost();
     host.add(APP);
-    host.row(APP, 1, { live: false });
+    const row = () => { // a kind the light form knows
+      const s = host.session(APP);
+      const event = { ...host.event(s, s.rows.length + 1, 0), kind: 'notice.posted', level: 'info', key: 'k', text: 'a row' } as unknown as SessionEvent;
+      s.rows.push([event]);
+      return event;
+    };
+    row();
     const told: string[] = [];
     const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap: (_at, _values, kind) => void told.push(kind), tell: (opening) => void told.push(`to ${opening.lastSeq}`), ev: (_at, event) => void told.push(event.id), paused() {}, resumed() {}, end() {} };
     let answer = () => {};
@@ -164,14 +171,14 @@ describe('a launch told as one opening (RW5)', () => {
     await vi.waitFor(() => expect(told).toEqual(['state']));
     await new Promise((resolve) => setTimeout(resolve, 0)); // its opening is over
     const asked = streams.ask(stream);
-    const last = host.row(APP, 1, { live: false });
-    streams.liveEvent('session.eventBatch', { appSessionId: APP, events: last });
+    const last = row();
+    streams.liveEvent('session.eventBatch', { appSessionId: APP, events: [last] });
     streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
     host.relaunch(APP);
     streams.liveEvent('session.status', { appSessionId: APP, status: host.status(host.session(APP)) });
     answer();
     expect(await asked).toBe(true);
-    await vi.waitFor(() => expect(told).toEqual(['state', 'to 1', last[0].id, 'queue', 'state']));
+    await vi.waitFor(() => expect(told).toEqual(['state', 'to 1', last.id, 'queue', 'state']));
   });
 });
 
