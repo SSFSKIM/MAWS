@@ -31,14 +31,11 @@ import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { TaskLine } from '../attention/other-board'; // the Task Board's B3 M3
+import { requestFor } from '../request-card/request-for';
 
 type PaneIndex = 0 | 1;
 
-// Tasks have their own board lines, even when one predates a request. Held peer messages have no form.
-export function requestFor(pending: AttentionItem[]) {
-  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id)));
-  return waiting?.tier === 1 ? waiting.oldest : null;
-}
+export { requestFor };
 
 function useOverviewSession(appSessionId: AppSessionId) {
   const record = useSessions((s) => s.records.get(appSessionId));
