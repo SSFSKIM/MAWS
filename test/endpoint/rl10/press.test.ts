@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { NO_CERTIFICATES, type Certificates, type Press, type SignedOrgState, type UnsignedPress } from 'org-protocol';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SIGNER_MACHINE, SIGNER_NOW, SIGNER_ORG, SIGNER_OTHER, SIGNER_OWNER, StoreSigner } from '../../../apps/org-protocol/test-support/store-signer.ts';
+import type { SessionRanks } from '../../../src/endpoint/authorize';
 import { EndpointPolicy } from '../../../src/endpoint/policy';
 import type { HeldWord, PressCheckContext } from '../../../src/endpoint/press-check';
 import { Rl10, type Rl10Context } from '../../../src/endpoint/rl10/link';
@@ -259,6 +260,18 @@ describe('acceptance 13: held words are judged again', () => {
     const certified = await reply(w, { by: 'browser' });
     w.m.link = { epoch: 2, fresh: true, sites: [] };
     expect(await word(w, ask(certified))).toBe('refuse');
+  });
+
+  it('answers a hosted Messages reply for the machine’s owner alone, and refuses it once their device was removed', async () => {
+    const w = await ready({}, { access: 'private', shares: [{ member: SIGNER_OTHER, grade: 'converse' }] });
+    w.check.ranks = async (member) => ({ current: () => true, ownsMachine: () => member === SIGNER_OWNER }) as SessionRanks;
+    const over = { kind: 'inbox', record: `m${'A'.repeat(21)}` };
+    const held = await reply(w, { over });
+    expect(await word(w, ask(held))).toBe('words');
+    expect(await word(w, ask(await reply(w, { by: 'other' })))).toBe('words'); // leave to converse, for a kind that asks no more
+    expect(await word(w, ask(await reply(w, { by: 'other', over })))).toBe('refuse');
+    w.m.head = without(w.m.head, 'dev-mac');
+    expect(await word(w, ask(held))).toBe('refuse');
   });
 
   it('refuses a proof whose line names another key, session or text than the ask, or that is no reply though those three are the ask’s', async () => {
