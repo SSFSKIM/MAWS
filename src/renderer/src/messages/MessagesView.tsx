@@ -10,8 +10,10 @@ import { ageOf } from '../task-board/words';
 import { useSeen } from './use-seen';
 import { MESSAGES as W } from './words';
 
-const TAB = 'flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active aria-pressed:text-fg';
-const QUIET = 'flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
+// Under a finger the bar's buttons take a press past their drawn height, which stays the bar's
+const REACH = "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-['']";
+const TAB = `${REACH} flex h-7 items-center rounded-sm px-2 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active aria-pressed:text-fg`;
+const QUIET = `${REACH} flex h-7 items-center rounded-sm px-2 text-ui text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent`;
 const NOTE = 'm-0 p-6 text-center text-fg-muted';
 
 export type ListedProject = Pick<MessagesProject, 'id' | 'name' | 'unread' | 'lastAt'>;
@@ -105,7 +107,7 @@ function Project<M extends ToldMessage>({ shown, project, trouble, now, acts, to
   );
   return (
     <section aria-label={project?.name ?? W.noProject} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex h-10 flex-none pointer-coarse:h-12 items-center gap-2 border-b border-border px-4">
+      <header className="flex h-10 flex-none items-center gap-2 border-b border-border px-4">
         <h1 className="m-0 min-w-0 truncate text-ui font-medium max-[900px]:hidden">{project?.name ?? W.noProject}</h1>
         <span className="flex-none text-ui-sm text-fg-muted tabular-nums">{unread > 0 && W.count(unread)}</span>
         <span className="ml-auto flex flex-none items-center gap-0.5">
