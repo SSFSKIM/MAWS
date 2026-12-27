@@ -209,7 +209,8 @@ export class LaunchPages implements OlderPages {
     if (generation !== this.generation) throw STALE;
     if (answer?.launchId !== this.launchId) return false;
     const before = this.unread.size;
-    this.early = answer.page.events.reduce((bytes, { id }) => bytes + (this.unread.has(id) ? bytesOf(this.unread.get(id)!) : 0), 0);
+    const cut = answer.page.events.flatMap(({ id }) => this.unread.get(id) ?? this.heads.get(id) ?? []);
+    this.early = cut.reduce((bytes, event) => bytes + bytesOf(event), 0);
     this.take(answer.page.events);
     return this.unread.size < before;
   }

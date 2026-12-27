@@ -512,6 +512,7 @@ export function createTranscriptStore() {
         attached.holdingSince ??= performance.now();
         const since = attached.holdingSince;
         older.loadOlder();
+        older.ahead?.(new Set()); // RW5: the rows drawn before stay on screen meanwhile, so it waits for no paint
         return new Promise((resolve) => {
           const look = (waited = performance.now() - since) => {
             const bound = staged !== null && staged.current !== null ? RUNNING_HOLD_MS : RETURN_HOLD_MS;

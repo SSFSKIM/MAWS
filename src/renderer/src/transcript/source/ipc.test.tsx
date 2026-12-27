@@ -2356,10 +2356,12 @@ describe('a return to a session whose newest window is a launch’s few rows', (
   it('keeps the rows drawn until the page before the launch is in, and installs both as one', async () => {
     const { fake, source, before, lengths } = await left();
     let resolved = false;
+    const ahead = vi.spyOn(source.older!, 'ahead');
     void store().attach(APP, source).then(() => (resolved = true));
     fake.calls[2]!.answer(answer(journal, SEAM));
     await settle();
     expect(fake.calls[3]!.input).toMatchObject({ before: SEAM });
+    expect(ahead, 'what is asked now waits for no paint: the install that brings one waits for it').toHaveBeenCalledTimes(1);
     expect(entry()).toMatchObject({ phase: 'hydrating', rows: before });
     expect(resolved).toBe(false);
     fake.calls[3]!.answer(answer(history));
