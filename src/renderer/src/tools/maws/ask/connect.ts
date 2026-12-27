@@ -8,16 +8,12 @@
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../../../ipc/client';
 import { listenToLaunch } from '../../../lane-b/open-launch'; // RW5
-import { applyAskEvents, askSheet, reloadAsks, reloadAsksOf } from './store';
+import { applyAskEvents, applyAsksOf, reloadAsks, reloadAsksOf } from './store';
 
 export function connectAsks(client: MawsBridge = ipc): () => void {
   const offs = [
     listenToLaunch(client, { kinds: ['maws.ask.opened', 'maws.ask.answered', 'maws.ask.cancelled'] }, {
-      events({ how, appSessionId, events }) {
-        const { asks } = askSheet(appSessionId).getState();
-        // a whole launch opens again what is held, which stands as it is until its answer
-        applyAskEvents(appSessionId, how === 'whole' ? events.filter((event) => event.kind !== 'maws.ask.opened' || !asks.has(event.askId)) : events);
-      },
+      events: ({ how, appSessionId, events }) => (how === 'whole' ? applyAsksOf : applyAskEvents)(appSessionId, events),
       readAgain: (appSessionId) => reloadAsksOf(appSessionId, client),
     }),
     client.on('engine.hostState', (host, from) => {

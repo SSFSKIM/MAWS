@@ -81,14 +81,14 @@ function textOf(content: string | { type: string; [key: string]: unknown }[]): s
   return content.map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('\n');
 }
 
-// RW5: what happened while the session's link was lost is told with its long texts cut to a head (`isLight`), so whether
-// one carries what was typed is read from the head and from how long the whole was; null where they can't say.
-const BEGUN = 16; // so much of the text at the head's end says that it goes on past it
+// RW5: what happened while the session's link was lost is told with its long texts cut to a head (`isLight`). One whose
+// head and whole length are the typed text's carries it (its length as typed, or with the joiner it was sent with); one too
+// short for it does not; of any other nothing is known (null), which is evidence of neither.
 function carries(held: string, length: number | null, text: string): boolean | null {
   const [head, typed] = [asTyped(held), asTyped(text)];
   if (head.includes(typed)) return true;
   if (length === null || length < typed.length) return false;
-  for (let at = Math.max(0, head.length - typed.length); at <= head.length - BEGUN; at += 1) if (typed.startsWith(head.slice(at))) return true;
+  if (typed.startsWith(head) && (length === typed.length || length === neutraliseGrant(text).length)) return true;
   return length > typed.length ? null : false;
 }
 /** How long what stood in the event's field was, where it was cut. */
@@ -138,7 +138,8 @@ export const isPeerTarget = (target: RelayTarget): target is PeerTarget => targe
 
 export type PeerRelayState =
   // reworded (E11 W-D): the steer's own turn sent to the address in other words, and that send's result once answered
-  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
+  // unsure (RW5): that turn sent something to the address whose words came cut and can't be told, so its end says nothing
+  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; unsure?: true; reworded?: { toolUseId: ToolUseId; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
   | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
   | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it
@@ -169,11 +170,14 @@ function peerRelayText(target: PeerTarget, text: string): string | null {
 // envelope's trailer tells the agent to answer the same sender on its own (M0 saw it, seq 130), which must not satisfy
 // the owner's relay.
 function matchesPeerSend(event: Extract<SessionEvent, { kind: 'tool.use' }>, target: PeerTarget, text: string): boolean {
+  return sendsToPeer(event, target) && sendCarries(event, text) === true;
+}
+/** Whether a send's message carries the text; null where it came cut and can't be told (RW5). */
+export function sendCarries(event: Extract<SessionEvent, { kind: 'tool.use' }>, text: string): boolean | null {
   const input = (event.input ?? {}) as { message?: unknown; content?: unknown };
   const field = typeof input.message === 'string' ? 'message' : 'content';
   const message = input[field];
-  // ticket 733a: as typed, as the receipt; RW5: a cut one that can't say is taken as carrying it, never as other words
-  return sendsToPeer(event, target) && text !== '' && carries(typeof message === 'string' ? message : '', cutOf(event, `input.${field}`), text) !== false;
+  return text !== '' && carries(typeof message === 'string' ? message : '', cutOf(event, `input.${field}`), text); // ticket 733a: as typed, as the receipt
 }
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.

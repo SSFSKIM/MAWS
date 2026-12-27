@@ -1,8 +1,8 @@
 // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): how anything
 // in this window hears what a session's launch does. Nothing else in the window listens to `session.eventBatch` or
 // `session.opened` (test/lane-b/renderer-guards.test.ts), because a launch goes on in more ways than one:
-//  - live, a batch of new events at a time;
-//  - missed: after a lost link, what came meanwhile in one telling, its older texts cut;
+//  - live, a batch of new events at a time; what a lost link held back too, where it is short enough to come so;
+//  - missed: what a lost link held back where it is long, in one telling, its older texts cut;
 //  - whole: some reader here asked for all of it (`openLaunch`), and it is told to the window;
 //  - or by none of these: where this window stands in it can't be told, and it is to be read again.
 //
@@ -12,7 +12,8 @@
 //    numbers, flags, names, questions and answers are whole, its long texts are not, so no text is compared as if it were.
 //  - `readAgain`: how what is kept comes right without having heard what happened. Empty only where the whole launch, told
 //    next to whoever asks for it again, does that; say so there.
-// Who only plays what is new (a sound, a toast, a move of the screen) gives `playsNew` instead, and hears live alone.
+// Who only plays what is new (a sound, a toast, a move of the screen) gives `playsNew` instead, and hears live alone: after
+// a short drop that is a sound some seconds late, as it always was; a missed or a whole telling never reaches it.
 //
 // `openLaunch` asks for a launch from its start. `session.open` asks, and `session.opened` tells it, at one place in the
 // session's events: every batch heard before holds only what the opening tells too, and every one after only what it does
@@ -35,7 +36,7 @@ export interface LaunchReader {
   events(told: Told, from: EventSource): void;
   readAgain(appSessionId: AppSessionId): void;
 }
-/** Who keeps nothing: what happened while nobody could hear it is not played afterwards. */
+/** Who keeps nothing: what is told as missed, or with the whole launch, is not played afterwards. */
 export interface NewPlayer {
   playsNew(told: Extract<Told, { how: 'live' }>, from: EventSource): void;
 }
