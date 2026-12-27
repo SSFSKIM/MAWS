@@ -214,7 +214,7 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
     const held = useInboxMessages.getState();
     const same = sameValue(held.projects, overview.projects);
     const sessions = new Map<AppSessionId, number>();
-    for (const { app, unread } of overview.sessions) {
+    for (const { app, unread } of overview.sessions ?? []) {
       const id = idOf(app, client.localMachine);
       sessions.set(id, (sessions.get(id) ?? 0) + unread); // one that moved has some in either project
     }

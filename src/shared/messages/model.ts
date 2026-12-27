@@ -66,7 +66,7 @@ export type InboxPlace = z.infer<typeof InboxPlaceSchema>;
 export const InboxOverviewSchema = z.strictObject({
   projects: z.array(InboxPlaceSchema), // the last spoken first
   // the sessions with something unread, by MAWS's bare record id: what a row, a team and a count over some of them say
-  sessions: z.array(z.strictObject({ app: z.string().min(1), project: z.string().min(1), unread: z.number().int().positive(), through: At })), // `through`: its newest
+  sessions: z.array(z.strictObject({ app: z.string().min(1), project: z.string().min(1), unread: z.number().int().positive(), through: At })).optional(), // `through`: its newest; absent, a service of an older build
 });
 export type InboxOverview = z.infer<typeof InboxOverviewSchema>;
 // Two of them can be one row of the app's, so it asks for several at once; null is every one
