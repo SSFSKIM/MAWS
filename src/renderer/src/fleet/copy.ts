@@ -23,7 +23,7 @@ export function causeOf(refusal: PressRefusal, detail: string | null, mac: strin
     case 'malformed':
       return 'it could not read what was sent';
     case 'not-here':
-      return 'it was meant for another Mac';
+      return 'it was meant for another machine';
     case 'read-only':
       return `${mac} is set read-only`;
     case 'switched-off':
@@ -37,7 +37,7 @@ export function causeOf(refusal: PressRefusal, detail: string | null, mac: strin
   }
 }
 
-export const ENDS = { expired: 'the hub kept it 30 days and let it go', 'machine-gone': 'the Mac left Fleet, or was silent too long' } as const;
+export const ENDS = { expired: 'the hub kept it 30 days and let it go', 'machine-gone': 'the machine left Fleet, or was silent too long' } as const;
 
 export const FLEET = {
   channels: 'Channels',
@@ -53,7 +53,7 @@ export const FLEET = {
   addThread: 'Add a thread',
   addShort: 'Add',
   noChannels: 'No channel yet. Every thread is under Unchanneled.',
-  noSessions: 'No Mac shares its sessions with Fleet yet.',
+  noSessions: 'No machine shares its sessions with Fleet yet.',
   noChannel: 'This channel is not in the copy. It may have no member you can see.',
   behind: (mac: string, age: string) => `${mac} · copy from ${age}`,
   lead: 'lead',
@@ -112,7 +112,7 @@ export function actWords(act: string, standing: ActStanding, at: { mac: string; 
     case 'request-refused':
       return `Not ${done}. ${at.mac} refused the request${standing.reason === null ? '' : ` (${standing.reason})`}.`;
     case 'not-carried':
-      return standing.why === 'duplicate' ? `Not ${done}: another request in this channel used its id first.` : `Not ${done}: the request never reached the thread’s Mac.`;
+      return standing.why === 'duplicate' ? `Not ${done}: another request in this channel used its id first.` : `Not ${done}: the request never reached the thread’s machine.`;
     case 'superseded':
       return `Not ${done}: a later act for ${at.alias}${at.channel === null ? '' : ` in ${at.channel}`} overtook this one.`;
     case 'aged-out':

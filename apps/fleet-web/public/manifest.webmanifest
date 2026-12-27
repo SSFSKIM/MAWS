@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Fleet",
   "short_name": "Fleet",
-  "description": "Every Mac's tasks and questions, a sleeping Mac's among them.",
+  "description": "Messages, questions and tasks from every machine, a sleeping one's among them.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

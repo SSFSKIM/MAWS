@@ -18,11 +18,11 @@ export const SHELL = {
   places: 'Places',
   where: 'Where you are',
   band: 'Not connected to the hub. Fleet keeps trying, and shows what it read last.',
-  none: 'No Mac shares its tasks and questions with Fleet yet.',
-  noneNamed: 'This Mac is not in Fleet, or it does not share its tasks and questions.',
+  none: 'No machine shares its tasks and questions with Fleet yet.',
+  noneNamed: 'This machine is not in Fleet, or it does not share its tasks and questions.',
   allQuestions: 'All questions',
   allTasks: 'All tasks',
-  noSheet: 'This Mac holds no sheet at this address. It may have been answered and closed.',
+  noSheet: 'This machine holds no sheet at this address. It may have been answered and closed.',
 } as const;
 
 /** Why notifications are not registered, by `PushState`'s `why`, each offering a try again. */

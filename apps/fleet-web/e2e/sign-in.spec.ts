@@ -63,7 +63,7 @@ async function pairAtTheMac(admin: Admin) {
     await page.goto(`${SITE}/`);
     await page.getByLabel('Pairing code').fill(code);
     await page.getByRole('button', { name: 'Pair', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Compare at your Mac' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Compare at your machine' })).toBeVisible();
     await pair.line(/approve\? \[y\/N\]/);
     pair.child.stdin.end('y\n');
     await pair.line(/listed: version \d+/);
@@ -155,5 +155,5 @@ test('removed at a Mac, is signed out by its feed’s 4403 through the site’s 
   expect(closes.slice(closesBefore)).toContain(4403);
   expect(storeCalls(rig, from)).toEqual(['GET /api/store/session']);
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
-  await expect(page.getByTestId('sign-in-refusal')).toHaveText('This browser’s passkey is not listed in the org. Pair this browser at a Mac.');
+  await expect(page.getByTestId('sign-in-refusal')).toHaveText('This browser’s passkey is not listed in the org. Pair this browser at a machine of the org.');
 });

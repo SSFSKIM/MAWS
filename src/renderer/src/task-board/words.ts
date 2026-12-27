@@ -36,9 +36,10 @@ export const projectOf = (task: BoardTask): string | null => task.project_name ?
 
 /**
  * What the card says of its asker above the buttons (K10), given the wake's box as drawn (`wakeChoice`'s `box`, null
- * where none is): what the present setting does, and why there is no choice where there is none (P12).
+ * where none is): what the present setting does, and why there is no choice where there is none (P12). `mac`: the
+ * machine the board is of, by name; null: this one.
  */
-export function askerSentence(task: BoardTask, box: boolean | null): string {
+export function askerSentence(task: BoardTask, box: boolean | null, mac: string | null = null): string {
   const asker = askerName(task);
   const { target } = task;
   if (target.runner === 'maws' && target.state === 'gone') return box === true ? W.mawsWoken(asker) : W.maws(asker);
@@ -50,10 +51,10 @@ export function askerSentence(task: BoardTask, box: boolean | null): string {
     case 'gone':
       return W.gone(asker);
     case 'unknown':
-      return W.unknown(asker);
+      return W.unknown(asker, mac);
     case 'stopped':
       if (box !== null) return box ? W.stoppedWoken(asker) : W.stoppedResumes(asker);
-      if (target.wake === 'held') return target.why === '' ? W.heldNoWhy(asker) : W.held(asker, target.why);
+      if (target.wake === 'held') return target.why === '' ? W.heldNoWhy(asker, mac) : W.held(asker, target.why, mac);
       if (target.wake === 'woken' && target.thread !== null && target.project === null) return W.noProject(asker);
       return W.stoppedResumes(asker);
   }

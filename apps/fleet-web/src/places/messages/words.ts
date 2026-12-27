@@ -5,7 +5,7 @@ import { causeOf, ENDS } from '../../../../../src/renderer/src/fleet/copy';
 export const HOSTED = {
   back: 'All projects',
   none: 'No messages yet',
-  noneNote: 'What a session on a Mac tells you appears here, once that Mac sends its messages to Fleet.',
+  noneNote: 'What a session on any machine tells you appears here, once that machine sends its messages to Fleet.',
   older: (macs: string) => `Older messages are on ${macs}.`,
   off: (mac: string) => `${mac} does not send its messages to Fleet, so they are not here.`,
   gone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`,

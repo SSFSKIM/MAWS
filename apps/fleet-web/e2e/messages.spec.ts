@@ -53,7 +53,8 @@ test.beforeAll(async ({ browser, admin, rig }) => {
   atlas = await org.machine('atlas');
   berg = await org.machine('berg');
   cellar = await org.machine('cellar');
-  await atlas.sheets([], 0);
+  await atlas.sheets([{ model: scripted.pinSheet('mixed', uuid(3)) }], 0);
+  await atlas.tasks([], 11, 0);
   await atlas.inbox(oldest(atlases));
   await berg.inbox(oldest(bergs));
   ({ context, page } = await signedIn(browser, admin));
@@ -64,7 +65,7 @@ test.afterAll(async () => {
   for (const mac of [atlas, berg, cellar]) mac?.close();
 });
 
-test('the site opens on Messages, every Mac’s projects in one list, one that two Macs share once with the sum of its unread', async () => {
+test('the site opens on Messages, every machine’s projects in one list, one that two share once with the sum of its unread; Questions and Tasks beside it, where an open question’s sheet is', async () => {
   await page.goto(`${SITE}/`);
   await expect(unreadOf(page, 'shared')).toHaveText('3', { timeout: 20_000 });
   await expect(unreadOf(page, 'of-berg')).toHaveText('1');
@@ -76,6 +77,10 @@ test('the site opens on Messages, every Mac’s projects in one list, one that t
   await expect(message(atlas, 'atlas asks').getByRole('link', { name: 'Answer it' })).toHaveAttribute('href', `/machines/${atlas.ref}/s/${uuid(3)}`);
   await expect(message(berg, 'berg asks')).toContainText('Answer it on berg.');
   await expect(message(berg, 'berg asks').getByRole('link')).toHaveCount(0);
+
+  await expect(page.locator('[data-fleet-sidebar] a')).toHaveText([/^Messages\d*$/, /^Questions\d*$/, /^Tasks\d*$/]);
+  await message(atlas, 'atlas asks').getByRole('link', { name: 'Answer it' }).click();
+  await expect(page.locator(`[data-sheet-page] [data-sheet-session="${uuid(3)}"] [data-sheet-question]`).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test('with its Mac away a message read stays read, here, in a second browser and past the press’s answer; a reply waits, and a cancelled one is never handed over', async ({ browser, admin }) => {
