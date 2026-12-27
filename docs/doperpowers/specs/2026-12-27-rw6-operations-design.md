@@ -111,5 +111,5 @@ Sminos changes come before the MAWS part that relies on them, behind a capabilit
 
 ## Open questions
 
-- Whether a hand-off to another session can be seen by the bridge in time. Until it can, a conversation that may have moved counts as moved.
+- Answered (2026-12-28, [delivery 2](2026-12-27-rw6-states-report.md)): the bridge sees a hand-off to another session within about a second, not at the instant of a submit. So a conversation that may have moved counts as moved, and a terminal's waiting message asks.
 - Whether starting a session on another machine should use the same record. Its path works and keeps its own intent today.
