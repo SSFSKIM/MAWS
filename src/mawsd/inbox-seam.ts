@@ -13,7 +13,7 @@
 //
 // Types alone from the endpoint module: an unenrolled daemon loads none of that chunk (endpoint-seam.ts's header).
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InboxSource } from '@shared/inbox-store/source';
 import type { InboxOptions } from '../endpoint/index';
@@ -57,14 +57,17 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
   function held(): Kept {
     if (kept !== null) return kept;
     let last: Kept | undefined;
+    let lost = false;
     try {
       const read: unknown = JSON.parse(readFileSync(file, 'utf8'));
       if (isKept(read)) last = read;
-    } catch {
-      // none yet, or cut short
+      else lost = true;
+    } catch (error) {
+      lost = (error as NodeJS.ErrnoException).code !== 'ENOENT';
     }
     if (last !== undefined && last.open !== true) return (kept = last);
     const first = unknown(last); // the first read makes it known
+    if (lost) first.owner = { id: null, since: now() }; // who owned the machine before is not known: no earlier reply's words are told
     keep(first);
     return first;
   }
@@ -74,7 +77,8 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
     const text = JSON.stringify(kept);
     if (text === written) return;
     try {
-      writeFileSync(file, text, { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
       written = text;
     } catch (error) {
       log(`the inbox kind's mark could not be kept (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`);
@@ -167,8 +171,7 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
       watchers.add(changed);
       follow();
       return () => {
-        watchers.delete(changed);
-        if (watchers.size === 0) finish();
+        watchers.delete(changed); // the spine is followed to its last look: a daemon stops the endpoint first
       };
     },
     async read(asked) {

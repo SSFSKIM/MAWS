@@ -158,7 +158,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   function repliesBy(): (entry: Pick<ToldEntry, 'src' | 'call'>, record: SessionRecord | null) => ToldReply[] {
     const by = new Map<string, KeptReply[]>();
     for (const reply of index.replies.all()) by.set(reply.message, [...(by.get(reply.message) ?? []), reply]);
-    return (entry, record) => [...(by.get(keyOf(entry)) ?? []), ...(by.get(nameOf(entry.src)) ?? [])].flatMap((reply) => shown(reply, record) ?? []);
+    return (entry, record) => [...(by.get(keyOf(entry)) ?? []), ...(by.get(nameOf(entry.src)) ?? [])].sort((a, b) => a.at - b.at).flatMap((reply) => shown(reply, record) ?? []);
   }
 
   // A session goes by its engine id, which follows a `/clear` to the conversation the words were said in
@@ -317,9 +317,9 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   });
 
   /** The entries these names are of; none for one no longer kept. */
-  function namedEntries(names: readonly string[]): Map<string, Counted> {
+  function namedEntries(names: readonly string[], counts: readonly Counted[]): Map<string, Counted> {
     const wanted = new Set(names);
-    const entries = new Map(counted().entries.map((each) => [each.entry.id, each]));
+    const entries = new Map(counts.map((each) => [each.entry.id, each]));
     return new Map(index.channel.origins(now()).flatMap(({ src, id }) => {
       const [name, found] = [nameOf(src), entries.get(id)];
       return wanted.has(name) && found !== undefined ? [[name, found]] : [];
@@ -337,16 +337,18 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       return { mark, until, records: recordsOf(entries, repliesFrom) };
     },
     saw(names) {
-      const found = [...namedEntries(names)].filter(([, { record }]) => record !== null);
+      const { entries } = counted(); // the one count throughout: a minute later is another
+      const found = [...namedEntries(names, entries)].filter(([, { record }]) => record !== null);
       const seen = new Set(found.map(([, each]) => each));
-      markRead(counted().entries, (each) => seen.has(each), 'owed');
+      markRead(entries, (each) => seen.has(each), 'owed');
       return found.map(([name]) => name);
     },
     replied({ key, message, session, text, state, why }) {
-      const found = namedEntries([message]).get(message);
+      const { entries } = counted();
+      const found = namedEntries([message], entries).get(message);
       const record = found?.record ?? null;
       const readBefore = record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record)));
-      if (found !== undefined) markRead(counted().entries, (each) => each === found, 'owed');
+      if (found !== undefined) markRead(entries, (each) => each === found, 'owed');
       if (index.replies.has(key)) return;
       index.replies.add({ key, message: found === undefined ? message : keyOf(found.entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
       marked?.();

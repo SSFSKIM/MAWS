@@ -32,8 +32,8 @@ function daemon(page: { shown: string; until: number }, read = vi.fn((asked: { r
   };
   const changed = vi.fn();
   const source = seam.extras.inbox!.source;
-  source.watch(changed);
-  return { source, ensure, now, changed, release: (last = () => {}) => (state('releasing'), last(), seam.spineSettled(root), state('cold')), tell: (soon: boolean) => told!(soon) };
+  const unwatch = source.watch(changed);
+  return { source, unwatch, ensure, now, changed, release: (last = () => {}) => (state('releasing'), last(), seam.spineSettled(root), state('cold')), tell: (soon: boolean) => told!(soon) };
 }
 const sent = async ({ source }: ReturnType<typeof daemon>) => (await source.read({ owner: 'me' }))!.mark;
 
@@ -79,6 +79,7 @@ it('sees a change told as the spine is let go, and begins a new mark after a dae
   const page = { shown: 'a', until: Date.now() + HOUR };
   const d = daemon(page);
   const mark = await sent(d);
+  d.unwatch(); // a daemon that stops ends the endpoint before the spine
   d.release(() => {
     page.shown = 'b';
     d.tell(false);
