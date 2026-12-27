@@ -6,10 +6,10 @@
 // The worker's own module: it imports `../addresses` and the protocol's types alone, so its bundle holds nothing of the
 // page (sw-bundle.config.ts).
 import type { StorePush } from 'org-protocol';
-import { addressOf, threadAddress } from '../addresses';
+import { addressOf } from '../addresses';
 
 /** The kinds this worker draws a notification for by its own rule; a subscription lists no other (D11). */
-export const KINDS_DRAWN: readonly string[] = ['task', 'question', 'message'];
+export const KINDS_DRAWN: readonly string[] = ['task', 'question'];
 
 /** What `showNotification` is called with. */
 export type StorePushDisplay = { title: string; options: NotificationOptions & { body: string; tag?: string; renotify?: boolean; data: { url: string } } };
@@ -50,10 +50,10 @@ export function parseStorePush(value: unknown): StorePush | null {
 const QUESTION_ID = /^q[1-9][0-9]{0,8}$/;
 
 /**
- * The notification for a push: a notice's line over the Mac's name (after the notice's alias where it names one: a
- * message's thread, H5), tagged and addressed by its kind (V3), every tag
- * renotified, since the hub pushes each notice once. A push the guard refused, or a notice of a kind with no address, is still drawn,
- * untagged, opening Fleet: a push that shows nothing counts against the subscription on iOS.
+ * The notification for a push: a notice's line over the Mac's name (after the notice's alias where it names one), tagged
+ * and addressed by its kind (V3), every tag renotified, since the hub pushes each notice once. A push the guard refused,
+ * or a notice of a kind with no address, is still drawn, untagged, opening Fleet: a push that shows nothing counts
+ * against the subscription on iOS.
  */
 export function describeStorePush(push: StorePush | null): StorePushDisplay {
   if (push === null) return { title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } };
@@ -65,10 +65,6 @@ export function describeStorePush(push: StorePush | null): StorePushDisplay {
   if (kind === 'question') {
     const question = QUESTION_ID.test(push.notice) ? push.notice : null;
     return tagged(`question/${machine}/${push.record}`, addressOf({ at: 'sheet', machine, id: push.record, question }));
-  }
-  if (kind === 'message') {
-    const session = push.session ?? push.record;
-    return tagged(`message/${machine}/${session}`, threadAddress(machine, session));
   }
   return { title: push.line, options: { body, data: { url: '/' } } };
 }

@@ -8,7 +8,7 @@ import type { FleetPart, FleetPress } from '@shared/fleet/parts';
 import { readFleet, type FleetView } from '@shared/fleet/view';
 import type { FleetData, FleetHost } from './host';
 
-export type SendAct = (part: FleetPart, kind: 'channel' | 'message', line: Record<string, unknown> & { key: string }, record: string | null) => Promise<string | null>;
+export type SendAct = (part: FleetPart, kind: 'channel', line: Record<string, unknown> & { key: string }, record: string | null) => Promise<string | null>;
 
 /** The fleet and the inbox, read once a set of parts for every view under the provider. */
 export type Readings = { fleet: FleetView; inbox: Conversation[] };

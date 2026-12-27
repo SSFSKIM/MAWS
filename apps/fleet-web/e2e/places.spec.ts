@@ -6,7 +6,7 @@
 // its record by S18's order; and a block of HTML in a task runs on the frame host. The page runs under the site's policy
 // throughout. The narrow layout is shell.spec.ts's; the ways back and a copy that is behind are src/shell/Shell.test.tsx's;
 // a diagram's fence drawn as code is src/places/places.test.tsx's.
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { FRAMES, SITE } from './rig';
 import type { Scripted } from './scripted';
@@ -27,6 +27,17 @@ async function watched(page: Page): Promise<() => unknown[]> {
   return () => seen;
 }
 
+/** Every count a page of `context` puts on the app's icon, from before its first script. */
+async function badges(context: BrowserContext): Promise<number[]> {
+  const counts: number[] = [];
+  await context.exposeBinding('__badge', (_source, count: number) => void counts.push(count));
+  await context.addInitScript(() => {
+    const value = async (count: number) => (window as unknown as { __badge(count: number): void }).__badge(count);
+    Object.defineProperty(Navigator.prototype, 'setAppBadge', { configurable: true, value });
+  });
+  return counts;
+}
+
 test('Tasks and Questions draw every Mac’s copy, press for one and read its door’s answer, and open an address', async ({ browser, admin, rig }) => {
   test.setTimeout(180_000);
   const scripted = await loadScripted();
@@ -42,15 +53,16 @@ test('Tasks and Questions draw every Mac’s copy, press for one and read its do
   const S2 = scripted.pinSheet('batch', uuid(3));
   const S3 = scripted.pinSheet('mixed', K);
   const S4 = scripted.pinSheet('mixed', uuid(4));
-  await studio.tasks([t1, scripted.pinTask({}, 't5')], 11);
-  await studio.sheets([{ model: S1 }, { model: S2, keeper: J }, { model: S3 }, { model: S4, keeper: K }]);
-  await loft.tasks([scripted.pinTask({}, 't2'), scripted.pinTask({}, 't6')], 11);
-  await loft.sheets([{ model: scripted.pinSheet('mixed', uuid(5)) }]);
+  await studio.tasks([t1, scripted.pinTask({}, 't5')], 11, 1);
+  await studio.sheets([{ model: S1 }, { model: S2, keeper: J }, { model: S3 }, { model: S4, keeper: K }], 2);
+  await loft.tasks([scripted.pinTask({}, 't2'), scripted.pinTask({}, 't6')], 11, 0);
+  await loft.sheets([{ model: scripted.pinSheet('mixed', uuid(5)) }], 1);
 
-  const { context, page } = await signedIn(browser, admin);
+  let counts: number[] = [];
+  const { context, page } = await signedIn(browser, admin, {}, async (context) => void (counts = await badges(context)));
   try {
     const violations = await watched(page);
-    await page.goto(`${SITE}/tasks`); // the landing is the fleet (FV4); Tasks is a place of its own
+    await page.goto(`${SITE}/tasks`);
 
     await test.step('Tasks shows both machines’ open tasks, and their closed ones under Closed', async () => {
       await expect(page.getByText('Log in to the cloud console').first()).toBeVisible({ timeout: 20_000 });
@@ -122,6 +134,12 @@ test('Tasks and Questions draw every Mac’s copy, press for one and read its do
       expect(await opened(K)).toBe(K); // K stores S3 and keeps S4: the record stored under it
       // and the conversation's other sheet, S4, is one tap away
       await expect(page.getByRole('navigation', { name: 'Other sheets of this conversation' }).getByRole('link')).toHaveAttribute('href', `/machines/${studio.ref}/s/${S4.session}`);
+    });
+
+    await test.step('the icon says how many wait, and says again as one is answered', async () => {
+      await expect.poll(() => counts, { timeout: 15_000 }).toContain(4);
+      await loft.sheets([], 0);
+      await expect.poll(() => counts.at(-1), { timeout: 15_000 }).toBe(3);
     });
 
     expect(violations()).toEqual([]);

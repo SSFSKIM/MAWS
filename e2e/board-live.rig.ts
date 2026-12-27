@@ -595,7 +595,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await until('a door call’s environment', 30_000, () => existsSync(scratch.doorEnv));
       const doorEnv = doorEnvOk(scratch, 'at the first door call');
       await openBoard();
-      await expect(boardPage(page()).locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
+      await expect(boardPage(page()).locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty(false), { timeout: 30_000 });
       await picture('0-board-empty');
       await backToTabs(page());
       // S1, started in the app: a member of the scratch project with its bridge up, and the commands its shell finds the

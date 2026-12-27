@@ -71,14 +71,14 @@ test('pairs with the code the unmodified `deployment admin pair` makes, both scr
     await page.goto(`${SITE}/`);
     await page.getByLabel('Pairing code').fill(code);
     await page.getByRole('button', { name: 'Pair', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Compare at your Mac' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Compare at your machine' })).toBeVisible();
     const shown = (await page.getByTestId('fingerprint').textContent())!;
     expect(shown).toMatch(/^[a-z2-7]{5}-[a-z2-7]{5}$/);
     const [, macPrint] = await pair.line(/pending: \S+ web-cards webcrypto rpId site\.test fingerprint (\S+)/);
     await pair.line(/approve\? \[y\/N\]/);
     expect(macPrint).toBe(shown);
     // Still waiting: nothing is listed until the owner says yes at the Mac.
-    await expect(page.getByRole('status')).toContainText('Waiting for the Mac’s approval');
+    await expect(page.getByRole('status')).toContainText('Waiting for the machine’s approval');
     pair.child.stdin.end('y\n');
     await pair.line(/listed: version \d+/);
     expect(await pair.exit, pair.out()).toBe(0);

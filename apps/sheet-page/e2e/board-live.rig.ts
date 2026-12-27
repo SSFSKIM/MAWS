@@ -504,7 +504,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(new URL(page.url()).pathname, 'the board, at the same address').toBe('/tasks');
       if (dry) {
         // no session assigned anything: the board read through the door, and empty
-        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 15_000 });
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty(false), { timeout: 15_000 });
         await expect(page.locator('[data-task-row]')).toHaveCount(0);
         const list = await boardSminos(scratch, ['task', 'list']);
         expect(list.status, list.stderr).toBe(0);
@@ -854,14 +854,14 @@ test('the board live: a terminal session assigns the human tasks and is answered
       if (dry) {
         // the empty board's, open and closed, at both widths: the pictures' plumbing, which the live run's rows fill
         await page.goto(board);
-        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty(false), { timeout: 30_000 });
         await picture(page, '11a-1280-empty');
         await page.getByRole('tab', { name: BOARD_WORDS.closed }).click();
         await expect(page.locator('[data-task-list-note="no-closed"]')).toContainText(BOARD_WORDS.noClosed, { timeout: 15_000 });
         await picture(page, '11b-1280-closed-empty');
         await page.setViewportSize({ width: 480, height: 900 });
         await page.goto(board);
-        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty, { timeout: 30_000 });
+        await expect(page.locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty(false), { timeout: 30_000 });
         await picture(page, '11c-480-empty');
         const doorEnv = doorEnvOk('at the last door call'); // the dry run's word on what a wake would inherit
         await d.stop();

@@ -125,7 +125,6 @@ describe('with Access alone', () => {
       ['index', () => client.index(machine.ref)],
       ['records', () => client.records(machine.ref, 'task', ['t-1'])],
       ['stream', () => client.stream(machine.ref, { kind: 'message', project: 'p', writer: 'w', after: 0 })],
-      ['mark', () => client.mark(machine.ref, { v: 1, kind: 'message', project: 'p', writer: 'w', seq: 1 })],
       ['upload', () => client.upload(machine.ref, sha, new Uint8Array(1))],
       ['press', () => client.press(machine.ref, JSON.stringify({ v: 1, press: {} }))],
       ['fate', () => client.fate(machine.ref, 'key-12345')],
