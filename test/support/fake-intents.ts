@@ -18,7 +18,8 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
     if (held === undefined) return;
     const next = { ...held, ...change };
     intents.set(id, next);
-    emit('intent.changed', { intent: next });
+    const sameDoc = next.doc === held.doc; // as main leaves it out
+    emit('intent.changed', { intent: sameDoc ? { ...next, doc: null } : next, sameDoc });
   };
   const drop = (id: string) => {
     if (intents.delete(id)) emit('intent.gone', { id });
@@ -44,7 +45,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
     set,
     add: (intent) => {
       intents.set(intent.id, { ...blank, ...intent });
-      emit('intent.changed', { intent: intents.get(intent.id) });
+      emit('intent.changed', { intent: intents.get(intent.id), sameDoc: false });
     },
     answer(name, asked, opts) {
       const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; name: string; input: unknown; why: string | null; code?: string };
@@ -54,7 +55,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           const same = input.draft == null ? undefined : [...intents.values()].find((intent) => intent.to === input.to && intent.draft === input.draft);
           if (same !== undefined) return done({ id: same.id, joined: true });
           intents.set(input.id, { ...blank, id: input.id, to: input.to, pressedAt: input.pressedAt, text: input.text ?? null, doc: input.doc, draft: input.draft ?? null });
-          emit('intent.changed', { intent: intents.get(input.id) });
+          emit('intent.changed', { intent: intents.get(input.id), sameDoc: false });
           return done({ id: input.id, joined: false });
         }
         case 'intent.start':

@@ -24,11 +24,20 @@ export interface IntentsDeps {
 export function startIntents(deps: IntentsDeps): IntentBook {
   const now = () => Date.now();
   const here = { ...deps.here, now };
+  const docs = new Map<string, unknown>(); // by record, the document last said
   const book = new IntentBook({
     store: intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log),
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
-    changed: (intent) => deps.emit('intent.changed', { intent }),
-    gone: (id) => deps.emit('intent.gone', { id }),
+    changed: (intent) => {
+      const { id, doc } = intent;
+      const sameDoc = docs.has(id) && docs.get(id) === doc;
+      docs.set(id, doc);
+      deps.emit('intent.changed', { intent: sameDoc ? { ...intent, doc: null } : intent, sameDoc });
+    },
+    gone: (id) => {
+      docs.delete(id);
+      deps.emit('intent.gone', { id });
+    },
     now,
     log: deps.log,
   });

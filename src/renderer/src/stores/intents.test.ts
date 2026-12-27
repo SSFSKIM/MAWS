@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { draftKept, draftSaving, followIntents, holdsInPart, intentsListed, linesOf, pressHere, recordOfDraft, resetIntents, standLine, useIntents } from './intents';
+import { draftKept, draftSaving, followIntents, holdsInPart, intentOf, intentsListed, linesOf, pressHere, recordOfDraft, resetIntents, standLine, useIntents } from './intents';
 
 const TO = 'm/s-1';
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -71,6 +71,19 @@ describe('which lines stand', () => {
     answer({ ok: true, value: { intents: [gone] } });
     await intentsListed(client);
     expect(useIntents.getState().intents.size).toBe(0);
+  });
+
+  // the defect: main leaves a document out of an event that did not change it, and Edit then gives back an empty box
+  it('keeps a message’s document through events that leave it out, one heard of before the list included', async () => {
+    const doc = { from: 'content', content: 'hello', options: { origin: 'typed' } };
+    add(1, { doc });
+    off = followIntents(fake.client);
+    fake.intents.set(id(1), { stands: 'out' });
+    expect(intentOf(id(1))).toMatchObject({ stands: 'out', doc: null });
+    await settled();
+    expect(intentOf(id(1))).toMatchObject({ stands: 'out', doc });
+    fake.intents.set(id(1), { stands: 'unknown' });
+    expect(intentOf(id(1))).toMatchObject({ stands: 'unknown', doc });
   });
 });
 

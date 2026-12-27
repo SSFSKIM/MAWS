@@ -27,6 +27,8 @@ export const useIntents = create<IntentsStore>()(empty);
 const mine = new Set<string>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let listing: Promise<void> | null = null;
+/** Records first heard of without their document, which the list then has. */
+const docless = new Set<string>();
 
 /** By session, the last of its messages that has not been handed to main yet, or could not be (../intents/press.ts). */
 export const handing = new Map<string, Promise<void>>();
@@ -37,6 +39,7 @@ export function resetIntents(): void {
   timers.clear();
   mine.clear();
   inPart.clear();
+  docless.clear();
   handing.clear();
   listing = null;
   useIntents.setState(empty());
@@ -97,7 +100,12 @@ function without(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 
 function applyList(intents: readonly Intent[], changedSince: ReadonlySet<string>): void {
   for (const intent of intents) {
-    if (changedSince.has(intent.id)) continue; // an event since says it newer, or that it is gone
+    if (changedSince.has(intent.id)) {
+      // an event since says it newer, or that it is gone; its document, where that left it out, is here
+      const now = intentOf(intent.id);
+      if (docless.delete(intent.id) && now !== undefined) applyIntent({ ...now, doc: intent.doc });
+      continue;
+    }
     applyIntent(intent);
     if (intent.kind === 'message' && !mine.has(intent.id)) standLine(intent.id);
   }
@@ -107,9 +115,11 @@ function applyList(intents: readonly Intent[], changedSince: ReadonlySet<string>
 export function followIntents(client: MawsBridge): () => void {
   const since = new Set<string>();
   const offs = [
-    client.on('intent.changed', ({ intent }) => {
+    client.on('intent.changed', ({ intent, sameDoc }) => {
       since.add(intent.id);
-      applyIntent(intent);
+      const held = intentOf(intent.id);
+      if (sameDoc && held === undefined) docless.add(intent.id);
+      applyIntent(sameDoc && held !== undefined ? { ...intent, doc: held.doc } : intent);
     }),
     client.on('intent.gone', ({ id }) => {
       since.add(id);

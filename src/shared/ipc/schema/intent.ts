@@ -85,6 +85,7 @@ export const commands = {
 } as const satisfies Record<`intent.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
-  'intent.changed': z.strictObject({ intent: IntentSchema }),
+  // `sameDoc`: its `doc` (whole attachments) is the one said last, left out here as null
+  'intent.changed': z.strictObject({ intent: IntentSchema, sameDoc: z.boolean() }),
   'intent.gone': z.strictObject({ id: IdSchema }),
 } as const satisfies Record<`intent.${string}`, z.ZodType>;
