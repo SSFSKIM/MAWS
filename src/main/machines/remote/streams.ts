@@ -30,6 +30,7 @@ import {
   base64urlEncode,
   type DeviceMessage,
   type EndpointMessage,
+  type SendAs,
   type StreamBrowserOpen,
   type StreamDocumentOpen,
   type StreamHttpOpen,
@@ -82,7 +83,7 @@ export interface RemoteStream {
 
 export interface StreamTableDeps {
   /** Sends on the current channel; false when none is current. */
-  send(message: DeviceMessage): boolean;
+  send(message: DeviceMessage, as?: SendAs): boolean;
   current(): boolean;
   peerCapabilities(): readonly string[] | null;
   /** A stream ended, or a terminal's carried something (link.ts: a move by choice waits for a quiet moment). */
@@ -111,6 +112,13 @@ type Entry = {
   /** The credit this side granted the endpoint that it hasn't yet spent: the open's, plus each refund sent, less its chunks. */
   inbound: number;
 };
+
+/**
+ * RW7 (X6): how a stream's messages go on a paced channel: its opening, its bytes, its controls and its close in one
+ * order. What a person does (a key in a terminal or a page) goes at once, unless a paste before it still waits; what a
+ * page or a port sends waits its turn, however small.
+ */
+const sendAs = ({ id, request: { kind } }: Entry): SendAs => (kind === 'tcp' || kind === 'http' ? { flow: `stream:${id}`, as: 'bulk', stream: true } : { flow: `stream:${id}`, as: 'live' });
 
 const toBase64url = (bytes: Uint8Array): string => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64url');
 const fromBase64url = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64url'));
@@ -156,7 +164,7 @@ export class StreamTable {
       },
       control: (control) => {
         if (this.#entries.get(id) !== entry) return;
-        if (entry.state === 'opened') this.#deps.send({ t: 'streamControl', id, control });
+        if (entry.state === 'opened') this.#deps.send({ t: 'streamControl', id, control }, sendAs(entry));
         else entry.controls.push(control);
       },
       credit: (bytes) => {
@@ -167,7 +175,7 @@ export class StreamTable {
       close: (reason = 'closed') => {
         if (this.#entries.get(id) !== entry) return;
         this.#drop(entry);
-        if (entry.state !== 'waiting') this.#deps.send({ t: 'streamClose', id, reason });
+        if (entry.state !== 'waiting') this.#deps.send({ t: 'streamClose', id, reason }, sendAs(entry));
       },
       queued: () => entry.queued,
     };
@@ -215,7 +223,7 @@ export class StreamTable {
         if (pty !== undefined) entry.owed = Math.max(0, pty.nextOffset - Math.max(pty.ringStart, entry.request.pty?.from ?? 0));
         entry.sink.opened({ ...(pty === undefined ? {} : { pty }), ...(http === undefined ? {} : { http }), ...(browser === undefined ? {} : { browser }), credit: message.credit });
         if (this.#entries.get(entry.id) !== entry) return;
-        for (const control of entry.controls.splice(0)) this.#deps.send({ t: 'streamControl', id: entry.id, control });
+        for (const control of entry.controls.splice(0)) this.#deps.send({ t: 'streamControl', id: entry.id, control }, sendAs(entry));
         if (entry.refund > 0) this.#refund(entry, entry.refund);
         entry.refund = 0;
         this.#flush(entry);
@@ -264,7 +272,7 @@ export class StreamTable {
     const credit = Math.min(Math.max(1, entry.request.credit ?? STREAM_OPEN_CREDIT), STREAM_CREDIT_MAX);
     entry.inbound = credit;
     const fields = { ...(op === undefined ? {} : { op }), ...(pty === undefined ? {} : { pty }), ...(tcp === undefined ? {} : { tcp }), ...(http === undefined ? {} : { http }), ...(document === undefined ? {} : { document }), ...(browser === undefined ? {} : { browser }) };
-    if (this.#deps.send({ t: 'streamOpen', id: entry.id, kind, credit, ...fields })) entry.state = 'sent';
+    if (this.#deps.send({ t: 'streamOpen', id: entry.id, kind, credit, ...fields }, { flow: `stream:${entry.id}`, as: 'live' })) entry.state = 'sent';
   }
 
   #refund(entry: Entry, bytes: number): void {
@@ -280,7 +288,7 @@ export class StreamTable {
       const head = entry.outbox[0];
       const n = Math.min(head.byteLength, STREAM_CHUNK_BYTES, entry.credit);
       const chunk = head.subarray(0, n);
-      if (!this.#deps.send({ t: 'streamData', id: entry.id, offset: entry.offset, data: toBase64url(chunk) })) return;
+      if (!this.#deps.send({ t: 'streamData', id: entry.id, offset: entry.offset, data: toBase64url(chunk) }, sendAs(entry))) return;
       if (n === head.byteLength) entry.outbox.shift();
       else entry.outbox[0] = head.subarray(n);
       entry.offset += n;
