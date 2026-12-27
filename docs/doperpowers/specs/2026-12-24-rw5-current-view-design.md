@@ -87,6 +87,14 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 
 - 2026-12-26: approved; the mechanism replaced after the second review and a check over real journals.
 - 2026-12-26: delivery 1 built ([report](2026-12-24-rw5-light-report.md)). The largest launch here (47.8 MB) opens with 1.0 MB, 183 KB compressed; one of 13 MB, nearly all plugin requests, with 33 KB compressed; launches of 0.3 to 1.7 MB with 15 to 77 KB. The two turns whose closing time differed in the study were opened by an answer to MAWS's own question: cut, it was read as the person's message. No dropped piece was involved.
+- 2026-12-27: delivery 2 built, switched off ([report](2026-12-24-rw5-reader-report.md), with what each reader of the transcript does). Rows are drawn from the last event whose content has not come on, and only a call or its result stands as a cut row; a message too large for a page is read by itself. RW4 built the ready mark on the stream; the reader takes it with delivery 3's subscription, and over today's read the end of the first read is what it was.
+
+## Outcomes & Retrospective
+
+**Delivery 2, the reader (2026-12-27).** Acceptance 3 holds for the reader over generated launches whose content comes in any order between live events: the rows drawn equal the whole launch's, and with all content held so do every row and the state. Acceptance 5 holds for a relaunch, `/clear`, a rewind and a failed read; a cut link is delivery 3's, since nothing here streams an opening.
+
+- Keeping the structure whole paid off: what runs, what waits and the agents came out right without a rule of their own. What went wrong was at the edge of what is drawn: a run of calls whose first part is missing, and one row that the transcript has in two turns.
+- The most serious mistake was between the opening and the live stream, not in the light form: events that streamed while the opening was made were applied twice. Delivery 3's one stream should make that impossible rather than guard against it.
 
 ## Open questions
 

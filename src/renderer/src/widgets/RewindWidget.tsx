@@ -20,6 +20,7 @@ import { ipc } from '../ipc/client';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type Row } from '../transcript';
+import { factRowsOf } from '../stores/transcript'; // RW5
 import { REWIND, WIDGET_TITLE } from './copy';
 import { useDormant } from './read';
 import { WidgetFrame } from './WidgetFrame';
@@ -37,7 +38,7 @@ function rewindTargets(rows: readonly { kind: string }[]): (UserRow & { messageU
 export function RewindWidget({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
   const dormant = useDormant(appSessionId); // P2-A: a rewind needs the engine; Load now starts it
-  const rows = useTranscriptStore((s) => (s.entries[appSessionId]?.rows ?? NO_ROWS) as readonly { kind: string }[]);
+  const rows = useTranscriptStore((s) => (factRowsOf(s.entries[appSessionId]) ?? NO_ROWS) as readonly { kind: string }[]); // RW5: every prompt of the launch, those above the first row drawn too
   const targets = rewindTargets(rows);
   const [picked, pick] = useState<MessageUuid | null>(null);
   const [what, setWhat] = useState<What>('conversation');
@@ -60,7 +61,7 @@ export function RewindWidget({ appSessionId, close }: { appSessionId: AppSession
         toast({ level: 'info', text: REWIND.filesDone, actions: [], dismissible: true });
         return close();
       }
-      const lastSeen = newestUserUuid(useTranscriptStore.getState().rows(appSessionId) as UserRow[]) ?? target.messageUuid;
+      const lastSeen = newestUserUuid((factRowsOf(useTranscriptStore.getState().entries[appSessionId]) ?? []) as UserRow[]) ?? target.messageUuid;
       const result = await ipc.invoke('session.rewind', { appSessionId, targetMessageUuid: target.messageUuid, lastSeenMessageUuid: lastSeen, files: what === 'both' });
       if (!result.ok) return setRefusal(result.error.message);
       if (!result.value.rewound) return setRefusal(REWIND.refused(result.value.reason ?? result.value.error ?? REWIND.noReason));

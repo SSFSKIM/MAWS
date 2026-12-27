@@ -10,6 +10,7 @@ import { ListingDetail } from '../rows/Listing';
 import { EditDetail } from './EditDetail';
 import { GenericDetail } from './GenericDetail';
 import { ImageDetail } from './ImageDetail';
+import { LargeDetail } from './LargeDetail'; // RW5
 import { McpDetail } from './McpDetail';
 import { ReadDetail } from './ReadDetail';
 import { SearchDetail } from './SearchDetail';
@@ -20,6 +21,7 @@ const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: rea
 
 function Body({ cell }: { cell: Cell }) {
   const { detail, outcome } = cell;
+  if (cell.large !== undefined) return <LargeDetail cell={cell} large={cell.large} />;
   if (outcome?.listing !== undefined) return <ListingDetail cell={cell} listing={outcome.listing} />;
   switch (detail.kind) {
     case 'shell': return <ShellDetail cell={cell} detail={detail} />;

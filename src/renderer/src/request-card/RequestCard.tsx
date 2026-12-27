@@ -50,6 +50,7 @@ import { useComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../transcript';
+import { factRowsOf } from '../stores/transcript'; // RW5
 import { toAnswer } from './answers';
 import { ASK_CARD, CARD_WORDS } from './copy'; // E1 M4b; the word cut (M2 task 3)
 import { QuietSpinner } from '../ui/spinner';
@@ -231,7 +232,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
 }) {
   const record = useSessions((s) => s.records.get(item.appSessionId));
   const project = useSessions((s) => (record?.projectId ? (s.projects.get(record.projectId)?.name ?? null) : null));
-  const rows = useTranscriptStore((s) => s.entries[item.appSessionId]?.rows);
+  const rows = useTranscriptStore((s) => factRowsOf(s.entries[item.appSessionId])); // RW5: who asked may stand above the first row drawn
   const now = useNow();
   const { phase, failed, submit, entry } = useDelivery(item, request, onAnswered);
   const pointer = usePointerOnly();

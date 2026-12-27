@@ -39,4 +39,22 @@ describe('useSecondClock', () => {
     expect(secondClockTimers()).toBe(1);
     expect(read('idle')).toBe(Date.parse('2026-12-02T10:00:05.000Z'));
   });
+
+  // A turn that starts while the window is minimized or on another Space: its label mounts there, the first under its host.
+  it('ticks a label first drawn while the window was hidden once the window is back', async () => {
+    const setHidden = (hidden: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      const { rerender } = render(<ShownProvider shown><p /></ShownProvider>);
+      act(() => setHidden(true));
+      rerender(<ShownProvider shown><p /><Label id="late" /></ShownProvider>);
+      act(() => setHidden(false));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2_600)));
+      expect(read('late')).toBe(Date.parse('2026-12-02T10:00:03.000Z'));
+    } finally {
+      delete (document as { hidden?: unknown }).hidden;
+    }
+  });
 });

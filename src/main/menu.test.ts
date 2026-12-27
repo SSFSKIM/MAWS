@@ -292,6 +292,14 @@ describe('the installed menu', () => {
     menu.stop();
   });
 
+  it('follows a view that swaps one available action for another', () => {
+    const menu = startMenu({ settings: () => SETTINGS, emit: vi.fn() });
+    menu.setEnabled(['panel.toggle']);
+    menu.setEnabled(['sidebar.toggle']);
+    expect(['panel.toggle', 'sidebar.toggle'].map((id) => byId(installed(), id)!.enabled)).toEqual([false, true]);
+    menu.stop();
+  });
+
   it('rebuilds when an override changes attention.next to Cmd+Alt+J', () => {
     let settings = SETTINGS;
     const menu = startMenu({ settings: () => settings, emit: vi.fn() });

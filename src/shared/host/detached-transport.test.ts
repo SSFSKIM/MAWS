@@ -1426,4 +1426,22 @@ describe('the detached transport: the handover', () => {
     expect(states.filter((s) => s.state === 'ready').map((s) => s.pid)).toEqual([old.pid]); // never reconnected to it
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  it('a host whose exit when idle was taken back, reconnected to since, crashes as any other: counted and restarted, never parked', async () => {
+    onDemand();
+    const old = await startFake();
+    await supervisor.start();
+    supervisor.wake('engine-host');
+    await until(() => state().state === 'ready');
+    expect(supervisor.expectIdleExit('engine-host')).toBe(true); // the last client left
+    expect(supervisor.disarmExit('engine-host')).toBe(true); // one came back
+    old.dropClient();
+    await until(() => state().state === 'restarting');
+    await until(() => state().state === 'ready');
+    await old.die({ keepLock: true });
+    await until(() => state().pid !== old.pid);
+    expect(supervisor.parked('engine-host')).toBe(false);
+    await until(() => state().state === 'ready');
+    expect(state()).toMatchObject({ pid: candidates[0]?.pid, restarts: 1 });
+  });
 });

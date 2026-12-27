@@ -18,7 +18,7 @@ const SHEET = 'mcp__sminos__AskUserQuestion';
 const MARKERS = ['[Request interrupted by user]', '[Request interrupted by user for tool use]'];
 
 /** mulberry32: the same numbers from the same seed, everywhere. */
-function numbers(seed: number): () => number {
+export function numbers(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
