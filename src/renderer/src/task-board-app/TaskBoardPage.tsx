@@ -14,7 +14,7 @@
 //
 // It is the Tasks part of the Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md), which has its own
 // layout of the board (../fleet-page/tasks/Layout.tsx): a column a project, and the card in a popup.
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -94,6 +94,21 @@ function hubOf(connection: StoreConnection, others: boolean): BoardPartsProps['h
   return { list: W.hubDown(why, at), card: W.hubDownCard(why, at), acts };
 }
 
+type OpenPath = NonNullable<TaskBoardHost['openPath']>;
+/** A host's way to a file, which puts the card's popup away first where the page is a tab: the file would open under it.
+ *  The same function for the same one, so no text of the card is read again for it. */
+function useOpensUnderNothing(close: (() => void) | null): (host: OpenPath | undefined) => OpenPath | undefined {
+  const closes = useRef(close);
+  useEffect(() => void (closes.current = close));
+  const [made] = useState(() => new Map<OpenPath, OpenPath>());
+  return useCallback((open) => {
+    if (open === undefined) return undefined;
+    let through = made.get(open);
+    if (through === undefined) made.set(open, (through = (...args) => (closes.current?.(), open(...args))));
+    return through;
+  }, [made]);
+}
+
 export function TaskBoardPage({ task: named, machine: ref }: { task: string | null; machine?: MachineRef }) {
   const elsewhere = ref !== undefined && ref !== ipc.localMachine;
   const task = elsewhere ? null : named; // this Mac's task: its board is never asked for another's
@@ -127,7 +142,16 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
   // a relative path link is drawn open once its writer's session is here
   const records = useSessions((s) => engineRecords(s.records));
   const writerHere = useCallback((session: string) => sessionOfEngine(session, records, ipc.localMachine) !== null, [records]);
-  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere), [task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere]);
+  // a card opened from elsewhere is put away to the tasks, whatever part the page was left at
+  const go = (to: { task: string; machine?: MachineRef } | null) => {
+    fleet.setState({ part: 'tasks' });
+    place.go({ kind: 'taskBoard', task: null, ...to });
+  };
+  const opening = useOpensUnderNothing(tab === null || named === null ? null : () => go(null));
+  const host = useMemo(() => {
+    const read = withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere);
+    return { ...read, openPath: opening(read.openPath) };
+  }, [task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere, opening]);
   const placed = usePlaced(); // a tab in a hidden sidebar, or under a page, reads nothing
   useEffect(() => taskBoard.show(placed ? { task } : null), [task, placed]);
   useEffect(() => () => taskBoard.show(null), []);
@@ -142,9 +166,10 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
       macs.map((mac): BoardPart => {
         const entry = machines.get(mac.ref as MachineRef);
         const here = (session: string) => sessionOfEngine(session, records, mac.ref as MachineRef) !== null;
-        return otherPart(mac, entry, phaseAt, here);
+        const part = otherPart(mac, entry, phaseAt, here);
+        return part.host.openPath === undefined ? part : { ...part, host: { ...part.host, openPath: opening(part.host.openPath) } };
       }),
-    [macs, machines, phaseAt, records],
+    [macs, machines, phaseAt, records, opening],
   );
   const [filter, setFilter] = useKept<string | null>('machine', null);
   // the card this page shows of another Mac's task, whose refused act needs no notice while it stands
@@ -176,11 +201,6 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
     host,
   };
   const kept = { view: tab === null ? view : tabView, onView: tab === null ? taskBoard.setView : ownView.setState, left, memory, onMemory: taskBoard.remember, onClosedShown: taskBoard.showClosed, layout: TaskLayout };
-  // a card opened from elsewhere is put away to the tasks, whatever part the page was left at
-  const go = (to: { task: string; machine?: MachineRef } | null) => {
-    fleet.setState({ part: 'tasks' });
-    place.go({ kind: 'taskBoard', task: null, ...to });
-  };
   if (others.length === 0 && hub === null) return <TaskBoard {...own} {...kept} chosen={task} onChoose={(chosen) => go(chosen === null ? null : { task: chosen })} onActed={taskBoard.acted} />;
 
   const local = ipc.localMachine;
