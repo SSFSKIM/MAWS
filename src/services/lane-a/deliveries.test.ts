@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeliveryLane, fileSeqStore, type PostResult } from './deliveries';
+import { DeliveryFates, DeliveryLane, fileSeqStore, type PostResult } from './deliveries';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -276,4 +276,17 @@ describe('the lane across the move', () => {
       expect(posts).toBe(3);
     }
   });
+});
+
+// RW6: main asks about a message after its entry left the session's state, by the key it was first sent under
+it('a send’s last end is kept past its entry, through the key it was sent again under', () => {
+  const fates = new DeliveryFates();
+  const key = (seq: number) => ({ writer: 'maws/ref', seq });
+  const at = '2026-12-27T14:05:00Z';
+  fates.keep({ key: key(1), at, state: 'refused', code: 'moved', resentAs: key(2) });
+  expect(fates.of(key(1), [{ key: key(2), at, state: 'submitted' }])).toMatchObject({ key: key(2), state: 'submitted' });
+  fates.keep({ key: key(2), at, state: 'unconfirmed' });
+  fates.keep({ key: key(2), at, state: 'entered', uuid: 'row-2' }); // the terminal's later word
+  expect(fates.of(key(1), [])).toMatchObject({ key: key(2), state: 'entered', uuid: 'row-2' });
+  expect(fates.of(key(3), [])).toBeNull();
 });

@@ -165,6 +165,7 @@ type Session = {
   deliveries: Map<string, Delivery>;
   sends: Send[];
   sending: boolean;
+  waits: Promise<unknown>; // RW6: the last message to wait for the machine: the next waits behind it
   acts: Map<string, LaneAAct>; // controls' acts in flight, by opId (a send's is its delivery)
   accepted: Set<string>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
   last: string; // the last state sent
@@ -273,7 +274,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const sessions = machineOf(link);
     let s = sessions.get(id) ?? null;
     if (s === null && create) {
-      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, acts: new Map(), accepted: new Set(), last: '' };
+      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Set(), last: '' };
       sessions.set(id, s);
     }
     return s;
@@ -338,11 +339,17 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   /** RW6: the same for a person's message, which waits for the machine, and the session's view, as long as its record lets it. */
   async function liveWithin(s: Session | null, rpc: string, attempt: Attempt | undefined): Promise<ReturnType<typeof liveFor>> {
+    if (s === null || attempt === undefined) return liveFor(s, rpc);
+    const mine = s.waits.then(() => waited(s, rpc, attempt)); // in the order pressed
+    s.waits = mine;
+    return mine;
+  }
+  async function waited(s: Session, rpc: string, attempt: Attempt): Promise<ReturnType<typeof liveFor>> {
     for (;;) {
-      if (attempt !== undefined && !attempt.open()) return refused('withdrawn', 'it was taken back before it went');
+      if (!attempt.open()) return refused('withdrawn', 'it was taken back before it went');
       const live = liveFor(s, rpc);
-      if ('s' in live || attempt === undefined || now() >= attempt.pressedAt + GRACE_MS) return live;
-      if (live.state !== 'refused' || (live.code !== 'offline' && live.code !== 'no-bridge') || s === null || s.watches.size === 0) return live;
+      if ('s' in live || now() >= attempt.pressedAt + GRACE_MS) return live;
+      if (live.state !== 'refused' || (live.code !== 'offline' && live.code !== 'no-bridge') || s.watches.size === 0) return live;
       await new Promise((resolve) => setTimeout(resolve, LIVE_LOOK_MS));
     }
   }

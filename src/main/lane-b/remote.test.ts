@@ -418,6 +418,16 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('refuses a Stop and an answer at once while no channel is there, so the button is there to press again', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.lose();
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('says the same of one that waited for a channel whose endpoint, once reconnected, does not take it: one act, no unbound retry', async () => {
     const l = boundLab();
     const sub = await live(l);

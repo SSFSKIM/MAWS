@@ -61,6 +61,7 @@ export function refusalResult(name: CommandName, machine: string, code: string):
     if (code === 'not-offered') return failure('internal', `Not answered: update MAWS on ${machine} to verify this request`, { refusal: code });
     // Keep the reason for the adapter: a refusal after acknowledgement can be an older engine host.
     if (code === 'unavailable') return failure('host_unavailable', `Not answered: the session on ${machine} is unavailable`, { refusal: code });
+    if (code === 'offline' || code === 'not-sent') return failure('host_unavailable', `Not answered: ${machine} ${code === 'offline' ? 'is offline' : 'never got it'}`, { refusal: code });
     // Every refusal keeps its code: it is the card's proof that an answer it showed unconfirmed was never applied.
     if (!today.ok) return failure(today.error.code, today.error.message, { refusal: code });
   }
