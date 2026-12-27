@@ -1,5 +1,5 @@
 // W9 (H2; waves plan §2 H and §6, the architect's ruling of 2026-10-01): the one rule every branch label follows, the
-// header toolbar's chip, the composer's location chip, the Overview card, the sidebar's hover card and its worktree
+// header toolbar's chip, the composer's location chip, a session's status, the sidebar's hover card and its worktree
 // group labels alike. Once git has answered, its answer decides: the checkout's branch, "detached" when HEAD is
 // detached, and no label at all for a folder that is not a repository (Codex's projectless chat shows none). Before git
 // has answered, and for a reader that asks git nothing, a reader shows only a branch the record names and never a

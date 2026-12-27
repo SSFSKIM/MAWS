@@ -434,7 +434,7 @@ describe('where the thread is drawn', () => {
     const view = render(under(true));
     act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
-    await waitFor(() => expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'tab' }));
+    await waitFor(() => expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child }));
     view.rerender(under(false));
     expect(card()?.dataset.cardPhase, 'the card stays').toBe('thread');
     expect(useCommentCard.getState().shownThread).toBeNull();

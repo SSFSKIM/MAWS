@@ -5,8 +5,8 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { registerAction, requestCloseTab } from '../keymap/actions-runtime';
 import { offered } from '../keymap/offered';
+import { openFleet } from '../fleet-page/open';
 import { focusPaneElement } from '../main/pane-dom';
-import { focusOverview } from '../overview/OverviewPanel';
 import { togglePalette } from '../palette/CommandPalette';
 import { tabOnScreen, useLayout } from '../stores/layout';
 import { currentSet, floatingPane } from '../stores/layout-model';
@@ -19,7 +19,6 @@ import { reopenTab } from '../shell/reopen';
 import { moveFrontTab, openHere } from '../shell/transfer';
 import { frontIn } from '../stores/spaces';
 import { stepRecent } from '../keymap/RecentSwitcher';
-import { panelInMain } from './regions';
 import { setSessionUnread, visibleSessionStep } from '../keymap/session-navigation';
 import { registerSessionAction } from './session-actions';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O8 M6a
@@ -71,15 +70,11 @@ export function registerShellActions(client: MawsBridge = ipc): () => void {
       if (tab?.kind === 'session') await setSessionUnread(tab.appSessionId, true, client);
     }),
     registerAction('tab.reopen', reopenTab),
-    // W5: ⌘0, the View menu and the palette open the floating Overview, or bring focus back to it when it is open.
+    // ⌘0, the View menu and the palette open Fleet, and leave it as Back does when it is what the person sees.
     registerAction('tab.overview', () => {
-      const before = layout();
-      before.setOverviewOpen(true);
-      if (before.overviewOpen) {
-        // An already-open dialog cannot take focus until React removes main's inert state.
-        if (panelInMain(before.regions)) requestAnimationFrame(focusOverview);
-        else focusOverview();
-      }
+      const { destination, settings, closeDestination } = layout();
+      if (destination?.kind === 'taskBoard' && settings === null) closeDestination();
+      else openFleet();
     }),
     registerAction('tab.select', (n) => {
       if (n !== null) layout().selectTab(n);

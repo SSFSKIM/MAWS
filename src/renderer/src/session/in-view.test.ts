@@ -17,7 +17,7 @@ function shell() {
   const chat = (id: AppSessionId) => `<div data-conversation="${id}"><button data-in="${id}"></button></div>`;
   document.body.innerHTML = `
     <section id="region-sidebar"><button data-in="list"></button></section>
-    <section id="region-main">${chat(A)}<button data-in="file"></button><button data-in="overview"></button></section>
+    <section id="region-main">${chat(A)}<button data-in="file"></button></section>
     <section id="region-panel">${chat(B)}${chat(C)}<button data-in="tool"></button></section>`;
 }
 const keyboardIn = (where: string) => document.querySelector<HTMLElement>(`[data-in="${where}"]`)!.focus();
@@ -75,15 +75,6 @@ describe('with A in the main area and B in the right sidebar', () => {
     layout().openSession(C, { here: { place: 'main', pane: 'other' } });
     layout().openTab(FILE);
     expect(conversationWithKeyboard(), 'a file in front in the pane used last').toBeNull();
-  });
-
-  it('is none while the Overview has the keyboard or a gone row left it on nothing, and the sidebar’s while that has it', () => {
-    layout().setOverviewOpen(true);
-    expect([conversationWithKeyboard(), layout().focusedPlace]).toEqual([null, 'side']);
-    keyboardIn('overview');
-    expect(conversationWithKeyboard()).toBeNull();
-    keyboardIn(B);
-    expect(conversationWithKeyboard()).toBe(B);
   });
 });
 

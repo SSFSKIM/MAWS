@@ -225,25 +225,19 @@ describe('shell actions', () => {
     expect(useLayout.getState().regions.panel).toMatchObject({ maximized: false, collapsed: false });
   });
 
-  it('the Overview action restores main and focuses the dialog already open in it', async () => {
-    const user = userEvent.setup();
+  it('⌘0 opens Fleet, from under Settings too, and pressed there again leaves it', () => {
     offs.push(registerShellActions(fakeBridge()));
-    openSurface();
-    renderShell();
-    act(() => runAction('tab.overview'));
-    const previousDialog = screen.getByRole('dialog', { name: 'Overview' });
-    await user.click(screen.getByRole('button', { name: 'Expand surface' }));
-    expect(region('main').inert).toBe(true);
-    act(() => runAction('tab.overview'));
-    expect(region('main').inert).toBe(false);
-    expect(grid().style.gridTemplateColumns).toBe('240px minmax(0, 1fr) 360px'); // UX wave U8b: a narrow tool's automatic width
-    const dialog = within(region('main')).getByRole('dialog', { name: 'Overview' });
-    expect(dialog).toBe(previousDialog);
-    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
-    act(() => screen.getByRole('button', { name: 'Expand surface' }).focus());
-    act(() => runAction('tab.overview'));
-    expect(document.activeElement).toBe(dialog); // an ordinary bring-focus remains open, never toggles closed
-    expect(useLayout.getState().overviewOpen).toBe(true);
+    const at = () => useLayout.getState().destination?.kind ?? null;
+    runAction('tab.overview');
+    expect(at()).toBe('taskBoard');
+    useLayout.getState().openSettings();
+    runAction('tab.overview');
+    expect([at(), useLayout.getState().settings]).toEqual(['taskBoard', null]);
+    runAction('tab.overview');
+    expect(at()).toBeNull();
+    useLayout.getState().openDestination({ kind: 'library' });
+    runAction('tab.overview');
+    expect(at(), 'from another page').toBe('taskBoard');
   });
 });
 
@@ -299,7 +293,7 @@ it('closing the last split tab restores focus in the surviving pane; closing its
   act(() => runAction('tab.close'));
   await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /left.ts/ })));
   act(() => runAction('tab.close'));
-  await vi.waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('tabpanel')).getByRole('button', { name: /Overview/ })));
+  await vi.waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('tabpanel')).getByRole('button', { name: 'Fleet' })));
 });
 
 it('Escape dismisses a triggerless sheet back to its opener, though a child took the keyboard as it mounted', async () => {
@@ -429,77 +423,6 @@ describe('a page beside the sidebar', () => {
     expect((fake.invoked('layout.set') as { key: string }[]).map((write) => write.key).filter((key) => key !== 'destination')).toEqual([]);
     expect(region('panel')).toBe(panel);
     expect(hiddenNow(panel)).toEqual([false, false]);
-  });
-
-  // The M5 review: a maximized or floating side column leaves the main track 0 px wide, so over a page the Overview's one
-  // host is placed over the page's box (fixed, at the page region's rect); it stays in the main region and is never
-  // remounted, and the main area keeps its node, its box and the grid.
-  const PAGE_BOX = { left: 240, top: 40, width: 1200, height: 860 };
-  const measured = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const { left, top, width, height } = this.id === 'region-page' ? PAGE_BOX : { left: 0, top: 0, width: 0, height: 0 };
-    return { left, top, width, height, x: left, y: top, right: left + width, bottom: top + height, toJSON: () => ({}) } as DOMRect;
-  });
-  const host = () => document.querySelector<HTMLElement>('[data-overview-host]')!;
-  const overviewPanel = () => document.querySelector<HTMLElement>('[data-overview-panel]');
-
-  it('with the side surface maximized, the Overview over a page is placed over the page’s box, not the main track', () => {
-    const rect = measured();
-    openSurface();
-    useLayout.getState().setPanel({ collapsed: false, maximized: true });
-    renderShell();
-    const [area, columns] = [mainArea(), grid().style.gridTemplateColumns];
-    const padding = area.parentElement!.style.paddingRight;
-    expect(host().className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
-    act(() => useLayout.getState().openDestination(PAGE));
-    act(() => useLayout.getState().setOverviewOpen(true));
-    expect(useLayout.getState().regions.panel.maximized, 'the Overview over a page docks nothing').toBe(true);
-    const overview = overviewPanel()!;
-    expect(overview.closest('[data-overview-host]')).toBe(host());
-    expect(host().className.split(' ')).toEqual(expect.arrayContaining(['fixed', 'z-30']));
-    expect([host().style.left, host().style.top, host().style.width, host().style.height]).toEqual(['240px', '40px', '1200px', '860px']);
-    expect(region('main').contains(overview), 'still in the main region').toBe(true);
-    expect(overview.closest('[inert]')).toBeNull();
-    expect([mainArea(), grid().style.gridTemplateColumns, area.parentElement!.style.paddingRight]).toEqual([area, columns, padding]);
-    act(() => useLayout.getState().setOverviewOpen(false));
-    act(() => useLayout.getState().closeDestination());
-    expect(useLayout.getState().regions.panel.maximized, 'Back shows the column as it was').toBe(true);
-    expect(host().className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
-    expect(host().getAttribute('style')).toBeNull();
-    rect.mockRestore();
-  });
-
-  it('a page opened with the Overview open from a focused sidebar row leaves the keyboard on the row and the Overview the same node; Back does not pull the keyboard into it', () => {
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    act(() => useLayout.getState().setOverviewOpen(true));
-    const overview = overviewPanel()!;
-    const row = within(region('sidebar')).getByRole('button', { name: 'Projects' });
-    act(() => row.focus());
-    act(() => useLayout.getState().openDestination(PAGE));
-    expect(document.activeElement).toBe(row);
-    expect(overviewPanel()).toBe(overview);
-    act(() => useLayout.getState().closeDestination());
-    expect(document.activeElement).toBe(row);
-    expect(overviewPanel()).toBe(overview);
-    expect(useLayout.getState().overviewOpen).toBe(true);
-  });
-
-  // The branch review: the Overview opened from what a page then covers cannot give the keyboard back there; it goes to
-  // the page.
-  it('the Overview closed while a page covers the element it opened from gives the keyboard to the page', () => {
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    const tab = within(chromeTabs()).getByRole('tab', { selected: true });
-    act(() => tab.focus());
-    act(() => useLayout.getState().setOverviewOpen(true));
-    expect(document.activeElement).toBe(overviewPanel());
-    act(() => useLayout.getState().openDestination(PAGE));
-    expect(tab.closest('[inert]'), 'the opener is under the page').not.toBeNull();
-    act(() => useLayout.getState().setOverviewOpen(false));
-    expect(overviewPanel()).toBeNull();
-    expect(document.activeElement).toBe(document.getElementById('region-page'));
   });
 
   // §N, the second table: an act of the person's that shows nothing finds no tab in front behind a page.

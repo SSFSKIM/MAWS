@@ -3,18 +3,14 @@
 // last closes; main hides every view placed in this window meanwhile and sends each page's picture for its pane. Cover
 // is the window's, with no tab ids: the renderer knows the layers, main knows the placed views.
 //
-// The layers: the DOM's (`watchCoverLayers` against the panes that own their view), the floating Overview while it is
-// open over a main area on screen (P3-G: a floating or maximized panel stands in main's place, main at 0 px, so the
-// Overview it holds draws nothing and the panel's page stays live; docking finds it open and covering again), and the
-// chrome's own holds (the address suggestions, which draw over the frozen page as an omnibox popup does).
+// The layers: the DOM's (`watchCoverLayers` against the panes that own their view), and the chrome's own holds (the
+// address suggestions, which draw over the frozen page as an omnibox popup does; a page over the panes).
 // The watch runs only while a pane is mounted; the last pane leaving lifts any cover it had asked for. Any change of the
 // notices store refreshes the watch on the next frame (after the toast host rendered it): the toast viewport unmounts
 // while toasts are held and remounts as a new element the DOM watch cannot see by itself.
 import type { AppSessionId } from '@shared/graph/ids';
-import { panelInMain } from '../../app/regions';
-import { shellGeometryOf } from '../../app/shell-view';
 import { ipc } from '../../ipc/client';
-import { pageOpen, useLayout, type LayoutState } from '../../stores/layout';
+import { pageOpen, useLayout } from '../../stores/layout';
 import { useNotices } from '../../stores/notices';
 import { watchCoverLayers, type CoverWatch, type PaneRect } from './cover';
 
@@ -23,16 +19,14 @@ type RectOf = () => PaneRect | null; // a mounted pane's rect while it owns its 
 const panes = new Map<RectOf, AppSessionId | null>(); // each mounted pane, and the session whose browser it shows
 const holds = new Set<symbol>();
 let watch: CoverWatch | null = null;
-let offLayout: (() => void) | null = null;
 let offNotices: (() => void) | null = null;
 let noticesFrame = 0;
 let domCovered = false;
-let overviewShown = false; // the Overview open over main on screen
 let told = false; // what main was last told
 let answered: Promise<void> = Promise.resolve(); // P3-G: main's answer to the last `covered: true`
 
 function sync(): void {
-  const covered = panes.size > 0 && (domCovered || overviewShown || holds.size > 0);
+  const covered = panes.size > 0 && (domCovered || holds.size > 0);
   if (covered === told) return;
   told = covered;
   const answer = ipc.invoke('browser.view.cover', { covered }).then((result) => {
@@ -43,18 +37,7 @@ function sync(): void {
 
 const rects = () => [...panes.keys()].flatMap((rectOf) => rectOf() ?? []);
 
-const overviewShownIn = (state: LayoutState): boolean => state.overviewOpen && !panelInMain(state.regions) && !shellGeometryOf(state, window.innerWidth).sheet;
-const refreshOverview = () => {
-  const shown = overviewShownIn(useLayout.getState());
-  if (shown === overviewShown) return;
-  overviewShown = shown;
-  sync();
-};
-
 function start(): void {
-  overviewShown = overviewShownIn(useLayout.getState());
-  offLayout = useLayout.subscribe(refreshOverview);
-  window.addEventListener('resize', refreshOverview);
   offNotices = useNotices.subscribe(() => {
     if (noticesFrame !== 0) return;
     noticesFrame = requestAnimationFrame(() => {
@@ -69,9 +52,6 @@ function start(): void {
 }
 
 function unsubscribe(): void {
-  offLayout?.();
-  offLayout = null;
-  window.removeEventListener('resize', refreshOverview);
   offNotices?.();
   offNotices = null;
   cancelAnimationFrame(noticesFrame);
@@ -83,7 +63,6 @@ function stop(): void {
   watch = null;
   unsubscribe();
   domCovered = false;
-  overviewShown = false;
   sync();
 }
 
@@ -134,7 +113,6 @@ export function resetCovering(): void {
   panes.clear();
   holds.clear();
   domCovered = false;
-  overviewShown = false;
   told = false;
   answered = Promise.resolve();
 }

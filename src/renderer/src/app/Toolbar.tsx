@@ -1,12 +1,12 @@
 // The toolbar, which is also the window's title bar (`titleBarStyle: 'hiddenInset'`, §3; mockup 01): a drag region
-// with the traffic lights' 78 px clearance and sidebar/Overview toggles across the sidebar's width,
+// with the traffic lights' 78 px clearance and the sidebar's toggle across the sidebar's width,
 // the focused pane's active tab as the title (with the branch chip on a session; the word cut, W4, took the project chip
 // left of the tabs, whose room the tabs and the surface icons take), the session
 // actions menu and the panel toggle, then, at the title bar's own right end, the usage slot (UX wave U7b, O-47: the ring,
 // after the surface icons and outside their overflow; on a page too, where it stands at the window's right edge).
 // Every control is `no-drag`, so clicks reach it rather than moving the window.
 // UX wave U7b (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M5 decision 5): while a
-// page is open the title bar spans to the window's right edge and holds, after the sidebar and Overview buttons, Back and
+// page is open the title bar spans to the window's right edge and holds, after the sidebar's button, Back and
 // the page's name (the page's level-1 heading) where the chip and the strip were. The chip, the surface icons and the
 // session menu are not drawn; the two slots the strips mount in stay mounted, invisible and inert, so a strip keeps its
 // scroll and its "+" is not drawn either.
@@ -16,12 +16,9 @@ import { DropdownMenu } from 'radix-ui';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Destination } from '@shared/ipc/schema/layout';
 import { runAction } from '../keymap/actions-runtime';
-import { selectNeedsYou, useAttention } from '../stores/attention';
-import { WAITING_TONE_CLASS, waitingTone } from '../attention/derive'; // the question sheet's C3 look wave (L5)
 import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
-import { selectListRecords, useSessions } from '../stores/sessions';
-import { OverviewIcon } from '../ui/workspace-icons';
+import { useSessions } from '../stores/sessions';
 import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
 import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
@@ -48,16 +45,15 @@ import { OWNER, SHARE } from '../sessions/share/copy'; // P5 O8 M6b, M5b
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { useOtherMachine } from '../open-in/open'; // UX wave U6b-4a
 import { readable, useWhileShown } from './shown'; // perf-under-load M7
-const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The room the usage ring takes from the surface icons' count: its 28 px button (UX wave U7b, M7 decision 1).
 const USAGE_RING_ROOM = 28;
 // UX wave U6b-5b (placement 5; its Decision Log 18): the traffic lights keep 78 window points clear, which is 78 ÷ the
-// window's zoom CSS pixels, and the leading box holds that clearance, its two 28 px buttons, the 4 px between them and its
-// 12 px of right padding: 150 at 100 %, as before. It is never narrower than that at any zoom, the sidebar's width or not.
+// window's zoom CSS pixels, and the leading box holds that clearance, its 28 px button and its 12 px of right padding:
+// 118 at 100 %. It is never narrower than that at any zoom, the sidebar's width or not.
 const LIGHTS_CLEAR_PT = 78;
-const LEADING_CONTROLS = 28 + 4 + 28 + 12;
+const LEADING_CONTROLS = 28 + 12;
 const leadingFloor = (zoom: number) => Math.ceil(LIGHTS_CLEAR_PT / zoom) + LEADING_CONTROLS;
 
 export function Toolbar() {
@@ -65,23 +61,13 @@ export function Toolbar() {
   const geometry = useShellGeometry();
   const overlay = useShellView((s) => s.sidebarOverlay);
   const tab = useLayout((s) => activeTab(s.main));
-  const { records, version: recordsVersion } = useWhileShown(sessionsStore, selectListRecords); // perf-under-load M7: no append moves the count
-  const listed = useWhileShown(sessionsStore, (s) => s.listed); // P5 O7 M6: another machine's listed rows count
-  const waiting = useWhileShown(attentionStore, (s) => selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1).length);
-  const tone = useWhileShown(attentionStore, (s) => waitingTone(selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1))); // L5
-  const overviewOpen = useLayout((s) => s.overviewOpen);
   const destination = useLayout((s) => s.destination); // UX wave U7b
   const appSessionId = tab?.kind === 'session' ? tab.appSessionId : null;
   const split = useLayout((s) => currentSet(s.main).panes.length === 2);
   // Budget against the grid's actual header, not the window: a full-height surface can leave only 360px.
   // Preserve a usable, scrolling strip (including New chat) before allocating optional chrome controls.
   const zoom = useZoom((s) => s.factor); // UX wave U6b-5b
-  const leading = Math.max(geometry.sidebar || 150, leadingFloor(zoom));
-  // Spend surplus over the lights on naming Overview without moving the strip or its drag clearance.
-  const overviewRoom = leading - Math.ceil(LIGHTS_CLEAR_PT / zoom) - 28 - 4 - 12;
-  const countRoom = waiting > 0 ? (waiting > 99 ? 36 : waiting > 9 ? 28 : 20) : 0;
-  const namedOverview = overviewRoom >= 72 + countRoom;
-  const showBoard = !namedOverview || overviewRoom >= 94 + countRoom;
+  const leading = Math.max(geometry.sidebar, leadingFloor(zoom));
   const stripRoom = split ? 400 : 284;
   const controlsRoom = geometry.chrome - leading - 16 - stripRoom;
   const surfaceIcons = Math.max(0, Math.floor((controlsRoom - 28 - USAGE_RING_ROOM) / 30));
@@ -96,21 +82,6 @@ export function Toolbar() {
         <div className="flex items-center gap-1">
           <IconButton label="Toggle sidebar" action="sidebar.toggle" pressed={geometry.sidebarAside ? overlay : geometry.sidebar > 0} onClick={() => runAction('sidebar.toggle')}>
             <SidebarIcon />
-          </IconButton>
-          <IconButton
-            label={waiting > 0 ? `Overview, ${waiting} waiting` : 'Overview'}
-            action="tab.overview"
-            pressed={overviewOpen}
-            onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
-            className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
-          >
-            {showBoard && <OverviewIcon className="size-4" />}
-            {namedOverview && <span aria-hidden>Overview</span>}
-            {waiting > 0 && (
-              <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
-                {waiting > 99 ? '99+' : waiting}
-              </span>
-            )}
           </IconButton>
         </div>
       </div>

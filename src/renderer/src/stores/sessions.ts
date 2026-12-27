@@ -44,10 +44,6 @@ export interface SessionsState {
   recordsVersion: number; // bumped on every write to `records`; selectors memoise on the versions
   projectsVersion: number;
   digestsVersion: number;
-  // Debt wave 5: the engine host's discovery pass while it reads (`fs.scanProgress` below its total), else null; the
-  // Overview says that indexing continues while it is set.
-  indexing: { scanned: number; total: number } | null;
-  applyScanProgress(progress: EventPayload<'fs.scanProgress'>): void;
   // P5 O6 M4: every write names the machine it came from, whose partition alone it is reconciled against (see below).
   applyList(snapshot: { sessions: SessionRecord[]; revision: number }, machine: MachineRef): void;
   // Records the machine answered for sessions its list leaves out (archived ones), held as one archived in this run is.
@@ -290,7 +286,6 @@ export function createSessionsStore() {
         recordsVersion: 0,
         projectsVersion: 0,
         digestsVersion: 0,
-        indexing: null,
         listed: new Map(),
         listedMachines: new Set(),
         members: new Map(),
@@ -394,12 +389,6 @@ export function createSessionsStore() {
         },
         applyChangedMany(events, machine) {
           changeMany(events, machine);
-        },
-        applyScanProgress({ scanned, total }) {
-          const indexing = scanned < total ? { scanned, total } : null;
-          const current = get().indexing;
-          if (current?.scanned === indexing?.scanned && current?.total === indexing?.total) return;
-          set({ indexing });
         },
         applyRemoved({ appSessionId, revision }, machine) {
           const p = partition(machine);

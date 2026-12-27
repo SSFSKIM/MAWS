@@ -22,7 +22,7 @@ export interface PanelToolInit<P = void> {
 }
 
 export interface PanelToolContext {
-  appSessionId: AppSessionId | null; // the shown session; changes under a pinned tab; null on Overview, Diagnostics, Settings
+  appSessionId: AppSessionId | null; // the shown session; changes under a pinned tab; null on Diagnostics, Settings
   session: SessionRecord | null;
   status: EngineSessionStatus | null; // C3's status when the shown session is live in this app
   pinned: boolean;

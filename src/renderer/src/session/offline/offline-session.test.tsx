@@ -700,7 +700,6 @@ describe('when its Mac goes with a side sheet open and no chat ever read', () =>
   const COVERS: Array<[string, () => void, () => void]> = [
     ['the sidebar maximised', () => layout().setPanel({ maximized: true }), () => layout().setPanel({ maximized: false })],
     ['a narrow window', () => width(680), () => width(1600)],
-    ['the Overview', () => layout().setOverviewOpen(true), () => layout().setOverviewOpen(false)],
     ['Tasks', () => openTaskBoard(), () => layout().closeDestination()],
   ];
   it.each(COVERS)('a field with an answer begun stays where it is through %s over the page, and after', async (_cover, on, off) => {

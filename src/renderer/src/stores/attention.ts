@@ -771,7 +771,7 @@ export function selectWaitingForms(state: Pick<AttentionState, 'bySession'>, app
 // The Needs-you rows, recomputed only when either input's version moves, so a component gets the same array until
 // then. The memo is held per attention map (a store's own), so two stores never share an entry, and within it per
 // records map (perf-under-load M7, board 951): the sidebar passes its list's records with their own version while
-// Overview passes every record, and each keeps its own memo, so neither reading throws the other's away. P5 O7 M6:
+// another reader passes every record, and each keeps its own memo, so neither reading throws the other's away. P5 O7 M6:
 // another machine's listed rows stand in for records (`listed`, the sessions store's, memoised by identity), and the rows
 // split in two: `selectNeedsYou`'s are live, the ones every count and ⌘⇧J read; `selectGreyedNeedsYou`'s are a greyed
 // machine's, drawn after them and counted nowhere.

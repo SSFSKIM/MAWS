@@ -23,7 +23,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { useDictationStore } from '../composer/dictation/store';
 import { BUTTON_LIKE_INPUTS, OPEN_OVERLAY } from '../keymap/dispatcher';
-import { takesLoosePress, underOverview } from '../session/in-view';
+import { takesLoosePress } from '../session/in-view';
 import { useComposerStore } from '../stores/composer';
 
 export const PROMPT_GRACE_MS = 400;
@@ -205,9 +205,6 @@ const HISTORY_LINE = '[aria-label="Prompt history"]';
  * takes the composer's and no focus's presses), has the first case only.
  */
 export function promptFocused(row: HTMLElement, appSessionId: AppSessionId, from: 'pane' | 'row' = 'pane'): boolean {
-  // Overview is not an OPEN_OVERLAY: its own inspected article still takes request keys. The
-  // transcript beneath it must not claim them, even while a disappearing row leaves focus on body.
-  if (underOverview(row)) return false;
   const focused = document.activeElement;
   const pane = from === 'pane' ? row.closest<HTMLElement>('[data-pane]') : null;
   if (focused === null || focused === document.body) return pane !== null && takesLoosePress(appSessionId);

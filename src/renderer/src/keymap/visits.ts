@@ -13,7 +13,6 @@ import { ipc } from '../ipc/client';
 import { useLayout, type LayoutState } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
 import { sessionOfSpace, spaceKeys, toolRefs } from '../stores/spaces';
-import { returnOverviewFocusTo } from '../overview/OverviewPanel';
 import { registerAction } from './actions-runtime';
 import { focusShownSpace } from './shell-navigation';
 import { EMPTY_RECORD, gone, PLACES_MAX, placeOf, projectionOf, seen, target, type PlaceRecord, type Projection } from './places';
@@ -76,7 +75,7 @@ function addOpened(came: readonly Opened[]): void {
 // record as it stood: a removal of the space shown is a new visit to what is shown then, never a step back from a page.
 function read(last: Projection, next: Projection): void {
   let record: PlaceRecord = useVisits.getState().record;
-  if (last.overview !== next.overview || last.shown !== next.shown || JSON.stringify(last.page) !== JSON.stringify(next.page)) record = seen(record, placeOf(next));
+  if (last.shown !== next.shown || JSON.stringify(last.page) !== JSON.stringify(next.page)) record = seen(record, placeOf(next));
   const left = new Set([...last.spaces].filter((key) => !next.spaces.has(key)));
   if (left.size > 0) record = gone(record, left);
   if (record !== useVisits.getState().record) useVisits.setState({ record });
@@ -84,9 +83,8 @@ function read(last: Projection, next: Projection): void {
 
 // A step, in one synchronous run: the position first, then the layout written whole through the store's own acts, so the
 // reader's next read finds the projection equal to the entry it stands at and records nothing. The Settings dialog closes;
-// the Overview is set both ways; a step to a space shows it as it was left, its right sidebar over its main area too. The
-// keyboard goes to the tab in front there on the next frame, unless the person pressed something meanwhile; an Overview
-// the step opens or keeps gives it to that tab when it closes.
+// a step to a space shows it as it was left, its right sidebar over its main area too. The keyboard goes to the tab in
+// front there on the next frame, unless the person pressed something meanwhile.
 let focusing: (() => void) | null = null;
 
 function step(delta: 1 | -1): void {
@@ -95,23 +93,13 @@ function step(delta: 1 | -1): void {
   if (to === null) return;
   focusing?.();
   const layout = () => useLayout.getState();
-  const under = to.place.kind === 'overview' ? to.place.over : to.place;
   // A space dropped in this turn, before the reader took its entries out: the step moves nothing.
-  if (under.kind === 'space' && !spaceKeys(layout()).includes(under.key)) return;
+  if (to.place.kind === 'space' && !spaceKeys(layout()).includes(to.place.key)) return;
   useVisits.setState({ record: { ...record, at: to.at } });
   layout().closeSettings();
-  // From one Overview entry to another the Overview stays open, the same panel with the keyboard: only what it is over
-  // changes. Closed and opened again in one run it would stay mounted, its focus on opening would not run again, and the
-  // keyboard would stay behind it.
-  const keepsOverview = to.place.kind === 'overview' && layout().overviewOpen;
-  if (under.kind === 'space') {
-    if (layout().overviewOpen) returnOverviewFocusTo(null);
-    layout().goTo(sessionOfSpace(under.key));
-  }
-  if (layout().overviewOpen && !keepsOverview) layout().setOverviewOpen(false);
-  if (under.kind === 'page') layout().openDestination(under.destination);
-  if (to.place.kind === 'overview' && !keepsOverview) layout().setOverviewOpen(true);
-  if (to.place.kind === 'space') focusOnFrame();
+  if (to.place.kind === 'page') return layout().openDestination(to.place.destination);
+  layout().goTo(sessionOfSpace(to.place.key));
+  focusOnFrame();
 }
 
 function focusOnFrame(): void {

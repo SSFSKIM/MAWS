@@ -199,7 +199,7 @@ export class PeersHandle {
   };
 
   // A pinned tab's session changed under it: that session's list, with the fold and scroll reset (the rows opened under
-  // a peer are that session's own, `useOpenPeers`). No session shown (the Overview) changes nothing.
+  // a peer are that session's own, `useOpenPeers`). No session shown changes nothing.
   follow = (appSessionId: AppSessionId | null) => {
     if (appSessionId === null || appSessionId === this.state.appSessionId) return;
     this.update({ appSessionId, ...AT_FIRST });

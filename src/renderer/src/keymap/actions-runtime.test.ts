@@ -98,7 +98,7 @@ describe('session creator', () => {
     resetComposerStore(); // W9 (H3): no focus mark outlives its case
   });
 
-  // W9 (H3): every entry point (the strip's "+", the sidebar's New chat and "+", ⌘N, the Overview, the empty pane) comes
+  // W9 (H3): every entry point (the strip's "+", the sidebar's New chat and "+", ⌘N, the empty pane) comes
   // through here, so the new tab's composer frame takes the keyboard when it mounts: once, and not for another session
   it('marks the new tab so its composer takes the focus as it registers, once', async () => {
     disposers.push(registerSessionCreator(async () => NEW));

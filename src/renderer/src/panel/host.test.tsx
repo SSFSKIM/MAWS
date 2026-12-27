@@ -104,7 +104,7 @@ describe('panel host registry and instances', () => {
     expect(pinIds()).toEqual([pin]);
   });
 
-  it('a pinned tab’s context follows the shown session and reads no session on the Overview', () => {
+  it('a pinned tab’s context follows the shown session and reads no session where none is shown', () => {
     register(probeTool('t').tool);
     render(<TestHost />);
     let id = '';

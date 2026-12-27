@@ -27,7 +27,6 @@ import { registerSlashWidget } from '../composer/mentions/widgets';
 import { resetTakeBack } from '../composer/queue/take-back';
 import { resetSurfaceRegistry } from '../engine-surface/registry';
 import { connectKeys } from '../keymap/dispatcher';
-import { OverviewLayer } from '../overview/OverviewPanel';
 import { resetLaneAStore } from '../stores/lane-a';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { resetComposerStore } from '../stores/composer';
@@ -402,65 +401,6 @@ describe('Stop while a subagent’s prompt waits (probe 8)', () => {
   });
 });
 
-describe('Overview above an armed transcript permission', () => {
-  async function openBoard() {
-    const { prompt } = scene();
-    const asked = builder().emit('question.requested', { requestId: request('board'), toolUseId: tool('board'), questions: QUESTIONS });
-    requests.set(asked.requestId, asked);
-    const question = itemFor(asked, OTHER);
-    const page = addressing.output('session.get').lift(record(bareOf(OTHER)), TEST_MACHINE)! as SessionRecord;
-    useSessions.setState({ loaded: true, records: new Map([[OTHER, page]]) });
-    await mount([question, prompt]);
-    arm();
-    render(<OverviewLayer />);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    const panel = screen.getByRole('dialog', { name: 'Overview' });
-    const other = await within(panel).findByRole('radio', { name: 'Other…' });
-    const row = within(panel).getByRole('button', { name: bareOf(OTHER) });
-    return { panel, row, other, question };
-  }
-
-  it('Escape closes Overview instead of denying the prompt under it, and the next Escape denies it', async () => {
-    await openBoard();
-    focusOn(endRow());
-    await press(endRow(), ESCAPE);
-    expect(answered()).toEqual([]);
-    expect(useLayout.getState().overviewOpen).toBe(false);
-    focusNothing();
-    await press(document.body, ESCAPE);
-    await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: DENY }]));
-  });
-
-  it('returns to the panel when a peer settles the request whose control has the keyboard, not to the request after it', async () => {
-    const { panel, other, question } = await openBoard();
-    focusOn(other);
-    const next = itemFor(permission(), OTHER);
-    act(() => useAttention.getState().applyChanged({ appSessionId: question.appSessionId, items: [next] }, TEST_MACHINE));
-    expect(other.isConnected).toBe(false);
-    expect(document.activeElement).toBe(panel);
-    await press(panel, ESCAPE);
-    expect(answered()).toEqual([]);
-    expect(useLayout.getState().overviewOpen).toBe(false);
-  });
-
-  it('focuses Other on explicit choice but not when arrowing back to its saved draft; Enter opens the session', async () => {
-    const user = userEvent.setup();
-    const { panel, row, other } = await openBoard();
-    await user.click(other);
-    const box = () => within(panel).getByRole('textbox', { name: /Other answer/ }) as HTMLTextAreaElement;
-    expect(document.activeElement).toBe(box());
-    await user.keyboard('Teal');
-    focusOn(row);
-    await user.keyboard('{ArrowDown}{ArrowUp}');
-    expect(box().value).toBe('Teal');
-    expect(document.activeElement).toBe(row);
-    await user.keyboard('{Enter}');
-    expect(answered()).toEqual([]);
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: OTHER });
-    expect(useLayout.getState().overviewOpen).toBe(false);
-  });
-});
-
 describe('the refusals that stand', () => {
   it('dictation live in that composer', async () => {
     const { prompt } = scene();
@@ -586,23 +526,6 @@ describe('a prompt in the right sidebar beside another in the main area', () => 
     focusNothing();
     await press(document.body, ESCAPE);
     await waitFor(() => expect(answered()).toEqual([{ requestId, answer: DENY }]));
-  });
-});
-
-// The Overview lies over the main area alone, so a prompt in the sidebar beside it keeps its keys. With nothing focused the
-// keyboard is the Overview's (a row it lost), and answers no prompt.
-describe('a prompt in the right sidebar beside the open Overview', () => {
-  it('⌘↩ in its empty composer allows it; with nothing focused nothing is answered', async () => {
-    await mountSide();
-    act(() => useLayout.getState().setOverviewOpen(true));
-    focusNothing();
-    await press(document.body, CMD_ENTER);
-    await flush();
-    expect(answered()).toEqual([]);
-    const box = within(screen.getByLabelText('sidebar')).getByRole('textbox', { name: 'Message', hidden: true });
-    focusOn(box);
-    await press(box, CMD_ENTER);
-    await waitFor(() => expect(answered()).toMatchObject([{ requestId: 'rp' }]));
   });
 });
 

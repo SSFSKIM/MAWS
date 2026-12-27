@@ -1,7 +1,7 @@
 // Per-session composer state that outlives any one mounted composer (C7 execution document, Composer public surface,
 // `useComposerStore`). M2 lands the seam the request card and the docked frame need before the composer exists:
 // a pending prefill per session (the refusal dialog's Edit prompt, C6's edit-and-resubmit and C10's hand-back put the
-// document here; M4's Composer takes it when mounted, so a prefill made from an Overview card waits for the pane),
+// document here; M4's Composer takes it when mounted, so a prefill made from a session's status waits for the pane),
 // and the focus targets a mounted composer registers (the docked frame gives focus back through them; UX wave U1b: the
 // marks of the requests a docked placement showed went with the dock). M3 adds the `#` target each
 // session remembers; M4 adds the composer's own state beside these: the synchronous `starting` gate of an unstarted
@@ -212,7 +212,7 @@ export function takePrefill(appSessionId: AppSessionId): Prefill | null {
 }
 
 // W9 (H3): the session's composer takes the keyboard when it next mounts (C5's `createSession` marks the tab it opens,
-// so the strip's "+", the sidebar's New chat and "+", ⌘N, the Overview and the empty pane all hand focus over). One-shot:
+// so the strip's "+", the sidebar's New chat and "+", ⌘N and the empty pane all hand focus over). One-shot:
 // the registration below takes it.
 export function markFocusOnMount(appSessionId: AppSessionId): void {
   useComposerStore.setState((s) => ({ focusOnMount: new Set(s.focusOnMount).add(appSessionId) }));

@@ -66,7 +66,7 @@ afterEach(() => {
 const answers = () => fake.invoked('session.answer').map((input) => (input as { answer: unknown }).answer);
 
 // A pane (C5's `data-pane`) holding the card in `placement`; a card placement sits in a focusable article, as C5's
-// Overview card does.
+// card in a session's status does.
 function Pane({ index = 0, children }: { index?: 0 | 1; children: ReactNode }) {
   return (
     <section data-pane={index} aria-label={`pane ${index}`}>
@@ -369,7 +369,7 @@ describe('request card placements and delivery states', () => {
     await waitFor(() => expect(answers()).toEqual([{ kind: 'question', answers: { 'Which color do you prefer?': 'Blue', 'Which fruits do you like?': 'Apple, Pear' } }]));
   });
 
-  it('a shared question advancing at the end of a pane\'s transcript restores focus there, not to the Overview article', async () => {
+  it('a shared question advancing at the end of a pane\'s transcript restores focus there, not to the article', async () => {
     const item = itemFor(withoutPreviews, APP);
     render(
       <>
@@ -389,7 +389,7 @@ describe('request card placements and delivery states', () => {
     expect(document.activeElement).not.toBe(article());
   });
 
-  it('Esc declines the whole question with the plain permission deny pass3/question-deny seq 110 recorded, at the end and on the Overview card', async () => {
+  it('Esc declines the whole question with the plain permission deny pass3/question-deny seq 110 recorded, at the end and on a card', async () => {
     const first = mount(skippedQuestion, 'end');
     focusOn(frame());
     await press('{Escape}');
@@ -470,7 +470,7 @@ describe('request card placements and delivery states', () => {
     await waitFor(() => expect(answers()).toEqual([{ kind: 'permission', decision: 'deny_and_stop' }]));
   });
 
-  it('a requires_user_interaction Read on the Overview card has no allow button and no allow key, only Deny', async () => {
+  it('a requires_user_interaction Read on a card has no allow button and no allow key, only Deny', async () => {
     vi.useFakeTimers();
     mount(flaggedRead, 'card');
     expect(screen.queryAllByRole('button').filter((b) => /^Allow|^Always allow/.test(nameOf(b) ?? ''))).toEqual([]);
@@ -527,7 +527,7 @@ describe('request card placements and delivery states', () => {
 
 // UX wave U1a (M3, §D; l4-approvals-02 and A3 as this landing cuts them): the permission card is one line saying what is
 // asked, the preview, three buttons with their keys on them, and the rule's file line only with a project rule. ⌘↩, ⇧⌘↩ and
-// Esc answer from the end card's row (UX wave U1b) or a focused Overview article, on a fresh press, once the prompt has been drawn for
+// Esc answer from the end card's row (UX wave U1b) or a card's focused article, on a fresh press, once the prompt has been drawn for
 // 400 ms; Enter and the digits answer no permission prompt.
 describe('the permission card', () => {
   describe('what it reads', () => {
@@ -596,7 +596,7 @@ describe('the permission card', () => {
   describe('its keys', () => {
     beforeEach(() => void vi.useFakeTimers());
 
-    it('⌘↩ allows once, ⇧⌘↩ gives the third button’s scope, Esc denies, from the focused Overview article', async () => {
+    it('⌘↩ allows once, ⇧⌘↩ gives the third button’s scope, Esc denies, from a card’s focused article', async () => {
       for (const [init, answer] of [
         [CMD_ENTER, { kind: 'permission', decision: 'allow', scope: 'once' }],
         [SHIFT_CMD_ENTER, { kind: 'permission', decision: 'allow', scope: 'local_settings' }],
@@ -711,7 +711,7 @@ describe('the permission card', () => {
   });
 });
 
-describe('card focus owner is the Overview article', () => {
+describe('card focus owner is its article', () => {
   function Articles() {
     const a = itemFor(reapply, at('app-a'));
     const b = itemFor({ ...reapply, requestId: 'req-b' } as RequestEvent, at('app-b'));
@@ -883,7 +883,7 @@ describe('a card whose item changes starts over (C5 renders the slot unkeyed)', 
     </Pane>
   );
 
-  it('the next request in the same Overview card inherits neither the delivery nor the keys’ 400 ms', async () => {
+  it('the next request in the same card inherits neither the delivery nor the keys’ 400 ms', async () => {
     vi.useFakeTimers();
     const view = render(inArticle(reapply));
     focusOn(article());

@@ -6,7 +6,7 @@ import { useLayout } from '../stores/layout';
 export const paneDomId = (index: 0 | 1) => `pane-${index}`;
 
 // A pane with no tab (W5: closing the last tab leaves pane 0 empty) takes focus on its first enabled control, the
-// empty pane's Overview, so focus stays inside the pane rather than falling to the page.
+// empty pane's Fleet, so focus stays inside the pane rather than falling to the page.
 export function focusPaneElement(index: 0 | 1): void {
   const pane = document.getElementById(paneDomId(index));
   // A tool can have its own selected tabs. Only the shell strip (portaled, or the legacy pane wrapper) owns this stop.

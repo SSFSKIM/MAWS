@@ -16,7 +16,6 @@ export interface ConversationInView {
   session: AppSessionId;
   place: PlaceName; // the floating chat stands for the main area, whose conversation it draws
   used: boolean; // in the pane or the group its place used last
-  covered: boolean; // mounted under the open Overview, which lies over the main area alone
   bar: boolean; // its message box alone (the floating chat closed to its bar)
 }
 
@@ -29,7 +28,7 @@ export function conversationsDrawn(state: LayoutState, sideChildren: ReadonlyMap
     const front = frontIn(state, place)?.id;
     return tabs.flatMap((tab) => {
       const session = tab.kind === 'session' ? tab.appSessionId : tab.kind === 'tool' && tab.toolId === SIDE_TOOL_ID ? child : undefined;
-      return session === undefined ? [] : [{ session, place, used: tab.id === front, covered: place === 'main' && state.overviewOpen, bar: false }];
+      return session === undefined ? [] : [{ session, place, used: tab.id === front, bar: false }];
     });
   };
   const set = currentSet(state.main);
@@ -42,25 +41,19 @@ export function conversationsDrawn(state: LayoutState, sideChildren: ReadonlyMap
   if (session === null || presentation === 'hidden' || (host === 'split' && !mainShown)) return drawn;
   const front = frontIn(state, 'main');
   const used = host === 'panel' || (front?.kind === 'session' && front.appSessionId === session);
-  return [...drawn, { session, place: 'main', used, covered: host === 'split' && state.overviewOpen, bar: presentation === 'bar' }];
+  return [...drawn, { session, place: 'main', used, bar: presentation === 'bar' }];
 }
 
-const SIDEBAR = '#region-panel, [data-pane="side"]';
-const PLACES = `#region-main, [data-chrome-pane], [data-pane], ${SIDEBAR}`;
-
-/** Whether the open Overview lies over this element: it covers the main area, not the right sidebar. */
-export const underOverview = (element: Element): boolean => useLayout.getState().overviewOpen && element.closest(SIDEBAR) === null;
+const PLACES = '#region-main, [data-chrome-pane], [data-pane], #region-panel, [data-pane="side"]';
 
 // The conversation in front in the place used last, where it can be seen.
 const usedLast = (state: LayoutState, inView: readonly ConversationInView[]): AppSessionId | null => inView.find(({ place, used }) => used && place === state.focusedPlace)?.session ?? null;
-const uncovered = (state: LayoutState) => conversationsDrawn(state).filter(({ covered }) => !covered);
 
 /**
  * The conversation that has the keyboard, which a key that stops or answers something acts on: the one the keyboard is
  * in, else the one in front where the keyboard is. A press on a transcript's text leaves nothing focused, and a menu or a
  * dialog holds the keyboard for what opened it: both count as the place used last. With the keyboard anywhere else (the
- * session list, the toolbar), or in a place that shows no conversation, the only one in view, and none when two are. While
- * the Overview is open the keyboard is the Overview's, but where the right sidebar has it.
+ * session list, the toolbar), or in a place that shows no conversation, the only one in view, and none when two are.
  */
 export const conversationWithKeyboard = (state: LayoutState = useLayout.getState()): AppSessionId | null => holding(state, true);
 
@@ -71,10 +64,9 @@ function holding(state: LayoutState, onlyOne: boolean): AppSessionId | null {
   if (pageOpen(state)) return null;
   const active = document.activeElement;
   const holder = active === null || active === document.body || active.closest('[inert], [hidden], [aria-hidden="true"]') !== null ? null : active;
-  if (state.overviewOpen && !holder?.closest(SIDEBAR)) return null;
   const own = holder?.closest<HTMLElement>('[data-composer], [data-conversation]')?.dataset;
   if (own !== undefined) return (own.composer ?? own.conversation) as AppSessionId;
-  const inView = uncovered(state);
+  const inView = conversationsDrawn(state);
   const inPlace = holder === null || holder.closest(PLACES) !== null || holder.closest(OPEN_OVERLAY) !== null;
   return (inPlace ? usedLast(state, inView) : null) ?? (onlyOne && inView.length === 1 ? inView[0]!.session : null);
 }
@@ -82,5 +74,5 @@ function holding(state: LayoutState, onlyOne: boolean): AppSessionId | null {
 /** The conversation an act that stops and answers nothing is for (its message box, its menus, its find): the one with the keyboard, else the one in front in the place used last. */
 export function focusedSession(): AppSessionId | null {
   const state = useLayout.getState();
-  return conversationWithKeyboard(state) ?? usedLast(state, uncovered(state));
+  return conversationWithKeyboard(state) ?? usedLast(state, conversationsDrawn(state));
 }

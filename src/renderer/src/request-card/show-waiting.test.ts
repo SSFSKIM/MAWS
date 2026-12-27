@@ -33,7 +33,6 @@ type Carrier = keyof typeof CARRIERS;
 const BOTH: Carrier[] = ['tab', 'card'];
 // A page and a tab changed are walked through `showWaiting` in finding-waiting.test.tsx.
 const HIDDEN: [Carrier, string, () => void][] = [
-  ['card', 'the Overview', () => useLayout.getState().setOverviewOpen(true)],
   ['card', 'the card closed', () => useFloatingCard.setState({ closed: true })],
   ['tab', 'the panel maximized over the main area', () => useLayout.setState((s) => ({ regions: { ...s.regions, panel: { ...s.regions.panel, maximized: true, floating: false } } }))],
 ];
@@ -51,12 +50,4 @@ describe('the sessions in front', () => {
     hide();
     expect(inFront()).not.toContain(A);
   });
-});
-
-// The Overview covers the main area alone (session tabs, 2026-12-22)
-it('a session in the right sidebar is in front beside the Overview', () => {
-  useLayout.getState().openSession(A);
-  useLayout.getState().openSession(B, { here: { place: 'side' } });
-  useLayout.getState().setOverviewOpen(true);
-  expect(inFront()).toEqual([B]);
 });

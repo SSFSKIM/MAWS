@@ -142,9 +142,9 @@ describe('the tab strip reorders and closes', () => {
   });
 
   // P3-F (tracker rows 200 and 264): a close puts focus back in its pane a frame later, once React has replaced the tab;
-  // a surface that took focus within that frame (the Overview, opened at once) keeps it, and a close nobody followed
+  // a surface that took focus within that frame (a page, opened at once) keeps it, and a close nobody followed
   // still lands focus on the pane's selected tab.
-  it('a closed tab’s focus, restored a frame later, stays with the Overview opened before the frame came', async () => {
+  it('a closed tab’s focus, restored a frame later, stays with a page opened before the frame came', async () => {
     const frames: FrameRequestCallback[] = [];
     const spy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => frames.push(frame));
     offs.push(() => spy.mockRestore());
@@ -152,11 +152,11 @@ describe('the tab strip reorders and closes', () => {
     openThree();
     tab('Fix sidebar drag').focus();
     await act(async () => void fireEvent(tab('Fix sidebar drag'), new MouseEvent('auxclick', { bubbles: true, button: 1 })));
-    act(() => runAction('tab.overview'));
-    const dialog = within(main()).getByRole('dialog', { name: 'Overview' });
-    expect(document.activeElement).toBe(dialog);
+    act(() => useLayout.getState().openDestination({ kind: 'library' }));
+    const opened = document.getElementById('region-page');
+    expect(document.activeElement).toBe(opened);
     act(() => frames.splice(0).forEach((frame) => frame(performance.now())));
-    expect(document.activeElement).toBe(dialog);
+    expect(document.activeElement).toBe(opened);
   });
 
   it('dragging a tab onto another position reorders it', () => {

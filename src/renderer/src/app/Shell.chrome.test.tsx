@@ -49,7 +49,7 @@ describe('the chrome yields to the tab strip', () => {
     const row = within(chrome()).getByRole('toolbar', { name: 'Session surfaces' });
     expect(within(row).queryByRole('button', { name: 'terminal' })).toBeNull();
     expect(within(chrome()).queryByRole('button', { name: 'Session actions' })).toBeNull();
-    expect(within(chrome()).getByRole('button', { name: 'Overview' })).toBeTruthy();
+    expect(within(chrome()).getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
     expect(within(strips()).getByRole('tablist', { name: 'Main space tabs' })).toBeTruthy();
     const more = within(row).getByRole('button', { name: 'More surfaces' });
     act(() => more.focus());

@@ -167,7 +167,7 @@ export function openRecordInTab(toolTabId: string): boolean {
 
 // Decision Log 39 (3): a Browser page is a native view drawn above the whole renderer, so a drop target over a pane or
 // the sidebar showing one would lie under it, out of the pointer's reach. While a drag is on, the window's browser cover is
-// held (the pages show their pictures, as under the Overview); it is released as the drag state clears, by whichever path
+// held (the pages show their pictures, as under a page); it is released as the drag state clears, by whichever path
 // the drag ends (a drop, `dragend`, Escape, the source unmounting).
 let releaseCover: (() => void) | null = null;
 useLayout.subscribe(({ dragging }) => {

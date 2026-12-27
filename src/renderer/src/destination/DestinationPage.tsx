@@ -8,7 +8,7 @@
 // Back, Esc or ⌘W, the page hands the keyboard back to the element that had it at the open, while that is still connected
 // and not inert, else to the focused pane; left for a tab, to that tab's pane, from wherever the keyboard was. A closing
 // act that moved the keyboard itself (into that pane, or anywhere when no tab was shown) is left alone. Esc is the
-// page's from a window listener, as the Overview's is, after every taker above it in §H's table.
+// page's from a window listener, after every taker above it in §H's table.
 import { useEffect, useRef, useState } from 'react';
 import type { Destination } from '@shared/ipc/schema/layout';
 import { useShellView } from '../app/shell-view';
@@ -75,8 +75,8 @@ function Page({ destination }: { destination: Destination }) {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const state = useLayout.getState();
-      // The dialog and the Overview are above the page in §H's table, and so is any layer or menu open over it.
-      if (state.settings !== null || state.overviewOpen || document.querySelector('[aria-modal="true"], [role="menu"][data-state="open"]') !== null) return;
+      // The dialog is above the page in §H's table, and so is any layer or menu open over it.
+      if (state.settings !== null || document.querySelector('[aria-modal="true"], [role="menu"][data-state="open"]') !== null) return;
       const taker = escapeTaker(event.target, event); // an input method's Esc ends its composition, nothing else
       if (taker === 'own') return;
       if (taker === 'field') {

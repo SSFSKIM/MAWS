@@ -17,7 +17,7 @@
 //
 // M4 (§F; S13): each session's memory of its sheet (drafts, what the person saw, the acts this window sent, a Send in
 // flight), held here, outside the components, so it survives a tab's unmount and is shared by every mount of the
-// session's sheet in this window (the side sheet, an Overview card, the channel's card). The components change it only
+// session's sheet in this window (the side sheet, a session's status, the channel's card). The components change it only
 // through an update applied to the memory as it stands (`updateSheetMemory`, X5's `onMemory`); it goes with the record.
 //
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q4, Z12 to Z14):
@@ -654,13 +654,6 @@ export function selectSheetHeld(state: Pick<SheetsState, 'summaries' | 'memories
 export function selectSheetHeldKey(state: Pick<SheetsState, 'summaries' | 'memories'>, appSessionId: AppSessionId, holds: 'acted' | 'unsettled' = 'acted'): string | null {
   // Z21: this Mac's held sets alone; board 940, any of a continued session's records
   return localSheets(state, appSessionId).find((session) => summaryHeld(state, state.summaries.get(session)!, holds)) ?? null;
-}
-
-/** The app sessions whose sheet `selectSheetHeld` holds, read in one pass over the summaries (a board of every session's cards). */
-export function selectSheetsHeld(state: Pick<SheetsState, 'summaries' | 'memories'>, holds: 'acted' | 'unsettled' = 'acted'): Set<AppSessionId> {
-  const held = new Set<AppSessionId>();
-  for (const summary of state.summaries.values()) if (summary.appSessionId !== null && summaryHeld(state, summary, holds)) held.add(summary.appSessionId);
-  return held;
 }
 
 function summaryHeld(state: Pick<SheetsState, 'memories'>, summary: SheetSummary, holds: 'acted' | 'unsettled'): boolean {

@@ -73,7 +73,6 @@ beforeEach(() => {
   resetTreeState();
   useFiles.getState().reset();
   useViewer.getState().reset();
-  useLayout.setState({ overviewOpen: false });
   installResizeObserver();
   openMain();
   offs.push(connectCodeEvents(), connectPanelHost(), registerPanelTool(filesTool), connectGoToFile());

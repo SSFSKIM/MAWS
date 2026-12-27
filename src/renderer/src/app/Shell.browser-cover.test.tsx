@@ -42,7 +42,6 @@ beforeEach(() => {
   resetPanelStores();
   resetBrowser();
   resetCovering();
-  useLayout.setState({ overviewOpen: false });
   main = installFakeMain(() => ok());
   registerSlot('panelHost', PanelHost);
   registerSlot('browserTab', () => <BrowserPane tab={browserTab(T1, A)} surface="main" />);
@@ -129,31 +128,6 @@ describe('native Browser views under shell overlays', () => {
     await frames();
     act(() => setWidth(1200));
     await frames();
-    expect(covers()).toEqual([true, false, true, false]);
-  });
-
-  it('keeps a Browser sheet live above Overview and lets Escape dismiss the sheet before Overview', async () => {
-    const user = userEvent.setup();
-    setWidth(600);
-    renderShell();
-    await frames();
-    act(() => useLayout.getState().setOverviewOpen(true));
-    await frames();
-    expect(covers()).toEqual([true]);
-    openSurface('browser');
-    await frames();
-    expect(covers()).toEqual([true, false]);
-    expect(main.callsOf('browser.view.place').filter((call) => call.surface === 'panel').at(-1)).toMatchObject({ tabId: T2, claim: true, rect: { width: 500 } });
-    screen.getByRole('button', { name: 'Close surface sheet' }).focus();
-    await user.keyboard('{Escape}');
-    await frames();
-    expect(screen.queryByRole('button', { name: 'Close surface sheet' })).toBeNull();
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    expect(mainPlaces().at(-1)).toMatchObject({ claim: true, rect: { width: 500 } });
-    expect(covers()).toEqual([true, false, true]);
-    await user.keyboard('{Escape}');
-    await frames();
-    expect(useLayout.getState().overviewOpen).toBe(false);
     expect(covers()).toEqual([true, false, true, false]);
   });
 

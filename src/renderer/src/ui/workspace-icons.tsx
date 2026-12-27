@@ -1,12 +1,5 @@
 import { Mark, type MarkSize } from './Mark';
 
-export const OverviewIcon = (props: MarkSize) => (
-  <Mark {...props}>
-    <rect x="2" y="2.8" width="6.25" height="14.4" rx="1.8" fill="currentColor" fillOpacity=".15" />
-    <rect x="11.75" y="2.8" width="6.25" height="5.6" rx="1.7" />
-    <rect x="11.75" y="11.6" width="6.25" height="5.6" rx="1.7" />
-  </Mark>
-);
 export const NewChatIcon = (props: MarkSize) => (
   <Mark {...props}>
     <path d="M9 3H6.8C3.9 3 2.5 4.4 2.5 7.3v5.9c0 2.9 1.4 4.3 4.3 4.3h5.9c2.9 0 4.3-1.4 4.3-4.3V11" />

@@ -28,7 +28,7 @@ import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Boa
 export interface ActionIdSchemaType extends z.ZodType<ActionId, ActionId> {}
 const ActionIdSchema: ActionIdSchemaType = z.enum(ACTION_IDS);
 
-// W5 (§5.2 as amended 2026-10-01): the Overview is no longer a tab; it floats over the main area (`regions.overview`).
+// W5 (§5.2 as amended 2026-10-01): the Overview is no longer a tab.
 // A stored `main.tabs` that still holds its tab is read through `StoredMainSchema`, which drops it. W6 (E1): the
 // Accounts tab retired the same way; its content is the top bar's usage popover. P3-G (§D5): that reader drops a tab of
 // any kind this union does not name, so a kind is added without bumping `main.tabs`'s version.
@@ -127,9 +127,9 @@ export type PanelTabRef = StoredPanelTabRef & { tab?: MainTabRef };
 // once its machine's projects are known (`layout-model.ts`'s `rekeySets`). No version: every one is a string as before.
 export const ProjectKeySchema = z.union([z.literal('other'), OrgKeySchema, ProjectIdSchema]);
 export type ProjectKey = z.infer<typeof ProjectKeySchema>;
-// The floating Overview's rect, in px from the top left of the main area under the top bar (null: the default place).
-export const OverviewRectSchema = z.strictObject({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() });
-export type OverviewRect = z.infer<typeof OverviewRectSchema>;
+// Where the floating Overview stood, which Fleet replaced (2026-12-28). No surface reads it: it stays in every version of
+// `regions`, and what is stored is written back, since an older build's strict reader refuses the value without it.
+const OverviewRectSchema = z.strictObject({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() });
 // P3-G (X30; the P3-G execution document, §D1.1): version 4 adds the panel's fourth state, `floating` (the panel takes
 // the main column's place as maximized does and the floating card draws the shown session), and the card's size per
 // panel tab it sits over (`floatingCard`: keyed by the panel tab's id, or 'summary' for the resting summary). Every

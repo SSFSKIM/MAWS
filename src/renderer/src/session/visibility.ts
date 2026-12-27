@@ -22,13 +22,11 @@ import { isAddress, machineOf } from '@shared/machine/address'; // board 951
 import { isWindowActive, onWindowActivity } from '../app/window-active'; // ticket 979
 import { ipc } from '../ipc/client';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
-import { mainInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { sideChildrenShown, useSidePane } from '../side/store'; // E3
 import { useCommentCard } from '../side/card/store'; // P2-E1
-import { PEERS_TOOL_ID } from '../tools/peers/store';
 import { inputOf } from '../triage/places'; // the attention sidebar
 import { show } from '../triage/shown';
 import { useFloatingCard } from '../shell/floating'; // P3-G
@@ -39,22 +37,16 @@ export function visibleSessions(
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   windowActive: boolean,
   sideChildren: ReadonlyMap<AppSessionId, AppSessionId> = new Map(), // E3: parent → the child its Side pane draws
-  purpose: 'reading' | 'mounted' = 'reading',
 ): Set<AppSessionId> {
   const visible = new Set<AppSessionId>();
   if (!windowActive || pageOpen(layout)) return visible;
-  // The Overview covers what the main area draws, not the right sidebar: what is under it stays mounted and is not read, so
-  // an arrival there is left unread until the person returns.
-  const read = (covered: boolean) => purpose === 'mounted' || !covered;
-  const add = (session: AppSessionId, covered: boolean) => read(covered) && records.has(session) && visible.add(session);
-  for (const { session, covered, bar } of conversationsDrawn(layout, sideChildren)) if (!bar) add(session, covered);
-  // P2-E1 (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store. `tab`: a
-  // main tab's card.
+  const add = (session: AppSessionId) => records.has(session) && visible.add(session);
+  for (const { session, bar } of conversationsDrawn(layout, sideChildren)) if (!bar) add(session);
+  // P2-E1 (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store.
   const card = useCommentCard.getState().shownThread;
-  if (card !== null) add(card.child, layout.overviewOpen && card.mode === 'tab');
+  if (card !== null) add(card.child);
   // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
-  const peersCovered = layout.overviewOpen && mainInView(layout).some((tab) => tab.kind === 'tool' && tab.toolId === PEERS_TOOL_ID);
-  for (const peer of useCommentCard.getState().shownPeers.keys()) add(peer, peersCovered);
+  for (const peer of useCommentCard.getState().shownPeers.keys()) add(peer);
   return visible;
 }
 
@@ -87,7 +79,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     const layout = stores.layout.getState();
     const windowActive = isWindowActive();
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
-    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()), 'mounted')); // board 951: focused or not
+    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951: focused or not
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;
@@ -111,7 +103,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   const onFocusMoved = () => queueMicrotask(() => !stopped && tellViewing());
 
   const offLayout = stores.layout.subscribe((state, before) => {
-    if (state.overviewOpen !== before.overviewOpen || state.shown !== before.shown || state.focusedPlace !== before.focusedPlace || state.focusedGroup !== before.focusedGroup || state.panelHome !== before.panelHome || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
+    if (state.shown !== before.shown || state.focusedPlace !== before.focusedPlace || state.focusedGroup !== before.focusedGroup || state.panelHome !== before.panelHome || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
   });
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && update());
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3

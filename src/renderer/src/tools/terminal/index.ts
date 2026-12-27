@@ -241,7 +241,7 @@ function adoptionWait(label: string): Promise<unknown> | null {
 
 // Starts the tab's terminal if it has none: the one the registry re-adopted under this tab's label after a reload, or
 // a new one in `params.cwd` (a restored tab's: the folder its last shell was started in), else the session's directory.
-// A tab with no session yet (X5 allows a pinned tab to be restored while Overview is shown) stays pending; its view asks
+// A tab with no session yet (X5 allows a pinned tab to be restored with no session shown) stays pending; its view asks
 // for a session and calls this again when one is shown. While the page's adoption may still hand it a pty
 // (`adoptionWait`), the tab also stays pending and is retried after.
 export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: AppSessionId | null; session: SessionRecord | null }): TerminalId | null {

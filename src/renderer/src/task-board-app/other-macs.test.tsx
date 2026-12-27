@@ -405,15 +405,12 @@ describe('a refusal is told once (section 4)', () => {
     expect(seconds()).toEqual([]);
   });
 
-  it.each<[string, () => void, () => void]>([
-    ['Settings', () => useLayout.getState().openSettings(), () => useLayout.getState().closeSettings()],
-    ['the Overview', () => useLayout.getState().setOverviewOpen(true), () => useLayout.getState().setOverviewOpen(false)],
-  ])('told by a notice over %s, which goes as that closes over the card', async (_what, cover, uncover) => {
+  it('told by a notice over Settings, which goes as that closes over the card', async () => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
-    act(cover);
+    act(() => useLayout.getState().openSettings());
     await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
     expect(toasts()).toHaveLength(1);
-    act(uncover);
+    act(() => useLayout.getState().closeSettings());
     expect(toasts()).toEqual([]);
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
   });
@@ -430,7 +427,6 @@ describe('a refusal is told once (section 4)', () => {
     ['another page', () => useLayout.getState().openDestination({ kind: 'library' })],
     ['the Tasks page at a task of this Mac', () => openTaskBoard('t7')],
     ['the card itself under Settings', () => useLayout.getState().openSettings()],
-    ['the card itself under the Overview', () => useLayout.getState().setOverviewOpen(true)],
   ])('from %s: a notice, whose Open shows the card; the sidebar’s row goes to the list from there too', async (_from, go) => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
     act(go);
@@ -438,7 +434,7 @@ describe('a refusal is told once (section 4)', () => {
     expect(toasts()).toHaveLength(1);
     expect(told()).toEqual([{ press: PRESS }]);
     act(() => useNotices.getState().notices[0]!.actions[0]!.run());
-    expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null, overviewOpen: false });
+    expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null });
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
     act(go);
     act(() => fireEvent.click(document.querySelector('[data-inbox-row]')!));

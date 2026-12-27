@@ -1,5 +1,5 @@
-// The digest fold (C5 execution document, Interfaces "Main modules", *Digest fold*): the live facts a sidebar row, an
-// Overview card and a status line show, folded from X1 events by a pure reducer over the parent conversation only.
+// The digest fold (C5 execution document, Interfaces "Main modules", *Digest fold*): the live facts a sidebar row, a
+// hover card and a status line show, folded from X1 events by a pure reducer over the parent conversation only.
 //
 // Three rules come before the table. Partition: an event with `agentId` or `parentToolUseId` set is child-agent
 // traffic (forwarded child messages, C4's sidecar backfill with its own turn.started/turn.ended) and touches only the

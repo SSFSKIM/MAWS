@@ -1,5 +1,5 @@
 // The one line a compact summary shows of an assistant's text (E11 F2b, plan 2.6; extends the 2026-10-04 S0 owner-layer
-// decision from transcripts to summaries): the sidebar's hover card, the Overview's cards, the digest main folds live,
+// decision from transcripts to summaries): the sidebar's hover card, a session's status, the digest main folds live,
 // the summary the engine host reads off a transcript on disk and the index's digest of it, and the notifier's body.
 // Chosen from the whole text before any cap, through the owner's grammar (`to-human-parser.ts`): a question first (the
 // need-input's words, else its choices), then the essential text, then the to-human text, then the plain text, an

@@ -10,7 +10,7 @@ import { useKeyChord } from './useKeyChord';
 import { SettingsDialog } from '../destination/SettingsDialog';
 import { currentSet } from '../stores/layout-model';
 
-// The shell's own `useKeyChord`, bound the way C7's docked card and Overview cards will bind it: to the element that
+// The shell's own `useKeyChord`, bound the way a docked card and a status's cards bind it: to the element that
 // holds focus. No C7 code: each binding here is a focusable element with a spy.
 function Bound({ id, label, spy, as = 'div', children }: { id: ActionId; label: string; spy: (arg: number | null) => void; as?: 'div' | 'section' | 'article'; children?: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
@@ -31,7 +31,7 @@ const spies = {
   pane0: vi.fn(),
 };
 
-// Pane 0 holds a docked request and two Overview cards; pane 1 a docked request; the sidebar a search.
+// Pane 0 holds a docked request and two cards; pane 1 a docked request; the sidebar a search.
 function World() {
   return (
     <>

@@ -2,8 +2,8 @@
 // decisions 13 to 16, sequence W1). `openChosen` asks main's chooser for a session; the file chosen (its real path, which
 // the daemon granted) opens beside the chat as a kept tab. A refusal or an error is a notice at level danger; a cancel,
 // and an answer that lands after its session left the page's records, open nothing and say nothing. `connectOpenFile`
-// keeps `file.open` (File menu, ⌘O) registered exactly while a session's chat of this Mac is in front: no page and no
-// Overview covers the tab and the session in front is one the page knows (R10); otherwise it is disabled as every
+// keeps `file.open` (File menu, ⌘O) registered exactly while a session's chat of this Mac is in front: no page covers
+// the tab and the session in front is one the page knows (R10); otherwise it is disabled as every
 // unregistered action.
 //
 // UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, §E; sequences C3, C4, C6
@@ -114,12 +114,12 @@ export function openChosenFor(appSessionId: AppSessionId): Promise<void> {
   return openChosenElsewhere(appSessionId);
 }
 
-// The session whose chat is in front, or null: none under a page, nor while the Overview is open over the chat (decision
-// 15; a file opened then would land beside a chat the Overview covers). A session of this Mac, or one that takes the
+// The session whose chat is in front, or null: none under a page (decision 15; a file opened then
+// would land beside a chat the page covers). A session of this Mac, or one that takes the
 // remote route while the window's helper has no sentence for the chooser there (U6f, R10).
 function frontSession(): AppSessionId | null {
   const state = useLayout.getState();
-  if (pageOpen(state) || state.overviewOpen) return null;
+  if (pageOpen(state)) return null;
   const session = shownSession(state);
   if (session === null || !state.knownSession(session)) return null;
   if (machineFor(session) === ipc.localMachine) return session;
@@ -142,7 +142,7 @@ export function connectOpenFile(): () => void {
     }
   };
   sync();
-  // the tab in front, a page or the Overview over it, and the sessions the page knows; for a session there, its route and
+  // the tab in front, a page over it, and the sessions the page knows; for a session there, its route and
   // its machine's standing
   const unsubscribes = [useLayout.subscribe(sync), useSessions.subscribe(sync), useRemoteLaneB.subscribe(sync), useMachines.subscribe(sync)];
   return () => {

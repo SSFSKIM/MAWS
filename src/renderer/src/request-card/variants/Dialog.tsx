@@ -56,7 +56,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   const [capturing, setCapturing] = useState(false); // reading the prompt before the answer goes
   const busy = answering || capturing;
   // UX wave U5a: as far as the store holds the session's transcript now; with no prompt read, Edit prompt says so itself.
-  // Decision Log 52 (3): only rows a holder follows now hide it; a kept entry nobody follows (the overview's and the hover
+  // Decision Log 52 (3): only rows a holder follows now hide it; a kept entry nobody follows (a status's and the hover
   // card's hosts attach none) may be older than the session, so the button is offered and the click decides
   // board ticket 714: nor for a turn an answer opened alone, which holds no prompt of the person's to edit
   const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId)) && (initiatingPrompt(factRowsOf(s.entries[item.appSessionId]) ?? [], s.activity(item.appSessionId))?.editable ?? true)));

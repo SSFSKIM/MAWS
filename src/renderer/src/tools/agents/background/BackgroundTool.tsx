@@ -216,7 +216,7 @@ export class BackgroundHandle {
   }
 
   // A pinned tab's session changed under it: that session's work, with the selection, scroll, stop errors and folds
-  // reset (Done folded again). No session shown (the Overview) changes nothing: returning to the same session finds the
+  // reset (Done folded again). No session shown changes nothing: returning to the same session finds the
   // tab as it was (as Subagents).
   follow = (appSessionId: AppSessionId | null) => {
     if (appSessionId === null || appSessionId === this.state.appSessionId) return;

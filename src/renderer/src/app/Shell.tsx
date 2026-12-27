@@ -1,8 +1,8 @@
 // UX2: one chrome row; optional content-sized surfaces; cards live over main, never in an empty panel column.
 // UX wave U7b (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M5 decisions 2 and 4): a
 // page is a grid item over the second and third columns of the third row, in every geometry. What it covers is off
-// screen by one mechanism, mounted, invisible and inert: the main area (a wrapper around `MainArea`, not the main region,
-// which holds the Overview's layer, drawn over the page), the card column and the side column (`PanelRegion`'s own). The
+// screen by one mechanism, mounted, invisible and inert: the main area (a wrapper around `MainArea`, not the main region),
+// the card column and the side column (`PanelRegion`'s own). The
 // grid's tracks, the main area's padding and the card column's place (`placed`) do not change, so each keeps its box and
 // its scroll. The title bar and the banner row span every column from the first: the side column keeps column 3 of rows 1
 // to 3 under a page, so a span of three with no start would be placed past it, in columns the grid adds, which take the
@@ -20,7 +20,6 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { Sidebar } from '../sidebar/Sidebar';
 import { pageOpen, useLayout } from '../stores/layout';
 import { DestinationPage } from '../destination/DestinationPage';
-import { OverviewHost } from '../destination/OverviewHost';
 import { SettingsDialog } from '../destination/SettingsDialog';
 import { COLLAPSE_THRESHOLD_PX, SIDEBAR_BOUNDS } from './regions';
 import { CARD_COLUMN_WIDTH } from './shell-geometry';
@@ -78,7 +77,6 @@ export function Shell() {
               </ShownProvider>
               <SideDropEdge />
             </div>
-            <OverviewHost />
           </div>
           {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-0 right-0 bottom-0 z-20 w-74 overflow-y-auto border-l border-border bg-bg p-2 ${cardsCover ? 'shadow-float' : ''} ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
         </section>

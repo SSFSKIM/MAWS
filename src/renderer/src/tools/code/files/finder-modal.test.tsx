@@ -105,7 +105,6 @@ beforeEach(() => {
   resetTreeState();
   useFiles.getState().reset();
   useViewer.getState().reset();
-  useLayout.setState({ overviewOpen: false });
   usePalette.setState({ open: false });
   useTestSheet.setState({ open: false });
   installResizeObserver();

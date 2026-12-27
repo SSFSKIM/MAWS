@@ -194,7 +194,6 @@ export function CommentCardHost({ hostId, host, mode, layout, accepts, frame, vi
   const cardProps = (open: OpenCard) => ({
     frame,
     visible,
-    mode,
     onDismiss: () => {
       closeCard(open.serial);
       restoreFocus?.();

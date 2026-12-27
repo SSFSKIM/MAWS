@@ -1,5 +1,5 @@
 // The attention derivations (C5 execution document, Interfaces "Derivations"; residue *Needs-you ordering and
-// grouping*). One attention table feeds the sidebar row, the tab glyph, the Overview card and the OS notification
+// grouping*). One attention table feeds the sidebar row, the tab glyph, the Fleet page and the OS notification
 // (§5.7); these are its pure readings, testable without React.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
@@ -23,7 +23,7 @@ export interface NeedsYouRow { appSessionId: AppSessionId; oldest: AttentionItem
 // L5, as the composite's writer reached it (2026-11-27): every mark or count that stands for sessions waiting on the
 // person is calm when everything it counts is a sheet question, and in today's tone as soon as one counted item is
 // anything else. The rule is here alone: `calmWaiting` for one session's items (its row, its glyph, its tab's mark),
-// `waitingTone` for a mark over several (a project's count, the toolbar's badge), each counted one calm or not.
+// `waitingTone` for a mark over several (a project's count, a full tab strip's), each counted one calm or not.
 export const calmWaiting = (items: readonly AttentionItem[]): boolean => {
   const open = items.filter(waits);
   return open.length > 0 && open.every((item) => isSheetItem(item.id));
@@ -114,7 +114,7 @@ function foreignLine(holder: ForeignHolder): string {
   return holder.pid === null ? 'Background job' : `bg · pid ${holder.pid}`;
 }
 
-// The word cut (W75): who runs a foreign-live session, as the sidebar's hover card and the Overview's card say it, with no
+// The word cut (W75): who runs a foreign-live session, as the sidebar's hover card and a session's status say it, with no
 // pid: "Running in Terminal", a background job by the short id `claude --bg` printed, else "Background job"; null for any
 // other holder. Session info keeps the pid (`holderLine`).
 export function heldLine(record: SessionRecord): string | null {

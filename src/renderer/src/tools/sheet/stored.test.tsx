@@ -16,7 +16,6 @@ import { fakeClient, type FakeClient } from '../../../../../test/support/fake-cl
 import { item, record, remoteRow } from '../../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { askedQuestion, questionRead } from '../../../../../test/support/question-read';
-import { SessionCard } from '../../overview/SessionCard';
 import { registerPanelTool } from '../../panel/host';
 import { EMPTY_MEMORY, SHEET_WORDS } from '../../sheet';
 import { useAttention } from '../../stores/attention';
@@ -126,19 +125,6 @@ describe('a question of a Mac that is offline', () => {
     render(<SheetInPlace appSessionId={APP} chosen={KEY} fallback={<p>nothing here</p>} />);
     expect(screen.queryByText('nothing here')).toBeNull();
     expect(cards()).toEqual(['q1']);
-  });
-
-  it('is answered on the Overview’s card of a session this window holds no record of, which keeps the sheet while the answer is under way', async () => {
-    const asks = asked('q1', APP);
-    useSessions.setState({ listed: new Map([[APP, { ...remoteRow(OTHER_MACHINE, APP, { title: 'Harbour import' }), appId: APP }]]) });
-    await held([questionRead(S, { open: ['q1'], appSessionId: 'app-studio-1' })]);
-    await main([asks], [{ session: S, row: APP }]);
-    render(<SessionCard target={{ id: APP, itemId: asks.id, requestId: asks.request.requestId } as never} paneIndex={0} onOpen={() => {}} />);
-    expect(cards()).toEqual(['q1']);
-    await main([], [{ session: S, row: APP }]);
-    expect(cards()).toEqual(['q1']);
-    await main([], []);
-    expect(cards()).toEqual([]);
   });
 
   it('that only the link listed has a line saying its Mac alone can take an answer; one a later word settled is not drawn', async () => {

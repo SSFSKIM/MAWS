@@ -115,7 +115,6 @@ export function resetShellStores(): void {
     knownSession: () => true,
     dragging: null, // P4-B3
     hydrated: true,
-    overviewOpen: false,
     destination: null, // UX wave U7b: no page, no Settings dialog
     settings: null,
   });
