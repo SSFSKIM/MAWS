@@ -1,0 +1,32 @@
+name: MAWS unit transforms
+description: >-
+  Vitest's module cache (node_modules/.vitest-cache, `--fsModuleCache`) between runs: unit-transforms.yml saves the one it
+  wrote on master, and each hosted unit job of gate.yml restores the newest. Vitest reads an entry only for the same
+  module text at the same path, under the same config and lockfile, with the same files for its imports to resolve to
+  (test/support/resolution-key.ts). What else a transform reads is in the key here: the tsconfigs, which esbuild takes
+  its target and JSX from, and the packages' manifests, which imports of a workspace package resolve through.
+inputs:
+  save:
+    description: Save the cache this job wrote, under this commit's key, in place of restoring one.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        READ: ${{ hashFiles('pnpm-lock.yaml', 'package.json', 'apps/*/package.json', 'tsconfig*.json', 'apps/*/tsconfig*.json') }}
+      run: echo "prefix=unit-transforms-$RUNNER_OS-$READ" >>"$GITHUB_OUTPUT"
+    # A cache that cannot be had costs the job time, never its result.
+    - if: inputs.save != 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: node_modules/.vitest-cache
+        key: ${{ steps.key.outputs.prefix }}-${{ github.sha }}
+        restore-keys: ${{ steps.key.outputs.prefix }}-
+    - if: inputs.save == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: node_modules/.vitest-cache
+        key: ${{ steps.key.outputs.prefix }}-${{ github.sha }}

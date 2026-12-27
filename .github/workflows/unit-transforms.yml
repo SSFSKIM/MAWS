@@ -1,0 +1,38 @@
+# Vitest's module cache for the gate's hosted unit jobs (docs/doperpowers/plans/2026-10-14-gate-offload.md, Decision Log
+# 168): every module the unit suites load, transformed as gate.yml's `unit` would, saved in the Actions cache on master,
+# the one branch whose caches every `ci/` ref can restore. A push to master that changes nothing vitest transforms or is
+# configured by writes nothing. The cache is written from empty each time, so it holds what master's tree uses and no
+# more. No gate reads this job's result: a run that fails here leaves the last cache in place.
+#
+# A job on a push to master, as the packs' (mawsd-packs.yml): the repository is public, so hosted Linux costs nothing.
+name: unit transforms
+
+on:
+  push:
+    branches: [master]
+    paths: ['src/**', 'test/**', 'apps/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json', 'vitest.config.ts', '.github/actions/**', '.github/workflows/unit-transforms.yml']
+
+# One at a time; of the pushes that come while one runs, the last.
+concurrency:
+  group: unit-transforms
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-old-space-size=5120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          renders: 'false'
+      # A name no test has: every suite's file is loaded, and no test runs.
+      - run: pnpm test --maxWorkers="$(nproc)" --fsModuleCache --testNamePattern='^no test has this name$'
+      - uses: ./.github/actions/unit-transforms
+        with:
+          save: 'true'

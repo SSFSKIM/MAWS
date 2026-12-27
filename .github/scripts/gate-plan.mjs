@@ -219,14 +219,13 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // former limit (`test_timeout`), so a hung test is caught as soon as before. Back to 0 once the Mac's uplink is fixed
   // (CI-opt's lesson 130, the uplink's friction entry).
   const UPLINK_MARGIN_MINUTES = 35;
-  // On the pool the whole unit suite runs as UNIT_SHARDS jobs, `unit <k>/<n>`, each vitest's --shard=<k>/<n> on a box of
-  // UNIT_CPUS. One vitest process keeps its box's cores only 55-70% busy (its main process transforms for every worker),
-  // so more processes on more boxes end the suite sooner than more cores on one. Five or more shards, or 16-core shards,
-  // turned suites red that wait on those transforms cold (TranscriptSlot's hooks under renderer-compiled); four shards of
-  // eight cores did not (CI-opt's critical-path arms, 2026-10-21). The hosted Linux lane shards the same way, each shard
-  // on its own 4-vCPU runner: the whole suite as one job there took 24 min and once ran past its 30 (runs 42454401786 and
-  // 42454693155, 2026-11-08). A selected run that tests only the related suites, and a run on macOS, is the one job `unit`.
-  const UNIT_SHARDS = 4;
+  // The whole unit suite runs as UNIT_SHARDS jobs, `unit <k>/<n>`, each vitest's --shard=<k>/<n>: on the pool on boxes of
+  // UNIT_CPUS, on hosted Linux on runners of 4 vCPUs. One vitest process keeps its box's cores only 55-70% busy (its main
+  // process transforms for every worker), so more processes on more boxes end the suite sooner than more cores on one
+  // (CI-opt's critical-path arms, 2026-10-21; Decision Log 84). The pool stays at four for its vCPU ceiling; hosted Linux
+  // takes six, the most that leaves a landing's other jobs their share of the account's (Decision Log 168). A selected
+  // run that tests only the related suites, and a run on macOS, is the one job `unit`.
+  const UNIT_SHARDS = { pool: 4, linux: 6, macos: 1 };
   const UNIT_CPUS = 8;
   const CLASS1A_RUNNERS = {
     linux: { static: RUNNERS.linux, unit: RUNNERS.linux, probes: RUNNERS.linux },
@@ -613,7 +612,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // The unit job's matrix: its shards, each with the `--shard` value and the suffix of its JUnit artifact's name
   // (test-results-unit-<k>of<n>-<attempt>, which ci-kit's test-history collector reads as one `unit` report), or the one
   // unsharded job.
-  const shards = (class1a === 'pool' || class1a === 'linux') && !selection?.related ? UNIT_SHARDS : 1;
+  const shards = selection?.related ? 1 : UNIT_SHARDS[class1a];
   const unitShards = shards > 1 ? Array.from({ length: shards }, (_, i) => ({ shard: `${i + 1}/${shards}`, slug: `-${i + 1}of${shards}` })) : [{ shard: '', slug: '' }];
   // The jobs' minutes outside the e2e matrix (whose entries carry their own); packaged's hosted bound is set below.
   const timeouts = { static: timeoutOn(runners.static, 30), unit: timeoutOn(runners.unit, 30), probes: timeoutOn(runners.probes, 30), unit_darwin: unitDarwinHosted ? 30 + HOSTED_MARGIN_MINUTES : timeoutOn(unitDarwinRunner, 30) };
