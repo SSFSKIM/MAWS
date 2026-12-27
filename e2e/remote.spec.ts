@@ -1810,15 +1810,14 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await expect(chatText(page, WHILE_DOWN_REPLY).first(), 'the reply below, once scrolled to').toBeVisible({ timeout: 30_000 });
     });
 
-    await test.step('RW6: Send pressed with the link down: the words wait in their line for 5 s, then it says B doesn’t answer; the link back sends nothing, and Send again reaches B once', async () => {
+    await test.step('RW6: Send pressed with the link down: the words stand in their line, which says B doesn’t answer; the link back sends nothing, and Send again reaches B once', async () => {
       scene.aHub.cut();
       await quoting(expect(linkLine(page)).toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
       const line = main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
       await composerOf(page).click();
       await page.keyboard.press('Enter');
-      await expect(line.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 5_000 });
-      await expect(composerOf(page), 'the words in one place').toHaveText('');
       await expect(line.getByRole('status')).toHaveText(`Not sent: ${B_NAME} doesn’t answer`, { timeout: 10_000 });
+      await expect(composerOf(page), 'the words in one place').toHaveText('');
       scene.aHub.restore();
       await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: `A's link to B comes up again\n${mainSaid(page)}` }).toBe('up');
       await expect(linkLine(page)).toHaveCount(0);
