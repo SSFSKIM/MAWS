@@ -565,7 +565,7 @@ export class DeliveryLane {
         return;
       }
       const code = typeof body.code === 'string' ? body.code : undefined;
-      if (send.lostPost && send.state === 'submitted') return; // RW6: the stream has said that the terminal has it: its fate settles it
+      if (send.lostPost && (send.state as Send['state']) === 'submitted') return; // RW6: the stream has said that the terminal has it: its fate settles it
       // a refusal says only that this copy did not enter; one before it, its answer lost, may have
       if (send.lostPost) return this.settle(send, 'unconfirmed', { reason: 'the bridge did not answer its first post' });
       if (code === UNCONFIRMED) return this.settle(send, 'unconfirmed', { reason: typeof body.error === 'string' ? body.error : LOST_REASON });
