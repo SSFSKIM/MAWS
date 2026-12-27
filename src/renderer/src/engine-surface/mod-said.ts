@@ -5,6 +5,8 @@
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
+import { useSessions } from '../stores/sessions';
 
 interface Said<T> {
   value: T;
@@ -63,13 +65,16 @@ export function seedStatus(appSessionId: AppSessionId, status: ReadonlyMap<strin
 }
 
 export function connectModSaid(client: MawsBridge): () => void {
-  return client.onSessionEvents({ kinds: ['plugin.status', 'plugin.log'] }, ({ appSessionId, events }) => {
+  return listenToLaunch(client, { kinds: ['plugin.status', 'plugin.log'] }, { events({ how, appSessionId, events }) {
+    const id = appSessionId as AppSessionId;
+    // a whole launch tells what was said before this window heard the session; of one that is over, nothing is its mods' now
+    const process = useSessions.getState().engine.get(id)?.process;
+    if (how === 'whole' && (process === undefined || process === 'exited')) return;
     for (const event of events) {
-      const id = appSessionId as AppSessionId;
       if (event.kind === 'plugin.status') change(id, (said) => ({ ...said, status: put(said.status, event.plugin, event.text === '' ? null : { text: event.text, at: event.at }) }));
       else if (event.kind === 'plugin.log') change(id, (said) => ({ ...said, log: put(said.log, event.plugin, cut(event.text)) }));
     }
-  });
+  }, readAgain() {} /* the whole launch tells the lines that stand */ });
 }
 
 export interface ModLine {

@@ -254,6 +254,7 @@ export const OFFERS: Offers = {
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
     'session.events': laneB('call'),
+    'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.pendingRequest': laneB('call'),
     'session.pendingItems': laneB('call'),
     'session.queue.list': laneB('call'),

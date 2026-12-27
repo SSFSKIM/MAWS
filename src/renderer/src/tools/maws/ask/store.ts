@@ -136,16 +136,27 @@ export function reloadAsks(client: MawsBridge, machine: MachineRef): void {
   for (const appSessionId of requested) if (machineOf(appSessionId) === machine) void loadAsks(appSessionId, client);
 }
 
+/** RW5: what a session's asks did can't be told: read again if it was read. */
+export function reloadAsksOf(appSessionId: AppSessionId, client: MawsBridge): void {
+  if (requested.has(appSessionId)) void loadAsks(appSessionId, client);
+}
+
 // ---- live events ---------------------------------------------------------------------------------------------------------
+
+type AskEvent = Extract<SessionEvent, { kind: 'maws.ask.opened' | 'maws.ask.answered' | 'maws.ask.cancelled' }>;
+const isAskEvent = (event: SessionEvent): event is AskEvent => event.kind === 'maws.ask.opened' || event.kind === 'maws.ask.answered' || event.kind === 'maws.ask.cancelled';
+
+// Said to the read still out, whose snapshot may be older than the event.
+const touch = (appSessionId: AppSessionId, event: AskEvent) =>
+  void reads.get(appSessionId)?.touched.set(event.askId, event.kind === 'maws.ask.opened' ? 'opened' : event.kind === 'maws.ask.answered' ? 'answered' : { cancelled: event.reason });
 
 // Applies a batch's `maws.ask.*` events.
 export function applyAskEvents(appSessionId: AppSessionId, events: readonly SessionEvent[]): void {
-  const relevant = events.filter((event) => event.kind === 'maws.ask.opened' || event.kind === 'maws.ask.answered' || event.kind === 'maws.ask.cancelled');
+  const relevant = events.filter(isAskEvent);
   if (relevant.length === 0) return;
   const store = askSheet(appSessionId);
-  const read = reads.get(appSessionId);
   for (const event of relevant) {
-    read?.touched.set(event.askId, event.kind === 'maws.ask.opened' ? 'opened' : event.kind === 'maws.ask.answered' ? 'answered' : { cancelled: event.reason });
+    touch(appSessionId, event);
     const state = store.getState();
     switch (event.kind) {
       case 'maws.ask.opened': {
@@ -167,6 +178,17 @@ export function applyAskEvents(appSessionId: AppSessionId, events: readonly Sess
       }
     }
   }
+}
+
+// RW5: a launch told whole says how each ask stands at its end, not what happened now: one that waits and is not known here
+// opens, one held here as waiting that is over ends, and any other (dismissed or answered before, a cancelled one's notice,
+// what the person reads) stays as it is. A read of the host's table still out hears of them all.
+export function applyAsksOf(appSessionId: AppSessionId, launch: readonly SessionEvent[]): void {
+  const last = new Map<string, AskEvent>();
+  for (const event of launch) if (isAskEvent(event)) last.set(event.askId, event);
+  for (const event of last.values()) touch(appSessionId, event);
+  const { asks } = askSheet(appSessionId).getState();
+  applyAskEvents(appSessionId, [...last].filter(([askId, event]) => (event.kind === 'maws.ask.opened' ? !asks.has(askId) : asks.get(askId)?.state === 'pending')).map(([, event]) => event));
 }
 
 // ---- the person's moves --------------------------------------------------------------------------------------------------

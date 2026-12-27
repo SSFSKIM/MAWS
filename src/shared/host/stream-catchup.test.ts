@@ -4,13 +4,14 @@
 // side log read for one launch is never published under another. The parts themselves are proved end to end at the
 // endpoint (test/endpoint/subscriptions-b.test.ts).
 import { describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '../graph/events';
 import { FakeEngineHost } from '../../../test/mawsd/fake-engine-host';
 import { BACKLOG_BYTES, SessionStreams, type StreamRead, type StreamSink } from './stream-catchup';
 
 const APP = 'app-1';
 const operation = (opId: string, command = 'session.reloadPlugins') => ({ appSessionId: APP, opId, command, late: false, outcome: { ok: true, value: null } });
 
-function scripted(options: { side?: 'held' } = {}) {
+function scripted(options: { side?: 'held'; light?: true } = {}) {
   let launch = 'launch-1';
   const snaps: Array<{ epoch: string; values: Record<string, unknown>; kind: string }> = [];
   const ends: string[] = [];
@@ -50,7 +51,7 @@ function scripted(options: { side?: 'held' } = {}) {
     if (name === 'session.queue.list' && holdQueue) await new Promise<void>((resolve) => held.push(resolve));
     return { ok: true, value: name === 'session.pendingItems' ? { items: [] } : {} };
   };
-  const streams = new SessionStreams({ available: true, panels: true, log() {}, read });
+  const streams = new SessionStreams({ available: true, panels: true, log() {}, read, opens: () => true });
   return {
     streams,
     snaps,
@@ -58,7 +59,7 @@ function scripted(options: { side?: 'held' } = {}) {
     told,
     failing,
     sides,
-    open: () => streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start' }, sink),
+    open: () => streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start', light: options.light }, sink),
     backlog: (bytes: number) => void (backlog = bytes),
     launch: (id: string) => void (launch = id),
     holdQueue: () => void (holdQueue = true),
@@ -131,7 +132,70 @@ describe('a stream whose link drops between two events of one row', () => {
   });
 });
 
+describe('a launch told as one opening (RW5)', () => {
+  it('goes on event by event where its start was told so, however much is left of it', async () => {
+    const host = new FakeEngineHost();
+    host.add(APP);
+    const all = Array.from({ length: 1100 }, () => host.row(APP, 1, { live: false })).flat();
+    const sent: string[] = [];
+    const openings: unknown[] = [];
+    const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap() {}, opening: (_at, _state, opening) => void openings.push(opening), ev: (_at, event) => void sent.push(event.id), paused() {}, resumed() {}, end() {} };
+    // The launch is past what one opening carries; what is left of it after a page is not
+    const read: StreamRead = async (name, input) => (name === 'session.opening' && !('after' in input) ? { ok: true, value: { opening: null } } : host.answer(name, input));
+    new SessionStreams({ available: true, log() {}, read, opens: () => true }).openStream({ app: APP, cursor: null, view: 'full', from: 'start', light: true }, sink);
+    await vi.waitFor(() => expect(sent).toHaveLength(all.length));
+    expect(sent).toEqual(all.map((event) => event.id));
+    expect(openings).toEqual([]);
+  });
+
+  it('lets what came while it was read for a window go in its order, the last of the old launch before a new one', async () => {
+    const host = new FakeEngineHost();
+    host.add(APP);
+    const row = () => { // a kind the light form knows
+      const s = host.session(APP);
+      const event = { ...host.event(s, s.rows.length + 1, 0), kind: 'notice.posted', level: 'info', key: 'k', text: 'a row' } as unknown as SessionEvent;
+      s.rows.push([event]);
+      return event;
+    };
+    row();
+    const told: string[] = [];
+    const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap: (_at, _values, kind) => void told.push(kind), tell: (opening) => void told.push(`to ${opening.lastSeq}`), ev: (_at, event) => void told.push(event.id), paused() {}, resumed() {}, end() {} };
+    let answer = () => {};
+    const read: StreamRead = async (name, input) => {
+      const value = host.answer(name, input);
+      if (name === 'session.opening') await new Promise<void>((resolve) => (answer = resolve));
+      return value;
+    };
+    const streams = new SessionStreams({ available: true, log() {}, read, opens: () => true });
+    const stream = streams.openStream({ app: APP, cursor: null, view: 'full', from: 'now' }, sink);
+    await vi.waitFor(() => expect(told).toEqual(['state']));
+    await new Promise((resolve) => setTimeout(resolve, 0)); // its opening is over
+    const asked = streams.ask(stream);
+    const last = row();
+    streams.liveEvent('session.eventBatch', { appSessionId: APP, events: [last] });
+    streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    host.relaunch(APP);
+    streams.liveEvent('session.status', { appSessionId: APP, status: host.status(host.session(APP)) });
+    answer();
+    expect(await asked).toBe(true);
+    await vi.waitFor(() => expect(told).toEqual(['state', 'to 1', last.id, 'queue', 'state']));
+  });
+});
+
 describe('a stream’s ready mark (RW4)', () => {
+  it('names the app’s own rows of a light stream while they can’t be read, when they change too (RW5)', async () => {
+    const s = scripted({ light: true });
+    s.failing.add('session.appEvents');
+    s.open();
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -rows']));
+    s.failing.clear();
+    s.streams.rowsChanged(APP);
+    await vi.waitFor(() => expect(s.told.slice(2)).toEqual(['rows', 'ready']));
+    s.failing.add('session.appEvents');
+    s.streams.rowsChanged(APP);
+    await vi.waitFor(() => expect(s.told.slice(4)).toEqual(['ready -rows']));
+  });
+
   it('comes once at the end of an opening, after a part that changed during it, and once at the end of a catch-up that found nothing', async () => {
     const s = scripted();
     s.holdQueue();

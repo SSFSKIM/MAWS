@@ -56,6 +56,20 @@ afterEach(() => {
   resetPanelStores();
 });
 
+// RW5: another machine's launch told whole, as each open of it tells it
+it('a launch told whole opens what waits and ends what is over, and leaves what was dismissed, answered or being read', () => {
+  const fake = fakeClient();
+  const off = connectAsks(fake.client);
+  const launch = [opened('gone'), cancelled('gone'), opened('read'), answered('read'), opened('held'), answered('held'), opened('waits')];
+  applyAskEvents(A, [opened('held')]);
+  const row = { askId: 'read' } as AskRowData;
+  selectAsk(A, 'read', row); // its answers, from its capsule
+  fake.event('session.opened', { appSessionId: A, opening: { launchId: 'l', events: launch, light: [], lastSeq: 9, lightThrough: null }, rows: [] });
+  expect([...state().asks.values()].map((ask) => [ask.askId, ask.state])).toEqual([['waits', 'pending']]);
+  expect(shown()).toEqual({ kind: 'historical', ask: row });
+  off();
+});
+
 describe('loading the host’s table', () => {
   it('an event wins over a snapshot still on its way', async () => {
     const fake = fakeClient();

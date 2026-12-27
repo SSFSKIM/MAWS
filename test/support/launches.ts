@@ -1,4 +1,4 @@
-// Launches made up from a seed, for the light form's proof (src/engine-host/light-launch.test.ts): the X1 events of a
+// Launches made up from a seed, for the light form's proof (src/shared/host/light-launch.test.ts): the X1 events of a
 // session that works, asks, starts agents and background tasks, is interrupted, rewound and restarted, in the orders the
 // engine brings them. What outlives its cause is the point: an act leaves its later part (a task's end, an answer, an
 // interrupted turn's result) to come at any time after it, in whatever turn then runs. Long texts and short ones both

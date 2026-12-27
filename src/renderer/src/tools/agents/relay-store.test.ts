@@ -1,14 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { AgentId, AppSessionId, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
+import { lightOf } from '@shared/graph/light-event';
 import { parseTranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill';
 import { setAgentWorkClient } from './client';
 import { RELAY_ADDRESS_REFUSED, relayText, restoreDraft } from './model/relay';
 import { createRelayStore, relayKey } from './relay-store';
 import { peerRelayKey } from './relay-store'; // E7
+import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
-import { event, recordedReceiptRecord, replayed } from '../../../../../test/support/agents-events';
+import { event, recordedReceiptRecord, REPLAY_LAUNCH, replayed } from '../../../../../test/support/agents-events';
+import { status } from '../../../../../test/support/builders';
 import { fakeAgentWorkClient, type FakeAgentWorkClient } from './fake-work-client';
 
 const A = 'A' as AppSessionId;
@@ -265,6 +268,30 @@ describe('relay store, peer targets (E7)', () => {
     expect(peerOf(B)?.state.kind).toBe('asked');
     batch(peerBetween(200, 220)); // command_lifecycle completed for the steer's uuid, seq 216
     expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt: peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at, reworded: true });
+    expect(fake.listeners()).toBe(0);
+  });
+
+  // RW5: a turn a lost link held back comes with its long texts cut
+  it('reads a send whose words came cut as sent when the steer’s own turn ends, so the box is free again', async () => {
+    const text = `${'a long message '.repeat(40)}and its end`;
+    await sendPeer(B, text, REPLY_UUID);
+    batch(peerBetween(140, 200).map((e) => (e.seq !== 191 || e.kind !== 'tool.use' ? e : lightOf({ ...e, input: { ...(e.input as object), message: `Here is what he says: ${text}` } }))) as SessionEvent[]);
+    batch(peerBetween(200, 220));
+    expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt: peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at });
+  });
+
+  // RW5: another machine's launch told whole, before the watch heard anything
+  it('settles by what came since the send where the launch is told whole, and goes with its process where another is', async () => {
+    useSessions.setState({ engine: new Map([[A, { ...status(A), launchId: REPLAY_LAUNCH, lastEventSeq: 160 }]]) } as never);
+    onTestFinished(() => useSessions.setState({ engine: new Map() }));
+    await sendPeer(B, 'E7 probe: reply from A', REPLY_UUID);
+    const stale = { ...peerA.find((e) => e.seq === 191 && e.kind === 'tool.use')!, id: `app:${REPLAY_LAUNCH}:150:0`, seq: 150, toolUseId: 'before' } as SessionEvent;
+    fake.whole(A, REPLAY_LAUNCH, [stale, ...peerBetween(160, 200)]);
+    expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt: peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at });
+
+    await sendPeer(B, 'once more', 'again');
+    fake.whole(A, 'the next', [event('turn.started', {}, { launch: 'the next' })]);
+    expect(peerOf(B)).toBeUndefined();
     expect(fake.listeners()).toBe(0);
   });
 

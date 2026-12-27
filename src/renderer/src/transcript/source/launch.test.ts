@@ -1,0 +1,43 @@
+// What a launch's pages do with what came of it while nobody could be told of it, against a host that answers any range
+// (the whole reader is played over made-up launches in src/shared/host/light-launch.test.ts, which has no live events
+// between two tellings).
+import type { SessionEvent } from '@shared/graph/events';
+import type { EventId } from '@shared/graph/ids';
+import type { OpeningAnswer } from '@shared/ipc/schema/session';
+import { expect, it, vi } from 'vitest';
+import { isHead } from '../model/cut';
+import { builder, tool } from '../model/test-events';
+import { LaunchPages, type ReadContent } from './launch';
+import { HistoryPager } from './older';
+
+const at = (event: SessionEvent, seq: number): SessionEvent => ({ ...event, seq, id: `app:l:${seq}:0` as EventId });
+const b = builder();
+const made = (make: () => void, seq: number) => (make(), at(b.events.at(-1)!, seq));
+const text = (seq: number) => made(() => b.text(`m${seq}`, 0, `Answer ${seq}`), seq);
+const told = (events: SessionEvent[], cut: string, over: Partial<OpeningAnswer>): OpeningAnswer => ({ launchId: 'l', events, light: events.map((_, i) => ({ at: i, cuts: [[cut, 5_000]] })), lastSeq: events.at(-1)!.seq!, lightThrough: events.at(-1)!.seq!, ...over });
+function opened() {
+  const events = new Map<number, SessionEvent>();
+  const read = vi.fn<ReadContent>(async ({ after, through }) => ({ events: [...events].filter(([seq]) => seq > after && seq <= through).map(([, event]) => event), lastSeq: through, complete: true }));
+  const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read);
+  const known = (event: SessionEvent) => (events.set(event.seq!, event), event);
+  pages.opened(told([known(text(1))], 'block.text', {}));
+  return { pages, known, ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
+}
+
+it('reads what was missed unasked, and no more: what was unread before waits, and no read runs through what came live between', async () => {
+  const { pages, known, ranges } = opened();
+  pages.goesOn(told([known(text(50))], 'block.text', { after: { seq: 45, idx: 0 } }));
+  await vi.waitFor(() => expect(pages.state.getState().loadingOlder).toBe(false));
+  expect(ranges()).toEqual([[49, 50]]);
+  pages.goesOn(told([known(text(90))], 'block.text', { after: { seq: 80, idx: 0 } }));
+  await pages.whole(['app:l:1:0' as EventId]); // asked for by the reader, after it
+  expect(ranges()).toEqual([[49, 50], [89, 90], [0, 1]]);
+});
+
+it('draws a missed result too large to come by what its call was, which came live', () => {
+  const { pages } = opened();
+  pages.heard([made(() => b.toolUse('t1', 'Bash', { command: 'pnpm test' }), 40)]);
+  const result = made(() => b.result('t1', 'the beginning'), 50);
+  const [drawn] = pages.goesOn(told([result], 'content', { after: { seq: 45, idx: 0 }, lightThrough: null }))!;
+  expect(drawn!.kind === 'tool.result' && drawn!.toolUseId === tool('t1') && isHead(drawn!)).toBe(true);
+});

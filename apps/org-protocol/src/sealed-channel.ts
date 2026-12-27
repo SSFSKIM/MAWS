@@ -2,6 +2,7 @@
 // in channel.ts and peer-channel.ts; the stream is identical from the handoff onward.
 import { base64urlDecode, base64urlEncode } from './base64url.ts';
 import type { ByteDuplex, Channel, ChannelMessage, PeerInfo, SendAs } from './channel.ts';
+import { deflate, inflate } from './deflate.ts';
 import { FRAME_HEADER_BYTES, FRAME_PLAINTEXT_MAX, GCM_TAG_BYTES, type FrameOpener, type FrameSealer } from './frames.ts';
 import { utf8 } from './keys.ts';
 import { BEGUN_MAX, SendScheduler, TAKEN_AT_ONCE, TAKEN_MS, type Piece } from './send-scheduler.ts';
@@ -12,6 +13,11 @@ export const MESSAGE_MAX_BYTES = 4 * 1024 * 1024;
 export const PART_CHUNK_BYTES = 180 * 1024;
 const MAX_PARTS = Math.ceil(MESSAGE_MAX_BYTES / PART_CHUNK_BYTES);
 const KIND_JSON = 0;
+/**
+ * A packed message's first byte, which no JSON begins with; the message's JSON follows, deflated. It stands where the
+ * JSON would, in a frame or in parts. Sent only to a peer that listed a capability that says it reads one (`sub.light`).
+ */
+const PACKED = 1;
 /**
  * RW7, between two sides that both listed PACED_CAPABILITY: a message, or a part of one, whose frame goes when the
  * send scheduler says (send-scheduler.ts), so that parts of several come between one another:
@@ -120,6 +126,24 @@ export class Inbox {
   }
 }
 
+/** A message made ready to go packed (`packMessage`), which a channel sends as any. */
+export interface PackedMessage {
+  readonly t: string;
+  readonly packed: Uint8Array<ArrayBuffer>;
+}
+const isPacked = (message: ChannelMessage | PackedMessage): message is PackedMessage => message.packed instanceof Uint8Array;
+
+/** `message` deflated; the channel's bound is on what it inflates to, as the peer that reads it holds it to. */
+export async function packMessage(message: ChannelMessage): Promise<PackedMessage> {
+  const json = utf8(JSON.stringify(message));
+  if (json.length > MESSAGE_MAX_BYTES) throw new ChannelError('too-large');
+  const body = await deflate(json);
+  const packed = new Uint8Array(body.length + 1);
+  packed[0] = PACKED;
+  packed.set(body, 1);
+  return { t: message.t, packed };
+}
+
 export function closeQuietly(io: ByteDuplex, reason: string): void {
   try {
     io.close(reason);
@@ -142,6 +166,12 @@ function messageOf(bytes: Uint8Array): ChannelMessage | null {
   } catch {
     return null;
   }
+}
+
+// A packed message is held to what any is: its size, inflated, then its shape. The bound holds while it inflates.
+async function unpacked(bytes: Uint8Array): Promise<ChannelMessage | 'too-large' | null> {
+  const json = await inflate(Uint8Array.from(bytes.subarray(1)), MESSAGE_MAX_BYTES).catch(() => undefined);
+  return json === undefined ? null : json === null ? 'too-large' : messageOf(json);
 }
 
 function framed(json: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -221,11 +251,11 @@ export class SealedChannel implements Channel {
     );
   }
 
-  send(message: ChannelMessage, as?: SendAs): Promise<void> {
+  send(message: ChannelMessage | PackedMessage, as?: SendAs): Promise<void> {
     if (this.closed) return Promise.reject(new ChannelError('closed'));
     let json: Uint8Array<ArrayBuffer>;
     try {
-      json = utf8(JSON.stringify(message));
+      json = isPacked(message) ? message.packed : utf8(JSON.stringify(message));
     } catch {
       return Promise.reject(new ChannelError('malformed'));
     }
@@ -338,16 +368,25 @@ export class SealedChannel implements Channel {
     const { plaintext } = opened;
     if (plaintext[0] === KIND_PIECE && this.scheduler !== null) return this.piece(plaintext, bytes.length);
     if (plaintext.length === 0 || plaintext[0] !== KIND_JSON) return this.fail('kind');
-    const message = messageOf(plaintext.subarray(1));
-    if (message === null) return this.fail('malformed');
+    const message = await this.read(plaintext.subarray(1));
+    if (message === null) return;
     if (message.t === 'part') return this.part(message);
     if (message.t === 'took' && this.scheduler !== null) return isCount(message.bytes) && typeof message.at === 'number' ? this.scheduler.took(message.bytes, message.at) : this.fail('malformed');
     if (this.assembly !== null) return this.fail('malformed');
     this.deliver(message);
   }
 
+  /** A message's bytes read, packed or not; null once the channel ended on them (or meanwhile). */
+  private async read(bytes: Uint8Array): Promise<ChannelMessage | null> {
+    const message = bytes[0] === PACKED ? await unpacked(bytes) : messageOf(bytes);
+    if (this.closed) return null;
+    if (message !== null && message !== 'too-large') return message;
+    this.fail(message ?? 'malformed');
+    return null;
+  }
+
   /** RW7: one piece, of `size` bytes as it came: the message it ends is delivered, and what was read is said. */
-  private piece(frame: Uint8Array, size: number): void {
+  private async piece(frame: Uint8Array, size: number): Promise<void> {
     const view = new DataView(frame.buffer, frame.byteOffset, frame.length);
     if (frame.length < 9) return this.fail('malformed');
     const id = view.getUint32(1);
@@ -367,8 +406,9 @@ export class SealedChannel implements Channel {
     partial.bytes += bytes.length;
     if (partial.bytes === partial.whole.length) {
       this.partials.delete(id);
-      const message = messageOf(partial.whole);
-      if (message === null || message.t === 'part' || message.t === 'took' || message.t === 'close') return this.fail('malformed');
+      const message = await this.read(partial.whole);
+      if (message === null) return;
+      if (message.t === 'part' || message.t === 'took' || message.t === 'close') return this.fail('malformed');
       this.deliver(message);
     } else for (const listener of [...this.partListeners]) listener(partial.flow);
     this.took.read += size;
@@ -392,7 +432,7 @@ export class SealedChannel implements Channel {
     this.tookTimer = null;
   }
 
-  private part(message: ChannelMessage): void {
+  private async part(message: ChannelMessage): Promise<void> {
     const { id, index, count, data } = message;
     if (!isCount(id) || !isCount(index) || !isCount(count) || count < 2 || count > MAX_PARTS || typeof data !== 'string') return this.fail('malformed');
     if (this.assembly === null) {
@@ -419,8 +459,9 @@ export class SealedChannel implements Channel {
       whole.set(c, at);
       at += c.length;
     }
-    const joined = messageOf(whole);
-    if (joined === null || joined.t === 'part') return this.fail('malformed');
+    const joined = await this.read(whole);
+    if (joined === null) return;
+    if (joined.t === 'part') return this.fail('malformed');
     this.deliver(joined);
   }
 
