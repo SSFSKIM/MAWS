@@ -10,7 +10,8 @@ import { MessageUuidSchema } from '../graph/ids';
 // 7: each word to the person is told, not the newest alone (`words`). 8: a subagent's message to the person is one of the
 // session's, and their reply to it says that they were there. (6 was each of them alone, in the builds before they met.)
 // 9: an error is over once the agent answered again, whoever it answered, and a file not read to its start says so (`cut`).
-export const PERSON_FACTS_VERSION = 9;
+// 10: the newest answer to the person is told apart from what else was said to them (`answered`).
+export const PERSON_FACTS_VERSION = 10;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
@@ -21,6 +22,9 @@ export const PersonFactsSchema = z.strictObject({
   repliedAfter: z.string().nullable().optional(),
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
   addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or the answer that ended a turn of theirs
+  // The newest answer that ended a turn of theirs since that prompt, settled as `addressed` is: what a member of a team is
+  // raised for, where its messages are not (./place.ts). Absent: this file does not say, or an older build read it.
+  answered: MomentSchema.nullable().optional(),
   // Every such word since that prompt, oldest first, `addressed` the last of them; absent when there is none. Where the
   // prompt was a reply to one message (`repliedAfter`), those since the prompt before such replies. A message goes
   // by the id of the call that sent it, any other by its row's: a message can be read alone, on the Messages page, and the

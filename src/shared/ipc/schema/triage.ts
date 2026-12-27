@@ -34,6 +34,19 @@ export const commands = {
     output: z.strictObject({ entry: TriageEntrySchema.nullable(), undone: z.boolean() }),
     owner: 'machine',
   },
+  // A whole team at once (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Acts"): one write, all of them or none.
+  // `standing` as `triage.act`'s: one that holds already is left as it is, and is not among `entries`.
+  'triage.completeAll': {
+    input: z.strictObject({ sessions: z.array(z.strictObject({ session: SessionKeySchema, covers: CoversSchema, standing: RevisionSchema.nullable() })).min(1).max(1_000) }),
+    output: z.strictObject({ entries: z.array(TriageEntrySchema) }),
+    owner: 'machine',
+  },
+  // Takes that back, only while every one of these revisions is its session's last; otherwise nothing changes. `entries`: what holds now.
+  'triage.undoAll': {
+    input: z.strictObject({ acts: z.array(z.strictObject({ session: SessionKeySchema, revision: RevisionSchema })).min(1).max(1_000) }),
+    output: z.strictObject({ entries: z.array(TriageEntrySchema), undone: z.boolean() }),
+    owner: 'machine',
+  },
   // The sessions an earlier build hid until their next turn (`sidebar.hidden`): each snoozed until the person wakes it,
   // where nothing is kept of it yet, and only the first time any window asks (`taken`).
   'triage.takeHidden': { input: z.strictObject({ sessions: z.array(SessionKeySchema).max(5_000) }), output: z.strictObject({ taken: z.boolean() }), owner: 'machine' },

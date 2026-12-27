@@ -38,7 +38,12 @@ export interface PlaceInput {
   addressedAt: string | null;
   // `addressedAt` is an answer its turn may still go on from: while the session runs, up to `until` (null: for as long as
   // it runs), it is not said yet, and what was said `before` it holds.
-  answering?: { until: number | null; before: string | null };
+  answering?: { until: number | null; before: string | null; answeredBefore?: string | null };
+  // The newest answer to a prompt of the person's own, an answer its turn may go on from included; absent, not known.
+  answeredAt?: string | null;
+  // It works for another session, its team's lead: what it says of itself does not raise it, and is counted with its
+  // team (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "One rule still decides the place").
+  member?: boolean;
   promptAt: string | null;
   lookAt: string | null;
   running: boolean | null; // a turn, or background work; null, not known
@@ -118,8 +123,15 @@ export function placeOf(input: PlaceInput, now: number): Placed {
   const met = Math.max(ms(shown === undefined ? input.lookAt : shown.lookAt), prompted);
   const moved = triage?.state === 'open' ? ms(triage.covers.addressedAt) : Number.NEGATIVE_INFINITY;
   if (reminded > met) return placed('attention', { why: 'reminder', since: reminded, changesAt });
-  if (addressed > met && addressed > moved) return placed('attention', { why: 'addressed', since: addressed, changesAt });
+  if (addressed > met && addressed > moved && (input.member !== true || answerUnseen(input, goesOn, Math.max(met, moved)))) return placed('attention', { why: 'addressed', since: addressed, changesAt });
   return placed('working', { changesAt });
+}
+
+/** Whether an answer to the person's own prompt is among what a member said since `seen`; so it is where the facts do not say. */
+function answerUnseen({ answeredAt, answering, shown }: PlaceInput, goesOn: boolean, seen: number): boolean {
+  const answered = goesOn ? answering?.answeredBefore : answeredAt;
+  if (answered === undefined) return true;
+  return ms(answered) > seen && !(shown !== undefined && ms(answered) > shown.at);
 }
 
 /** What an act made with this in front of the person covers. A wake by hand covers nothing (`COVERS_NOTHING`). */
@@ -200,12 +212,14 @@ export function placeInputOf({ record, items, running, activeAt, triage, shown }
   // other sessions drive write past any bound, and each would stand here for good with nothing to show for it.
   const before = later(unreadWordAt(person, record.readAhead), person?.cut === true ? null : person?.unsure); // one read on the Messages page is no word unread
   const answerAt = person?.answer?.at ?? null;
+  const answeredBefore = person?.answered === undefined ? undefined : person.answered === null || record.readAhead?.includes(person.answered.uuid) === true ? null : person.answered.at;
   const addressedAt = person !== undefined ? later(before, answerAt) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
   // A terminal's own status tells a turn (`busy`) from the background command it left (`shell`); elsewhere they are one word
-  const answering = answerAt !== null && running === true && record.held?.state !== 'shell' && { until: record.held?.state === 'busy' ? null : ms(answerAt) + ANSWER_MS, before };
+  const answering = answerAt !== null && running === true && record.held?.state !== 'shell' && { until: record.held?.state === 'busy' ? null : ms(answerAt) + ANSWER_MS, before, answeredBefore };
   return {
     archived: record.archived, pinned: record.pinned, waits: waitsOf(items, record.held), errorAt, addressedAt, promptAt,
     lookAt, running, activeAt, triage, ...(shown && { shown }), ...(answering && { answering }),
+    ...(answeredBefore !== undefined && { answeredAt: later(answeredBefore, answerAt) }),
   };
 }
 

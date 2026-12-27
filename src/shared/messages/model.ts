@@ -63,13 +63,21 @@ export type MessagesRead = z.infer<typeof MessagesReadSchema>;
 // sminos has one project for every folder that is no repository. `id` names either, and is what a list and a mark ask by.
 export const InboxPlaceSchema = MessagesProjectSchema.extend({ folder: ProjectIdSchema.nullable() });
 export type InboxPlace = z.infer<typeof InboxPlaceSchema>;
-export const InboxOverviewSchema = z.strictObject({ projects: z.array(InboxPlaceSchema) }); // the last spoken first
+export const InboxOverviewSchema = z.strictObject({
+  projects: z.array(InboxPlaceSchema), // the last spoken first
+  // the sessions with something unread, by MAWS's bare record id: what a row, a team and a count over some of them say
+  sessions: z.array(z.strictObject({ app: z.string().min(1), project: z.string().min(1), unread: z.number().int().positive(), through: At })), // `through`: its newest
+});
 export type InboxOverview = z.infer<typeof InboxOverviewSchema>;
 // Two of them can be one row of the app's, so it asks for several at once; null is every one
 export const MessagesProjectsSchema = z.array(z.string().min(1).max(200)).max(1_000).nullable();
+// The messages of these sessions alone, or of every other: a list is parted before it is paged, so members of teams, however
+// much they say, never stand before a lead (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Messages")
+export const MessagesWithinSchema = z.strictObject({ sessions: z.array(z.string().min(1).max(200)).max(10_000), listed: z.boolean() });
+export type MessagesWithin = z.infer<typeof MessagesWithinSchema>;
 export const MessagesMarkSchema = z.union([
   z.strictObject({ ids: z.array(z.string().regex(/^[1-9]\d{0,15}$/)).min(1).max(READ_MAX) }),
-  z.strictObject({ projects: z.array(z.strictObject({ id: z.string().min(1).max(200), through: At })).min(1).max(1_000) }), // each up to the newest the window knew of it
+  z.strictObject({ projects: z.array(z.strictObject({ id: z.string().min(1).max(200), through: At })).min(1).max(1_000), within: MessagesWithinSchema.optional() }), // each up to the newest the window knew of it
 ]);
 export type MessagesMark = z.infer<typeof MessagesMarkSchema>;
 export type FiledMessage = ToldMessage & { project: string }; // the place's id

@@ -26,6 +26,13 @@ export interface SminosRow {
   charge: string; // what it works on
   first_joined?: string; // S1
   seat: { created?: string } | null;
+  // What the Fleet page reads beside them (docs/doperpowers/specs/2026-12-27-fleet-page-design.md). Each `_session` is the
+  // session that wrote the word, a seat's predecessor among them: it is shown only where that one may be seen.
+  channels?: string[]; // the channels it is in, by id; absent, in none or not said
+  summary?: { doing: string; made: string; next: string };
+  summary_at?: string; // when it was said, to the minute, reckoned from its age as the listing was read
+  summary_session?: string;
+  charge_session?: string;
 }
 
 export type PeerState = 'working' | 'idle' | 'waiting' | 'stopped' | 'ended';
@@ -74,6 +81,11 @@ export const SminosRowSchema = z.strictObject({
   charge: z.string(),
   first_joined: z.string().optional(),
   seat: z.strictObject({ created: z.string().optional() }).nullable(),
+  channels: z.array(z.string()).optional(),
+  summary: z.strictObject({ doing: z.string(), made: z.string(), next: z.string() }).optional(),
+  summary_at: z.string().optional(),
+  summary_session: z.string().optional(),
+  charge_session: z.string().optional(),
 }) satisfies z.ZodType<SminosRow>;
 
 export const PEERS_WHY = ['not-installed', 'too-old', 'failed', 'timeout', 'unreadable'] as const satisfies readonly PeersWhy[];
