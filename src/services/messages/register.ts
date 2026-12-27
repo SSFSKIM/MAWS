@@ -6,8 +6,17 @@ import type { PeersSender } from '../peers/send';
 import { createMessagesService, type MessagesService } from './service';
 
 /** Null, and every command refused, where the index is not to be had. */
-export function startMessages({ index, register, emit, sender }: { index: Index; register: ServicesBus['register']; emit: ServicesBus['emit']; sender?: Pick<PeersSender, 'send'> }): MessagesService | null {
-  const service = index.unavailable !== null ? null : createMessagesService({ index, show: (appSessionId) => emit('attention.showAsked', { appSessionId }), marked: () => emit('messages.changed', {}), send: sender?.send });
+export function startMessages({ index, register, emit, onEmitted, sender }: { index: Index; register: ServicesBus['register']; emit: ServicesBus['emit']; onEmitted: ServicesBus['onEmitted']; sender?: Pick<PeersSender, 'send'> }): MessagesService | null {
+  const onMoved = (listener: (soon: boolean) => void) => {
+    const offs = [
+      onEmitted('channel.changed', () => listener(true)),
+      onEmitted('messages.changed', () => listener(true)),
+      onEmitted('session.changed', () => listener(false)), // a look at it, its name, the conversation it goes on in
+      index.projects.onChange(() => listener(false)),
+    ];
+    return () => offs.forEach((off) => off());
+  };
+  const service = index.unavailable !== null ? null : createMessagesService({ index, show: (appSessionId) => emit('attention.showAsked', { appSessionId }), marked: () => emit('messages.changed', {}), send: sender?.send, onMoved });
   const served = (): MessagesService => {
     if (service === null) throw new Error(`The session index is unavailable: ${index.unavailable}`);
     return service;

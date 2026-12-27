@@ -62,6 +62,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: a question's push and a Send across a kill, with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/message-store.local.test.ts', // the hosted store's H5 M7: its acceptance with built mawsd daemons, the scripted words door and sminos's RL10 side, and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/inbox-store.local.test.ts', // the hosted Messages page's machine: its acceptance 6 to 11 with built mawsd daemons and their own index, the scripted words door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
   'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/question-app.local.test.ts', // the hosted store's H8 Q3: an answer to an offline Mac's question from the app's client, over the same
