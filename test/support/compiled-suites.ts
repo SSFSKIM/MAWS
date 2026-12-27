@@ -1,9 +1,10 @@
-// The renderer suites vitest's `renderer-compiled` project runs again under the React Compiler (P3-F, the tracker's
-// compiled-include row: the library's first Export of a kind never showed while its uncompiled hook suite passed). Every
-// component or hook suite of the `renderer` project: each `.tsx` suite, and each `.ts` suite that imports React,
-// React DOM or Testing Library's React (`renderHook`, `createElement`), under src/renderer and among main's DOM suites
-// that render renderer components; never the terminal's Node-run suites or the whole-app timing suites, which
-// `renderer-compiled-timing` takes. Read from the files when vitest loads its config, so a new suite needs no list.
+// The renderer suites vitest's `renderer-compiled` project runs under the React Compiler, as every build of the app and of
+// the desk's pages compiles them, in place of the `renderer` project (P3-F, the tracker's compiled-include row: the
+// library's first Export of a kind never showed while its uncompiled hook suite passed). Every component or hook suite
+// under src/renderer and among main's DOM suites that render renderer components: each `.tsx` suite, and each `.ts` suite
+// that imports React, React DOM or Testing Library's React (`renderHook`, `createElement`); never the terminal's Node-run
+// suites or the whole-app timing suites, which `renderer-compiled-timing` takes. Read from the files when vitest loads its
+// config, so a new suite needs no list.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
