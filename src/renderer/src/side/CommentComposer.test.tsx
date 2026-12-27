@@ -2,7 +2,7 @@
 // from the form it shares with the card (card/CommentCard.test.tsx): its toasts, its screenshot, a parent on another machine.
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 19): the sheet shows the card's
 // checkbox, "Send to main", its caption as its title; ticked, the comment goes through the session's port.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,14 +47,6 @@ const box = () => screen.getByRole('checkbox', { name: 'Send to main' }) as HTML
 // board ticket 815: the box's tip is its description; a fixed box keeps Tab, drawn aria-disabled
 const titleOf = (input: HTMLInputElement) => accessibleDescription(input);
 const fixed = (input: HTMLInputElement) => input.getAttribute('aria-disabled') === 'true';
-// the word cut (P432): Send keeps its word while it goes, busy, with a quiet spinner in it named by the wait's words
-const sendButton = () => screen.getByRole('button', { name: /^Send\b/ }) as HTMLButtonElement;
-async function expectSendWaiting(words: string) {
-  expect(sendButton().getAttribute('aria-busy')).toBe('true');
-  expect(sendButton().disabled).toBe(true);
-  expect(within(sendButton()).getByText('Send')).toBeTruthy();
-  expect(await within(sendButton()).findByRole('progressbar', { name: words })).toBeTruthy();
-}
 const descriptionOf = (element: Element) => document.getElementById(element.getAttribute('aria-describedby') ?? '')?.textContent ?? null;
 
 beforeEach(() => {
