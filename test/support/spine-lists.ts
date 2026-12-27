@@ -14,7 +14,7 @@ export const SPINE_COMMANDS = [
   'delivery.cancel', 'delivery.connect', 'delivery.deliver', 'delivery.receipts', 'delivery.send' /* P5 O7 M5c: on the machine */, 'delivery.status',
   // P5 O3-E M2 (docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, Interfaces §C, D4): the checkouts, the root's last
   // parts, interleaved here in sorted order
-  'fleet.keep', 'fleet.kept', 'fleet.stand', // the Fleet page: where the person put sessions, and what was written for them
+  'fleet.channels', 'fleet.keep', 'fleet.kept', 'fleet.press', 'fleet.pressed', 'fleet.stand', // the Fleet page: where the person put sessions, what was written for them, and sminos's channel door
   'files.admit', 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.grant', 'files.list', 'files.listOutside', 'files.openExternal', 'files.read', 'files.readOutside', 'files.readResolved', 'files.readUploads', 'files.reveal', 'files.unwatch', 'files.upload', 'files.watch', 'files.write', 'files.writeOutside', // UX wave U6e: files.grant, files.writeOutside; U6f: files.readOutside, files.listOutside, files.chooseOutside
   'git.branchCommits', 'git.branches', 'git.changesSince', 'git.commitDiff', 'git.diff', 'git.log', 'git.lsFiles', 'git.status', 'git.unwatch', 'git.watch', // UX wave U5b-2: the three reads
   'git.worktree.add', 'git.worktree.branch', 'git.worktree.deleteBranch', 'git.worktree.list', 'git.worktree.remove', 'git.worktree.status',
