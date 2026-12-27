@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // Older rows are paged in until a page adds a drawn row or none remain: an empty list cannot scroll, and a page of
 // records that draw nothing (attachments, progress) must not leave the reader stuck at the top.
 import { act, cleanup, renderHook } from '@testing-library/react';

@@ -32,3 +32,16 @@ it('a module’s cache key moves when a file an import could resolve to comes, g
   writeFileSync(at('deep/a.ts'), '');
   expect(key()).not.toBe(late);
 });
+
+it('an import of a folder by `.` or `..` moves the key with the folder’s index, and a module that globs has none', () => {
+  mkdirSync(join(dir, 'kind/deep'), { recursive: true });
+  writeFileSync(join(dir, 'kind/index.ts'), '');
+  const here = () => answersTo(join(dir, 'kind/view.ts'), "import { a } from '.';");
+  const above = () => answersTo(join(dir, 'kind/deep/view.ts'), "import { a } from '..';");
+  const before = [here(), above()];
+  renameSync(join(dir, 'kind/index.ts'), join(dir, 'kind/index.tsx'));
+  expect(here()).not.toBe(before[0]);
+  expect(above()).not.toBe(before[1]);
+
+  expect(answersTo(join(dir, 'view.ts'), "const ALL = import.meta.glob<string>('./*.html', { eager: true });")).toBe(false);
+});

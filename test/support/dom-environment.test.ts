@@ -3,7 +3,7 @@ import 'happy-dom'; // loaded here, not within the first case's time
 import { afterEach, expect, it, vi } from 'vitest';
 import environment from './dom-environment';
 
-type Page = Record<string, never> & { HTMLElement: { prototype: Record<string, unknown> }; Element: { prototype: Record<string, unknown> }; document: Document; setTimeout(run: () => void, ms: number): unknown; Uint8Array: unknown; MessageChannel: unknown };
+type Page = Record<string, never> & { HTMLElement: { prototype: Record<string, unknown> }; Element: { prototype: Record<string, unknown> }; document: { body: { childElementCount: number } }; setTimeout(run: () => void, ms: number): unknown; Uint8Array: unknown; MessageChannel: unknown };
 const open = async () => {
   const vm = await environment.setupVM!({});
   return { page: vm.getVmContext() as unknown as Page, close: () => vm.teardown() };

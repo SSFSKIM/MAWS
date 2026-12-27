@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // UX wave U2b, M5 (the execution document, §A "What a window draws", §E, A15): a session MAWS runs where the to-human mod
 // draws, over check 1's recordings. The seeded session the probe resumed is read by the file route, every site MAWS
 // asks is answered with what the engine answered the probe for the same ask, and the window is read as a person sees it:
