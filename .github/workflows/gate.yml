@@ -645,18 +645,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
+          apt: zsh # the shell suites start /bin/zsh, macOS's login shell
           renders: 'false' # vitest under Node and happy-dom; the browser and Electron suites are e2e's
       # The suites that read a build (the bundle guards, and those that run the built mawsd) need electron-vite's main and
-      # preloads only; static runs the whole `pnpm build`. zsh, macOS's login shell, which the shell suites start, is
-      # installed beside it, waiting on the network while the build computes; the pool's image and a Mac have it. Both end
-      # before the tests start: some of these suites skip themselves without the build or zsh.
-      - run: |
-          if ! command -v zsh >/dev/null; then
-            (sudo apt-get update -q -o Acquire::Retries=3 && sudo apt-get install -yq --no-install-recommends zsh) >"$RUNNER_TEMP/zsh.log" 2>&1 & zsh=$!
-          fi
-          .github/scripts/gate-run.sh 'built in|error' pnpm build:main-preload
-          if [[ -n ${zsh:-} ]]; then wait "$zsh" || { cat "$RUNNER_TEMP/zsh.log"; exit 1; }; fi
-          zsh --version
+      # preloads only; static runs the whole `pnpm build`.
+      - run: .github/scripts/gate-run.sh 'built in|error' pnpm build:main-preload
       # vitest's workers at the job's cores: on Linux `nproc`, a container's cpuset (`getconf` reports the host's cores
       # there and over-forks; Decision Log 35); macOS has no stock `nproc`.
       # MAWS_TEST_JUNIT: the run's JUnit report beside vitest's own output (vitest.config.ts), uploaded below for ci-kit's

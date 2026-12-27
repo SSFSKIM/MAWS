@@ -1,18 +1,21 @@
 # Vitest's module cache for the gate's hosted unit jobs (docs/doperpowers/plans/2026-10-14-gate-offload.md, Decision Log
 # 168): every module the unit suites load, transformed as gate.yml's `unit` would, saved in the Actions cache on master,
-# the one branch whose caches every `ci/` ref can restore. A push to master that changes nothing vitest transforms or is
-# configured by writes nothing. The cache is written from empty each time, so it holds what master's tree uses and no
-# more. No gate reads this job's result: a run that fails here leaves the last cache in place.
+# the one branch whose caches every `ci/` ref can restore. It is written four times a day, and at once when a landing
+# changes what every entry is keyed by. A landing between two writes costs a gate only the modules it changed; writing at
+# each would push the repository's other caches out of its 10 GB, at 140 MB a time. The cache is written from empty, so
+# it holds what master's tree uses and no more. No gate reads this job's result: a run that fails leaves the last cache.
 #
-# A job on a push to master, as the packs' (mawsd-packs.yml): the repository is public, so hosted Linux costs nothing.
+# A job on master, as the packs' (mawsd-packs.yml): the repository is public, so hosted Linux costs nothing.
 name: unit transforms
 
 on:
+  schedule:
+    - cron: '23 1,7,13,19 * * *'
   push:
     branches: [master]
-    paths: ['src/**', 'test/**', 'apps/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json', 'vitest.config.ts', '.github/actions/**', '.github/workflows/unit-transforms.yml']
+    paths: [pnpm-lock.yaml, package.json, 'apps/*/package.json', 'tsconfig*.json', 'apps/*/tsconfig*.json', vitest.config.ts, 'apps/*/vitest*.config.ts', 'test/support/compiled-suites.ts', 'test/support/resolution-key.ts', '.github/actions/unit-transforms/**', '.github/workflows/unit-transforms.yml']
 
-# One at a time; of the pushes that come while one runs, the last.
+# One at a time; of the landings that come while one runs, the last.
 concurrency:
   group: unit-transforms
   cancel-in-progress: false

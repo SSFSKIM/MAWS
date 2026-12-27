@@ -80,7 +80,7 @@ function keptTimers() {
   return { globals: { setTimeout: kept(setTimeout), setInterval: kept(setInterval), clearTimeout, clearInterval }, clear: () => handles.forEach((handle) => clearTimeout(handle)) };
 }
 
-export default {
+const environment: Environment = {
   name: 'happy-dom',
   viteEnvironment: 'client',
   setup: happy.setup.bind(happy),
@@ -104,4 +104,5 @@ export default {
       },
     };
   },
-} satisfies Environment;
+};
+export default environment;

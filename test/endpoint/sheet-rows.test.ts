@@ -310,8 +310,10 @@ describe('a put sent again (A7)', () => {
     expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000050']);
     // the same sealed bytes twice: refused by freshness before anything is read
     const once = a.putAction(S, [answer('desk-00000051')]);
-    expect((await a.act(once)).ack).toEqual({ state: 'accepted' });
+    const ran = await a.act(once);
+    expect(ran.ack).toEqual({ state: 'accepted' });
     expect((await a.act(once)).ack).toEqual({ state: 'refused', reason: 'replayed' });
+    await ran.done; // at the door before the next put: on a busy machine the two could arrive in either order
     // the same operation id with other lines: the ledger's conflict
     const other = await a.act(a.putAction(S, [answer('desk-00000052')], { opId: first.action.opId, opCreated: first.action.opCreated }));
     expect(other.ack).toEqual({ state: 'accepted' });
