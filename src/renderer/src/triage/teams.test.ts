@@ -26,7 +26,7 @@ function fleet(sessions: Record<string, { by?: string; former?: string[] } & Par
   const names = Object.entries(sessions);
   useSessions.setState({
     projects: new Map([ORCHARD, MILL].map((key, n) => [key, project(key, n, { name: key, directory: `/code/${n}` })])),
-    records: new Map(names.map(([name, { by: _by, former: _former, ...rest }]) => [id(name), record(id(name), { projectId: ORCHARD, person: facts(), lastSeen: { at: iso(-60) } as never, ...rest })])),
+    records: new Map(names.map(([name, { person = facts(), projectId = ORCHARD }]) => [id(name), record(id(name), { projectId, person, lastSeen: { at: iso(-60) } as never })])),
     digests: new Map(names.map(([name]) => [id(name), digest(id(name), { lastTurnEndedAt: iso(-30) })])),
   });
   useFleet.setState({

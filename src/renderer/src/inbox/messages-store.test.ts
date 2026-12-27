@@ -1,6 +1,6 @@
 // The window's messages: what stays where it is while it is read, and what becomes of a mark that did not arrive.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FiledMessage, MessageReply, MessagesList, InboxPlace, MessagesMark } from '@shared/messages/model';
+import type { FiledMessage, MessageReply, MessagesList, InboxOverview, MessagesMark } from '@shared/messages/model';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { connectInboxMessages, EVERY_MS, inboxReplies, MARK_AFTER_MS, openMessages, readAllMessages, SOON_MS, unreadIn, useInboxMessages, type MessageList } from './messages-store';
 
@@ -17,7 +17,8 @@ let list: MessageList;
 let release: () => void;
 
 const message = ({ id, project, unread }: (typeof told)[number]): FiledMessage => ({ id: String(id), project, unread, kind: 'message', session: { id: `s${id}`, app: null, title: `Session ${id}` }, at: at(id), text: `Message ${id}`, choices: [], answer: null, open: null });
-const overview = (): { projects: InboxPlace[] } => ({
+const overview = (): InboxOverview => ({
+  sessions: [],
   projects: [...new Set(told.map(({ project }) => project))].map((id) => {
     const own = told.filter(({ project }) => project === id);
     return { id, name: id, folder: null, unread: own.filter(({ unread }) => unread).length, lastAt: at(Math.max(...own.map((one) => one.id))), stamp: JSON.stringify(own) };

@@ -22,10 +22,9 @@ export const SOON_MS = 400;
 export const LOOKED_MS = 1_500;
 export const MARK_AFTER_MS = 600;
 
-export interface SessionUnread { unread: number; project: string; through: string } // `through`, its newest unread one
 export interface InboxMessages {
   projects: readonly InboxPlace[] | null; // null until the first answer
-  sessions: ReadonlyMap<AppSessionId, SessionUnread>; // those with something unread
+  sessions: ReadonlyMap<AppSessionId, number>; // how many are unread of each that has one
   trouble: boolean; // the last read was not had; what is known stays
 }
 export const useInboxMessages = create<InboxMessages>()(() => ({ projects: null, sessions: new Map(), trouble: false }));
@@ -214,8 +213,12 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
   const took = (overview: InboxOverview) => {
     const held = useInboxMessages.getState();
     const same = sameValue(held.projects, overview.projects);
-    const sessions = new Map(overview.sessions.map(({ app, ...told }) => [idOf(app, client.localMachine), told]));
-    const counted = sessions.size === held.sessions.size && [...sessions].every(([id, told]) => sameValue(held.sessions.get(id), told));
+    const sessions = new Map<AppSessionId, number>();
+    for (const { app, unread } of overview.sessions) {
+      const id = idOf(app, client.localMachine);
+      sessions.set(id, (sessions.get(id) ?? 0) + unread); // one that moved has some in either project
+    }
+    const counted = sessions.size === held.sessions.size && [...sessions].every(([id, unread]) => held.sessions.get(id) === unread);
     if (held.trouble || !same || !counted) useInboxMessages.setState({ projects: same ? held.projects : overview.projects, sessions: counted ? held.sessions : sessions, trouble: false });
     for (const list of [...lists]) list.refresh();
   };

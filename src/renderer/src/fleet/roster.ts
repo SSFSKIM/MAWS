@@ -35,9 +35,9 @@ export const membersOf = (of: Of, lead: AppSessionId): Ids => rosterOf(of).get(l
 
 const messagesStore = readable(useInboxMessages);
 /** How many messages of a session's the person has not read. */
-export const useUnread = (id: AppSessionId): number => useWhileShown(messagesStore, (s) => s.sessions.get(id)?.unread ?? 0);
+export const useUnread = (id: AppSessionId): number => useWhileShown(messagesStore, (s) => s.sessions.get(id) ?? 0);
 /** The same of the members of its team, together. */
 export function useTeamUnread(lead: AppSessionId): number {
   const members = useWhileShown(placesStore, (places) => membersOf(places.of, lead));
-  return useWhileShown(messagesStore, (s) => members.reduce((n, id) => n + (s.sessions.get(id)?.unread ?? 0), 0));
+  return useWhileShown(messagesStore, (s) => members.reduce((n, id) => n + (s.sessions.get(id) ?? 0), 0));
 }

@@ -67,7 +67,7 @@ beforeEach(() => {
     'sheet.list': { sessions: [{ session: MODEL.session, appSessionId: ASKS, title: null, live: true, seq: 1, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: T, unreadable: false }], door: { known: false } },
     'sheet.read': { model: MODEL, door: { known: false } },
     'attention.request': { event: REQUEST },
-    'messages.overview': { projects: [KEPT] },
+    'messages.overview': { projects: [KEPT], sessions: [] },
     'messages.list': ({ of }: { of: string }) => ({ messages: of === 'unread' ? [told] : [], more: false }),
   });
   window.maws = preloadOf(fake);
@@ -302,7 +302,7 @@ describe('the board in it', () => {
 
 it('does not say that nothing waits before it was read what does', async () => {
   for (const off of offs.splice(2)) off();
-  fake = fakeClient({ 'messages.overview': { projects: [] }, 'messages.list': { messages: [], more: false } });
+  fake = fakeClient({ 'messages.overview': { projects: [], sessions: [] }, 'messages.list': { messages: [], more: false } });
   offs.push(connectInboxMessages(fake.client, () => true));
   act(() => useTaskBoard.setState({ state: { on: false } }));
   await opened();
