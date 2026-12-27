@@ -4,7 +4,6 @@
 // card has the rest.
 import { useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { AppSessionId } from '@shared/graph/ids';
 import { actedAt } from '@shared/task-board/model';
 import { useInboxWaiting } from '../../inbox/waiting';
 import { ipc } from '../../ipc/client';
