@@ -344,7 +344,7 @@ export class IntentBook {
       case 'landed':
         if (rec.kind !== 'message') return this.#drop(rec);
         this.#stand(rec, { stands: 'landed', messageUuid: fate.messageUuid, queueId: fate.queueId, asking: false, hold: null, doubt: false });
-        if (rec.draft !== null) this.#saveSoon(false);
+        this.#saveSoon(false);
         this.#thin();
         return;
       case 'taken':
