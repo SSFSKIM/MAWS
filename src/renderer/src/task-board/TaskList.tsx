@@ -24,8 +24,13 @@
 // it could not read. A task the owner's done or decline waits on, or an applied one the copy does
 // not show yet, is drawn muted with its words in the place of its age and counts in no tab or heading (S6). A record too
 // large to send is a row of its title, under Blocking where it carries a notice (S13).
+//
+// The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Tasks"): a surface may draw the rows itself
+// (`rows`), handed every row of the shown tab in the view's order, the blocking first. The tabs, the search and the
+// filters then stand on one line, the filters and the sort behind one press, and all else that the list says, of what a
+// view hides, of a part, of an act that came second, stands as it does here.
 import { DropdownMenu, Tabs } from 'radix-ui';
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from 'react';
 import { copyBehind, unreadSince, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { TASK_MARK } from '@shared/task-board/counts';
 import { actedAt, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
@@ -33,8 +38,9 @@ import { refOfKey } from '@shared/task-board/presses';
 import { BOARD_CLASSES, changedAt, CLOSED_SORTS, OPEN_SORTS, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { listView, type Heading, type StubRow, type TaskRow } from './list-view';
 import { CopyAge } from '../sheet';
-import { NamedGlyph } from '../ui/glyph';
+import { GLYPH_BUTTON, NamedGlyph } from '../ui/glyph';
 import { QuietSpinner } from '../ui/spinner';
+import { FilterIcon } from '../ui/workspace-icons';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
 import type { BoardStub } from './parts';
@@ -80,6 +86,27 @@ export interface TaskListProps {
   onCloseNote(key: string): void;
   now: number;
   hubLine?: string | null; // H8: the hub cannot be used, which says how old every copy is, or why none is shown
+  rows?: ComponentType<ListRowsProps>; // the surface's own rows; absent: the board's, under their class headings
+}
+
+/** A row of the shown tab as a surface that draws the rows itself is handed it. */
+export interface DrawnRow {
+  key: string; // the task's key, which `onRow` takes
+  id: string;
+  title: string;
+  task: BoardTask | null; // null: a record too large to send, of which this is all there is
+  blocking: boolean;
+  machine: string | null; // its part's machine, null on a board of one
+  mac: string | null; // that machine's name, where it is not the surface's own and the list has more than one part's
+  waiting: boolean; // an act of the person's already closed it: it counts for nothing
+  status: { is: 'awaiting' | 'flag'; words: string } | null; // what stands of the person's own act on it
+}
+export interface ListRowsProps {
+  tab: BoardTab;
+  rows: readonly DrawnRow[];
+  now: number;
+  onRow(key: string): void;
+  narrowed: string; // moves whenever the person changes what the list shows
 }
 
 const ROW = 'flex w-full min-w-0 flex-col rounded-sm px-2 py-[7px] text-left leading-[18px] text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=true]:bg-bg-active';
@@ -341,12 +368,32 @@ function ClosedSecond({ task, now, mac = null }: { task: BoardTask; now: number;
   );
 }
 
+// One control's choices, the chosen one marked
+function Choices({ chosen, items, onChoose }: Pick<ViewControl, 'chosen' | 'items' | 'onChoose'>) {
+  const valueOf = (choice: string | null) => JSON.stringify(choice);
+  return (
+    <DropdownMenu.RadioGroup value={valueOf(chosen)} onValueChange={(value) => onChoose(items.find((item) => valueOf(item.choice) === value)?.choice ?? null)}>
+      {items.map((item) => (
+        <DropdownMenu.RadioItem key={valueOf(item.choice)} value={valueOf(item.choice)} className={ITEM}>
+          <span className="flex w-3 flex-none justify-center text-accent">
+            <DropdownMenu.ItemIndicator>
+              <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
+                <path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </DropdownMenu.ItemIndicator>
+          </span>
+          <span className="min-w-0 truncate">{item.label}</span>
+        </DropdownMenu.RadioItem>
+      ))}
+    </DropdownMenu.RadioGroup>
+  );
+}
+
 // One of the toolbar's menus: its trigger the control's name, or the value chosen in its place, and its items one choice
 // each, the chosen one marked. An item's value is its choice written as JSON, so "All" (null) and every name are apart.
 // `unchosen`: the control's words while it chooses nothing, where they are not its name (the machine filter's "All machines")
-function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; unchosen?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
-  const { control, name, chosen, label, unchosen, items, onChoose } = props;
-  const valueOf = (choice: string | null) => JSON.stringify(choice);
+function ViewMenu(props: ViewControl) {
+  const { control, name, chosen, label, unchosen, items } = props;
   const shown = label ?? (chosen === null ? (unchosen ?? name) : (items.find((item) => item.choice === chosen)?.label ?? chosen));
   return (
     <DropdownMenu.Root modal={false}>
@@ -356,33 +403,18 @@ function ViewMenu(props: { control: string; name: string; chosen: string | null;
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className={MENU}>
-          <DropdownMenu.RadioGroup value={valueOf(chosen)} onValueChange={(value) => onChoose(items.find((item) => valueOf(item.choice) === value)?.choice ?? null)}>
-            {items.map((item) => (
-              <DropdownMenu.RadioItem key={valueOf(item.choice)} value={valueOf(item.choice)} className={ITEM}>
-                <span className="flex w-3 flex-none justify-center text-accent">
-                  <DropdownMenu.ItemIndicator>
-                    <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
-                      <path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </DropdownMenu.ItemIndicator>
-                </span>
-                <span className="min-w-0 truncate">{item.label}</span>
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
+          <Choices {...props} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   );
 }
 
-// The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
-// tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
-// does not fit. A kept filter naming what no row has stays offered.
-// H7's KS2: with more than one part, the machine filter beside the three, "All machines" and then each by its name
-function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void; macs: readonly StoreMachine[] | null; machine: string | null; onMachine(machine: string | null): void }) {
-  const { tasks, set, view, onView, search, onSearch, macs, machine, onMachine } = props;
-  const tab = viewOf(props.tab);
+// The controls of the shown tab's view, in the toolbar's order, the sort last
+interface ViewControl { control: string; name: string; chosen: string | null; label?: string; unchosen?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }
+interface ViewProps { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void; macs: readonly StoreMachine[] | null; machine: string | null; onMachine(machine: string | null): void }
+function controlsOf({ tab: shown, tasks, set, view, onView, macs, machine, onMachine }: ViewProps): { filters: ViewControl[]; sort: ViewControl } {
+  const tab = viewOf(shown);
   const { filters } = view[tab];
   const options = optionsOf(tasks);
   const named = (names: string[], chosen: string | null) => [{ choice: null, label: W.all }, ...[...names, ...(chosen !== null && !names.includes(chosen) ? [chosen] : [])].map((choice) => ({ choice, label: choice }))];
@@ -393,6 +425,76 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
     if (chosen === undefined) return;
     onView(tab === 'open' ? { ...view, open: { ...view.open, sort: chosen as OpenSort } } : { ...view, closed: { ...view.closed, sort: chosen as ClosedSort } });
   };
+  return {
+    filters: [
+      { control: 'project', name: W.project, chosen: filters.project, items: named(options.projects, filters.project), onChoose: (project) => onView(withFilters(view, tab, { project })) },
+      {
+        control: 'class',
+        name: W.priority,
+        chosen: filters.class,
+        items: [{ choice: null, label: W.all }, ...BOARD_CLASSES.map((choice) => ({ choice, label: W.classes[choice] }))],
+        onChoose: (choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null })),
+      },
+      { control: 'tag', name: W.tag, chosen: filters.tag, items: named(options.tags, filters.tag), onChoose: (tag) => onView(withFilters(view, tab, { tag })) },
+      ...(macs === null ? [] : [{ control: 'machine', name: W.machine, unchosen: W.allMachines, chosen: machine, items: [{ choice: null, label: W.allMachines }, ...macs.map((mac) => ({ choice: mac.ref, label: mac.name }))], onChoose: onMachine }]),
+    ],
+    sort: { control: 'sort', name: W.sort(''), chosen: sort, label: W.sort(W.sorts[sort]), items: sorts.map((choice) => ({ choice, label: W.sorts[choice] })), onChoose: sorted },
+  };
+}
+
+// The Fleet page's: the search, and the controls behind one press, which reads as pressed while a filter narrows the list
+function QuietToolbar(props: ViewProps) {
+  const { search, onSearch } = props;
+  const { filters, sort } = controlsOf(props);
+  const chosen = filters.some((filter) => filter.chosen !== null);
+  return (
+    <div data-task-toolbar="" className="ml-auto flex min-w-0 items-center gap-1">
+      <input
+        type="search"
+        aria-label={W.searchName}
+        placeholder={W.search}
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
+        className="h-7 w-52 min-w-20 shrink rounded-sm border border-border bg-bg-raised px-2 text-ui text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+      />
+      <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Trigger asChild>
+          <NamedGlyph label={W.viewMenu} data-task-views="" data-chosen={chosen ? '' : undefined} className={`${GLYPH_BUTTON} data-[state=open]:bg-bg-active ${chosen ? 'text-accent' : ''}`}>
+            <FilterIcon className="size-3.5" />
+          </NamedGlyph>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+            {[...filters, sort].map((each) => (
+              <DropdownMenu.Sub key={each.control}>
+                <DropdownMenu.SubTrigger data-task-view={each.control} data-chosen={each.chosen === null ? undefined : ''} className={`${ITEM} data-[state=open]:bg-bg-hover`}>
+                  <span className="flex-1">{each.control === 'sort' ? W.sortBy : each.name}</span>
+                  <span className={`max-w-36 truncate pl-4 text-ui-sm ${each.chosen === null || each === sort ? 'text-fg-faint' : 'text-accent'}`}>{each.items.find((item) => item.choice === each.chosen)?.label}</span>
+                  <span aria-hidden="true" className="text-fg-faint">
+                    ›
+                  </span>
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.SubContent sideOffset={4} className={MENU}>
+                    <Choices {...each} />
+                  </DropdownMenu.SubContent>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Sub>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
+  );
+}
+
+// The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
+// tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
+// does not fit. A kept filter naming what no row has stays offered.
+// H7's KS2: with more than one part, the machine filter beside the three, "All machines" and then each by its name
+function Toolbar(props: ViewProps) {
+  const { search, onSearch } = props;
+  const { filters, sort } = controlsOf(props);
   return (
     <div data-task-toolbar="" className="flex flex-none flex-col gap-0.5 px-2 pb-0.5">
       <div data-task-toolbar-row="search" className="flex h-7 items-center">
@@ -406,19 +508,12 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
         />
       </div>
       <div data-task-toolbar-row="views" className="flex min-w-0 flex-wrap items-center">
-        <ViewMenu control="project" name={W.project} chosen={filters.project} items={named(options.projects, filters.project)} onChoose={(project) => onView(withFilters(view, tab, { project }))} />
-        <ViewMenu
-          control="class"
-          name={W.priority}
-          chosen={filters.class}
-          items={[{ choice: null, label: W.all }, ...BOARD_CLASSES.map((choice) => ({ choice, label: W.classes[choice] }))]}
-          onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
-        />
-        <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
-        {macs !== null && <ViewMenu control="machine" name={W.machine} unchosen={W.allMachines} chosen={machine} items={[{ choice: null, label: W.allMachines }, ...macs.map((mac) => ({ choice: mac.ref, label: mac.name }))]} onChoose={onMachine} />}
+        {filters.map((filter) => (
+          <ViewMenu key={filter.control} {...filter} />
+        ))}
         {/* at the row's end, or on a line of its own when the row is full */}
         <span className="ml-auto flex min-w-0 max-w-full">
-          <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
+          <ViewMenu {...sort} />
         </span>
       </div>
     </div>
@@ -520,7 +615,7 @@ export function behindOf(mac: string, copy: PartCopy, now: number, place: 'list'
 }
 
 export function TaskList(props: TaskListProps) {
-  const { parts, machine = null, onMachine = () => {}, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now, hubLine = null } = props;
+  const { parts, machine = null, onMachine = () => {}, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now, hubLine = null, rows: Rows } = props;
   const many = parts.length > 1;
   const macs = many ? parts.flatMap((part) => (part.machine === null ? [] : [part.machine])) : null;
   const shown = listView(parts, view, search, machine); // every row and number of the three tabs, once
@@ -572,6 +667,16 @@ export function TaskList(props: TaskListProps) {
     return copy !== null && (hubLine !== null || copyBehind(copy, now));
   };
 
+  // The rows as a surface that draws them itself is handed them
+  const taskOf = (row: TaskRow): DrawnRow => {
+    const part = parts[row.part]!;
+    const status = statusOf(row);
+    return { key: row.key, id: row.task.id, title: row.task.title, task: row.task, blocking: row.task.class === 'blocking', machine: part.machine?.ref ?? null, mac: part.home === true ? null : macOf(row), waiting: row.awaiting !== null, status: status === null ? null : { is: status.is, words: status.words.lead + status.words.mac + status.words.tail } };
+  };
+  const stubOf = ({ key, stub, part }: StubRow): DrawnRow => ({ key, id: stub.id, title: stub.title, task: null, blocking: stub.blocking, machine: parts[part]!.machine?.ref ?? null, mac: parts[part]!.home === true ? null : macOf({ part }), waiting: false, status: null });
+  const inOrder = (view: typeof tabView): DrawnRow[] => [...view.headings.flatMap((heading) => [...heading.rows.map(taskOf), ...heading.stubs.map(stubOf)]), ...view.rows.map(taskOf), ...view.loose.map(stubOf)];
+  const ownRows = Rows === undefined ? null : (drawn: typeof tabView) => <Rows tab={tab} rows={inOrder(drawn)} now={now} onRow={onRow} narrowed={JSON.stringify([view[viewOf(tab)].filters, search, machine])} />;
+
   const headingsOf = (headings: readonly Heading[]) =>
     headings.map((heading) => (
       <section key={heading.class} className="flex min-w-0 flex-col" data-task-group={heading.class}>
@@ -604,6 +709,7 @@ export function TaskList(props: TaskListProps) {
     const { open } = shown;
     if (!open.read && open.total === 0) return notRead((part) => part.board, (part) => part.trouble);
     if (open.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty(parts.some((part) => part.machine !== null))} second={W.emptyNote} />;
+    if (ownRows !== null) return ownRows(open);
     return (
       <>
         {headingsOf(open.headings)}
@@ -628,7 +734,7 @@ export function TaskList(props: TaskListProps) {
     const tabbed = shown.laterTab;
     if (!tabbed.read) return notRead((part) => part.board, (part) => part.trouble);
     if (tabbed.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="none-deferred" first={W.nothingDeferred} />;
-    return headingsOf(tabbed.headings);
+    return ownRows === null ? headingsOf(tabbed.headings) : ownRows(tabbed);
   };
 
   const closedTroubles = parts.flatMap((part) => (part.closedTrouble !== null && part.closed !== null ? [part.closedTrouble] : []));
@@ -648,6 +754,8 @@ export function TaskList(props: TaskListProps) {
           ) : (
             <InPlace note="no-closed" first={W.noClosed} />
           )
+        ) : ownRows !== null ? (
+          ownRows(closed)
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
             {closed.rows.map((row) => rowOf(row, <ClosedSecond task={row.task} now={now} mac={macOf(row)} />))}
@@ -668,15 +776,21 @@ export function TaskList(props: TaskListProps) {
     return part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [];
   });
 
+  // a tab with a read, or with rows or stubs known without one (a part's stubs, its Closed unread)
+  const controlled = tabView.read || tabView.total > 0;
+  const controls: ViewProps = { tab, tasks: tabView.options, set: tabView.set, view, onView, search, onSearch, macs, machine, onMachine };
+  const panel = ownRows === null ? PANEL : `${PANEL} px-4! pt-1`;
+
   return (
     <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" style={idColumn(parts)} data-task-list="">
-      <div className="flex h-10 flex-none items-center gap-0.5 px-2">
+      <div className={ownRows === null ? 'flex h-10 flex-none items-center gap-0.5 px-2' : 'flex flex-none flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-2.5 pb-1.5'}>
         {/* `onClick`: Radix tells no change for a press of the tab already shown, and that press is the person's choice too:
             it holds where the chosen card, read after it, would have shown its own tab (MAWS ticket 1069) */}
         <Tabs.List aria-label={W.tabs} className="flex items-center gap-0.5">
           <Tabs.Trigger value="open" className={TAB} onClick={() => onTab('open')}>
             {W.open}
-            {(shown.open.read || shown.open.total > 0) && <span className="text-fg-muted tabular-nums">{shown.open.count}</span>}
+            {/* the Fleet page's bar has this count over its own rows */}
+            {ownRows === null && (shown.open.read || shown.open.total > 0) && <span className="text-fg-muted tabular-nums">{shown.open.count}</span>}
           </Tabs.Trigger>
           {later && (
             <Tabs.Trigger value="later" className={TAB} onClick={() => onTab('later')}>
@@ -688,16 +802,16 @@ export function TaskList(props: TaskListProps) {
             {W.closed}
           </Tabs.Trigger>
         </Tabs.List>
+        {ownRows !== null && controlled && <QuietToolbar {...controls} />}
       </div>
-      {/* a tab with a read, or with rows or stubs known without one (a part's stubs, its Closed unread) */}
-      {(tabView.read || tabView.total > 0) && (
+      {controlled && (
         <>
-          <Toolbar tab={tab} tasks={tabView.options} set={tabView.set} view={view} onView={onView} search={search} onSearch={onSearch} macs={macs} machine={machine} onMachine={onMachine} />
+          {ownRows === null && <Toolbar {...controls} />}
           {tabView.shown < tabView.total && <Hidden shown={tabView.shown} total={tabView.total} blocking={tabView.blockingHidden} onShowAll={tabView.shown > 0 ? showAll : null} />}
         </>
       )}
       {(second.length > 0 || troubled.length > 0 || heads.length > 0 || hubLine !== null) && (
-        <div className="flex flex-none flex-col gap-1.5 px-4 pt-0.5 pb-2">
+        <div className={`flex flex-none flex-col gap-1.5 px-4 pt-0.5 pb-2 ${ownRows === null ? '' : 'max-w-[640px]'}`}>
           {hubLine !== null && (
             <p role="status" data-task-hub="" className="m-0 text-ui-sm text-fg-muted">
               {hubLine}
@@ -727,15 +841,15 @@ export function TaskList(props: TaskListProps) {
           ))}
         </div>
       )}
-      <Tabs.Content value="open" className={PANEL}>
+      <Tabs.Content value="open" className={panel}>
         {openList()}
       </Tabs.Content>
       {later && (
-        <Tabs.Content value="later" className={PANEL}>
+        <Tabs.Content value="later" className={panel}>
           {laterList()}
         </Tabs.Content>
       )}
-      <Tabs.Content value="closed" className={PANEL}>
+      <Tabs.Content value="closed" className={panel}>
         {closedList()}
       </Tabs.Content>
       {feet.length > 0 && (

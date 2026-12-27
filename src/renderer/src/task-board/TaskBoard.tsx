@@ -47,7 +47,12 @@
 // and Send again are the host's `cancel` and `again`, and change nothing of the memory by themselves. Each answered press
 // is folded once, by its mark, at the first render that finds it answered, whichever card is chosen (memory.ts's `fold`).
 // A `seen` is a press of its own (S11): once a viewing, kept at once whatever the hub answers, and never drawn or folded.
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+//
+// The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Tasks"): a surface may lay the board out itself
+// (`layout`), the list as it likes and the card over it. The list then stays at the tab the person left it at, whatever
+// task an address opens, and the card is put away once an act that settles the task, or defers it, was taken: by the door,
+// or by a store's hub. One that was not taken leaves the card open, which says why.
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { checkAttached } from '@shared/attached-files/stage';
 import { copyBehind, type PartCopy, type StoreMachine, type StorePress } from '@shared/store-host/host';
 import { isDeferred, showsLater, type BoardActLine, type BoardActResult, type BoardRead, type BoardTask } from '@shared/task-board/model';
@@ -56,10 +61,10 @@ import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import { appliedInCopy, drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, dayBack, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, dayBack, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { keyRef, type BoardPart, type BoardPartsProps, type BoardStub, type TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
-import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
+import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, type TaskListProps, FLAG_RANK } from './TaskList';
 import { cutTo } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
@@ -92,7 +97,7 @@ export interface OneBoardProps {
   // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
   pairing?(): number;
   left?: LeftStore; // as `BoardPartsProps.left`
-  wideFrom?: number; // as `BoardPartsProps.wideFrom`
+  layout?: BoardLayout; // as `BoardPartsProps.layout`
   // never given: it tells the union's two members apart, so a mount of one board, which names no `parts`, types its
   // callbacks (`onChoose`, `hrefOf`) as this member's without an annotation of its own
   parts?: never;
@@ -103,11 +108,22 @@ export interface ListLeft { picked: { tab: BoardTab; chosen: string | null } | n
 /** Where a surface that takes the board away and draws it again keeps that; none: each mount starts anew. */
 export interface LeftStore { getState(): ListLeft; setState(left: ListLeft): void }
 
+/** What a surface that lays the board out itself draws (`layout`). */
+export interface BoardLayoutProps {
+  list: TaskListProps;
+  chosen: string | null; // the chosen task's key
+  card: ReactNode; // its card, or what stands in its place while it is not read; null with none chosen
+  title: string | null; // the chosen task's, once it is read
+  onClose(): void; // the card is put away
+}
+export type BoardLayout = ComponentType<BoardLayoutProps>;
+
 /** The board's props: one board, or several machines' parts (H7's S12). */
 export type TaskBoardProps = OneBoardProps | BoardPartsProps;
 
 const CANNOT = new Set(['not-installed', 'not-runnable', 'old-sminos']);
 const appliedFor = (result: BoardActResult, key: string) => result.ok && result.verdicts.some((verdict) => verdict.key === key && verdict.verdict === 'applied');
+const PUTS_AWAY: ReadonlySet<string> = new Set(['done', 'decline', 'dismiss', 'defer']); // the acts after which nothing is left to do on a task
 const NO_STUBS: readonly BoardStub[] = [];
 const NO_PRESSES: readonly StorePress<BoardActLine>[] = [];
 /** What the board throws where a mount's `onMemory` did not apply an update before it returned (a `useState` setter). */
@@ -122,7 +138,7 @@ type Part = Omit<BoardPart, 'machine' | 'trouble' | 'closedTrouble' | 'unread'> 
 const holdsAny = ({ board, closed, stubs }: Part): boolean => (board?.ok === true && board.board.tasks.length > 0) || (closed?.ok === true && closed.board.tasks.length > 0) || stubs.length > 0;
 
 // The board's own width, measured where it lays out; wide until measured
-function useWide(from: number): [RefObject<HTMLDivElement | null>, boolean] {
+function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -135,7 +151,7 @@ function useWide(from: number): [RefObject<HTMLDivElement | null>, boolean] {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width === null || width >= from];
+  return [ref, width === null || width >= BOARD_WIDE_PX];
 }
 
 function useNow(): number {
@@ -155,7 +171,7 @@ function partCannot(machine: StoreMachine | null, copy: PartCopy | null): string
 
 export function TaskBoard(props: TaskBoardProps) {
   const many = props.parts !== undefined;
-  const { view, onView, memory, onMemory, onClosedShown } = props;
+  const { view, onView, memory, onMemory, onClosedShown, layout: Layout } = props;
   const hub = many ? (props.hub ?? null) : null;
   const tells = many && props.tellsRefusals === true;
   const parts: readonly Part[] = many
@@ -175,7 +191,7 @@ export function TaskBoard(props: TaskBoardProps) {
   };
   const idOf = (key: string) => refOfKey(key).task;
 
-  const [ref, wide] = useWide(props.wideFrom ?? BOARD_WIDE_PX);
+  const [ref, wide] = useWide();
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
   // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen
@@ -212,7 +228,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const later = parts.some((part) => showsLater(part.board));
   // a task chosen by an address and deferred is shown under Later (K52), where the board drawn has that tab
   const shownTab: BoardTab =
-    picked !== null && picked.chosen === chosen ? picked.tab : chosenTask !== null && chosenTask.state !== 'open' ? 'closed' : chosenTask !== null && later && isDeferred(chosenTask) ? 'later' : (picked?.tab ?? 'open');
+    Layout !== undefined ? (picked?.tab ?? 'open') : picked !== null && picked.chosen === chosen ? picked.tab : chosenTask !== null && chosenTask.state !== 'open' ? 'closed' : chosenTask !== null && later && isDeferred(chosenTask) ? 'later' : (picked?.tab ?? 'open');
   const tab: BoardTab = shownTab === 'later' && !later ? 'open' : shownTab;
   const showTab = (next: BoardTab) => setPicked({ tab: next, chosen });
 
@@ -301,6 +317,11 @@ export function TaskBoard(props: TaskBoardProps) {
     see(key, from);
   }
 
+  // An act the surface's own layout puts the card away after: only the viewing it was pressed in
+  function settled(key: string, line: BoardActLine, during: number): void {
+    if (Layout !== undefined && PUTS_AWAY.has(line.act) && viewings.current === during && viewed.current === key) onChoose(null);
+  }
+
   // A line this board claimed in the memory under the task's key (its pending line, `sending`), sent through the host
   // of the part the key names: a door's act, or a store's press
   async function send(key: string, line: BoardActLine): Promise<void> {
@@ -308,6 +329,7 @@ export function TaskBoard(props: TaskBoardProps) {
     if (part === undefined) return;
     const { host } = part;
     const pairedAt = epoch(part);
+    const during = viewings.current;
     // a line with files goes only over a connection that takes them (Y35): held, it waits under its key as it was
     if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key, key));
     if (isStore(host)) return sendPress(key, part, host, line);
@@ -318,6 +340,7 @@ export function TaskBoard(props: TaskBoardProps) {
     // what the door said, kept with the draft in the surface's memory, whichever board, if any, is mounted by then
     onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, !result.ok && CANNOT.has(result.why), key));
     if (result.ok) onActed(key);
+    if (verdictFor(result, line.key)?.verdict === 'applied') settled(key, line, during);
   }
 
   // H7's M3: a line pressed at a store's hub. Recorded, or of unknown arrival, the pending act ends and what the line
@@ -326,9 +349,13 @@ export function TaskBoard(props: TaskBoardProps) {
   // hub's words are the task's trouble
   async function sendPress(key: string, part: Part, host: StoreBoardHost, line: BoardActLine): Promise<void> {
     const pairedAt = epoch(part);
+    const during = viewings.current;
     const sent = await host.press(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
-    if (sent.sent !== 'no') return onMemory((current) => recorded(current, line.key, key));
+    if (sent.sent !== 'no') {
+      onMemory((current) => recorded(current, line.key, key));
+      return sent.sent === 'recorded' ? settled(key, line, during) : undefined;
+    }
     const result: BoardActResult = { ok: false, why: 'refused', message: sent.message };
     onMemory((current) => dayBack(actTrouble(answered(current, line.key, result, key), line, result, false, key), key, line));
   }
@@ -540,11 +567,11 @@ export function TaskBoard(props: TaskBoardProps) {
     const { board, trouble, host } = part;
     if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask(part.machine?.name ?? null)}</p>;
     if (chosenCard !== null && 'trouble' in chosenCard) return <ReadNote trouble={chosenCard.trouble} />;
-    if (chosenCard !== null && 'stub' in chosenCard) return <StubCard stub={chosenCard.stub} mac={part.machine?.name ?? null} behind={behindOfPart(part)} label={labelOf(part)} />;
+    if (chosenCard !== null && 'stub' in chosenCard) return <StubCard stub={chosenCard.stub} mac={part.machine?.name ?? null} behind={behindOfPart(part)} label={labelOf(part)} popup={Layout !== undefined} />;
     if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;
     if (chosenCard === null) {
       // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
-      if (wide) return null;
+      if (wide && Layout === undefined) return null;
       if (board !== null && !board.ok) return <ReadNote read={board} />;
       return board !== null ? null : trouble !== null ? <ReadNote trouble={trouble} /> : <Reading />;
     }
@@ -556,9 +583,10 @@ export function TaskBoard(props: TaskBoardProps) {
     const cannot = failed?.cannot ? failed.message : (partCannot(part.machine, part.copy) ?? boardCannot);
     const machineRef = part.machine?.ref ?? null; // a press's mark is its machine's and its key (S4)
     return (
-      <div className="min-w-0" onPointerDownCapture={() => see(key, memory)} onKeyDownCapture={() => see(key, memory)}>
+      <div className={Layout === undefined ? 'min-w-0' : 'flex min-h-0 min-w-0 flex-1 flex-col'} onPointerDownCapture={() => see(key, memory)} onKeyDownCapture={() => see(key, memory)}>
         <TaskCard
           scope={key}
+          popup={Layout !== undefined}
           task={task}
           memory={kept}
           host={host}
@@ -593,39 +621,41 @@ export function TaskBoard(props: TaskBoardProps) {
           onAgain={() => resend(key)}
           onAttach={(file, name) => void attachFile(key, file, name)}
           onDetach={(ref) => onMemory((current) => detach(current, key, ref))}
-          onTag={(tag) => onView(withFilters(view, tab, { tag }))}
+          onTag={(tag) => {
+            onView(withFilters(view, tab, { tag }));
+            if (Layout !== undefined) onChoose(null); // the list it narrows is under the card
+          }}
         />
       </div>
     );
   };
 
-  const list = (
-    <TaskList
-      parts={listParts}
-      machine={many ? props.machine : null}
-      onMachine={many ? props.onMachine : undefined}
-      tab={tab}
-      onTab={showTab}
-      view={view}
-      onView={onView}
-      search={search}
-      onSearch={setSearch}
-      chosen={chosen}
-      onRow={chooseRow}
-      hrefOf={hrefOf}
-      hubLine={hub?.list ?? null}
-      second={tells ? memory.second.filter((note) => refOfKey(note.task).machine === null) : memory.second}
-      onCloseNote={(key) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== key) }))}
-      now={now}
-    />
-  );
+  const list: TaskListProps = {
+    parts: listParts,
+    machine: many ? props.machine : null,
+    onMachine: many ? props.onMachine : undefined,
+    tab,
+    onTab: showTab,
+    view,
+    onView,
+    search,
+    onSearch: setSearch,
+    chosen,
+    onRow: chooseRow,
+    hrefOf,
+    hubLine: hub?.list ?? null,
+    second: tells ? memory.second.filter((note) => refOfKey(note.task).machine === null) : memory.second,
+    onCloseNote: (key) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== key) })),
+    now,
+  };
+  if (Layout !== undefined) return <Layout list={list} chosen={chosen} card={cardView()} title={chosenTask?.title ?? (chosenCard !== null && chosenCard !== 'none' && 'stub' in chosenCard ? chosenCard.stub.title : null)} onClose={() => onChoose(null)} />;
 
   // The list and the card each keep their place among the board's children whether it is wide or narrow, so a width
   // crossing the line between them restyles the card and does not mount it again (its pictures, frames and the scroll
   // inside it are kept)
   return (
     <div ref={ref} data-task-board={wide ? 'wide' : 'narrow'} className="flex min-h-0 min-w-0 flex-1 bg-bg text-ui text-fg">
-      {(wide || chosen === null) && <div className={wide ? 'flex min-h-0 w-[340px] flex-none flex-col border-r border-border' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{list}</div>}
+      {(wide || chosen === null) && <div className={wide ? 'flex min-h-0 w-[340px] flex-none flex-col border-r border-border' : 'flex min-h-0 min-w-0 flex-1 flex-col'}><TaskList {...list} /></div>}
       {(wide || chosen !== null) && (
         <div className={wide ? 'flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-3'}>
           {chosen === null && parts.some(holdsAny) && <p className="m-auto text-fg-muted">{W.choose}</p>}
