@@ -211,9 +211,9 @@ export function startFleet(deps: FleetDeps): { stop(): void } {
     const second = await send();
     return second.ok && second.value.is !== 'refused' ? second.value : { is: 'unknown', words: FLEET_WORDS.lost };
   });
-  deps.register('fleet.fate', async ({ session, line }, { target }) => {
+  deps.register('fleet.fate', async ({ line }, { target }) => {
     if (target !== local) return refused(FLEET_WORDS.anotherMac);
-    const answer = await deps.invoke('fleet.pressed', { session, line });
+    const answer = await deps.invoke('fleet.pressed', { line });
     return answer.ok ? answer.value : { is: 'passed', words: FLEET_WORDS.pending };
   });
 

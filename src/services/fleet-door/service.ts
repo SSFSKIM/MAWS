@@ -51,7 +51,7 @@ export interface FleetDoorDeps {
 
 export interface FleetDoor {
   press(input: Line): Promise<ChannelOutcome>;
-  pressed(input: Line): Promise<ChannelOutcome>;
+  pressed(input: Pick<Line, 'line'>): Promise<ChannelOutcome>;
   channels(input: { ids: string[] }): Promise<CommandOutput<'fleet.channels'>>;
 }
 
@@ -109,7 +109,7 @@ export function createFleetDoor({ channels, peers, runs }: FleetDoorDeps): Fleet
     return { is: 'unknown', words: W.lost };
   }
 
-  async function pressed({ line }: Line): Promise<ChannelOutcome> {
+  async function pressed({ line }: Pick<Line, 'line'>): Promise<ChannelOutcome> {
     const id = requests.get(line.key);
     if (id === undefined) return { is: 'unknown', words: W.forgotten };
     const read = await channels.show(line.channel);

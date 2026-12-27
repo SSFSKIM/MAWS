@@ -2,10 +2,12 @@
 // acceptance 3). The door is a stand-in that keeps its verdicts by key, as sminos's does.
 import { describe, expect, it } from 'vitest';
 import type { FleetActRun, FleetDoorSet } from '@shared/fleet/source';
-import type { ListingRead } from '../peers/service';
-import { cid, row, sid, tid } from '../../../test/endpoint/fleet-support';
+import type { RawRow } from '../peers/service';
 import { createFleetDoor } from './service';
 
+const id = (head: string) => (n: number) => `${head}-8000-${String(n).padStart(12, '0')}`;
+const [sid, tid, cid] = [id('5e550000-0000-4000'), id('7d000000-0000-4000'), id('c0ffee00-0000-8000')];
+const row = (n: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({ session: sid(n), thread: tid(n), local: true, state: 'idle', former: [], ...over });
 const KEY = '11111111-0000-4000-8000-000000000001';
 const REQUEST = 'a'.repeat(32);
 const press = (over: { op?: 'join' | 'leave'; session?: string } = {}) => ({ session: over.session ?? sid(1), line: { op: over.op ?? ('join' as const), channel: cid(7), key: KEY } });
@@ -39,7 +41,7 @@ function scene(rows: Record<string, unknown>[] = [row(1)]) {
         return { started: true, timedOut: false, code: 0, stdout: `${kept.get(key!)}\n` };
       },
     },
-    peers: { fresh: async () => ({ ok: true, readAt: 'now', sminos: at.sminos, rows: at.rows }) as ListingRead, dirty: () => void (at.dirtied += 1) },
+    peers: { fresh: async () => ({ ok: true, readAt: 'now', sminos: at.sminos, rows: at.rows as RawRow[] }), dirty: () => void (at.dirtied += 1) },
     runs: (session) => at.runs.has(session),
   });
   return { door, at, lines };

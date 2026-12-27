@@ -135,9 +135,9 @@ const strOrNull = (value: unknown): value is string | null | undefined => value 
 /**
  * A row sminos printed, cut to `SminosRow`; null when it is no peer's (no `session`: a vacant seat) or a field Peers
  * reads is not of its type. `charge` and `alias` read as empty where sminos printed none; `seat` keeps `created` alone. A
- * field only the Fleet page reads is left out where it is not of its type. `readAt`: when the row was printed.
+ * field only the Fleet page reads is left out where it is not of its type.
  */
-export function cutRow(raw: unknown, readAt?: string): SminosRow | null {
+export function cutRow(raw: unknown): SminosRow | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (!str(r.session) || r.session === '' || !str(r.machine) || typeof r.local !== 'boolean' || !str(r.state)) return null;
@@ -173,11 +173,19 @@ export function cutRow(raw: unknown, readAt?: string): SminosRow | null {
     charge: (r.charge as string | null | undefined) ?? '',
     ...(str(r.first_joined) ? { first_joined: r.first_joined } : {}),
     seat,
-    ...fleetFields(r, readAt),
+    ...fleetFields(r),
   };
 }
 
-function fleetFields(r: Record<string, unknown>, readAt: string | undefined): Pick<SminosRow, 'channels' | 'summary' | 'summary_at' | 'summary_session' | 'charge_session'> {
+/** The same, with the time its words were said, which sminos tells as an age: `readAt`, when the row was printed. */
+export function cutRowAt(raw: unknown, readAt: string): SminosRow | null {
+  const row = cutRow(raw);
+  const age = (raw as { summary_age?: unknown } | null)?.summary_age;
+  const at = typeof age === 'number' ? Date.parse(readAt) - age * 1_000 : Number.NaN;
+  return row?.summary === undefined || !Number.isFinite(at) ? row : { ...row, summary_at: new Date(at).toISOString() };
+}
+
+function fleetFields(r: Record<string, unknown>): Pick<SminosRow, 'channels' | 'summary' | 'summary_session' | 'charge_session'> {
   const out: ReturnType<typeof fleetFields> = {};
   if (Array.isArray(r.channels) && r.channels.every(str) && r.channels.length > 0) out.channels = r.channels;
   if (str(r.charge_session) && r.charge_session !== '') out.charge_session = r.charge_session;
@@ -187,8 +195,6 @@ function fleetFields(r: Record<string, unknown>, readAt: string | undefined): Pi
   if (Object.values(summary).every((text) => text === '')) return out;
   out.summary = summary;
   if (str(r.summary_session) && r.summary_session !== '') out.summary_session = r.summary_session;
-  const at = readAt === undefined || typeof r.summary_age !== 'number' ? Number.NaN : Date.parse(readAt) - r.summary_age * 1_000;
-  if (Number.isFinite(at)) out.summary_at = new Date(at).toISOString();
   return out;
 }
 
