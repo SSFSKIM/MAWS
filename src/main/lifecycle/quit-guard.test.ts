@@ -356,7 +356,7 @@ describe('words a quit would lose', () => {
   });
 
   it('are named by what they are, Cancel the button a stray Return presses', async () => {
-    const show = vi.fn(async (_options: unknown) => ({ response: 0 }));
+    const show = vi.fn<(options: unknown) => Promise<{ response: number }>>(async () => ({ response: 0 }));
     expect(await askToLoseWords({ messages: 1, drafts: 2 }, { env: {}, show })).toBe(true);
     expect(show.mock.calls[0]![0]).toMatchObject({
       buttons: ['Quit anyway', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Quitting now loses words you wrote',
