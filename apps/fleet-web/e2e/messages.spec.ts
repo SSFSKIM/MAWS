@@ -80,7 +80,7 @@ test('the site opens on Messages, every machine’s projects in one list, one th
   await expect(message(berg, 'berg asks').getByRole('link')).toHaveCount(0);
   for (const asks of [message(atlas, 'atlas asks'), message(berg, 'berg asks')]) await expect(asks.getByRole('button', { name: 'Reply' })).toHaveCount(0);
 
-  await expect(page.locator('[data-fleet-sidebar] a')).toHaveText([/^Messages\d*$/, /^Questions\d*$/, /^Tasks\d*$/]);
+  await expect(page.locator('[data-fleet-bar-places] a')).toHaveText(['Messages', 'Questions', 'Tasks']);
   await message(atlas, 'atlas asks').getByRole('link', { name: 'Answer it' }).click();
   await expect(page.locator(`[data-sheet-page] [data-sheet-session="${uuid(3)}"] [data-sheet-question]`).first()).toBeVisible({ timeout: 15_000 });
 });

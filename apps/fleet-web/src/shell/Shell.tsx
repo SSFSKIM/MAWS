@@ -2,8 +2,9 @@
 // 2, 4 to 7, 9 and 10). From the top: the local page's bar (its `Frame`, apps/sheet-page/src/frame/Frame.tsx): the page's
 // name, where the person is (the place's name, and inside a record the way back), and the quiet menu at the right, with
 // who is signed in, the notifications' lasting entry and the sign-out; the Band under it, which says only that the page
-// is not connected; then the place. Wide, one sidebar at the left lists the places, as the app's sidebar lists its rows;
-// narrow, a bar at the foot does, hidden inside a record, where the top bar's way back serves. The notifications' ask is
+// is not connected; then the place. Wide, the top bar lists the places, as the local page's does, so a place's own list is
+// the one column at the left, and there is no way back where that list stands beside what it opened; narrow, a bar at the
+// foot lists them, hidden inside a record, where the top bar's way back serves. The notifications' ask is
 // a row shown once at the top of the first place's list. Both bars are padded by the safe area's insets, for the
 // installed app; one breakpoint, on the window (`SHELL_WIDE_PX`).
 //
@@ -11,7 +12,7 @@
 // (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, section 6), and with Messages alone there is no list of
 // places to choose from, wide or narrow.
 import { AlertDialog, DropdownMenu } from 'radix-ui';
-import { useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
 import { waitingIn } from '../places/counts';
 import type { PlacesState } from '../places/state';
@@ -30,7 +31,7 @@ export type ShellProps = { router: Router; copy: LiveCopy; places: PlacesState; 
 
 const MENU = 'z-50 min-w-56 max-w-[calc(100vw-16px)] rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const MENU_ITEM = 'flex min-h-(--row-h) cursor-default items-center rounded-sm px-2.5 py-1 outline-none select-none pointer-coarse:min-h-11 data-disabled:text-fg-muted data-highlighted:bg-bg-hover';
-const QUIET_LINK = 'flex-none rounded-sm text-accent underline underline-offset-2 outline-accent pointer-coarse:min-h-11 pointer-coarse:inline-flex pointer-coarse:items-center focus-visible:outline-2';
+const QUIET_LINK = 'flex-none rounded-sm text-fg-muted underline decoration-border-strong underline-offset-[3px] outline-accent hover:text-fg pointer-coarse:min-h-11 pointer-coarse:inline-flex pointer-coarse:items-center focus-visible:outline-2';
 const PLACE_ROW = 'flex items-center rounded-sm px-2.5 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=page]:bg-bg-active aria-[current=page]:font-medium';
 
 /** What a press of the notifications' entry does in `state`. */
@@ -99,7 +100,7 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
   );
 }
 
-function Bar({ record, copy, ...menu }: { record: RecordContext | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
+function Bar({ record, copy, children, ...menu }: { record: RecordContext | null; copy: LiveCopy; children?: ReactNode } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const here = record === null ? null : 'name' in record.here ? record.here.name : (machines.find((m) => m.ref === (record.here as { machine: string }).machine)?.name ?? record.here.machine);
   return (
@@ -109,7 +110,7 @@ function Bar({ record, copy, ...menu }: { record: RecordContext | null; copy: Li
     >
       <span className="flex-none font-medium">{SHELL.name}</span>
       <nav aria-label={SHELL.where} className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
-        {/* No trail at a place's root (ux-wave): the foot bar and the sidebar say which place */}
+        {/* No trail at a place's root (ux-wave): the list of places says which */}
         {record !== null && (
           <>
             <PageLink to={record.back} className={QUIET_LINK}>
@@ -122,6 +123,7 @@ function Bar({ record, copy, ...menu }: { record: RecordContext | null; copy: Li
           </>
         )}
       </nav>
+      {children}
       <Menu {...menu} />
     </header>
   );
@@ -147,16 +149,17 @@ function Count({ place, counts }: { place: Place; counts: Counts }) {
 
 type PlacesProps = { listed: readonly Place[]; current: Place; counts: Counts };
 
-function Sidebar({ listed, current, counts }: PlacesProps) {
+/** The places in the top bar, each a quiet link but the one shown. */
+function BarPlaces({ listed, current, counts }: PlacesProps) {
   return (
-    <nav aria-label={SHELL.places} data-fleet-sidebar="" className="flex w-[272px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border p-2">
+    <nav aria-label={SHELL.places} data-fleet-bar-places="" className="flex flex-none items-baseline gap-4">
       {listed.map((place) => (
-        <PageLink key={place.id} to={place.address} current={place === current} className={`${PLACE_ROW} h-(--row-h) pointer-coarse:h-11`}>
-          {place.title}
-          <span className="ml-auto">
-            <Count place={place} counts={counts} />
-          </span>
-        </PageLink>
+        <span key={place.id} className="whitespace-nowrap">
+          <PageLink to={place.address} current={place === current} className={`${QUIET_LINK} aria-[current=page]:font-medium aria-[current=page]:text-fg aria-[current=page]:no-underline`}>
+            {place.title}
+          </PageLink>
+          <Count place={place} counts={counts} />
+        </span>
       ))}
     </nav>
   );
@@ -240,7 +243,6 @@ function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const [askPressed, setAskPressed] = useState(false);
   const place = placeOf(route);
   const listed = PLACES.filter((each) => each === place || each.kind === null || machines.some((machine) => machine.store && partCopyOf(machine, each.kind!).on));
-  // The list's filter can change beside an open task (the wide board's Mac picker), and the way back follows it
   const taskFilter = useSyncExternalStore(places.subscribe, places.taskFilter);
   const record = place.record(route, { taskFilter, projects });
   // Shown where something would notify, and gone once a sign-out begins: the notifications it retires are not to be
@@ -248,10 +250,11 @@ function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && listed.some(({ pushKinds }) => pushKinds.length > 0) && (askPressed || pushState.kind === 'off');
   return (
     <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place.id} className="flex h-full flex-col bg-bg text-ui text-fg">
-      <Bar record={record} copy={copy} push={push} {...menu} />
+      <Bar record={wide && place.beside ? null : record} copy={copy} push={push} {...menu}>
+        {wide && listed.length > 1 && <BarPlaces listed={listed} current={place} counts={counts} />}
+      </Bar>
       {down && <Band />}
       <div className="flex min-h-0 flex-1">
-        {wide && listed.length > 1 && <Sidebar listed={listed} current={place} counts={counts} />}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
           {asking && <Ask push={push} pressed={askPressed} onPress={() => setAskPressed(true)} onClose={() => setAskOpen(false)} />}
           <div className="min-h-0 flex-1">

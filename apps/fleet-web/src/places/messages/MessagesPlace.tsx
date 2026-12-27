@@ -18,11 +18,12 @@ import { whenOf } from '../../../../../src/renderer/src/task-board/words';
 import type { Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { PageLink } from '../../shell/link';
+import { useWide } from '../../shell/wide';
 import { unsent, type HostedMessage, type HostedMessages, type SentReply } from './store';
 import { HOSTED as W, sentWords } from './words';
 
 const LINK = 'rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2';
-const PRESS = '-ml-2 flex h-7 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
+const PRESS = '-ml-2 flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
 export function MessagesPlace({ route }: { route: Route }) {
   const { copy, places: { messages } } = useShell();
@@ -81,6 +82,7 @@ function Macs({ machines }: { machines: readonly MachineCopy[] }) {
 
 function Told({ message, whole, mac, sheets, now, messages }: { message: HostedMessage; whole: boolean; mac: boolean; sheets: boolean; now: number; messages: HostedMessages }) {
   const { open, sheet, sent } = message;
+  const wide = useWide(); // narrow, a machine's name beside the session's leaves that no room
   const when = (at: string) => whenOf(at, now);
   return (
     <Message
@@ -91,7 +93,8 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
       replyMax={message.replyMax}
       coming={message.coming}
       diagrams={false}
-      beside={mac && <span className="flex-none text-ui-sm text-fg-faint">{message.mac.name}</span>}
+      beside={mac && wide && <span className="flex-none text-ui-sm text-fg-faint">{message.mac.name}</span>}
+      note={mac && !wide ? message.mac.name : undefined}
       foot={
         open !== null &&
         (sheet !== null && sheets ? (

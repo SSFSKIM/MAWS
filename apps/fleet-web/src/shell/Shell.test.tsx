@@ -2,7 +2,7 @@
 // The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
 // and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store, a Mac behind drawn by H7's
 // rule; the way back leads to the place's list as it was filtered; the notifications' ask is a row shown once. The
-// sidebar, the foot bar, the breakpoint, the touch rules and the sign-out are a browser's (e2e/shell.spec.ts), a
+// bar's places, the foot bar, the breakpoint, the touch rules and the sign-out are a browser's (e2e/shell.spec.ts), a
 // notification's tap e2e/push.spec.ts's, the places with a hub's copy e2e/places.spec.ts's and e2e/messages.spec.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -114,13 +114,6 @@ describe('the way back', () => {
     act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 't1' }));
     const where = screen.getByRole('navigation', { name: 'Where you are' });
     expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${ASLEEP.ref}`);
-  });
-
-  it('follows a filter changed beside an open task', () => {
-    const { places } = draw({ at: `/machines/${ASLEEP.ref}/tasks/t1` });
-    act(() => places.setTaskFilter(AWAKE.ref));
-    const where = screen.getByRole('navigation', { name: 'Where you are' });
-    expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${AWAKE.ref}`);
   });
 
   it('follows the browser’s back', () => {

@@ -3,7 +3,7 @@
 // inline script, a JavaScript file read back under /api/store/ as a script, a worker or a service worker (refused by
 // the policy before it is fetched), or the site in another site's frame. And the signed-in page (M5): it asks its own
 // origin alone, under the same policy; it is installable, its manifest and icons served with no sign-in; and its shell
-// lays out by the window, one sidebar wide and a bar at the foot narrow, with the touch rules at 390 pixels under a
+// lays out by the window, the places in its bar wide and in one at the foot narrow, with the touch rules at 390 pixels under a
 // coarse pointer.
 import type { Page } from '@playwright/test';
 import { ADMIN } from './admin';
@@ -167,7 +167,7 @@ test('is installable: the manifest names Fleet, standalone, on the light ground,
   }
 });
 
-test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390 pixels under a coarse pointer, 16-pixel inputs and 44-pixel tap targets', async ({ browser, admin, rig }) => {
+test('lays out by the window: the places in the top bar wide, a bar at the foot narrow; at 390 pixels under a coarse pointer, 16-pixel inputs and 44-pixel tap targets', async ({ browser, admin, rig }) => {
   test.setTimeout(90_000);
   // Questions and Tasks are listed where some Mac syncs their kinds
   const mac = await (await (await loadScripted()).scriptedOrg(rig.hub, admin.keys)).machine('porch');
@@ -175,11 +175,11 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
   await mac.tasks([], 11, 0);
   const { context, page } = await signedIn(browser, admin, { viewport: { width: 1200, height: 800 } });
   try {
-    await expect(page.locator('[data-fleet-sidebar]')).toBeVisible();
+    await expect(page.locator('[data-fleet-bar-places]')).toBeVisible();
     await expect(page.locator('[data-fleet-foot]')).toHaveCount(0);
     await page.setViewportSize({ width: 899, height: 800 });
     await expect(page.locator('[data-fleet-foot]')).toBeVisible();
-    await expect(page.locator('[data-fleet-sidebar]')).toHaveCount(0);
+    await expect(page.locator('[data-fleet-bar-places]')).toHaveCount(0);
   } finally {
     await context.close();
   }
