@@ -50,10 +50,9 @@ export interface Beside { key: string | null; used: boolean }
 export const besideOf = (side: Beside | null | undefined, key: string | null): 'idle' | 'used' | null =>
   side == null || side.key === null || (key !== null && side.key !== key) ? null : side.used ? 'used' : 'idle';
 
-/** Whether the person sees the session's tab: a page, the right sidebar and the floating chat can each be in
- * its place. */
+/** Whether the person sees the session's tab: a page, the right sidebar and the floating chat can each be in its place. */
 export function onScreen(layout: LayoutState, row: AppSessionId): boolean {
-  return cardSession(layout) !== row && conversationsDrawn(layout).some(({ session, covered }) => session === row && !covered);
+  return cardSession(layout) !== row && conversationsDrawn(layout).some(({ session }) => session === row);
 }
 
 /** What the main area says of a session it shows: whether there is a chat, the sheets it draws, whether as the page's,
