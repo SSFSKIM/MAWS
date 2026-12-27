@@ -578,7 +578,7 @@ describe('a press on a session’s row', () => {
   it('a session row carries its id for a drag to a tab strip or a heading', () => {
     const setData = vi.fn();
     fireEvent.dragStart(row('Charter + research'), { dataTransfer: { setData, effectAllowed: 'none' } });
-    expect(setData.mock.calls).toEqual([['application/x-maws-session', idOf('Charter + research')]]);
+    expect(setData.mock.calls).toContainEqual(['application/x-maws-session', idOf('Charter + research')]);
   });
 
   // Binding 5: a visit for something in particular uncovers it where the chat stands

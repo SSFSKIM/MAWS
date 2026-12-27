@@ -59,14 +59,14 @@ function drawDone(id: AppSessionId, { op, channel }: Line): void {
   useFleet.setState({ sessions: new Map(sessions).set(id, { ...session, channels }) });
 }
 
-function settle(id: AppSessionId, line: Line, { is, words, already = false }: ChannelOutcome): void {
+function settle(id: AppSessionId, line: Line, { is, words, already }: ChannelOutcome): void {
   Object.assign(line, { is, words, already });
   const change = changeOf(id, line.channel);
   const pressed = last.get(change);
   if (pressed?.key !== line.key) return;
   pressed.open = is === 'unknown' || is === 'passed';
   if (is === 'done') drawDone(id, line);
-  if (is !== 'refused' && !already) return;
+  if (is !== 'refused' && already !== true) return;
   if (pressed.before === undefined) last.delete(change);
   else last.set(change, pressed.before);
 }
