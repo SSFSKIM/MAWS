@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
+import { lightOf, marksApart } from '@shared/graph/light-event';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { item, T0 } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -97,20 +98,24 @@ describe('a line', () => {
   it('goes when its row comes in what a lost link held back, its text cut', async () => {
     const LONG = 'carry on '.repeat(1_000);
     const b = builder();
+    b.emit('session.started', { cwd: '/w', engineVersion: '1' } as never);
     b.turn('first');
     b.end(['first']);
     const held = b.events.length;
     b.turn(UUID, LONG);
     const events = b.events.map((event, i): SessionEvent => ({ ...event, seq: i + 1, id: `app-s:L1:${i + 1}:0` as EventId }));
-    fake = fakeClient({ 'session.drafts.get': null, 'session.open': { opened: false }, 'session.events': { events: events.slice(0, held), lastSeq: held, complete: true } });
+    const told = (part: SessionEvent[], after?: { seq: number; idx: number }) => {
+      const cut = marksApart(part.map((event) => lightOf(event)));
+      act(() => fake.event('session.opened', { appSessionId: S, rows: [], opening: { launchId: 'L1', ...cut, lastSeq: part.at(-1)!.seq!, lightThrough: null, ...(after !== undefined && { after }) } }));
+    };
+    fake = fakeClient({ 'session.drafts.get': null, 'session.open': { opened: true } });
     void useTranscriptStore.getState().attach(S, ipcSourceOver(fake.client, S));
     await load({ id: ID, stands: 'landed', messageUuid: UUID, text: LONG });
+    told(events.slice(0, held));
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(useTranscriptStore.getState().entries[S]?.phase).toBe('live');
     expect(line()).not.toBeNull();
-    const missed = events.slice(held).map((event) => ('content' in event && typeof event.content === 'string' ? { ...event, content: event.content.slice(0, 40) } : event)) as SessionEvent[];
-    const light = missed.flatMap((event, at) => ('content' in event ? [{ at, cuts: [['content', LONG.length]] }] : []));
-    act(() => fake.event('session.opened', { appSessionId: S, rows: [], opening: { launchId: 'L1', events: missed, light, lastSeq: events.length, lightThrough: null, after: { seq: held, idx: 0 } } }));
+    told(events.slice(held), { seq: held, idx: 0 });
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(line()).toBeNull();
     useTranscriptStore.getState().detach(S);
@@ -154,12 +159,12 @@ describe('a line', () => {
 });
 
 describe('what a window does of the records by itself', () => {
-  it('clears the stored draft whose words the session has, and no other version', async () => {
+  it('clears the stored draft whose words the session has, by its version, so that a newer one stays', async () => {
     const V = '2026-12-27T10:00:00.000Z';
     fake = fakeClient({ 'session.drafts.get': { doc: { type: 'doc', content: [] }, attachments: [], updatedAt: V }, 'session.drafts.set': undefined });
-    await load({ id: ID, stands: 'landed', draft: V }, { id: '00000000-0000-4000-8000-000000000002', to: at('app-t' as AppSessionId), stands: 'landed', draft: '2026-12-27T09:00:00.000Z' });
+    await load({ id: ID, stands: 'landed', draft: V }, { id: '00000000-0000-4000-8000-000000000002', to: at('app-t' as AppSessionId), stands: 'not-sent', draft: '2026-12-27T09:00:00.000Z' });
     await act(() => vi.advanceTimersByTimeAsync(50));
-    expect(fake.invoked('session.drafts.set')).toEqual([expect.objectContaining({ appSessionId: S, draft: null, replaces: V })]);
+    expect(fake.invoked('session.drafts.set')).toEqual([{ appSessionId: S, draft: null, replaces: V }]);
   });
 
   // the window that pressed is gone: the one that loads says it, once, in the place that act has

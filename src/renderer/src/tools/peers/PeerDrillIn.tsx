@@ -34,10 +34,10 @@ import { panelHost } from '../../panel/host';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { openListed } from '../../sessions/remote-openers';
 import { READER } from '../../sessions/share/copy';
-import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/reader';
+import { useCantRead, useReader, useWhomToAsk } from '../../sessions/share/reader';
 import { showPeerThread } from '../../side/card/store';
 import { selectPendingOf, useAttention } from '../../stores/attention';
-import { useLaneAState } from '../../stores/lane-a';
+import { useLaneA } from '../../stores/lane-a';
 import { useLayout, type LayoutState } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
@@ -134,13 +134,17 @@ function Back({ handle }: { handle: PeersHandle }) {
   );
 }
 
-// The peer's route as the window knows it now, drawn again as what decides it changes.
+// The peer's route as the window knows it now, drawn again as what decides it changes: a snapshot of the stores `routeOf`
+// reads. Called beside hooks that only subscribe, the React Compiler would keep its first answer, `peer` being its one
+// argument, and a message would go again by a route that is gone.
+const ROUTE_STORES = [useLaneA, useSessions, useReader];
+const followRoutes = (moved: () => void) => {
+  const offs = ROUTE_STORES.map((store) => store.subscribe(moved));
+  return () => offs.forEach((off) => off());
+};
 function usePeerRoute(peer: Peer): PeerRoute {
-  useLaneAState(peer.target);
-  useSessions((s) => s.engine.get(peer.target)?.process);
-  useReaderGrade(peer.target);
-  useWhomToAsk(peer.target);
-  return routeOf(peer);
+  const route = useSyncExternalStore(followRoutes, () => JSON.stringify(routeOf(peer)));
+  return useMemo(() => JSON.parse(route) as PeerRoute, [route]);
 }
 
 // What the conversation opens is the peer's: a file, a link, a subagent, a log, a turn's changes.
