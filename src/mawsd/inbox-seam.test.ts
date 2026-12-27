@@ -108,10 +108,15 @@ it('has a session it never met looked for, again while a look may have been too 
   expect(d.discover).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(600_000);
   expect(d.discover).toHaveBeenCalledTimes(3);
+  d.release();
+  const next = daemon(page); // a unit daemon starts again after each release
+  await sent(next);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(next.discover).not.toHaveBeenCalled();
   page.strangers = ['one', 'two'];
-  d.tell(true);
+  next.tell(true);
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(d.discover).toHaveBeenCalledTimes(4);
+  expect(next.discover).toHaveBeenCalledTimes(1);
 });
 
 it('tells a reply’s words only from when the machine’s one owner was alone', async () => {

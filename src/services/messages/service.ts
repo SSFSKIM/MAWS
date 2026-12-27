@@ -98,7 +98,6 @@ const WORDS = {
   ended: 'This session has ended.',
   notRunning: 'This session is not running, and only opening it starts it.',
 } as const;
-const STRANGER_MS = 24 * 3_600_000; // a session heard of longer ago and not met by now is not looked for
 const RELEASED = /^MAWS stopped the session\b/; // to save memory: words held for it start it again (../sessions/held-reader.ts)
 const whyRefused = (words: string): string => (ENDED.test(words) ? WORDS.ended : / is not live \(/.test(words) ? WORDS.notRunning : words);
 
@@ -305,8 +304,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
         replies: replies(entry, record),
       };
     });
-    const fresh = now() - STRANGER_MS;
-    const strangers = [...new Set(entries.flatMap(({ entry, record }) => (record === null && entry.at > fresh ? (entry.engineSessionId ?? []) : [])))];
+    const strangers = [...new Set(entries.flatMap(({ entry, record }) => (record === null ? (entry.engineSessionId ?? []) : [])))];
     return { ...inboxNow({ entries: told, turns }, now()), strangers };
   }
 

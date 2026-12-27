@@ -37,7 +37,7 @@ const SEEK_MS = 35_000;
 const SEEKS = 3; // for one session: its transcript may be gone
 
 /** `mark`: what the kind is told. `shown`: the service's own mark it stands for; null while no loaded spine has said. */
-interface Kept { mark: string; shown: string | null; until: number | null; open?: boolean; owner?: { id: string | null; since: number } }
+interface Kept { mark: string; shown: string | null; until: number | null; open?: boolean; owner?: { id: string | null; since: number }; sought?: Record<string, number> }
 const isKept = (value: unknown): value is Kept => {
   const { mark, shown, until, owner } = (value ?? {}) as Partial<Record<keyof Kept, unknown>>;
   const { id, since } = (owner ?? { id: null, since: 0 }) as Partial<Record<'id' | 'since', unknown>>;
@@ -60,7 +60,7 @@ export function inboxSource({ ensure, root, discover, file, now = Date.now, log 
   let moved = false; // something was told since the service was last asked
   let timer: { at: number; stop: ReturnType<typeof setTimeout> } | null = null;
 
-  const unknown = (last?: Kept): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null, owner: last?.owner });
+  const unknown = (last?: Kept): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null, owner: last?.owner, sought: last?.sought });
   function held(): Kept {
     if (kept !== null) return kept;
     let last: Kept | undefined;
@@ -97,22 +97,25 @@ export function inboxSource({ ensure, root, discover, file, now = Date.now, log 
 
   // The service's answer: another than the one the mark stands for is another mark
   function took(answer: { mark: string; until: number; strangers: readonly string[] }): void {
-    const { mark, shown, owner } = held();
+    const { mark, shown, owner, sought } = held();
     const same = shown === null || shown === answer.mark;
     moved = false;
-    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until, owner });
+    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until, owner, sought });
     if (!same) tell();
     seek(answer.strangers);
   }
-  const sought = new Map<string, number>(); // how often each session not met was asked for
   let soughtAt = Number.NEGATIVE_INFINITY;
   function seek(strangers: readonly string[]): void {
-    const missing = strangers.filter((id) => (sought.get(id) ?? 0) < SEEKS);
+    // How often each was asked for is kept with the mark: a daemon that starts again would ask anew for one that is gone
+    const { sought: before } = held();
+    const sought = Object.fromEntries(strangers.flatMap((id) => (typeof before?.[id] === 'number' ? [[id, before[id]]] : [])));
+    const missing = strangers.filter((id) => (sought[id] ?? 0) < SEEKS);
     if (missing.length === 0) return;
     const wait = soughtAt + SEEK_MS - now();
     if (wait > 0) return void (attached !== null && lookIn(wait));
     soughtAt = now();
-    for (const id of missing) sought.set(id, (sought.get(id) ?? 0) + 1);
+    for (const id of missing) sought[id] = (sought[id] ?? 0) + 1;
+    keep({ ...held(), sought });
     discover();
     if (attached !== null) lookIn(SEEK_MS);
   }

@@ -22,7 +22,7 @@ export const SHELL = {
   noneNamed: 'This machine is not in Fleet, or it does not share its tasks and questions.',
   allQuestions: 'All questions',
   allTasks: 'All tasks',
-  sheetDone: 'Nothing is left to answer here.', // the questions shown on this page a moment ago
+  sheetLeft: 'These questions are no longer here. They may have been answered and closed.', // shown on this page a moment ago
   noSheet: 'This machine holds no sheet at this address. It may have been answered and closed.',
 } as const;
 
