@@ -72,6 +72,7 @@ export interface LazySpineOptions {
   collected(): void; // a release dropped the root: the idle collector's dropped()
   yieldCandidate?(): number | null; // P5 O3-D M5: at each load attempt, a live app's pid to yield to instead of loading (D21's second signal)
   onState(state: SpineState, detail: string | null): void;
+  settled?(root: SpineRoot): void; // a release's work is done and its parts still stand: the last look at them
   // The question sheet's C6.4: a yield began (a pid named: every command refused from here, whatever the release's state,
   // a release waiting on its writers included) or lifted. Told once at each change, before the state that follows it.
   onYield?(yielding: boolean): void;
@@ -345,6 +346,7 @@ export function createLazySpine(options: LazySpineOptions): LazySpine {
           return;
         }
       }
+      options.settled?.(current.root);
       await stopRoot(current.root, current.adapter, current.prestartOwner, current.offs);
       loaded = null;
       loadedAt = null;

@@ -605,6 +605,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (state === 'cold') shell.askAgain(); // the next load is a later day's: the person's shell may say something else
       if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
+    settled: (root) => inbox.spineSettled(root),
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)

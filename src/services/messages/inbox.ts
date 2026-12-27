@@ -35,7 +35,16 @@ const PART_BYTES = 256 * 1024;
 
 const digest = (text: string, length: number): string => createHash('sha256').update(text).digest('base64url').slice(0, length);
 /** A message's name (`isMessageName`), from its origin in the journal. */
-export const nameOf = (src: string): string => `m${digest(src, 21)}`;
+export const nameOf = (src: string): string => {
+  let name = names.get(src);
+  if (name === undefined) {
+    if (names.size >= NAMES_MAX) names.clear();
+    names.set(src, (name = `m${digest(src, 21)}`));
+  }
+  return name;
+};
+const names = new Map<string, string>(); // asked of every entry at each count
+const NAMES_MAX = 50_000;
 const idOf = (...parts: string[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
 const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
@@ -95,11 +104,12 @@ export function createInboxRecords(wordsOf: (entries: readonly InboxEntry[]) => 
   let texts = new Map<string, Texts>();
   let heads = new Map<string, { said: string; record: StoreRecord }>();
 
-  function textsOf(group: readonly InboxEntry[], replyWords: boolean): Texts & { id: string } {
+  function textsOf(group: readonly InboxEntry[], repliesFrom: number): Texts & { id: string } {
+    const told = ({ at }: ToldReply) => Date.parse(at) >= repliesFrom;
     const [first] = group;
     const day = dayOf(first!.at);
     const id = `text/${day}/${idOf(first!.said, first!.project.id)}`;
-    const said = JSON.stringify([replyWords, group.map(({ id: entry, name, answer, replies }) => [entry, name, answer, replies.map(({ key }) => key)])]);
+    const said = JSON.stringify(group.map(({ id: entry, name, answer, replies }) => [entry, name, answer, replies.filter(told).map(({ key }) => key)]));
     const last = texts.get(id);
     if (last?.said === said) return { id, ...last };
     const words = wordsOf(group);
@@ -109,7 +119,7 @@ export function createInboxRecords(wordsOf: (entries: readonly InboxEntry[]) => 
         { name, text: whole(text) },
         ...(choices.length === 0 ? [] : [{ name, choices: choices.map(whole) }]),
         ...(answer === null ? [] : [{ name, answer: whole(answer) }]),
-        ...(replyWords ? replies.map((reply) => ({ name, replies: [{ key: reply.key, text: whole(reply.text) }] })) : []),
+        ...replies.filter(told).map((reply) => ({ name, replies: [{ key: reply.key, text: whole(reply.text) }] })),
       ];
     });
     const at = new Map(group.map((entry) => [entry.name, entry.at]));
@@ -139,13 +149,13 @@ export function createInboxRecords(wordsOf: (entries: readonly InboxEntry[]) => 
     });
   }
 
-  return (entries: readonly InboxEntry[], replyWords: boolean): StoreRecord[] => {
+  return (entries: readonly InboxEntry[], repliesFrom: number): StoreRecord[] => {
     const made = { texts: new Map<string, Texts>(), heads: new Map<string, { said: string; record: StoreRecord }>() };
     const oldest = new Map<string, InboxHead>(); // of each project, the head told last
     const records: StoreRecord[] = [];
     const days = grouped(entries, ({ at }) => dayOf(at)).reverse();
     for (const [index, day] of days.entries()) {
-      const told = grouped(day, ({ said, project }) => JSON.stringify([said, project.id])).map((group) => textsOf(group, replyWords));
+      const told = grouped(day, ({ said, project }) => JSON.stringify([said, project.id])).map((group) => textsOf(group, repliesFrom));
       const holds = new Map(told.flatMap((each) => [...each.holds]));
       const of = grouped(day, ({ project }) => project.id).flatMap((group) => headsOf(group, holds));
       if (index > 0 && records.length + told.reduce((sum, each) => sum + each.records.length, 0) + of.length > RECORDS_MAX) {

@@ -44,13 +44,13 @@ export interface MessagesService {
 export interface MessagesInbox {
   /** What the page shows, by a mark that moves with it, and when time alone may next move it. */
   now(): { mark: string; until: number };
-  /** The same moment as the store's records. `replyWords` false: the person's replies without their words. */
-  read(asked: { replyWords: boolean }): { mark: string; until: number; records: StoreRecord[] };
-  /** The person saw these. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. */
-  saw(names: readonly string[]): void;
+  /** The same moment as the store's records. Of the person's replies, those made from `repliesFrom` on go with their words. */
+  read(asked: { repliesFrom: number }): { mark: string; until: number; records: StoreRecord[] };
+  /** The person saw these. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. Answers those kept: not one of a message no longer here, or of a session with no record yet. */
+  saw(names: readonly string[]): string[];
   /** Tells of what may move `now`: `soon` for a message, an answer, a mark or a reply. */
   onMoved(listener: (soon: boolean) => void): () => void;
-  /** Keeps a reply under its message as one sent from here is kept, once a key, and marks the message read. */
+  /** Keeps a reply under its message as one sent from here is kept, once a key, and marks the message read; also where the message is not here yet (a new index). */
   replied(reply: DoorReply): void;
 }
 
@@ -137,7 +137,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       if (record === null) return [{ entry, record, unread: false, owed: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
       const { away, owed: rule } = rules.get(record)!;
-      const owed = !replied.has(keyOf(entry)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) });
+      const owed = !replied.has(keyOf(entry)) && !replied.has(nameOf(entry.src)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) });
       return [{ entry, record, place: placeOf(entry, record), unread: owed && !away, owed }];
     });
     const turns = Math.min(...entries.flatMap(({ record, unread }) => (unread && !record!.pinned ? [moved.get(record!)! + QUIET_MS] : [])));
@@ -158,7 +158,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   function repliesBy(): (entry: Pick<ToldEntry, 'src' | 'call'>, record: SessionRecord | null) => ToldReply[] {
     const by = new Map<string, KeptReply[]>();
     for (const reply of index.replies.all()) by.set(reply.message, [...(by.get(reply.message) ?? []), reply]);
-    return (entry, record) => (by.get(keyOf(entry)) ?? []).flatMap((reply) => shown(reply, record) ?? []);
+    return (entry, record) => [...(by.get(keyOf(entry)) ?? []), ...(by.get(nameOf(entry.src)) ?? [])].flatMap((reply) => shown(reply, record) ?? []);
   }
 
   // A session goes by its engine id, which follows a `/clear` to the conversation the words were said in
@@ -317,9 +317,13 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   });
 
   /** The entries these names are of; none for one no longer kept. */
-  function namedEntries(names: readonly string[]): Set<number> {
+  function namedEntries(names: readonly string[]): Map<string, Counted> {
     const wanted = new Set(names);
-    return new Set(index.channel.origins(now()).flatMap(({ src, id }) => (wanted.has(nameOf(src)) ? [id] : [])));
+    const entries = new Map(counted().entries.map((each) => [each.entry.id, each]));
+    return new Map(index.channel.origins(now()).flatMap(({ src, id }) => {
+      const [name, found] = [nameOf(src), entries.get(id)];
+      return wanted.has(name) && found !== undefined ? [[name, found]] : [];
+    }));
   }
 
   const inbox: MessagesInbox = {
@@ -328,24 +332,23 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       const { mark, until } = inboxEntries();
       return { mark, until };
     },
-    read({ replyWords }) {
+    read({ repliesFrom }) {
       const { entries, mark, until } = inboxEntries();
-      return { mark, until, records: recordsOf(entries, replyWords) };
+      return { mark, until, records: recordsOf(entries, repliesFrom) };
     },
     saw(names) {
-      const seen = namedEntries(names);
-      markRead(counted().entries, ({ entry }) => seen.has(entry.id), 'owed');
+      const found = [...namedEntries(names)].filter(([, { record }]) => record !== null);
+      const seen = new Set(found.map(([, each]) => each));
+      markRead(counted().entries, (each) => seen.has(each), 'owed');
+      return found.map(([name]) => name);
     },
     replied({ key, message, session, text, state, why }) {
-      const [id] = namedEntries([message]);
-      const { entries } = counted();
-      const found = entries.find(({ entry }) => entry.id === id);
-      if (found === undefined) return;
-      const { entry, record } = found;
+      const found = namedEntries([message]).get(message);
+      const record = found?.record ?? null;
       const readBefore = record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record)));
-      markRead(entries, (each) => each === found, 'owed');
+      if (found !== undefined) markRead(counted().entries, (each) => each === found, 'owed');
       if (index.replies.has(key)) return;
-      index.replies.add({ key, message: keyOf(entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
+      index.replies.add({ key, message: found === undefined ? message : keyOf(found.entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
       marked?.();
     },
   };

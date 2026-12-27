@@ -197,9 +197,9 @@ export class ChannelJournal {
     return this.db.all<ToldRow>(`SELECT id, project, app_session_id, engine_session_id, kind, at, src, call FROM channel_entries WHERE at >= ? AND ${ONCE} ORDER BY at, id`, since).map(toldOf);
   }
 
-  /** Each origin a message or a question kept was recorded under, with the number of the entry `told` tells it as. */
+  /** Each origin a message or a question kept was recorded under, with the number of the entry `told` tells it as: of a session's same words said twice, the nearest in time. */
   origins(now: number): { src: string; id: number }[] {
-    return this.db.all<{ src: string; id: number }>(`SELECT src, COALESCE((SELECT a.id ${LANE_A} ORDER BY a.at, a.id LIMIT 1), id) AS id FROM channel_entries WHERE at >= ? AND kind != 'answered'`, now - CHANNEL_BOUNDS.maxAgeMs);
+    return this.db.all<{ src: string; id: number }>(`SELECT src, COALESCE((SELECT id FROM (SELECT a.id AS id, a.call IS NOT channel_entries.call AS other, ABS(a.at - channel_entries.at) AS apart ${LANE_A}) ORDER BY other, apart, id LIMIT 1), id) AS id FROM channel_entries WHERE at >= ? AND kind != 'answered'`, now - CHANNEL_BOUNDS.maxAgeMs);
   }
 
   /** The newest entry's number, 0 with none: it moves with every entry recorded. */

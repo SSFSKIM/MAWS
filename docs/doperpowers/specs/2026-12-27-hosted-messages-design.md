@@ -49,7 +49,7 @@ One too large for a record is split, so that no record is ever sent as a stub. A
 *Why two:* the owner's Mac holds about 7,200 entries and 9 MB of text for 30 days. A read mark must not send words again, and the page must list and count without fetching them. That Mac comes to some 190 heads and 820 text records, against the store's 2,500 a list.
 
 - **A message's name** is made from the journal's `src`, never from the journal's row number: numbers start again if a Mac's index is rebuilt. A name says which message is marked. It never decides where words go (section 3).
-- **Whose:** the machine's owners (`whose: machine`), as the local page is. *Why:* it is the Mac owner's reading, and a session that ended has no owners on record while its messages still count. Every session's messages are sent, private ones among them (the store's F3). **Reply words are the replier's alone** (the store's section 11, Fleet View's R39), and the Mac keeps no word of who wrote one: so a machine with more than one owner sends its replies' times and states and no words of them.
+- **Whose:** the machine's owners (`whose: machine`), as the local page is. *Why:* it is the Mac owner's reading, and a session that ended has no owners on record while its messages still count. Every session's messages are sent, private ones among them (the store's F3). **Reply words are the replier's alone** (the store's section 11, Fleet View's R39), and the Mac keeps no word of who wrote one: so a machine with more than one owner sends its replies' times and states and no words of them. A machine with one owner sends the words of the replies made since that owner has been its only one, as far as the machine saw it.
 - **Lapse:** a record lapses 30 days after the *earliest* message in it, so nothing is at the hub past the 30 days the owner approved, the Mac off or on. While the Mac is on it sends the day again without what lapsed. While it is off, a day's last messages can go up to a day early. No receipt carries a message's or a reply's words.
 - **Bounds:** past the store's limit on a list, whole days are left out, oldest first, and the page says older messages are on the Mac.
 - No record asks for a notification.
@@ -61,7 +61,7 @@ Kind `inbox`, two acts.
 **`read`** names the messages the owner read, by name, and is aimed at the machine: an owner of the machine alone. "Mark all read" names every message the page's own list showed unread at the press, in as many presses as it takes; it never sends a time. *Why:* the Mac can hold unread messages the copy lacks (an older one sent again by sminos, a day left out), and a time would clear them unseen.
 
 - A mark is the fact that the owner saw a message. The Mac keeps it whatever the session's standing is then: one put away for its silence must not show the message unread again when it speaks. It never moves the owner's look at the session.
-- The receipt lists the names marked, so a page loaded after the hub dropped the press's lines still knows them.
+- The receipt lists the names the machine could mark (not one of a message it no longer has), so a page loaded after the hub dropped the press's lines still knows them.
 - The page counts a message read while a read press naming it is waiting, handed or applied, in every browser of the owner. A press refused, cancelled or expired takes away its own word alone.
 - A message can be marked, or answered, only once its own words are drawn. A place holder for words not yet fetched is never "seen".
 
