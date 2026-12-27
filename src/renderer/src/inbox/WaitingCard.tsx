@@ -15,7 +15,7 @@ import { STATUS } from '../projects/copy';
 import { CardButton, TONE_CLASS } from '../request-card/controls';
 import { requestFor } from '../request-card/request-for';
 import { useSessionControls } from '../session/controls/controls-for';
-import { selectPendingOf, useAttention } from '../stores/attention';
+import { incarnationOf, selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { ageOf } from '../task-board/words';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
@@ -94,19 +94,21 @@ function AtRequest({ item }: { item: StoppedItem }) {
   const known = useSessions((s) => s.records.has(item.session));
   const controlled = useSessionControls(item.session) !== null;
   // The request the person is looking at. One that takes its place is shown when they ask for it, never put under their pointer.
-  const [reviewed, setReviewed] = useState(item.request);
+  const now = asked === null ? null : incarnationOf(asked); // a later launch can ask again under the same id
+  const [reviewed, setReviewed] = useState(now);
+  if (reviewed === null && now !== null) setReviewed(now);
   if (asked === null || !known || !controlled || requestFor([asked]) === null) return <Stopped item={item} settled={false} />;
-  if (item.request !== reviewed)
+  if (now !== reviewed)
     return (
       <div data-sheet-step="" tabIndex={-1} role="status" className="flex items-center gap-2 rounded-sm outline-accent focus-visible:outline-2 focus-visible:outline-offset-4">
         <span className="min-w-0 flex-1">{STATUS.another}</span>
-        <CardButton onClick={() => setReviewed(item.request)}>{STATUS.review}</CardButton>
+        <CardButton onClick={() => setReviewed(now)}>{STATUS.review}</CardButton>
       </div>
     );
   return (
-    <div data-sheet-step="" tabIndex={-1} className="min-w-0 rounded-sm outline-accent focus-visible:outline-2 focus-visible:outline-offset-4">
+    <div key={now} data-sheet-step="" tabIndex={-1} className="min-w-0 rounded-sm outline-accent focus-visible:outline-2 focus-visible:outline-offset-4">
       <article data-own-keys="" tabIndex={0} aria-label={item.heading} className="min-w-0 rounded-sm outline-accent focus-visible:outline-2 focus-visible:outline-offset-4">
-        <Request key={asked.id} item={asked} />
+        <Request item={asked} />
       </article>
     </div>
   );

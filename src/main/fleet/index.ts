@@ -41,7 +41,7 @@ export interface FleetDeps extends AskDeps {
 }
 
 const SETTLE_MS = 100; // a burst of records is one projection
-const NAMED_AT_ONCE = 5;
+const NAMED_AT_ONCE = 3; // what the command's time allows (src/services/command-budgets.ts)
 const NAME_AGAIN_MS = 60_000;
 
 export const FLEET_WORDS = {

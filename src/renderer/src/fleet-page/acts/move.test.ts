@@ -120,6 +120,22 @@ it('tells of one that was passed on and then refused, and changes no member for 
   expect(fake.invoked('fleet.fate')).toHaveLength(1);
 });
 
+it('goes back to what was done before once a line passed on is refused, and tells an Undo what was already so', async () => {
+  vi.useFakeTimers();
+  listed(session(WORKER, ['c-own']));
+  await setChannel(WORKER, 'c-own', 'leave');
+  const undoLeave = useNotices.getState().notices.find((notice) => notice.id === 'fleet-move')!.actions[0]!;
+  ends = () => ({ is: 'passed', words: 'It asked the channel’s lead' });
+  fates = () => ({ is: 'refused', words: 'The lead said no' });
+  await setChannel(WORKER, 'c-own', 'join');
+  await vi.advanceTimersByTimeAsync(5_100);
+  ends = () => ({ is: 'done', words: '', already: true }); // sminos put it back meanwhile
+  undoLeave.run();
+  await vi.waitFor(() => expect(sent()).toEqual(['leave c-own', 'join c-own', 'join c-own']));
+  await vi.waitFor(() => expect(said()).toContain('was already in #own'));
+  expect(useNotices.getState().notices.find((notice) => notice.id === 'fleet-move')!.actions, 'nothing of it is this window’s to take back').toEqual([]);
+});
+
 it('moves another Mac’s session alone, and says why its channels stay', async () => {
   listed(session(LEAD, ['c-atlas']), session(WORKER, [], { joins: 'another-mac' }));
   await intoTeam();

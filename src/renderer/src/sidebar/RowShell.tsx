@@ -16,7 +16,7 @@ import { useListing } from '../triage/use-places';
 import type { RowAt } from './arrange';
 import { formatAge } from './derive';
 import { beginDrag } from '../shell/transfer';
-import { SESSION_DRAG_TYPE } from './drop';
+import { carryEngine, SESSION_DRAG_TYPE } from './drop';
 import { focusVisible } from './HoverCard';
 import { LeadName, RowUnread, TeamFold } from './TeamFold';
 import { memberNodeId, sessionNodeId, useTree, useTreeMark } from './tree';
@@ -83,6 +83,7 @@ export function RowShell({ id, kind, level, nested, within, inTeam, teamSize, te
       onDragStart={(event) => {
         if (drag.type === SESSION_DRAG_TYPE) beginDrag(event, { source: 'session', appSessionId: id }); // either area takes it as a tab
         else event.dataTransfer.setData(drag.type, id);
+        carryEngine(event, id);
         event.dataTransfer.effectAllowed = drag.effect;
         tree.onDrag(id);
       }}

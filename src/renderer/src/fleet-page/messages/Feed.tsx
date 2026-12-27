@@ -21,8 +21,7 @@ import { useLayout } from '../../stores/layout';
 import { ageOf } from '../../task-board/words';
 import { ChevronDownIcon } from '../../ui/icons';
 import { BackTo, Nothing } from '../TwoPane';
-
-const QUIET = 'flex h-7 shrink-0 items-center rounded-sm px-2 text-ui whitespace-nowrap text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
+import { Older, QUIET } from './Older';
 
 interface Drawing {
   scroller: RefObject<HTMLDivElement | null>;
@@ -173,22 +172,3 @@ function Line({ message, whole, now, nameOf, onAsked }: Drawing & { message: Fil
 /** The waiting item that asks what a message told: a question on a sheet by its session; any other by its words too, since the message names no request. */
 const askedIn = (items: ReturnType<typeof useInboxWaiting.getState>['items'], session: AppSessionId, { open, text }: FiledMessage): string | null =>
   items.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : item.kind === 'ask' && item.asks !== null && open === 'session' && text.includes(item.asks.questions[0]!.question)))?.id ?? null;
-
-/** Older messages come as the list's end comes near; the button is the same for the keyboard, and where they do not come of themselves (`alone` false), as
- * after a read that failed. */
-function Older({ root, loading, alone, onOlder }: { root: RefObject<HTMLDivElement | null>; loading: boolean; alone: boolean; onOlder(): void }) {
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (loading || !alone || end.current === null) return;
-    const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting === true && onOlder(), { root: root.current, rootMargin: '600px' });
-    observer.observe(end.current);
-    return () => observer.disconnect();
-  }, [root, loading, alone, onOlder]);
-  return (
-    <div ref={end} className="flex justify-center py-4">
-      <button type="button" disabled={loading} onClick={onOlder} className={QUIET}>
-        {INBOX.older}
-      </button>
-    </div>
-  );
-}

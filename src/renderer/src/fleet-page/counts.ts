@@ -8,10 +8,14 @@ import { unreadIn, useInboxMessages } from '../inbox/messages-store';
 import { countOf, kindOf } from '../inbox/model';
 import { useInboxWaiting } from '../inbox/waiting';
 import { placesStore, type Places } from '../triage/places';
+import { inTeam } from './roster';
 
 /** The unread messages of members of teams, of all those unread. */
 export const membersUnread = (sessions: ReadonlyMap<AppSessionId, number>, { of }: Places): number =>
-  [...sessions].reduce((n, [id, unread]) => n + (of.get(id)?.lead == null ? 0 : unread), 0);
+  [...sessions].reduce((n, [id, unread]) => {
+    const listing = of.get(id);
+    return listing !== undefined && inTeam(listing) ? n + unread : n;
+  }, 0);
 
 export function useUnreadMessages(): { own: number; members: number } {
   const all = useInboxMessages((s) => unreadIn(s.projects));

@@ -2,7 +2,7 @@
 // session's status, at the side"): what it said since the person looked, what it waits for, where its work stands, and
 // what they can do about it without opening it. Looking is not reading: nothing here shows the session or marks it read
 // but a message whose end was before them (./Said.tsx); Open does. What is long scrolls, and the reply stays in sight.
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { STATUS } from '../../projects/copy';
@@ -39,6 +39,7 @@ function Status({ listing }: { listing: Listing }) {
   const { id, placed, group } = listing;
   const left = useFleetLeftHere();
   const scroller = useRef<HTMLDivElement>(null);
+  const [drawn, setDrawn] = useState<string | null>(null); // whose question sheet is
   const title = useTitle(id);
   const state = useStateWords(listing);
   const when = useWhen(listing);
@@ -67,7 +68,7 @@ function Status({ listing }: { listing: Listing }) {
         <NamedGlyph label={STATUS.close} shortcut="Esc" onClick={() => left.setState({ status: null })}><CloseIcon className="size-4" /></NamedGlyph>
       </header>
       <div ref={scroller} data-status-scroll="" className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-[22px] pb-4">
-        <Said listing={listing} scroller={scroller}><Waits listing={listing} title={title} /></Said>
+        <Said listing={listing} scroller={scroller} sheet={drawn}><Waits listing={listing} title={title} onSheet={setDrawn} /></Said>
         <WorkStands id={id} />
         <Facts listing={listing} />
       </div>

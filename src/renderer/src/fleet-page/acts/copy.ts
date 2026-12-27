@@ -3,7 +3,7 @@ import type { FleetSession } from '@shared/teams/model';
 
 export type Op = 'join' | 'leave';
 export type Is = 'sending' | 'done' | 'passed' | 'refused' | 'unknown';
-export interface Said { op: Op; name: string | null; is: Is; words: string } // `name`: the channel's, null while it is not known here
+export interface Said { op: Op; name: string | null; is: Is; words: string; already?: boolean } // `name`: the channel's, null while it is not known here; `already`: it stood so before the press
 
 const nameIs = (name: string | null): string => (name === null ? 'a channel' : `#${name}`);
 const listed = (names: readonly (string | null)[]): string => {
@@ -13,6 +13,7 @@ const listed = (names: readonly (string | null)[]): string => {
 const ending = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
 const PAST: Record<Op, string> = { join: 'joined', leave: 'left' };
 const WISH: Record<Op, string> = { join: 'join', leave: 'leave' };
+const ALREADY: Record<Op, string> = { join: 'was already in', leave: 'was not in' };
 const DOING: Record<Op, string> = { join: 'Joining', leave: 'Leaving' };
 const OPS: readonly Op[] = ['join', 'leave'];
 
@@ -45,8 +46,9 @@ export const ACTS = {
   /** What became of a press: where the session stands, and of each channel what is known. */
   told(title: string, place: string | null, lines: readonly Said[], why: string | null): string {
     const done = OPS.flatMap((op) => {
-      const names = lines.filter((line) => line.is === 'done' && line.op === op).map(({ name }) => name);
-      return names.length === 0 ? [] : [`${PAST[op]} ${listed(names)}`];
+      const names = (already: boolean) => lines.filter((line) => line.is === 'done' && line.op === op && (line.already === true) === already).map(({ name }) => name);
+      const [now, before] = [names(false), place === null ? names(true) : []]; // a move says what it did
+      return [...(now.length === 0 ? [] : [`${PAST[op]} ${listed(now)}`]), ...(before.length === 0 ? [] : [`${ALREADY[op]} ${listed(before)}`])];
     });
     const head = [place, ...done].filter((part) => part !== null).join(' and ');
     const rest = [...open(lines), ...(why === null ? [] : [why])];

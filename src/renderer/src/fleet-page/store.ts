@@ -113,7 +113,7 @@ export function connectFleet(client: MawsBridge): () => void {
       const result = await client.invoke('fleet.read', undefined).catch(() => null);
       if (!live) return;
       if (result?.ok === true && watching) told(result.value);
-      else if (watching && useFleet.getState().revision < floor) useFleet.setState({ sessions: new Map(), heirs: new Map() });
+      else if (watching && useFleet.getState().revision < floor) useFleet.setState({ sessions: new Map(), heirs: new Map(), channels: new Map() });
     } while (again);
     reading = false;
   };
@@ -162,7 +162,7 @@ export function connectFleet(client: MawsBridge): () => void {
         // What the person may no longer see goes at once, whatever becomes of the read: every word and channel; and of a
         // window nobody looks at, who started whom too, which a lead still listed here may be asked of a moment longer
         const { sessions } = useFleet.getState();
-        useFleet.setState(watching ? { sessions: new Map([...sessions].map(([id, each]) => [id, { ...each, channels: [], words: null }])) } : { sessions: new Map(), heirs: new Map() });
+        useFleet.setState(watching ? { sessions: new Map([...sessions].map(([id, each]) => [id, { ...each, channels: [], words: null }])), channels: new Map() } : { sessions: new Map(), heirs: new Map(), channels: new Map() });
       }
       if (watching) void read();
     }),

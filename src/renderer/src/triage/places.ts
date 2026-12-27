@@ -282,7 +282,8 @@ function derive(at: Stores, filing: Filing, facts: Facts, kin: Inputs, now: numb
         const member = { ...listingOf({ ...input, member: true }, now, filed), id };
         const drawn = alone.mine && alone.inAttention && alone.inProject && !filed.script;
         const { place } = alone.placed;
-        const standing: Standing = { group: alone.home, joins: alone.mine && alone.inProject && !filed.script, leads: drawn && (place === 'attention' || place === 'working') };
+        // One of a loose folder joins too: put in a team by hand, it is in it
+        const standing: Standing = { group: alone.home, joins: alone.mine && place !== 'none' && filed.kind !== 'removed' && !filed.script, leads: drawn && (place === 'attention' || place === 'working') };
         restood ||= entry === undefined || !sameStanding(entry.standing, standing);
         entry = { from: inputs, alone, member, standing, listing: entry?.listing ?? alone, changesAt: sooner(alone.placed.changesAt, member.placed.changesAt) };
         kept.set(id, entry);

@@ -7,7 +7,7 @@
 import { createContext, useContext, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import { LISTED_DRAG_TYPE, SESSION_DRAG_TYPE } from '../../sidebar/drop';
+import { ENGINE_DRAG_TYPE, LISTED_DRAG_TYPE, SESSION_DRAG_TYPE } from '../../sidebar/drop';
 import { openSessionTab } from '../../projects/open';
 import { placesStore, type GroupKey, type Listing } from '../../triage/places';
 import { rowActKey } from '../../triage/RowActs';
@@ -15,8 +15,7 @@ import type { FleetLeft } from '../left';
 import { foldTeam } from '../view';
 
 export const BLOCK_DRAG_TYPE = 'application/x-maws-fleet-block';
-/** `session`: the engine session the row was drawn with when it was picked up. */
-export type Dragged = { kind: 'session'; id: AppSessionId; session: string | null } | { kind: 'block'; key: GroupKey };
+export type Dragged = { kind: 'session'; id: AppSessionId } | { kind: 'block'; key: GroupKey };
 
 export interface BoardState {
   at: string | null; // the row the keyboard was on last (`rowKey`)
@@ -115,10 +114,10 @@ const kindOf = ({ dataTransfer: { types } }: DragEvent): Dragged['kind'] | null 
   types.includes(BLOCK_DRAG_TYPE) ? 'block' : types.includes(SESSION_DRAG_TYPE) || types.includes(LISTED_DRAG_TYPE) ? 'session' : null;
 
 interface Zone {
-  name: string;
+  name: string; // '': what is dragged is let go there for nothing
   kind: Dragged['kind'];
   takes?(drag: Dragged | null): boolean; // false: what is around it may; null, a row of another list, not known before it is dropped
-  drop(dropped: Dragged, event: DragEvent<HTMLElement>): void;
+  drop(dropped: Dragged, event: DragEvent<HTMLElement>, session: string | null): void; // `session`: the engine session the row was drawn with when it was picked up
 }
 /** The handlers of a place that takes a drop. `over` in the store names it while what is dragged is over it. */
 export function zoneHandlers(store: StoreApi<BoardState>, zones: (event: DragEvent<HTMLElement>) => readonly Zone[]) {
@@ -140,12 +139,11 @@ export function zoneHandlers(store: StoreApi<BoardState>, zones: (event: DragEve
       if (zone === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      const { drag } = store.getState();
       const block = event.dataTransfer.getData(BLOCK_DRAG_TYPE);
       const id = (event.dataTransfer.getData(SESSION_DRAG_TYPE) || event.dataTransfer.getData(LISTED_DRAG_TYPE)) as AppSessionId;
       store.setState({ over: null, drag: null, headings: false });
-      if (zone.kind === 'block') zone.drop({ kind: 'block', key: block as GroupKey }, event);
-      else if (id !== ('' as AppSessionId)) zone.drop(drag?.kind === 'session' && drag.id === id ? drag : { kind: 'session', id, session: null }, event);
+      if (zone.kind === 'block') zone.drop({ kind: 'block', key: block as GroupKey }, event, null);
+      else if (id !== ('' as AppSessionId)) zone.drop({ kind: 'session', id }, event, event.dataTransfer.getData(ENGINE_DRAG_TYPE) || null);
     },
   };
 }

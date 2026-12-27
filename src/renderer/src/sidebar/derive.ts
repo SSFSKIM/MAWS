@@ -58,6 +58,7 @@ export interface ProjectListInput {
   listed?: ReadonlyMap<AppSessionId, ListedSession>; // P5 O8 M2: other machines' listed sessions (the sessions store's)
   people?: ReadonlySet<ProjectKey>; // P5 O8 M5: the rows whose People toggle is on (`stores/people.ts`)
   seen?: SeenActivity; // P5 O7 M10: a remote record's activity beyond the record (`seenActivity`), for its row's order
+  chats?: boolean; // this Mac's own row is there though none of its sessions was started there: one was put there by hand
   registry?: OrgProjects; // the project registry (Interfaces §J): its row keys, names and locations (the sessions store's)
 }
 
@@ -93,7 +94,7 @@ export interface ProjectEntry {
 // at it exists and isn't the member's, and yours otherwise (a record carries no owners). Filed as above, others' rows are
 // drawn only under a row whose People toggle is on (`people`), else counted in its `others`, so a record a lane opened of
 // someone else's session leaves the list with the toggle. Drawn, they count as activity; a machine's row with others' sessions alone is kept, so its "+N others" and toggle stay reachable.
-export function projectList({ records, digests, projects, local, machineName, alsoListed, listed: remoteSessions = new Map(), people = new Set(), seen, registry }: ProjectListInput): ProjectEntry[] {
+export function projectList({ records, digests, projects, local, machineName, alsoListed, listed: remoteSessions = new Map(), people = new Set(), seen, chats = false, registry }: ProjectListInput): ProjectEntry[] {
   const index = orgIndex(projects.values(), local, registry);
   const grouped = new Map<ProjectKey, { live: SessionRecord[]; listed: ListedSession[]; activity: number; others: number }>();
   const groupOf = (key: ProjectKey) => {
@@ -176,18 +177,19 @@ export function projectList({ records, digests, projects, local, machineName, al
     })
     .sort((a, b) => a.name.localeCompare(b.name) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const listed = [...here, ...elsewhere];
-  const machines = [...new Set([...grouped.keys()].map(machineOfRow).filter((m) => m !== null))].sort(machineOrder(local, machineName));
-  const own = machines.map((machine) => entryOf(machineProject(machine, machineName(machine)), null, machine, machineName(machine))).filter((entry) => entry.sessions.length > 0 || entry.listed.length > 0 || entry.others > 0);
+  const machines = [...new Set([...grouped.keys()].map(machineOfRow).filter((m) => m !== null).concat(chats ? [local] : []))].sort(machineOrder(local, machineName));
+  const own = machines.map((machine) => entryOf(machineProject(machine, machineName(machine)), null, machine, machineName(machine))).filter((entry) => entry.sessions.length > 0 || entry.listed.length > 0 || entry.others > 0 || (chats && entry.machine === local));
   return [...listed, ...own];
 }
 
-// The list while searching: the org projects whose name matches, and every row holding a session that matches.
-export function filterProjectList<E extends ProjectEntry>(entries: E[], query: string, projects: ReadonlyMap<ProjectId, ProjectRecord>): E[] {
+// The list while searching: the org projects whose name matches, and every row holding a session that matches (`holds`,
+// where a session can stand under another project than its own).
+export function filterProjectList<E extends ProjectEntry>(entries: E[], query: string, projects: ReadonlyMap<ProjectId, ProjectRecord>, holds?: (entry: E) => boolean): E[] {
   const q = query.trim().toLowerCase();
   if (q === '') return entries;
   const matches = sessionMatcher(query, projects);
   const matchesListed = listedMatcher(query);
-  return entries.filter((e) => (e.machine === null && e.name.toLowerCase().includes(q)) || e.sessions.some(matches) || e.listed.some(matchesListed));
+  return entries.filter((e) => (e.machine === null && e.name.toLowerCase().includes(q)) || (holds?.(e) ?? (e.sessions.some(matches) || e.listed.some(matchesListed))));
 }
 
 // The projects in order of recency, as the sidebar ranks its rows (a New chat's project picker): the latest movement of

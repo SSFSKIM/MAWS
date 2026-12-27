@@ -58,6 +58,18 @@ describe('a line at the channel door', () => {
     expect((await door.press(press({ op: 'leave' }))).is).toBe('unknown');
   });
 
+  it('sends none for what the listing has already, but a line whose own act the listing shows by now it sends again', async () => {
+    const { door, at, lines } = scene([row(1, { channels: [cid(7)] })]);
+    expect(await door.press(press())).toEqual({ is: 'done', words: '', already: true });
+    expect(lines).toEqual([]);
+    at.rows = [row(1, { channels: [] })];
+    at.lose = 2;
+    expect((await door.press(press())).is).toBe('unknown');
+    at.rows = [row(1, { channels: [cid(7)] })];
+    expect(await door.press(press())).toEqual({ is: 'done', words: 'said applied' });
+    expect(lines).toHaveLength(3);
+  });
+
   it('sends none for a session that ended, moved on, is another Mac’s, is a second one’s of its thread, or that MAWS runs', async () => {
     const successor = row(2, { thread: tid(1), former: [sid(1)] });
     for (const rows of [[row(1, { state: 'retired' }), successor], [successor], [row(1, { local: false })], [row(1, { thread: null })], [row(1), successor], []]) {

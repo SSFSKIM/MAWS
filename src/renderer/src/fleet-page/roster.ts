@@ -8,6 +8,8 @@ import { placesStore, type Listing } from '../triage/places';
 
 type Of = ReadonlyMap<AppSessionId, Listing>;
 export const isOpen = ({ placed }: Listing): boolean => placed.place === 'attention' || placed.place === 'working';
+/** Whether what it says is told on its lead's line. One the person put away speaks for itself, as it does with no team. */
+export const inTeam = (listing: Listing): boolean => listing.lead !== null && isOpen(listing);
 
 type Ids = readonly AppSessionId[];
 export type Roster = ReadonlyMap<AppSessionId, Ids>;
@@ -18,7 +20,7 @@ export function rosterOf(of: Of): Roster {
   if (last?.of === of) return last.roster;
   const roster = new Map<AppSessionId, AppSessionId[]>();
   for (const listing of of.values()) {
-    if (listing.lead === null || !isOpen(listing)) continue;
+    if (listing.lead === null || !inTeam(listing)) continue;
     const team = roster.get(listing.lead);
     if (team === undefined) roster.set(listing.lead, [listing.id]);
     else team.push(listing.id);

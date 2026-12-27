@@ -13,7 +13,7 @@ import { useLine } from '../../projects/session-words';
 import { requestFor } from '../../request-card/request-for';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { SECONDARY } from '../../sessions/ui';
-import { selectPendingOf, useAttention } from '../../stores/attention';
+import { incarnationOf, selectPendingOf, useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../../stores/sheet';
 import { SheetInPlace } from '../../tools/sheet/SheetInPlace';
@@ -24,7 +24,8 @@ import type { Listing } from '../../triage/places';
 const FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
 const SHEET = '-mx-3 min-w-0'; // its cards stand on the status's own lines; as tall as what it holds, since the status scrolls
 
-export function Waits({ listing, title }: { listing: Listing; title: string }) {
+/** `onSheet`: whose sheet is drawn here, by its session; null while none is. */
+export function Waits({ listing, title, onSheet }: { listing: Listing; title: string; onSheet(session: string | null): void }) {
   const { id, placed } = listing;
   const pending = useAttention((s) => selectPendingOf(s, id));
   const known = useSessions((s) => s.records.has(id));
@@ -35,9 +36,9 @@ export function Waits({ listing, title }: { listing: Listing; title: string }) {
   const line = useLine(listing);
   const request = requestFor(pending);
   // The request the person is looking at. One that takes its place is shown when they ask for it, never put under their pointer.
-  const [reviewed, setReviewed] = useState(request?.id ?? null);
-  if (reviewed === null && request !== null) setReviewed(request.id);
-  const changed = request !== null && reviewed !== null && request.id !== reviewed;
+  const [reviewed, setReviewed] = useState(request === null ? null : incarnationOf(request)); // a later launch can ask again under the same id
+  if (reviewed === null && request !== null) setReviewed(incarnationOf(request));
+  const changed = request !== null && reviewed !== null && incarnationOf(request) !== reviewed;
   const question = request === null || changed ? null : questionOfItem(request.id);
   const chosen = question === null ? heldKey : sheetKey(machineOf(id), question.session, ipc.localMachine);
   const answerable = known && controlled && request !== null && !changed && question === null;
@@ -49,16 +50,16 @@ export function Waits({ listing, title }: { listing: Listing; title: string }) {
       {changed && (
         <div role="status" className="flex items-center gap-2 rounded-sm bg-bg-hover px-3 py-2 text-ui text-fg">
           <span className="flex-1">{STATUS.another}</span>
-          <button type="button" onClick={() => setReviewed(request.id)} className={SECONDARY}>{STATUS.review}</button>
+          <button type="button" onClick={() => setReviewed(incarnationOf(request))} className={SECONDARY}>{STATUS.review}</button>
         </div>
       )}
       {answerable && (
         // the request card's keys are its own while the keyboard is on it
-        <article tabIndex={0} aria-label={title} className="rounded-md outline-focus focus-visible:outline-2">
-          <Request key={request.id} item={request} />
+        <article key={incarnationOf(request)} tabIndex={0} aria-label={title} className="rounded-md outline-focus focus-visible:outline-2">
+          <Request item={request} />
         </article>
       )}
-      {(known || stored) && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={SHEET} density="full" fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
+      {(known || stored) && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={SHEET} density="full" fallback={said} onDrawn={onSheet} /> : !pending.some((item) => isBoardItem(item.id)) && said}
     </>
   );
 }

@@ -20,8 +20,9 @@ import { useSessionSheet } from './use-session-sheet';
 /**
  * `head`: drawn above the sheet, inside its frame, when the sheet is drawn. `aged`: false where what stands around the
  * sheet says that its Mac is offline and since when. `onFocused`: the question `focus` names has its card, which has the keyboard.
+ * `onDrawn`: whose sheet is drawn, by its session, and null once it is not.
  */
-export function SheetInPlace({ appSessionId, chosen = null, className, head = null, fallback = null, density = 'compact', aged, focus = null, onFocused, keep = false }: {
+export function SheetInPlace({ appSessionId, chosen = null, className, head = null, fallback = null, density = 'compact', aged, focus = null, onFocused, onDrawn, keep = false }: {
   appSessionId: AppSessionId;
   chosen?: string | null;
   className?: string;
@@ -31,6 +32,7 @@ export function SheetInPlace({ appSessionId, chosen = null, className, head = nu
   aged?: boolean;
   focus?: { id: string; request: number } | null;
   onFocused?(): void;
+  onDrawn?(session: string | null): void;
   keep?: boolean;
 }) {
   const sheet = useSessionSheet(appSessionId, true, chosen, 'retire');
@@ -45,8 +47,17 @@ export function SheetInPlace({ appSessionId, chosen = null, className, head = nu
         <div className={className} data-sheet-in-place={drawn.session}>
           {head}
           <SessionSheet {...drawn.mount} density={density} aged={aged} focus={focus} inView={inView} />
+          {onDrawn !== undefined && <Told session={drawn.session} onDrawn={onDrawn} />}
         </div>
       ))}
     </KeptSheet>
   );
+}
+
+function Told({ session, onDrawn }: { session: string; onDrawn(session: string | null): void }) {
+  useEffect(() => {
+    onDrawn(session);
+    return () => onDrawn(null);
+  }, [session, onDrawn]);
+  return null;
 }

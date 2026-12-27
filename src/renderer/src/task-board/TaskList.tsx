@@ -30,6 +30,7 @@
 // filters then stand on one line, the filters and the sort behind one press, and all else that the list says, of what a
 // view hides, of a part, of an act that came second, stands as it does here.
 import { DropdownMenu, Tabs } from 'radix-ui';
+import { preserveSubmenuPointer } from '@artifacts/ui/menu-pointer';
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from 'react';
 import { copyBehind, unreadSince, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { TASK_MARK } from '@shared/task-board/counts';
@@ -467,7 +468,7 @@ function QuietToolbar(props: ViewProps) {
           <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
             {[...filters, sort].map((each) => (
               <DropdownMenu.Sub key={each.control}>
-                <DropdownMenu.SubTrigger data-task-view={each.control} data-chosen={each.chosen === null ? undefined : ''} className={`${ITEM} data-[state=open]:bg-bg-hover`}>
+                <DropdownMenu.SubTrigger onPointerLeave={preserveSubmenuPointer} data-task-view={each.control} data-chosen={each.chosen === null ? undefined : ''} className={`${ITEM} data-[state=open]:bg-bg-hover`}>
                   <span className="flex-1">{each.control === 'sort' ? W.sortBy : each.name}</span>
                   <span className={`max-w-36 truncate pl-4 text-ui-sm ${each.chosen === null || each === sort ? 'text-fg-faint' : 'text-accent'}`}>{each.items.find((item) => item.choice === each.chosen)?.label}</span>
                   <span aria-hidden="true" className="text-fg-faint">

@@ -37,8 +37,8 @@ export const FleetReadSchema = z.strictObject({
 });
 export type FleetRead = z.infer<typeof FleetReadSchema>;
 
-// A line at sminos's door: `done`, it stands; `passed`, sminos handed it on and has not said yet; `unknown`, no answer came
-export const ChannelOutcomeSchema = z.strictObject({ is: z.enum(['done', 'passed', 'refused', 'unknown']), words: z.string().max(1_000) });
+// A line at sminos's door: `done`, it stands (`already`: it stood before, and nothing was sent for it); `passed`, sminos handed it on and has not said yet; `unknown`, no answer came
+export const ChannelOutcomeSchema = z.strictObject({ is: z.enum(['done', 'passed', 'refused', 'unknown']), words: z.string().max(1_000), already: z.literal(true).optional() });
 export type ChannelOutcome = z.infer<typeof ChannelOutcomeSchema>;
 
 // Where the person put a session by hand: in the team of `lead`, or on its own, in the block `block`. Sessions are named as

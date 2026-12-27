@@ -20,7 +20,7 @@ import { changesOf } from './lines';
 /** Where a session is to stand: in the team of `lead`, or on its own, in the block. */
 export interface Where { lead: AppSessionId | null; block: GroupKey; name: string } // `name`: the block's
 
-interface Line extends Said { channel: string; key: string }
+interface Line extends Said { channel: string; key: string } // `already`: it stood so before, and is not this press's to take back
 
 /** The engine session a row is drawn with now: the only one its lines are for. */
 export const shownSession = (id: AppSessionId): string | null => useSessions.getState().records.get(id)?.engineSessionId ?? null;
@@ -38,14 +38,15 @@ const nameOf = (channel: string): string | null => useFleet.getState().channels.
 // ---- one line ---------------------------------------------------------------------------------------------------------
 
 const changeOf = (id: AppSessionId, channel: string): string => `${id}\n${channel}`;
-interface Pressed { op: Op; key: string; session: string; open: boolean } // `open`: no certain answer came yet
-const last = new Map<string, Pressed>(); // of each session and channel, the last line sent from this window
+interface Pressed { op: Op; key: string; session: string; open: boolean; before: Pressed | undefined } // `open`: no certain answer came yet; `before`: what holds again where this one changed nothing
+const last = new Map<string, Pressed>(); // of each session and channel, the last line sent from this window that changed it, or may have
 
 /** The line for a press: the one before it again where that asked the same and no certain answer came. */
 function lineFor(id: AppSessionId, session: string, op: Op, channel: string): Line {
   const was = last.get(changeOf(id, channel));
-  const key = was?.open === true && was.op === op && was.session === session ? was.key : crypto.randomUUID();
-  last.set(changeOf(id, channel), { op, key, session, open: true });
+  const again = was?.open === true && was.op === op && was.session === session;
+  const key = again ? was.key : crypto.randomUUID();
+  if (!again) last.set(changeOf(id, channel), { op, key, session, open: true, before: was && { ...was, before: undefined } });
   return { op, channel, name: nameOf(channel), key, is: 'sending', words: '' };
 }
 
@@ -58,12 +59,16 @@ function drawDone(id: AppSessionId, { op, channel }: Line): void {
   useFleet.setState({ sessions: new Map(sessions).set(id, { ...session, channels }) });
 }
 
-function settle(id: AppSessionId, line: Line, { is, words }: ChannelOutcome): void {
-  Object.assign(line, { is, words });
-  const pressed = last.get(changeOf(id, line.channel));
-  const current = pressed?.key === line.key;
-  if (current) pressed.open = is === 'unknown' || is === 'passed';
-  if (is === 'done' && current) drawDone(id, line);
+function settle(id: AppSessionId, line: Line, { is, words, already = false }: ChannelOutcome): void {
+  Object.assign(line, { is, words, already });
+  const change = changeOf(id, line.channel);
+  const pressed = last.get(change);
+  if (pressed?.key !== line.key) return;
+  pressed.open = is === 'unknown' || is === 'passed';
+  if (is === 'done') drawDone(id, line);
+  if (is !== 'refused' && !already) return;
+  if (pressed.before === undefined) last.delete(change);
+  else last.set(change, pressed.before);
 }
 
 async function send(id: AppSessionId, session: string, line: Line): Promise<void> {
@@ -72,29 +77,34 @@ async function send(id: AppSessionId, session: string, line: Line): Promise<void
   settle(id, line, answer === null ? { is: 'unknown', words: ACTS.noAnswer } : answer.ok ? answer.value : { is: 'unknown', words: answer.error.message });
 }
 
-const ASK_AFTER_S = [5, 15, 30, 60, ...Array.from({ length: 10 }, (_, n) => 60 * (n + 2))];
-/** Asks what became of a line sminos passed on, until it says or the time is over, and says the end. */
-function follow(id: AppSessionId, title: string, line: Line): void {
+const HOUR_S = 3_600;
+const ASK_AFTER_S = [5, 15, 30, 60, ...Array.from({ length: 10 }, (_, n) => 60 * (n + 2)), HOUR_S / 2, ...Array.from({ length: 7 * 24 }, (_, n) => HOUR_S * (n + 1))]; // sminos carries a request for seven days
+/** Asks what became of a line sminos passed on, less and less often, until it says or its time is over, and says the end. */
+function follow(press: Press, line: Line): void {
+  const { id, title } = press;
   const began = Date.now();
+  const end = (outcome: ChannelOutcome) => {
+    settle(id, line, outcome);
+    const pressed = last.get(changeOf(id, line.channel));
+    if (pressed?.key === line.key) pressed.open = false; // nothing more comes of its key: a press after this is a new one
+    takeable(press);
+    const undo = press.place === null && line.is === 'done' && press.undo !== null ? [press.undo] : []; // a move's own says so already
+    toast({ id: `fleet-line-${line.key}`, level: line.is === 'done' ? 'info' : 'warning', text: ACTS.ended(title, line), actions: undo, dismissible: true });
+  };
   const ask = (n: number) => {
     const at = ASK_AFTER_S[n];
-    if (at === undefined) return end();
+    if (at === undefined) return end({ is: 'unknown', words: '' });
     setTimeout(() => {
       const { op, channel, key } = line;
-      void ipc.invoke('fleet.fate', { appSessionId: id, line: { op, channel, key } }).catch(() => null).then((answer) => {
-        if (answer?.ok !== true || (answer.value.is !== 'done' && answer.value.is !== 'refused')) return ask(n + 1);
-        settle(id, line, answer.value);
-        end();
-      });
+      void ipc.invoke('fleet.fate', { appSessionId: id, line: { op, channel, key } }).catch(() => null).then((answer) => (answer?.ok === true && answer.value.is !== 'passed' ? end(answer.value) : ask(n + 1)));
     }, Math.max(0, began + at * 1_000 - Date.now()));
   };
-  const end = () => void toast({ id: `fleet-line-${line.key}`, level: line.is === 'done' ? 'info' : 'warning', text: ACTS.ended(title, line), actions: [], dismissible: true });
   ask(0);
 }
 
 // ---- a press ----------------------------------------------------------------------------------------------------------
 
-interface Press { id: AppSessionId; title: string; place: string | null; session: string | null; lines: Line[]; why: string | null; undo: { label: string; run(): void } | null }
+interface Press { id: AppSessionId; title: string; place: string | null; session: string | null; lines: Line[]; why: string | null; undo: { label: string; run(): void } | null; back?: true } // `back`: it takes another back, and is not taken back itself
 const TOAST = 'fleet-move';
 const SENDING_MS = 30_000; // on screen while an answer is awaited
 let told: Press | null = null; // whose the toast is
@@ -133,17 +143,26 @@ function inTurn(id: AppSessionId, run: () => Promise<void>): Promise<void> {
 async function sendAll(press: Press, lines: readonly Line[]): Promise<void> {
   for (const line of lines) {
     await send(press.id, press.session!, line);
-    if (line.is === 'passed') follow(press.id, press.title, line);
+    if (line.is === 'passed') follow(press, line);
   }
+  takeable(press);
   if (lines.length > 0) tellEnd(press);
+}
+
+/** A change made from the menu can be taken back once it is known to be made, whichever answer said so; a move's Undo is its own. */
+function takeable(press: Press): void {
+  const { title, place, lines, undo, back } = press;
+  if (back === true || place !== null || undo !== null || !lines.some(({ is, already }) => is === 'done' && already !== true)) return;
+  press.undo = undoable({ title, back: () => (void takeBack(press, null), Promise.resolve(true)) });
 }
 
 /** Sends the opposite of each line known to be done and still the last from here. The names of those it could not. */
 async function takeBack({ id, title, session, lines }: Press, place: string | null): Promise<void> {
   await turns.get(id);
-  const standing = lines.filter((line) => line.is === 'done' && last.get(changeOf(id, line.channel))?.key === line.key);
-  const doubtful = lines.filter((line) => line.is === 'passed' || line.is === 'unknown').map(({ name }) => name);
-  const back: Press = { id, title, place, session, lines: [], why: doubtful.length === 0 ? null : ACTS.notTakenBack(doubtful), undo: null };
+  const pressed = (line: Line) => last.get(changeOf(id, line.channel));
+  const standing = lines.filter((line) => line.is === 'done' && line.already !== true && pressed(line)?.key === line.key);
+  const doubtful = lines.filter((line) => line.is === 'passed' || line.is === 'unknown' || (line.is === 'done' && pressed(line)?.key !== line.key && pressed(line)?.open === true)).map(({ name }) => name);
+  const back: Press = { id, title, place, session, lines: [], why: doubtful.length === 0 ? null : ACTS.notTakenBack(doubtful), undo: null, back: true };
   await inTurn(id, async () => {
     back.lines = session === null ? [] : standing.map(({ op, channel }) => lineFor(id, session, op === 'join' ? 'leave' : 'join', channel));
     tell(back);
@@ -215,9 +234,6 @@ export async function setChannel(id: AppSessionId, channel: string, op: Op, sess
     press.lines = [lineFor(id, session, op, channel)];
     tell(press);
     await sendAll(press, press.lines);
-    if (press.lines[0]!.is !== 'done') return;
-    press.undo = undoable({ title, back: () => (void takeBack(press, null), Promise.resolve(true)) });
-    if (told === press) tell(press);
   });
 }
 

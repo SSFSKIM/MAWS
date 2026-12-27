@@ -18,7 +18,6 @@ import { useSnoozeMenuOpen } from '../../triage/SnoozeMenu';
 import { placementOf } from '../../triage/groups';
 import { useListing } from '../../triage/use-places';
 import { ChevronDownIcon } from '../../ui/icons';
-import { shownSession } from '../acts/move';
 import { useFleetLeft } from '../left';
 import { useTeamUnread, useUnread } from '../roster';
 import { foldTeam } from '../view';
@@ -87,7 +86,7 @@ function Row({ id, listing, size, open = false, inTeam = null, via = null }: Blo
           onDragStart={(event) => {
             event.stopPropagation();
             carrySession(event, id);
-            board.store.setState({ drag: { kind: 'session', id, session: shownSession(id) } });
+            board.store.setState({ drag: { kind: 'session', id } });
           }}
           onClick={(event) => board.acts.press(event, id)}
           onDoubleClick={() => board.acts.open(id)}

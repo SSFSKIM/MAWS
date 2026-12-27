@@ -33,6 +33,8 @@ import { clearPreviewCache } from '../resume/preview'; // P2-D
 import { revealProject } from './reveal';
 import { SEARCH_IN_CONVERSATIONS } from './copy';
 import { Sidebar } from './Sidebar';
+import { useFleet } from '../fleet-page/store';
+import { selectOrgIndex } from '../stores/org-projects';
 import { togglePalette, usePalette } from '../palette/CommandPalette';
 
 // Session tabs, 2026-12-22: the menu of another machine's session, listed here alone, starts with the way to its space and
@@ -744,6 +746,23 @@ it('lists a project nobody added as any other, one in a temporary folder or with
   expect(projectRows()).toEqual(['claude-usage-menubar', 'codex_somersault', 'No project']);
   act(() => useSidebarView.getState().show('attention'));
   expect(row('Fix sidebar drag'), 'what waits is in sight whatever its project').toBeTruthy();
+});
+
+it('lists a session put under another project by hand there, opened or searched for, though that project has none of its own', () => {
+  fillStores(nine);
+  const moved = idOf('Workstation north star');
+  const { projects, records } = useSessions.getState();
+  const from = projects.get(records.get(moved)!.projectId!)!;
+  const empty = { ...from, id: at('harbour' as ProjectId), name: 'harbour', directory: '/Users/me/code/harbour', org: undefined, discovered: true } as ProjectRecord;
+  act(() => useSessions.setState({ projects: new Map(projects).set(empty.id, empty) }));
+  render(<Sidebar />);
+  expect(projectRows()).not.toContain('harbour');
+  const key = selectOrgIndex(useSessions.getState(), TEST_MACHINE).keyOf(empty);
+  act(() => useFleet.setState({ stands: new Map([[moved, { lead: null, block: key, revision: 1 }]]) }));
+  expect(projectRows()).toContain('harbour');
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'north star' } });
+  expect(projectRows()).toEqual(['harbour']);
+  expect(sessionRows(projectsTree())).toEqual(['Workstation north star']);
 });
 
 it('filters to the current session project, toggles back, and supports a chosen project set', async () => {

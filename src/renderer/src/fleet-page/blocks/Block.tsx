@@ -63,28 +63,32 @@ export const Block = memo(function Block({ block, name, also, column, rows, live
   const counts = countsOf(now);
   const { running } = counts; // as the sidebar and the project's card count it
 
-  const toBlock = ({ id, session }: Extract<Dragged, { kind: 'session' }>, lead: AppSessionId | null) => void moveTo(id, { lead, block, name }, session ?? undefined);
+  const toBlock = ({ id }: Extract<Dragged, { kind: 'session' }>, lead: AppSessionId | null, session: string | null) => void moveTo(id, { lead, block, name }, session);
   const stands = (part: DropPlace, id: AppSessionId): boolean => {
     const at = placesStore.getState().of.get(id)?.placed;
     return at?.place === part && !at.quiet;
   };
-  const heading = (part: DropPlace) => zoneHandlers(board.store, () => [{
-    name: `${block}\n${part}`,
-    kind: 'session',
-    takes: (drag) => drag?.kind !== 'session' || (rows.has(drag.id) && !stands(part, drag.id)),
-    drop: (dropped, event) => {
-      if (dropped.kind !== 'session') return;
-      if (rows.has(dropped.id)) dropOn(part, dropped.id, event.currentTarget);
-      else toBlock(dropped, null);
+  // One of this block's let go on its own list's heading stays as it is, in its team too: that is no drop on the block
+  const heading = (part: DropPlace) => zoneHandlers(board.store, () => [
+    { name: '', kind: 'session', takes: (drag) => drag?.kind === 'session' && rows.has(drag.id) && stands(part, drag.id), drop: () => {} },
+    {
+      name: `${block}\n${part}`,
+      kind: 'session',
+      takes: (drag) => drag?.kind !== 'session' || rows.has(drag.id),
+      drop: (dropped, event, session) => {
+        if (dropped.kind !== 'session') return;
+        if (rows.has(dropped.id)) dropOn(part, dropped.id, event.currentTarget);
+        else toBlock(dropped, null, session);
+      },
     },
-  }]);
-  const team = (lead: AppSessionId) => zoneHandlers(board.store, () => [{ name: `${block}\nteam ${lead}`, kind: 'session', drop: (dropped) => dropped.kind === 'session' && toBlock(dropped, lead) }]);
+  ]);
+  const team = (lead: AppSessionId) => zoneHandlers(board.store, () => [{ name: `${block}\nteam ${lead}`, kind: 'session', drop: (dropped, _event, session) => dropped.kind === 'session' && toBlock(dropped, lead, session) }]);
   const whole = zoneHandlers(board.store, () => [{
     name: `${block}\n`,
     kind: 'session',
-    drop: (dropped, event) => {
+    drop: (dropped, event, session) => {
       const row = (event.target as Element).closest('[data-fleet-session]')?.getAttribute('data-fleet-session');
-      if (dropped.kind === 'session' && row !== dropped.id) toBlock(dropped, null); // let go on itself, it goes nowhere
+      if (dropped.kind === 'session' && row !== dropped.id) toBlock(dropped, null, session); // let go on itself, it goes nowhere
     },
   }]);
 
@@ -147,7 +151,7 @@ export const Block = memo(function Block({ block, name, also, column, rows, live
       ) : !folded && (
         <>
           {live.size === 0 && <p className="m-0 px-2.5 py-1 text-ui text-fg-muted">{BLOCKS.empty}</p>}
-          {(placed.attention.length > 0 || takes('attention')) && head('attention', counts.attention, unlisted > 0 ? SIDEBAR.unlisted(unlisted) : null)}
+          {(placed.attention.length + unlisted > 0 || takes('attention')) && head('attention', counts.attention, unlisted > 0 ? SIDEBAR.unlisted(unlisted) : null)}
           {drawRows('attention', lists.attention)}
           {(placed.working.length > 0 || takes('working')) && head('working', counts.working)}
           {drawRows('working', lists.working)}

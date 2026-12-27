@@ -14,6 +14,7 @@ import { connectInboxWaiting } from '../../inbox/waiting';
 import { useSessions } from '../../stores/sessions';
 import { preloadOf } from '../../test-support/preload-of';
 import { resetShellStores } from '../../test-support/shell-stores';
+import { useTriage } from '../../triage/store';
 import { FleetPage } from '../FleetPage';
 import { useFleetLeft } from '../left';
 import { useFleet } from '../store';
@@ -108,6 +109,13 @@ it('takes a member’s messages up as its team ends, but not from under a reply 
   await settle(400);
   expect(inside()!.textContent).toBe('2 more from inside teams');
   act(() => (document.activeElement as HTMLElement).blur());
+  await waitFor(() => expect(drawn()).toEqual([4, 3, 2, 1]));
+  expect(inside()).toBeNull();
+  expect(unread()).toEqual(['3', '3']);
+});
+
+it('lists a member the person put away among their own, as it counts it', async () => {
+  act(() => useTriage.setState({ entries: new Map([[MEMBER, { state: 'snoozed', until: null, at: when(0), covers: { waits: [], addressedAt: null, errorAt: null }, revision: 1, undoable: true } as never]]) }));
   await waitFor(() => expect(drawn()).toEqual([4, 3, 2, 1]));
   expect(inside()).toBeNull();
   expect(unread()).toEqual(['3', '3']);

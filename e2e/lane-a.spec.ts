@@ -987,7 +987,7 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
     await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
     await control.click();
-    const dialog = page.locator('[data-attached-full-size]'); // over the card's own popup
+    const dialog = page.getByRole('dialog').filter({ hasNot: page.locator('[data-task-card]') }); // over the card's own popup
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
     await expect(dialog).not.toContainText('A line added after the copy.');
     await expect(dialog).toContainText(/Copied Dec [67], /);

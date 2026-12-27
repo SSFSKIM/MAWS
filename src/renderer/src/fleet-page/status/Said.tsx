@@ -1,11 +1,12 @@
 // What the session said that the person has not read, whole: its messages, from the same list the Messages part draws, so
 // each is read once its end was on screen by that list's rule; and an answer to them, which no message tells and only
 // opening the session reads. With none, its last message. A question that still waits on its sheet is drawn there, in
-// `children`, and its end is after it. This Mac's list alone: of another Mac's session it says that its messages are not
+// `children`, and its end is after it once that sheet (`sheet`, by its session) is. This Mac's list alone: of another Mac's session it says that its messages are not
 // here, and draws what its conversation gives.
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { useStore } from 'zustand';
 import { machineOf } from '@shared/machine/address';
+import type { FiledMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { useShown } from '../../app/shown';
@@ -23,18 +24,21 @@ import { ageOf, fullOf } from '../../task-board/words';
 import { PlainMessage } from '../../transcript/view/markdown/PlainMessage';
 import type { Listing } from '../../triage/places';
 import { QuietSpinner } from '../../ui/spinner';
+import { Older } from '../messages/Older';
 import { SIDE } from './copy';
 import { Part } from './Part';
 
 const LAST_MAX = 600;
 const SETTLE_MS = 150; // going down the rows by the arrows asks for no list of those passed over
+/** Whether it is a question its sheet is there for; while no sheet is drawn it is held to be, so none is drawn twice as one comes. */
+const onSheet = ({ open, session }: FiledMessage, sheet: string | null): boolean => open === 'sheet' && (sheet === null || session.id === sheet);
 interface Told { id: string; at: string; text: string; choices: readonly string[]; journal: boolean }
 
-export function Said({ listing, scroller, children }: { listing: Listing; scroller: RefObject<HTMLElement | null>; children: ReactNode }) {
+export function Said({ listing, scroller, sheet, children }: { listing: Listing; scroller: RefObject<HTMLDivElement | null>; sheet: string | null; children: ReactNode }) {
   const { id, placed, running } = listing;
   const local = machineOf(id) === ipc.localMachine;
   const [list] = useState(() => openMessages(null, { sessions: [id], listed: true }));
-  const { unread: listed, read, trouble } = useStore(list);
+  const { unread: listed, read, more, loading, trouble } = useStore(list);
   const shown = useShown();
   const covered = useLayout((s) => s.settings !== null);
   useEffect(() => {
@@ -46,20 +50,22 @@ export function Said({ listing, scroller, children }: { listing: Listing; scroll
       release();
     };
   }, [local, shown, list]);
-  useSeen(scroller, local ? listed : null, list.seen, covered || !shown);
+  // the ends there are to see: those of the sheet's questions come with it
+  const ends = useMemo(() => listed?.filter(({ open }) => open !== 'sheet' || sheet !== null) ?? null, [listed, sheet]);
+  useSeen(scroller, local ? ends : null, list.seen, covered || !shown);
   const owed = useInboxMessages((s) => (local ? (s.sessions.get(id) ?? 0) : 0));
   const heard = useUnread(id, running);
   const now = useNow();
 
   const told = useMemo((): Told[] => {
     if (local && listed === null && !trouble) return []; // on its way: what the conversation gives would be drawn twice
-    const all: Told[] = (listed ?? []).flatMap(({ id, at, text, choices, open }) => (open === 'sheet' ? [] : [{ id, at, text, choices, journal: true }]));
+    const all: Told[] = (listed ?? []).flatMap((message) => (onSheet(message, sheet) ? [] : [{ id: message.id, at: message.at, text: message.text, choices: message.choices, journal: true }]));
     // most messages its conversation gives are the list's own again
     const known = [...(listed ?? []), ...(read ?? [])].map(({ text }) => text.trim());
     for (const said of heard.status === 'read' ? heard.said : []) if (!known.some((text) => said.text.startsWith(text))) all.push({ ...said, choices: [], journal: false });
     return all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  }, [local, listed, read, trouble, heard]);
-  const waiting = local ? (listed ?? []).filter(({ open }) => open === 'sheet') : [];
+  }, [local, listed, read, trouble, heard, sheet]);
+  const waiting = local && sheet !== null ? (listed ?? []).filter((message) => onSheet(message, sheet)) : [];
   const reading = heard.status === 'reading' || (local && listed === null && !trouble && (owed > 0 || heard.status === 'read'));
   return (
     <Teller.Provider value={id}>
@@ -79,6 +85,7 @@ export function Said({ listing, scroller, children }: { listing: Listing; scroll
           </div>
         </Part>
       )}
+      {local && more && read === null && <Older root={scroller} loading={loading} alone={!trouble} onOlder={list.older} />}
       {reading && <p className="m-0"><QuietSpinner label={STATUS.reading} /></p>}
       {heard.status === 'read' && heard.more && <Note>{STATUS.more}</Note>}
       {heard.status === 'failed' && <Note>{STATUS.unreadable}</Note>}
