@@ -153,7 +153,7 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
   // the card says who asked by the name its row stands under
   const handed = elsewhere ? (shownCard ?? null) : chosenCard;
   const taskNamed = useNamed(handed !== null && typeof handed === 'object' && 'task' in handed ? handed.task : null, elsewhere ? ref : ipc.localMachine);
-  const withNames = (card: ReturnType<BoardPart['card']>): ReturnType<BoardPart['card']> => (taskNamed !== null && card !== null && typeof card === 'object' && 'task' in card ? { ...card, task: taskNamed } : card);
+  const withNames = <C extends ReturnType<BoardPart['card']>>(card: C): C => (taskNamed !== null && card !== null && typeof card === 'object' && 'task' in card ? { ...card, task: taskNamed } : card);
   useEffect(() => {
     if (shownRef === null || named === null || !placed) return;
     otherMacs.shown({ machine: shownRef, task: named });
