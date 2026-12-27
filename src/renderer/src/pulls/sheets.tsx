@@ -7,7 +7,7 @@ import type { MergeMethod, PullOutcome, PullQuestion, PullRow, PullView } from '
 import { dateFormats } from '@shared/app/date-format';
 import { ipc } from '../ipc/client';
 import { useCommand } from '../ipc/query';
-import { lastActivity } from '../overview/derive';
+import { lastActivity } from '../sessions/activity';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { displayTitle } from '../sessions/title';
 import { CHOICE, FIELD, PRIMARY } from '../sessions/ui';

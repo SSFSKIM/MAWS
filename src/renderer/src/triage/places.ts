@@ -21,7 +21,7 @@ import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
 import { kinOf, useFleet, type FleetState } from '../fleet-page/store';
 import { ipc } from '../ipc/client';
-import { issuedAt, lastActivity, seenAt } from '../overview/derive';
+import { issuedAt, lastActivity, seenAt } from '../sessions/activity';
 import { isInBackground, listedStateOf } from '../sessions/listed-state';
 import { useAttention } from '../stores/attention';
 import { isCheckout, machineOfRow, rowOfListed, rowOfRecord, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';

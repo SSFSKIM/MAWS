@@ -32,7 +32,7 @@ import { ipc } from '../ipc/client';
 import { NEW_CHAT, newChat, runAction, useActionEnabled, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { openArtifacts } from '../main/artifacts'; // P3-G
 import { PageRowMenu, pageRowPress } from '../pages/ways';
-import { seenActivity, type SidebarSort } from '../overview/derive';
+import { seenActivity } from '../sessions/activity';
 import { openConversationSearch, openPalette } from '../palette/CommandPalette';
 import { ResumeChooserHost } from '../resume/host'; // P2-D
 import { openDialog } from '../sessions/dialogs';
@@ -53,7 +53,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../ui/tip';
 import { ArtifactsIcon, CustomizeIcon, NewChatIcon, ProjectsIcon } from '../ui/workspace-icons';
 import { AddProject } from './AddProject';
-import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt } from './arrange';
+import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt, type SidebarSort } from './arrange';
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
 import { useDrafts } from './drafts';

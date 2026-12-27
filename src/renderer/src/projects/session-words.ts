@@ -8,7 +8,7 @@ import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { heldLine, waitingItem } from '../attention/derive';
-import { agentsOf } from '../overview/derive';
+import { agentsOf } from '../sessions/activity';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';

@@ -22,7 +22,8 @@ import type { EventPayload, ProjectRecord, SessionDigest } from '@shared/ipc/sch
 import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../overview/derive';
+import { issuedAt, lastActivity, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../sessions/activity';
+import { orderProjects } from './org-projects';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
 import { sameValue } from './same'; // perf-under-load M7
@@ -86,7 +87,7 @@ export interface SessionsState {
   // P5 O7 M10 (A; docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M10's *A remote session ranks by a stale
   // activity time*): another machine's lane B session has no digest (no lane B module emits one), so the latest turn
   // start or end its stream delivered to this window is kept per session, as the digest's fold reads them (a child
-  // agent's turn and an echo receipt are none), for the sidebar's activity (`overview/derive.ts`, `seenActivity`). Fed
+  // agent's turn and an echo receipt are none), for the sidebar's activity (`sessions/activity.ts`, `seenActivity`). Fed
   // with other machines' batches only (`connectShell`); a removed record's goes with it.
   turnsSeen: ReadonlyMap<AppSessionId, number>;
   applyTurnsSeen(batch: EventPayload<'session.eventBatch'>): void;

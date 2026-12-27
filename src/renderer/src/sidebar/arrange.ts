@@ -3,11 +3,12 @@
 // side thread under its parent, a pinned session and one just started here first among the working, and a long list cut
 // with "Show more". Pure, and given sessions by id alone, so a session that streams changes none of it.
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SidebarSort } from '../overview/derive';
 import type { RowRecord } from '../stores/sessions';
 import { byProject, placements, workByProject, type Placement, type PlacementKey } from '../triage/groups';
 import type { GroupKey, Listing } from '../triage/places';
 import type { ProjectFold } from './view';
+
+export type SidebarSort = 'priority' | 'recency';
 
 export interface RowAt {
   id: AppSessionId;

@@ -6,7 +6,7 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import { dateFormats, formatAgo } from '@shared/app/date-format';
-import { issuedAt, lastActivity, type ListDigest, type SeenActivity } from '../overview/derive';
+import { issuedAt, lastActivity, type ListDigest, type SeenActivity } from '../sessions/activity';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { displayTitle, listedTitle } from '../sessions/title'; // E3; P5 O7 M6: listedTitle
@@ -43,7 +43,7 @@ export function listedMatcher(query: string): (listed: ListedSession) => boolean
   const q = query.trim().toLowerCase();
   return q === '' ? () => true : (listed) => listedTitle(listed).toLowerCase().includes(q);
 }
-// A listed row's last activity (`overview/derive.ts`, beside a record's).
+// A listed row's last activity (`sessions/activity.ts`, beside a record's).
 export { issuedAt };
 
 // ---- the project list --------------------------------------------------------------------------------------------------

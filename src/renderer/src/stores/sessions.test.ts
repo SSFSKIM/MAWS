@@ -7,8 +7,8 @@ vi.mock('./same', async (original) => {
   const module = await original<typeof import('./same')>();
   return { ...module, sameValue: (...args: Parameters<typeof module.sameValue>) => ((work.compared += 1), module.sameValue(...args)) };
 });
-vi.mock('../overview/derive', async (original) => {
-  const module = await original<typeof import('../overview/derive')>();
+vi.mock('../sessions/activity', async (original) => {
+  const module = await original<typeof import('../sessions/activity')>();
   return { ...module, lastActivity: (...args: Parameters<typeof module.lastActivity>) => ((work.ranked += 1), module.lastActivity(...args)) };
 });
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';

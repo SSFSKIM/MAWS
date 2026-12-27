@@ -9,7 +9,7 @@ import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor } from '../attention/glyph';
 import { PANE_COPY } from '../engine-surface/copy'; // R2
 import { openPaneTab, usePanes } from '../engine-surface/panes'; // R2
-import { lastActivity } from '../overview/derive';
+import { lastActivity } from '../sessions/activity';
 import { COPY } from '../panel/copy';
 import { PAGES } from '../pages/copy';
 import { panelHost, usePanelHost, type PanelHostState } from '../panel/host';
