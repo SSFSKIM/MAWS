@@ -14,6 +14,9 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 - [ ] The page.
 - [ ] Staging, with a real Mac.
 - [ ] Production, and the kind on by default in an app build.
+- [ ] After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
+
+**"Mac" below is any enrolled machine**, a Linux host among them: nothing of the kind may assume macOS, and the page names a machine by its name.
 
 ## What the owner gets
 
@@ -88,7 +91,7 @@ The kind watches the service's own word of a change, and sends a list only when 
 
 ## What it does not do
 
-No notifications, phone layout work or install prompt beyond what the site has; no images in a reply; no files a message links; no other Mac's messages in the app or on the local page; no switching on of the `task`, `question`, `message`, `session` or `channel` kinds. Answering questions on the site is built and needs only the `question` kind on, which has its own step and its own yes (MAWS #997).
+No notifications, phone layout work or install prompt beyond what the site has; no images in a reply; no files a message links; no other Mac's messages in the app or on the local page; no switching on of the `task`, `question`, `message`, `session` or `channel` kinds in these landings. The `task` and `question` kinds, both built, are switched on after this unit's staging run, by the owner's words of 2026-12-27: "Ultimately, questions asked, message sent, tasks assigned from agent running on any machine should show up on centralized webpage". So the page must work with Questions and Tasks beside Messages. `message`, `session` and `channel` stay off.
 
 ## Acceptance
 
