@@ -100,5 +100,5 @@ Two sides that a person could trip over: enrolling another device of one's own c
 ## Checks
 
 - Static, unit, `e2e:remote` and `e2e:machines` green on `e722b2b965` ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52136179614)). sminos's gates were green on its last commit before main merged it.
-- Reviews at `high`: sminos in three rounds, MAWS in three (12 findings, then 10, then 2 on the last fixes). All fixed but two, which are the second and third limits above.
+- Reviews at `high`: sminos in three rounds, MAWS in three (12 findings, then 10, then 2 on the last fixes). All fixed but two, which are the third and fourth limits above.
 - On this Mac, two timer cases of `src/main/lane-b/remote-session.test.ts` failed under a load of 430 and passed in the hosted runs, before and after.
