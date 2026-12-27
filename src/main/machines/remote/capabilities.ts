@@ -49,6 +49,9 @@ export const DEVICE_CAPABILITIES = [
   'rl2.ready-mark',
   // RW6: the machine's ledgers by name (`ledgers`, `queried.ledger`), which an act notes as it goes (acts.ts).
   'rl2.ledger-names',
+  // RW5: a lane B session's stream is asked for `light` where the endpoint listed it (subs.ts), and what comes packed is
+  // read (apps/org-protocol/src/sealed-channel.ts): an opening's pages, and `session.content`'s answers.
+  'rl2.light-opening',
   // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
   // sends (sealed-channel.ts), so that what is large holds back nothing small. The device then says the class of what it
   // asks (`as` on a `call` and a `sub`).

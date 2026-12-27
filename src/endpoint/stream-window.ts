@@ -14,7 +14,7 @@
 // subscription's bytes hold no other's back here: each source has a window of its own, handed over `sendAs` its flow,
 // and the deadline is the device's having taken nothing for as long (a slow route that shares itself out is no carrier
 // that stopped).
-import type { EndpointMessage, SendAs } from 'org-protocol';
+import type { EndpointMessage, PackedMessage, SendAs } from 'org-protocol';
 import type { RemoteChannel } from './channels';
 
 /** Stream bytes handed to the channel and not yet taken by its carrier, at most (one message past it at most); RW7: of each source, on a paced channel. */
@@ -24,7 +24,7 @@ export const STREAM_WINDOW_BYTES = 256 * 1024;
 export interface StreamSource {
   /** RW7: its flow, and the class of what `next` answers, read before it. */
   readonly sendAs: SendAs;
-  next(): { message: EndpointMessage; bytes: number } | null;
+  next(): { message: EndpointMessage | PackedMessage; bytes: number } | null;
 }
 
 export class StreamWindow {
@@ -83,7 +83,7 @@ export class StreamWindow {
   }
 
   /** One message to the channel, which is ended if it isn't taken in time; `taken` once it is, or the channel closed. */
-  #transmit({ message }: { message: EndpointMessage }, as: SendAs | undefined, taken: () => void): void {
+  #transmit({ message }: { message: EndpointMessage | PackedMessage }, as: SendAs | undefined, taken: () => void): void {
     let stuck: ReturnType<typeof setTimeout>;
     const watch = (ms: number) => {
       stuck = setTimeout(() => {

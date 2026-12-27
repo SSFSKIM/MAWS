@@ -10,14 +10,14 @@ Four things, on roads that keep no order between them. Main joins them in one pl
 |---|---|---|---|
 | Where the conversation stands, an app session that runs | Its status, `conversation`, in order with its rows | `{name, mark}` | The field's presence |
 | The same, a terminal session | sminos's session plane: `conversation` in a main subscription's snapshot, and as a message at each change | `{name, mark}` | sminos sends it where the endpoint's RL10 welcome lists `conversation` |
-| The same, an app session nothing runs | Its `checkout` feed, `session.stated`, `conversation` | `{name, mark}` | `rl2.stated`, listed by both sides (RL2 minor 25) |
+| The same, an app session nothing runs | Its `checkout` feed, `session.stated`, `conversation` | `{name, mark}` | `rl2.stated`, listed by both sides (RL2 minor 26) |
 | Whose the session is | The same event, `standing` | `{yours, mark}`, or null: can't be told now | `rl2.stated` |
 | The launch | The status or the terminal's presence, as before | | |
 | The ledger | Delivery 1's `ledgers`: the engine host's for an app session, sminos's for a terminal | | `rl2.ledger-names` |
 
 - **`name`** null, or no statement at all: nothing can be said. **`mark`** null: something runs, or waits to enter. `empty`: nothing has reached the conversation yet. All of them are compared and never read.
 - **When stated.** The standing and the feed's conversation as the feed opens, and again when something they rest on changes: the session's record, sminos's link, the org's state, the grant of the feed. The app session's as part of its status. A terminal's at each change of the point.
-- **The machine's own reading** for an app session is the internal command `session.point` (wire minor 110), owned by the machine's services, which no other machine can call.
+- **The machine's own reading** for an app session is the internal command `session.point` (wire minor 111), owned by the machine's services, which no other machine can call.
 - **Older on either side:** the field, message or event is absent, and main answers "not stated". Nothing else changes for them.
 
 ### What main answers

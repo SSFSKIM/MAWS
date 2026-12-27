@@ -30,9 +30,9 @@ function channel(options: { hold?: boolean; paced?: { stalledMs: number } } = {}
     closed: false,
     paced: options.paced ?? null,
     sent,
-    send: (message) => (sent.push(message), true),
+    send: (message) => (sent.push(message as EndpointMessage), true),
     transmit: (message) => {
-      sent.push(message);
+      sent.push(message as EndpointMessage);
       return options.hold ? new Promise<boolean>((resolve) => waiting.push(() => resolve(true))) : Promise.resolve(true);
     },
     flush: () => {

@@ -7,21 +7,13 @@
 // not arrive go again before the overview is next read.
 import type { MessageFile, MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
 import { READ_MAX } from '@shared/messages/model';
+import type { Filter, MessagesActs, ShownProject } from '../../../../src/renderer/src/messages/MessagesView';
 import { createReplyDesk, withReply, type ReplyDesk } from '../../../../src/renderer/src/messages/reply-desk';
 import type { MessagesAnswer, MessagesApi } from '../api';
 
 export const MESSAGES_EVERY_MS = 5_000;
 export const MARK_AFTER_MS = 600;
 
-export type Filter = 'unread' | 'all';
-export interface ShownProject {
-  id: string;
-  filter: Filter;
-  messages: ToldMessage[] | null; // newest first; null until the first answer
-  more: boolean; // older ones remain
-  loading: boolean; // the older ones are being read
-  fresh: ReadonlySet<string>; // drawn whole: unread when they came on screen
-}
 export interface MessagesState {
   projects: MessagesProject[] | null;
   trouble: 'unavailable' | 'failed' | null; // the last read was not had; what is on screen stays
@@ -29,7 +21,7 @@ export interface MessagesState {
   closedApp: string | null; // the message whose session could not be shown, MAWS not being open
 }
 
-export interface MessagesStore {
+export interface MessagesStore extends MessagesActs {
   replies: ReplyDesk; // the replies being written, kept whatever is on screen
   state(): MessagesState;
   subscribe(listener: () => void): () => void;
@@ -37,10 +29,6 @@ export interface MessagesStore {
   ended(): void;
   reset(): void; // the pairing ended or changed
   show(place: { project: string | null } | null): void;
-  choose(filter: Filter): void;
-  older(): void;
-  seen(ids: readonly string[]): void;
-  readAll(): void;
   openSession(message: ToldMessage): void;
   openFile(message: string, path: string): Promise<MessageFile>; // a file the message links
 }

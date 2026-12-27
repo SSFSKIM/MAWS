@@ -29,7 +29,7 @@ function fakeClient() {
   const client: MawsBridge = {
     localMachine: TEST_MACHINE,
     invoke: ((name: CommandName, input: unknown) =>
-      name === 'session.appEvents' ? Promise.resolve({ ok: true, value: { events: [] } }) : new Promise((resolve) => calls.push({ name, input, answer: resolve as never }))) as MawsBridge['invoke'],
+      name === 'session.appEvents' || name === 'session.open' ? Promise.resolve({ ok: true, value: name === 'session.open' ? { opened: false } : { events: [] } }) : new Promise((resolve) => calls.push({ name, input, answer: resolve as never }))) as MawsBridge['invoke'],
     on: ((name: EventName, listener: (payload: unknown, from: EventSource) => void) => {
       const set = listeners.get(name) ?? new Set();
       set.add(listener);
@@ -119,6 +119,7 @@ async function heldThroughALoss() {
   roster('up');
   const first = pane();
   const hold = tab();
+  await settle(); // the read is on its way, the launch asked for first (RW5)
   answered(0);
   await first.hydrated;
   lose();
@@ -134,6 +135,7 @@ describe('the hold', () => {
     roster('up');
     const hold = tab();
     const first = pane();
+    await settle();
     try {
       roster('down'); // main's order: the roster first
       stream('paused'); // then the session's word, the link down
@@ -173,6 +175,7 @@ describe('the hold', () => {
     roster('up');
     const shown = pane();
     const hold = tab();
+    await settle();
     expect(reads()).toHaveLength(2); // the next mount hydrates
     shown.unmount();
     hold.unmount();
@@ -194,6 +197,7 @@ describe('the hold', () => {
       roster('up');
       const paneSource = ipcSourceOver(f.client, REMOTE);
       shown = pane();
+      await vi.waitFor(() => expect(reads()).toHaveLength(1));
       reads()[0]!.answer({ ok: true, value: { events: history, lastSeq: history.length, complete: true, earlier: history[0]!.id } } as never);
       await shown.hydrated;
       await settle();
@@ -226,6 +230,7 @@ describe('a held key not whole at the return', () => {
       roster('up');
       const first = pane();
       const hold = tab();
+      await settle(); // the read is on its way
       lose();
       first.unmount();
       roster('up');

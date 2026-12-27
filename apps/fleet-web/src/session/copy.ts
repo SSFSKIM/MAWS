@@ -14,20 +14,20 @@ export const GATE = {
   },
   pair: {
     heading: 'Pair this browser',
-    what: 'You pair once, at a Mac of your org. After that your passkey signs you in.',
-    where: 'At your Mac, open Settings › Org in MAWS, choose Pair a device… and A browser with a passkey. Or run:',
+    what: 'You pair once, at a machine of your org. After that your passkey signs you in.',
+    where: 'On a Mac, open Settings › Org in MAWS, choose Pair a device… and A browser with a passkey. Or run:',
     command: 'deployment admin pair --class web-cards',
     label: 'Pairing code',
     placeholder: 'smns-pair-v1.…',
     submit: 'Pair',
     pairing: 'Pairing…',
-    expired: 'The pairing expired before your Mac approved it. Make a new code at your Mac.',
-    removed: 'A Mac removed this browser from the org. Tap “Forget this pairing”, then pair again.',
+    expired: 'The pairing expired before your machine approved it. Make a new code there.',
+    removed: 'A machine removed this browser from the org. Tap “Forget this pairing”, then pair again.',
   },
   pending: {
-    heading: 'Compare at your Mac',
-    what: 'Check that your Mac shows these same characters. Approve on the Mac only if they match.',
-    waiting: (time: string) => `Waiting for the Mac’s approval, until ${time}.`,
+    heading: 'Compare at your machine',
+    what: 'Check that your machine shows these same characters. Approve there only if they match.',
+    waiting: (time: string) => `Waiting for the machine’s approval, until ${time}.`,
     cancel: 'Cancel pairing',
   },
   listed: {
@@ -44,9 +44,9 @@ export const GATE = {
   },
   forget: 'Forget this pairing',
   /** Under the paired browser's forget: what it clears, and where the device itself is removed. */
-  forgetWhat: 'Forgetting clears the pairing from this browser only. The org lists this device until it is removed at a Mac.',
+  forgetWhat: 'Forgetting clears the pairing from this browser only. The org lists this device until it is removed at a machine.',
   /** After a sign-out whose drop of this browser's notifications the hub did not take. */
-  pushNote: 'Notifications may still arrive on this browser until it is signed in again or the device is removed at a Mac.',
+  pushNote: 'Notifications may still arrive on this browser until it is signed in again or the device is removed at a machine.',
   /** Why the page cannot go on, and what to do: each failed screen's heading and line. */
   failed: {
     'signed-out': { heading: 'You are signed out of Access', what: 'Reload Fleet to sign in again.' },

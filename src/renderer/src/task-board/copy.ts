@@ -26,7 +26,7 @@ export const BOARD_WORDS = {
   kept: 'It is kept for 30 days.', // K14: a declined or a withdrawn one
   noClosed: 'No task was closed here in the last 30 days.', // own: the Closed tab with nothing in it
   // K16: nothing open, two lines in the list's place
-  empty: 'No open tasks on this Mac',
+  empty: (named: boolean) => (named ? 'No open tasks' : 'No open tasks on this Mac'), // `named`: the board draws machines by their names (S15)
   emptyNote: 'A session’s tasks for you appear here when it assigns one.',
   // K15: an act that came second, a note at the list's head until the person closes it; `mac` (H8), where the board draws
   // more than one Mac's tasks, whose ids can be the same
@@ -48,14 +48,14 @@ export const BOARD_WORDS = {
   running: (asker: string) => `${asker} is running and hears of a Done or a comment at once.`,
   stoppedWoken: (asker: string) => `${asker} is stopped. It is started in the background to read what you did.`,
   stoppedResumes: (asker: string) => `${asker} is stopped. It reads what you did when it next resumes.`,
-  held: (asker: string, why: string) => `${asker} is stopped, and this Mac holds its wake: ${why}. It reads what you did when it is next resumed.`, // the frame's, with sminos's own reason
-  heldNoWhy: (asker: string) => `${asker} is stopped, and this Mac holds its wake. It reads what you did when it is next resumed.`, // own: a held wake sminos gave no reason for
+  held: (asker: string, why: string, mac: string | null) => `${asker} is stopped, and ${mac ?? 'this Mac'} holds its wake: ${why}. It reads what you did when it is next resumed.`, // the frame's, with sminos's own reason
+  heldNoWhy: (asker: string, mac: string | null) => `${asker} is stopped, and ${mac ?? 'this Mac'} holds its wake. It reads what you did when it is next resumed.`, // own: a held wake sminos gave no reason for
   ended: (project: string | null) => `The conversation that asked has ended, so nobody is told. The task is still yours to close; one line goes to ${project === null ? 'its project’s' : `${project}’s`} log.`, // K10; "its project" own, where no name is known
   maws: (asker: string) => `MAWS runs ${asker}, and it is not running. It reads what you did when it is next opened.`, // K10
   mawsWoken: (asker: string) => `MAWS runs ${asker}, and it is not running. MAWS starts it to read what you did.`, // own: the same box, ticked
   noProject: (asker: string) => `${asker} is stopped and in no project, so it cannot be woken. It reads what you did when it next resumes.`, // own (P12)
   gone: (asker: string) => `${asker} is not running. It reads what you did at its next start.`, // own: a terminal session that is gone
-  unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
+  unknown: (asker: string, mac: string | null) => `${mac ?? 'This Mac'} cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
   // K12: a stale refusal, above the task's new text; the typed note stays
   // B6's K28: a Reopen's, which keeps its reason in the field
   stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', defer: 'The task or its deferral changed before your Defer arrived, so nothing was applied. Look at it again, then choose Defer.', undefer: 'The task’s deferral changed before your Move to Open arrived, so nothing was applied. Look at it again, then choose Move to Open.', dismiss: 'The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.' }, // the decline's own; the Defer's B8's own (K50); the Defer's and the Move to Open's say the deferral, which moves no revision and no word of the task (H8's T7); the Dismiss's B8's own (K57)
@@ -84,7 +84,7 @@ export const BOARD_WORDS = {
   reading: 'Reading the tasks…', // own: the first read's quiet wait, its spinner's name
   servicesDown: 'MAWS’s session services are not available right now. Trying again.', // own: the board's reads not had
   noAnswer: 'MAWS did not answer. Trying again.', // own
-  noTask: 'This task is not on this Mac’s board.', // own: an address naming a task the store does not hold
+  noTask: (mac: string | null) => `This task is not on ${mac ?? 'this Mac'}’s board.`, // own: an address naming a task the store does not hold
   // K7, K13: the history, and under each of the person's acts one faint line on what was sent
   history: 'History', // own: the history's accessible name
   you: 'You', // K7: the person's acts in the history
@@ -195,8 +195,8 @@ export const BOARD_WORDS = {
   // board of several machines, drawn from copies. Words the composite or an owner's answer fixed are marked by their
   // source; the rest are that document's own, for the owner to see at its pictures (M2). A sentence that names a Mac takes
   // its name; the words above that say "this Mac" stay for a board of one with no machine (S15)
-  allMacs: 'All Macs', // own (KS2): the Mac filter's first choice, and the control's words while it chooses none
-  mac: 'Mac', // own: the Mac filter's name, in its accessible name once a Mac is chosen
+  allMachines: 'All machines', // own (KS2): the machine filter's first choice, and the control's words while it chooses none
+  machine: 'Machine', // own: the machine filter's name, in its accessible name once one is chosen
   copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
   // H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, sections 3 to 5). `age` null: under a minute
   offline: (mac: string) => `${mac} is offline`, // since when is not known

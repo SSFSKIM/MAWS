@@ -28,10 +28,11 @@ import { nearLimits } from './Trouble';
 const NO_ROWS = { rows: [], counts: Object.fromEntries(ARTIFACT_KINDS.map((kind) => [kind, 0])) };
 let fake: FakeClient;
 let given: Partial<Record<CommandName, unknown>>;
-const NAMES = ['git.watch', 'git.unwatch', 'layout.get', 'layout.set', 'library.list', 'pulls.states', 'pulls.list', 'session.events', 'peers.watch', 'peers.list'] as const;
+const NAMES = ['git.watch', 'git.unwatch', 'layout.get', 'layout.set', 'library.list', 'pulls.states', 'pulls.list', 'session.open', 'session.events', 'peers.watch', 'peers.list'] as const;
 const start = (events: SessionEvent[], over: Partial<Record<CommandName, unknown>> = {}, later: readonly CommandName[] = []) => { // `later`: answered when a case says
   given = {
     'layout.get': { value: null }, 'library.list': NO_ROWS, 'peers.list': { ok: true, revision: 1, readAt: '2026-12-20T10:00:00.000Z', spawner: null, spawned: [] },
+    'session.open': { opened: false },
     'session.events': { events, lastSeq: Math.max(-1, ...events.map((event) => event.seq ?? -1)), complete: true },
     ...over,
   };

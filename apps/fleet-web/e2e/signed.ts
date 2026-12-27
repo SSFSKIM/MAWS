@@ -24,7 +24,7 @@ export async function signedIn(browser: Browser, admin: Admin, options: BrowserC
     await page.goto(`${SITE}/`);
     await page.getByLabel('Pairing code').fill(code);
     await page.getByRole('button', { name: 'Pair', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Compare at your Mac' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Compare at your machine' })).toBeVisible();
     await pair.line(/approve\? \[y\/N\]/);
     pair.child.stdin.end('y\n');
     await pair.line(/listed: version \d+/);

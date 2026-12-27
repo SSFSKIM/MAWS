@@ -50,7 +50,7 @@ describe('the Home Screen step', () => {
     await store.save(ME.org.id, { deviceId: 'phone', member: ME.member.id, channelKey: channel.privateKey, channelPub: channel.pub, passkey: { credentialId: 'AAAA', publicKey: (await generateSigningKey()).pub, rpId: 'site.test' }, state: { kind: 'pending', expires: new Date(Date.now() + 600_000).toISOString() } });
     const controller = await gate(store);
     await act(async () => {});
-    expect(screen.getByRole('heading', { name: 'Compare at your Mac' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Compare at your machine' })).toBeTruthy();
     controller.stop();
   });
 });

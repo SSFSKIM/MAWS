@@ -1,5 +1,6 @@
 // Any other tool's detail: its fields, then its result (text, or the blocks), both bounded, and the raw data one press
 // further.
+import type { ReactNode } from 'react';
 import { resultText } from '../../model/cells';
 import type { Cell, CellDetail } from '../../model/rows';
 import { Fields, fieldsOf } from './Fields';
@@ -9,7 +10,8 @@ import { Output } from './Truncated';
 
 type Generic = Extract<CellDetail, { kind: 'generic' }>;
 
-export function GenericDetail({ cell, detail }: { cell: Cell; detail: Generic }) {
+// `rest` (RW5): only the beginning of it is here, over what becomes of the rest, in the raw data's place
+export function GenericDetail({ cell, detail, rest }: { cell: Cell; detail: Generic; rest?: ReactNode }) {
   const onlyText = typeof detail.result === 'string' || detail.result.every((block) => block.type === 'text');
   const result = onlyText ? resultText(detail.result) : null;
   return (
@@ -23,7 +25,7 @@ export function GenericDetail({ cell, detail }: { cell: Cell; detail: Generic })
         <ResultBlocks cell={cell} blocks={detail.result as Exclude<Generic['result'], string>} />
       )}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
-      <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />
+      {rest ?? <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />}
     </div>
   );
 }

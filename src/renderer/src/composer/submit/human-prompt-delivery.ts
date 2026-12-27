@@ -5,6 +5,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../../ipc/client';
+import { watchLaunch } from '../../lane-b/open-launch'; // RW5
 
 type DeliveredMessage = Extract<SessionEvent, { kind: 'user.message' }>;
 
@@ -28,7 +29,7 @@ export function waitForHumanPromptDelivery(appSessionId: AppSessionId, messageUu
       reject(error);
     };
     const abort = () => fail(signal?.reason ?? new Error('Delivery observation aborted'));
-    const observe = (events: SessionEvent[]) => {
+    const observe = (events: readonly SessionEvent[]) => {
       if (settled) return;
       for (const event of events) {
         if (event.agentId !== null || event.parentToolUseId !== null) continue;
@@ -46,12 +47,8 @@ export function waitForHumanPromptDelivery(appSessionId: AppSessionId, messageUu
     };
     if (signal?.aborted) return abort();
     signal?.addEventListener('abort', abort, { once: true });
-    off = client.onSessionEvents({ appSessionId, kinds: ['user.message', 'command.lifecycle'] }, (batch) => observe(batch.events));
+    off = watchLaunch(client, appSessionId, ['user.message', 'command.lifecycle'], observe, fail);
     // A stream adapter may replay synchronously on subscribe.
     if (settled) { cleanup(); return; }
-    void client.invoke('session.events', { appSessionId, afterSeq: null, limit: null }).then((result) => {
-      if (result.ok) observe(result.value.events);
-      else fail(new Error(result.error.message));
-    }, fail);
   });
 }

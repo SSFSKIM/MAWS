@@ -6,6 +6,7 @@
 // `user.message` once the relay store follows the child (debt wave 4); a resumed child's receipt is its resume start.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import { isLight } from '@shared/graph/light-event'; // RW5
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
 import { RELAY_COPY } from '../copy';
@@ -80,14 +81,26 @@ function textOf(content: string | { type: string; [key: string]: unknown }[]): s
   return content.map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('\n');
 }
 
+// RW5: what happened while the session's link was lost is told with its long texts cut to a head (`isLight`). One whose
+// head and whole length are the typed text's carries it (its length as typed, or with the joiner it was sent with); one too
+// short for it does not; of any other nothing is known (null), which is evidence of neither.
+function carries(held: string, length: number | null, text: string): boolean | null {
+  const [head, typed] = [asTyped(held), asTyped(text)];
+  if (head.includes(typed)) return true;
+  if (length === null || length < typed.length) return false;
+  if (typed.startsWith(head) && (length === typed.length || length === neutraliseGrant(text).length)) return true;
+  return length > typed.length ? null : false;
+}
+/** How long what stood in the event's field was, where it was cut. */
+const cutOf = (event: SessionEvent, field: string): number | null => (isLight(event) ? (event.light.find(([at]) => at === field || at.startsWith(`${field}.`))?.[1] ?? null) : null);
+
 // (c): a child `user.message` carrying the text, any origin, live form or disk form (O3: so C4's tracked ask, surfacing
 // the `queued_command` attachment as a disk-form message, needs no change here); or the resume start of the agent whose
 // `prompt` carries it, the `agent-stopped` route's live receipt (relay-to-child.jsonl seq 548).
 // Ticket 733a: matched on the text as sent, which `neutraliseGrant` may have given a joiner: both sides are read as typed.
 export function matchesReceipt(event: SessionEvent, relay: Relay): boolean {
-  const text = asTyped(relay.text);
-  if (event.kind === 'user.message') return event.agentId === relay.agentId && asTyped(textOf(event.content)).includes(text);
-  if (event.kind === 'subagent.started') return (event.taskId as string) === relay.agentId && asTyped(event.prompt ?? '').includes(text);
+  if (event.kind === 'user.message') return event.agentId === relay.agentId && carries(textOf(event.content), cutOf(event, 'content'), relay.text) === true;
+  if (event.kind === 'subagent.started') return (event.taskId as string) === relay.agentId && carries(event.prompt ?? '', cutOf(event, 'prompt'), relay.text) === true;
   return false;
 }
 
@@ -125,7 +138,8 @@ export const isPeerTarget = (target: RelayTarget): target is PeerTarget => targe
 
 export type PeerRelayState =
   // reworded (E11 W-D): the steer's own turn sent to the address in other words, and that send's result once answered
-  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
+  // unsure (RW5): its words came cut, so whether they are the owner's can't be told
+  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
   | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
   | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it
@@ -156,9 +170,14 @@ function peerRelayText(target: PeerTarget, text: string): string | null {
 // envelope's trailer tells the agent to answer the same sender on its own (M0 saw it, seq 130), which must not satisfy
 // the owner's relay.
 function matchesPeerSend(event: Extract<SessionEvent, { kind: 'tool.use' }>, target: PeerTarget, text: string): boolean {
+  return sendsToPeer(event, target) && sendCarries(event, text) === true;
+}
+/** Whether a send's message carries the text; null where it came cut and can't be told (RW5). */
+export function sendCarries(event: Extract<SessionEvent, { kind: 'tool.use' }>, text: string): boolean | null {
   const input = (event.input ?? {}) as { message?: unknown; content?: unknown };
-  const message = typeof input.message === 'string' ? input.message : typeof input.content === 'string' ? input.content : '';
-  return sendsToPeer(event, target) && text !== '' && asTyped(message).includes(asTyped(text)); // ticket 733a: as typed, as the receipt
+  const field = typeof input.message === 'string' ? 'message' : 'content';
+  const message = input[field];
+  return text !== '' && carries(typeof message === 'string' ? message : '', cutOf(event, `input.${field}`), text); // ticket 733a: as typed, as the receipt
 }
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.

@@ -7,6 +7,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostResponse } from '@shared/ipc/host-protocol';
+import { contentOf, openingOf } from '../support/launch-window'; // RW5
 
 export type HostSession = {
   appSessionId: string;
@@ -27,10 +28,12 @@ export type HostSession = {
 type Raw = (message: { name: string; payload: unknown }) => void;
 
 /** The reads a session's stream makes, which a successor answers once its adoption settled (P5 O16 M4). */
-const STREAM_READS: ReadonlySet<string> = new Set(['session.status', 'session.events', 'session.queue.list', 'session.pendingItems', 'session.catalog', 'session.pendingRequest']);
+const STREAM_READS: ReadonlySet<string> = new Set(['session.status', 'session.events', 'session.opening', 'session.queue.list', 'session.pendingItems', 'session.catalog', 'session.pendingRequest']);
 
 export class FakeEngineHost {
   readonly sessions = new Map<string, HostSession>();
+  /** RW5: whether it is a build that opens a launch light. */
+  light = true;
   readonly calls: Array<{ name: string; input: unknown }> = [];
   parkedNow = false;
   #linked = true;
@@ -126,6 +129,16 @@ export class FakeEngineHost {
     return events;
   }
 
+  /** RW5: one row of a made-up launch, as it stands, emitted live and cut into batches at `cut`. */
+  write(appSessionId: string, events: SessionEvent[], cut: number[] = []): void {
+    this.session(appSessionId).rows.push(events);
+    let from = 0;
+    for (const at of [...cut, events.length]) {
+      if (at > from) this.emit('session.eventBatch', { appSessionId, events: events.slice(from, at) });
+      from = at;
+    }
+  }
+
   /** An event to the front, as the supervisor's onRaw hands it: only while the link is up. */
   emit(name: string, payload: unknown): void {
     if (!this.#linked) return;
@@ -151,6 +164,7 @@ export class FakeEngineHost {
     const { appSessionId, afterSeq, limit } = (input ?? {}) as { appSessionId?: string; afterSeq?: number | null; limit?: number | null };
     const s = appSessionId === undefined ? undefined : this.sessions.get(appSessionId);
     if (s === undefined) return no;
+    if (!this.light && (name === 'session.opening' || name === 'session.content')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));
@@ -162,6 +176,10 @@ export class FakeEngineHost {
         return ok({ items: s.items });
       case 'session.catalog':
         return ok(s.catalog);
+      case 'session.opening': // RW5
+        return ok({ opening: openingOf(s.launchId, s.rows, (input as { after?: { launchId: string; seq: number; idx: number } }).after) });
+      case 'session.content':
+        return ok({ page: (input as { launchId: string }).launchId === s.launchId ? contentOf(s.rows, input as { after: number | null; through: number; maxBytes: number }) : null });
       default:
         return { t: 'res', id: 'x', ok: false, error: { code: 'unknown_command', message: name } };
     }

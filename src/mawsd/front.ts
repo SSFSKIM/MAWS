@@ -108,10 +108,10 @@ import type { EngineIntercept } from './spine-hosts';
 // The front's own `machine` names, answered without the spine: the daemon's, the identity, and a client's own.
 // P5 O5 M4: the render seam's (artifacts.export, render.answer) and its e2e capture (daemon.e2eRender).
 // P5 O5 M5: a session's capabilities (session.capabilities). P5 O17 M3: a tab engine's browser work (browserEngine.work).
-export const FRONT_COMMANDS = ['artifacts.export', 'browserEngine.answer', 'browserEngine.ended', 'browserEngine.frame', 'browserEngine.state', 'browserEngine.work', 'clientPort.answer', 'daemon.e2eBrowserView' /* P5 O17 M9b */, 'daemon.e2eRender', 'daemon.e2eSeam', 'daemon.endpoint', 'daemon.restart', 'daemon.restartEngineHost' /* P5 O16 M3b */, 'daemon.sheetBrowsers', 'daemon.sheetPair', 'daemon.sheetUnpair' /* the question sheet's C4 */, 'daemon.status', 'endpoint.local.act', 'endpoint.local.call' /* P5 O8 M6b */, 'endpoint.local.grants' /* P5 O8 M4b */, 'machine.client', 'machine.identity', 'projects.act.answer', 'projects.forward', 'projects.registry' /* the project registry's M12 */, 'render.answer', 'session.capabilities', 'session.follow'] as const;
+export const FRONT_COMMANDS = ['artifacts.export', 'browserEngine.answer', 'browserEngine.ended', 'browserEngine.frame', 'browserEngine.state', 'browserEngine.work', 'clientPort.answer', 'daemon.e2eBrowserView' /* P5 O17 M9b */, 'daemon.e2eRender', 'daemon.e2eSeam', 'daemon.endpoint', 'daemon.restart', 'daemon.restartEngineHost' /* P5 O16 M3b */, 'daemon.sheetBrowsers', 'daemon.sheetPair', 'daemon.sheetUnpair' /* the question sheet's C4 */, 'daemon.status', 'endpoint.local.act', 'endpoint.local.call' /* P5 O8 M6b */, 'endpoint.local.grants' /* P5 O8 M4b */, 'machine.client', 'machine.identity', 'projects.act.answer', 'projects.forward', 'projects.registry' /* the project registry's M12 */, 'render.answer', 'session.capabilities', 'session.follow', 'session.open' /* RW5 */] as const;
 // The names a machine.sock client asks of the front for itself, never the endpoint. P5 O8 M6b: the local door is this
 // machine's own clients' way to the endpoint, never the endpoint's own way back to itself.
-const CLIENT_COMMANDS: ReadonlySet<string> = new Set(['browserEngine.answer', 'browserEngine.ended', 'browserEngine.frame', 'browserEngine.state', 'browserEngine.work', 'clientPort.answer', 'endpoint.local.act', 'endpoint.local.call', 'endpoint.local.grants', 'machine.client', 'projects.act.answer', 'projects.forward', 'projects.registry', 'render.answer', 'session.follow']);
+const CLIENT_COMMANDS: ReadonlySet<string> = new Set(['browserEngine.answer', 'browserEngine.ended', 'browserEngine.frame', 'browserEngine.state', 'browserEngine.work', 'clientPort.answer', 'endpoint.local.act', 'endpoint.local.call', 'endpoint.local.grants', 'machine.client', 'projects.act.answer', 'projects.forward', 'projects.registry', 'render.answer', 'session.follow', 'session.open']);
 // The question sheet's C9, Track V (E4): the names a window of this machine alone may ask, its request relayed by main's
 // window bridge: on the app's connection (its hello lists machine.spine) and carrying the asking page's ClientRef. Any
 // other caller (the command line, the render host, another profile's link, the spine's own invoke) is refused before the
@@ -210,6 +210,7 @@ export interface FrontOptions {
   capabilities?(appSessionId: AppSessionId): SessionCapabilities; // P5 O5 M5: session.capabilities, cold (none: no entry)
   browserChanged?(): void; // P5 O5 M5: the attached app's browser socket may have changed
   browser?: FrontBrowser; // P5 O17 M3: none, a front that takes no browser work (NO_BROWSER)
+  opens?(): boolean; // RW5: whether the engine host answers `session.opening` now (none: never)
   work?(name: string): () => void; // P5 Decision Log 273: each client's request, from its receipt to its answer's settling
 }
 
@@ -298,6 +299,12 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
       const listed = await options.hosts.forward('engine-host', { name: 'engine.sessions', input: undefined });
       if (!listed.ok || !Array.isArray(listed.value)) return [];
       return (listed.value as { appSessionId?: unknown; process?: unknown }[]).flatMap((row) => (typeof row.appSessionId === 'string' && row.process !== 'exited' ? [row.appSessionId] : []));
+    },
+    opens: () => options.opens?.() === true && !options.hosts.parked('engine-host'), // RW5
+    async rows(appSessionId) {
+      const read = await answer('session.appEvents', { appSessionId }, { client: endpointClient }, false, null);
+      if (!read.ok) throw new HostCommandError(read.error);
+      return (read.value as CommandOutput<'session.appEvents'>).events;
     },
     log,
   });
@@ -392,6 +399,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
     'projects.forward': (input, _context, from) => projectActs.forward(from!, input as CommandInput<'projects.forward'>),
     'projects.act.answer': (input, _context, from) => projectActs.answer(from!, input as CommandInput<'projects.act.answer'>),
     'session.follow': (input, _context, from) => from!.follower.follow(input as CommandInput<'session.follow'>),
+    'session.open': async (input, _context, from) => ({ opened: await from!.follower.open((input as CommandInput<'session.open'>).appSessionId) }), // RW5
     'session.capabilities': (input) => options.capabilities?.((input as CommandInput<'session.capabilities'>).appSessionId as AppSessionId) ?? {}, // P5 O5 M5
   };
   const endpointClient = endableClientRef('endpoint'); // the endpoint's requests that name no device
