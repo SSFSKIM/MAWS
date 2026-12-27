@@ -53,12 +53,11 @@ export function Feed({ title, ids, unread, inside, members, onProjects, ...drawi
 
   // the message an open led to that is not among the others' is a member's
   const { led } = drawing;
-  const sought = useRef<string | null>(null);
-  useEffect(() => {
-    if (led === null || sought.current === led || read === null || !teams) return;
-    sought.current = led;
+  const [sought, setSought] = useState<string | null>(null);
+  if (led !== null && sought !== led && read !== null && teams) {
+    setSought(led);
     if (![...(first ?? []), ...read].some(({ id }) => id === led)) setOpened(true);
-  }, [led, first, read, teams]);
+  }
 
   return (
     <section aria-label={title} data-messages="" className="flex min-h-0 min-w-0 flex-1 flex-col">

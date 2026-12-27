@@ -31,7 +31,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
   fireEvent(document.activeElement!, event);
   return event.defaultPrevented;
 };
-const picked = () => screen.queryAllByRole(/radio|checkbox/ as never).filter((choice) => choice.dataset.state === 'checked').map((choice) => choice.getAttribute('aria-label'));
+const picked = () => [...document.querySelectorAll('[role="radio"][data-state="checked"], [role="checkbox"][data-state="checked"]')].map((choice) => choice.getAttribute('aria-label'));
 
 beforeEach(() => {
   host = fixtureHost();

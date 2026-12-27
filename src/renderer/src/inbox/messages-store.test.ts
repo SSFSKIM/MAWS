@@ -209,8 +209,8 @@ describe('a list of a part', () => {
     for (const teams of [[JOINS, MEMBER], [], [MEMBER]]) {
       others.among({ sessions: teams, listed: false });
       members.among({ sessions: teams, listed: true });
-      await pass(0);
-      expect(both(), 'with nothing more asked for').toEqual(every);
+      await whole();
+      expect(both()).toEqual(every);
       expect(ids(members)).toHaveLength(teams.length * 5);
     }
     for (const stop of stops) stop();
