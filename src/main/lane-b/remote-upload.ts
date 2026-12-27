@@ -1,8 +1,8 @@
 // A `files.upload` to a remote lane B session, in parts the channel carries (P5 O7 M4, docs/doperpowers/plans/
 // 2026-10-28-p5-o7-remote-lane-b.md, "Uploads in parts"; Interfaces §O). An upload may be 32 MiB and a channel's message
 // 4 MiB, so each file of the call crosses as parts of at most REMOTE_UPLOAD_PART_BYTES, in order, each its own `machine`
-// act under its own opId: the link reseals or queries that act under the same opId across a lost channel, and the
-// machine's ledger answers a part it already ran with its stored result, so nothing is written twice. A part answered
+// act under its own opId: across a lost channel the link asks the machine's ledger about it, and sends it again, as a new
+// operation, only on that ledger's word that it never came (acts.ts), so nothing is written twice. A part answered
 // otherwise than `ok` ends the upload with that answer (the machine's staging of an unfinished upload is swept with its
 // roots). The last part of a file alone answers its path; the call answers every file's path in order, as one local
 // `files.upload` does.

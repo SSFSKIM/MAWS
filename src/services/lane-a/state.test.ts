@@ -27,4 +27,12 @@ describe('the session fold', () => {
     fold.event({ type: 'session', phase: 'start', model: 'claude-sonnet-5-5' });
     expect(fold.view()).toMatchObject({ model: 'claude-sonnet-5-5', effort: null });
   });
+
+  // RW6: a Stop is bound to the turn's id, so one left standing here would refuse every Stop of the turn that runs
+  it('takes the main turn a heartbeat names in place of one whose end it never heard', () => {
+    const fold = new SessionFold('s');
+    fold.snapshot(snapshot);
+    expect(fold.event({ type: 'heartbeat', state: { mainTurn: 't2' } })).toBe(true);
+    expect(fold.view().turn).toEqual({ running: true, unknown: false, id: 't2' });
+  });
 });

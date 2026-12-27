@@ -83,3 +83,4 @@ declare class URL {
 
 declare function setTimeout(handler: () => void, ms: number): unknown;
 declare function clearTimeout(id: unknown): void;
+declare const performance: { now(): number };

@@ -6,7 +6,7 @@ import type { SheetQuestion } from './model';
 
 const Option = z.object({ label: z.string(), description: z.string().nullable(), preview: z.string().nullable() });
 export const OpenAskSchema = z.object({
-  id: z.string().min(1), // the attention item's: its session and its request
+  id: z.string().min(1), // the request event's: its session, its request and which raise of it (RW6)
   session: z.string().min(1), // the engine's session id, which the page's address names
   title: z.string().nullable(),
   subagent: z.string().nullable(), // the subagent that asked, by its id; null: the session itself

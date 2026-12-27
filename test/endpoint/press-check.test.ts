@@ -169,6 +169,7 @@ function world(): World {
     return { of: 'channel', thread: line.thread ?? '', session: line.session ?? '', ...(line.act === 'create' ? { machine: true as const } : {}) };
   });
   const converse = new CheckKind('message', (press) => ({ of: 'converse', session: (press.lines[0] as { session?: string }).session ?? '' }));
+  const inbox = new CheckKind('inbox', (press) => ({ of: 'converse', session: (press.lines[0] as { session?: string }).session ?? '', machine: true }));
   let ranksRead = 0;
   const made: Omit<World, 'ctx'> = {
     signer,
@@ -185,6 +186,7 @@ function world(): World {
       [sheet.name, sheet],
       [channel.name, channel],
       [converse.name, converse],
+      [inbox.name, inbox],
     ]),
     sessions: new Map<string, SessionRecord>([
       [KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OWNER] }],
@@ -695,6 +697,14 @@ describe('a reply is judged by the converse standing, on the endpoint’s own re
   it('refuses not-theirs (session) a session the endpoint holds no record of, a thread’s earlier session among them, and a member who may not converse', async () => {
     expect(await judge(await onSession(UNHELD))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
     expect(await judge(await onSessionByOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    neverPastTheCheck();
+  });
+
+  it('asks the machine besides of a kind that says so: neither its owner with no leave on the session, nor a member with leave alone', async () => {
+    const inbox = { kind: 'inbox', record: 'm1' };
+    expect(await stepOf(await judge(await onSession(KEPT, inbox)))).toEqual({ is: 'holds' });
+    expect(await judge(await onSession(CLAIMED, inbox))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    expect(await judge(await byOther(reply(CLAIMED, inbox)))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'machine' });
     neverPastTheCheck();
   });
 

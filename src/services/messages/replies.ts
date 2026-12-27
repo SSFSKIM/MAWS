@@ -5,7 +5,7 @@ import type { Db } from '../index/db';
 
 export interface KeptReply {
   key: string;
-  message: string; // the call or the origin the message is marked read by
+  message: string; // the call or the origin the message is marked read by, or its name (./inbox.ts) where it was not here as the reply was kept
   session: string; // the engine session it was sent to
   text: string;
   at: number;
@@ -37,6 +37,10 @@ export class ReplyStore {
     this.db.run('DELETE FROM message_replies WHERE at < ?', reply.at - KEPT_MS);
     this.db.insert('message_replies', { ...reply, read_to: readTo });
     this.changed();
+  }
+
+  has(key: string): boolean {
+    return this.all().some((reply) => reply.key === key);
   }
 
   settle(key: string, { state, why }: Pick<KeptReply, 'state' | 'why'>): void {

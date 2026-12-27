@@ -81,6 +81,25 @@ describe('a session on another machine (finding 4)', () => {
     holdsOnce(store.doc(), 'newer words');
   });
 
+  // RW6, "Two devices, one draft"
+  it.each(['wrote over', 'cleared'] as const)('with unsaved words here and a draft another device %s, leaves that one whole, or saves both where none is kept', async (elsewhere) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = over();
+    store.put(EARLIER);
+    const port = rememberingRemoteDrafts(ipcDrafts(store.client, R), R, () => true, store.client);
+    port.took?.((await port.load()) as Draft);
+    store.hold(SET);
+    void port.save({ doc: docOf([paragraph(textNode('newer words'))]), attachments: [], updatedAt: '2026-11-17T10:30:00.000Z' });
+    await settle();
+    await store.held(SET)[0]!.answer(TIMEOUT); // never landed
+    store.put(elsewhere === 'cleared' ? null : docOf([paragraph(textNode('from another device'))]));
+    expect(await attach(store).done).toEqual(elsewhere === 'cleared' ? added : refused('unsaved'));
+    if (elsewhere === 'cleared') return holdsOnce(store.doc(), 'newer words');
+    expect(textOf(store.doc())).toBe('from another device');
+    const here = (await port.load()) as Draft;
+    holdsOnce(here.doc as ComposerDoc, 'newer words');
+  });
+
   it('after a stale answer asks the machine again in the next round, one read a round', async () => {
     const store = over();
     store.put(EARLIER);

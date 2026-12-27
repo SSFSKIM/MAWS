@@ -21,6 +21,7 @@ import { AppSessionIdSchema, AttentionIdSchema } from '../../graph/ids';
 import { SessionRecordSchema } from '../../graph/session';
 import { ExportAtSchema } from './library';
 import { MachineRefSchema } from '../../machine/ref';
+import { CommandResultEnvelopeSchema } from '../errors';
 import type { CommandSpec } from './common';
 
 // Every control a session's port names (the renderer's `session/controls/types.ts` keeps the same list), so main can say
@@ -139,6 +140,10 @@ export const commands = {
   // folder a session's file lies in on that machine, sent under the same test as the tab's reads, from an app page alone
   // (main's guard); main passes it into the copy's act there and nowhere else
   'remote.openCopy': { input: z.strictObject({ machine: MachineRefSchema, source: RemoteCopySourceSchema, open: z.literal(true).optional() }), output: z.strictObject({ opened: z.boolean(), message: z.string().nullable() }), owner: 'main' },
+  // RW6: the end of a send or a Stop to a session on another machine that main answered while the machine was still being
+  // asked about it (the error's `issues.pending` names it). Answers once the end is known, however late, with the
+  // command's own result as main would have given it. A page reload loses the name; the act goes on without it.
+  'remote.outcome': { input: z.strictObject({ act: z.string().min(1) }), output: CommandResultEnvelopeSchema, owner: 'main' },
 } as const satisfies Record<`remote.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

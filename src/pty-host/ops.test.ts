@@ -89,8 +89,8 @@ describe('pty.op', () => {
     const run = ptyOps({ ledger: openPtyOpsLedger(scratch()), table: h.table });
 
     const absent = opId();
-    expect(run.opQuery(query(absent))).toEqual({ state: 'not-received' });
-    expect(run.opQuery(query(absent, true))).toEqual({ state: 'not-received' });
+    expect(run.opQuery(query(absent))).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
+    expect(run.opQuery(query(absent, true))).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     expect(await run.op(act('pty.spawn', spawnArgs(), absent))).toEqual({ state: 'refused', reason: 'tombstoned' });
 
     const spawn = act('pty.spawn', spawnArgs({ appSessionId: 'app-session-2' }));
@@ -148,7 +148,7 @@ describe('pty.op', () => {
     for (const name of ['pty.write', 'pty.resize', 'pty.ack', 'pty.checkpoint', 'pty.list', 'pty.replay', 'pty.op', 'pty.opQuery', 'pty.recaptureEnv', 'session.send', 'constructor', 'nothing']) {
       const asked = act(name, { ptyId: 'p-1', data: 'x', offset: 0, state: '' });
       expect(await run.op(asked)).toEqual({ state: 'refused', reason: 'unavailable' });
-      expect(run.opQuery(query(asked.opId))).toEqual({ state: 'not-received' });
+      expect(run.opQuery(query(asked.opId))).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     }
   });
 
@@ -158,7 +158,7 @@ describe('pty.op', () => {
     for (const [name, input] of [['pty.spawn', { appSessionId: 'a', label: 't', cwd: '/tmp', cols: 80, rows: 24, env: {} }], ['pty.attach', { ptyId: 'p', credit: 'yes' }], ['pty.listFor', {}], ['pty.kill', null]] as const) {
       const asked = act(name, input);
       expect(await run.op(asked)).toEqual({ state: 'refused', reason: 'malformed' });
-      expect(run.opQuery(query(asked.opId))).toEqual({ state: 'not-received' });
+      expect(run.opQuery(query(asked.opId))).toEqual({ state: 'not-received', ledgerName: expect.any(String) });
     }
   });
 

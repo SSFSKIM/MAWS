@@ -190,7 +190,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'src/shared/ipc/grades/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ grades' },
   'src/shared/ipc/names/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ names' },
   'src/shared/ipc/schema/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ schema' },
-  'src/shared/ipc/remote-unavailable.ts': { kind: 'declaration', verbs: { command: 2, start: 5 }, what: 'what a remote session cannot take' },
+  'src/shared/ipc/remote-unavailable.ts': { kind: 'declaration', verbs: { command: 4, start: 5 }, what: 'what a remote session cannot take, and the words of an act whose end is not known' },
   'src/engine-host/normalizer.ts': { kind: 'declaration', verbs: { frame: 1 }, what: 'a reader: the consent read off an out frame' },
   'src/renderer/src/lane-a/conversation/delivery-frame.ts': { kind: 'declaration', verbs: { frame: 1 }, what: 'a drawing: a lane A row shown as a queued prompt; nothing is sent' },
 };

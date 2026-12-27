@@ -17,7 +17,7 @@ type ManySigner = SignedIn['stepUp']['signActions'];
 async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}) {
   const sent: DeviceMessage[] = [];
   // The current channel, and the capabilities its peer listed in `h2`.
-  const channel = { current: true, peer: ['rl2.executor.machine'] as string[] };
+  const channel = { current: true, peer: ['rl2.executor.machine'] as string[], waiting: '' };
   const key = await generateSigningKey();
   const signs: unknown[] = [];
   const sign: Signer =
@@ -51,6 +51,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     machine: REF,
     signedIn: () => signedInNow,
     send: (message) => (channel.current ? (sent.push(message), true) : false),
+    waits: (flow) => channel.waiting === flow,
     current: () => channel.current,
     peerCapabilities: () => (channel.current ? channel.peer : null),
     timing: timingOf(),
@@ -59,7 +60,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
   });
   const acts = () => sent.filter((m): m is Extract<DeviceMessage, { t: 'act' }> => m.t === 'act');
   const queries = () => sent.filter((m) => m.t === 'query');
-  const answer = (message: EndpointMessage) => table.receive(message);
+  const answer = (message: EndpointMessage) => (message.t === 'ledgers' ? table.told(message.names) : table.receive(message));
   const drop = () => {
     channel.current = false;
     table.onLost();
@@ -115,30 +116,90 @@ describe('an act', () => {
     h.drop();
     for (const action of ['sminos.steer', 'endpoint.grant', 'session.send']) h.table.act({ action, args: {} }, null);
     h.reconnect();
+    expect(h.acts().map((m) => m.action.action)).toEqual(['sminos.steer', 'endpoint.grant', 'session.send']);
     h.drop();
-    h.reconnect(); // each was sent, then lost, and is resealed: never acked, within its window
-    expect(h.acts().map((m) => m.action.action)).toEqual(['sminos.steer', 'endpoint.grant', 'session.send', 'sminos.steer', 'endpoint.grant', 'session.send']);
-    vi.advanceTimersByTime(10_000); // no ack: queried, each to its executor
+    h.reconnect(); // each was sent, then lost, and is asked about, each of its executor
     expect(h.queries().map((m) => (m as { executor: string }).executor)).toEqual(['sminos', 'endpoint', 'engine-host']);
   });
 });
 
 describe('after a lost channel', () => {
-  it('reseals an act dropped before its ack within 60 s: same opId and opCreated, a new nonce and created', async () => {
+  it('only asks about an act dropped before its ack: no second copy goes', async () => {
     const h = await harness();
     const handle = h.table.act(SEND, null);
-    const first = h.acts()[0].action;
     h.drop();
     expect(handle.progress()).toBe('unknown');
-    vi.advanceTimersByTime(5000);
     h.reconnect();
+    expect(h.acts()).toHaveLength(1);
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'engine-host' }]);
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: 1 } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 1 });
+  });
+
+  /** `request` sent under ledger L1 (null: a machine that names none), lost before its ack; `afterMs` later, asked about, its ledger `said` answers that it never came. */
+  const lost = async (request: ActRequest, { noted = 'L1' as string | null, said = 'L1' as string | null, afterMs = 1000 } = {}) => {
+    const h = await harness();
+    if (noted !== null) h.answer({ t: 'ledgers', names: { 'engine-host': noted } });
+    const handle = h.table.act(request, null);
+    const first = handle.opId;
+    h.drop();
+    vi.advanceTimersByTime(afterMs);
+    h.reconnect();
+    h.answer({ t: 'queried', opId: first, state: 'not-received', ...(said === null ? {} : { ledger: said }) });
+    return { h, handle, first };
+  };
+
+  it('sends a message again as a new operation once the ledger that would have claimed it says it never came, seconds after the press', async () => {
+    const { h, handle, first } = await lost(SEND);
+    expect(h.acts()).toHaveLength(2);
     const second = h.acts()[1].action;
-    expect(second).toMatchObject({ opId: first.opId, opCreated: first.opCreated, args: first.args, context: first.context });
-    expect(second.nonce).not.toBe(first.nonce);
-    expect(second.created).not.toBe(first.created);
+    expect(second.opId).not.toBe(first);
+    expect(second).toMatchObject({ opId: handle.opId, opCreated: handle.opCreated, args: SEND.args, context: CONTEXT });
     h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
     h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'done', result: 1 } });
     expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 1 });
+  });
+
+  it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop or an answer', async () => {
+    const waited: ActRequest = { ...SEND, pressedAt: Date.now() - 4_500 }; // it waited its turn before it was made
+    const answer: ActRequest = { action: 'maws.ask.answer', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', askId: 'a' } };
+    const stop: ActRequest = { action: 'session.interrupt', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', cancelEngineQueued: false } };
+    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(waited), await lost(SEND, { noted: null, said: null }), await lost(stop), await lost(answer)]) {
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+      expect(h.acts()).toHaveLength(1);
+    }
+  });
+
+  it('settles `unknown`, never `not-sent`, when another ledger than the one it was sent under says it never came', async () => {
+    for (const { h, handle } of [await lost(SEND, { said: 'L2' }), await lost(SEND, { said: null })]) {
+      expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'other-ledger' });
+      expect(h.acts()).toHaveLength(1);
+    }
+  });
+
+  it('settles `unknown` an outcome the machine could not write down, asking no more', async () => {
+    const h = await harness();
+    const handle = h.table.act(SEND, null);
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'unknown', reason: 'unwritten' } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'unwritten' });
+    expect(h.queries()).toEqual([]);
+  });
+
+  it('settles `unknown` a terminal act whose failure may have run: `unconfirmed`, `interrupted`, and `failed` or a refused delivery from an sminos that names no ledger', async () => {
+    const outcomeOf = async (code: string, named: boolean) => {
+      const h = await harness();
+      if (named) h.answer({ t: 'ledgers', names: { sminos: 'L1' } });
+      const handle = h.table.act({ action: 'sminos.send', args: { text: 'hi' } }, null);
+      h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'failed', error: { code } } });
+      return settled(handle.outcome);
+    };
+    const unconfirmed = { state: 'unknown', reason: 'unconfirmed' };
+    expect(await outcomeOf('unconfirmed', true)).toEqual(unconfirmed);
+    expect(await outcomeOf('interrupted', true)).toEqual(unconfirmed);
+    expect(await outcomeOf('failed', false)).toEqual(unconfirmed);
+    expect(await outcomeOf('refused-delivery', false)).toEqual(unconfirmed);
+    expect(await outcomeOf('failed', true)).toEqual({ state: 'failed', error: { code: 'failed' } });
   });
 
   it('queries an act dropped after its ack', async () => {
@@ -208,40 +269,6 @@ describe('after a lost channel', () => {
     expect(await settled(a.outcome)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
   });
 
-  it('queries an ambiguous act whose reseal is refused (`context`, `grade`), and resolves with the first copy’s result', async () => {
-    for (const reason of ['context', 'grade']) {
-      const h = await harness();
-      const handle = h.table.act(SEND, null);
-      h.drop();
-      h.reconnect();
-      expect(h.acts()).toHaveLength(2);
-      expect(h.table.busy).toBe(true); // the link may not leave the channel yet (link.ts, "The winner stays")
-      h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason });
-      expect(h.table.busy).toBe(false); // the ledger is asked on any channel
-      expect(await settled(handle.outcome)).toBeNull();
-      expect(h.queries()).toHaveLength(1);
-      h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: 'first' } });
-      expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 'first' });
-    }
-  });
-
-  it('queries an ambiguous act whose reseal is accepted and then refused `unavailable`, staying ambiguous while the query answers `unavailable`', async () => {
-    const h = await harness();
-    const handle = h.table.act(SEND, null);
-    h.drop();
-    h.reconnect();
-    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
-    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'refused', reason: 'unavailable' } });
-    expect(await settled(handle.outcome)).toBeNull();
-    expect(h.queries()).toHaveLength(1);
-    h.answer({ t: 'queried', opId: handle.opId, state: 'unavailable' });
-    vi.advanceTimersByTime(1000);
-    expect(h.queries()).toHaveLength(2);
-    expect(await settled(handle.outcome)).toBeNull();
-    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: 'first' } });
-    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 'first' });
-  });
-
   it('counts no ack within 10 s on a live channel as lost: ambiguous, and queried', async () => {
     const h = await harness();
     const handle = h.table.act(SEND, null);
@@ -249,6 +276,19 @@ describe('after a lost channel', () => {
     expect(h.queries()).toHaveLength(1);
     h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason: 'stale' }); // a late refusal settles nothing now
     expect(await settled(handle.outcome)).toBeNull();
+  });
+
+  it('asks nothing of an act that still waits its turn on the channel: the 10 s are its answer’s (RW7)', async () => {
+    const h = await harness();
+    h.channel.waiting = 'act:app-1';
+    h.table.act(SEND, null);
+    vi.advanceTimersByTime(25_000);
+    expect(h.queries()).toHaveLength(0);
+    h.channel.waiting = '';
+    vi.advanceTimersByTime(9_000);
+    expect(h.queries()).toHaveLength(0);
+    vi.advanceTimersByTime(1_500);
+    expect(h.queries()).toHaveLength(1);
   });
 
   it('queries an accepted act with no done within 60 s', async () => {
@@ -305,16 +345,6 @@ describe('after a lost channel', () => {
     expect(await settled(late.outcome)).toEqual({ state: 'refused', reason: 'offline' });
     expect(h.acts()).toEqual([]);
   });
-
-  it('reseals an act lost before its ack only before its `sendBy`; after it, the act is queried', async () => {
-    const h = await harness();
-    const handle = h.table.act({ ...SEND, sendBy: Date.now() + 1000 }, null);
-    h.drop();
-    vi.advanceTimersByTime(1000);
-    h.reconnect();
-    expect(h.acts().filter((m) => m.action.opId === handle.opId)).toHaveLength(1); // the first copy only
-    expect(h.queries()).toHaveLength(1);
-  });
 });
 
 describe('step-up', () => {
@@ -352,17 +382,6 @@ describe('step-up', () => {
     h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason: 'step-up' });
     expect(await settled(handle.outcome)).toEqual({ state: 'refused', reason: 'step-up' });
     expect(h.signs).toHaveLength(0);
-  });
-
-  it('queries a `step-up` refusal of an ambiguous act, never signing it', async () => {
-    const h = await harness();
-    const handle = h.table.act(SEND, null);
-    h.drop();
-    h.reconnect();
-    h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason: 'step-up' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.signs).toHaveLength(0);
-    expect(h.queries()).toHaveLength(1);
   });
 
   it('resolves a cancelled confirmation `refused step-up-cancelled`', async () => {

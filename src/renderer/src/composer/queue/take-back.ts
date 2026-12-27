@@ -8,8 +8,8 @@
 // (5) Whoever meets a stored stage (a mount that restores one, a claim the fence refused) carries it forward through 3
 // and 4; a found stage is never rolled back. Nothing owns the operation: every step is idempotent.
 //
-// The draft store is the machine's services' (owner `machine`); for a session on another machine the stage goes to that
-// machine, in the order of the session's other saves (../../lane-b/remote-drafts.ts). A claim answered stale comes only
+// The draft store is the machine's services' (owner `machine`), the session's own machine's; the stage goes there in the
+// order of the session's other saves (../../lane-b/remote-drafts.ts). A claim answered stale comes only
 // from a store of an earlier build, which knows neither the claim nor the fence: nothing is withdrawn, and Edit and ↑
 // are refused for that machine's sessions until its link opens again (`storeRefusesStage`).
 //
@@ -32,7 +32,7 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { readerRowsOf } from '../../lane-b/reader-rows';
-import { readRemoteDraft, saveRemoteDraftOnce } from '../../lane-b/remote-drafts';
+import { dropRemoteDraftSaves, readRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { remoteStandingOf, useRemoteStanding } from '../../lane-b/remote-standing';
 import type { QueueControls } from '../../session/controls/types';
@@ -175,13 +175,12 @@ type SetResult = CommandResult<'session.drafts.set'> | { withheld: true };
 const failedWith = (result: SetResult, words: string): boolean => !('withheld' in result) && !result.ok && result.error.message.includes(words);
 
 async function setDraft(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, replaces: string): Promise<SetResult> {
-  if (!isRemoteLaneB(appSessionId)) return client.invoke('session.drafts.set', { appSessionId, draft, replaces });
-  if (readerRowsOf(appSessionId) === 'refused') return { withheld: true }; // the route was heard refused: nothing is sent
+  if (isRemoteLaneB(appSessionId) && readerRowsOf(appSessionId) === 'refused') return { withheld: true }; // the route was heard refused: nothing is sent
   return saveRemoteDraftOnce(client, appSessionId, draft, replaces);
 }
 
 async function readDraft(client: MawsBridge, appSessionId: AppSessionId): Promise<Draft | null | undefined> {
-  const result = isRemoteLaneB(appSessionId) ? await readRemoteDraft(client, appSessionId) : await client.invoke('session.drafts.get', { appSessionId });
+  const result = await readRemoteDraft(client, appSessionId);
   return result.ok ? result.value : undefined; // undefined: could not be read
 }
 
@@ -470,5 +469,8 @@ function reconcile(appSessionId: AppSessionId, stage: Draft, deps: TakeBackDeps,
     box?.replace(null);
     return forward(appSessionId, kept, deps);
   }
-  box?.replace(kept === null || kept.doc === null ? null : (kept.doc as ComposerDoc));
+  if (box === undefined) return;
+  dropRemoteDraftSaves(appSessionId); // RW6: the box's text starts from what is kept
+  tookRemoteDraft(appSessionId, kept === null || kept.doc === null ? null : kept);
+  box.replace(kept === null || kept.doc === null ? null : (kept.doc as ComposerDoc));
 }

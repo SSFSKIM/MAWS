@@ -137,6 +137,31 @@ describe('the file', () => {
 // Review round 1: a failed append leaves the file and the entries in an unknown agreement (the claim may be on disk
 // though its fsync failed; a partial write leaves a torn tail). The ledger then answers nothing until it is opened again,
 // when the load reconciles it with the file as at a restart.
+describe('its name', () => {
+  it('is on disk before it is told, kept across a compaction, and another once the file is', () => {
+    const ledger = open();
+    ledger.begin(OP, iso(now), claim(), () => null);
+    const name = ledger.name;
+    expect(name).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    now += (KEPT_S + 1) * 1000; // the next open drops the claim and writes the file again
+    expect(open().name).toBe(name);
+    expect(lines()).toHaveLength(1);
+    fs.rmSync(join(dir, 'ops.jsonl'));
+    expect(open().name).not.toBe(name);
+  });
+
+  it('is a record an older build passes by: no claim, no tombstone, a result for no operation it holds', () => {
+    const ledger = open();
+    void ledger.name;
+    expect(lines()).toEqual([{ opId: 'ledger-name', result: ledger.name }]);
+  });
+
+  it('is none once the ledger is closed', () => {
+    fs.mkdirSync(join(dir, 'ops.jsonl'));
+    expect(open().name).toBeNull();
+  });
+});
+
 describe('a failed append', () => {
   const failFsyncOnce = () =>
     vi.mocked(fs.fsyncSync).mockImplementationOnce(() => {

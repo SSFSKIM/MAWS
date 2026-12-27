@@ -105,7 +105,7 @@ describe('lane A attention items', () => {
     ]));
     const [bash, ask, plan] = last().map((e) => SessionEventSchema.parse(e.request));
     expect(bash).toEqual({
-      kind: 'permission.requested', id: `lane-a:${ENGINE}:toolu_bash`, sessionId: ENGINE, at: '2026-10-28T10:00:00.000Z', seq: null, agentId: 'a1', parentToolUseId: null,
+      kind: 'permission.requested', id: expect.stringMatching(`^lane-a:${ENGINE}:toolu_bash:`) as unknown /* and which raise of it (RW6) */, sessionId: ENGINE, at: '2026-10-28T10:00:00.000Z', seq: null, agentId: 'a1', parentToolUseId: null,
       requestId: 'toolu_bash', toolUseId: 'toolu_bash', toolName: 'Bash', displayName: null, input: { command: 'rm -rf build' }, description: null, decisionReasonType: null,
       suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm -rf build' }], behavior: 'allow', destination: 'localSettings' }], blockedPath: null,
     });

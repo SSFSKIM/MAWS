@@ -121,9 +121,10 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
  * said so for NOT_PENDING_MS; no placement draws the card again until its item leaves the list. */
 // RW1: a failure keeps, beside its answer, the event the answer was given on (`presented`), so a Retry sends the two as they
 // were: an item's id names its request alone, and a replacement under the same request id must never take the old answer.
+// RW6: `unsure`, nobody could say whether it arrived; its Retry stands, a request being answered once whoever asks.
 export type Delivery =
   | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
-  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null }
+  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; unsure?: true }
   | { phase: 'unconfirmed'; detail: string };
 export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
 /** RW1: main's refusal for a bound remote answer whose result it could not resolve: it may or may not have been applied. */
@@ -695,7 +696,7 @@ export function createAttentionStore() {
           } else {
             // Lane A identifies an unknown outcome in the error's issues; its displayed words are not a protocol.
             const uncertain = !result.ok && (result.error.issues as { unknown?: unknown } | undefined)?.unknown !== undefined;
-            write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) }, uncertain);
+            write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }), ...(uncertain && { unsure: true as const }) }, uncertain);
           }
           return outcome;
         };

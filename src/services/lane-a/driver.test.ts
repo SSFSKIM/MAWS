@@ -11,6 +11,7 @@ import { endableClientRef } from '@shared/ipc/client';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import type { LaneAAgent } from '@shared/lane-a/agents';
+import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { FULL_CAPABILITIES, startFakeBridge, type FakeBridge, type FakeReply } from '../../../test/support/fake-bridge';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { createLaneADriver, registerLaneA, type LaneADeps, type LaneADriver, type LaneAView } from './driver';
@@ -807,6 +808,33 @@ describe('controls', () => {
     expect(await h.driver.interrupt(APP)).toMatchObject({ state: 'refused', code: 'launch' });
   });
 
+  // RW6: a Stop acts on what was on screen. Unbound, it interrupted whichever turn ran as it landed.
+  describe('a Stop on the turn shown', () => {
+    const ENDED = { state: 'refused', code: 'turn-ended', message: 'the turn you stopped had already ended' };
+    async function running(options: Partial<Parameters<typeof startFakeBridge>[0]> = {}) {
+      const { b, h } = await liveBridge(options);
+      b.emit({ type: 'turn', phase: 'start', turnId: 't2', agentId: null });
+      await poll(() => h.state()?.turn.running).toBe(true);
+      return { b, h };
+    }
+
+    it('posts nothing once that turn or its process is gone, and interrupts the one it names', async () => {
+      const { b, h } = await running();
+      expect(await h.driver.interrupt(APP, { launch: 'launch-1', turn: 't1' })).toEqual(ENDED); // t2 has begun since
+      expect(await h.driver.interrupt(APP, { launch: 'launch-0', turn: 't2' })).toEqual(ENDED);
+      expect(b.commands).toEqual([]);
+      expect(await h.driver.interrupt(APP, { launch: 'launch-1', turn: 't2' })).toMatchObject({ state: 'done' });
+      expect(b.commands.map((c) => c.body)).toEqual([{ op: 'interrupt' }]); // this sminos compares no turn: none is named to it
+    });
+
+    it('names the turn to a sminos that compares it, and says its refusal', async () => {
+      const { b, h } = await running({ capabilities: { ...FULL_CAPABILITIES, controls: { ...FULL_CAPABILITIES.controls, 'interrupt.turn': { available: true } } } });
+      b.answer('interrupt', () => ({ status: 200, body: { ok: false, code: 'turn-ended', error: 'turn t2 is over' } }));
+      expect(await h.driver.interrupt(APP, { launch: 'launch-1', turn: 't2' })).toEqual(ENDED);
+      expect(b.commands.map((c) => c.body)).toEqual([{ op: 'interrupt', turn: 't2' }]);
+    });
+  });
+
   it('answers unknown on a 504 or a lost socket, naming the op’s id when the bridge gave one', async () => {
     const { b, h } = await liveBridge();
     b.answer('interrupt', () => ({ status: 504, body: { error: 'the session did not answer within 10000 ms' } }));
@@ -927,6 +955,31 @@ describe('decisions', () => {
     expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'allow', scope: 'session' })).toEqual({ outcome: 'delivered' });
     expect(b.requestReads).toEqual(['toolu_1']);
     expect(b.decisions).toEqual([{ request: 'toolu_1', body: { behavior: 'allow', updatedPermissions: [{ ...rule, destination: 'session' }], by: 'maws', launch: 'launch-1' } }]);
+  });
+
+  // RW6: a request settled and raised again under its id is another request, which the person has not read
+  const CHANGED = { outcome: 'refused', code: 'request-changed', message: 'Not answered: the request changed. Review the current request.' };
+  const shownIn = (h: ReturnType<typeof harness>) => presentedAnswerOf(h.state()!.pending[0]!, 'launch-1');
+  it.each([
+    ['asking something else', { command: 'ls' }, {}, { command: 'rm -rf build' }, {}],
+    ['in the same words', { command: 'ls' }, { appearance: 'raise-1' }, { command: 'ls' }, { appearance: 'raise-2' }],
+  ])('decides nothing on a request raised again since it was shown, %s', async (_how, before, first, after, second) => {
+    const { b, h } = await raised({ request: 'toolu_1', tool: 'Bash', input: before, ...first });
+    const shown = await shownIn(h);
+    b.settle('toolu_1', 'terminal');
+    b.raise({ request: 'toolu_1', tool: 'Bash', input: after, ...second });
+    expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'allow', scope: 'once' }, shown)).toEqual(CHANGED);
+    expect(b.decisions).toEqual([]);
+  });
+
+  it('names the raise it decides, and says a refusal of it', async () => {
+    const { b, h } = await raised({ request: 'toolu_1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1' });
+    const shown = await shownIn(h);
+    b.answer('decision', () => ({ status: 409, body: { error: 'another raise is pending', code: 'appearance' } }));
+    expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'deny' }, shown)).toEqual(CHANGED);
+    b.answer('decision', () => ({ status: 200, body: { accepted: true } }));
+    expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'deny' }, shown)).toEqual({ outcome: 'delivered' });
+    expect(b.decisions.map((d) => d.body)).toEqual([{ behavior: 'deny', by: 'maws', launch: 'launch-1', appearance: 'raise-1' }]);
   });
 
   it('answers a decision on a settled request with its settlement, posting nothing', async () => {
@@ -1058,7 +1111,7 @@ describe('the launch an operation was admitted under', () => {
     });
     const answer = h.driver.send(APP, 'words');
     await poll(() => h.state()?.launch).toBe('launch-2');
-    expect(await answer).toMatchObject({ key: { writer, seq: 1 }, state: 'refused', code: 'launch' });
+    expect(await answer).toMatchObject({ key: { writer, seq: 1 }, state: 'unconfirmed' }); // RW6: the first post may have entered
     expect(b.commands.filter((c) => c.op === 'deliver')).toHaveLength(1); // the retry was fenced before the mod
   });
 

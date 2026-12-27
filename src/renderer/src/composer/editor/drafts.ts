@@ -8,7 +8,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { readerRowsOf } from '../../lane-b/reader-rows';
-import { dropRemoteDraftSaves, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft } from '../../lane-b/remote-drafts';
+import { dropRemoteDraftSaves, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft, unsavedRemoteDraft } from '../../lane-b/remote-drafts';
 import { markPersisted } from './attachments';
 import type { Unread } from './unread';
 import { attachmentsOf, MENTION, type ComposerDoc, type MentionAttrs } from './doc';
@@ -95,7 +95,7 @@ export const resetRemoteDrafts = (): void => {
 export function rememberRemoteDraft(appSessionId: AppSessionId, doc: ComposerDoc): void {
   remoteDrafts.set(appSessionId, { doc, attachments: [], updatedAt: new Date().toISOString() });
 }
-export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean> }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
+export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean>; took?(loaded: Draft | null): void }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
   const remember = (draft: Draft | null) => {
     if (draft === null) remoteDrafts.delete(appSessionId);
     else remoteDrafts.set(appSessionId, draft);
@@ -111,6 +111,8 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
       if (remoteDrafts.has(appSessionId) || readerRowsOf(appSessionId) === 'refused') return Promise.resolve(remembered());
       return loadRemoteDraft(client, appSessionId, remembered);
     },
+    // a handed document (or one of a machine that kept none) started from nothing there
+    took: (loaded: Draft | null) => (remote() ? tookRemoteDraft(appSessionId, remoteDrafts.has(appSessionId) ? null : loaded) : port.took?.(loaded)),
     save: async (draft: Draft | null, replaces?: string | null) => {
       if (!remote()) return port.save(draft, replaces);
       if (readerRowsOf(appSessionId) === 'refused') {
@@ -124,16 +126,20 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
         const result = await saveRemoteDraftOnce(client, appSessionId, draft, replaces);
         return !('withheld' in result) && result.ok;
       }
-      saveRemoteDraft(client, appSessionId, draft, remember);
-      return true; // taken in hand: the session's saves go one after another, again where refused stale
+      void saveRemoteDraft(client, appSessionId, draft, remember);
+      return true; // taken in hand: the session's saves go one after another, and stand apart from another device's
     },
   };
 }
 
 // Close guards read the editor before persistence catches up. Until it loads or changes, use the stored draft.
-const liveDrafts = new Map<AppSessionId, () => ComposerDoc | undefined>();
-export const liveDraftDoc = (id: AppSessionId): ComposerDoc | undefined => liveDrafts.get(id)?.();
-export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined): () => void {
-  liveDrafts.set(id, read);
-  return () => { if (liveDrafts.get(id) === read) liveDrafts.delete(id); };
+// RW6: `submit`, the open box's own, for a message whose end comes after the box it went from closed.
+interface LiveDraft { read(): ComposerDoc | undefined; submit?(when?: 'after'): void }
+const liveDrafts = new Map<AppSessionId, LiveDraft>();
+export const liveDraftDoc = (id: AppSessionId): ComposerDoc | undefined => liveDrafts.get(id)?.read();
+export const submitLiveDraft = (id: AppSessionId, when?: 'after'): void => liveDrafts.get(id)?.submit?.(when);
+export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined, submit?: (when?: 'after') => void): () => void {
+  const live: LiveDraft = { read, ...(submit !== undefined && { submit }) };
+  liveDrafts.set(id, live);
+  return () => { if (liveDrafts.get(id) === live) liveDrafts.delete(id); };
 }
