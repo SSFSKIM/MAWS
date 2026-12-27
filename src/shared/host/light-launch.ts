@@ -50,6 +50,7 @@ interface Held {
   json: string | null; // null: a piece of a block that has since finished
   cut: boolean; // light for its age: its content is to be asked for
   bytes: number; // whole, as JSON, where the light form cuts it; else 0
+  head?: true; // cut for its size, also where it is the newest, and no call or result, which stands as a head until it is opened
 }
 
 // An event of the newest part, as an opening carries it there: whole, or with the larger head where whole it has no room
@@ -108,17 +109,18 @@ export class LightLaunch {
     if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
     if (event.kind === 'process.exited') this.dropWaiting(0); // none of them is answered now
     if (old && event.kind === 'tool.use') this.waiting.set(event.toolUseId, null);
-    if (!old && !isUndrawn(event)) this.addNewest(event, whole, calledBy);
+    if (!old && !isUndrawn(event)) this.addNewest(event, whole, calledBy, held);
   }
 
   // `whole`: of one that the light form cuts
-  private addNewest(event: OpeningEvent, whole: Newest | null, calledBy: string | null): void {
+  private addNewest(event: OpeningEvent, whole: Newest | null, calledBy: string | null, held: Held): void {
     const call = event.kind === 'tool.result' ? this.settled(event.toolUseId) : null;
     if (call === undefined || (whole === null && call === null)) return; // a result whose call is no longer kept stays light, as its call
     const larger = (of: OpeningEvent) => newestOf(isLight(of) ? of : lightOf(of, { calledBy, head: LARGE_HEAD }));
     let entry = whole ?? newestOf(event);
     if (entry.bytes > this.newestBytes || (call !== null && entry.bytes + call.bytes > this.newestBytes)) {
       entry = larger(event);
+      if (event.kind !== 'tool.use' && event.kind !== 'tool.result' && !(event.kind === 'assistant.block.complete' && event.block.type === 'tool_use')) held.head = true;
       if (call !== null) this.resize(call, larger(JSON.parse(call.json) as OpeningEvent));
     }
     if (entry.bytes + (call?.bytes ?? 0) > this.newestBytes) return; // many texts, each within the larger head: it stays as light as an old one
@@ -212,12 +214,13 @@ export class LightLaunch {
   }
 
   /**
-   * The rows whose content a reader of the opening wants first: the newest of what it has light for its age, as much as
-   * `maxBytes` of whole events hold. Null where nothing is light, or the newest alone passes that.
+   * The rows whose content a reader of the opening wants first: the newest of what it has light for its age, or can't
+   * draw as the head it has (a message), as much as `maxBytes` of whole events hold. Null where there is none, or the
+   * newest alone passes that; a message that does is left out.
    */
   recent(maxBytes: number): { after: number; through: number } | null {
     const newest = this.newestPart();
-    const through = this.held.findLast(({ id, json, cut }) => json !== null && cut && !newest.has(id))?.seq ?? null; // `lightThrough`
+    const through = this.held.findLast(({ id, json, cut, head, bytes }) => json !== null && cut && (head ? bytes <= maxBytes : !newest.has(id)))?.seq ?? null; // `lightThrough`, or after it
     if (through === null) return null;
     let after: number | null = null;
     let bytes = 0;

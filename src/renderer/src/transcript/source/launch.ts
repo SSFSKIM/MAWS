@@ -36,6 +36,10 @@ const MISSED_STEPS = 4;
 
 const STALE = Symbol('the launch was opened again');
 
+/** The longest that what was asked with the opening waits for the opening to be on screen: a hidden window draws nothing. */
+const DRAWN_WAIT_MS = 1_000;
+const DRAWN = { wait: Promise.resolve(), now() {} };
+
 export class LaunchPages implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
   private launchId: string | null = null; // null: the key was not opened light, and its pages are the pager's alone
@@ -49,6 +53,8 @@ export class LaunchPages implements OlderPages {
   private kept: { launchId: string; events: Map<EventId, SessionEvent> } | null = null; // what was read of the launch, for the key opened again
   private unreadable: string | null = null; // the launch whose journal could not be read: it opens as one with no light form
   private recent = false; // the newest of it is still to be taken: it was asked with the opening
+  private drawn: { wait: Promise<void>; now(): void } = DRAWN; // what was opened is on screen (`ahead`), or was long to come
+  private early = 0; // about the bytes that taking it brought, which count for what is read ahead of the reader
   private generation = 0;
   private reads: Promise<unknown> = Promise.resolve(); // one read at a time
   private loading = 0; // the reads asked for that bring rows
@@ -77,6 +83,7 @@ export class LaunchPages implements OlderPages {
     this.parts = [];
     this.missed = new Set();
     this.recent = false;
+    this.drawn.now();
     this.loading = 0;
     this.failed = null;
     this.tell();
@@ -93,6 +100,14 @@ export class LaunchPages implements OlderPages {
     if (this.kept?.launchId !== launchId) this.kept = { launchId, events: new Map() };
     const events = this.taken(opening);
     this.recent = this.readRecent !== null && this.unread.size > 0 && this.kept.events.size === 0;
+    this.early = 0;
+    this.drawn.now();
+    if (this.recent) {
+      let now = () => {};
+      const wait = new Promise<void>((resolve) => (now = resolve));
+      const late = setTimeout(now, DRAWN_WAIT_MS);
+      this.drawn = { wait, now: () => (clearTimeout(late), now()) };
+    }
     return events;
   }
 
@@ -156,11 +171,13 @@ export class LaunchPages implements OlderPages {
   }
 
   /**
-   * What was asked with the opening, which is given as soon as it is here; then what of `ids` is not whole, ahead of the
-   * reader: the newest of it that one step has room for, in one read, and the heads that fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said:
-   * nobody asked, and the reader's own step asks again.
+   * What was opened is on screen. What was asked with it is given as soon as it is here; then what of `ids` is not
+   * whole, ahead of the reader: the newest of it that one step has room for beside that, in one read, and the heads that
+   * fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said: nobody
+   * asked, and the reader's own step asks again.
    */
   ahead(ids: ReadonlySet<EventId>): void {
+    this.drawn.now();
     if (this.recent) {
       void this.bring(async () => void (await this.takeRecent()), false).then((outcome) => outcome === 'read' && this.ahead(ids));
       return;
@@ -169,7 +186,7 @@ export class LaunchPages implements OlderPages {
     void this.bring(async () => {
       const part = this.partOf([...this.unread.values()].findLast((event) => ids.has(event.id)));
       const unread = [...this.unread.values()].filter((event) => ids.has(event.id) && this.partOf(event) === part);
-      let room = this.step * 0.8; // of a guess at their size; the read's own bound is the step
+      let room = this.step * 0.8 - this.early; // of a guess at their size; the read's own bound is the step
       const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
       if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
       if (fits.length < unread.length) return;
@@ -181,15 +198,18 @@ export class LaunchPages implements OlderPages {
     }, false);
   }
 
-  /** The newest of the content, which a short first screen needs next. Whether it brought any. */
+  /** The newest of the content, which a short first screen needs next, and which must not delay that. Whether it brought any. */
   private async takeRecent(): Promise<boolean> {
     if (!this.recent) return false;
     this.recent = false;
     const { generation } = this;
+    await this.drawn.wait;
+    if (generation !== this.generation) throw STALE;
     const answer = await this.readRecent!();
     if (generation !== this.generation) throw STALE;
     if (answer?.launchId !== this.launchId) return false;
     const before = this.unread.size;
+    this.early = answer.page.events.reduce((bytes, { id }) => bytes + (this.unread.has(id) ? bytesOf(this.unread.get(id)!) : 0), 0);
     this.take(answer.page.events);
     return this.unread.size < before;
   }

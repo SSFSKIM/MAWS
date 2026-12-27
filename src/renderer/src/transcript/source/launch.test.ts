@@ -17,10 +17,10 @@ const made = (make: () => void, seq: number) => (make(), at(b.events.at(-1)!, se
 const text = (seq: number) => made(() => b.text(`m${seq}`, 0, `Answer ${seq}`), seq);
 const told = (events: SessionEvent[], cut: string, over: Partial<OpeningAnswer>): OpeningAnswer => ({ launchId: 'l', events, light: events.map((_, i) => ({ at: i, cuts: [[cut, 5_000]] })), lastSeq: events.at(-1)!.seq!, lightThrough: events.at(-1)!.seq!, ...over });
 const newest = text(2);
-function opened(recent: ReadRecent | null = null, launch: SessionEvent[] = [text(1)]) {
+function opened(recent: ReadRecent | null = null, launch: SessionEvent[] = [text(1)], step = CONTENT_STEP) {
   const events = new Map<number, SessionEvent>();
   const read = vi.fn<ReadContent>(async ({ after, through }) => ({ events: [...events].filter(([seq]) => seq > after && seq <= through).map(([, event]) => event), lastSeq: through, complete: true }));
-  const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read, CONTENT_STEP, recent);
+  const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read, step, recent);
   const known = (event: SessionEvent) => (events.set(event.seq!, event), event);
   pages.opened(told(launch.map(known), 'block.text', {}));
   return { pages, known, reading: read, whole: () => [...events.values()], ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
@@ -61,6 +61,21 @@ it('takes what was asked with the opening before it asks for any range, once; an
   expect(await over((whole) => ({ launchId: 'l', page: { events: whole, lastSeq: 1, complete: true } }))).toEqual([]);
   expect(await over((whole) => ({ launchId: 'another', page: { events: whole, lastSeq: 1, complete: true } }))).toEqual([[0, 1]]);
   expect(await over(() => null)).toEqual([[0, 1]]);
+});
+
+it('leaves what was asked with the opening alone until that is on screen, though the pane is short and it is here already; and counts it in what it reads ahead', async () => {
+  const older = text(1);
+  const recent = vi.fn<ReadRecent>(async () => ({ launchId: 'l', page: { events: [newest], lastSeq: 2, complete: true } }));
+  const { pages, ranges } = opened(recent, [older, newest], 8_000); // each about 5,000
+  const brought: string[] = [];
+  pages.onContent((events) => brought.push(...events.map(({ id }) => id)));
+  pages.loadOlder();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(recent).not.toHaveBeenCalled();
+  pages.ahead(new Set([older.id, newest.id]));
+  await vi.waitFor(() => expect(brought).toEqual([newest.id]));
+  await vi.waitFor(() => expect(pages.state.getState().loadingOlder).toBe(false));
+  expect(ranges()).toEqual([]);
 });
 
 it('gives what was asked with the opening before it reads on ahead of the reader', async () => {

@@ -258,6 +258,14 @@ describe('the newest part of an opening', () => {
     expect(light.recent(room - 1)).toEqual({ after: old.at(-2)!.seq! - 1, through: lightThrough });
     expect(light.recent(1024), 'not even the newest').toBeNull();
     expect(new LightLaunch().recent(room)).toBeNull();
+
+    // a message too large for the newest part has no head a reader could draw: its content is wanted too, where a read can carry it
+    const said = new LightLaunch();
+    said.push([...old, ev('user.message', { content: text(3 * HALF) }), result('n', text(100))]);
+    expect(said.opening().lightThrough, 'the rest is whole').toBeNull();
+    const [asked] = said.opening().events.filter((event) => event.kind === 'user.message');
+    expect(said.recent(4 * HALF)?.through).toBe(asked!.seq);
+    expect(said.recent(2 * HALF)).toBeNull();
   });
 
   it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {

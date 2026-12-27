@@ -733,6 +733,16 @@ describe('a lane B subscription’s ready mark (RW4), to a device that listed it
     f.host.release('session.queue.list');
     await waitFor(a, (m) => m.t === 'ready' && m.sub === 's1', 'the mark');
     await until(() => asked() === 1, 'the read');
+
+    // the opening given up: nothing is read to go beside it
+    f.host.hold('session.queue.list');
+    await a.channel.send({ t: 'sub', sub: 's2', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 4 * 1024 * 1024, light: true });
+    await a.channel.send({ t: 'unsub', sub: 's1' });
+    await a.channel.send({ t: 'call', id: 'c2', name: 'session.recentContent', input: { appSessionId: 'app-1', maxBytes: 1024 * 1024 } });
+    await a.channel.send({ t: 'unsub', sub: 's2' });
+    expect(await waitFor(a, (m) => m.t === 'result' && m.id === 'c2', 'its answer')).toMatchObject({ ok: true, output: { recent: null } });
+    expect(asked()).toBe(1);
+    f.host.release('session.queue.list');
   });
 
   it('ends each opening and each resume, after the events and a request that came meanwhile, also when nothing was new; an older device gets none', async () => {
