@@ -78,7 +78,7 @@ Only a person's choice makes a message wait, one at a time, only plain text, onl
 
 ### Two devices, one draft
 
-A save names the version it started from, and that is never quietly replaced by a newer one. If the stored draft changed meanwhile, both versions are kept, each whole. The box keeps what was typed here, and a line says "This draft was also changed on another Mac", with a way to see that one and take it instead. The two are never merged: joined halves can say the opposite of what either person meant. Text typed before the stored draft had arrived is another matter; it stays below it, as now.
+A save names the version it started from, and that is never quietly replaced by a newer one. If the stored draft changed meanwhile, both versions are kept, each whole. The box keeps what was typed here, and a line says "This draft was also changed on another Mac", with a way to see that one and take it instead. The two are never merged: joined halves can say the opposite of what either person meant. Where the stored draft was sent or cleared elsewhere, there is only one version left: the words typed here are saved as a new draft, and a line says so (delivery 1). Text typed before the stored draft had arrived is another matter; it stays below it, as now.
 
 ### Older machines
 
@@ -104,6 +104,10 @@ They keep today's path, with the true words. A machine whose ledger has no name 
 4. **Messages that wait.** RW5's saved recent conversation uses the same encrypted store.
 
 Sminos changes come before the MAWS part that relies on them, behind a capability. Each delivery gets `doperpowers:review-code` at `high`; the third gets the panel (`xhigh`), since every message passes through it.
+
+## Progress
+
+- 2026-12-27: delivery 1 built, in sminos 1.146.0 and in MAWS ([report](2026-12-27-rw6-true-report.md)). Two of its suspected faults turned out not to exist: a second answer to a request, and two windows of one Mac on one draft.
 
 ## Open questions
 

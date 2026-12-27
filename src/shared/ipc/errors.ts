@@ -25,6 +25,9 @@ export const CommandResultEnvelopeSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), error: IpcErrorSchema }),
 ]);
 
+/** RW6: `issues.unknown` of a command its host had been given and went away before answering: it may have run. */
+export const HOST_GONE = 'host-gone';
+
 export function ipcError(code: IpcErrorCode, message: string, issues?: unknown): IpcError {
   return issues === undefined ? { code, message } : { code, message, issues };
 }

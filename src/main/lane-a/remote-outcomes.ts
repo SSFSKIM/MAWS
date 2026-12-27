@@ -38,7 +38,7 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
     case 'refused-delivery':
       return 'the session refused the message';
     case 'duplicate':
-      return 'the bridge had already taken this message';
+      return 'the terminal took it for an older message';
     case 'not-sent':
       return 'not sent: nothing ran, so it can be sent again';
     case 'busy':
@@ -74,14 +74,18 @@ export function controlOf(outcome: ActOutcome, machine: string, rpc?: string): C
   }
 }
 
-/** A send's fate from its act's outcome (Interfaces §E): entered, refused, or unconfirmed when nothing says it entered. */
+/**
+ * A send's fate from its act's outcome (Interfaces §E): entered, refused, or unconfirmed when nothing says it entered: with
+ * RW6's `handed-over`, the terminal has it (sminos waited for the row past its bound); with none, nobody can say.
+ */
 export function sendFate(outcome: ActOutcome, machine: string): Pick<LaneADelivery, 'state' | 'uuid' | 'reason'> & { code?: string } {
   if (outcome.state === 'done') {
     const result = record(outcome.result);
     if (result?.entered === true) return { state: 'entered', ...(typeof result.uuid === 'string' && { uuid: result.uuid }) };
-    return { state: 'unconfirmed', reason: 'it may not have arrived: the session took it but hasn’t said it entered' };
+    return { state: 'unconfirmed', code: 'handed-over' };
   }
-  if (outcome.state === 'unknown') return { state: 'unconfirmed', reason: 'it may not have arrived: its outcome is unknown' };
+  if (outcome.state === 'unknown') return { state: 'unconfirmed', reason: `${machine} can’t say whether this arrived` };
+  if (outcome.state === 'not-sent') return { state: 'refused', reason: `${machine} never got it`, code: 'not-sent' };
   const control = controlOf(outcome, machine, 'send') as Extract<ControlResult, { state: 'refused' }>;
   return { state: 'refused', reason: control.message, code: control.code };
 }

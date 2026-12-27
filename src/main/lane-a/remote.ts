@@ -44,14 +44,17 @@
 // - Acts are built here from typed fields (Interfaces §D) and sealed by the link: `sminos.<rpc>` with the session's
 //   lane A context and the launch from the plane's presence; an answer or a decision carries DX6's request digest over
 //   the raised input. Step-up is the link's `'if-asked'`. The outcome (which never rejects) maps to the port's results.
+//   RW6: a Stop and an answer act on what the window showed (@shared/lane-a/presented), checked here before anything is
+//   sealed and named to the machine, the turn where its sminos compares it (`controls['interrupt.turn']`), the request's
+//   `appearance` where its raise has one, for sminos's own check as it acts.
 // - Sends are `sminos.send` in either turn state, one in flight per session: the next act is created only once the one
 //   before it has its outcome (sminos runs each RPC on its own worker, so two accepted sends could reach the bridge in
 //   either order). At most 8 wait. A send's fate is its outcome; `laneA.send` answers at it or at 5 s, and the fate
 //   follows in `LaneAState.deliveries` under a key minted here (nothing on the wire names it). Until its outcome a send
 //   is `queued`, its act out or not: `submitted` says the session's bridge took it, which no outcome short of the fate
-//   tells this side (the strip reads `submitted` as queued in the session). The lane is the session's,
-//   not a watch's: a session whose last watch ended stays held while a send or an act is still out, so a reopen finds
-//   the same lane.
+//   tells this side (the strip reads `submitted` as queued in the session). RW6: its code is `checking` while the link
+//   asks the machine about it. The lane is the session's, not a watch's: a session whose last watch ended stays held
+//   while a send or an act is still out, or a send settled that no window has seen, so a reopen finds the same lane.
 // - The gaps: `stopTask` and `media` are refused `unsupported` with their reasons (`stop` isn't offered remotely, P5
 //   Decision Log 51; uploads across machines are O7's).
 import { randomUUID } from 'node:crypto';
@@ -60,9 +63,11 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
+import { failureWords } from '@shared/ipc/remote-unavailable';
+import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
+import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
@@ -70,7 +75,7 @@ import type { LinkState } from '../machines/manager';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
 import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
-import type { ActOutcome, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
+import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
@@ -83,7 +88,7 @@ type Fields = Record<string, unknown>;
 
 export interface RemoteLaneATiming {
   sendAnswerMs: number; // laneA.send answers by then with the send's state
-  deliveryKeptMs: number; // a settled send stays in `deliveries`
+  deliveryKeptMs: number; // a settled send stays in `deliveries`, from when a window has it
   sendQueueMax: number;
   readMs: number; // a read's answer, and a rows, diff or output request's hold on its kind
   hydrateEveryMs: number; // `read status` at a main-loop step-end, at most this often
@@ -142,7 +147,7 @@ type Watch = {
   reads: Map<string, (answer: ReadOutput) => void>;
   ended: boolean;
 };
-type Delivery = LaneADelivery & { settledAt?: number };
+type Delivery = LaneADelivery & { settled?: 'unseen' | 'seen' }; // over, and whether a window watched since
 type Send = { key: DeliveryKey; text: string; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
 type Session = {
   machine: MachineRef;
@@ -246,9 +251,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     deps.emit(link.machine, 'remote.view', { appSessionId: id as AppSessionId, view: null });
   }
 
-  /** A session nobody watches and with nothing out is let go; one with a send or an act still out is held for a reopen. */
+  /** A session nobody watches and with nothing out is let go; one with a send or an act still out, or a send's end no window saw, is held for a reopen. */
   function forget(s: Session): void {
     if (s.watches.size > 0 || s.sends.length > 0 || s.sending || s.acts.size > 0) return;
+    if ([...s.deliveries.values()].some((d) => d.settled === 'unseen')) return;
     const sessions = machines.get(s.machine)?.sessions;
     if (sessions?.get(s.id) === s) sessions.delete(s.id);
   }
@@ -275,7 +281,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function stateOf(s: Session): LaneAState | null {
     const w = primary(s);
     if (w === null) return null;
-    const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }) }));
+    const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
     return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
@@ -321,11 +327,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   }
 
   /** The act, sealed by the link; a control's (`target`: what it names, if anything) is in the state until its outcome. */
-  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest'] } = {}): Promise<ActOutcome> {
+  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number } = {}): Promise<ActOutcome> {
     const { s, launch } = live;
-    const { target, requestDigest } = options;
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }) });
-    if (rpc === 'send') return handle.outcome; // a send's progress is its delivery
+    const { target, requestDigest, pressedAt } = options;
+    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }) });
+    if (rpc === 'send') {
+      // a send's progress is its delivery
+      const heard = options.progress === undefined ? () => {} : handle.onProgress(options.progress);
+      return handle.outcome.finally(heard);
+    }
     const shown: LaneAAct = { id: handle.opId, control: rpc, ...(target !== undefined && { target }), progress: handle.progress(), at: new Date(now()).toISOString() };
     s.acts.set(shown.id, shown);
     changed(s);
@@ -348,6 +358,24 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return controlOf(await act(live, rpc, args, { target }), live.s.link.name, rpc);
   }
 
+  /**
+   * RW6: a Stop on what the window showed, held against the state every window of the session draws. An sminos before
+   * `interrupt.turn` stops the launch's running turn, whichever that is as the command lands. Every refusal here is the
+   * whole sentence, as main's are for a remote Stop.
+   */
+  async function interrupt(s: Session | null, presented: LaneAPresentedStop | undefined): Promise<ControlResult> {
+    const live = liveFor(s, 'interrupt');
+    if (!('s' in live)) return live;
+    if (presented === undefined) return control(s, 'interrupt');
+    const machine = live.s.link.name;
+    const stale = staleStop(presented, live.state, machine);
+    if (stale !== null) return refused(stale.code, failureWords('session.interrupt', stale.message));
+    const compares = live.state.controls[TURN_CONTROL]?.available === true;
+    const result = await control(s, 'interrupt', compares && typeof presented.turn === 'string' ? { turn: presented.turn } : {});
+    // the machine's own refusals of the launch sealed, and of the turn named
+    return result.state === 'refused' && (result.code === 'context' || result.code === 'turn-ended') ? refused(result.code, failureWords('session.interrupt', TURN_ENDED(machine))) : result;
+  }
+
   // ---- Watches -----------------------------------------------------------------------------------------------------------
 
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
@@ -355,6 +383,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const first = () => deps.shown?.(s.machine, s.id) === true;
     const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
+    if (agentId === null) seen(s);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
     changed(s);
@@ -578,15 +607,23 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const d = s.deliveries.get(keyOf(key));
     if (d === undefined) return;
     Object.assign(d, fields);
-    if (fields.state !== undefined && fields.state !== 'queued' && fields.state !== 'submitted') {
-      d.settledAt = now();
+    if (fields.state !== undefined && fields.state !== 'queued' && fields.state !== 'submitted') d.settled = 'unseen';
+    if (s.watches.size === 0) return;
+    if (primary(s) !== null) seen(s);
+    changed(s);
+  }
+
+  /** A window has the session: its settled sends stay `deliveryKeptMs` more. */
+  function seen(s: Session): void {
+    for (const [key, d] of s.deliveries) {
+      if (d.settled !== 'unseen') continue;
+      d.settled = 'seen';
       setTimeout(() => {
-        if (s.deliveries.get(keyOf(key)) !== d) return;
-        s.deliveries.delete(keyOf(key));
+        if (s.deliveries.get(key) !== d) return;
+        s.deliveries.delete(key);
         if (s.watches.size > 0) changed(s);
       }, timing.deliveryKeptMs);
     }
-    if (s.watches.size > 0) changed(s);
   }
 
   function send(s: Session | null, text: string): Promise<LaneASendOutput> {
@@ -625,15 +662,18 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
           fate = { state: 'refused', reason: r.message, code: r.code };
-        } else fate = sendFate(await act(live, 'send', { text: head.text }), s.link.name);
-        const { code, ...delivery } = fate;
-        setDelivery(s, head.key, delivery);
+        } else {
+          const { key } = head;
+          const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
+          fate = sendFate(await act(live, 'send', { text: head.text }, { progress, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) }), s.link.name);
+        }
+        setDelivery(s, head.key, { ...fate, code: fate.code });
         s.sends.shift();
         if (head.timer !== null) clearTimeout(head.timer);
         if (head.answer !== null) {
           const answer = head.answer;
           head.answer = null;
-          answer({ key: head.key, ...delivery, ...(code !== undefined && { code }) } as LaneASendOutput);
+          answer({ key: head.key, ...fate } as LaneASendOutput);
         }
       }
     } finally {
@@ -644,7 +684,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
-  async function answer(s: Session | null, request: string, given: RequestAnswer, client: string): Promise<LaneAAnswerOutput> {
+  // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
+  async function answer(s: Session | null, request: string, given: RequestAnswer, client: string, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
     const live = liveFor(s, null);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
@@ -659,6 +700,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       const settled = fold.settledOf(request);
       return { outcome: 'not_pending', settled, message: settled === null ? 'it is no longer pending' : `already answered: ${settled.outcome} by ${settled.by}` };
     }
+    const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(live.s.link.name) };
+    if (presented !== undefined && !(await sameRequestShown(presented, { launch: live.launch, input: raised.input, appearance: raised.appearance }))) return stale;
     if (typeof raised.deadline === 'string' && Date.parse(raised.deadline) - timing.deadlineSlackMs <= now()) {
       return { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
     }
@@ -683,8 +726,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     else {
       const sha256 = await suggestionSha256(intent.suggestion);
       if (sha256 === null) return { outcome: 'refused', code: 'bad-args', message: 'the suggestion has no canonical form' };
+      if (presented !== undefined && presented.suggestionSha256 !== sha256) return stale;
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
+    if (raised.appearance !== undefined) args.appearance = raised.appearance;
     const outcome = await act(live, rpc, args, { target: request, requestDigest: digest });
     if (outcome.state === 'done') {
       live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
@@ -693,6 +738,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
     if (outcome.state === 'unknown') return { outcome: 'unknown', why: 'gone' };
     const result = controlOf(outcome, live.s.link.name, rpc) as Extract<ControlResult, { state: 'refused' }>;
+    if (result.code === 'digest-mismatch') return stale;
     if (result.code === 'not-pending') return { outcome: 'not_pending', settled: fold.settledOf(request), message: result.message };
     return { outcome: 'refused', code: result.code, message: result.message };
   }
@@ -741,9 +787,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.send':
         return send(s, String(input.text));
       case 'laneA.interrupt':
-        return control(s, 'interrupt');
+        return interrupt(s, input.presented as LaneAPresentedStop | undefined);
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client.id);
+        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client.id, input.presented as LaneAPresentedAnswer | undefined);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':

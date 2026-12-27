@@ -169,6 +169,9 @@ export function outcomeOf(result: unknown): unknown {
  * machine's status, not the device's. */
 function answered(answer: unknown): unknown {
   if (!isObject(answer)) return answer;
+  // RW6: it ran, and its ledger could not write down what came of it: nobody will be able to say, so it is not `done` (an
+  // engine host from before RW6 says `done` beside its closed ledger)
+  if ((answer.state === 'done' || answer.state === 'in-progress') && closedLedgerOf(answer) !== null) return { state: 'unknown', reason: 'unwritten' };
   if (answer.state === 'done') return outcomeOf(answer.result);
   const outcome = { ...answer };
   delete outcome.ledger;

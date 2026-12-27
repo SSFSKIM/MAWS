@@ -3,7 +3,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useNotices } from '../../stores/notices';
-import { docOf, paragraph, textNode } from './doc';
+import { docOf, emptyDoc, paragraph, textNode, type Attachment } from './doc';
+import { sameMessage, sameWords } from './unsettled';
 import { serializeDraft, type Serialized } from './serialize';
 import { expectNoGrantSent, TYPED_CONSENT } from '../../../../../test/support/grant-readers';
 import { appendHistory, submitHumanSerialized, submitSerialized } from './submit';
@@ -131,3 +132,8 @@ describe('a session on another machine with no record', () => {
   });
 });
 
+// RW6: a late Send again takes the box only where it holds the whole message, else it would go without its file
+it('a box that lost the message’s file holds its words, not the message', () => {
+  const sent = emptyDoc([{ id: 'a1' } as Attachment]);
+  expect([sameWords(sent, emptyDoc()), sameMessage(sent, emptyDoc()), sameMessage(sent, emptyDoc([{ id: 'a1' } as Attachment]))]).toEqual([true, false, true]);
+});

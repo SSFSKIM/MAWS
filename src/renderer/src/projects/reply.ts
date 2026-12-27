@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
+import { wasUnsure } from '../lane-b/late-outcome';
 import { sendToSession } from '../session/controls/controls-for';
 import { STATUS } from './copy';
 
@@ -52,7 +53,7 @@ export async function sendReply(id: AppSessionId): Promise<void> {
   try {
     end = endOf(await sendToSession(id, neutraliseGrant(value), { origin: 'reply' }));
   } catch (error) {
-    end = { told: { as: 'failed', text: error instanceof Error ? error.message : STATUS.notSent }, gone: false };
+    end = { told: { as: wasUnsure(error) ? 'unsure' : 'failed', text: error instanceof Error ? error.message : STATUS.notSent }, gone: false };
   }
   const now = useReplies.getState().of.get(id)?.value ?? '';
   change(id, { sending: false, told: end.told, ...(end.gone && now === value && { value: '' }) });

@@ -28,6 +28,10 @@
 //   attachments. While its link can't act from this device (`state.link.reason`), every control is closed with that
 //   reason; while a control's act is on its way (`state.acts`), that control is closed with the act's progress, and opens
 //   again at its outcome, a refusal showing where the control answers.
+// - RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): a Stop and an answer act on what is on screen. Both
+//   are bound here, in the press itself, before anything is awaited: a Stop to the launch and the running main turn the
+//   state shows (none running: nothing is sent), an answer to the request its card drew (`laneARequestId`), refused as
+//   changed when the state lists another under its id. Main holds each to it again before it acts.
 // - Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): while the session moves to its
 //   successor (`state.moving`), its send is open, the words waiting in the successor's lane in main, and every other
 //   control, a `/` command included, is closed with the state's reason.
@@ -37,15 +41,18 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
-import { ipcError } from '@shared/ipc/errors';
+import { HOST_GONE, ipcError } from '@shared/ipc/errors';
+import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
+import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
+import { NO_TURN, presentedAnswerOf, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { answersClosed, endedWords, isStopped } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
-import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { mayHaveArrivedHere, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
 import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
@@ -60,7 +67,7 @@ import { READER } from '../../sessions/share/copy';
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader';
 import { pastWindow, RACE } from '../../lane-a/race';
 import { MODE_OPTIONS } from '../../statusline/mode-menu';
-import type { Capability, ControlKey, SessionControls } from './types';
+import { UNBOUND_ANSWER, type Capability, type ControlKey, type SessionControls } from './types';
 
 // The words MAWS says for lane A's gaps (the owner's Q2, built as recommended).
 export const LANE_A_WORDS = {
@@ -81,6 +88,7 @@ export const LANE_A_WORDS = {
   commandWithFiles: 'A command goes without images or PDFs: send them as a message',
   unknownMedia: 'The images or PDFs may have reached the session: check the transcript before sending them again',
   wordsAfterFiles: (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`,
+  wordsAfterFilesUnknown: 'The images or PDFs went, and the words may have too: check the transcript before sending them again',
   otherContent: 'A terminal session takes words, images and PDFs only',
   widget: 'Not available for a terminal session',
   catalog: 'The command catalog has not arrived yet',
@@ -94,6 +102,7 @@ export const LANE_A_WORDS = {
   // UX wave U1a §F: the bridge carries a plan's allow and deny, never a mode, so its card offers none
   planMode: 'The mode after a plan is chosen in the terminal',
   unknown: 'It may have run: the transcript shows it if it did',
+  unknownStop: (who: string) => `${who} can’t say whether it stopped`, // RW6
   // M9: a session on another machine (Q2's words where it gives them). 2026-11-06: a subagent's own transcript crosses
   // from a machine whose endpoint lists `rl2.agent-scope`; an older one is named to update
   remoteSubagentRows: (machine: string) => `${machine} can’t send a subagent’s own transcript to this Mac yet; update MAWS on ${machine}`,
@@ -109,9 +118,10 @@ export const LANE_A_WORDS = {
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
   remoteMedia: 'Attachments to a session on another machine wait for uploads across machines',
-  // a control's act on its way to the session's machine (`state.acts`), by its progress
+  // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
+  // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
-    ({ waiting: `Waiting to reach ${machine}`, sent: `Sent to ${machine}`, accepted: `${machine} has it`, unknown: `May not have reached ${machine}: waiting for its answer` })[progress],
+    ({ waiting: `Waiting to reach ${machine}`, sent: `Sent to ${machine}`, accepted: `Sent to ${machine}, waiting for its answer`, unknown: `Checking whether ${machine} got this…` })[progress],
 };
 
 // What the machine is called in a route's reason (`<machine>`): a local session's is this Mac, a remote one's its name.
@@ -154,7 +164,8 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 const notInSminos = (state: LaneAState) => `Not in sminos ${state.sminos ?? 'on this machine'}`;
 
 const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
-const transport = (error: { message: string }): ControlResult => ({ state: 'refused', code: 'transport', message: error.message });
+// RW6: the services answering nothing in time is no refusal: it may have run
+const transport = (error: Pick<IpcError, 'message'> & Partial<IpcError>): ControlResult => ((error.issues as { unknown?: unknown } | null | undefined)?.unknown === HOST_GONE ? { state: 'unknown', why: 'gone' } : error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
 
 // One `laneA.*` control's answer as a ControlResult: the transport's failure refused with its words.
 async function control(call: Promise<CommandResult<CommandName>>): Promise<ControlResult> {
@@ -464,8 +475,8 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       }
       if (text.trimStart().startsWith('/')) return slashSend(text);
       const result = await client.invoke('laneA.send', { appSessionId, text });
-      if (!result.ok && files.length > 0) return refuse(LANE_A_WORDS.wordsAfterFiles(result.error.message));
-      if (!result.ok) throw new Error(result.error.message); // the composer shows the error with its Retry, as lane B's host error
+      if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
+      if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error }); // the composer shows the error with its Retry, as lane B's host error
       const out = result.value;
       if (out.state === 'entered') return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false, ...(out.uuid !== undefined && { messageUuid: out.uuid as MessageUuid }) };
       if (out.state === 'refused') {
@@ -480,12 +491,23 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     },
     // The bridge holds no MAWS queue, so Stop and Esc both interrupt.
     async interrupt() {
-      const result = await control(client.invoke('laneA.interrupt', { appSessionId }));
+      const { bridge, launch, turn } = stateNow();
+      // main says why a session that is not live takes none; a remote refusal is the whole sentence, as main's are
+      const none = !turn.running && !turn.unknown;
+      if (bridge === 'live' && none) return failed(remote === undefined ? NO_TURN() : failureWords('session.interrupt', NO_TURN(remote.machine)), { refusal: 'no-turn' });
+      const presented = { launch, ...(none ? { turn: null } : turn.id !== undefined && { turn: turn.id }) };
+      const result = await control(client.invoke('laneA.interrupt', { appSessionId, presented }));
       if (result.state === 'done') return { ok: true, value: { stillQueued: [], cancelled: [] } };
-      return result.state === 'refused' ? failed(result.message, { refusal: result.code }) : failed(LANE_A_WORDS.unknown, { unknown: result.why });
+      return result.state === 'refused' ? failed(result.message, { refusal: result.code }) : failed(LANE_A_WORDS.unknownStop(remote?.machine ?? 'The terminal'), { unknown: result.why });
     },
-    async answer(item, answer) {
-      const result = await client.invoke('laneA.answer', { appSessionId, request: item.request.requestId ?? '', answer });
+    async answer(item, answer, presentedEventId) {
+      if (presentedEventId == null) return failed(UNBOUND_ANSWER, { refusal: 'not-presented' });
+      const { launch, pending } = stateNow();
+      const raised = pending.find((p) => p.request === item.request.requestId);
+      if (raised === undefined) return { ok: true, value: { outcome: 'not_pending' } }; // settled or withdrawn since it was drawn
+      if (laneARequestId(raised) !== presentedEventId) return failed(REQUEST_CHANGED_WORDS(remote?.machine), { refusal: 'request-changed' });
+      const presented = await presentedAnswerOf(raised, launch);
+      const result = await client.invoke('laneA.answer', { appSessionId, request: raised.request, answer, presented });
       if (!result.ok) return { ok: false, error: result.error };
       const out = result.value;
       if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };

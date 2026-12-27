@@ -15,7 +15,8 @@
 //     pending event, and the event of the frame the broker accepted for a request the engine is known to hold
 //     (`digest-mismatch` too; RL2's request-bound answer);
 //   - the claim is fsynced, the command runs through the host's own handler, and its answer (`{ok, value}` or
-//     `{ok: false, error}`, a throw included: it was tried) is kept and returned.
+//     `{ok: false, error}`, a throw included: it was tried) is kept and returned. RW6: a result the ledger could not keep is
+//     not answered `done`: the op is `in-progress`, as its file has it, with why (`ledger`).
 // `host.artifactOp {opId, opCreated, member, device, fingerprint, target, name, input}` (P5 O7 M5a;
 // docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M5 "Artifact writes are engine-host acts with no session"):
 // an act on no session, an artifact write, under the same ledger: only a command of ARTIFACT_OP_COMMANDS (else
@@ -23,15 +24,14 @@
 // decoded and validated as `host.op`'s, with no context and no status to check; `target` (`artifact:<id>`, or `artifact:` for the orphan form) is the artifact the
 // endpoint resolved, kept as the binding's target. A new command rather than `host.op` with its `context` optional,
 // which OX1 classes as breaking; an engine host from before it answers `unknown_command`.
-// `host.opQuery {opId, opCreated, tombstoneIfAbsent}`: RL4's states with the stored binding, for an op of either command;
+// `host.opQuery {opId, opCreated, tombstoneIfAbsent}`: RL4's states with the stored binding and the ledger's name, for an op of either command;
 // an absent id tombstoned first when asked, under the same synchronous turn as every claim.
-// While the ledger is closed every answer says so (`ledger`: op-ledger.ts's word), `done` included (a run that ended
-// after another op's claim closed it, or whose own result could not be kept), so its absence means the ledger answers:
+// While the ledger is closed every answer says so (`ledger`: op-ledger.ts's word), so its absence means the ledger answers:
 // the route by which the endpoint in `mawsd` shows this process's ledger in its status. A restart of the engine host
 // reopens it.
 import { fromWire } from '@shared/host/json-bytes';
 import { thrownError, type HostOn } from '@shared/host/runtime';
-import type { OpLedger } from '@shared/host/op-ledger';
+import { namedAnswer, type OpLedger } from '@shared/host/op-ledger';
 import { requestDigestOf, type RequestDigest } from '@shared/host/request-digest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { HandlerContext } from '@shared/ipc/client';
@@ -145,12 +145,11 @@ export function opCommands(deps: OpsDeps): {
       } catch (error) {
         result = { ok: false, error: thrownError(error) };
       }
-      ledger.finish(opId, result);
-      return result;
+      return ledger.finish(opId, result) ? ({ state: 'done', result } as const) : ({ state: 'in-progress' } as const);
     })();
     running.add(kept);
     try {
-      return { state: 'done', result: await kept };
+      return await kept;
     } finally {
       running.delete(kept);
     }
@@ -164,7 +163,7 @@ export function opCommands(deps: OpsDeps): {
   }
 
   function opQuery({ opId, opCreated, tombstoneIfAbsent }: OpQueryInput): OpQueryOutput {
-    return closedSaid(ledger.query(opId, opCreated, tombstoneIfAbsent));
+    return closedSaid(namedAnswer(ledger, ledger.query(opId, opCreated, tombstoneIfAbsent)));
   }
 
   /** An answer, with why the ledger is closed while it is. */

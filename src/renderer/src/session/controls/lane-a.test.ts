@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { laneARequestId } from '@shared/lane-a/attention-entry';
+import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { item, record, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
@@ -174,19 +176,49 @@ describe('attachments', () => {
   it('says the files went when the words then are refused', async () => {
     const { controls } = port({}, { 'laneA.media': done, 'laneA.send': { key: null, state: 'refused', reason: 'too many messages waiting for this session', code: 'busy' } });
     expect(await controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.wordsAfterFiles('too many messages waiting for this session') });
+    const gone = port({}, { 'laneA.media': done });
+    const sending = gone.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' });
+    await vi.waitFor(() => expect(gone.fake.pending('laneA.send')).toBe(1));
+    await gone.fake.fail('laneA.send', 'the services host exited', 'host_unavailable', { unknown: 'host-gone' });
+    expect(await sending, 'its host went with them, which may have sent them').toMatchObject({ disposition: 'refused', reason: LANE_A_WORDS.wordsAfterFilesUnknown });
   });
 });
 
 describe('the other controls', () => {
-  it('interrupts for Stop and Esc alike, the queue flags ignored', async () => {
-    const { fake, controls } = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'done', result: {} } });
+  it('interrupts for Stop and Esc alike, naming the launch and turn on screen, the queue flags ignored', async () => {
+    const { fake, controls } = port({ turn: { running: true, unknown: false, id: 't-1' } }, { 'laneA.interrupt': { state: 'done', result: {} } });
     expect(await controls.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
     expect(await controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: true });
-    expect(fake.invoked('laneA.interrupt')).toEqual([{ appSessionId: APP }, { appSessionId: APP }]);
+    expect(fake.invoked('laneA.interrupt')).toEqual([
+      { appSessionId: APP, presented: { launch: 'launch-1', turn: 't-1' } },
+      { appSessionId: APP, presented: { launch: 'launch-1', turn: 't-1' } },
+    ]);
+  });
+
+  // RW6: the turn ended in the same moment as the press; sent, the Stop would interrupt the next one
+  it('stops nothing with no turn on screen, sending nothing', async () => {
+    const { fake, controls } = port({}, { 'laneA.interrupt': { state: 'done', result: {} } });
+    expect(await controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: 'no turn was running when you pressed Stop' } });
+    expect(fake.invoked('laneA.interrupt')).toEqual([]);
+  });
+
+  // RW6: the request the card drew settled and another came under its id before the card was drawn again
+  it('answers the request on the card, and sends nothing to another raised under its id', async () => {
+    const drawn: LaneARaised = { request: 'req-1', session: 'eng-1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1' };
+    const { fake, controls } = port({ pending: [drawn] }, { 'laneA.answer': { outcome: 'delivered' } });
+    const card = item(APP, 'permission', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const allow: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
+    expect(await controls.answer(card, allow, laneARequestId(drawn))).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(fake.invoked('laneA.answer')).toEqual([{ appSessionId: APP, request: 'req-1', answer: allow, presented: await presentedAnswerOf(drawn, 'launch-1') }]);
+    applyLaneAState(APP, laneAState(APP, { pending: [{ ...drawn, input: { command: 'rm -rf build' }, appearance: 'raise-2' }] }));
+    expect(await controls.answer(card, allow, laneARequestId(drawn))).toMatchObject({ ok: false, error: { message: 'Not answered: the request changed. Review the current request.' } });
+    expect(fake.invoked('laneA.answer')).toHaveLength(1);
   });
 
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {
-    const refused = port({}, { 'laneA.interrupt': { state: 'refused', code: 'no-bridge', message: 'gone' } });
+    const stop = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
+    expect(await stop.controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: LANE_A_WORDS.unknownStop('The terminal'), issues: { unknown: 'timeout' } } });
+    const refused = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'refused', code: 'no-bridge', message: 'gone' } });
     expect(await refused.controls.interrupt({ cancelEngineQueued: false })).toEqual({ ok: false, error: { code: 'internal', message: 'gone', issues: { refusal: 'no-bridge' } } });
     const unknown = port({}, { 'laneA.btw': { state: 'unknown', why: 'timeout' } });
     expect(await unknown.controls.btw('why?')).toMatchObject({ ok: false, error: { code: 'internal', issues: { unknown: 'timeout' } } });
@@ -428,7 +460,7 @@ describe('a session on another machine', () => {
       { id: 'op-3', control: 'decide', target: 'toolu_1', progress: 'waiting', at: AT },
     ];
     const pending = remotePort({ turn: { running: true, unknown: false }, acts }).controls;
-    expect(pending.capability('interrupt')).toEqual({ available: false, reason: 'mini has it' });
+    expect(pending.capability('interrupt')).toEqual({ available: false, reason: 'Sent to mini, waiting for its answer' });
     expect(pending.capability('mcp.enable')).toEqual({ available: false, reason: 'Sent to mini' });
     expect(pending.capability('send')).toEqual({ available: true }); // another control is not held by it
     expect(pending.answerCapability(asking('toolu_1'), ALLOW)).toEqual({ available: false, reason: 'Waiting to reach mini' });
