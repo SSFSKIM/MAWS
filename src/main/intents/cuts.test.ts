@@ -157,13 +157,19 @@ class App {
     if (this.machine.names && this.link.peerCapabilities() !== null) this.link.table.told({ 'engine-host': this.machine.ledger });
   }
 
+  /** Its channel goes: the link reads up for 2 s more, then down. */
   cut(): void {
-    this.link.set('down');
+    clearTimeout(this.#down);
+    this.link.lose();
     this.link.table.onLost();
+    this.#down = setTimeout(() => this.link.set('down'), 2_000);
   }
+  #down: ReturnType<typeof setTimeout> | undefined;
   back(): void {
+    clearTimeout(this.#down);
     this.loses = 'nothing';
     this.link.set('up');
+    this.link.relink();
     this.link.table.onCurrent();
     this.#told();
   }
@@ -210,7 +216,7 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
   it.each([
     ['back 4 s after the press: it goes', 4_000, 1, 'landed'],
     ['back 6 s after it: it was said not sent at 5 s, and never goes', 6_000, 0, NO_ANSWER],
-  ])('with no connection at the press, %s', async (_what, after, ran, end) => {
+  ])('the connection gone just before the press, %s', async (_what, after, ran, end) => {
     const { machine, app } = await running();
     app.cut();
     const id = app.press();
@@ -330,14 +336,14 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
   });
 
   it('the channel goes again as the grace ends, the link not yet saying so: nothing goes on the next one', async () => {
-    const { app, machine } = await running(false);
+    const { app, machine } = await running();
+    app.cut();
     const id = app.press();
     await pass(4_950);
     app.link.set('up');
-    app.link.lose(); // a channel that never carried anything: the link reads `up` for 2 s more
+    app.cut(); // a channel that never carried anything
     await pass(1_000);
     expect(app.stands(id)).toBe(NO_ANSWER);
-    app.link.relink();
     app.back();
     await pass(1_000);
     expect(machine.ran).toEqual([]);
@@ -366,6 +372,17 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     await pass(100);
     expect(machine.ran).toEqual([]);
     expect(app.stands(id)).toBe('Not sent: this Mac couldn’t save it before sending');
+  });
+
+  it('pressed once the link is said to be down: not sent at once, whatever comes back', async () => {
+    const { app, machine } = await running();
+    app.cut();
+    await pass(3_000);
+    const id = app.press();
+    expect(app.stands(id)).toBe(NO_ANSWER);
+    app.back();
+    await pass(10_000);
+    expect(machine.ran).toEqual([]);
   });
 
   it('the app quits while it waits for the connection: nothing of it is kept, and nothing goes', async () => {

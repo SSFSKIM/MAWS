@@ -77,6 +77,25 @@ describe('a message that ends within 300 ms', () => {
   });
 
   // the defect: "may have arrived" said as a refusal, the words offered for a second send as if nothing had gone
+  // the defect: the words of a message its machine can't be reached for stay in the box, and nothing says why
+  it('ended by main as it began, for its machine doesn’t answer: a box’s words go to the line, a field says it', async () => {
+    const ends = () => fake.intents.set(record()!.id, { stands: 'not-sent', why: 'Not sent: mini doesn’t answer', code: 'offline' });
+    const go = vi.fn(sends);
+    const box = pressed(go);
+    ends();
+    await pass(1);
+    expect(box.answer()).toEqual({ line: record()!.id });
+    expect(lines()[0]).toMatchObject({ stands: 'not-sent' });
+    fake.intents.intents.clear();
+    resetIntents();
+    const own = pressed(go, field);
+    ends();
+    await pass(1);
+    expect(own.answer()).toEqual({ line: null, result: { disposition: 'refused', started: false, reason: 'Not sent: mini doesn’t answer' } });
+    expect(record()).toBeUndefined();
+    expect(go).not.toHaveBeenCalled();
+  });
+
   it('one nobody can say about goes to the line, a field’s too', async () => {
     const { answer } = pressed(sends, field);
     await pass(1);

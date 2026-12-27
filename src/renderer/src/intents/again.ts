@@ -9,7 +9,7 @@ import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
-import { applyIntent, cancelLost, forgetIntent } from '../stores/intents';
+import { applyIntent, cancelLost, forgetIntent, intentOf } from '../stores/intents';
 import { pressAgain, type Go } from './press';
 import { boxDocOf, wordsIn, type IntentDoc } from './words';
 
@@ -50,7 +50,8 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const words = wordsIn(intent);
   const pressedAt = Date.now();
   if (words === null || !(await won(client.invoke('intent.again', { id: intent.id, pressedAt })))) return;
-  applyIntent({ ...intent, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt });
+  // unless main's word of the new press came first, which can already be its end
+  if (intentOf(intent.id)?.pressedAt !== pressedAt) applyIntent({ ...intent, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt });
   await pressAgain(client, intent, goOf(client, intent.to as AppSessionId, words), () => giveBack(client, intent));
 }
 

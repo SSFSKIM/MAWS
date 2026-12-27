@@ -33,8 +33,9 @@ export interface Attempt {
 
 /** Whether the machine can be reached now, and each change of that. */
 export interface Reach {
-  /** A channel is there; `up` for files still going over, whose own acts outlast a short loss. */
+  /** A channel is there. */
   channel(): boolean;
+  /** The link reads up, as it does for 2 s after a loss: a view is shown as current, and files go on over the next channel. */
   up(): boolean;
   onChange(listener: () => void): () => void;
 }
@@ -167,8 +168,8 @@ export class IntentBook {
     };
     this.#recs.set(rec.id, rec);
     this.#held(rec, client);
-    this.#grace(rec);
     this.#say(rec);
+    this.#grace(rec);
     return { id: rec.id, joined: false };
   }
 
@@ -179,8 +180,8 @@ export class IntentBook {
     rec.doubt = rec.stands === 'unknown';
     Object.assign(rec, { stands: 'ready', pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation: null } satisfies Partial<Rec>);
     this.#held(rec, client);
-    this.#grace(rec);
     this.#say(rec);
+    this.#grace(rec);
     return true;
   }
 
@@ -391,12 +392,16 @@ export class IntentBook {
 
   // ---- What is waited for ------------------------------------------------------------------------------------------------
 
-  /** To another machine: a message that hasn't left and can't, GRACE_MS after its press, never will (never later, by itself). */
+  /**
+   * To another machine: a message that hasn't left and can't, GRACE_MS after its press, never will (never later, by
+   * itself). One pressed after the link was said to be down waits for nothing: its view was not current any more.
+   */
   #grace(rec: Rec): void {
     this.#unwatch(rec);
     const way = this.deps.way(rec.to);
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
+    if (!reach.up()) return this.#never(rec, noAnswerWords(machine), 'offline');
     const look = () => {
       if (rec.off !== off || !this.#late(rec, way)) return;
       if (rec.stands !== 'ready' && rec.stands !== 'out') return this.#unwatch(rec);

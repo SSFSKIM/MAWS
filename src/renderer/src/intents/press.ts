@@ -118,7 +118,14 @@ async function run(client: MawsBridge, id: string, input: Pick<PressInput, 'to' 
     if (!handed) await end(null); // a message of files alone: all of it is in the session
     return way.answer(result);
   }
-  if (press.gone()) return way.answer(result);
+  if (press.gone()) {
+    const held = intentOf(id);
+    if (held === undefined || handed) return way.answer(result);
+    // main ended it before anything was handed over: the machine doesn't answer
+    if (input.box !== undefined || way.taken()) return way.take();
+    void client.invoke('intent.close', { id });
+    return way.answer(refused(held.why ?? undefined));
+  }
   const why = failed ? wordsOf(error) : result.reason;
   if (!handed) {
     void end(way.taken() ? notSentWords(why ?? 'the session did not take it') : null);
