@@ -11,7 +11,7 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 - [x] (2026-12-27) Approved by the owner; this document written.
 - [x] (2026-12-27) One architectural review (nine findings, all taken). A reply goes by sminos's words door with its proof and not by the local send; a mark names messages and never a time; records are of one day, lapse by their oldest message and keep words apart; reply words stay their writer's; the Mac's half is accepted on the real endpoint.
 - [x] (2026-12-27) The kind, on each machine: built, off by default (`MAWS_INBOX_STORE`), reviewed twice at high; acceptance 6 to 11 on CI (`test/endpoint/inbox-store.local.test.ts`).
-- [ ] The page.
+- [x] (2026-12-27) The page: Messages first, Questions and Tasks beside it, no Channels; reviewed twice at high; acceptance 1 to 5 in a browser on CI (`apps/fleet-web/e2e/messages.spec.ts`).
 - [ ] Staging, with a real Mac.
 - [ ] Production, and the kind on by default in an app build.
 - [ ] After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
@@ -137,4 +137,11 @@ No notifications, phone layout work or install prompt beyond what the site has; 
 - A reply is kept with the time the machine took it, not the press's: whether a held one was given to its session is read from what the session did since.
 - Both reviews' findings of weight were about order: a new index, a daemon that died, an endpoint that stops before the spine. What was left is in `docs/tech-debt-tracker.md` (#1295's rows) and in the pull request.
 
-**The page:** *(not yet.)*
+**The page (2026-12-27).** The local page's views, shared, over a store of the hosted copy (`apps/fleet-web/src/places/messages/store.ts`). What building it settled:
+
+- The places stand in the top bar on a wide screen, as on the local page, and in a bottom bar on a phone.
+- A machine's messages are drawn once the presses still open there were read, so that a mark waiting for its machine never shows as unread. Answered presses are not waited for: there can be a month of them. A mark answered by a machine that then slept before it sent a new head can show unread for the moment until its receipt is read.
+- A machine's refusal is no proof that a reply did not arrive, since the daemon can have died after the door took it. Only the door's own refusal reads "Not sent" and offers the words again. Either stays until it is dismissed, which each browser remembers for itself.
+- A reply is signed for the session and the quote its message showed when it was begun, and says so if the message's session has changed since.
+- A row drawn as one line is not a message seen, though its words were fetched: only one drawn whole can be marked read. That was wrong on the local page and in the app's Inbox too, whose view this is.
+- Fleet View's inbox and its mount are gone from the site. The Channels components stay in the tree, mounted nowhere, still tested.
