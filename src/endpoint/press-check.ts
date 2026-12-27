@@ -30,7 +30,8 @@
 // the same `judgedOnce` (judged-once.ts), for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
 // Standing on a session for a reply (the hosted store's H5, MS11) is the converse standing (converse-standing.ts): the
 // member's rank on the session the press names is `converse` or above, by the endpoint's own record of it and the
-// machine's owners by the head; prepared again once, through the same `judgedOnce`, where the owners' read moved.
+// machine's owners by the head; prepared again once, through the same `judgedOnce`, where the owners' read moved. With
+// `machine`, the member owns the machine too, asked in the same step.
 // `holds` is that step asked where a kind launches its door's command (MAWS #1074): with no await and nothing prepared
 // again, so a standing that moved answers false, as everything else that moved does, and a sheet's on the pair the door
 // was given.
@@ -279,8 +280,10 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
   } else if (target.of === 'converse') {
     const converse = ctx.converse;
     if (converse === undefined) return wait('session-unavailable');
+    const ranks = target.machine === true ? await ctx.ranks(press.member) : null;
+    const before = (): PressHeld | null => unmoved() ?? (ranks === null ? null : !ranks.current() ? MOVED : ranks.ownsMachine() ? null : refused('not-theirs', 'machine'));
     // the session the press names, and no other (MS11); a `lost` refuses whatever it says of reach: that is `press?`'s
-    const standing = await converseOn<PressHeld>(press.member, target.session, converse, unmoved, (verdict) => (verdict.is === 'holds' ? { is: 'holds' } : verdict.is === 'lost' ? refused('not-theirs', 'session') : SESSION_WAIT), SESSION_WAIT);
+    const standing = await converseOn<PressHeld>(press.member, target.session, converse, before, (verdict) => (verdict.is === 'holds' ? { is: 'holds' } : verdict.is === 'lost' ? refused('not-theirs', 'session') : SESSION_WAIT), SESSION_WAIT);
     if (standing === null) return wait('session-unavailable');
     step = standing.step;
     now = standing.now;
@@ -329,9 +332,10 @@ export type HeldWord = 'words' | 'peer' | 'refuse';
  * What sminos asks about: the ask's own `session`, its reply's `key` and `text`, and `recorded`, the hub's time the reply
  * carries (outside the signature, so nothing here judges it); `press`, what the proof decodes to (null: nothing); and
  * `fits`, whether that is a reply press whose line's `key`, `session` and `text` are the ask's (`replyPressError`, which
- * this module may not import), read only once the press's org, machine and signature were judged.
+ * this module may not import), read only once the press's org, machine and signature were judged. `machine`: a press of a
+ * kind whose replies are the machine's owners' alone (`PressTarget`'s), which `words` then asks too, else `refuse`.
  */
-export type HeldAsk = { session: string; key: string; text: string; recorded: string; press: unknown | null; fits: boolean };
+export type HeldAsk = { session: string; key: string; text: string; recorded: string; press: unknown | null; fits: boolean; machine?: true };
 
 /**
  * MS13: whether words sminos holds may be handed over now. Null: no answer. Else a step, called with no await where the
@@ -381,11 +385,12 @@ export async function judgeHeld(ask: HeldAsk, ctx: PressCheckContext): Promise<(
   if (!ask.fits) return refusal(timely);
   if (ctx.readOnly()) return refusal(() => timely() && ctx.readOnly());
 
+  const ranks = ask.machine === true ? await ctx.ranks(press.member) : null;
   const standing = await converseOn<HeldWord | 'none'>(
     press.member,
     ask.session,
     converse,
-    () => (rests() && timely() && !ctx.readOnly() ? null : 'none'),
+    () => (!rests() || !timely() || ctx.readOnly() || ranks?.current() === false ? 'none' : ranks?.ownsMachine() === false ? 'refuse' : null),
     (verdict) => (verdict.is === 'holds' ? 'words' : verdict.is === 'lost' ? (verdict.reaches ? 'peer' : 'refuse') : 'none'),
     'none',
   );
