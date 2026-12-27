@@ -46,7 +46,7 @@
 // P5 O15 M2b §H: each `subbed` queued is a line with its mode, its position, the cursor its `sub` asked from and the
 // milliseconds since the table received that `sub` (§F's `J`), in the forms the app's own `subbed` line writes, so the
 // two can be paired.
-import { isMachineFeedSub, MESSAGE_MAX_BYTES, packMessage, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type PackedMessage, type RefusalReason, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
+import { isMachineFeedSub, MESSAGE_MAX_BYTES, packMessage, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type EndpointMessage, type PackedMessage, type RefusalReason, type SendAs, type SessionRef, type SessionSubMessage, type SubMessage, type CreditMessage, type UnsubMessage } from 'org-protocol';
 import type { AuthorizeRequest, Decision, Who } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -139,6 +139,8 @@ export class Subscription implements StreamSource {
   readonly #out: Out[] = [];
   #backlog = 0;
   #ended = false;
+  /** RW7: a ready mark went: what comes now is what happens. */
+  #opened = false;
   /**
    * Who holds it: its access re-check (`access`, also a machine feed's own standing), and C6.3's sheet part while it
    * prepares its check again (`sheet`). Nothing more goes while anyone does.
@@ -170,6 +172,11 @@ export class Subscription implements StreamSource {
 
   get ended(): boolean {
     return this.#ended || this.channel.closed;
+  }
+
+  /** RW7 (X6): what opens a view that is not on screen, to its first ready mark, and its state go with the bulk; what happens in it later, and all of one that is, does not. */
+  get sendAs(): SendAs {
+    return { flow: `sub:${this.id}`, as: this.message.as === 'bulk' && (!this.#opened || this.#out[0]?.message.t === 'snap') ? 'bulk' : 'live', stream: true };
   }
 
   /** The stream's bytes queued and not yet sent; RW5: but for its openings, bounded where they are made, so that what waits behind one is held to the bound alone. */
@@ -302,7 +309,7 @@ export class Subscription implements StreamSource {
 
   /** A control message, now: never behind the stream. */
   control(message: EndpointMessage): void {
-    if (!this.ended) this.channel.send(message);
+    if (!this.ended) this.channel.send(message, this.sendAs);
   }
 
   /** A snapshot is part sent: its first page went and its last hasn't, so it can't be cut (P5 O7 M6). */
@@ -326,7 +333,7 @@ export class Subscription implements StreamSource {
     if (this.#ended) return;
     this.#ended = true;
     this.#drop();
-    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason, ...(why === undefined || !this.marked ? {} : { why }) });
+    if (!this.channel.closed) this.channel.send({ t: 'ended', sub: this.id, reason, ...(why === undefined || !this.marked ? {} : { why }) }, this.sendAs);
     this.#over(this);
   }
 
@@ -334,6 +341,7 @@ export class Subscription implements StreamSource {
   close(): void {
     this.#ended = true;
     this.#drop();
+    this.channel.drop?.(this.sendAs.flow);
   }
 
   /** The stream window's turn: the next message, if the device's credit (and no hold) allows one. */
@@ -349,6 +357,7 @@ export class Subscription implements StreamSource {
       return null;
     }
     this.#out.shift();
+    if (head.message.t === 'ready') this.#opened = true;
     this.#backlog -= backlogOf(head);
     this.#credit -= head.cost;
     if (head.group !== undefined) this.#started = (head.message as { last?: boolean }).last === true ? null : head.group;
@@ -501,6 +510,7 @@ export class Subscriptions {
   unsub(channel: RemoteChannel, m: UnsubMessage): void {
     const sub = this.#channels.get(channel)?.get(m.sub);
     if (sub !== undefined) this.#close(sub, false);
+    else channel.drop?.(`sub:${m.sub}`); // RW7: over here, its last bytes still on their turn
   }
 
   /**

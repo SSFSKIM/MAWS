@@ -98,7 +98,7 @@
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { randomUUID } from 'node:crypto';
-import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type Signed } from 'org-protocol';
+import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
 import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { LegacyRoute, Route } from '@shared/engine/route';
@@ -191,6 +191,8 @@ export type CallsContext = {
   log(line: string): void;
 };
 
+/** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
+const BULK_ANSWER_BYTES = 64 * 1024;
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
 export const HISTORY_READS = 3;
 
@@ -421,7 +423,8 @@ export class Calls {
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
       // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
-      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) {
+      const bytes = Buffer.byteLength(JSON.stringify(output ?? null));
+      if (bytes > MESSAGE_MAX_BYTES - 1024) {
         const release = Object.hasOwn(GIVEN_BACK, m.name) && row?.executor === 'machine' ? GIVEN_BACK[m.name] : undefined;
         if (release !== undefined) {
           const failed = (why: string) => this.ctx.log(`endpoint: a \`${m.name}\` refused too-large was not given back: ${why}`);
@@ -430,9 +433,11 @@ export class Calls {
         return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       }
       const answered = { t: 'result' as const, id: m.id, ok: true as const, output };
+      // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
+      const as: SendAs = { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
-      if (m.name !== 'session.content' || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered);
-      packMessage(answered).then((packed) => void channel.send(packed), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
+      if (m.name !== 'session.content' || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
+      packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));

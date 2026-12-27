@@ -17,6 +17,7 @@
 // A refusal keeps the IPC error codes as they are, since an added code is breaking (O1): `offline` and `unavailable` are
 // `host_unavailable`, `timeout` is `timeout`, an `IPC_ERROR_CODES` member passes through, and anything else is `internal`
 // with the machine's word in `issues.refusal`.
+import type { SendClass } from '../../../../apps/org-protocol/src/index.ts';
 import { ipcError, IPC_ERROR_CODES, type IpcErrorCode } from '@shared/ipc/errors';
 import type { AppSessionId } from '@shared/graph/ids';
 import { gradeOf } from '@shared/ipc/grades';
@@ -52,11 +53,11 @@ function voidAsUndefined(name: CommandName, output: unknown): unknown {
 
 type Caller = { readonly name: string; readonly budgets?: CommandBudgets; call(name: string, input: unknown, options?: CallOptions): Promise<CallResult> };
 
-/** RW4: `link` for the reads of one view: at a channel, one resent there included, those on screen (`first`) go before the rest. */
-export const inTurn = (link: Caller, first: () => boolean): Caller => ({
+/** RW4: `link` for the reads of one view: at a channel, one resent there included, those on screen (`first`) go before the rest; `as`, their class (RW7) where that alone doesn't say it. */
+export const inTurn = (link: Caller, first: () => boolean, as?: SendClass): Caller => ({
   name: link.name,
   ...(link.budgets !== undefined && { budgets: link.budgets }),
-  call: (name, input, options) => link.call(name, input, { ...options, first }),
+  call: (name, input, options) => link.call(name, input, { ...options, first, ...(as !== undefined && { as }) }),
 });
 
 /** A result, and whether the link sent the input for a peer lacking a capability (`lacking`, fix wave 2). */

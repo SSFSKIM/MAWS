@@ -355,6 +355,8 @@ export class SubTable {
   #sub(entry: Entry): void {
     const { request } = entry;
     const credit = this.#deps.timing.SUB_INITIAL_CREDIT;
+    // RW7: the state of a view that is not on screen goes with the bulk
+    const as = entry.first?.() === false && this.#deps.peerCapabilities()?.includes('rl2.paced') === true ? { as: 'bulk' as const } : {};
     entry.asked = request.feed === undefined ? entry.cursor : null;
     entry.firstOwed = null;
     // What the peer could not read never goes: the subscription ends here, as the endpoint would end a name it does not offer.
@@ -367,7 +369,7 @@ export class SubTable {
       }
       const light = request.light === true && peers?.includes('rl2.light-opening') === true;
       // RW5: an opening is one state, read once whole: its credit is all it may need, so no page waits for a round trip
-      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit });
+      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit, ...as });
     }
     const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {

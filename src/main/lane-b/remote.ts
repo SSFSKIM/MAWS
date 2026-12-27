@@ -1343,7 +1343,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
     const app = String(fields.appSessionId);
     const maxBytes = Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES);
-    const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app)), 'session.content', { ...fields, maxBytes }), false);
+    const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk' /* RW7: as older history is, on screen too */), 'session.content', { ...fields, maxBytes }), false);
     const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
     const gone = answer.ok ? (answer.value as CommandOutput<'session.content'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
     if (!gone) return answer;
@@ -1396,6 +1396,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const read = () =>
         readEventsInPages(link, fields, {
           first: () => shown(link.machine, app),
+          older: fields.before !== undefined || fields.seek !== undefined,
           budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
           launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
           gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
