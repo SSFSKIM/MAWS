@@ -535,6 +535,8 @@ const withoutUploads = (fields: Fields): Fields => Object.fromEntries(Object.ent
 /** RW5: how long an ask for a launch waits for its tab to be read, and how often it looks. */
 const LANE_WAIT_MS = 500;
 const LANE_POLL_MS = 20;
+/** RW5: an engine host's words for a history cursor it did not give, or lost (src/engine-host/fs/history-answer.ts). */
+const UNKNOWN_CURSOR = 'unknown history cursor';
 /** RW4: a newest history window the link failed to carry is read again this often, and so many times. */
 const HISTORY_RETRY_MS: readonly [number, number] = [1_000, 30_000];
 const HISTORY_RETRIES = 6;
@@ -725,6 +727,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
 
   /** The UX wave, U9 (M5): each remote tab's open, from the moment its interest opened the session, for its timing line. */
   const opens = new Map<string, OpenTiming>();
+  /** RW5: the sessions a window read the history of with no tab of them open here. */
+  const readElsewhere = new Set<string>();
   const chooser = chooserTimings(deps.log);
 
   function open(machine: MachineRef, app: string): void {
@@ -769,6 +773,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // RW4: a session closed to this person is asked for again when it comes on screen (or the link returns, `lanesOf`), not
     // at each move of any tab
     const on = shown(machine, app);
+    if (readElsewhere.delete(`${machine}/${app}`)) lane.session.readElsewhere();
     if (!was || !ownerOf(link).barred(app) || (on && !lane.shown)) lane.session.start();
     lane.shown = on;
     if (!was) attention.rowsChanged(); // C6.2 (Z9): a lane opened, or one a send kept opened again, places its sheet items
@@ -1363,12 +1368,16 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         });
       const answer = await readHistory(link, app, read, fields.before === undefined && fields.seek === undefined);
       if (answer.ok) opened?.rows();
+      // RW5: the window starts over from the launch held here, whose own cursor is the engine host's run that is gone
+      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) laneNow(link, app)?.session.lost(null);
       return answer;
     }
     if (name === 'session.open') {
       const app = String(fields.appSessionId);
       opens.get(`${link.machine}/${app}`)?.asked();
-      const opened = (await (await laneOpened(link, app))?.session.open()) ?? false;
+      const lane = await laneOpened(link, app);
+      if (lane === undefined) readElsewhere.add(`${link.machine}/${app}`);
+      const opened = (await lane?.session.open()) ?? false;
       if (opened) opens.get(`${link.machine}/${app}`)?.rows();
       return { ok: true, value: { opened } };
     }

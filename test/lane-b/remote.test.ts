@@ -512,7 +512,9 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       const l = await lab({ link: { BACKOFF_MS: [0, 20] } });
       const { engineHostLists } = l.f.services;
       l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : engineHostLists(capability));
-      l.host.add('app-1');
+      const s = l.host.add('app-1');
+      // more than one message holds, so a channel cut can cut it too
+      s.catalog = { ...s.catalog, terminalSlashCommands: Array.from({ length: 1200 }, (_, i) => `${i}`.padEnd(1024, 'x')) };
       l.place('app-1');
       l.a.tabs('app-1');
       const window = new LaunchWindow('app-1', (name, input) => l.a.route(name, input), (listener) => (l.a.hear.add(listener), () => l.a.hear.delete(listener)));
@@ -520,6 +522,11 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       let older = false;
       await playLaunch(seed, { launchId: () => l.host.session('app-1').launchId, write: (events, cut) => l.host.write('app-1', events, cut), relaunch: () => void l.host.relaunch('app-1') }, window, [
         () => l.a.carriers.at(-1)!.carrier.close('dropped'),
+        () => { // and once more while the next one opens the session
+          const { length } = l.a.carriers;
+          l.a.carriers.at(-1)!.carrier.close('dropped');
+          void until(() => l.a.carriers.length > length, 'the next channel').then(() => setTimeout(() => l.a.carriers.at(-1)!.carrier.close('dropped'), 2 + (seed % 4) * 4), () => {}); // the run is over
+        },
         () => l.host.upstream(false),
         () => l.host.upstream(true),
         () => l.host.upstream(true),

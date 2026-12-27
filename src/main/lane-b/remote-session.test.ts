@@ -32,7 +32,7 @@ const operation = (opId: string, command: 'session.mcpReconnect' | 'session.gene
 
 type Emitted = { machine: MachineRef; name: EventName; payload: Record<string, unknown> };
 
-function lab(options: { followed?: () => boolean; others?: boolean } = {}) {
+function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void } = {}) {
   const link = new FakeLink();
   const emitted: Emitted[] = [];
   const logs: string[] = [];
@@ -50,6 +50,7 @@ function lab(options: { followed?: () => boolean; others?: boolean } = {}) {
     timing: { recordRetryMs: [500, 1000, 2000, 4000], idleRetryMs: [1000, 30_000], idleProbeMaxMs: 30 * 60_000, batchMax: 500 },
     revision: () => ++revision,
     ...(options.followed && { followed: options.followed }),
+    ...(options.subscribed && { subscribed: options.subscribed }),
     ...(options.others !== undefined && { othersSession: () => options.others! }),
     log: (line) => void logs.push(line),
   });
@@ -695,5 +696,93 @@ describe('the stream’s answer', () => {
     await opened(stopped);
     stopped.session.stop('closed'); // a new link for the machine ends what the old one carried
     expect(stopped.lastState()).toMatchObject({ stream: 'ended', answer: { n: 1, mode: 'snapshot' } });
+  });
+});
+
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): what the made-up
+// launches over a real link (test/lane-b/remote.test.ts) do not meet.
+describe('the launch held here', () => {
+  const at = (seconds: number) => `2026-10-31T00:00:0${seconds}.000Z`;
+  const said = (seq: number): SessionEvent => ({ ...notice('L1', seq, 0), at: at(seq) });
+  const exited = (seq: number) => ({ ...said(seq), kind: 'process.exited', code: 0, signal: null, reason: 'stop', lostAttentionCount: 0, budget: null }) as unknown as SessionEvent;
+  const state = (events: unknown[], more: Record<string, unknown> = {}) => ({ status: statusOf('L1'), queue, pendingItems: [], catalog, rows: [], opening: { launchId: 'L1', events, light: [], lastSeq: events.length, lastIdx: 0, lightThrough: null }, ...more });
+  function light(options: Parameters<typeof lab>[0] = {}) {
+    const l = lab(options);
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    return l;
+  }
+  /** Opened by a window, which is told `events`. */
+  async function told(l: ReturnType<typeof lab>, events: unknown[]) {
+    l.session.start();
+    const asked = l.session.open();
+    const sub = l.link.open()[0];
+    sub.sink.subbed('snapshot', { epoch: 'L1', seq: events.length, idx: 0 });
+    sub.sink.snapshot({ epoch: 'L1', seq: events.length, idx: 0 }, state(events));
+    sub.sink.ready?.({ epoch: 'L1', seq: events.length, idx: 0 }, []);
+    expect(await asked).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    return sub;
+  }
+
+  it('tells a side thread’s row that came during an outage among the events missed, by its time', async () => {
+    const l = light();
+    const sub = await told(l, [said(1)]);
+    sub.sink.paused('offline');
+    sub.sink.subbed('replay', { epoch: 'L1', seq: 1, idx: 0 });
+    const row = { ...said(1), id: `${APP}:side:1`, seq: null, at: at(3), kind: 'side.thread.summarised', childAppSessionId: 'app-2', text: 'Done', isError: false, turns: 1 };
+    const later = { ...row, id: `${APP}:side:2`, at: at(6) };
+    sub.sink.snapshot({ epoch: 'L1', seq: 1, idx: 0 }, { ...state([]), opening: undefined, rows: [later, row] });
+    for (const seq of [2, 4]) deliver(sub, { epoch: 'L1', seq, idx: 0 }, said(seq));
+    await vi.advanceTimersByTimeAsync(0);
+    sub.sink.ready?.({ epoch: 'L1', seq: 4, idx: 0 }, []);
+    expect(l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.id)).toEqual([said(2).id, row.id, said(4).id, later.id]);
+  });
+
+  it.each(['the exit first', 'the other process first'])('gives no launch that is over once another process holds the session: %s', async (order) => {
+    const l = light();
+    const sub = await told(l, [said(1)]);
+    const taken = () => l.session.recordChanged(record(APP, { holder: { kind: 'terminal', pid: 7 } } as never));
+    const over = async () => {
+      deliver(sub, { epoch: 'L1', seq: 2, idx: 0 }, exited(2));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    if (order === 'the exit first') await over();
+    taken();
+    if (order !== 'the exit first') await over();
+    expect(l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.kind)).toEqual(['process.exited']);
+    expect(await l.session.open()).toBe(false);
+  });
+
+  it('lets go of what its stream gave when the record is refused for good', async () => {
+    const l = light();
+    l.link.answers.set('session.get', () => ({ ok: false, error: { code: 'grade' } }));
+    await told(l, [said(1)]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(l.link.open()).toHaveLength(0);
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'unknown', reason: 'removed' } });
+    expect(await l.session.open()).toBe(false);
+  });
+
+  it('tells an event it can’t read as a gap with every opening of the launch, and what runs after it', async () => {
+    const l = light();
+    l.link.answers.set('session.status', () => ({ ok: true, output: statusOf('L1') }));
+    await told(l, [said(1), { ...said(2), kind: 'turn.ended', costUsd: 'not a number' }]);
+    for (let opened = 1; opened <= 2; opened += 1) {
+      const names = l.names().slice(l.names().lastIndexOf('remote.gap'));
+      expect(l.of('remote.gap')).toEqual(Array(opened).fill({ appSessionId: APP, launchId: 'L1', at: { seq: 2 } }));
+      expect(names.slice(0, 3)).toEqual(['remote.gap', 'session.opened', 'session.status']);
+      if (opened === 1) expect(await l.session.open()).toBe(true);
+    }
+  });
+
+  it('follows the record’s changes when the stream ended before the record came', async () => {
+    const subscribed = vi.fn();
+    const l = light({ subscribed });
+    l.session.start();
+    l.link.open()[0].sink.ended('unavailable', 'not-running');
+    expect(subscribed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.lastState()).toMatchObject({ stream: 'idle' });
+    expect(subscribed).toHaveBeenCalled();
   });
 });

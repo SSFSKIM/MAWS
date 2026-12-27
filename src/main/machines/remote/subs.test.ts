@@ -2,7 +2,7 @@
 // a channel the test plays.
 import { SUB_CREDIT_MAX, type Cursor, type DeviceMessage, type EndpointMessage } from 'org-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SubTable, type SubscriptionSink } from './subs';
+import { SubTable, UNREADABLE, type SubscriptionSink } from './subs';
 import { timingOf } from './timing';
 
 function harness() {
@@ -54,6 +54,17 @@ describe('the cursor', () => {
     h.table.receive(ev(s.id, 1, 0, 'L2'));
     for (const page of pages(s.id, { epoch: 'L2', seq: 1, idx: 0 }, { queue: [1] }, 100)) h.table.receive(page);
     expect(s.cursor()).toEqual({ epoch: 'L2', seq: 1, idx: 0 });
+  });
+
+  it('goes on from the cursor after a snapshot in its own epoch that a lost channel cut', () => {
+    const h = harness();
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, cursor: { epoch: 'L1', seq: 10, idx: 0 } }, h.sink, null);
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'snapshot', epoch: 'L1', seq: 100, idx: 0 });
+    h.table.receive(pages(s.id, { epoch: 'L1', seq: 100, idx: 0 }, { status: { process: 'ready' } }, 10)[0]!);
+    h.table.onCurrent();
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'replay', epoch: 'L1', seq: 10, idx: 0 });
+    h.table.receive(ev(s.id, 11, 0));
+    expect(h.heard.filter((x) => x[0] === 'event')).toEqual([['event', { epoch: 'L1', seq: 11, idx: 0 }, { seq: 11, idx: 0 }]]);
   });
 
   it('delivers events after a snapshot in the cursor’s own epoch (lane A’s snapshot at n 0)', () => {
@@ -302,5 +313,18 @@ describe('a ready mark', () => {
     h.table.receive({ t: 'snap', sub: s.id, epoch: 'L1', seq: 0, page: 1, last: true, body: '}' });
     h.table.receive({ t: 'ready', sub: s.id, epoch: 'L1', seq: 0 });
     expect(h.heard.map((x) => x[0])).toEqual(['subbed']);
+  });
+
+  it('ends a light opening that can’t be read, so its reader opens the session another way, and hears no more of it', () => {
+    const h = harness();
+    h.channel.peer = ['rl2.light-opening'];
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, light: true }, h.sink, null);
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'snapshot', epoch: 'L1', seq: 5 });
+    h.table.receive({ t: 'snap', sub: s.id, epoch: 'L1', seq: 5, page: 1, last: true, body: '}' });
+    h.table.receive(ev(s.id, 6, 0));
+    h.table.receive({ t: 'ready', sub: s.id, epoch: 'L1', seq: 6 });
+    expect(h.heard.map((x) => x[0])).toEqual(['subbed', 'ended']);
+    expect(h.heard.at(-1)).toEqual(['ended', UNREADABLE]);
+    expect(h.sent.at(-1)).toEqual({ t: 'unsub', sub: s.id });
   });
 });

@@ -71,9 +71,11 @@
 //   the launch asks for it (`open`, `session.open`) and is told it as `session.opened`, in the order of the session's
 //   events; the machine is asked once. Afterwards the windows are told only what they lack (`#take`): the events since
 //   where they stand, one by one where that is short, else as an opening `after` that place; a launch whose beginning they
-//   have no way to know they missed nothing before is a null opening, on which they ask again. An event too large to
-//   carry comes back as its head, the stream opened again. Nothing of it is kept past the session's own run there
-//   (`not-running`: its transcript is read), access taken away, or the last tab.
+//   have no way to know they missed nothing before is a null opening, on which they ask again. The app's own rows go
+//   among those events by their time. An event too large to carry comes back as its head, the stream opened again; one
+//   that doesn't read is a gap, told with every opening of the launch. Nothing of it is kept past the session's own run
+//   there (`not-running`, or its process over and the session another's: its transcript is read), access taken away, or
+//   the last tab.
 // - A replay (`replay`): the record, the last of each part and `remote.session` said again, for a page that has just
 //   subscribed (a reload, a second window); what it said before was said to no one listening.
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -97,6 +99,7 @@ import type { Cursor } from '../../../apps/org-protocol/src/index.ts';
 import { peerLists } from '../machines/remote/capabilities';
 import type { RemoteLink, Subscription, SubscriptionSink } from '../machines/remote/link';
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
+import { UNREADABLE } from '../machines/remote/subs';
 import { controlsOverlay, remoteLinkView, sessionReason } from './remote-outcomes';
 
 export interface RemoteSessionState {
@@ -195,6 +198,8 @@ interface HeldLaunch {
   before: { earlier?: EventId; olderMessage?: true };
   /** Its process exited: whatever launch comes next follows it with nothing between. */
   over: boolean;
+  /** Where events of it stand that this build can't read. */
+  gaps: { seq: number; idx?: number }[];
 }
 /** RW5: an opening as it was read: its events marked, but for those this build can't read (`unread`, the first one's place). */
 interface ReadOpening {
@@ -259,10 +264,14 @@ export class RemoteSession {
   #endedBefore: { reason: string; why?: string } | null = null;
   #held: HeldLaunch | null = null;
   #rows: SessionEvent[] = [];
+  /** RW5: those of them the windows are not told yet, by their time: each goes before the first event told that is newer, or at the stream's mark. */
+  #rowsOwed: SessionEvent[] = [];
   /** RW5: a `subbed` that starts over waits for its state, which says whether the launch came with it; `gap`: as `#subscribe` says one. */
   #starting: { gap: boolean } | null = null;
-  /** RW5: the machine answered the stream with no opening: `session.events` reads its launch. */
+  /** RW5: the machine answered the stream with no opening, or what it opened is another process's by now: `session.events` reads the session. */
   #plain = false;
+  /** RW5: an opening could not be read whole in this run: the stream is asked for none again. */
+  #unlit = false;
   /** RW5: where the windows stand: given nothing; at `#held`'s place, or whole before a launch to come; or nobody knows. */
   #windows: 'nothing' | 'here' | 'unsure' = 'nothing';
   readonly #asks = new Set<(told: boolean) => void>();
@@ -315,6 +324,7 @@ export class RemoteSession {
     if (this.#offs.length === 0) this.#offs = [this.link.onState(() => this.#linkMoved()), this.link.onCaps(() => this.publish())];
     this.publish();
     this.#endedBefore = null;
+    this.#unlit = false;
     if (this.state.record !== null) return this.#subscribe();
     if (this.#mayOpen()) this.#subscribe(); // RW5: both in one exchange
     void this.#readRecord(0, this.#run);
@@ -365,6 +375,7 @@ export class RemoteSession {
     this.#records += 1;
     this.state.record = record;
     this.#named();
+    this.#yield();
     this.#deps.emit(this.state.machine, 'session.changed', { record, cause: 'live', revision: this.#deps.revision() });
     if (record.holder.kind !== 'self' && record.engineSessionId === before?.engineSessionId) return;
     if (this.#sub !== null && !this.#answered) this.#started = true; // a try out, unanswered: kept for its end
@@ -530,12 +541,13 @@ export class RemoteSession {
         ownerOf(this.link).unbar(this.state.app); // RW4: the machine gives it to this person (again)
         this.state.record = read.value as SessionRecord;
         this.#named();
+        this.#yield();
         this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record, cause: 'live', revision: this.#deps.revision() });
         const before = this.#endedBefore;
         this.#endedBefore = null;
-        if (this.#sub !== null) this.#deps.subscribed?.(); // RW5: made beside this read
-        else if (before !== null && before.reason !== 'grade') this.#ended(before.reason, before.why);
-        else this.#subscribe();
+        if (this.#sub !== null || before !== null) this.#deps.subscribed?.(); // RW5: made beside this read, ended since or not
+        if (before !== null && before.reason !== 'grade') this.#ended(before.reason, before.why);
+        else if (this.#sub === null) this.#subscribe();
         this.publish();
         return;
       }
@@ -549,10 +561,12 @@ export class RemoteSession {
       this.publish();
     }
     if (attempt >= timing.recordRetryMs.length) {
-      this.state.stream = 'ended';
-      this.state.ended = 'unplaced';
-      this.publish();
-      return this.#answerAsks(() => this.#refuse());
+      if (refused && this.#view.state().state !== 'unknown') return this.stop('grade', true); // RW5: its stream had given it, and it is the person's no more
+      this.#halt();
+      this.#letGo(true);
+      this.#cursor = null;
+      Object.assign(this.state, { stream: 'ended', ended: 'unplaced', status: null, launch: null });
+      return this.publish();
     }
     this.#retry.after(timing.recordRetryMs[attempt], () => void this.#readRecord(attempt + 1, run));
   }
@@ -565,7 +579,7 @@ export class RemoteSession {
     this.#answered = false;
     this.#starting = null;
     this.#plain = false;
-    if (this.#held === null && peerLists(this.link, LIGHT)) this.#cursor = null; // RW5: with no launch held, all of it is asked for
+    if (this.#held === null && (this.#unlit || peerLists(this.link, LIGHT))) this.#cursor = null; // RW5: with no launch held, all of it is asked for
     const mine = () => this.#token === token && this.#running;
     let first = true; // this subscription's first `subbed`
     const carried = this.#cursor !== null;
@@ -592,7 +606,7 @@ export class RemoteSession {
         this.state.launch = at.epoch;
         this.#tellPendingGap();
         this.#starting = null;
-        if (mode === 'snapshot' && peerLists(this.link, LIGHT)) this.#starting = { gap }; // RW5: its state says how it starts
+        if (mode === 'snapshot' && !this.#unlit && peerLists(this.link, LIGHT)) this.#starting = { gap }; // RW5: its state says how it starts
         else {
           if (mode !== 'replay') this.#withoutOpening();
           starts(mode, gap, at.epoch);
@@ -636,6 +650,7 @@ export class RemoteSession {
         if (!read.ok) {
           this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: an event at ${at.epoch}:${at.seq}:${at.idx ?? ''} doesn't read; a gap there, the status and record read again`);
           this.#flush();
+          this.#held?.gaps.push(place);
           this.#gap(at.epoch, place);
           this.publish();
           this.#readAgain(token);
@@ -659,12 +674,14 @@ export class RemoteSession {
       ready: () => {
         if (!mine()) return;
         this.#flush();
+        this.#sayRows();
         if (this.state.stream === 'paused') this.state.stream = 'live'; // its service answers again
         this.publish();
       },
       ended: (reason, why) => {
         if (!mine()) return;
         this.#flush();
+        this.#sayRows();
         this.#tellPendingGap();
         this.#cursor = this.#sub?.cursor() ?? this.#cursor;
         this.#sub = null;
@@ -672,7 +689,7 @@ export class RemoteSession {
         this.#ended(reason, why);
       },
     };
-    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, light: true }, sink);
+    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(!this.#unlit && { light: true }) }, sink);
     if (this.state.record !== null) this.#deps.subscribed?.();
   }
 
@@ -700,7 +717,7 @@ export class RemoteSession {
 
   /** Whether the machine may answer with an opening: it listed that it does, or no channel says yet what it lists. */
   #mayOpen(): boolean {
-    return this.link.peerCapabilities() === null || peerLists(this.link, LIGHT);
+    return !this.#unlit && (this.link.peerCapabilities() === null || peerLists(this.link, LIGHT));
   }
 
   #linkMoved(): void {
@@ -708,18 +725,30 @@ export class RemoteSession {
     this.publish();
   }
 
-  /** The machine has the launch `launchId` no more, or can't give its content: what is held of it is asked for anew. */
-  lost(launchId: string): void {
-    if (!this.#running || this.#held?.launchId !== launchId) return;
+  /** A window read the session's history with no tab of it here yet: what it stands at is not known here. */
+  readElsewhere(): void {
+    if (this.#windows === 'nothing') this.#windows = 'unsure';
+  }
+
+  /**
+   * The machine has the launch `launchId` no more, or can't give its content, or its engine host doesn't know a cursor
+   * into the history before it (null: whichever is held): what is held of it is asked for anew.
+   */
+  lost(launchId: string | null): void {
+    if (!this.#running || this.#held === null || (launchId !== null && this.#held.launchId !== launchId)) return;
     this.#held = null;
     this.#windows = 'unsure';
     if (this.#sub !== null) this.#reopen();
   }
 
-  #tell(): true {
+  #tell(): boolean {
     this.#flush();
-    const { launchId, launch, before } = this.#held!;
+    if (this.#held === null) return this.#refuse(); // what was on its way ended it (`#yield`)
+    const { launchId, launch, before, gaps } = this.#held;
+    if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
+    for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
     this.#sayOpened(launchId, launch.opening(), before, this.#rows);
+    if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
     return true;
   }
@@ -746,7 +775,6 @@ export class RemoteSession {
 
   /** An opening the stream brought: held, and what of it the windows lack told. False when they have to ask again. */
   #take({ launchId, events: opened, after, lightThrough, before, unread }: ReadOpening): boolean {
-    if (unread !== null) this.#deps.emit(this.state.machine, 'remote.gap', { appSessionId: this.state.app as EventPayload<'remote.gap'>['appSessionId'], launchId, at: unread });
     const held = this.#held;
     const since = held?.launchId === launchId ? held.launch.place : null;
     if (after !== null && since === null) {
@@ -755,23 +783,29 @@ export class RemoteSession {
     }
     const launch = after === null ? new LightLaunch() : held!.launch;
     launch.push(opened, lightThrough);
-    this.#held = { launchId, launch, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited') };
+    this.#held = { launchId, launch, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
+    this.#plain = false;
+    if (this.#yield()) return false;
     let follows = true;
-    if (this.#windows === 'here' && (since !== null || held === null || held.over)) this.#tellSince(launch.opening(since), since);
-    else if (this.#windows !== 'nothing') {
+    if (this.#windows === 'here' && (since !== null || held === null || held.over)) {
+      if (unread !== null) this.#sayGap(launchId, unread);
+      this.#tellSince(launch.opening(since), since);
+    } else if (this.#windows !== 'nothing') {
       this.#sayAskAgain();
       this.#windows = 'nothing';
+      this.#rowsOwed = [];
       follows = false;
     }
     this.#answerAsks(() => this.#tell());
+    if (unread !== null) this.#readAgain(this.#token);
     return follows;
   }
 
   #tellSince(opening: Opening, since: LaunchPlace | null): void {
     const { launchId } = this.#held!;
     const { events: told, light } = marksApart(opening.events);
-    if (light.length > 0) return this.#sayOpened(launchId, opening, { after: since ?? { seq: 0, idx: -1 } }, []);
-    this.#sayBatches(told);
+    if (light.length > 0) return this.#sayOpened(launchId, opening, { after: since ?? { seq: 0, idx: -1 } }, this.#rowsOwed.splice(0)); // placed among its events there
+    this.#sayBatches(this.#withRows(told));
   }
 
   #readOpening(raw: unknown): ReadOpening | null {
@@ -802,7 +836,7 @@ export class RemoteSession {
     };
   }
 
-  /** The app's own rows, whole; the new ones go to the windows as this Mac's do, as a batch. */
+  /** The app's own rows, whole; the new ones go to the windows as this Mac's do, as a batch: at once, or among what the stream catches up on. */
   #readRows(raw: unknown[]): void {
     const rows = raw.flatMap((event) => {
       const read = readTolerant(SessionEventSchema, event);
@@ -810,7 +844,36 @@ export class RemoteSession {
     });
     const known = new Set(this.#rows.map((event) => event.id));
     this.#rows = rows;
-    if (this.#windows !== 'nothing') this.#sayBatches(rows.filter((event) => !known.has(event.id)));
+    if (this.#windows === 'nothing') return;
+    this.#rowsOwed = [...this.#rowsOwed, ...rows.filter((event) => !known.has(event.id))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (this.#view.state().state === 'current') this.#sayRows();
+  }
+
+  #sayRows(): void {
+    this.#sayBatches(this.#rowsOwed.splice(0));
+  }
+
+  /** `events` as they are told: each row owed that is older than one of them before it. */
+  #withRows(events: SessionEvent[]): SessionEvent[] {
+    if (this.#rowsOwed.length === 0) return events;
+    return events.flatMap((event) => {
+      const newer = this.#rowsOwed.findIndex((row) => Date.parse(row.at) >= Date.parse(event.at));
+      return [...this.#rowsOwed.splice(0, newer < 0 ? this.#rowsOwed.length : newer), event];
+    });
+  }
+
+  /**
+   * Another process holds the session and the launch held here is over: what comes next is that one's to write, so the
+   * transcript is read, and the machine gives that launch no more. Whether it was so.
+   */
+  #yield(): boolean {
+    const holder = this.state.record?.holder.kind;
+    if (this.#held?.over !== true || (holder !== 'terminal' && holder !== 'background_job')) return false;
+    this.#held = null;
+    this.#plain = true;
+    this.#windows = 'unsure'; // they start over from the record they are told
+    this.#answerAsks(() => this.#refuse());
+    return true;
   }
 
   /** The stream starts over with no opening: an older engine host's, whose launch the windows read. */
@@ -837,6 +900,7 @@ export class RemoteSession {
   #letGo(quiet: boolean): void {
     this.#held = null;
     this.#rows = [];
+    this.#rowsOwed = [];
     this.#starting = null;
     this.#windows = quiet && this.#windows !== 'nothing' ? 'unsure' : 'nothing';
     for (const answer of [...this.#asks]) answer(false);
@@ -853,6 +917,11 @@ export class RemoteSession {
     // P5 O7 M8: the machine ended it past its notices' bound; the session runs on, so it is opened again from where
     // it stood, and that opening asks for the completions it missed
     if (reason === 'behind') return this.#behind();
+    if (reason === UNREADABLE) { // RW5: read as before openings
+      this.#unlit = true;
+      this.#withoutOpening();
+      return this.#subscribe();
+    }
     // A subscription refused `grade` though the machine gave the record a moment before (the same `view`): its endpoint
     // holds a session closed to every reader while it can't yet decide on sminos's first record of it
     // (src/endpoint/rl10/members.ts, `#firstSight`), which a session just started there meets. Subscribed again on the
@@ -1071,6 +1140,7 @@ export class RemoteSession {
     const readRecord = record.ok ? link.readCommandOutput('session.get', record.output) : null;
     if (readRecord?.ok === true && readRecord.value !== null && this.#records === records) {
       this.state.record = readRecord.value as SessionRecord;
+      this.#yield();
       this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record, cause: 'live', revision: this.#deps.revision() });
     }
     this.publish();
@@ -1099,6 +1169,10 @@ export class RemoteSession {
 
   #gap(launchId: string, at?: EventPayload<'remote.gap'>['at']): void {
     this.state.stream = 'gap';
+    this.#sayGap(launchId, at);
+  }
+
+  #sayGap(launchId: string, at?: EventPayload<'remote.gap'>['at']): void {
     this.#deps.emit(this.state.machine, 'remote.gap', { appSessionId: this.state.app as EventPayload<'remote.gap'>['appSessionId'], launchId, ...(at !== undefined && { at }) });
   }
 
@@ -1123,7 +1197,8 @@ export class RemoteSession {
       this.#held.launch.push(batch);
       this.#held.over ||= batch.some((event) => event.kind === 'process.exited');
     }
-    this.#sayBatches(batch);
+    this.#sayBatches(this.#withRows(batch));
+    this.#yield();
   }
 
   #sayBatches(all: SessionEvent[]): void {
