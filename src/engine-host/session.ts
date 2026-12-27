@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'; // P5 O16 M3
 import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { HostCommandError } from '@shared/host/runtime'; // RW1: a stale Stop's refusal
 import { STALE_STOP, type PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { liveEventIdOf } from '@shared/graph/event-id'; // RL2's request-bound answer
@@ -684,7 +684,7 @@ export class EngineSession {
   }
 
   // RW1: the open turn's id as the status names it (the turn.started event's), or null when none is open
-  private openTurnId(): string | null {
+  private openTurnId(): EventId | null {
     return this.normalizer.state.currentTurn !== null ? this.tracker.turnEventId : null;
   }
 
