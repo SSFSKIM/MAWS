@@ -150,7 +150,7 @@ import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout,
 import { HISTORY_PAGE_BYTES, readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
-import { lostOutcome, outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
+import { lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { ownerOf } from '../machines/remote/owner';
 import type { StatedSessions } from '../sessions/stated';

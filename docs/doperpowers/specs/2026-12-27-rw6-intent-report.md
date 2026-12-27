@@ -8,24 +8,28 @@ What a person has now: after Send, the words stand in one place under the conver
 
 Main keeps one record for each message a person sends, in `src/main/intents/`. Everything on screen reads it. X is the session's machine. Three things are kept apart in it: what became of the press (`stands`), which stored draft its words are (`draft`), and whether a line is drawn, which is a window's own matter and proves nothing.
 
-**Fields.** `id` (made at the press), `kind` (message, stop, answer), `to` (the session's address), `pressedAt`, the conversation it was pressed in (engine session id where the window knew one; beside it, for delivery 4, the name its machine stated for it, where it stated one), `draft` (the version that holds exactly these words, reserved at the press, or null), `doubt` (an earlier attempt of these words may have arrived), its last attempt (operation id and time, command, executor, ledger name; for this Mac's terminals the delivery key; or `plain`: one no ledger can answer for), and `stands`. Only in memory: the words, and whether the machine is being asked.
+**Fields.** `id` (made at the press), `press` (1, and one more with each Send again), `kind` (message, stop, answer), `to` (the session's address), `pressedAt`, the conversation it was pressed in (engine session id where the window knew one; beside it, for delivery 4, the name its machine stated for it, where it stated one), `draft` (the version that holds exactly these words, reserved at the press, or null), `doubt` (an earlier attempt of these words may have arrived), `hidden` (dismissed, below), `after` (asked to go after the running turn, not into it), for an answer the request and which raise of it was on screen, its last attempt (operation id and time, command, executor, ledger name; for this Mac's terminals the delivery key; or `plain`: one no ledger can answer for, though a terminal may still name its end by that key), and `stands`. Only in memory: the words, and whether the machine is being asked.
 
-**On disk** (`intents/intents.json` in the profile, replaced whole): never the words. Written before anything of the message leaves main. For another machine it is synced to the disk first; for this Mac's sessions it is written and not synced, which takes about a millisecond and outlives a crash of the app (after a power loss the ledger on this Mac may have lost as much).
+**On disk** (`intents/intents.json` in the profile, replaced whole): never the words. Written before anything of the message leaves main. For another machine it is synced to the disk first, and so is every later write while such a message is out; for this Mac's sessions it is written and not synced, which takes about a millisecond and outlives a crash of the app (after a power loss the ledger on this Mac may have lost as much).
 
 | Stands | Means | Goes to, and who writes it (always main) |
 |---|---|---|
 | `ready` | Pressed. Nothing of it can have left. Files go up to another machine, the session is started, or the connection that dropped is waited for, at most to 5 s after the press. Not on disk | `out`, before anything leaves · gone, by Cancel or because the window took the words back (nothing was tried) · `not-sent`: no connection (at once, if the link was already said to be down at the press; else 5 s after it), a refusal before anything left, the window went away before it handed the message over |
 | `out` | A copy may leave, or may have left. Only asked about from here on | `landed` · `taken` · `not-sent`: the machine refused it, or its named ledger proves it never came · `unknown`: nobody can say (other ledger, unwritten, past 23 h, refused to say, a `plain` attempt whose answer was lost) · `out` with a new attempt, by itself: the proof, and still within 5 s of the press (delivery 1's rule) |
-| `taken` | A terminal's bridge has it; it is not in the conversation yet | `landed`, when it entered · `not-sent`, when the bridge refuses it (`moved` with a successor key follows that key instead) · `unknown`, when nothing is left that would know |
+| `taken` | A terminal's bridge has it; it is not in the conversation yet | `landed`, when it entered · `not-sent`, when the bridge refuses it (`moved` with a successor key follows that key instead) · `unknown`, when nothing is left that would know · hidden, by Dismiss |
 | `landed` | In the machine's own queue, or handed to its engine, or entered | gone, once its draft is cleared and a window has it in the conversation or the queue |
 | `not-sent` | Nothing ran and nothing will. Not on disk | `ready` by Send again (a new press) · gone, by Edit |
-| `unknown` | Final | `ready` with `doubt` by Send again, which a person asks for after being told · gone, by Dismiss |
+| `unknown` | Nobody can say now. Final, but for a terminal of this Mac that may have it: its stream can still name the end, in a later run of the app too | `landed`, `taken` or `not-sent` by that word · `ready` with `doubt` by Send again, which a person asks for after being told · gone, or hidden, by Dismiss |
 
 A record with `doubt` stays on disk as `unknown` until its new attempt goes out, and goes back to `unknown` if that one is cancelled or not sent: what is not known of the first does not become "not sent" because the second did not go.
 
+**Dismiss** takes the line away at once. The record goes with it, unless its terminal has yet to say what became of the message, or a stored draft still holds the words: then it stays, `hidden`, on disk too, so that draft is neither shown nor sent as if it were new until it is known to be cleared.
+
+**A press is handed over once.** Each press has its number, which the window that made it was given with it. Main takes files, the message and the window's own end of it only from that window, under that number, and the message once. A run of the window that comes late with an earlier press sends nothing.
+
 **One decider.** All of this is one object in main, and each change is one synchronous step, so of two that exclude each other one is refused and says so:
 
-- *Cancel against going out.* An act waits in the link's table. Before each copy the table awaits the record's write (`out`, with this attempt), then looks again, in the step in which it sends: whether the act was withdrawn, whether its time ran out, which channel is current. One write is out at a time, so a channel that changes meanwhile sends one copy. Cancel withdraws the act while no copy has gone, and answers `won`; otherwise it answers that it lost, and the line says "It had already gone out". A write that fails sends nothing: `not-sent`.
+- *Cancel against going out.* An act waits in the link's table. Before each copy the table awaits the record's write (`out`, with this attempt), then looks again, in the step in which it sends: whether the act was withdrawn, whether its time ran out, whether the conversation is still the one of the press, which channel is current. The copy that goes again by itself has until 5 s after the press, its write included. One write is out at a time, so a channel that changes meanwhile sends one copy. Cancel withdraws the act while no copy has gone, and answers `won`; otherwise it answers that it lost, and the line says "It had already gone out". A write that fails sends nothing: `not-sent`.
 - *A message that waits its turn* behind another one is withdrawn the same way, by Cancel or at the end of the grace, and is passed over when its turn comes.
 - *Files to a terminal of this Mac* go into the session by themselves, before the text. The first of them makes the record `out` (`plain`), so Cancel loses from there. If the text then fails, what is left to send is what the line offers.
 - *Pressed twice.* The words leave the box as the line takes them. A second press on the same draft version (another box or window) joins the record that stands. Equal words typed again are another version, so two messages.
@@ -33,13 +37,13 @@ A record with `doubt` stays on disk as `unknown` until its new attempt goes out,
 
 **After a quit** main reads the file. Each `out` is asked about by its last attempt, over the link or from this Mac's ledger, until an answer or the horizon; a `plain` one is `unknown`. A link that closed (a quit, a sign-out) proves nothing, so its messages stay `out` and are asked about on the next link. `taken` goes on being asked: sminos answers a later query of such a send with what the session said since (its `sends-entered`), and this Mac's services keep the fate of a delivery for a day. `unknown` stands. `landed` stands until its draft is cleared.
 
-**This Mac's own sessions** take the same path. Their messages go to the engine host as claimed operations (`host.op`), and to the services for terminals (`machine.op`), which is what a message from a phone already does; so this Mac's ledgers can be asked as X's are. Where that can't be (a session without an engine id yet, an older daemon) the attempt is written as `plain` and goes as before. A claimed attempt that was refused before it ran (the ledger closed) becomes a `plain` one, written first; one that timed out or lost its host never does.
+**This Mac's own sessions** take the same path. Their messages go to the engine host as claimed operations (`host.op`), and to the services for terminals (`machine.op`), which is what a message from a phone already does; so this Mac's ledgers can be asked as X's are. Where that can't be (a session without an engine id yet, an older daemon) the attempt is written as `plain` and goes as before. A claimed attempt that was refused before it ran (the ledger closed) becomes a `plain` one, written first; one that timed out or lost its host never does. One refused because the session's process had just been replaced is claimed again on what the session says then, for about 5 s, and is `not-sent` after that ("the session was restarting"): it never goes unclaimed, for nothing would hold it to its conversation.
 
-**The grace** is for a view that was current until the press. After a loss the link goes on reading up for 2 s, and nothing on screen says otherwise; a press in that time waits, to 5 s after itself, with Cancel. A press after the screen said "Reconnecting" waits for nothing and is `not-sent` at once: what the person saw may be old. What counts is the channel, not the link's word: one that is lost again at 4.9 s sends nothing at 5.5 s. Files that are still going up are the exception, since their own operations outlast a short loss.
+**The grace** is for a view that was current until the press. After a loss the link still reads up for 2 s, so a press just as the connection drops is held, to 5 s after itself, with Cancel. One pressed under "Reconnecting to X…" comes back at once, `not-sent`: what the person saw may be old. What counts is the channel, not the link's word: one that is lost again at 4.9 s sends nothing at 5.5 s. Files that are still going up are the exception, since their own operations outlast a short loss.
 
-**Conversation.** An attempt goes only if the session's engine id is still the one shown at the press, where both are known (a `/clear` changes it, a restart does not). Otherwise `not-sent`: "the conversation was cleared". It is asked again before each copy, since a message can wait for its channel.
+**Conversation.** An attempt goes only if the session's engine id is still the one shown at the press, where both are known (a `/clear` changes it, a restart does not). Otherwise `not-sent`: "the conversation was cleared". It is asked again before each copy, since a message can wait for its channel or for its record to be written. Send again names the conversation of its own press. For a terminal of this Mac main may hear of a `/clear` too late, so the terminals' driver is told the conversation with the text, the command and the files, and takes them into that one, or into one that provably continues it, alone.
 
-**Stop and answers** to another machine get a record (`out`, then gone at their end), so that after a quit or a reload main goes on asking and the window says the outcome in delivery 1's words. They wait for no connection: with none they are refused at once. On this Mac they get none: the request or the turn itself shows what became of them when the app is back.
+**Stop and answers** to another machine get a record (`out`, then gone at their end), so that after a quit or a reload main goes on asking and the window says the outcome in delivery 1's words. They wait for no connection: with none they are refused at once, and one whose connection goes before it left is refused too, not carried to the next one. On this Mac they get none: the request or the turn itself shows what became of them when the app is back.
 
 ### Where the words are
 
@@ -75,11 +79,11 @@ In [`src/shared/intent/words.ts`](../../../src/shared/intent/words.ts), but for 
 |---|---|
 | The line, on its way | Sending… · Checking whether X got this… · Checking whether this arrived… (this Mac) |
 | The line, in a terminal | The terminal has it · The terminal on X has it · Close the panel open in the terminal (Esc) to send it. · Waiting for the terminal. A panel open there holds it; Esc closes it. |
-| The line, not sent | Not sent: X doesn't answer · Not sent: X never got it · Not sent: the session's host doesn't answer · Not sent: the conversation was cleared · Not sent: this Mac couldn't save it before sending · Not sent: the window closed first · Not sent: and the refusing side's own reason |
+| The line, not sent | Not sent: X doesn't answer · Not sent: X never got it · Not sent: the session's host doesn't answer · Not sent: the conversation was cleared · Not sent: this Mac couldn't save it before sending · Not sent: the window closed first · Not sent: the session was restarting · Not sent: and the refusing side's own reason |
 | The line, not known | X can't say whether this arrived · MAWS can't say whether this arrived |
 | The line, else | It had already gone out (a Cancel that lost) · A message from Oct 6, 2:05 PM (its words are lost) |
 | Its buttons | Cancel · Send again · Edit · Dismiss |
-| Stop and answers, new or changed | Not stopped: X is offline · Not answered: X is offline · Not answered: X never got it |
+| Stop and answers, new or changed | Not stopped: X is offline · Not answered: X is offline · Not answered: X never got it · after a quit: Not answered: X was no longer waiting for it · Not answered: the session on X couldn't take it |
 | The quit question | Quitting now loses words you wrote · 1 message isn't in its conversation yet, and the words are saved nowhere else. · 1 draft was also changed on another device, and what you typed here is saved nowhere else. · Quit anyway, Cancel |
 | Quick reply | Sent |
 | A comment sent to another session | Not sent to (title) · Not confirmed yet in (title) · The terminal of (title) has it · Can't say whether this arrived in (title) |
@@ -106,12 +110,16 @@ Driven at the seam where main meets the machine: the book, the adapter and the l
 | X never comes back | After 23 h: X can't say whether this arrived |
 | The page reloads while it waits | Main sends it; the new page shows the line |
 | The record can't be written | Not sent: this Mac couldn't save it before sending |
+| The conversation is cleared while the message waits or is being written down | Not sent: the conversation was cleared |
+| A second hand-over of one press, or an earlier press come late | Nothing of it goes |
 | Cancel while it waits, while its record is written, or behind another message | Taken back. Nothing goes, and nothing is left on disk |
 | Cancel once a copy left | It had already gone out |
 | Two windows press the same stored draft | One message |
 | The same words written again and sent | Two |
 | This Mac: the host is lost with the message | Its ledger says; a ledger begun since proves nothing |
 | This Mac's terminal: the session moves to another engine id | The line follows it there |
+| This Mac's terminal: the post was never answered | MAWS can't say…, until the terminal's own word on it comes, after a quit as well |
+| A Stop or an answer whose connection goes before it left | Not stopped, Not answered: X is offline |
 
 ## What delivery 4 needs to know
 
@@ -128,6 +136,17 @@ Driven at the seam where main meets the machine: the book, the adapter and the l
 - A line shows once its session is opened. After a quit nothing outside the session says that one of its messages is not known.
 - The wait of 60 s stays for what is not a message: a chip for the model or the mode, an edit of the queue, a file saved.
 - A terminal session whose bridge is older than sminos 1.149.0 can keep "The terminal has it" until Dismiss.
+
+### What the review changed
+
+The panel read the finished branch and found 52 things, most of them from four causes. Each cause is settled in one place:
+
+1. *A press could be handed over twice, or by a late run of an earlier one.* The press has its number and its holder, and main takes it once.
+2. *A window spoke of "the draft" where it meant one version of it.* What it says of a draft now names the version, and main ignores what is said of another.
+3. *What held at the press was checked when the message was made, not when it left.* The time, the conversation and a Cancel are asked in the step in which a copy goes, on this Mac's path as well; and what main can't know in time, the terminals' driver checks.
+4. *"Nobody can say" ended all interest.* A terminal's later word on such a message is heard, and Dismiss hides instead of forgetting what a stored draft still depends on.
+
+Beside these: how a lost answer is read (a socket that closed after the request was posted, an answer the session could not take, a Stop refused as its turn ended), one count for all sends to this Mac's terminals, so that the end of one can't be read as another's, and a notification's reply, which had an address its session's window did not look for.
 
 ### What the design challenge changed
 
