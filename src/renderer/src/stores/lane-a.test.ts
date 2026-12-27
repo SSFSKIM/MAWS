@@ -138,6 +138,23 @@ describe('the pending-send strip', () => {
     expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
   });
 
+  // RW6: main goes on asking about a message to another machine after its window let the session go
+  it('keeps a send to another machine as it was while its session is let go here, and takes its end when it is back', () => {
+    const R = addressOf(OTHER_MACHINE, 'la-1' as AppSessionId);
+    const sent = { writer: 'remote/m', seq: 1 };
+    const link = { state: 'up' as const, refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: null };
+    applyLaneAState(R, laneAState(R, { link, deliveries: [{ key: sent, at: 't', state: 'queued', code: 'checking' }] }));
+    holdPendingSend(R, sent, 'words');
+    expect(useLaneA.getState().pendingSends.get(R)?.[0]).toMatchObject({ state: 'sending', checking: true });
+    applyLaneAState(R, null);
+    expect(useLaneA.getState().pendingSends.get(R)?.[0]).toMatchObject({ state: 'sending' });
+    applyLaneAState(R, laneAState(R, { link, deliveries: [{ key: sent, at: 't', state: 'unconfirmed', code: 'handed-over' }] }));
+    expect(useLaneA.getState().pendingSends.get(R)?.[0]).toMatchObject({ state: 'handed' });
+    holdPendingSend(R, { ...sent, seq: 2 }, 'more');
+    applyLaneAState(R, laneAState(R, { link, deliveries: [] }));
+    expect(useLaneA.getState().pendingSends.get(R)?.map((send) => send.state), 'main knows nothing of it any more').toEqual(['handed', 'unconfirmed']);
+  });
+
   it('follows a queued send’s hold as its delivery names it: on, off, and gone once it entered', () => {
     holdPendingSend(A, key, 'words');
     applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));

@@ -45,13 +45,14 @@ import { useSessions } from './sessions';
 // One send the strip keeps: `sending` while it is on its way to the session's bridge; `queued` once the bridge has taken
 // it (its delivery `submitted`) and the session holds it until it can take it, since a bridge that took words during a
 // turn names them entered at once, and with no turn running hands them to the engine as a prompt of its own, which the
-// engine starts once it is idle; `refused` with the bridge's reason; `unconfirmed` when the stream that would have said
-// is gone ("may not have arrived").
+// engine starts once it is idle; `refused` with the bridge's reason. RW6: `handed` when the terminal has it and nothing
+// more will say whether it went in, so it may yet; `unconfirmed` when nobody can say whether it arrived.
 export interface PendingSend {
   key: DeliveryKey;
   text: string;
-  state: 'sending' | 'queued' | 'refused' | 'unconfirmed';
+  state: 'sending' | 'queued' | 'handed' | 'refused' | 'unconfirmed';
   reason: string | null;
+  checking?: true; // `sending` only, to another machine: it is being asked whether it got this
   // `queued` only: why the session holds it, as its bridge says (`panel`: a panel open in the terminal holds its input;
   // `stalled`: it has waited past the time a prompt takes, as a panel would make it)
   hold?: 'panel' | 'stalled';
@@ -133,16 +134,25 @@ export const useLaneACatalog = (appSessionId: AppSessionId): LaneACatalog | null
 export const sameKey = (a: DeliveryKey, b: DeliveryKey): boolean => a.writer === b.writer && a.seq === b.seq;
 
 // A held send's fate as its delivery says it; undefined: the delivery says nothing new (no entry, or still on its way).
-function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' | 'reason' | 'hold'> | 'entered' | undefined {
+function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' | 'reason' | 'hold' | 'checking'> | 'entered' | undefined {
   if (!delivery) return undefined;
   if (delivery.state === 'entered') return 'entered';
   if (delivery.state === 'refused') return { state: 'refused', reason: delivery.reason ?? null };
-  if (delivery.state === 'unconfirmed') return { state: 'unconfirmed', reason: delivery.reason ?? null };
+  if (delivery.state === 'unconfirmed') return delivery.code === 'handed-over' ? { state: 'handed', reason: null } : { state: 'unconfirmed', reason: delivery.reason ?? null };
   if (delivery.state === 'submitted') return { state: 'queued', reason: null, ...(delivery.hold !== undefined && { hold: delivery.hold }) };
-  return { state: 'sending', reason: null };
+  return { state: 'sending', reason: null, ...(delivery.code === 'checking' && { checking: true as const }) };
 }
 
 const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.state === 'queued';
+const viaLink = (send: PendingSend): boolean => send.key.writer.startsWith('remote/'); // main's writer of a send to another machine
+
+// RW6: a send its session's state says nothing of. This Mac's session gone from lane A: nothing will say what became of it.
+// Another machine's: main holds the send whether a window watches or not, so its state gone says nothing of it, and a
+// state that no longer names one still on its way says main lost it.
+function unnamed(send: PendingSend, state: LaneAState | null): { state: 'unconfirmed'; reason: null } | undefined {
+  const lost = viaLink(send) ? state !== null && isOpen(send) : state === null && (isOpen(send) || send.state === 'handed');
+  return lost ? { state: 'unconfirmed', reason: null } : undefined;
+}
 
 // The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
 // session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
@@ -172,7 +182,7 @@ function follow(sends: readonly PendingSend[], state: LaneAState | null): readon
     const send = state === null ? held : carriedOf(held, state);
     if (send !== held) changed = true;
     if (next.some((p) => sameKey(p.key, send.key))) continue; // held again under its new key: one entry
-    const fate = state === null ? (isOpen(send) ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
+    const fate: ReturnType<typeof fateOf> = fateOf(state?.deliveries.find((d) => sameKey(d.key, send.key))) ?? unnamed(send, state);
     if (fate === 'entered' || (send.hidden === true && fate !== undefined && fate.state === 'refused')) {
       changed = true;
       continue;
@@ -183,11 +193,12 @@ function follow(sends: readonly PendingSend[], state: LaneAState | null): readon
       const rest: PendingSend = { ...send };
       delete rest.hold;
       next.push(rest);
-    } else if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold)) next.push(send);
+    } else if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold && fate.checking === send.checking)) next.push(send);
     else {
       changed = true;
       const moved: PendingSend = { ...send, ...fate };
       if (fate.hold === undefined) delete moved.hold;
+      if (fate.checking === undefined) delete moved.checking;
       if (fate.state === 'unconfirmed') delete moved.hidden;
       next.push(moved);
     }
@@ -451,7 +462,7 @@ export function dismissUpload(appSessionId: AppSessionId, upload: string): void 
   });
 }
 
-// A settled send leaves; one still open (a queued one, whose words may yet arrive) is hidden and kept until it settles.
+// A settled or handed send leaves; one still open (a queued one, whose words may yet arrive) is hidden and kept until it settles.
 export function dismissPendingSend(appSessionId: AppSessionId, key: DeliveryKey): void {
   useLaneA.setState((s) => {
     const sends = (s.pendingSends.get(appSessionId) ?? []).flatMap((p): PendingSend[] => (!sameKey(p.key, key) ? [p] : isOpen(p) ? [{ ...p, hidden: true }] : []));

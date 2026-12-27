@@ -44,9 +44,9 @@ function lab() {
     now: Date.now,
     log: () => {},
   });
-  const ask = (member: string, opId: string, opCreated: string) =>
+  const ask = (member: string, opId: string, opCreated: string, capabilities: string[] = []) =>
     new Promise<Record<string, unknown>>((resolve) => {
-      const channel = { key: 'c', member, device: 'dev-1', clientClass: 'desktop', capabilities: [], send: (m: Record<string, unknown>) => resolve(m) } as unknown as RemoteChannel;
+      const channel = { key: 'c', member, device: 'dev-1', clientClass: 'desktop', capabilities, send: (m: Record<string, unknown>) => resolve(m) } as unknown as RemoteChannel;
       queries.route(channel, { t: 'query', opId, opCreated, executor: 'machine' } as never);
     });
   return { ops, ask, asked, dispatched };
@@ -68,5 +68,13 @@ describe('a query of the services’ ledger', () => {
     const created = new Date().toISOString();
     expect(await ask('mem-a', 'op-2', created)).toEqual({ t: 'queried', opId: 'op-2', state: 'not-received' });
     expect(await ops.op({ opId: 'op-2', opCreated: created, claim: { member: 'mem-a', device: 'dev-1', fingerprint: 'fp' }, name: 'session.rename', input: { appSessionId: 'app-own', title: 'x' } }, CTX)).toEqual({ state: 'refused', reason: 'tombstoned' });
+  });
+
+  it('names the ledger that answers, to a device that reads it', async () => {
+    const { ops, ask } = lab();
+    const created = new Date().toISOString();
+    const answer = await ask('mem-a', 'op-3', created, ['rl2.ledger-names']);
+    expect(answer).toEqual({ t: 'queried', opId: 'op-3', state: 'not-received', ledger: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) });
+    expect(ops.opQuery({ opId: 'op-3', opCreated: created, tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: answer.ledger });
   });
 });

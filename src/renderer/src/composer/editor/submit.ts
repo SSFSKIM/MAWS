@@ -12,7 +12,7 @@ import { DEFAULT_MEMORY_TARGET, type MemoryTarget } from '../../stores/composer'
 import { toast, useNotices } from '../../stores/notices';
 import { runBash } from '../modes/bash';
 import { appendMemory } from '../modes/memory';
-import { dispatchHumanPrompt } from '../submit/send-human-prompt';
+import { dispatchHumanPrompt, sendErrorWords } from '../submit/send-human-prompt';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../submit/submit-state'; // UX wave U4a
 import type { SessionControls } from '../../session/controls/types'; // P5 O9 M4
 import { startNoticeId } from '../../sessions/store'; // P2-A
@@ -23,9 +23,11 @@ import { isRemoteLaneA } from '../../lane-a/remote-session'; // board 525
 import { readerGradeOf } from '../../sessions/share/reader'; // board 525
 import { useTranscriptStore } from '../../stores/transcript';
 import { sendSizeRefusal } from './attachments';
-import type { Attachment } from './doc';
+import { attachmentsOf, type ComposerDoc } from './doc';
+import { liveDraftDoc, submitLiveDraft } from './drafts'; // RW6
 import { composeRemoteSend, forgetUploads, planRemoteSend, STALE_UPLOADS } from './remote-uploads'; // P5 O7 M4; M8: forgetUploads, STALE_UPLOADS
 import type { Serialized } from './serialize';
+import { beginUnsettled, isUnsettled, sameMessage } from './unsettled'; // RW6
 
 // A dispatch answers null when the host accepted the submission, else the error to show.
 export type Dispatch = () => Promise<string | null>;
@@ -39,7 +41,8 @@ export interface SubmitOptions {
 export const warn = (text: string, retry?: () => void, notice?: string /* P2-A: one notice per start */, label = 'Retry') => {
   const id = toast({ ...(notice !== undefined && { id: notice }), level: 'warning', text, actions: retry ? [{ label, run: () => (useNotices.getState().dismiss(id), retry()) }] : [], dismissible: true });
 };
-// P5 O7 M2 (A4): a message to a session on another machine that did not go keeps its text, offered as Send again
+// P5 O7 M2 (A4): a message to a session on another machine that did not go keeps its text, offered as Send again; RW6: so
+// is one nobody can say about, its words saying to look first
 const retryLabel = (appSessionId: AppSessionId) => (isRemoteLaneB(appSessionId) ? 'Send again' : 'Retry');
 
 // The pre-check: whether the submission may go (a refusal is shown).
@@ -65,7 +68,7 @@ export async function dispatchByMode(client: MawsBridge, appSessionId: AppSessio
     return null;
   }
   const result = await dispatchHumanPrompt(client, appSessionId, s.content, how);
-  return result.ok ? null : result.error.message;
+  return result.ok ? null : sendErrorWords(result.error);
 }
 
 // After the host accepted: what was left out is said, and the prompt goes into MAWS's history.
@@ -97,7 +100,11 @@ export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s:
 // `unconfirmed` (the bridge took the words and had not said whether they entered) is accepted: the draft clears, and the
 // port has handed the words to the pending-send strip, which keeps them by their key until their fate arrives.
 // P5 O7 M2: to a session on another machine, the refusal's or error's words are main's (A4's "Not sent: <machine> is
-// offline", the pending bound's "…hasn't confirmed it; check the transcript"), and Retry reads Send again.
+// offline"), and Retry reads Send again.
+// RW6: one main is still asking the machine about gives the box its words back at once, with no notice and no retry
+// (./unsettled.ts holds Send for those words, and takes them away if they went); its end says what it was,
+// offering Send again only then: the box's own submission while the box still holds the words, this message's again,
+// named by its beginning, where it holds others, and nothing where none is open (the words are its draft).
 // P5 O7 M8: what a remote send with uploads adds (submitRemoteSerialized): the uploads the message names, and what a
 // failed send hears before its words are shown
 // Board 525: another machine's terminal session has no record, and its refusal is said all the same (never nothing); one
@@ -106,12 +113,54 @@ export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s:
 // UX wave U4a (l3-input-03): `when` is ⌘Enter's keep-for-after, passed to the port; a terminal session's refusal of it
 // during a turn offers no Retry (sending the words then would do the opposite of what was asked).
 interface RemoteExtras {
-  uploads: readonly SendUpload[];
-  failed(error: unknown): void;
+  doc: ComposerDoc; // the message as the box held it
+  again(): void; // the same message sent again, not from the box
+  uploads?: readonly SendUpload[];
+  failed?(error: unknown): void;
+}
+
+// What a message whose end came late offers, and its words (above).
+function lateRetry(appSessionId: AppSessionId, remote: RemoteExtras, s: Serialized, when?: 'after'): { named: string; retry?: () => void } {
+  const holds = () => {
+    const box = liveDraftDoc(appSessionId);
+    return box === undefined ? 'none' : sameMessage(remote.doc, box) ? 'these' : 'others';
+  };
+  const box = holds();
+  // read again at the press: the words may have left the box since, or come back to it, or be on their way already
+  const retry = () => {
+    if (holds() === 'these') submitLiveDraft(appSessionId, when);
+    else if (!isUnsettled(appSessionId, remote.doc)) remote.again();
+  };
+  if (box === 'these') return { named: '', retry };
+  const said = s.display.trim();
+  return { named: ` Your message: “${said.length > 60 ? `${said.slice(0, 60)}…` : said}”`, ...(box === 'others' && { retry }) };
 }
 
 export async function submitHumanSerialized(controls: SessionControls, client: MawsBridge, appSessionId: AppSessionId, s: Serialized, retry?: () => void, remote?: RemoteExtras, when?: 'after'): Promise<boolean> {
   if (s.empty) return false;
+  if (remote === undefined) return sendPrompt(controls, client, appSessionId, s, retry, undefined, when);
+  return new Promise((resolve, reject) => {
+    let end: ((went: boolean) => void) | null = null;
+    const checking = (words: string) => {
+      end = beginUnsettled(appSessionId, remote.doc, words);
+      resolve(false); // the box has its words back; what became of them is said at the end
+    };
+    void sendPrompt(controls, client, appSessionId, s, retry, { ...remote, checking, late: () => end }, when).then((went) => {
+      end?.(went);
+      resolve(went);
+    }, reject);
+  });
+}
+
+async function sendPrompt(controls: SessionControls, client: MawsBridge, appSessionId: AppSessionId, s: Serialized, retry: (() => void) | undefined, remote: (RemoteExtras & { checking(words: string): void; late(): ((went: boolean) => void) | null }) | undefined, when?: 'after'): Promise<boolean> {
+  const said = (words: string, retryable: boolean, notice?: string) => {
+    const late = remote?.late() ?? null;
+    if (remote === undefined || late === null) return warn(words, retryable ? retry : undefined, notice, retryLabel(appSessionId));
+    late(false);
+    const { named, retry: again } = lateRetry(appSessionId, remote, s, when);
+    warn(`${words}${named}`, retryable ? again : undefined, notice, retryLabel(appSessionId));
+  };
+  const uploads = remote?.uploads ?? [];
   let tooLarge = false;
   const fits = () => {
     tooLarge = !sizeCheck(s);
@@ -124,22 +173,25 @@ export async function submitHumanSerialized(controls: SessionControls, client: M
       pastedContents: s.pastedContents,
       precheck: fits,
       ...(s.attachmentNames !== undefined && { attachmentNames: s.attachmentNames }),
-      ...(remote !== undefined && remote.uploads.length > 0 && { uploads: remote.uploads }),
+      ...(uploads.length > 0 && { uploads }),
+      ...(remote !== undefined && { checking: remote.checking }),
       ...(when !== undefined && { when }),
     });
     if (result.disposition === 'held') return false;
     if (result.disposition === 'refused') {
       if (tooLarge) return false; // the pre-check said why
       const retryable = readerGradeOf(appSessionId) === null && result.reason !== TERMINAL_KEEPS_NO_QUEUE;
-      if (useSessions.getState().records.has(appSessionId) || isRemoteLaneA(appSessionId)) warn(result.reason ?? 'The message was not sent', retryable ? retry : undefined, startNoticeId(appSessionId), retryLabel(appSessionId));
+      if (useSessions.getState().records.has(appSessionId) || isRemoteLaneA(appSessionId)) said(result.reason ?? 'The message was not sent', retryable, startNoticeId(appSessionId));
       return false;
     }
   } catch (error) {
-    remote?.failed(error);
-    warn(error instanceof Error ? error.message : String(error), retry, undefined, retryLabel(appSessionId));
+    remote?.failed?.(error);
+    said(error instanceof Error ? error.message : String(error), true);
     return false;
   }
-  afterAccepted(client, appSessionId, s);
+  const late = remote?.late() ?? null;
+  if (late !== null) late(true); // the person has gone on since: nothing moves but the words
+  else afterAccepted(client, appSessionId, s);
   return true;
 }
 
@@ -161,13 +213,15 @@ export async function submitRemoteSerialized(
   client: MawsBridge,
   appSessionId: AppSessionId,
   s: Serialized,
-  attachments: readonly Attachment[],
+  doc: ComposerDoc,
   cwd: string,
   retry?: () => void,
   when?: 'after', // UX wave U4a
 ): Promise<boolean> {
+  const attachments = attachmentsOf(doc);
+  const again = (): void => void submitRemoteSerialized(controls, client, appSessionId, s, doc, cwd, again, when);
   const { upload } = planRemoteSend(s.text, attachments);
-  if (s.empty || upload.length === 0 || !controls.capability('send').available) return submitHumanSerialized(controls, client, appSessionId, s, retry, undefined, when);
+  if (s.empty || upload.length === 0 || !controls.capability('send').available) return submitHumanSerialized(controls, client, appSessionId, s, retry, { doc, again }, when);
   const sending = beginRemoteSend(appSessionId);
   let message: Serialized;
   let uploads: readonly SendUpload[];
@@ -190,6 +244,8 @@ export async function submitRemoteSerialized(
     message,
     retry,
     {
+      doc,
+      again,
       uploads,
       failed: (error) => {
         if (refusedForUploads(error)) forgetUploads(appSessionId, attachments);

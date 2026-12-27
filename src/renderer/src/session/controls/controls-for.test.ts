@@ -4,7 +4,7 @@
 import { act, render, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { item, record, remoteRow, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
@@ -268,7 +268,8 @@ describe('a caller outside the pane', () => {
     const fake = fakeClient({ 'session.answer': { outcome: 'delivered' }, 'session.sideQuestion': { opId: 'op' }, 'session.send': { disposition: 'sent', queueId: 'q', messageUuid: UUID }, 'session.stopTask': undefined });
     const asked = item(APP, 'permission', T0);
     const allow = { kind: 'permission', decision: 'allow', scope: 'once' } as const;
-    expect(await answerSession(asked, allow, fake.client)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    const shown = `${APP}:L1:7:0` as EventId;
+    expect(await answerSession(asked, allow, fake.client, shown)).toEqual({ ok: true, value: { outcome: 'delivered' } });
     expect(await askSession(APP, 'why?', 'side-1', fake.client)).toEqual({ ok: true, value: { opId: 'op' } });
     expect(await compactSession(APP, 'keep it short', fake.client)).toMatchObject({ state: 'done' });
     expect(await stopSessionTask(APP, 'task-1', fake.client)).toEqual({ state: 'done' });
@@ -278,7 +279,7 @@ describe('a caller outside the pane', () => {
     useSessions.setState({ records: new Map([[APP, record(APP, { holder: job })]]) });
     const none = fakeClient();
     const held = 'Held by bg · job-1';
-    expect(await answerSession(asked, allow, none.client)).toEqual({ ok: false, error: { code: 'internal', message: held } });
+    expect(await answerSession(asked, allow, none.client, shown)).toEqual({ ok: false, error: { code: 'internal', message: held } });
     expect(await askSession(APP, 'why?', undefined, none.client)).toEqual({ ok: false, error: { code: 'internal', message: held } });
     expect(await compactSession(APP, undefined, none.client)).toEqual({ state: 'refused', code: 'held', message: held });
     expect(await stopSessionTask(APP, 'task-1', none.client)).toEqual({ state: 'refused', code: 'held', message: held });

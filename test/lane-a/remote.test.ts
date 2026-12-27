@@ -417,7 +417,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     l.plane.handle('send', () => ({ state: 'failed', error: { code: 'unsupported', message: "no RPC 'send' on this machine" } }));
     expect(await l.cmd('laneA.send', { appSessionId: 'la-1', text: 'are you there?' })).toMatchObject({ state: 'refused', code: 'unsupported', reason: 'mini’s sminos predates sends from MAWS: update sminos there' });
     l.plane.handle('send', () => ({ state: 'failed', error: { code: 'refused-delivery', message: 'the turn ended' } }));
-    expect(await l.cmd('laneA.send', { appSessionId: 'la-1', text: 'too late' })).toMatchObject({ state: 'refused', code: 'refused-delivery' });
+    expect(await l.cmd('laneA.send', { appSessionId: 'la-1', text: 'too late' })).toMatchObject({ state: 'unconfirmed', reason: 'mini can’t say whether this arrived' }); // RW6: this sminos names no ledger, so its word for a refusal is also its word for a broken delivery
   });
 
   it('keeps a session’s send lane past its last watch: a send after a reopen is made only once the one before has its outcome', async () => {

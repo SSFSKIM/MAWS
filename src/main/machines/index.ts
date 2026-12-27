@@ -50,6 +50,7 @@ export interface MachinesDeps {
 export interface Machines {
   dispatch: RemoteDispatch;
   remote(machine: MachineRef): RemoteLink | null; // the one link to that machine, or null when the org lists none
+  linked(machine: MachineRef): boolean; // a profile this app reaches by its socket, up or not (ConnectionManager.linked)
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void; // the roster changed: links were created or closed
   stop(): Promise<void>;
 }
@@ -88,6 +89,7 @@ export function startMachines(deps: MachinesDeps): Machines {
   return {
     dispatch: (machine, name, input, ctx) => manager.dispatch(machine, name, input, ctx),
     remote: (machine) => remote.link(machine),
+    linked: (machine) => manager.linked(machine),
     onRemote(listener) {
       remoteListeners.add(listener);
       return () => void remoteListeners.delete(listener);

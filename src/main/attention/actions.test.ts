@@ -65,8 +65,19 @@ describe('a permission’s notification actions', () => {
 
   it('Allow once sends the once-only answer once', async () => {
     const { dispatch, actions } = setup(short);
+    await expect(actions.allow(request)).rejects.toThrow('Open the session'); // RW6: no banner of this run said what it was offered on
+    await actions.offer(request);
     await actions.allow(request);
-    expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } }]);
+    expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: short.id }]);
+  });
+
+  // RW6: the request the banner showed was replaced under its id before the press; the engine host refuses this answer
+  it('answers the request it was offered on, not the one that has taken its id since', async () => {
+    const { dispatch, actions } = setup(short);
+    await actions.offer(request);
+    dispatch.mockImplementation(host({ ...short, id: 'ev-later' as SessionEvent['id'] }).getMockImplementation()!);
+    await actions.allow(request);
+    expect(answered(dispatch)).toMatchObject([{ presentedEventId: short.id }]);
   });
 
   it('refuses a request answered between the banner and the press, and answers nothing', async () => {
@@ -81,6 +92,7 @@ describe('a permission’s notification actions', () => {
 
   it('answers nothing when another request has taken its place under the same session', async () => {
     const { dispatch, view, actions } = setup(read);
+    await actions.offer(request);
     view.setAttention(SESSION, [item('session', 'permission', '2026-10-23T00:01:00Z')]); // another item, the first one gone
     await expect(actions.allow(request)).rejects.toThrow('Open the session');
     view.setAttention(SESSION, [{ ...request, request: { ...request.request, requestId: 'req-other' as RequestId } }]); // the same item naming another request
@@ -90,14 +102,17 @@ describe('a permission’s notification actions', () => {
 
   it('Allow once applies the rule to the request read at the press; Deny sends the plain deny', async () => {
     const { dispatch, actions } = setup(long);
+    await actions.offer(request);
     await expect(actions.allow(request)).rejects.toThrow('Open the session');
     expect(answered(dispatch)).toEqual([]);
     await actions.deny(request);
-    expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'deny' } }]);
+    expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'deny' }, presentedEventId: long.id }]);
   });
 
   it('says so when the answer was not delivered', async () => {
-    await expect(setup(read, [request], 'not_pending').actions.deny(request)).rejects.toThrow('not delivered');
-    await expect(setup(read, [request], 'not_pending').actions.allow(request)).rejects.toThrow('not delivered');
+    const { actions } = setup(read, [request], 'not_pending');
+    await actions.offer(request);
+    await expect(actions.deny(request)).rejects.toThrow('not delivered');
+    await expect(actions.allow(request)).rejects.toThrow('not delivered');
   });
 });

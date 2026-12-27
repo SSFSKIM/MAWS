@@ -210,13 +210,13 @@ const c3Commands = {
   'session.queue.setPaused': host(input({ paused: z.boolean() }), z.void()),
   // W1: `holdEngineQueued` (the plain stop: ⌘., the Stop button, a route switch) first holds every waiting `next` steer in the app queue, so nothing runs after the interrupt
   // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"): `presented`,
-  // what the window showed when Stop was pressed (PresentedStopSchema). Only the renderer's port for a session on another
-  // machine sends it, and only main's remote lane B adapter reads it (src/main/lane-b/remote.ts), which sends it to no machine
+  // what the window showed when Stop was pressed (PresentedStopSchema), which the engine host holds the Stop to until it
+  // writes the interrupt. Every window's Stop carries it (RW6); one without it, a route switch's, stops whatever runs
   'session.interrupt': host(input({ cancelEngineQueued: z.boolean(), holdEngineQueued: z.boolean().optional(), presented: PresentedStopSchema.optional() }), z.strictObject({ stillQueued: z.array(z.string()), cancelled: z.array(z.string()) })),
   // RL2's request-bound answer (REQUEST_BOUND_ANSWER_CAPABILITY): `presentedEventId`, the
-  // `*.requested` event the answer's window showed. Only main's remote lane B adapter sends it, to another machine, whose
-  // engine host delivers the answer only while that event is the pending request's own at its `host.op` claim (ops.ts);
-  // an answer without it is the unbound answer it was before
+  // `*.requested` event the answer's window showed, which every window's answer carries (RW6). The engine host delivers it
+  // only while the request pending under the id is that event's; one sent over a link also only while the event is the
+  // request's latest at its `host.op` claim (ops.ts). An answer without it is the unbound answer it was before
   'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema, presentedEventId: EventIdSchema.optional() }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
   'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),
@@ -365,8 +365,9 @@ export const DraftSchema = z.strictObject({
 export type Draft = z.infer<typeof DraftSchema>;
 // P5 O8 M6a (M6a's branch review, F1): `session.drafts.set`'s `replaces` names the draft a save replaces, by the `updatedAt`
 // its writer gave it (null: none kept), and a save whose replaced draft is no longer the kept one is refused with these
-// words. A remote device names it: main answers a draft act still out at the pending bound `timeout`, the act may land
-// later, and acts are decided concurrently, so an older save could otherwise land over a newer one. Each `updatedAt` is
+// words. A device names it (RW6: this Mac's window too, whose row an owner's other device writes): main answers a draft
+// act still out at the pending bound `timeout`, the act may land later, and acts are decided concurrently, so an older
+// save could otherwise land over a newer one. Each `updatedAt` is
 // compared for identity only, never ordered, so two devices' clocks never meet. A save naming none writes as before.
 export const STALE_DRAFT_WORDS = 'session.drafts.set: the draft it replaces is no longer the one kept';
 // UX wave U4a (decision 13; Interfaces D): a take-back's stage is saved and settled through two more values of `replaces`,

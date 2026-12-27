@@ -198,7 +198,7 @@ export function firstSendPending(appSessionId: AppSessionId): boolean {
 export const SPAWN_WORDS = {
   starting: (machine: string) => `Starting on ${machine}…`,
   checking: (machine: string, edited = false) => `Checking on the start on ${machine}…${edited ? ' Your edit is sent only once this start is settled' : ''}`,
-  unconfirmed: (machine: string, edited = false) => `Still starting on ${machine}: it took the request but hasn’t confirmed it yet${edited ? '. Your edit is sent only once this start is settled' : ''}`,
+  unconfirmed: (machine: string, edited = false) => `Checking whether it started on ${machine}: not confirmed yet${edited ? '. Your edit is sent only once this start is settled' : ''}`,
   checkAgain: 'Check again',
   editKept: (machine: string) => `Started on ${machine} with your first message; your edit is in the message box, not sent`,
   untrusted: (machine: string) => `This project isn’t trusted on ${machine} yet; review its trust there to start it`, // P5 O7 M9: the card is offered
