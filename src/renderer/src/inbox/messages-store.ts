@@ -9,22 +9,26 @@
 // came with and shows itself read, until the list is opened anew. The marks go out together a moment after the reading,
 // from this store and not from the list, so a list left at once loses none; those that did not arrive go again.
 import { create, createStore, type StoreApi } from 'zustand';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { READ_MAX, type ToldReply, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark } from '@shared/messages/model';
 import { createReplyDesk, withReply } from '../messages/reply-desk';
 import { sameValue } from '../stores/same';
 import { useShownHolds } from '../triage/shown';
+import { idOf } from '../triage/store';
 
 export const EVERY_MS = { listed: 5_000, counted: 10_000 } as const; // while a list is on screen, and else
 export const SOON_MS = 400;
 export const LOOKED_MS = 1_500;
 export const MARK_AFTER_MS = 600;
 
+export interface SessionUnread { unread: number; project: string; through: string } // `through`, its newest unread one
 export interface InboxMessages {
   projects: readonly InboxPlace[] | null; // null until the first answer
+  sessions: ReadonlyMap<AppSessionId, SessionUnread>; // those with something unread
   trouble: boolean; // the last read was not had; what is known stays
 }
-export const useInboxMessages = create<InboxMessages>()(() => ({ projects: null, trouble: false }));
+export const useInboxMessages = create<InboxMessages>()(() => ({ projects: null, sessions: new Map(), trouble: false }));
 export const unreadIn = (projects: readonly InboxPlace[] | null): number => (projects ?? []).reduce((n, project) => n + project.unread, 0);
 
 type Ids = readonly string[] | null; // the places asked for; null, every one
@@ -210,7 +214,9 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
   const took = (overview: InboxOverview) => {
     const held = useInboxMessages.getState();
     const same = sameValue(held.projects, overview.projects);
-    if (held.trouble || !same) useInboxMessages.setState({ projects: same ? held.projects : overview.projects, trouble: false });
+    const sessions = new Map(overview.sessions.map(({ app, ...told }) => [idOf(app, client.localMachine), told]));
+    const counted = sessions.size === held.sessions.size && [...sessions].every(([id, told]) => sameValue(held.sessions.get(id), told));
+    if (held.trouble || !same || !counted) useInboxMessages.setState({ projects: same ? held.projects : overview.projects, sessions: counted ? held.sessions : sessions, trouble: false });
     for (const list of [...lists]) list.refresh();
   };
   const trouble = () => void (live && !useInboxMessages.getState().trouble && useInboxMessages.setState({ trouble: true }));
@@ -284,6 +290,6 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
     controller = null;
     marked.clear();
     inboxReplies.clear();
-    useInboxMessages.setState({ projects: null, trouble: false });
+    useInboxMessages.setState({ projects: null, sessions: new Map(), trouble: false });
   };
 }

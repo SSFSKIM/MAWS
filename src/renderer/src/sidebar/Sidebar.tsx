@@ -57,6 +57,7 @@ import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, 
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
 import { useDrafts } from './drafts';
+import { foldTeam, useFleetView } from '../fleet/view';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
@@ -68,7 +69,7 @@ import { registerProjectRevealer } from './reveal';
 import { SHOW_MORE, WordRow } from './RowList';
 import { Search } from './Search';
 import { SectionHeading } from './SectionHeading';
-import { ARCHIVED, createTreeMarks, foldNodeId, listNodeId, MORE_PROJECTS, moreNodeId, neighbourOf, projectNodeId, sessionNodeId, standsWhere, treeCommand, TreeContext, type TreeContextValue, type TreeNode } from './tree';
+import { ARCHIVED, createTreeMarks, foldNodeId, listNodeId, memberNodeId, MORE_PROJECTS, moreNodeId, neighbourOf, projectNodeId, sessionNodeId, sessionOfNode, standsWhere, treeCommand, TreeContext, type TreeContextValue, type TreeNode } from './tree';
 import { useSidebarView, type AttentionFold, type ProjectFold } from './view';
 import { ViewSwitch } from './ViewSwitch';
 
@@ -96,7 +97,11 @@ const NO_FOLDS: ReadonlySet<ProjectFold> = new Set();
 interface ShownProject { entry: ProjectEntry; open: boolean; found?: readonly RowAt[] }
 
 const rowNodes = (rows: readonly RowAt[], parent: string): TreeNode[] =>
-  rows.map((row) => ({ id: sessionNodeId(row.id), kind: 'row', session: row.id, parent: row.nestedUnder === null ? parent : sessionNodeId(row.nestedUnder) }));
+  rows.map((row) => {
+    const id = (session: AppSessionId) => (row.inTeam === undefined ? sessionNodeId(session) : memberNodeId(row.inTeam, session));
+    const above = row.nestedUnder !== null ? id(row.nestedUnder) : row.inTeam !== undefined ? sessionNodeId(row.inTeam) : parent;
+    return { id: id(row.id), kind: 'row', session: row.id, parent: above, ...(row.team !== undefined && { expanded: row.team.open }) };
+  });
 
 function attentionNodes(lists: AttentionLists, open: ReadonlySet<PlacementKey>): TreeNode[] {
   const list = (key: PlacementKey, parent: string | null): TreeNode[] => {
@@ -222,7 +227,7 @@ function SidebarBody() {
   const snoozing = useSnoozeMenuFor() !== null;
   const over = pointerWithin || menuTarget !== null || snoozing;
   const holding = over || focusWithin;
-  const focusedSession = focusWithin && focused?.startsWith('s:') === true ? (focused.slice(2) as AppSessionId) : null;
+  const focusedSession = focusWithin ? sessionOfNode(focused) : null;
   const { arranged: held, unlisted } = useHeldPlaces(places, holding, `${left.view} ${left.project ?? ''}`, { pointer: over, focused: focusedSession, own: spawned });
   const leading = useHeldSet(spawned, holding); // the first turn's end moves no row by itself either
   const { arranged, staying, stay, release } = useStay(held);
@@ -251,7 +256,7 @@ function SidebarBody() {
       if (press.current.down) press.current.left = true;
       else release();
     };
-    const away = (target: Element | null) => target === null || (target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') === null && target.closest('[data-tree-id]')?.getAttribute('data-tree-id') !== sessionNodeId(staying));
+    const away = (target: Element | null) => target === null || (target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') === null && sessionOfNode(target.closest('[data-tree-id]')?.getAttribute('data-tree-id')) !== staying);
     const onFocusIn = (event: FocusEvent) => away(event.target as Element) && leave();
     const onFocusOut = (event: FocusEvent) => event.relatedTarget === null && document.hasFocus() && (event.target as Element).isConnected && (event.target as Element).closest('[data-tree-id]') !== null && leave();
     document.addEventListener('focusin', onFocusIn);
@@ -265,9 +270,11 @@ function SidebarBody() {
   // ---- the Attention view ----
   const drafts = useDrafts();
   const openLists = useMemo(() => new Set<PlacementKey>(left.open), [left.open]);
+  const openTeams = useFleetView((s) => s.state.sidebarTeams);
+  const teams = useMemo(() => new Set(openTeams), [openTeams]);
   const [keepLists] = useState(() => keepDrawn<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
-  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records: rowRecords, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, rowRecords, leading, drafts, openLists, limits, holding, keepLists]);
+  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records: rowRecords, teams, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, rowRecords, teams, leading, drafts, openLists, limits, holding, keepLists]);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
     const counts = countsOf(now);
@@ -342,8 +349,8 @@ function SidebarBody() {
     if (openKey === null || !inProjects) return keepProject(() => null);
     const group: string = openLocal ? CHATS : openKey;
     const rows = [...arranged.values()].filter((listing) => listing.inProject && listing.group === group && (listing.mine || people.has(openKey as ProjectKey)));
-    return keepProject((drawn) => projectLists(rows, { records: rowRecords, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits, drawn: holding ? drawn : null }));
-  }, [inProjects, arranged, openKey, openLocal, people, rowRecords, leading, drafts, sort, folds, limits, holding, keepProject]);
+    return keepProject((drawn) => projectLists(rows, { records: rowRecords, teams, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits, drawn: holding ? drawn : null }));
+  }, [inProjects, arranged, openKey, openLocal, people, rowRecords, teams, leading, drafts, sort, folds, limits, holding, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
   // Read only by a search, so a session's place moving draws no project again
@@ -388,6 +395,7 @@ function SidebarBody() {
       onPick: (id) => setPicked({ id, over: selectedTab }),
       stay,
       onLeave: (id) => staying === id && release(),
+      onTeam: (id, open) => foldTeam('sidebarTeams', id, open),
       onDrag: (id) => setDragged(id),
       leave: release,
     };
@@ -398,6 +406,7 @@ function SidebarBody() {
     onPick: (id) => heard.current.onPick(id),
     stay: (id) => heard.current.stay(id),
     onLeave: (id) => heard.current.onLeave(id),
+    onTeam: (id, open) => heard.current.onTeam(id, open),
     onDrag: (id) => void setTimeout(() => heard.current.onDrag(id)), // a list that changes under a drag as it starts ends it
   }));
 
@@ -484,6 +493,7 @@ function SidebarBody() {
   const toggle = (id: string) => {
     if (id.startsWith('p:')) return toggleProject(id.slice(2) as ProjectKey);
     const at = nodes.find((node) => node.id === id);
+    if (at?.kind === 'row' && at.expanded !== undefined) return foldTeam('sidebarTeams', at.session, !at.expanded);
     if (at?.kind !== 'head') return;
     const list = id.slice(id.indexOf(':') + 1);
     forgetLimits(list);

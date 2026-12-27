@@ -33,7 +33,7 @@ export const FleetReadSchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   known: z.boolean(), // a listing was read, now or before: with none there are no teams
   sessions: z.array(FleetSessionSchema),
-  channels: z.array(z.strictObject({ id: z.string().min(1), name: z.string() })), // those there are to join
+  channels: z.array(z.strictObject({ id: z.string().min(1), name: z.string() })), // those the sessions here are in, by name: what there is to join
 });
 export type FleetRead = z.infer<typeof FleetReadSchema>;
 

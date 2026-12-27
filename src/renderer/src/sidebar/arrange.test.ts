@@ -13,7 +13,7 @@ const id = (name: string) => name as AppSessionId;
 const listing = (name: string, place: Placed['place'] | 'quiet', over: Partial<Omit<Listing, 'placed'>> & Partial<Placed> = {}): Listing => {
   const { why = place === 'attention' ? 'addressed' : null, since = null, wakesAt = null, ...rest } = over;
   return {
-    id: id(name), running: false, activeAt: 0, askedAt: 0, group: 'orchard' as GroupKey, inAttention: true, inProject: true, mine: true,
+    id: id(name), running: false, activeAt: 0, askedAt: 0, group: 'orchard' as GroupKey, home: 'orchard' as GroupKey, lead: null, inAttention: true, inProject: true, mine: true,
     placed: { place: place === 'quiet' ? 'snoozed' : place, quiet: place === 'quiet', why, since, wakesAt, changesAt: null }, ...rest,
   };
 };
@@ -33,6 +33,16 @@ describe('the Attention view’s lists', () => {
     ], { ...plain, open: all });
     expect(lists.attention.groups.map(({ key, rows }) => [key, drawn(rows)])).toEqual([['relay', ['asks-longer']], ['orchard', ['asks']], ['harbour', ['wrote']]]);
     expect(lists.working.groups).toEqual([]);
+  });
+
+  it('folds a team under its lead, one that needs the person beside it too, and a member whose lead is in no list for itself', () => {
+    const team = [listing('lead', 'attention', { since: 1 }), listing('works', 'working', { lead: id('lead') }), listing('asks', 'attention', { why: 'blocked', since: 2, lead: id('lead') }), listing('lost', 'working', { lead: id('away') })];
+    const closed = attentionLists(team, { ...plain, open: all });
+    expect([closed.attention.groups, closed.working.groups].map((groups) => groups.flatMap(({ rows }) => drawn(rows)))).toEqual([['asks', 'lead'], ['lost']]);
+    expect(closed.attention.groups[0].rows[1].team).toEqual({ size: 2, open: false });
+    const open = attentionLists(team, { ...plain, open: all, teams: new Set(['lead']) });
+    expect(drawn(open.attention.groups[0].rows)).toEqual(['asks', 'lead', '  asks', '  works']);
+    expect(drawn(projectLists(team, { ...plain, sort: 'priority', open: new Set() }).top)).toEqual(['asks', 'lead', 'lost']);
   });
 
   it('has no rows for a closed list', () => {

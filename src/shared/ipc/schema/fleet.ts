@@ -40,7 +40,8 @@ export const commands = {
   // only main may send
   'fleet.press': { input: z.strictObject({ session: EngineSessionSchema, line: LineSchema }), output: ChannelOutcomeSchema, owner: 'machine' },
   'fleet.pressed': { input: z.strictObject({ session: EngineSessionSchema, line: LineSchema }), output: ChannelOutcomeSchema, owner: 'machine' },
-  'fleet.channels': { input: z.void(), output: z.strictObject({ channels: FleetReadSchema.shape.channels.nullable() }), owner: 'machine' }, // null: they could not be read
+  // The names of these channels, sminos having no list of them: each asked for alone; one that could not be read is left out
+  'fleet.channels': { input: z.strictObject({ ids: z.array(ChannelIdSchema).max(500) }), output: z.strictObject({ channels: FleetReadSchema.shape.channels }), owner: 'machine' },
   'fleet.keep': { input: WrittenSchema, output: z.void(), owner: 'machine' },
 } as const satisfies Record<`fleet.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 

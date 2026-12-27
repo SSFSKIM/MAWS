@@ -30,7 +30,7 @@ export interface SminosRow {
   // session that wrote the word, a seat's predecessor among them: it is shown only where that one may be seen.
   channels?: string[]; // the channels it is in, by id; absent, in none or not said
   summary?: { doing: string; made: string; next: string };
-  summary_at?: string; // when it was said, to the minute, reckoned from its age as the listing was read
+  summary_at?: string; // when it was said, reckoned from its age as the listing was read, so it moves a little with each
   summary_session?: string;
   charge_session?: string;
 }
@@ -134,9 +134,10 @@ const strOrNull = (value: unknown): value is string | null | undefined => value 
 
 /**
  * A row sminos printed, cut to `SminosRow`; null when it is no peer's (no `session`: a vacant seat) or a field Peers
- * reads is not of its type. `charge` and `alias` read as empty where sminos printed none; `seat` keeps `created` alone.
+ * reads is not of its type. `charge` and `alias` read as empty where sminos printed none; `seat` keeps `created` alone. A
+ * field only the Fleet page reads is left out where it is not of its type. `readAt`: when the row was printed.
  */
-export function cutRow(raw: unknown): SminosRow | null {
+export function cutRow(raw: unknown, readAt?: string): SminosRow | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (!str(r.session) || r.session === '' || !str(r.machine) || typeof r.local !== 'boolean' || !str(r.state)) return null;
@@ -172,7 +173,23 @@ export function cutRow(raw: unknown): SminosRow | null {
     charge: (r.charge as string | null | undefined) ?? '',
     ...(str(r.first_joined) ? { first_joined: r.first_joined } : {}),
     seat,
+    ...fleetFields(r, readAt),
   };
+}
+
+function fleetFields(r: Record<string, unknown>, readAt: string | undefined): Pick<SminosRow, 'channels' | 'summary' | 'summary_at' | 'summary_session' | 'charge_session'> {
+  const out: ReturnType<typeof fleetFields> = {};
+  if (Array.isArray(r.channels) && r.channels.every(str) && r.channels.length > 0) out.channels = r.channels;
+  if (str(r.charge_session) && r.charge_session !== '') out.charge_session = r.charge_session;
+  const said = typeof r.summary === 'object' && r.summary !== null ? (r.summary as Record<string, unknown>) : {};
+  const word = (key: string) => (str(said[key]) ? said[key] : '');
+  const summary = { doing: word('doing'), made: word('made'), next: word('next') };
+  if (Object.values(summary).every((text) => text === '')) return out;
+  out.summary = summary;
+  if (str(r.summary_session) && r.summary_session !== '') out.summary_session = r.summary_session;
+  const at = readAt === undefined || typeof r.summary_age !== 'number' ? Number.NaN : Date.parse(readAt) - r.summary_age * 1_000;
+  if (Number.isFinite(at)) out.summary_at = new Date(at).toISOString();
+  return out;
 }
 
 /** sminos's state word as a peer's. An ended session is retired or gone; a word Peers does not know reads idle. */

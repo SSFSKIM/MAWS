@@ -668,6 +668,7 @@ export const LayoutKeySchema = z.union([
   z.literal('sidebar.people'), // P5 O8 M5: SidebarPeopleSchema
   z.literal('sidebar.hidden'), // UX wave U7 (O-16): SidebarHiddenSchema
   z.literal('sidebar.view'), // the attention sidebar: SidebarViewSchema
+  z.literal('fleet.view'), // the Fleet page: FleetViewSchema
   z.literal('cards.open'), z.literal('panelTools.widths'), z.literal('panelTools.groups'), // UX wave U8b: the three above
   z.literal('library.exportFolder'), // UX wave U5: ExportFolderSchema, main's own key
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
@@ -710,6 +711,20 @@ export const SidebarViewSchema = z.strictObject({
 });   // key `sidebar.view`
 export type SidebarView = z.infer<typeof SidebarViewSchema>;
 export const SIDEBAR_VIEW_DEFAULT: SidebarView = { version: 1, view: 'attention', open: ['attention'], project: null, inProject: [] };
+// The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "The page"). `columns`: the blocks as they stand,
+// a list of columns for each number of columns the page was as wide as, so a window made narrow and wide again finds its
+// own; `folded`, the blocks folded to their heads; `open`, a block's lists that are open besides the two that always are;
+// the teams open in the sidebar and on the page, by their leads. Written by `fleet/view.ts`.
+export const FleetViewSchema = z.strictObject({
+  version: z.literal(1),
+  columns: z.record(z.string(), z.array(z.array(z.string()))),
+  folded: z.array(z.string()),
+  open: z.record(z.string(), z.array(z.enum(['snoozed', 'quiet', 'completed', 'resting']))), // `resting`: what is in Working and does not run
+  sidebarTeams: z.array(z.string()),
+  pageTeams: z.array(z.string()),
+});   // key `fleet.view`
+export type FleetView = z.infer<typeof FleetViewSchema>;
+export const FLEET_VIEW_DEFAULT: FleetView = { version: 1, columns: {}, folded: [], open: {}, sidebarTeams: [], pageTeams: [] };
 // The sessions an earlier build hid from its sidebar until their next turn: session address → when, and since when its
 // entry was armed. This build writes no entry and leaves the key as it is for that build; it reads it once a start and
 // hands it over as snoozed sessions (`sidebar/take-hidden.ts`).

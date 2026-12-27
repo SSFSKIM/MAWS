@@ -18,13 +18,17 @@ import { formatAge } from './derive';
 import { beginDrag } from '../shell/transfer';
 import { SESSION_DRAG_TYPE } from './drop';
 import { focusVisible } from './HoverCard';
-import { sessionNodeId, useTree, useTreeMark } from './tree';
+import { LeadName, TeamFold } from './TeamFold';
+import { memberNodeId, sessionNodeId, useTree, useTreeMark } from './tree';
 
 export interface RowProps {
   id: AppSessionId;
   level: number;
   nested: boolean; // drawn under its lineage parent, at its real depth in `level`
   within: string; // the ids of its list's and its project's names, which describe it
+  inTeam?: AppSessionId; // drawn in the opened team of this lead
+  teamSize?: number; // it leads one of so many
+  teamOpen?: boolean;
 }
 
 interface RowShellProps extends RowProps {
@@ -47,9 +51,9 @@ function timeOf(listing: Listing | undefined, now: number, age: (now: number) =>
   return place === 'attention' && since !== null ? formatAge(Math.max(0, now - since)) : age(now);
 }
 
-export function RowShell({ id, kind, level, nested, within, title, offline, drag, age, onOpen, card, mark, acts, children }: RowShellProps) {
+export function RowShell({ id, kind, level, nested, within, inTeam, teamSize, teamOpen, title, offline, drag, age, onOpen, card, mark, acts, children }: RowShellProps) {
   const tree = useTree();
-  const nodeId = sessionNodeId(id);
+  const nodeId = inTeam === undefined ? sessionNodeId(id) : memberNodeId(inTeam, id);
   const tabStop = useTreeMark((marks) => marks.tabStop === nodeId);
   const selected = useTreeMark((marks) => marks.selected === id);
   const menu = useTreeMark((marks) => marks.menuFor === id);
@@ -59,12 +63,13 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false); // by the keyboard, or on one of its buttons
   const acting = (listing !== undefined || acts !== undefined) && (pointed || focused || menu || snoozing);
-  const markId = `row-mark-${id}`;
+  const markId = `row-mark-${nodeId}`;
   return card(
     <div
       role="treeitem"
       aria-level={level}
       aria-selected={selected}
+      aria-expanded={teamSize === undefined ? undefined : teamOpen}
       aria-label={offline === null ? title : `${title}, ${offline}`}
       aria-describedby={`${markId} ${within}`}
       aria-keyshortcuts={acts === undefined ? 'Control+S Control+X' : undefined}
@@ -106,6 +111,8 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
         {listing !== undefined ? <PlaceMark listing={listing} /> : mark}
       </span>
       {children}
+      {inTeam === undefined && listing?.lead != null && <LeadName lead={listing.lead} />}
+      {teamSize !== undefined && <TeamFold lead={id} size={teamSize} open={teamOpen === true} />}
       {acting ? (
         (acts ?? <RowActs listing={listing!} className="-mr-1 shrink-0" />)
       ) : (

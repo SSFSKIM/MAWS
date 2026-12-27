@@ -17,7 +17,9 @@ const Row = memo(function Row({ kind, ...row }: RowProps & { kind: RowAt['kind']
 
 /** `level`, a root row's; a nested one is as deep as it is. */
 export const RowList = ({ rows, level, within }: { rows: readonly RowAt[]; level: number; within: string }) =>
-  rows.map(({ id, kind, depth }) => <Row key={id} id={id} kind={kind} level={level + depth} nested={depth > 0} within={within} />);
+  rows.map(({ id, kind, depth, team, inTeam }) => (
+    <Row key={inTeam === undefined ? id : `${inTeam}|${id}`} id={id} kind={kind} level={level + depth} nested={depth > 0} within={within} inTeam={inTeam} teamSize={team?.size} teamOpen={team?.open} />
+  ));
 
 const ITEM = 'flex h-(--row-h) w-full cursor-default items-center rounded-sm pr-2 pl-2 text-left outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2';
 
