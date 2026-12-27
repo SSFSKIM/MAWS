@@ -407,7 +407,7 @@ export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['sess
  * follows it keeps track of for them (`fs.agentEvents`, m8-3's task review).
  */
 export const TARGETED_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['fs.tasks', 'fs.unfollow', 'fs.agentEvents']);
-/** RW6: a Stop or an answer whose channel goes as it is written down waits this long for the next, no more. */
+/** RW6: a Stop or an answer goes on the channel it was pressed on, and only this soon, however long it takes to write down. */
 const PRESSED_WAITS_MS = 2_000;
 const takenBack = (name: CommandName, machine: string): CommandResult<CommandName> => outcomeAsResult(name, machine, { state: 'refused', reason: 'withdrawn' });
 const SENDS: ReadonlySet<CommandName> = new Set<CommandName>(['session.send', 'session.steer']);
@@ -1021,18 +1021,6 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /**
-   * RW1/RW6: the refusal of a bound Stop the engine host would not write, after this device's check passed.
-   * Its refusal does not say the turn ended: the host also refuses when it cannot tell (output unread or lost, a session
-   * not ready, a transport reconnecting, a status naming no turn), so it is worded as unconfirmed, its own words never
-   * shown. One refused at its claim (`context`) touched nothing; one refused at a later step of its stop (`stale-stop`)
-   * may have held waiting steers back into the app queue first, which stay there, so the person is pointed at the queue.
-   */
-  function unconfirmedStop(link: RemoteLink, refusal: 'context' | typeof STALE_STOP): CommandResult<CommandName> {
-    const unconfirmed = `${link.name} couldn’t confirm the turn you stopped was still running`;
-    return failure('internal', failureWords('session.interrupt', refusal === 'context' ? unconfirmed : `${unconfirmed}; check the session’s queue for messages held back`), { refusal: STALE_STOP });
-  }
-
-  /**
    * RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; Process
    * ownership, Compatibility): the live context a Stop is
    * sealed with, or why it is not sent. A Stop never resumes a session (nothing runs to stop): a launch on its way to
@@ -1144,9 +1132,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
-      const kept = pressed ? deps.record?.(name, link.machine, app, answering ? String(fields.requestId) : null, by.client ?? null) : undefined;
+      const kept = pressed ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
       const pressedAt = attempt?.pressedAt ?? by.pressedAt;
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       attempt?.made(handle);
       if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);
@@ -1169,7 +1157,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const refusal = result.ok ? null : (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
     // device's check: nothing written to the engine, the turn not known to have ended (`unconfirmedStop`)
-    if (bound && (refusal === 'context' || refusal === STALE_STOP)) return unconfirmedStop(link, refusal);
+    if (bound && (refusal === 'context' || refusal === STALE_STOP)) return unconfirmedStop(link.name, refusal);
     // RW1: the request was sent again under a new event id after the read above: refused at the engine host's claim, or
     // found at its write, which says `not_pending` as it does for one answered elsewhere, so the request is read once more
     if (answering && refusal === 'digest-mismatch') return requestChanged(link);

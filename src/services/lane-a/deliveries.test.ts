@@ -67,6 +67,7 @@ describe('the delivery lane', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const again = fileSeqStore(file); // a restart goes on from the file
     expect(again.allocate('sess-1')).toBe(2);
+    expect(again.allocate('sess-2')).toBe(3); // RW6: a fate is asked for by its key alone
   });
 
   it('ends a send unconfirmed after three lost posts, and the next send goes under the next seq', async () => {

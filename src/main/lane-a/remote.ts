@@ -181,7 +181,7 @@ const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
 const REVOKED: RemoteView = { state: 'unknown', reason: 'removed', missing: [], verifies: false };
 /** `asked`: the subscription that asks whether it is given back, while one is out. `shown`: a window showed it at the last look. */
 type Gone = { asked: Subscription | null; shown: boolean };
-/** RW6: a Stop or an answer whose channel goes as it is written down waits this long for the next, no more. */
+/** RW6: a Stop or an answer goes on the channel it was pressed on, and only this soon, however long it takes to write down. */
 const PRESSED_WAITS_MS = 2_000;
 /** How often a message that waits for its machine looks whether it can go. */
 const LIVE_LOOK_MS = 100;
@@ -364,15 +364,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   }
 
   /** The act, sealed by the link; a control's (`target`: what it names, if anything) is in the state until its outcome. */
-  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef } = {}): Promise<ActOutcome> {
+  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; appearance?: string | null } = {}): Promise<ActOutcome> {
     const { s, launch } = live;
     const { target, requestDigest, attempt } = options;
     const pressedAt = attempt?.pressedAt ?? options.pressedAt;
     // RW6: a Stop and an answer wait for no connection, and are kept while their end isn't known
     const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' ? 'laneA.answer' : null;
     if (name !== null && s.link.peerCapabilities() === null) return Promise.resolve({ state: 'refused', reason: 'offline' });
-    const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? (target ?? null) : null, options.client ?? null);
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
+    const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? { request: target ?? '', appearance: options.appearance ?? null } : null, options.client ?? null);
+    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
     attempt?.made(handle);
     if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, s.link.name));
     if (rpc === 'send') {
@@ -775,7 +775,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
     if (raised.appearance !== undefined) args.appearance = raised.appearance;
-    const outcome = await act(live, rpc, args, { target: request, requestDigest: digest, client });
+    const outcome = await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
     if (outcome.state === 'done') {
       live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
       changed(live.s);
