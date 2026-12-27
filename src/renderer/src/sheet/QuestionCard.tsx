@@ -412,7 +412,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   }
   return scoped(
     <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING}`}>
-      <div className={CARD}>
+      <div className={`${CARD} focus-within:border-border-strong`}>
         <CardTitle head={head} question={question.question} />
         {body}
       </div>

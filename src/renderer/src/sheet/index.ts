@@ -6,6 +6,7 @@ export { AskCard, type AskCardProps, type AskStanding } from './AskCard'; // a q
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type DoorSessionSheetProps, type SessionSheetProps, type StoreSessionSheetProps } from './SessionSheet';
+export { SheetKeysHint, useSheetKeys, type SheetRound } from './keys';
 export { countsOf, listed, SheetOverview, type SheetOverviewProps } from './SheetOverview';
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place

@@ -2,7 +2,7 @@
 // bridge, and the engine's own in a session the app runs (docs/doperpowers/specs/2026-12-25-inbox-design.md). The card is
 // the local page's (../sheet/AskCard.tsx). Its draft and its delivery are the attention store's, so the form in the
 // session's chat shows the same draft and the first Send of the two stands.
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Question } from '@shared/graph/events';
 import { answersOf, type AskDraft, type OpenAsk } from '@shared/sheet/asks';
@@ -28,11 +28,12 @@ const kept = (questions: readonly Question[], draft: AskDraft, held: QuestionDra
 interface AskWaitingProps {
   item: AskItem & { asks: QuestionsAsked };
   settled: boolean;
-  aside: ReactNode; // whose it is
+  aside: ReactNode; // how long it has waited
+  onSent?(): void; // the session has the answer sent here
   line: (settled: string | null) => ReactNode; // the item as one line, which opens its session
 }
 
-export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
+export function AskWaiting({ item, settled, aside, onSent, line }: AskWaitingProps) {
   const { asked, asks, session, title } = item;
   const { questions } = asks;
   const record = useAttention((s) => selectQuestion(s, asked));
@@ -53,6 +54,13 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
   const reply: RequestAnswer = { kind: 'question', answers: Object.fromEntries(questions.flatMap(({ question }, i) => (answers[i] === null ? [] : [[question, answers[i]!]]))) };
   const written = answers.some((answer) => answer !== null);
   const give = (answer: RequestAnswer) => void useAttention.getState().deliver(asked, answer, asks.id);
+  const outcome = questionOutcome(record);
+  const sentHere = useRef(false);
+  useEffect(() => {
+    if (!sentHere.current || outcome.phase === 'answering') return;
+    sentHere.current = false;
+    if (outcome.phase === 'sent') onSent?.(); // of one that did not arrive, or may not have, this card says so
+  }, [outcome.phase, onSent]);
   const card = (standing: AskStanding, inlineNote?: string) => (
     <AskCard
       ask={ask}
@@ -63,7 +71,10 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
       density="inline"
       aside={aside}
       onDraft={(next) => useAttention.getState().setDraft(asked, kept(questions, next, now))}
-      onSend={() => give(reply)}
+      onSend={() => {
+        sentHere.current = true;
+        give(reply);
+      }}
       onDismiss={() => give(DENY)}
     />
   );
@@ -71,11 +82,10 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
   // The list can hold this card in place while a dialog stands for the request, or the terminal alone can take
   // it. Keep the original words readable here, never as a draft (or an answer) of the other card.
   const open = waiting && !settled && !terminalOnly && !closed;
-  // Inbox trims text and orders choices as listed. Chat sends the typed text verbatim and picks in draft
+  // This card trims text and orders choices as listed. Chat sends the typed text verbatim and picks in draft
   // order. Compare with what either would actually send, not with the draft at the time of a Retry.
   const unsent = (answer: RequestAnswer) => written && !sameValue(reply, answer)
     && (answer.kind !== 'question' || !sameValue(answer.answers, questionAnswers({ kind: 'question', questions, selected: now.selected, other: now.other })));
-  const outcome = questionOutcome(record);
   switch (outcome.phase) {
     case 'answering':
       return card({ is: 'sending' }, unsent(outcome.answer) ? INBOX.notSent : undefined);
