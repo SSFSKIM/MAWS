@@ -16,7 +16,8 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 function stand() {
   const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
   const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
-  const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: () => {} };
+  let hear: ((text: string) => void) | null = null;
+  const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: (on) => void (hear = on.message) };
   const client = {
     machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
     index: async () => {
@@ -35,7 +36,7 @@ function stand() {
     feed: async () => quiet,
   } as unknown as StoreClient;
   const copy = new LiveCopy(client, { reReadMs: 3_600_000, log: () => {} });
-  return { state, copy };
+  return { state, copy, told: (key: string) => hear!(JSON.stringify({ t: 'press', machine: M, key })) };
 }
 
 const summary = (key: string, state: StorePressSummary['state'], kind = 'task', parts = 0): StorePressSummary => ({ key, kind, record: 't1', recorded: AT, state, parts });
@@ -58,6 +59,16 @@ describe('a part’s presses', () => {
     state.views.set('press-0001', view(answered));
     await copy.refresh();
     expect(copy.presses(M, 'task')).toEqual([{ key: 'press-0001', record: 't1', recorded: AT, lines: [line('line-0001')], standing: answered }]);
+    copy.stop();
+  });
+
+  it('hold one another page makes meanwhile, with its lines, from the moment the feed tells of it', async () => {
+    const { state, copy, told } = stand();
+    copy.start();
+    await copy.refresh();
+    state.views.set('press-0013', view({ key: 'press-0013', state: 'waiting' }, [line('line-0013')]));
+    told('press-0013');
+    await expect.poll(() => copy.presses(M, 'task')).toMatchObject([{ key: 'press-0013', lines: [line('line-0013')], standing: { state: 'waiting' } }]);
     copy.stop();
   });
 

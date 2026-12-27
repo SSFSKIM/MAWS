@@ -373,13 +373,17 @@ export class LiveCopy implements StoreCopy {
     return entry.done;
   }
 
-  /** Reads one press's fate by its key; one that failed is made good by its machine's index, which says how far the
-   * press is. */
+  /** Reads one press's fate by its key, with its lines where another page made it and this one holds none yet; one that
+   * failed is made good by its machine's index, which says how far the press is. */
   async readFate(ref: string, key: string): Promise<void> {
     const generation = this.#generation;
+    const id = pressId(ref, key);
+    const lacks = !this.#lines.has(id) && !this.#linesAsked.has(id);
     try {
-      const view = await this.client.fate(ref, key);
-      if (generation === this.#generation) this.noteFate(ref, view);
+      const view = await (lacks ? this.client.pressLines(ref, key) : this.client.fate(ref, key));
+      if (generation !== this.#generation) return;
+      if (lacks) this.#linesAsked.add(id);
+      this.noteFate(ref, view);
     } catch (error) {
       if (generation === this.#generation && this.#failed(`reading the fate of ${key}`, error)) this.#readLater(ref);
     }
