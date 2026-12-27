@@ -1,7 +1,7 @@
 // The live connection's client, the opening's half (§L, §P; T28): against a scripted socket, the tab sends its
 // credential only after the server's MAC matched its own, on no other condition, and with a fresh nonce on each socket.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connect, PROOF_WAIT_MS, RETRY_MS, type Connection, type LiveSocket } from './live';
+import { connect, PROOF_WAIT_MS, type Connection, type LiveSocket } from './live';
 import { macOf, proofKeyOf } from './proof';
 
 const ID = '0a1b2c3d';
