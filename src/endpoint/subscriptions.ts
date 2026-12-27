@@ -143,6 +143,7 @@ export class Subscription implements StreamSource {
   #ended = false;
   /** RW7: a ready mark went: what comes now is what happens. */
   #opened = false;
+  readonly #afterOpened: Array<() => void> = [];
   /**
    * Who holds it: its access re-check (`access`, also a machine feed's own standing), and C6.3's sheet part while it
    * prepares its check again (`sheet`). Nothing more goes while anyone does.
@@ -220,6 +221,12 @@ export class Subscription implements StreamSource {
     if (this.ended) return;
     if (this.#subbedSent) run();
     else this.#afterSubbed.push(run);
+  }
+
+  /** RW5: `run` once its opening went to the device, or it is over; now where no mark says so. */
+  whenOpened(run: () => void): void {
+    if (this.#opened || this.ended || !this.marked) run();
+    else this.#afterOpened.push(run);
   }
 
   /**
@@ -368,7 +375,10 @@ export class Subscription implements StreamSource {
       return null;
     }
     this.#out.shift();
-    if (head.message.t === 'ready') this.#opened = true;
+    if (head.message.t === 'ready') {
+      this.#opened = true;
+      for (const run of this.#afterOpened.splice(0)) run();
+    }
     this.#backlog -= backlogOf(head);
     this.#credit -= head.cost;
     if (head.group !== undefined) this.#started = (head.message as { last?: boolean }).last === true ? null : head.group;
@@ -403,6 +413,7 @@ export class Subscription implements StreamSource {
 
   #drop(): void {
     this.#afterSubbed.length = 0;
+    for (const run of this.#afterOpened.splice(0)) run();
     this.#out.length = 0;
     this.#backlog = 0;
     this.#started = null;
@@ -421,6 +432,8 @@ const isCards = (sub: Subscription): sub is SessionSubscription => namesSession(
 export const RECHECK_RETRY_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000];
 /** A stream message the channel's carrier hasn't taken within this ends the carrier (stream-window.ts). */
 export const TRANSMIT_DEADLINE_MS = 30_000;
+
+const OPENED_WITHIN_MS = 2_000;
 
 /** C6.3: the sheet part a `cards` subscription may carry beside its plane's stream (sheet-cards.ts). */
 export interface CardsParts {
@@ -512,6 +525,21 @@ export class Subscriptions {
   /** The channel's subscription `sub`, or null. */
   get(channel: RemoteChannel, sub: string): Subscription | null {
     return this.#channels.get(channel)?.get(sub) ?? null;
+  }
+
+  /**
+   * RW5: once the channel's view of the lane B session `app` has its opening: what a device asks beside one is made after
+   * it, or it would take the time of the processes that open it. At once where it has no such view, and no later than
+   * OPENED_WITHIN_MS, for one held back.
+   */
+  whenOpened(channel: RemoteChannel, app: string): Promise<void> {
+    const view = [...(this.#channels.get(channel)?.values() ?? [])].find((sub) => sub.light && namesSession(sub) && sub.message.feed === undefined && sub.session.lane === 'B' && sub.session.id === app);
+    if (view === undefined) return Promise.resolve();
+    return new Promise((resolve) => {
+      const late = setTimeout(resolve, OPENED_WITHIN_MS);
+      late.unref?.();
+      view.whenOpened(() => (clearTimeout(late), resolve()));
+    });
   }
 
   credit(channel: RemoteChannel, m: CreditMessage): void {

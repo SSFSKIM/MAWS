@@ -132,7 +132,7 @@ import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
-import { callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
+import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
 import type { ClientWindowShown } from '../client/window-shown';
@@ -1383,8 +1383,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** RW5: the newest of what an opening leaves light: a window's step of it, unless it asks for less. */
-  const recentContent = (link: RemoteLink, app: string, maxBytes = CONTENT_STEP): Promise<CommandResult<CommandName>> =>
-    dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
+  const recentContent = (link: RemoteLink, app: string, maxBytes = CONTENT_STEP): (() => Promise<CommandResult<CommandName>>) =>
+    askOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
@@ -1456,7 +1456,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (name === 'session.content') return content(link, fields);
     if (name === 'session.recentContent') {
       const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
-      return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes);
+      return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes)();
     }
     if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(inTurn(link, () => shown(link.machine, String(fields.appSessionId))), name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c

@@ -169,8 +169,8 @@ export interface RemoteSessionDeps {
   nextAnswer?(): number;
   /** RW4: access to the session was taken away, and nothing of it is held here any more: what is held beside it goes too. */
   revoked?(): void;
-  /** RW5: the newest of what an opening leaves light, asked of the machine: sent with the subscription that brings one. */
-  recentContent?(): Promise<CommandResult<CommandName>>;
+  /** RW5: the newest of what an opening leaves light, asked of the machine: sent with the subscription that brings one, and read once a window wants it. */
+  recentContent?(): () => Promise<CommandResult<CommandName>>;
   /** RW4: whether a window shows the session now: its subscription and its reads go before the others'. */
   shown?(): boolean;
   log(line: string): void;
@@ -280,7 +280,7 @@ export class RemoteSession {
   #windows: 'nothing' | 'here' | 'unsure' = 'nothing';
   readonly #asks = new Set<(told: boolean) => void>();
   /** RW5: what was asked with the opening, for the first window that wants it. */
-  #recent: Promise<CommandResult<CommandName>> | null = null;
+  #recent: (() => Promise<CommandResult<CommandName>>) | null = null;
 
   constructor(deps: RemoteSessionDeps) {
     this.#deps = deps;
@@ -727,7 +727,7 @@ export class RemoteSession {
   recent(): Promise<CommandResult<CommandName>> | null {
     const asked = this.#recent;
     this.#recent = null;
-    return asked;
+    return asked?.() ?? null;
   }
 
   /** Whether the machine may answer with an opening: it listed that it does, or no channel says yet what it lists. */

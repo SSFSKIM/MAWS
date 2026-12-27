@@ -32,7 +32,7 @@ const operation = (opId: string, command: 'session.mcpReconnect' | 'session.gene
 
 type Emitted = { machine: MachineRef; name: EventName; payload: Record<string, unknown> };
 
-function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void; recentContent?: () => Promise<CommandResult<CommandName>> } = {}) {
+function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void; recentContent?: () => () => Promise<CommandResult<CommandName>> } = {}) {
   const link = new FakeLink();
   const emitted: Emitted[] = [];
   const logs: string[] = [];
@@ -727,7 +727,7 @@ describe('the launch held here', () => {
 
   it('asks for the newest content with the subscription that brings an opening, and gives it to the first window that wants it', async () => {
     const answer = { ok: true, value: { recent: null } } as const;
-    const recentContent = vi.fn(async () => answer);
+    const recentContent = vi.fn(() => async () => answer);
     const l = light({ recentContent });
     l.session.start();
     expect([recentContent.mock.calls.length, l.link.open().length], 'in one exchange').toEqual([1, 1]);
@@ -741,7 +741,10 @@ describe('the launch held here', () => {
 
   it('asks for the newest content anew with the next launch, whether or not a window took the last one’s', async () => {
     const answers = [1, 2].map(() => ({ ok: true, value: { recent: null } }) as const);
-    const recentContent = vi.fn(async () => answers[recentContent.mock.calls.length - 1]!);
+    const recentContent = vi.fn(() => {
+      const answer = answers[recentContent.mock.calls.length - 1]!;
+      return async () => answer;
+    });
     const l = light({ recentContent });
     const sub = await told(l, [said(1)]);
     sub.sink.ended('unavailable', 'not-running');

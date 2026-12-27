@@ -718,6 +718,23 @@ describe('a lane B subscription’s ready mark (RW4), to a device that listed it
   /** What `sub` was sent from `from`, its messages' kinds in order. */
   const kindsOf = (r: Remote, from = 0) => of(r, 's1', from).map((m) => m.t);
 
+  it('begins what a device asked beside a launch’s opening only once that opening went (RW5)', async () => {
+    const f = await lab();
+    f.services.engineHostLists = () => true;
+    f.host.row('app-1', 2);
+    f.host.hold('session.queue.list');
+    const a = await openRemote(f, org.a1, org.A, marks);
+    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 4 * 1024 * 1024, light: true });
+    await a.channel.send({ t: 'call', id: 'c1', name: 'session.recentContent', input: { appSessionId: 'app-1', maxBytes: 1024 * 1024 } });
+    await until(() => f.host.calls.some((c) => c.name === 'session.queue.list'), 'the opening’s state in flight');
+    await sleep(50);
+    const asked = () => f.host.calls.filter((c) => c.name === 'session.recentContent').length;
+    expect(asked()).toBe(0);
+    f.host.release('session.queue.list');
+    await waitFor(a, (m) => m.t === 'ready' && m.sub === 's1', 'the mark');
+    await until(() => asked() === 1, 'the read');
+  });
+
   it('ends each opening and each resume, after the events and a request that came meanwhile, also when nothing was new; an older device gets none', async () => {
     const f = await lab();
     const rows = f.host.row('app-1', 2);
