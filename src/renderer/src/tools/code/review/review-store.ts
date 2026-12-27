@@ -39,6 +39,8 @@ import { useMachines } from '../../../stores/machines';
 import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore, type TurnActivity, type TurnId } from '../../../transcript';
+import { useWhole } from '../../../transcript/view/whole'; // RW5
+import { turnRows } from '../../../transcript/model/derive'; // RW5
 import { REVIEW_COPY } from '../copy';
 import { branchReadOf, useBranchReads } from './branch-read';
 import { createHeldDiffs, diffKeys, followGitStatus, HELD_DIFF_REFRESH_MS, mapWith, mapWithout, settled, type DiffRead, type FileDiff, type ScopeDiff } from './held-diffs';
@@ -426,14 +428,19 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const turn = useMemo(() => {
     if (turnKey === null || turnId === null) return null;
     const entry = useTranscriptStore.getState().entries[turnKey];
-    return entry ? { divider: dividerOf(entry.rows, turnId), activity } : null;
+    // RW5: a turn held light is above the first row drawn; its own rows say that it is, and it is read whole below
+    return entry ? { divider: dividerOf(entry.state.cut === null ? entry.rows : (turnRows(entry.state, turnId) ?? entry.rows), turnId), activity } : null;
   }, [turnKey, turnId, activity]);
+  const partial = turn?.divider?.partial !== undefined;
+  const { state: bringing, retry: bringAgain } = useWhole(turnKey ?? '', partial ? turnId : null);
 
   const offline = mark.offline;
   const list = useMemo<ReviewList>(() => {
     if (scope === null) return { phase: 'pending' };
     if (scope === 'turn') {
       if (!turn) return { phase: 'unavailable', message: REVIEW_COPY.unavailable(REVIEW_COPY.turnNotLoaded) };
+      if (partial && bringing === 'loading') return { phase: 'pending' }; // RW5
+      if (partial) return { phase: 'unavailable', message: REVIEW_COPY.unavailable(bringing === 'failed' ? REVIEW_COPY.turnNotRead : REVIEW_COPY.turnTooLarge), ...(bringing === 'failed' && { retry: bringAgain }) };
       return { phase: 'ready', files: turnScopeFiles(turn.divider?.files ?? [], turn.activity, status?.repoRoot ?? null) };
     }
     if (!status) {
@@ -458,7 +465,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
       return { phase: 'unavailable', message: failed.message, ...(failed.retry && target !== null && { retry: () => useReview.getState().retryFailed(target) }) };
     }
     return { phase: 'ready', files: gitScopeFiles({ scope, repoRoot: status.repoRoot, files: diff.files, patch: diff.patch, status, untracked: diff.untracked ?? null }) };
-  }, [scope, turn, status, gitError, branch, serves, diff, offline, machineWords, mark.name, machine, repoRoot, target]);
+  }, [scope, turn, partial, bringing, bringAgain, status, gitError, branch, serves, diff, offline, machineWords, mark.name, machine, repoRoot, target]);
 
   const pastCap = diff?.status === 'ok' && diff.patch === null;
   return { status, gitFailed: status === null && gitError !== null, servesReads: reads, machine: machineWords, branch, staged: indexDiffers(status), target, commit: commitInfo, pastCap, list };

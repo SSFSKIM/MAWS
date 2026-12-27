@@ -36,6 +36,7 @@ import { taskBoard, useTaskBoard } from '../stores/task-board';
 import { TaskActs } from '../task-board-app/TaskActs';
 import { useSheetKey } from '../tools/sheet/known';
 import { useTranscriptStore } from '../transcript';
+import { factRowsOf } from '../stores/transcript'; // RW5
 import { registeredActions, useRegisteredActions } from '../transcript/view/registry';
 import { BareCount } from '../ui/count';
 import { Tip } from '../ui/tip'; // board ticket 815
@@ -56,7 +57,7 @@ function sheetAsker(model: SheetModel | null, questionId: string): string | null
 
 export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const items = useAttention((s) => selectWaitingRequests(s, appSessionId));
-  const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
+  const rows = useTranscriptStore((s) => factRowsOf(s.entries[appSessionId])); // RW5: who asked may stand above the first row drawn
   const now = useNow();
   // A subagent's sheet question is named by its sheet where the rows do not know the subagent: the sheet is read while a line needs it
   const sheet = useSheetKey(appSessionId);

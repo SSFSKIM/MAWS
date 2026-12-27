@@ -108,6 +108,13 @@ export class HistoryPager implements OlderPages {
     if (this.earlier !== null) this.held.push(...events);
   }
 
+  // RW5: events of the history as they are now whole (launch.ts), in the place of the light ones held.
+  replaced(events: readonly SessionEvent[]): void {
+    if (this.held.length === 0) return;
+    const by = new Map(events.map((event) => [event.id, event]));
+    this.held = this.held.map((event) => by.get(event.id) ?? event);
+  }
+
   // The history a rebuild's snapshot answers, once; null for a snapshot that asks the host.
   takeRebuilt(): SessionEvent[] | null {
     const events = this.rebuilt;

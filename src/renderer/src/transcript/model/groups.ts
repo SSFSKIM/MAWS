@@ -129,7 +129,7 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
 // Calls that followed each other and each gave back pictures share one row (spec 2026-12-23), a thought between two of
 // them being the row's, as a run's is. A picture on its own stays the call's line.
 function withFilms(rows: Row[], turnId: TurnId, ui: TranscriptUi | undefined): Row[] {
-  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null;
+  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null && row.large === undefined /* RW5: its picture is not here */;
   if (rows.filter(isPicture).length < 2) return rows;
   const out: Row[] = [];
   for (let at = 0; at < rows.length; at += 1) {
@@ -181,6 +181,15 @@ function runRow(first: CellId, turnId: TurnId | null, cells: Cell[], active: boo
   };
 }
 
+/** RW5: a run whose first calls are not read yet, with those that are (`cells`): its line is the last one's own. */
+export function partialRun(row: RowOf<'group'>, cells: Cell[]): RowOf<'group'> {
+  const last = cells.findLast((cell) => cell.toolName !== 'thinking')!;
+  const words = runWords([last]);
+  const partial: RowOf<'group'> = { ...row, cells, partial: true, summary: runText(words), counts: finishedLines([last]), icon: iconOf(cells) };
+  delete partial.failure;
+  return { ...partial, ...words };
+}
+
 // Board ticket 852: a standalone row whose classification still joins runs is the one call of its run (decision 19, or
 // a call left alone while it runs): one line, whatever its result, whose open state is kept under `runOfOneId`, a key of
 // its turn's (the same call's id can recur in a later turn's run); the run's site keeps the run's own id. Its line is its
@@ -193,7 +202,7 @@ export const runKey = (first: CellId, turnId: TurnId | null): RowId => `${rowId.
 export const runOfOneId = (row: RowOf<'cell'>): RowId => runKey(row.id, row.turnId);
 // The disclosure key of a row that has one: a run's, or a call alone in its run's; null for any other row
 export const disclosureKeyOf = (row: Row): RowId | null =>
-  row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;
+  row.kind === 'group' && row.partial === true ? (`${row.id}@${row.turnId ?? ''}` as RowId) /* RW5: its first call is not read yet; its id names it */ : row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;
 // A run of one as a run's row: its call read where its own line is drawn, in its run opened (the tests' view of a call)
 export function runOfOne(row: RowOf<'cell'>): RowOf<'group'> {
   return runRow(row.id, row.turnId, [row], false, row.runExpanded === true);
