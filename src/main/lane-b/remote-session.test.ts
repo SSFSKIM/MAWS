@@ -739,6 +739,17 @@ describe('the launch held here', () => {
     expect(recentContent, 'a stream that goes on from what is held asks nothing').toHaveBeenCalledTimes(1);
   });
 
+  it('asks for the newest content anew with the next launch, whether or not a window took the last one’s', async () => {
+    const answers = [1, 2].map(() => ({ ok: true, value: { recent: null } }) as const);
+    const recentContent = vi.fn(async () => answers[recentContent.mock.calls.length - 1]!);
+    const l = light({ recentContent });
+    const sub = await told(l, [said(1)]);
+    sub.sink.ended('unavailable', 'not-running');
+    expect(l.session.recent(), 'of a launch that is over').toBeNull();
+    l.session.kick();
+    expect(await l.session.recent()).toBe(answers[1]);
+  });
+
   it('tells a side thread’s row that came during an outage among the events missed, by its time', async () => {
     const l = light();
     const sub = await told(l, [said(1)]);

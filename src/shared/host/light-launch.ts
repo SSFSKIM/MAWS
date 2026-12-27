@@ -96,7 +96,7 @@ export class LightLaunch {
     const calledBy = event.kind === 'tool.result' || event.kind === 'permission.resolved' ? (this.answers.get(event.toolUseId) ?? null) : null;
     const light = isLight(event) ? event : lightOf(event, { calledBy });
     const cut = isLight(light) && !isUndrawn(event);
-    const whole = cut && !old ? newestOf(event) : null;
+    const whole = isLight(light) && !old ? newestOf(event) : null; // an undrawn one's size too: `recent` counts what a read carries
     const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light), cut, bytes: whole?.bytes ?? 0 };
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {

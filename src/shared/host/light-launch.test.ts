@@ -246,6 +246,8 @@ describe('the newest part of an opening', () => {
 
   it('has before it, for a reader that asks with the opening, the newest whole rows its bytes hold, up to where the content ends', async () => {
     const old = Array.from({ length: 9 }, (_, n) => [call(`o${n}`, text(600)), result(`o${n}`, '글'.repeat(3000 + n))]).flat();
+    // its lists are drawn by none, and a read carries them all the same
+    old.splice(-1, 0, ev('session.commands', { commands: Array.from({ length: 200 }, (_, n) => ({ name: `command-${n}`, description: text(100), argumentHint: null, builtin: true })) }));
     const light = new LightLaunch();
     light.push([...old, result('n', text(2 * HALF - 1000))]);
     const { lightThrough } = light.opening();

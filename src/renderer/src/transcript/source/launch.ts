@@ -18,15 +18,12 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { liveEventIdOf } from '@shared/graph/event-id';
-import { isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+import { CONTENT_STEP, isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
 import type { HistoryPager } from './older';
 import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './types';
-
-/** How much content one step back asks for, and the most of a running turn read ahead of the reader. */
-export const CONTENT_STEP = 1024 * 1024;
 
 /** The whole events after `after` up to `through`, whole rows within `maxBytes`; null when the launch is not there any more. */
 export type ReadContent = (range: { launchId: string; after: number; through: number; maxBytes: number }) => Promise<ContentPage | null>;
@@ -159,14 +156,17 @@ export class LaunchPages implements OlderPages {
   }
 
   /**
-   * What was asked with the opening; and what of `ids` is not whole, ahead of the reader: the newest of it that one step has room for, in one read, and the
-   * heads that fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said:
+   * What was asked with the opening, which is given as soon as it is here; then what of `ids` is not whole, ahead of the
+   * reader: the newest of it that one step has room for, in one read, and the heads that fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said:
    * nobody asked, and the reader's own step asks again.
    */
   ahead(ids: ReadonlySet<EventId>): void {
-    if (ids.size === 0 && !this.recent) return;
+    if (this.recent) {
+      void this.bring(async () => void (await this.takeRecent()), false).then((outcome) => outcome === 'read' && this.ahead(ids));
+      return;
+    }
+    if (ids.size === 0) return;
     void this.bring(async () => {
-      await this.takeRecent();
       const part = this.partOf([...this.unread.values()].findLast((event) => ids.has(event.id)));
       const unread = [...this.unread.values()].filter((event) => ids.has(event.id) && this.partOf(event) === part);
       let room = this.step * 0.8; // of a guess at their size; the read's own bound is the step

@@ -79,7 +79,7 @@ test('what exits by itself in the grace is not killed, and what cannot be ended 
   expect([existsSync(ledger),existsSync(root),stuck.signalCode]).toEqual([true,true,null]); // the next call asks again
   setTimeout(()=>stuck.kill('SIGTERM'),200);
   expect(await clear(ledger,{graceMs:20_000,killMs:0})).toEqual({ended:[],left:[]});
-  expect(stuck.signalCode).toBe('SIGTERM');
+  await expect.poll(()=>stuck.signalCode).toBe('SIGTERM'); // it is out of `ps` before Node has taken its exit
 },60_000);
 
 test('a ledger is refused while its runner lives, and when it names anything but a scratch root', async () => {

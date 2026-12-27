@@ -37,6 +37,9 @@
 //   latest: a `session.changed` told meanwhile is the machine's later word, and so is a later reopening's read. A read
 //   that fails is asked again on the feed's own schedule (`feedRetryMs`, doubling to its cap, or at the next channel)
 //   while it is the latest and the feed stays open.
+// - What the machine states of the session (RW6: `session.stated`), handed on as it came (`stated`), and null whenever what
+//   it said last stands no more: at each opening, at a pause and at the feed's end. A device that lists `rl2.stated` alone
+//   is sent it.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
@@ -74,6 +77,8 @@ export interface RemoteCheckoutDeps {
   recordChanged?(machine: MachineRef, app: string, record: SessionRecord): void;
   /** The session's feed opened (again): what changed before it went untold. */
   following?(machine: MachineRef, app: string): void;
+  /** RW6: what the machine states of the session; null: nothing said before stands. */
+  stated?(machine: MachineRef, app: string, payload: unknown): void;
   /** The session's feed ended without reopening, and not as a stop (`removed`, `grade`, `closed`): no record follows. */
   unfollowed?(machine: MachineRef, app: string): void;
   /** The session's feed ended as a stop (`removed`, `grade`): nothing follows for this member. `granted`: it had been given. */
@@ -265,6 +270,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           feed.again.reset();
           feed.refusal = null;
           feed.live = true;
+          deps.stated?.(link.machine, app, null);
           deps.following?.(link.machine, app);
           if (!feed.opened) return void (feed.opened = true);
           // A new channel, or the feed opened again after the endpoint ended it: what changed meanwhile went untold.
@@ -284,18 +290,20 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
             deps.recordChanged?.(link.machine, app, read.value.record);
             return;
           }
+          if (body.name === 'session.stated') return deps.stated?.(link.machine, app, body.payload);
           if (!FEED_EVENTS.has(body.name)) return;
           const read = events.readEventPayload(body.name as EventName, body.payload);
           if (!read.ok) return deps.log(`lane B: ${link.name}/${app}: a ${body.name} on the checkout feed doesn't read; left out`);
           if (body.name === 'session.capabilitiesChanged' && (read.value as { appSessionId: string }).appSessionId !== app) return; // its own session's only
           deps.emit(link.machine, body.name as EventName, read.value as never);
         },
-        paused: () => {},
+        paused: () => void (mine() && deps.stated?.(link.machine, app, null)),
         resumed: () => {},
         ended: (reason) => {
           if (!mine()) return;
           feed.sub = null;
           feed.live = false;
+          deps.stated?.(link.machine, app, null);
           if (reason === 'behind' || reason === 'unavailable') {
             const reopen = () => subscribe(feed);
             return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
@@ -317,6 +325,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
     feed.again.stop();
     feed.reads.stop();
     feed.sub?.close();
+    deps.stated?.(machine, app, null);
   }
 
   return {

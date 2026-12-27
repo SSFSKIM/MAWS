@@ -89,6 +89,8 @@ export interface Plane<S extends Subscription = Subscription> {
    * target (the machine's `attention` feed). Called after the table held what it re-checks.
    */
   accessChanged?(): void;
+  /** RW6: a `checkout` feed was granted again, on `sub.target`, which may be another than before. */
+  regranted?(sub: Subscription): void;
   stop(): void;
 }
 
@@ -97,7 +99,7 @@ export interface Plane<S extends Subscription = Subscription> {
  * `ev` (or, the question sheet's C6.1, a snapshot's page) true only while a condition stands, that condition; RW5: one
  * that goes packed, what goes, null until it is made, which the stream waits for.
  */
-type Out = { message: EndpointMessage; packed?: PackedMessage | null; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean };
+type Out = { message: EndpointMessage; packed?: PackedMessage | null; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean; lapsed?: () => void };
 const backlogOf = (out: Out): number => (out.packed === undefined ? out.cost : 0);
 
 /** One subscription of one channel. */
@@ -296,15 +298,18 @@ export class Subscription implements StreamSource {
     return i < 0 ? null : this.#out.splice(i, 1)[0];
   }
 
-  /** One message of the stream at `at`; with `stands`, one that may go only while it holds (else the stream ends `behind`). */
-  ev(at: Position, body: unknown, stands?: () => boolean): void {
+  /**
+   * One message of the stream at `at`; with `stands`, one that may go only while it holds, else the stream ends `behind`,
+   * or, with `lapsed` (RW6), it alone is dropped as its turn comes, and `lapsed` told.
+   */
+  ev(at: Position, body: unknown, stands?: () => boolean, lapsed?: () => void): void {
     let message: EndpointMessage = { t: 'ev', sub: this.id, ...at, body };
     let bytes = byteLength(message);
     if (bytes > MESSAGE_MAX_BYTES - 1024) {
       message = { t: 'ev', sub: this.id, ...at, body: { omitted: 'too-large', bytes } };
       bytes = byteLength(message);
     }
-    this.#push({ message, cost: bytes, bytes, ...(stands === undefined ? {} : { stands }) });
+    this.#push({ message, cost: bytes, bytes, ...(stands === undefined ? {} : { stands }), ...(lapsed === undefined ? {} : { lapsed }) });
   }
 
   /** A control message, now: never behind the stream. */
@@ -352,6 +357,12 @@ export class Subscription implements StreamSource {
     const stands = head.stands?.();
     // C8 (M4's fix round 2): a condition may hold the stream while what it needs is worked out: nothing goes, nothing ends
     if (this.#holds.size > 0) return null;
+    if (stands === false && head.lapsed !== undefined) {
+      this.#out.shift();
+      this.#backlog -= backlogOf(head);
+      head.lapsed();
+      return this.next();
+    }
     if (stands === false) {
       this.end('behind');
       return null;
@@ -550,6 +561,7 @@ export class Subscriptions {
     if (sub.message.feed === 'checkout' && was !== null && target !== undefined) {
       if ((was.lane === 'A' || target.lane === 'A') && was.session !== target.session) return sub.end('unavailable');
       sub.target = target;
+      this.#ctx.planes.feeds.regranted?.(sub);
     }
     sub.unhold();
   }

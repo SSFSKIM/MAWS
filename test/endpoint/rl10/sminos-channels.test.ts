@@ -85,12 +85,12 @@ async function endpoint() {
 }
 
 describe('the capability pair', () => {
-  it('is in the welcome, last, exactly when the hello listed it', async () => {
+  it('is in the welcome exactly when the hello listed it', async () => {
     const e = await endpoint();
-    expect((await e.connect(['audience', 'record', 'locations', 'channels'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'locations', 'channels']);
-    expect((await e.connect(['audience', 'record', 'locations'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'locations']);
-    expect((await e.connect(['channels'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'channels']);
-    expect((await e.connect([])).welcome.capabilities).toEqual(['access', 'reach', 'record']);
+    expect((await e.connect(['audience', 'record', 'locations', 'channels'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'locations', 'channels', 'conversation']);
+    expect((await e.connect(['audience', 'record', 'locations'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'locations', 'conversation']);
+    expect((await e.connect(['channels'])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'channels', 'conversation']);
+    expect((await e.connect([])).welcome.capabilities).toEqual(['access', 'reach', 'record', 'conversation']);
   });
 });
 

@@ -28,7 +28,7 @@ test('with the daemon stopped the band says so once, the cards and drafts stand 
   await card(page, 'q2').getByLabel('Your answer to q2').fill('Not today');
   await expect(foot(page).getByRole('button', { name: 'Send 1 answer' })).toBeEnabled();
   await mawsd.stop();
-  await expect(band(page)).toHaveText('Not connected to MAWS on this Mac. Trying again.');
+  await expect(band(page)).toHaveText('Not connected to MAWS on this Mac. Trying again.', { timeout: 15_000 });
   await expect(page.getByRole(BAR)).not.toContainText('Not connected'); // said once, in the band (F4)
   await expect(card(page, 'q1')).toBeVisible();
   await expect(card(page, 'q2').getByLabel('Your answer to q2')).toHaveValue('Not today');

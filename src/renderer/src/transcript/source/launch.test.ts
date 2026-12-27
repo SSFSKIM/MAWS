@@ -7,7 +7,8 @@ import type { OpeningAnswer } from '@shared/ipc/schema/session';
 import { expect, it, vi } from 'vitest';
 import { isHead } from '../model/cut';
 import { builder, tool } from '../model/test-events';
-import { CONTENT_STEP, LaunchPages, type ReadContent, type ReadRecent } from './launch';
+import { CONTENT_STEP } from '@shared/graph/light-event';
+import { LaunchPages, type ReadContent, type ReadRecent } from './launch';
 import { HistoryPager } from './older';
 
 const at = (event: SessionEvent, seq: number): SessionEvent => ({ ...event, seq, id: `app:l:${seq}:0` as EventId });
@@ -15,13 +16,14 @@ const b = builder();
 const made = (make: () => void, seq: number) => (make(), at(b.events.at(-1)!, seq));
 const text = (seq: number) => made(() => b.text(`m${seq}`, 0, `Answer ${seq}`), seq);
 const told = (events: SessionEvent[], cut: string, over: Partial<OpeningAnswer>): OpeningAnswer => ({ launchId: 'l', events, light: events.map((_, i) => ({ at: i, cuts: [[cut, 5_000]] })), lastSeq: events.at(-1)!.seq!, lightThrough: events.at(-1)!.seq!, ...over });
-function opened(recent: ReadRecent | null = null) {
+const newest = text(2);
+function opened(recent: ReadRecent | null = null, launch: SessionEvent[] = [text(1)]) {
   const events = new Map<number, SessionEvent>();
   const read = vi.fn<ReadContent>(async ({ after, through }) => ({ events: [...events].filter(([seq]) => seq > after && seq <= through).map(([, event]) => event), lastSeq: through, complete: true }));
   const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read, CONTENT_STEP, recent);
   const known = (event: SessionEvent) => (events.set(event.seq!, event), event);
-  pages.opened(told([known(text(1))], 'block.text', {}));
-  return { pages, known, whole: () => [...events.values()], ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
+  pages.opened(told(launch.map(known), 'block.text', {}));
+  return { pages, known, reading: read, whole: () => [...events.values()], ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
 }
 
 it('reads what was missed unasked, and no more: what was unread before waits, and no read runs through what came live between', async () => {
@@ -59,4 +61,15 @@ it('takes what was asked with the opening before it asks for any range, once; an
   expect(await over((whole) => ({ launchId: 'l', page: { events: whole, lastSeq: 1, complete: true } }))).toEqual([]);
   expect(await over((whole) => ({ launchId: 'another', page: { events: whole, lastSeq: 1, complete: true } }))).toEqual([[0, 1]]);
   expect(await over(() => null)).toEqual([[0, 1]]);
+});
+
+it('gives what was asked with the opening before it reads on ahead of the reader', async () => {
+  const older = text(1);
+  const { pages, whole, reading } = opened(async () => ({ launchId: 'l', page: { events: [newest], lastSeq: 2, complete: true } }), [older, newest]);
+  reading.mockReturnValue(new Promise(() => {})); // the rest of the running turn is long on its way
+  const brought: string[] = [];
+  pages.onContent((events) => brought.push(...events.map(({ id }) => id)));
+  pages.ahead(new Set(whole().map(({ id }) => id)));
+  await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+  expect(brought).toEqual([newest.id]);
 });

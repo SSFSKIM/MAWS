@@ -49,7 +49,7 @@ export const commands = [
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
 // RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
-export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
   'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',

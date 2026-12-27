@@ -148,8 +148,10 @@ import { HISTORY_PAGE_BYTES, readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
+import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { ownerOf } from '../machines/remote/owner';
+import type { StatedSessions } from '../sessions/stated';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
@@ -263,6 +265,8 @@ export interface RemoteLaneBDeps {
    * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
    */
   standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
+  /** RW6: what each machine states of a session, held in one place (../sessions/stated.ts). */
+  stated?: Pick<StatedSessions, 'streamed' | 'fed'>;
   timing?: Partial<RemoteLaneBTiming>;
   now?(): number;
   log(line: string): void;
@@ -582,6 +586,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     holds: (machine, app) => machines.get(machine)?.lanes.get(app)?.open === true, // a lane a tab holds, not one a send keeps
     log: deps.log,
   });
+  const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
   const checkout = createRemoteCheckout({
     remote: deps.remote,
     emit: deps.emit,
@@ -601,6 +606,19 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       else if (granted) void sessionOf(machine, app)?.doubt();
     },
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
+    stated(machine, app, payload) {
+      // a terminal's under the name its windows use, and taken back there whatever its record is now
+      const key = `${machine}\n${app}`;
+      const before = statedAs.get(key) ?? null;
+      const terminal = payload === null ? null : terminals.sessionOf(machine, app);
+      if (before !== null && before !== terminal) deps.stated?.fed(machine, before, 'A', null);
+      if (terminal === null) statedAs.delete(key);
+      else {
+        statedAs.set(key, terminal);
+        deps.stated?.fed(machine, terminal, 'A', payload);
+      }
+      deps.stated?.fed(machine, app, 'B', payload);
+    },
     log: deps.log,
   });
   /**
@@ -745,15 +763,26 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lanes = lanesOf(link);
     let lane = lanes.get(app);
     if (lane === undefined) {
+      const stream = { lane: 'B' as const, conversation: undefined as unknown, launch: null as string | null, current: false }; // RW6
       const session = new RemoteSession({
         machine,
         app,
         link,
         emit: <N extends EventName>(on: MachineRef, name: N, payload: EventPayload<N>) => {
           deps.emit(on, name, payload);
+          if (name === 'remote.view') {
+            const { view } = payload as EventPayload<'remote.view'>;
+            stream.current = view?.state === 'current' && !view.missing.includes('status');
+            deps.stated?.streamed(machine, app, view === null ? null : { ...stream });
+          }
           if (name !== 'session.changed') return;
           opens.get(`${machine}/${app}`)?.record();
           recordsChanged(); // the Peers spec's M1
+        },
+        // RW6: one that doesn't read is told to no window, and takes back what the last one said
+        status(status) {
+          Object.assign(stream, { conversation: status?.conversation, launch: status === null || status.process === 'exited' ? null : status.launchId });
+          deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),
@@ -791,6 +820,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   /** A lane's stream and feed closed, said as `ended` when given. */
   function end(machine: MachineRef, app: string, lane: Lane, ended?: string): void {
     lane.session.stop(ended);
+    deps.stated?.streamed(machine, app, null); // RW6: a stop is quiet, and the lane may be held for a send still out
     streamFeed.close(machine, app);
   }
 
@@ -1352,9 +1382,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return { ok: true, value: { page: null } };
   }
 
-  /** RW5: the newest of what an opening leaves light, as much as one answer carries. */
-  const recentContent = (link: RemoteLink, app: string): Promise<CommandResult<CommandName>> =>
-    dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: HISTORY_PAGE_BYTES });
+  /** RW5: the newest of what an opening leaves light: a window's step of it, unless it asks for less. */
+  const recentContent = (link: RemoteLink, app: string, maxBytes = CONTENT_STEP): Promise<CommandResult<CommandName>> =>
+    dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
@@ -1424,7 +1454,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       return { ok: true, value: { opened } };
     }
     if (name === 'session.content') return content(link, fields);
-    if (name === 'session.recentContent') return laneNow(link, String(fields.appSessionId))?.session.recent() ?? recentContent(link, String(fields.appSessionId));
+    if (name === 'session.recentContent') {
+      const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
+      return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes);
+    }
     if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(inTurn(link, () => shown(link.machine, String(fields.appSessionId))), name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads

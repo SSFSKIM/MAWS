@@ -86,6 +86,7 @@ import type { ConnectorLocalKey } from './connectors/local-key'; // P3-HD
 import { CHECKPOINT_ROWS, isRequested, type Checkpoint } from './session-stream'; // P5 O16 M3c fix wave 1; P5 O15 M2b (§L): the checkpoints
 import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 851, M2
 import type { Promotion } from './transport'; // ticket 851, M2
+import { ConversationKeeper } from './conversation-point'; // RW6
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
 import { lineEntry, probing, timed } from '@shared/perf/load-probe'; // perf-under-load M0
@@ -187,6 +188,7 @@ export interface EngineSessionOptions {
   // table of what each session's sheet shows owed and the Stops' holds, which this launch's ringer reads and which its
   // Stops and its person's messages change; absent, the session never rings. `ringerClock`, the ringer's clock (tests).
   sheet?: SheetOwed;
+  pointFile?: string; // RW6 (X4): where the conversation's point is kept; absent, the status states none
   ringerClock?: RingerClock;
 }
 
@@ -397,6 +399,7 @@ export class EngineSession {
   // servers: sminos's hooks module registers its tool server after `initialize` resolves, so a read before the first
   // turn may come before it (M6's live run) and leaves the evidence unknown, to be asked again on row 7's schedule
   private readonly ringer: SheetRinger | null;
+  private readonly point: ConversationKeeper | null; // RW6 (X4): where the conversation stands, kept across processes
   private readonly launchedWithSheet: boolean;
   private sheetToolShown: boolean | null = null;
   // The branch review, finding 2: a plugin reload makes the evidence unknown again; an `mcp_status` answer asked before
@@ -575,6 +578,10 @@ export class EngineSession {
     });
     // The question sheet's C5, M4 (§V): one ringer for this process, attached to the host's table before it may ring
     this.launchedWithSheet = opts.adopted ? (opts.adopted.envKeys ?? []).includes(QUESTION_SHEET_ENV) : QUESTION_SHEET_ENV in opts.plan.env;
+    this.point = opts.pointFile === undefined ? null : new ConversationKeeper({
+      file: opts.pointFile, launchId: opts.plan.launchId, adopted: opts.adopted !== undefined, resumed: opts.spec.resume !== null,
+      transcript: (session) => this.transcriptPath(session), changed: () => this.touch(), log: this.log,
+    });
     const sheet = opts.sheet;
     this.ringer = sheet === undefined ? null : new SheetRinger({
       of: () => sheet.of(this.spec.appSessionId),
@@ -673,6 +680,7 @@ export class EngineSession {
       this.opts.sheet?.stopAccepted(this.spec.appSessionId);
       this.stopsAccepted += 1;
       holds += 1;
+      this.touch(); // RW6
     };
     if (presented === undefined) takeHold();
     try {
@@ -680,6 +688,7 @@ export class EngineSession {
     } finally {
       this.stopsAccepted -= holds;
       this.considerRing();
+      this.touch(); // RW6: a Stop over is part of what the conversation's rest is
     }
   }
 
@@ -1365,6 +1374,7 @@ export class EngineSession {
       ...(this.reapView && { reap: { ...this.reapView } }), // O16 M5
       holder: this.holderStatus(), // P5 O16 M2
       mawsTools: { ...this.toolSet }, // the question sheet's C7: the set the `maws` server lists by
+      ...(this.point && this.handshakeDone && { conversation: this.point.point }), // RW6 (X4)
     };
     // C12: what an exit would lose, by the budget policy's rules (an exited process holds nothing)
     if (status.process !== 'exited') status.keepAlive = hardReasons(status, this.opts.statefulMcpServers?.() ?? NO_SERVERS);
@@ -1402,6 +1412,7 @@ export class EngineSession {
       this.lastEventSeq = row.seq;
       this.emit('events', events);
       this.react(events);
+      if (events.some((event) => event.kind === 'boundary.rewind')) this.point?.rewound();
       // W13: the engine's own output that MAWS did not understand, from a version newer than tested, says so once,
       // after what raised it (the running version is init's, else the probe's at spawn)
       const compat = direction === 'in' ? this.compat.observe(events, this.tracker.engineVersion ?? this.plan.engineVersion) : null;
@@ -1702,6 +1713,7 @@ export class EngineSession {
       return;
     }
     this.frozen = true;
+    this.point?.leave(); // RW6: the successor keeps it from here
     this.held.length = 0;
     this.broker.seal(); // board ticket 1120: no quiet item is listed from this host; the successor's fold lists them
     // fix wave 1: the adopted handshake's gate is dropped with it: a held request was journaled, so the successor's fold
@@ -2116,19 +2128,16 @@ export class EngineSession {
       return;
     }
     if (typeof f?.uuid !== 'string' || (f.type !== 'user' && f.type !== 'assistant')) return;
-    if (row.direction === 'out' || (row.direction === 'in' && (f.parent_tool_use_id === null || f.parent_tool_use_id === undefined))) this.lastMessageUuid = f.uuid;
+    if (row.direction === 'out' || (row.direction === 'in' && (f.parent_tool_use_id === null || f.parent_tool_use_id === undefined))) {
+      this.lastMessageUuid = f.uuid;
+      this.point?.message(f.uuid);
+    }
   }
 
   // perf-under-load M0: the size of the transcript a resume continues, where the reseed below reads one; null unread
   private transcriptBytes(engineSessionId: string): number | null {
     try {
-      let real = this.plan.cwd;
-      try {
-        real = realpathSync(real);
-      } catch {
-        // the directory is gone: its name is the slug's
-      }
-      return statSync(join(resolveStorePaths(this.plan.env).projects, slugOf(real), `${engineSessionId}.jsonl`)).size;
+      return statSync(this.transcriptPath(engineSessionId)).size;
     } catch {
       return null;
     }
@@ -2771,6 +2780,7 @@ export class EngineSession {
     if (this.processState === 'exited') return;
     if (this.frozen) return; // P5 O16 M3b: an exit after the freeze is the successor's to read and journal
     this.heard(); // C3 corrective: the bound ends with the process
+    if (this.point !== null) this.storeWrite(this.point.end(), 'where the conversation stands'); // RW6: as the process left it, before the exit row closes its turn
     // P5 O16 M3: an adopted process answered its first initialize long ago; an exit before the re-initialize is no init failure
     if (!this.handshakeDone && !this.initFailed && this.stopReason === null && !this.opts.adopted) this.writeInitFailed('the process exited before answering initialize', 'exited');
     // fix wave 1 (D58): an adopted engine gone with its re-initialize unanswered is that re-initialize's failure
@@ -2855,6 +2865,27 @@ export class EngineSession {
   }
   // C7 end
 
+  // RW6 (X4): nothing runs here and nothing waits to enter the conversation, as this host knows it
+  private noteConversation(): void {
+    if (this.point === null || this.hidden || !this.handshakeDone) return;
+    const { engineState, activity } = this.tracker;
+    const rest = !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
+      && this.tracker.heldPeerMessages.length === 0 && activity === null && engineState !== 'running' && engineState !== 'requires_action';
+    this.point.note(this.normalizer.state.sessionId ?? this.plan.sessionId, rest);
+  }
+
+  // The engine writes its transcript under the directory it started in
+  private transcriptPath(engineSessionId: string): string {
+    const real = (cwd: string): string => {
+      try {
+        return realpathSync(cwd);
+      } catch {
+        return cwd; // the directory is gone: its name is the slug's
+      }
+    };
+    return join(resolveStorePaths(this.plan.env).projects, slugOf(real(this.plan.cwd)), `${engineSessionId}.jsonl`);
+  }
+
   // Emits `status` when anything but the event counter changed.
   private touch(): void {
     this.checkDrained(); // P5 O16 M3b: a call's retirement reaches the drain through here
@@ -2865,6 +2896,7 @@ export class EngineSession {
       this.emit('delivery', undefined);
     }
     if (this.folding) return; // P5 O16 M3: the fold tells nothing; the adoption's first status follows it
+    if (this.processState === 'ready' || this.processState === 'exiting') this.noteConversation(); // RW6: before the status that shows it
     let status!: EngineSessionStatus;
     const signature = timed('status.sign', () => JSON.stringify({ ...(status = this.status()), lastEventSeq: 0 })); // perf-under-load M0
     if (signature === this.lastStatusSignature) return;

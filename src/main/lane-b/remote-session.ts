@@ -138,6 +138,8 @@ export interface RemoteSessionDeps {
   app: string;
   link: RemoteLink;
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
+  /** RW6: the status its stream gave; null for one that doesn't read. */
+  status?(status: EventPayload<'session.status'>['status'] | null): void;
   timing: RemoteSessionTiming;
   /** The revision a `session.changed` carries: rising across the app's run. */
   revision(): number;
@@ -689,12 +691,13 @@ export class RemoteSession {
         this.#tellPendingGap();
         this.#cursor = this.#sub?.cursor() ?? this.#cursor;
         this.#sub = null;
+        if (this.#held === null) this.#recent = null;
         this.#token = {}; // m8-3 review: a read made for this subscription (a gap's re-read, an operations ask) is not taken after its end
         this.#ended(reason, why);
       },
     };
     this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const }) }, sink);
-    if (this.#held === null && this.#cursor === null && this.#mayOpen()) this.#recent ??= this.#deps.recentContent?.() ?? null;
+    if (this.#held === null && this.#cursor === null && this.#mayOpen()) this.#recent = this.#deps.recentContent?.() ?? null; // of this opening, whatever became of the last
     if (this.state.record !== null) this.#deps.subscribed?.();
   }
 
@@ -906,6 +909,7 @@ export class RemoteSession {
   /** The stream starts over with no opening: an older engine host's, whose launch the windows read. */
   #withoutOpening(): void {
     this.#plain = true;
+    this.#recent = null;
     if (this.#held !== null && this.#windows === 'here') {
       this.#sayAskAgain();
       this.#windows = 'unsure';
@@ -970,7 +974,7 @@ export class RemoteSession {
       return this.#later(() => this.#subscribe(), STOPPED_RETRY_MS);
     }
     this.state.status = null;
-    this.#held = null; // RW5: the launch is over with its run there; what follows it is its transcript's to say
+    this.#held = this.#recent = null; // RW5: the launch is over with its run there; what follows it is its transcript's to say
     if (reason !== 'unavailable') {
       this.state.stream = 'ended';
       this.state.ended = reason;
@@ -993,12 +997,13 @@ export class RemoteSession {
   #parts(launchId: string, value: unknown): void {
     if (!isObject(value)) return;
     const app = this.state.app;
+    if (value.status !== undefined) this.#statuses += 1;
     if (isObject(value.status)) {
-      this.#statuses += 1;
       this.state.status = value.status;
       if (typeof value.status.launchId === 'string') this.state.launch = value.status.launchId;
-      this.#emit('session.status', { appSessionId: app, status: value.status });
-    }
+      const read = this.#emit('session.status', { appSessionId: app, status: value.status });
+      this.#deps.status?.(read?.status ?? null);
+    } else if (value.status !== undefined) this.#deps.status?.(null);
     if (isObject(value.queue)) {
       this.#lastParts.queue = value.queue;
       this.#emit('session.queue', { ...value.queue, appSessionId: app });
@@ -1127,7 +1132,7 @@ export class RemoteSession {
     const answer = await this.link.call('fs.subagents', { appSessionId: this.state.app });
     if (this.#token !== token || !this.#running || this.#subagentParts !== parts) return;
     const read = answer.ok ? link.readCommandOutput('fs.subagents', answer.output) : null;
-    if (read?.ok === true) return this.#emit('fs.subagentsChanged', { appSessionId: this.state.app, agents: (read.value as { agents: unknown }).agents });
+    if (read?.ok === true) return void this.#emit('fs.subagentsChanged', { appSessionId: this.state.app, agents: (read.value as { agents: unknown }).agents });
     this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: fs.subagents at a reopening ${answer.ok ? 'answered what doesn’t read' : `failed (${answer.error.code})`}; its panel lists at its next change`);
   }
 
@@ -1175,10 +1180,15 @@ export class RemoteSession {
   }
 
   /** A payload read as this build reads it, then emitted for the machine; one that doesn't read is left out, logged. */
-  #emit(name: EventName, payload: unknown): void {
+  /** The payload as it was told; null for one that doesn't read. */
+  #emit<N extends EventName>(name: N, payload: unknown): EventPayload<N> | null {
     const read = events.readEventPayload(name, payload);
-    if (!read.ok) return this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: ${name} doesn't read; left out`);
+    if (!read.ok) {
+      this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: ${name} doesn't read; left out`);
+      return null;
+    }
     this.#deps.emit(this.state.machine, name, read.value as never);
+    return read.value as EventPayload<N>;
   }
 
   /** P5 O15 M2b: the machine answered the stream (a `subbed`, or an end leaving it idle or ended). */
