@@ -828,6 +828,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       case 'done':
       case 'queried':
         return acts.receive(message);
+      case 'ledgers':
+        return acts.told(message.names); // RW6
       case 'subbed':
       case 'ev':
       case 'snap':

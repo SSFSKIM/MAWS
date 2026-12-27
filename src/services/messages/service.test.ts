@@ -12,6 +12,7 @@ import { Index } from '../index/index';
 import type { SendOutcome } from '../peers/send';
 import { InboxHeadSchema, InboxTextSchema, wordsIn } from '@shared/inbox-store/records';
 import { replyWords } from '@shared/messages/reply-words';
+import { nameOf } from './inbox';
 import { createMessagesService, type MessagesService } from './service';
 
 const NOW = Date.parse('2026-12-24T12:00:00.000Z');
@@ -329,8 +330,8 @@ it('answers no question that still waits', async () => {
 // ---- the hosted page's records (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md) -------------------------------
 
 const DAY = 24 * 60;
-const inbox = (replyWords = true) => {
-  const { records, mark } = service.inbox.read({ replyWords });
+const inbox = (repliesFrom = 0) => {
+  const { records, mark } = service.inbox.read({ repliesFrom });
   const heads = records.flatMap((record) => (record.body.is === 'head' ? [InboxHeadSchema.parse(record.body)] : []));
   const texts = records.filter((record) => record.body.is === 'text');
   return { mark, records, texts, messages: heads.flatMap((head) => head.messages.map((message) => ({ ...message, session: head.sessions[message.session]!, project: head.project }))), words: texts.map((record) => InboxTextSchema.parse(record.body)) };
@@ -373,8 +374,25 @@ it('keeps the hosted page’s reply once under its message, which it alone reads
   const told = inbox();
   expect(told.messages.find((message) => message.name === name)!.replies).toEqual([{ key: KEY, at: at(0), state: 'sent', why: null }]);
   expect(wordsIn(told.words, name)!.replies.get(KEY)).toBe('Ship it.');
-  expect(JSON.stringify(inbox(false).records)).not.toContain('Ship it.'); // more than one owner: nothing says whose it is
+  expect(JSON.stringify(inbox(NOW + 1).records)).not.toContain('Ship it.'); // made before the machine's owner was its only one
   expect(JSON.stringify(told.records.filter(({ body }) => body.is === 'head'))).not.toMatch(/Ship it|said/);
+});
+
+it('keeps a reply whose message a new index does not hold yet, and says which messages it could mark', () => {
+  session(1);
+  said(1, -20, { src: 'one' });
+  said(1, -10, { src: 'two' });
+  const [marked, answered] = [nameAt(-20), nameAt(-10)];
+  index.close();
+  dir.dispose();
+  dir = tempDir('maws-messages-');
+  open();
+  service.inbox.replied(door(answered));
+  session(1);
+  said(1, -20, { src: 'one' });
+  expect(service.inbox.saw([marked, answered])).toEqual([marked]);
+  said(1, -10, { src: 'two' });
+  expect(inbox().messages.map(({ unread: is, replies }) => [is, replies?.map(({ key }) => key)])).toEqual([[false, undefined], [false, [KEY]]]);
 });
 
 it('names lane A’s entry by the origin the page was shown it under before that lane told it', () => {
@@ -384,6 +402,13 @@ it('names lane A’s entry by the origin the page was shown it under before that
   said(1, -9.9, { call: 'uuid#0' });
   service.inbox.saw([name]);
   expect(unread()).toBe(0);
+
+  // the same words again: the read is the one's that was seen
+  index.channel.record({ project: P, appSessionId: id, engineSessionId: sessionIdFor(1), lane: 'B', kind: 'message', text: 'said 0', at: at(-5), src: `${P}/lane-b/y` }, NOW);
+  said(1, -4.9, { call: 'uuid#1', text: 'said 0' });
+  said(1, -3, { call: 'uuid#2', text: 'said 0' });
+  service.inbox.saw([nameOf(`${P}/lane-b/y`)]);
+  expect(page().map((message) => message.at)).toEqual([at(-3)]);
 });
 
 it('rewrites a message’s own day alone, and its words only where they changed', () => {

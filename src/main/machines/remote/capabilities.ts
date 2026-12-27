@@ -47,8 +47,11 @@ export const DEVICE_CAPABILITIES = [
   // stopped answering (`paused {reason: 'service'}`), read by the machine's owner (owner.ts), which takes a view of a
   // machine that didn't list it as unverified.
   'rl2.ready-mark',
+  // RW6: the machine's ledgers by name (`ledgers`, `queried.ledger`), which an act notes as it goes (acts.ts).
+  'rl2.ledger-names',
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
+export const LEDGER_NAMES_CAPABILITY: Capability = 'rl2.ledger-names';
 
 /**
  * The endpoint's additions this device sends without reading anything new back, so it lists none of them in its own

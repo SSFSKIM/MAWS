@@ -5,11 +5,15 @@
 // loaded but by time alone, so a loaded spine is asked at each word of a change (at most every `LOOK_MS` where only a
 // session moved, since working sessions move all the time) and once an hour's turn may have changed something; the
 // answer stands while the spine is away. It is kept on disk: a unit daemon starts again after every release of the spine,
-// and a mark that began anew at each start would load the spine that was just let go.
+// and a mark that began anew at each start would load the spine that was just let go. While a loaded spine is followed the
+// file says so (`open`), until the last look as it is let go: a daemon that died in between begins a new mark.
+//
+// The file also holds since when the machine has had the one owner it has: a reply's words are its writer's alone, and
+// one made before that may be another's.
 //
 // Types alone from the endpoint module: an unenrolled daemon loads none of that chunk (endpoint-seam.ts's header).
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InboxSource } from '@shared/inbox-store/source';
 import type { InboxOptions } from '../endpoint/index';
@@ -26,19 +30,22 @@ const SOON_MS = 300;
 const LOOK_MS = 5_000;
 
 /** `mark`: what the kind is told. `shown`: the service's own mark it stands for; null while no loaded spine has said. */
-interface Kept { mark: string; shown: string | null; until: number | null }
+interface Kept { mark: string; shown: string | null; until: number | null; open?: boolean; owner?: { id: string | null; since: number } }
 const isKept = (value: unknown): value is Kept => {
-  const { mark, shown, until } = (value ?? {}) as Partial<Record<keyof Kept, unknown>>;
-  return typeof mark === 'string' && mark !== '' && (shown === null || typeof shown === 'string') && (until === null || typeof until === 'number');
+  const { mark, shown, until, owner } = (value ?? {}) as Partial<Record<keyof Kept, unknown>>;
+  const { id, since } = (owner ?? { id: null, since: 0 }) as Partial<Record<'id' | 'since', unknown>>;
+  return typeof mark === 'string' && mark !== '' && (shown === null || typeof shown === 'string') && (until === null || typeof until === 'number') && (id === null || typeof id === 'string') && typeof since === 'number';
 };
 
 export interface InboxSeam {
   extras: { inbox?: InboxOptions };
   /** The spine's state moved (the lazy spine's `onState`). */
   spineState(state: SpineState): void;
+  /** A release's work is done, and its parts still stand (the lazy spine's `settled`). */
+  spineSettled(root: SpineRoot): void;
 }
 
-export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensure: LazySpine['ensure']; root(): SpineRoot | null; file: string; now?(): number; log(line: string): void }): InboxSource & Pick<InboxSeam, 'spineState'> {
+export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensure: LazySpine['ensure']; root(): SpineRoot | null; file: string; now?(): number; log(line: string): void }): InboxSource & Pick<InboxSeam, 'spineState' | 'spineSettled'> {
   const load = (): Promise<SpineRoot | null> => ensure('event').catch(() => null);
   const watchers = new Set<() => void>();
   let kept: Kept | null = null;
@@ -46,24 +53,33 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
   let moved = false; // something was told since the service was last asked
   let timer: { at: number; stop: ReturnType<typeof setTimeout> } | null = null;
 
-  const unknown = (): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null });
+  const unknown = (last?: Kept): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null, owner: last?.owner });
   function held(): Kept {
     if (kept !== null) return kept;
+    let last: Kept | undefined;
+    let lost = false;
     try {
       const read: unknown = JSON.parse(readFileSync(file, 'utf8'));
-      if (isKept(read)) return (kept = read);
-    } catch {
-      // none yet, or cut short
+      if (isKept(read)) last = read;
+      else lost = true;
+    } catch (error) {
+      lost = (error as NodeJS.ErrnoException).code !== 'ENOENT';
     }
-    const first = unknown(); // the first read makes it known
+    if (last !== undefined && last.open !== true) return (kept = last);
+    const first = unknown(last); // the first read makes it known
+    if (lost) first.owner = { id: null, since: now() }; // who owned the machine before is not known: no earlier reply's words are told
     keep(first);
     return first;
   }
+  let written = '';
   function keep(next: Kept): void {
-    if (kept !== null && next.mark === kept.mark && next.shown === kept.shown && next.until === kept.until) return;
-    kept = next;
+    kept = { ...next, open: attached !== null };
+    const text = JSON.stringify(kept);
+    if (text === written) return;
     try {
-      writeFileSync(file, JSON.stringify(next), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+      written = text;
     } catch (error) {
       log(`the inbox kind's mark could not be kept (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`);
     }
@@ -74,13 +90,13 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
 
   // The service's answer: another than the one the mark stands for is another mark
   function took(answer: { mark: string; until: number }): void {
-    const { mark, shown } = held();
+    const { mark, shown, owner } = held();
     const same = shown === null || shown === answer.mark;
     moved = false;
-    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until });
+    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until, owner });
     if (!same) tell();
   }
-  function look(from: SpineRoot | null = root()): void {
+  function look(from: SpineRoot | null = attached?.root ?? root()): void {
     if (from?.messages === undefined) return;
     try {
       took(from.messages.inbox.now());
@@ -99,18 +115,27 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
     timer.stop.unref?.();
   }
 
+  function leave(): void {
+    attached?.off();
+    attached = null;
+    if (timer !== null) clearTimeout(timer.stop);
+    timer = null;
+  }
+  /** The last look, the followed spine's parts still there. */
+  function finish(): void {
+    if (attached === null) return;
+    if (moved) look();
+    leave();
+    keep(moved ? unknown(held()) : held());
+  }
   function follow(): void {
-    const loaded = watchers.size === 0 ? null : root();
-    if (loaded === (attached?.root ?? null)) return;
-    if (attached !== null) {
-      const { root: last, off } = attached;
-      off();
-      attached = null;
-      if (timer !== null) clearTimeout(timer.stop);
-      timer = null;
-      if (moved && loaded === null) look(last); // the spine is being let go, its parts still there
+    const loaded = root();
+    if (attached !== null && attached.root !== loaded) {
+      leave(); // gone with no last look
+      keep(unknown(held()));
     }
-    if (loaded?.messages === undefined) return;
+    if (attached !== null || loaded?.messages === undefined || watchers.size === 0) return;
+    held(); // what was known before this spine, as it was kept
     attached = {
       root: loaded,
       off: loaded.messages.inbox.onMoved((soon) => {
@@ -118,19 +143,19 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
         lookIn(soon ? SOON_MS : LOOK_MS);
       }),
     };
+    keep(held());
     moved = true; // another app's spine may have moved it since
     lookIn(SOON_MS);
   }
 
-  const act = async (run: (messages: NonNullable<SpineRoot['messages']>) => void): Promise<boolean> => {
+  const act = async <T>(run: (messages: NonNullable<SpineRoot['messages']>) => T): Promise<T | null> => {
     const messages = (await load())?.messages;
-    if (messages === undefined) return false;
+    if (messages === undefined) return null;
     try {
-      run(messages);
-      return true;
+      return run(messages);
     } catch (error) {
       log(`an act on the inbox failed (${(error as Error).name}); it is tried again`);
-      return false;
+      return null;
     }
   };
 
@@ -138,23 +163,25 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
     mark() {
       const { mark, until } = held();
       if (until === null || now() < until) return mark;
-      if (root()?.messages !== undefined) look();
-      else keep(unknown());
+      if ((attached?.root ?? root())?.messages !== undefined) look();
+      else keep(unknown(held()));
       return held().mark;
     },
     watch(changed) {
       watchers.add(changed);
       follow();
       return () => {
-        watchers.delete(changed);
-        follow();
+        watchers.delete(changed); // the spine is followed to its last look: a daemon stops the endpoint first
       };
     },
     async read(asked) {
       const messages = (await load())?.messages;
       if (messages === undefined) return null;
       try {
-        const answer = messages.inbox.read(asked);
+        const last = held().owner;
+        const owner = last?.id === asked.owner && last !== undefined ? last : { id: asked.owner, since: last === undefined ? 0 : now() };
+        keep({ ...held(), owner });
+        const answer = messages.inbox.read({ repliesFrom: asked.owner === null ? Number.POSITIVE_INFINITY : owner.since });
         took(answer);
         return { mark: held().mark, records: answer.records };
       } catch (error) {
@@ -162,9 +189,14 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
         return null;
       }
     },
-    saw: (names) => act((messages) => messages.inbox.saw(names)),
-    replied: (reply) => act((messages) => messages.inbox.replied(reply)),
-    spineState: () => follow(),
+    saw: (names, holds) => act((messages) => (holds() ? messages.inbox.saw(names) : null)),
+    replied: async (reply) => (await act((messages) => (messages.inbox.replied(reply), true))) !== null,
+    spineState: (state) => {
+      if (state !== 'releasing') follow(); // followed until its last look (`spineSettled`)
+    },
+    spineSettled: (from) => {
+      if (attached?.root === from) finish();
+    },
   };
 }
 
@@ -183,7 +215,7 @@ export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure
   if (said) on = value === '1';
   else if (INBOX_STORE_DEFAULT_ON) on = true;
   else if (existsSync(marker)) on = false;
-  else return { extras: {}, spineState: () => {} };
+  else return { extras: {}, spineState: () => {}, spineSettled: () => {} };
   if (on) {
     // Fail closed: a kind that synced with no marker would be handed nothing at a later start with the variable unset,
     // and the hub would keep this machine's messages, deaf to every removal, until its thirty days of silence
@@ -194,6 +226,6 @@ export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure
       on = false;
     }
   }
-  const { spineState, ...source } = inboxSource({ ensure: own.spine.ensure, root: own.spine.root, file: join(own.profile, INBOX_MARK_FILE), log });
-  return { extras: { inbox: { on, source, door: wordsDoor(own.spine) } }, spineState };
+  const { spineState, spineSettled, ...source } = inboxSource({ ensure: own.spine.ensure, root: own.spine.root, file: join(own.profile, INBOX_MARK_FILE), log });
+  return { extras: { inbox: { on, source, door: wordsDoor(own.spine) } }, spineState, spineSettled };
 }

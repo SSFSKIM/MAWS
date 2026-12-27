@@ -1238,7 +1238,7 @@ describe('RW1: a Stop bound to what its window showed', () => {
     await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: a.id } });
     expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
     // null is "no turn was open", not "whatever turn runs now"
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject({ ipcError: { message: 'that turn started just as you pressed Stop; press it again', issues: { refusal: 'stale-stop' } } });
     expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
   });
 
@@ -1321,6 +1321,36 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await t.session.exited;
   });
 
+  // RW6: Stop pressed right after Send. The turn that opens while the Stop is taken is the message's own, which it names no
+  // other way; a turn the engine opened by itself is not
+  it.each([['the message’s own', true], ['another', false]] as const)('pressed on a message not yet started, stops the turn that opens meanwhile only when it is %s', async (_which, own) => {
+    const store = new MemorySessionStateStore();
+    const t = setup({ session: { store }, responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }) });
+    await t.session.start();
+    const sent = await t.session.send('go');
+    expect(t.session.status().turn).toBeNull();
+    let release!: () => void;
+    const saving = new Promise<void>((resolve) => (release = resolve));
+    const save = store.saveQueue.bind(store);
+    store.saveQueue = async (id, queue) => {
+      if (queue.paused) await saving; // the Stop's pause, saved, held
+      await save(id, queue);
+    };
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } }).then(() => 'stopped', (error: unknown) => error);
+    await flush();
+    t.transport.push(own
+      ? { type: 'command_lifecycle', command_uuid: sent.messageUuid, state: 'started', uuid: 'lc-a', session_id: 's' }
+      : { type: 'system', subtype: 'init', cwd: '/w', session_id: 's', model: 'm', permissionMode: 'default', tools: [], slash_commands: [], mcp_servers: [], claude_code_version: '2.1.283' });
+    await flush();
+    expect(t.session.status().turn).not.toBeNull();
+    release();
+    if (own) expect(await stopping).toBe('stopped');
+    else expect(await stopping).toMatchObject(STALE);
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(own ? 1 : 0);
+    t.transport.exit(0);
+    await t.session.exited;
+  });
+
   it('refuses, writing nothing, while a write is in flight and the engine’s output waits unread behind it', async () => {
     let release: (() => void) | null = null;
     let holding = false;
@@ -1347,6 +1377,30 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     expect(await stopping).toMatchObject(STALE);
     await flush();
     expect(t.session.status().turn?.id).not.toBe(a.id);
+    t.transport.exit(0);
+    await t.session.exited;
+  });
+
+  // RW6: a person presses Stop just as their steer goes out: refused, it told them that a turn still running had ended
+  it('waits for a write in flight, and stops the turn it finds still running', async () => {
+    let release: (() => void) | null = null;
+    let holding = false;
+    const t = setup({
+      transport: { holdWrite: (frame) => (holding && frame.type === 'user' ? new Promise<void>((done) => (release = done)) : null) },
+      responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }),
+    });
+    await t.session.start();
+    const a = await turn(t, 'turn A', 'lc-a');
+    holding = true;
+    const steering = t.session.steer('also this', { priority: 'next' });
+    await flush();
+    const stopping = t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } }).then(() => 'stopped', (error: unknown) => error);
+    for (let i = 0; i < 10; i += 1) await flush();
+    expect(t.transport.requestsOf('interrupt')).toEqual([]);
+    release!();
+    await steering;
+    expect(await stopping).toBe('stopped');
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
     t.transport.exit(0);
     await t.session.exited;
   });
@@ -1397,7 +1451,7 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await t.session.exited;
   });
 
-  it('trusts no turn across a gap in the engine’s output until a fresh turn starts', async () => {
+  it('trusts no turn across a gap in the engine’s output until a fresh turn starts, for a Stop over a link', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'maws-rw6-gap-'));
     const t = setup({ transport: { holder: HOLDER }, session: { journal: new JournalWriter(dir, 'L1', { maxBytes: JOURNAL_MAX_BYTES }) }, responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }) });
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -1406,14 +1460,16 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     t.transport.pushProblem({ kind: 'host_gap', message: 'records lost', length: 0, typeGuess: null, gap: { holderId: 'L-host', fence: 2, frontier: 5, firstSeq: 9, lostFrom: 6 } });
     await flush();
     expect(t.session.status().turn?.id).toBe(a.id); // the status still names A, which may have ended in the gap
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: a.id } })).rejects.toMatchObject(STALE);
     expect(t.transport.requestsOf('interrupt')).toEqual([]);
+    await t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } }); // this Mac's own window's: nothing else could stop it
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
     end(t, a.messageUuid);
     await flush();
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
     const b = await turn(t, 'turn B', 'lc-b');
-    await t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: b.id } });
-    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
+    await t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: b.id } });
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
     t.transport.exit(0);
     await t.session.exited;
   });

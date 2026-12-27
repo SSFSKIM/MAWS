@@ -17,7 +17,7 @@ export const SHEET_WORDS = {
   rest: (n: number) => `${n} more after this`, // Send's rest: confirmed drafts past one Send's fifty inbox lines
   sendAgain: 'Send again', // a Send that failed, or whose answer never came: the same inbox lines again
   notSent: 'Not sent.', // beside Send again, the door's reason under it
-  unsure: (why: string) => `${sentence(why)} Sending again is safe.`, // own (H8), in place of the two above: a Send its Mac may have taken, `why` being "‹Mac› took the request but hasn’t confirmed it"
+  unsure: (why: string) => `${sentence(why)} Sending again is safe.`, // own (H8), in place of the two above: a Send its Mac may have taken, `why` being "‹Mac› hasn’t confirmed this yet"
   notSentNote: (reason: string) => `Not sent: ${reason}`, // a Send the door refused: its hold released, its drafts kept
   placeholder: 'Type your own answer',
   // The question sheet's C11 (the composite's §8): the session's previous questions. The line is the owner's; the rest

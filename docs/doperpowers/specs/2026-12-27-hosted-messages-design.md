@@ -10,7 +10,7 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 
 - [x] (2026-12-27) Approved by the owner; this document written.
 - [x] (2026-12-27) One architectural review (nine findings, all taken). A reply goes by sminos's words door with its proof and not by the local send; a mark names messages and never a time; records are of one day, lapse by their oldest message and keep words apart; reply words stay their writer's; the Mac's half is accepted on the real endpoint.
-- [ ] The kind, on each Mac.
+- [x] (2026-12-27) The kind, on each machine: built, off by default (`MAWS_INBOX_STORE`), reviewed twice at high; acceptance 6 to 11 on CI (`test/endpoint/inbox-store.local.test.ts`).
 - [ ] The page.
 - [ ] Staging, with a real Mac.
 - [ ] Production, and the kind on by default in an app build.
@@ -49,7 +49,7 @@ One too large for a record is split, so that no record is ever sent as a stub. A
 *Why two:* the owner's Mac holds about 7,200 entries and 9 MB of text for 30 days. A read mark must not send words again, and the page must list and count without fetching them. That Mac comes to some 190 heads and 820 text records, against the store's 2,500 a list.
 
 - **A message's name** is made from the journal's `src`, never from the journal's row number: numbers start again if a Mac's index is rebuilt. A name says which message is marked. It never decides where words go (section 3).
-- **Whose:** the machine's owners (`whose: machine`), as the local page is. *Why:* it is the Mac owner's reading, and a session that ended has no owners on record while its messages still count. Every session's messages are sent, private ones among them (the store's F3). **Reply words are the replier's alone** (the store's section 11, Fleet View's R39), and the Mac keeps no word of who wrote one: so a machine with more than one owner sends its replies' times and states and no words of them.
+- **Whose:** the machine's owners (`whose: machine`), as the local page is. *Why:* it is the Mac owner's reading, and a session that ended has no owners on record while its messages still count. Every session's messages are sent, private ones among them (the store's F3). **Reply words are the replier's alone** (the store's section 11, Fleet View's R39), and the Mac keeps no word of who wrote one: so a machine with more than one owner sends its replies' times and states and no words of them. A machine with one owner sends the words of the replies made since that owner has been its only one, as far as the machine saw it. Where words are held back the page shows the reply's time and state and says its words are on the machine.
 - **Lapse:** a record lapses 30 days after the *earliest* message in it, so nothing is at the hub past the 30 days the owner approved, the Mac off or on. While the Mac is on it sends the day again without what lapsed. While it is off, a day's last messages can go up to a day early. No receipt carries a message's or a reply's words.
 - **Bounds:** past the store's limit on a list, whole days are left out, oldest first, and the page says older messages are on the Mac.
 - No record asks for a notification.
@@ -61,13 +61,13 @@ Kind `inbox`, two acts.
 **`read`** names the messages the owner read, by name, and is aimed at the machine: an owner of the machine alone. "Mark all read" names every message the page's own list showed unread at the press, in as many presses as it takes; it never sends a time. *Why:* the Mac can hold unread messages the copy lacks (an older one sent again by sminos, a day left out), and a time would clear them unseen.
 
 - A mark is the fact that the owner saw a message. The Mac keeps it whatever the session's standing is then: one put away for its silence must not show the message unread again when it speaks. It never moves the owner's look at the session.
-- The receipt lists the names marked, so a page loaded after the hub dropped the press's lines still knows them.
+- The receipt lists the names the machine could mark (not one of a message it no longer has), so a page loaded after the hub dropped the press's lines still knows them.
 - The page counts a message read while a read press naming it is waiting, handed or applied, in every browser of the owner. A press refused, cancelled or expired takes away its own word alone.
 - A message can be marked, or answered, only once its own words are drawn. A place holder for words not yet fetched is never "seen".
 
 **`reply`** goes by the road H5 built and no other: the press's one line is the words door's (`src/shared/message-store/reply.ts`), and the Mac runs `sminos words act` with the press as its proof. It is **never** the local page's `sminos send`. *Why:* that send is a person's at the Mac. It carries no proof, so a browser removed while words are held would still have them delivered; and its key lives in the index, which can be rebuilt.
 
-- **Signed whole.** The line names the engine session the head showed, and its text is what the session will read: the quote and the owner's words (`replyWords`), made on the page. A session that has gone on or ended since is refused by sminos in its own words, and the page says so. Nothing is redirected.
+- **Signed whole.** The line names the engine session the head showed, and its text is what the session will read: the quote and the owner's words (`replyWords`), made on the page. A session that has gone on or ended since is refused by sminos in its own words, and the page says so. Nothing is redirected. A reply to a message the machine's journal no longer holds is still delivered, since the signed line holds the quote, the words and the session the owner saw; it only has no message to stand under there. A question that still waits is answered as a question and nowhere else, so the page offers no Reply on one its head shows open; the page's own rule is enough, as an answered question never opens again.
 - **Who may.** An owner of the machine who may also converse with that session; both are asked by `press-check.ts`, and again in the step the command starts.
 - **Once.** The door keeps each key and its first verdict, refusals among them, for 45 days, outside MAWS's index and the endpoint's own record. The page sends a press of unknown arrival again as the same signed press. New words, or a send after a refusal, are a new press.
 - **Held words are judged again** when sminos is about to hand them over (`press?`), which the endpoint must answer for this kind's presses with H5's kind off.
@@ -130,4 +130,11 @@ No notifications, phone layout work or install prompt beyond what the site has; 
 
 ## Outcomes & Retrospective
 
-*(Not yet.)*
+**The machine's half (2026-12-27).** Built as designed, with no change of the hub, the wire or the index's tables. What building it settled:
+
+- The kind is told what the page shows by a mark kept in a small file of the profile, not one that begins anew at each daemon start: a unit daemon starts again after each release of its spine, and would have loaded the spine it had just let go. The file is open while a spine is followed, so a daemon that died with one loaded begins a new mark. A machine nobody uses still loads its spine when messages reach thirty days, once an hour at most.
+- Messages leave the hub up to 75 minutes before their thirty days, on the hour, so that their day is there again without them before the hub drops it.
+- A reply is kept with the time the machine took it, not the press's: whether a held one was given to its session is read from what the session did since.
+- Both reviews' findings of weight were about order: a new index, a daemon that died, an endpoint that stops before the spine. What was left is in `docs/tech-debt-tracker.md` (#1295's rows) and in the pull request.
+
+**The page:** *(not yet.)*

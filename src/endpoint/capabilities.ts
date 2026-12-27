@@ -135,4 +135,9 @@ export const ENDPOINT_CAPABILITIES = [
   // {reason: 'service'}` until its next `ready`. A device takes a view as current only on a `ready`; one from an
   // endpoint that doesn't list it stays unverified, and acts as before.
   'rl2.ready-mark', // READY_MARK_CAPABILITY
+  // RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): to a device that listed it too
+  // (`Endpoint.ledgerNamesListed`), this endpoint tells the names of the machine's operation ledgers (`ledgers`,
+  // ledger-names.ts), and a `queried` that says `not-received` names the ledger that says it. A device takes that word of
+  // one that doesn't list it as it always did, and makes nothing further of it by itself.
+  'rl2.ledger-names', // LEDGER_NAMES
 ] as const;

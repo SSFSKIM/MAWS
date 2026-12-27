@@ -74,8 +74,11 @@ interface Entry extends BrokerItem {
   // RL2's request-bound answer: the journal row whose frame this item is, the row its
   // `*.requested` event's id names (`origin`); moved to the row of the same request sent again unchanged (the stream's
   // pending event is the latest), and null once it came again changed (`accept`) or arrived where no row is known, so no
-  // event is this item's. A bound answer is written only on the item of the event it names (`answer`'s `origin`).
+  // event is this item's. An answer over a link is claimed only on the item of the event it names (`boundOrigin`).
   origin: number | null;
+  // RW6: every row this same request arrived in, unchanged: an engine that sends it again (after an adoption) asks the same
+  // thing, whichever of its events the card drew; emptied once it came again changed
+  arrivals: Set<number>;
   // RL2's request-bound answer: restored by an adopter's fold and not yet listed by its re-initialize's answer nor sent
   // again, so the engine is not yet known to hold it (D49's `stale` is that answer's omission)
   unconfirmed?: boolean;
@@ -170,6 +173,13 @@ export class PermissionBroker {
     return entry.origin;
   }
 
+  // RW6: whether the event of journal row `row` shows what is pending under `requestId`. Weaker than `boundOrigin` in what
+  // it asks of the engine alone: this Mac's own card answers a restored item before the engine lists it, and clears a stale
+  // one (D49), as it did unbound.
+  shows(requestId: RequestId, row: number): boolean {
+    return this.items.get(requestId)?.arrivals.has(row) === true;
+  }
+
   retiredReason(requestId: RequestId): RetiredReason | null {
     return this.tombstones.get(requestId) ?? null;
   }
@@ -194,6 +204,7 @@ export class PermissionBroker {
     if (held !== undefined) {
       if (sameRequest(held.request.request, req.request)) return;
       held.origin = null;
+      held.arrivals.clear();
       if (held.unconfirmed !== true || held.attention.state !== 'pending' || held.answering) return;
     }
     const shaped = shapeOf(req);
@@ -208,6 +219,7 @@ export class PermissionBroker {
       },
       request: req, kind: shaped.kind, toolUseId: shaped.toolUseId, deliveredAt: null, confirmedAt: null, retiredReason: null, answering: false,
       origin: opts.origin ?? null,
+      arrivals: new Set(opts.origin === undefined ? [] : [opts.origin]),
       ...(opts.quiet === true || opts.holdMs !== undefined ? { quiet: true } : {}),
       ...(this.restoringAt !== null || opts.unconfirmed === true ? { unconfirmed: true } : {}),
     };
@@ -232,11 +244,11 @@ export class PermissionBroker {
   // item that is no longer pending (or has an answer in flight); `write_failed` leaves the item pending (a quiet one is
   // listed from then on). `preface`: meta rows journaled with the flushed answer, just before its row. RL2's
   // request-bound answer: `origin`, the journal row of the event a bound answer names, written only on an
-  // item whose `boundOrigin` it is (else `not_pending`, nothing written and no grant kept).
+  // item that event shows (`shows`; else `not_pending`, nothing written and no grant kept).
   async answer(requestId: RequestId, answer: RequestAnswer, opts: { preface?: Record<string, unknown>[]; origin?: number } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     const entry = this.items.get(requestId);
     if (!entry || entry.attention.state !== 'pending' || entry.answering) return 'not_pending';
-    if (opts.origin !== undefined && this.boundOrigin(requestId) !== opts.origin) return 'not_pending';
+    if (opts.origin !== undefined && !this.shows(requestId, opts.origin)) return 'not_pending';
     if (answerKindOf(entry.kind) !== answer.kind && !isQuestionSkip(entry.kind, answer)) throw new BrokerAnswerMismatch(`request ${requestId} is a ${entry.kind} request; a ${answer.kind} answer cannot resolve it`);
     if (entry.kind === 'dialog' && !DECLARED_DIALOG_KINDS.includes(String(entry.request.request.dialog_kind))) {
       throw new BrokerAnswerMismatch(`request ${requestId} asks for a "${String(entry.request.request.dialog_kind)}" dialog, which MAWS did not declare; it cannot be answered`);
@@ -299,6 +311,7 @@ export class PermissionBroker {
           if (sameRequest(redelivered.request.request, again.data.request)) {
             if (this.restoringAt === null) redelivered.stale = false; // D49: the engine delivered it again, so it holds it
             if (this.restoringAt === null && this.redeliveryAsked) delete redelivered.unconfirmed;
+            if (seq !== undefined) redelivered.arrivals.add(seq);
             redelivered.origin = seq ?? null; // RL2's request-bound answer: its event is the latest one sent for it
           } else this.accept(again.data, { origin: seq, unconfirmed: !this.redeliveryAsked }); // here, at its own row's event, whenever the session dispatches it
         }

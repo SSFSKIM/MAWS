@@ -5,7 +5,7 @@ import type { Db } from '../index/db';
 
 export interface KeptReply {
   key: string;
-  message: string; // the call or the origin the message is marked read by
+  message: string; // the call or the origin the message is marked read by, or its name (./inbox.ts) where it was not here as the reply was kept
   session: string; // the engine session it was sent to
   text: string;
   at: number;

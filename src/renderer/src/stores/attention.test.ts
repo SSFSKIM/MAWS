@@ -411,6 +411,7 @@ describe('a card’s delivery', () => {
     const send = store.getState().deliver(asked, ANSWERS);
     sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'No reply', issues: { unknown: 'timeout' } } });
     await send;
+    expect(store.getState().deliveries.get(asked.id), 'the card says it may have arrived').toMatchObject({ phase: 'failed', unsure: true });
     const retry = store.getState().deliver(asked, DENY);
     outcome('write_failed', 1);
     await retry;

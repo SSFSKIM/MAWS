@@ -158,7 +158,7 @@ export const HostOpResultSchema = z.union([z.strictObject({ ok: z.literal(true),
 export const HostOpOutputSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('done'), result: HostOpResultSchema, ledger: z.string().optional() }),
   z.strictObject({ state: z.literal('refused'), reason: z.string(), ledger: z.string().optional() }), // `ledger` on any state: why the ledger is closed
-  z.strictObject({ state: z.literal('in-progress'), ledger: z.string().optional() }),
+  z.strictObject({ state: z.literal('in-progress'), ledger: z.string().optional() }), // RW6: with `ledger`, it ran and its result could not be kept
 ]);
 export const HostOpQueryOutputSchema = z.strictObject({
   state: z.enum(['done', 'in-progress', 'not-received', 'expired', 'unavailable']),
@@ -169,6 +169,7 @@ export const HostOpQueryOutputSchema = z.strictObject({
   target: z.string().nullable().optional(), // the appSessionId the op acts on; P5 O7 M5a: a host.artifactOp's `artifact:` target
   name: z.string().optional(), // the command it ran
   ledger: z.string().optional(), // on any state: why the ledger is closed (op-ledger.ts's word)
+  ledgerName: z.string().optional(), // RW6: on `not-received`, the name of the ledger that says it
 });
 
 const host = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'engine-host' as const });

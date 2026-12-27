@@ -1210,9 +1210,9 @@ describe('what only one channel holds', () => {
     await settle();
     expect(h.channels).toHaveLength(2);
     const next = h.last();
-    // the plain act resealed; nothing of the lease act on the next channel
-    expect((next.of('act') as unknown as Array<{ action: { opId: string } }>).map((m) => m.action.opId)).toEqual([plain.opId]);
-    expect(next.of('query')).toEqual([]);
+    // the plain act asked about; nothing of the lease act on the next channel
+    expect(next.of('act')).toEqual([]);
+    expect((next.of('query') as unknown as Array<{ opId: string }>).map((m) => m.opId)).toEqual([plain.opId]);
   });
 });
 
@@ -2112,26 +2112,6 @@ describe('the winner stays', () => {
     await settle();
     expect(h.link.carrier()).toBe('direct');
     expect(relayChannel.closedWith).toBe('closed');
-  });
-
-  it('an act sent again on the relay after a loss holds the link there until its answer', async () => {
-    const h = await onRelay();
-    h.window.answer(HUB);
-    await settle();
-    const act = h.link.act({ action: 'endpoint.state', args: {} });
-    h.last().end('carrier');
-    await settle();
-    h.window.answer(HUB);
-    await settle();
-    const relayChannel = h.last();
-    expect([relayChannel.carrier, relayChannel.of('act').length]).toEqual(['relay', 1]);
-    h.window.answer(DIRECT);
-    await after(5_000);
-    expect(h.link.carrier()).toBe('relay');
-    relayChannel.deliver({ t: 'done', opId: act.opId, outcome: { state: 'done', result: null } });
-    await after(500);
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
   });
 
   it('a terminal moves at a quiet moment: not before its opening’s output, while it prints, nor before its input is taken', async () => {

@@ -32,7 +32,7 @@ export type FakeReply = { status: number; body: unknown } | { drop: true };
 // The mod's report of the main loop's permission mode (doperpowers `bridge.tsx` `observeMode`): the engine's word, when
 // the mod read it (epoch ms) and the event it came in.
 export type FakeMode = { mode: string; at: number; from: string };
-export type FakeRaised = { request: string; tool: string; input: Record<string, unknown>; agentId?: string | null; deadline?: number; async?: true; toolUseId?: string; suggestions?: unknown[]; truncated?: true };
+export type FakeRaised = { request: string; tool: string; input: Record<string, unknown>; agentId?: string | null; deadline?: number; async?: true; toolUseId?: string; suggestions?: unknown[]; truncated?: true; appearance?: string /* RW6: a newer sminos's id of this raise */ };
 
 export interface FakeBridgeOptions {
   home: string;

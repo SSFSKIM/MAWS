@@ -374,7 +374,8 @@ export class MessageQueue {
   // end met under it is not pinned; otherwise it ends only as an empty one does. What a cancel already took is not undone
   // or re-sent: a steer held into the app queue, however late its cancel was answered, keeps the pause, as a plain Stop's
   // hold does, and a host steer withdrawn stays withdrawn.
-  async stop<T>(opts: { hold: boolean; stands?: (phase: StopPhase) => void }, interrupt: () => Promise<T>): Promise<T> {
+  // RW6: `settled`, awaited before that last asking: a bound Stop's wait for output received and not yet read.
+  async stop<T>(opts: { hold: boolean; stands?: (phase: StopPhase) => void; settled?: () => Promise<void> }, interrupt: () => Promise<T>): Promise<T> {
     this.stopping++;
     let endsAtRequest: number | null = null; // set once the interrupt is to be written
     let paused = false;
@@ -391,6 +392,7 @@ export class MessageQueue {
       if (opts.hold) await this.holdSteers(opts.stands);
       opts.stands?.('held');
       await this.withdrawHostSteers(opts.stands); // the question sheet's C5, M4: every Stop, whatever its options
+      if (opts.settled !== undefined) await opts.settled();
       opts.stands?.('write');
       this.provisional = false;
       endsAtRequest = this.turnEnds;
