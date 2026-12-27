@@ -5,13 +5,14 @@
 // storage that this window did not make (another tab's, or this one's before a reload): C3's sheet offers such a Send
 // again at once, since this window will hear no answer to it, so while it is younger than 35 seconds (the door's own
 // limit is 30) the page says it is being sent; after that it is offered again under the same keys, which the door makes
-// the same act. The band speaks once a second has passed without a connection, so a load does not flash it.
+// the same act. The band speaks once five seconds have passed without a connection, so neither a load nor a connection
+// made again at once (the tab was away, the daemon was restarted) flashes it; Send says at once that it cannot.
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import { SEND, VIEWS } from './copy';
 import type { Connection } from './live';
 
 export const BEING_SENT_MS = 35_000;
-export const BAND_AFTER_MS = 1_000;
+export const BAND_AFTER_MS = 5_000;
 
 export function sendUnavailable(input: { connection: Connection; fresh: boolean; door: DoorState | null; elsewhereSince: number | null; now: number }): { text: string | null; until: number | null } {
   const { connection, fresh, door, elsewhereSince, now } = input;
