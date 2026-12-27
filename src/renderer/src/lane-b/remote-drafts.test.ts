@@ -3,9 +3,9 @@
 // member's draft it is saved there, one save of a session after another, each on top of the draft it replaces (M6a's
 // branch review, F1), and loads back after a relaunch; where it doesn't (`not-offered`), this run's memory keeps it
 // exactly as before (`rememberingRemoteDrafts`).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { Draft } from '@shared/ipc/schema/session';
+import { STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -14,8 +14,9 @@ import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
 import { draftStore } from '../test-support/attach';
-import { dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
+import { checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
 import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
+import { followIntents, resetIntents } from '../stores/intents';
 import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 
@@ -436,5 +437,74 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     await save(null);
     expect(kept()).toBe('theirs');
     expect(said()).toEqual([]); // nothing of this window's is left to say it of
+  });
+});
+
+// RW6 (docs/doperpowers/specs/2026-12-27-rw6-intent-report.md, "Where the words are"): a message's record names the stored
+// version its words are, and lets go of it only once the store has said of that very one that it is gone.
+describe('a stored draft that is a message’s words', () => {
+  const [ONE, TWO] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'] as const;
+  let fake: FakeClient;
+  let off: () => void;
+  let kept: Draft | null;
+  beforeEach(() => {
+    resetIntents();
+    kept = null;
+    fake = fakeClient({ 'session.drafts.get': () => kept });
+    off = followIntents(fake.client);
+  });
+  afterEach(() => off());
+  const named = (id: string) => fake.intents.intents.get(id)?.draft;
+
+  // the defect: the version is let go of as the save sets out; it fails, and the next box takes a sent message for a draft
+  it('is no draft again when a save over it fails', async () => {
+    kept = draft('sent already');
+    fake.intents.add({ id: ONE, to: REMOTE, stands: 'unknown', text: 'sent already', draft: kept.updatedAt });
+    const port = portOf(fake);
+    port.took?.((await port.load()) as Draft | null);
+    void port.save(draft('typed since'));
+    await flush();
+    await fake.fail('session.drafts.set', 'Not sent: mini is offline', 'host_unavailable');
+    await flush();
+    relaunch();
+    expect(await portOf(fake).load()).toBeNull();
+    expect(named(ONE)).toBe(kept.updatedAt);
+  });
+
+  // the defect: the late answer about one message's draft lets go of the next one's too, whose save then comes back as a draft
+  it('of one message, found replaced, leaves another message its own', async () => {
+    fake.intents.add({ id: ONE, to: REMOTE, stands: 'landed', draft: 'v-1' });
+    fake.intents.add({ id: TWO, to: REMOTE, stands: 'out', text: 'the next', draft: 'v-2' });
+    void clearDraftVersion(fake.client, REMOTE, 'v-1');
+    await flush();
+    await fake.fail('session.drafts.set', STALE_DRAFT_WORDS);
+    await flush();
+    expect([named(ONE) ?? null, named(TWO)]).toEqual([null, 'v-2']);
+  });
+
+  // the defect: the files of a sent message, too large for its machine and so kept here, are a draft again once it is cleared
+  it('takes what this window alone kept of it along', async () => {
+    const pdf = { id: 'a1', kind: 'document', name: 'paper.pdf', mediaType: 'application/pdf', bytes: 3 * 1024 * 1024, data: 'A'.repeat(4 * 1024 * 1024), persisted: true };
+    const whole = draft('read this');
+    const port = portOf(fake);
+    void port.save({ ...whole, doc: { ...(whole.doc as object), attrs: { attachments: [pdf] } } });
+    await flush();
+    await fake.reply('session.drafts.set', undefined);
+    await flush();
+    expect(unsavedRemoteDraft(REMOTE)).toBeDefined();
+    void clearDraftVersion(fake.client, REMOTE, whole.updatedAt);
+    await flush();
+    await fake.reply('session.drafts.set', undefined);
+    await flush();
+    expect(await port.load()).toBeNull();
+  });
+
+  // the defect: another device has saved over it, and a quit lets words go that only main still has
+  it('is not said to be stored any more once the store keeps another device’s', async () => {
+    const mine = draft('on its way');
+    kept = draft('theirs');
+    fake.intents.add({ id: ONE, to: REMOTE, stands: 'out', text: 'on its way', draft: mine.updatedAt });
+    await checkKept(fake.client, REMOTE);
+    expect(fake.invoked('intent.words')).toEqual([{ id: ONE, of: mine.updatedAt, stored: false }]);
   });
 });

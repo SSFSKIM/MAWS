@@ -3,7 +3,6 @@
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { ContentBlock } from '@shared/graph/events';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ComposerDoc } from '../composer/editor/doc';
 import { serializeDraft } from '../composer/editor/serialize';
@@ -44,7 +43,7 @@ export function contentWords(content: SendContent, options: HumanPromptOptions):
  */
 export function wordsIn({ text, doc }: Pick<Intent, 'text' | 'doc'>): IntentDoc | null {
   if (text === null) return null;
-  return doc == null ? { from: 'content', content: neutraliseGrant(text), options: { origin: 'reply', when: 'after' } } : (doc as IntentDoc);
+  return doc == null ? { from: 'content', content: text, options: { origin: 'reply', when: 'after' } } : (doc as IntentDoc);
 }
 
 /** What a plain field held as it sent these words; null for anything else (files, one of MAWS's forms, a grant, a box's own document), which only a box can take back. */

@@ -109,7 +109,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
       if (held.draft === null || box === undefined || left.doc.from !== 'box') return void tellWords(client, id, { ...left });
       // the record names the version before it is stored: no box may take it for a draft meanwhile
       const version = new Date().toISOString();
-      void tellWords(client, id, { draft: version, stored: false, ...left });
+      void tellWords(client, id, { of: held.draft, draft: version, stored: false, ...left });
       box.keep(left.doc.doc, version);
     },
     async send(name, asked) {
