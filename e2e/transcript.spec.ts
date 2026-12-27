@@ -2011,6 +2011,11 @@ test('a long session opens at its latest work: what is above says it is loading,
         await page.mouse.wheel(0, -20_000);
       };
       await up();
+      await expect(async () => { // a scroll at the top asks again, so it is let settle before the reads are held
+        const n = await asked();
+        await page.waitForTimeout(300);
+        expect(await asked()).toBe(n);
+      }).toPass();
       await expect(line).toHaveText(/Earlier work didn’t load/);
       await content('hold');
       const before = await asked();
