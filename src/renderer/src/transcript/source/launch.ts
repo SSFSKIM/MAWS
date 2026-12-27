@@ -3,6 +3,8 @@
 // was cut, the way a transcript's older pages are read: the newest first, about 1 MB at a time, as the reader reaches
 // the top, and through the launch's first row on into the transcript's own pages (`HistoryPager`). What it has read
 // takes the light events' place in the store by id (`onContent`; reduce.ts `replaceEvents`), so nothing is hydrated again.
+// The first of these reads was made with the opening itself (`session.recentContent`; main holds another machine's answer),
+// so that a first screen of a few lines fills without another exchange, and is taken once what came first is painted.
 //
 // What was opened, and what came of the launch since where that could not be told an event at a time, is handed to it
 // (`opened`, `goesOn`) by the source, which hears both in their place among the session's events (lane-b/open-launch.ts).
@@ -16,23 +18,27 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { liveEventIdOf } from '@shared/graph/event-id';
-import { isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+import { CONTENT_STEP, isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
 import type { HistoryPager } from './older';
 import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './types';
 
-/** How much content one step back asks for, and the most of a running turn read ahead of the reader. */
-export const CONTENT_STEP = 1024 * 1024;
-
 /** The whole events after `after` up to `through`, whole rows within `maxBytes`; null when the launch is not there any more. */
 export type ReadContent = (range: { launchId: string; after: number; through: number; maxBytes: number }) => Promise<ContentPage | null>;
+
+/** The newest of what an opening leaves light, asked with it: null where there is none, or the host doesn't know the read. */
+export type ReadRecent = () => Promise<{ launchId: string; page: ContentPage } | null>;
 
 /** How many steps of what came while nobody could be told of it are read without being asked for: the reader had come that far. */
 const MISSED_STEPS = 4;
 
 const STALE = Symbol('the launch was opened again');
+
+/** The longest that what was asked with the opening waits for the opening to be on screen: a hidden window draws nothing. */
+const DRAWN_WAIT_MS = 1_000;
+const DRAWN = { wait: Promise.resolve(), now() {} };
 
 export class LaunchPages implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
@@ -46,6 +52,9 @@ export class LaunchPages implements OlderPages {
   private steps = 0; // and how many more reads that may take
   private kept: { launchId: string; events: Map<EventId, SessionEvent> } | null = null; // what was read of the launch, for the key opened again
   private unreadable: string | null = null; // the launch whose journal could not be read: it opens as one with no light form
+  private recent = false; // the newest of it is still to be taken: it was asked with the opening
+  private drawn: { wait: Promise<void>; now(): void } = DRAWN; // what was opened is on screen (`ahead`), or was long to come
+  private early = 0; // about the bytes that taking it brought, which count for what is read ahead of the reader
   private generation = 0;
   private reads: Promise<unknown> = Promise.resolve(); // one read at a time
   private loading = 0; // the reads asked for that bring rows
@@ -57,6 +66,7 @@ export class LaunchPages implements OlderPages {
     private readonly pager: HistoryPager,
     private readonly read: ReadContent,
     private readonly step = CONTENT_STEP,
+    private readonly readRecent: ReadRecent | null = null,
   ) {
     pager.state.subscribe(() => this.tell());
   }
@@ -72,6 +82,8 @@ export class LaunchPages implements OlderPages {
     this.tools = new Map();
     this.parts = [];
     this.missed = new Set();
+    this.recent = false;
+    this.drawn.now();
     this.loading = 0;
     this.failed = null;
     this.tell();
@@ -86,7 +98,17 @@ export class LaunchPages implements OlderPages {
     if (launchId === this.unreadable) return null;
     this.launchId = launchId;
     if (this.kept?.launchId !== launchId) this.kept = { launchId, events: new Map() };
-    return this.taken(opening);
+    const events = this.taken(opening);
+    this.recent = this.readRecent !== null && this.unread.size > 0 && this.kept.events.size === 0;
+    this.early = 0;
+    this.drawn.now();
+    if (this.recent) {
+      let now = () => {};
+      const wait = new Promise<void>((resolve) => (now = resolve));
+      const late = setTimeout(now, DRAWN_WAIT_MS);
+      this.drawn = { wait, now: () => (clearTimeout(late), now()) };
+    }
+    return events;
   }
 
   /** What came of the launch after what the key holds, as `opened` gives it; null when the key holds another, or one that was not opened so. */
@@ -142,19 +164,29 @@ export class LaunchPages implements OlderPages {
 
   loadOlder(): void {
     if (this.unread.size === 0) return this.pager.loadOlder();
-    if (this.loading === 0) void this.bring(() => this.newest([...this.unread.values()]));
+    if (this.loading > 0) return;
+    void this.bring(async () => {
+      if (!(await this.takeRecent())) await this.newest([...this.unread.values()]);
+    });
   }
 
   /**
-   * What of `ids` is not whole, ahead of the reader: the newest of it that one step has room for, in one read, and the
-   * heads that fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said:
-   * nobody asked, and the reader's own step asks again.
+   * What was opened is on screen. What was asked with it is given as soon as it is here; then what of `ids` is not
+   * whole, ahead of the reader: the newest of it that one step has room for beside that, in one read, and the heads that
+   * fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said: nobody
+   * asked, and the reader's own step asks again.
    */
   ahead(ids: ReadonlySet<EventId>): void {
+    this.drawn.now();
+    if (this.recent) {
+      void this.bring(async () => void (await this.takeRecent()), false).then((outcome) => outcome === 'read' && this.ahead(ids));
+      return;
+    }
+    if (ids.size === 0) return;
     void this.bring(async () => {
       const part = this.partOf([...this.unread.values()].findLast((event) => ids.has(event.id)));
       const unread = [...this.unread.values()].filter((event) => ids.has(event.id) && this.partOf(event) === part);
-      let room = this.step * 0.8; // of a guess at their size; the read's own bound is the step
+      let room = this.step * 0.8 - this.early; // of a guess at their size; the read's own bound is the step
       const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
       if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
       if (fits.length < unread.length) return;
@@ -164,6 +196,23 @@ export class LaunchPages implements OlderPages {
         this.take((await this.page(seq - 1, seq, this.step)).events);
       }
     }, false);
+  }
+
+  /** The newest of the content, which a short first screen needs next, and which must not delay that. Whether it brought any. */
+  private async takeRecent(): Promise<boolean> {
+    if (!this.recent) return false;
+    this.recent = false;
+    const { generation } = this;
+    await this.drawn.wait;
+    if (generation !== this.generation) throw STALE;
+    const answer = await this.readRecent!();
+    if (generation !== this.generation) throw STALE;
+    if (answer?.launchId !== this.launchId) return false;
+    const before = this.unread.size;
+    const cut = answer.page.events.flatMap(({ id }) => this.unread.get(id) ?? this.heads.get(id) ?? []);
+    this.early = cut.reduce((bytes, event) => bytes + bytesOf(event), 0);
+    this.take(answer.page.events);
+    return this.unread.size < before;
   }
 
   async whole(ids: Iterable<EventId>): Promise<WholeResult> {
@@ -353,4 +402,7 @@ export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invok
     if (result.ok) return result.value.page;
     if (result.error.code === 'unknown_command') return null; // an engine host of an older build took the session over: it opens as one does there
     throw new Error(result.error.message);
+  }, CONTENT_STEP, async () => {
+    const result = await client.invoke('session.recentContent', { appSessionId, maxBytes: CONTENT_STEP });
+    return result.ok ? result.value.recent : null; // the reader's own step asks as ever
   });

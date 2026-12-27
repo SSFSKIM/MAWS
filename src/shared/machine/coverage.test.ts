@@ -201,6 +201,8 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'events.session.opened.rows[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
   'commands.session.content.output.page.events[]<kind=question.answered>.answers': ANSWERS,
   'commands.session.content.output.page.events[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
+  'commands.session.recentContent.output.recent.page.events[]<kind=question.answered>.answers': ANSWERS,
+  'commands.session.recentContent.output.recent.page.events[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
   'commands.session.getSettings.output.effective': ENGINE_JSON,
   'commands.session.getSettings.output.applied': ENGINE_JSON,
   'commands.session.getUsage.output.session.model_usage': MODEL_USAGE,

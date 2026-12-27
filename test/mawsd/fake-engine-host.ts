@@ -7,7 +7,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { contentOf, openingOf } from '../support/launch-window'; // RW5
+import { contentOf, openingOf, recentOf } from '../support/launch-window'; // RW5
 
 export type HostSession = {
   appSessionId: string;
@@ -164,7 +164,7 @@ export class FakeEngineHost {
     const { appSessionId, afterSeq, limit } = (input ?? {}) as { appSessionId?: string; afterSeq?: number | null; limit?: number | null };
     const s = appSessionId === undefined ? undefined : this.sessions.get(appSessionId);
     if (s === undefined) return no;
-    if (!this.light && (name === 'session.opening' || name === 'session.content')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
+    if (!this.light && (name === 'session.opening' || name === 'session.content' || name === 'session.recentContent')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));
@@ -180,6 +180,8 @@ export class FakeEngineHost {
         return ok({ opening: openingOf(s.launchId, s.rows, (input as { after?: { launchId: string; seq: number; idx: number } }).after) });
       case 'session.content':
         return ok({ page: (input as { launchId: string }).launchId === s.launchId ? contentOf(s.rows, input as { after: number | null; through: number; maxBytes: number }) : null });
+      case 'session.recentContent':
+        return ok({ recent: recentOf(s.launchId, s.rows, (input as { maxBytes: number }).maxBytes) });
       default:
         return { t: 'res', id: 'x', ok: false, error: { code: 'unknown_command', message: name } };
     }

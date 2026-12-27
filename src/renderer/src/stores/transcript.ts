@@ -401,9 +401,10 @@ export const RETURN_HOLD_MS = 1_000;
 export const RUNNING_HOLD_MS = 200;
 // Drawn rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
 const FILLS_A_PANE = 60;
-// RW5: after the frame that draws what is there, when the page has nothing better to do, or soon
+// RW5: after the frame that draws what is there, when the page has nothing better to do, or soon. The next frame may come
+// before the rows are committed and placed, so it is the one after.
 const whenIdle = (run: () => void): void => {
-  requestAnimationFrame(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 500 }) : setTimeout(run, 0)));
+  requestAnimationFrame(() => requestAnimationFrame(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 500 }) : setTimeout(run, 0))));
 };
 
 /**
@@ -511,6 +512,7 @@ export function createTranscriptStore() {
         attached.holdingSince ??= performance.now();
         const since = attached.holdingSince;
         older.loadOlder();
+        older.ahead?.(new Set()); // RW5: the rows drawn before stay on screen meanwhile, so it waits for no paint
         return new Promise((resolve) => {
           const look = (waited = performance.now() - since) => {
             const bound = staged !== null && staged.current !== null ? RUNNING_HOLD_MS : RETURN_HOLD_MS;
@@ -571,7 +573,8 @@ export function createTranscriptStore() {
       return attached.settled;
     };
     // RW5: of a key that opened light, what the person will want next: the text of a prompt that waits for its turn, at
-    // once, since the queue shows it and hands it back; and once what is there is painted, the running turn's content.
+    // once, since the queue shows it and hands it back; and once what is there is painted, the newest of the content, which
+    // was asked with the opening, and the running turn's.
     const readAhead = (key: string, attached: Attached) => {
       const { older } = attached.source;
       const light = (which: (state: TranscriptState) => readonly TurnId[]) => {
@@ -583,8 +586,7 @@ export function createTranscriptStore() {
       if (waiting.size > 0) void older.whole(waiting);
       whenIdle(() => {
         if (attachments.get(key) !== attached || entry(key)?.phase !== 'live') return;
-        const running = light((state) => (state.current === null ? [] : [state.current]));
-        if (running.size > 0) older.ahead!(running);
+        older.ahead!(light((state) => (state.current === null ? [] : [state.current])));
       });
     };
     // What the source's newest window carried of its older history's cron calls, taken with the history it answered:
