@@ -578,6 +578,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     holds: (machine, app) => machines.get(machine)?.lanes.get(app)?.open === true, // a lane a tab holds, not one a send keeps
     log: deps.log,
   });
+  const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
   const checkout = createRemoteCheckout({
     remote: deps.remote,
     emit: deps.emit,
@@ -598,8 +599,16 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     },
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
     stated(machine, app, payload) {
-      const terminal = terminals.sessionOf(machine, app);
-      if (terminal !== null) deps.stated?.fed(machine, terminal, 'A', payload);
+      // a terminal's under the name its windows use, and taken back there whatever its record is now
+      const key = `${machine}\n${app}`;
+      const before = statedAs.get(key) ?? null;
+      const terminal = payload === null ? null : terminals.sessionOf(machine, app);
+      if (before !== null && before !== terminal) deps.stated?.fed(machine, before, 'A', null);
+      if (terminal === null) statedAs.delete(key);
+      else {
+        statedAs.set(key, terminal);
+        deps.stated?.fed(machine, terminal, 'A', payload);
+      }
       deps.stated?.fed(machine, app, 'B', payload);
     },
     log: deps.log,
@@ -753,7 +762,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           deps.emit(on, name, payload);
           if (name === 'session.status') {
             const { status } = payload as EventPayload<'session.status'>;
-            Object.assign(stream, { conversation: status.conversation, launch: status.launchId });
+            Object.assign(stream, { conversation: status.conversation, launch: status.process === 'exited' ? null : status.launchId });
             deps.stated?.streamed(machine, app, { ...stream });
           } else if (name === 'remote.view') {
             const { view } = payload as EventPayload<'remote.view'>;

@@ -31,18 +31,19 @@ async function lab({ peers = PEERS, terminal = false } = {}) {
   const remote = (machine: MachineRef) => (machine === MINI ? link : null);
   const stated = createStatedSessions({ remote, log: () => {} });
   const changes: string[] = [];
+  const lanes = new Map<string, 'A' | 'B'>();
   stated.onChange((_machine, session) => void changes.push(session));
   const laneB = createRemoteLaneB({
     local: LOCAL, stated, remote, onRemote: () => () => {}, emit: () => {}, log: () => {},
     layout: { get: (key) => (key === 'main.tabs' ? tabs : null) as never, onChange: () => () => {} },
-    laneOf: () => (terminal ? 'A' : 'B'),
+    laneOf: (_machine, session) => lanes.get(session) ?? (terminal ? 'A' : 'B'),
   });
   const laneA = createRemoteLaneA({ local: LOCAL, stated, emit: () => {}, log: () => {} });
   await vi.advanceTimersByTimeAsync(0);
   const sub = (feed: string | undefined): FakeSub => link.open().find((s) => s.request.feed === feed && s.request.session !== undefined)!;
   let seq = 0;
   return {
-    link, stated, changes, laneA, laneB,
+    link, stated, changes, lanes, laneA, laneB,
     stream: () => sub(undefined).sink,
     feed: () => sub('checkout').sink,
     of: () => stated.of(MINI, APP),
@@ -188,5 +189,8 @@ describe('a terminal session', () => {
     expect(l.of().conversation).toBeNull();
     sink.ended('unavailable', 'service');
     expect(l.of()).toMatchObject({ launch: null, standing: YOURS });
+    l.lanes.set('P-1', 'B'); // its record is MAWS's own again: the feed's end is still the terminal's
+    l.feed().ended('behind');
+    expect(l.of().standing).toBeNull();
   });
 });
