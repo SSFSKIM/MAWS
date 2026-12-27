@@ -141,7 +141,7 @@ export const portSends = (client: MawsBridge, appSessionId: AppSessionId, conten
  * the caller lets them go as it does for a sent one.
  */
 export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc): Promise<HumanPromptResult> {
-  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null }, portSends(client, appSessionId, content, options));
+  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: typeof content !== 'string' && content.some((block) => (block as { type: string }).type !== 'text') && drivenByBridge(appSessionId) }, portSends(client, appSessionId, content, options));
   if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
   if (answer.error !== undefined) throw answer.error;
   return answer.result;

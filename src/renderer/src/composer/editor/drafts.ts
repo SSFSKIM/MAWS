@@ -9,7 +9,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { readerRowsOf } from '../../lane-b/reader-rows';
 import { dropRemoteDraftSaves, lineHolds, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft, unsavedRemoteDraft, withoutLine } from '../../lane-b/remote-drafts';
-import { draftKept, draftSaving } from '../../stores/intents'; // RW6
+import { draftGone } from '../../stores/intents'; // RW6
 import { markPersisted } from './attachments';
 import type { Unread } from './unread';
 import { attachmentsOf, MENTION, type ComposerDoc, type MentionAttrs } from './doc';
@@ -103,6 +103,8 @@ export function rememberRemoteDraft(appSessionId: AppSessionId, doc: ComposerDoc
 }
 export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean>; took?(loaded: Draft | null): void }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
   const remember = (draft: Draft | null) => {
+    const before = remoteDrafts.get(appSessionId)?.updatedAt;
+    if (before !== undefined && before !== draft?.updatedAt) draftGone(client, appSessionId, before); // RW6
     if (draft === null) remoteDrafts.delete(appSessionId);
     else remoteDrafts.set(appSessionId, draft);
   };
@@ -121,10 +123,8 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
       if (!remote()) return port.save(draft, replaces);
       if (readerRowsOf(appSessionId) === 'refused') {
         dropRemoteDraftSaves(client, appSessionId); // a save still out, refused later, hands nothing over this one (Task 3's review, H1)
-        if (draft !== null) draftSaving(client, appSessionId, draft.updatedAt);
-        else if (lineHolds(appSessionId, remembered())) return true; // RW6: the line's words, not the empty box's
+        if (draft === null && lineHolds(appSessionId, remembered())) return true; // RW6: the line's words, not the empty box's
         remember(draft);
-        if (draft === null) draftKept(client, appSessionId, null, true);
         return true;
       }
       remoteDrafts.delete(appSessionId); // a handed document, which this save replaces

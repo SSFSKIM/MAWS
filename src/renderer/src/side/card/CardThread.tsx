@@ -14,6 +14,7 @@ import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { editRowOf } from '../../composer/resubmit-seam'; // P2-F F-C1
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { beforeTyped, lessSent } from '../../intents/field'; // RW6
 import { IntentLines } from '../../intents/IntentLines'; // RW6
 import { sendToSession } from '../../session/controls/controls-for'; // P5 O9 M4
 import { failureOf, isStarting, useSetup } from '../../sessions/store';
@@ -275,14 +276,14 @@ function useReply(serial: number, child: AppSessionId, delivered: (result: Human
       return;
     }
     delivered(result);
-    setText('');
+    setText((now) => lessSent(now, text));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     void send();
   };
-  const putBack = (words: string) => setText((typed) => (typed === '' ? words : `${words}\n${typed}`)); // RW6: before what was typed since
+  const putBack = (words: string) => setText((typed) => beforeTyped(words, typed)); // RW6
   return { text, setText, putBack, sending, refusal, canSend, send, onKeyDown };
 }
 

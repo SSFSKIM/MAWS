@@ -11,6 +11,7 @@
 // queue's next change other than the act's own row leaving, or at the next key in the box (the composer's).
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { QueueEntry, QueuePauseReason } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -22,6 +23,7 @@ import { Tip, UNAVAILABLE_LOOK, UnavailableButton, unavailableClickProps } from 
 import { ipc } from '../../ipc/client';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M4
 import { clearStackNotice, setSendingNow, setStackOpen, useComposerStore } from '../../stores/composer';
+import { sentAs } from '../../intents/words'; // RW6
 import { linesOf, useIntents } from '../../stores/intents'; // RW6
 import type { SessionQueue } from '../../stores/queue';
 import { deleteRefusal, sendNowRefusal, sendsWithNextStep, stackActs, takeBackRefusal, useRead, useRefusals, type Acts, type Refusals } from './stack-acts';
@@ -100,10 +102,10 @@ export function QueueList({ appSessionId, queue, busy, client = ipc, onTakeBack 
   const controls = useSessionControls(appSessionId, { client });
   const acts = useMemo(() => stackActs(appSessionId, controls, client), [appSessionId, controls, client]);
   // RW6: a message whose line stands says "Sending…" there, and once; its record names no queue id until it lands, so
-  // while one is on its way a fresh submission is taken for it (one the queue held and submits now keeps its row)
-  const lineOnWay = useIntents((s) => linesOf(s, appSessionId).some((line) => line.stands === 'ready' || line.stands === 'out'));
+  // a fresh submission of its words is taken for it (one the queue held and submits now keeps its row)
+  const lines = useIntents(useShallow((s) => linesOf(s, appSessionId)));
   const submissions = useLastingSubmissions(queue.entries);
-  const lasting = useMemo(() => (lineOnWay ? new Set(queue.entries.filter((e) => submissions.has(e.queueId) && !isFresh(e)).map((e) => e.queueId)) : submissions), [lineOnWay, submissions, queue.entries]);
+  const lasting = useMemo(() => (lines.length === 0 ? submissions : new Set(queue.entries.filter((e) => submissions.has(e.queueId) && !(isFresh(e) && lines.some((line) => sentAs(line, e.content)))).map((e) => e.queueId))), [lines, submissions, queue.entries]);
   const read = useRead(appSessionId);
   const rows = useMemo(() => stackRows(queue, lasting, read), [queue, lasting, read]);
   const refusals = useRefusals(appSessionId);

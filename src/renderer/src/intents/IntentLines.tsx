@@ -13,8 +13,9 @@ import { useComposerStore } from '../stores/composer';
 import { linesOf, useIntents } from '../stores/intents';
 import { useQueueStore } from '../stores/queue';
 import { useTranscriptStore } from '../stores/transcript';
-import { cancelMessage, dismissMessage, editMessage, sendMessageAgain, type Give } from './again';
+import { cancelMessage, dismissMessage, editMessage, sendMessageAgain, takeWords, type Give } from './again';
 import { rowShown } from './shown';
+import { plainText, wordsIn } from './words';
 
 const LABELS: Record<LineButton, string> = { cancel: 'Cancel', again: 'Send again', edit: 'Edit', dismiss: 'Dismiss' };
 const BUTTON = 'shrink-0 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint';
@@ -34,9 +35,10 @@ export interface IntentLinesProps {
   appSessionId: AppSessionId;
   client?: MawsBridge;
   give?: Give; // where Edit and Cancel put words this surface's own field sent; the session's box otherwise
-  // how a message of this surface goes again where the session's port can't take it: its own way, the line then let go;
-  // null: it can't be sent from here at all
-  resend?: ((text: string) => void) | null;
+  // How a message of this surface goes again where the session's port can't take it: its own way, which asks for the
+  // words (`take`, null: another took them) once it is free to send them, and does nothing while it isn't. Only plain
+  // words can go that way. Null: it can't be sent from here at all.
+  resend?: ((take: () => Promise<string | null>) => void) | null;
   boxless?: true; // nothing here takes words back: what did not go can be let go instead of edited
 }
 
@@ -61,6 +63,8 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   const mounted = useRef(true);
   const tooLate = useIntents((s) => s.tooLate.has(line.id));
   const said = tooLate ? CANCEL_LOST_WORDS : lineWords(line);
+  const words = wordsIn(line);
+  const plain = words === null ? null : plainText(words);
   const text = line.text === null ? wordlessLabel(line.pressedAt) : line.text;
   const toggle = () => setOpen((o) => !o);
   useEffect(() => {
@@ -81,7 +85,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     dismiss: () => dismissMessage(client, line),
     again: async () => {
       if (typeof resend !== 'function') return sendMessageAgain(client, line);
-      await editMessage(client, line, resend);
+      resend(async () => ((await takeWords(client, line)) ? plain : null));
     },
   };
   const run = (act: () => Promise<void>) => {
@@ -90,10 +94,10 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   };
   const buttons = lineButtons(line)
     .map((button) => (button === 'edit' && boxless ? 'dismiss' : button))
-    .filter((button) => button !== 'again' || resend !== null)
+    .filter((button) => button !== 'again' || resend === undefined || (resend !== null && plain !== null))
     .filter((button) => button !== 'cancel' || !tooLate);
   const failed = line.stands === 'not-sent' || line.stands === 'unknown';
-  const words = (
+  const drawn = (
     <span data-row-text title={text} onClick={toggle} className={`min-w-0 cursor-default ${failed ? '' : 'grow-[1000] basis-64'} ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
       {text}
     </span>
@@ -120,7 +124,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
       {!failed && <span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border border-border-strong ${line.stands === 'taken' ? '' : 'animate-spin border-t-accent'}`} />}
       {/* what is said stands at the end of the words' own line; under them where it did not go, or is too long for that */}
       <div className={`flex min-w-0 flex-1 ${failed ? 'flex-col gap-1' : 'flex-wrap items-start gap-x-2 gap-y-0.5'}`}>
-        {words}
+        {drawn}
         <div className={`flex max-w-full items-center gap-1 ${failed ? 'flex-wrap' : 'mt-px grow'}`}>
           {/* one element whatever it says, so a reader hears it change */}
           <span role="status" className={`min-w-0 flex-1 break-words text-ui-sm ${failed ? 'text-warning' : 'text-fg-muted'}`}>
@@ -138,6 +142,6 @@ export function useSaidOf(id: string | null): { said: string } | 'landed' | 'gon
   const intent = useIntents((s) => (id === null ? undefined : s.intents.get(id)));
   const [landed, setLanded] = useState<string | null>(null);
   if (intent?.stands === 'landed' && landed !== intent.id) setLanded(intent.id);
-  if (intent === undefined) return id !== null && landed === id ? 'landed' : 'gone';
+  if (intent === undefined || intent.hidden) return id !== null && landed === id ? 'landed' : 'gone';
   return intent.stands === 'landed' ? 'landed' : { said: lineWords(intent) };
 }

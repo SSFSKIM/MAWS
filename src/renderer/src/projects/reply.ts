@@ -6,6 +6,7 @@ import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { sendToSession } from '../session/controls/controls-for';
+import { beforeTyped, lessSent } from '../intents/field';
 import { STATUS } from './copy';
 
 interface Told { text: string; as: 'said' | 'failed' }
@@ -27,8 +28,7 @@ function change(id: AppSessionId, by: Partial<Reply>): void {
 }
 /** RW6: a reply taken back from its line, before what was typed since. */
 export const putBackReply = (id: AppSessionId, text: string): void => {
-  const typed = useReplies.getState().of.get(id)?.value ?? '';
-  change(id, { value: typed === '' ? text : `${text}\n${typed}`, told: null });
+  change(id, { value: beforeTyped(text, useReplies.getState().of.get(id)?.value ?? ''), told: null });
 };
 export const writeReply = (id: AppSessionId, value: string): void => change(id, { value, told: null });
 
@@ -59,5 +59,5 @@ export async function sendReply(id: AppSessionId): Promise<void> {
     end = { told: { as: 'failed', text: error instanceof Error ? error.message : STATUS.notSent }, gone: false };
   }
   const now = useReplies.getState().of.get(id)?.value ?? '';
-  change(id, { sending: false, told: end.told, ...(end.gone && now === value && { value: '' }) });
+  change(id, { sending: false, told: end.told, ...(end.gone && { value: lessSent(now, value) }) });
 }

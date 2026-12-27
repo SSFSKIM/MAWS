@@ -582,7 +582,7 @@ function standOf(id: string): 'followed' | 'landed' | 'gone' {
   const intent = intentOf(id);
   if (intent?.stands === 'landed') landedOnes.add(id);
   if (landedOnes.has(id)) return 'landed';
-  return intent === undefined ? 'gone' : 'followed';
+  return intent === undefined || intent.hidden ? 'gone' : 'followed';
 }
 
 // Each pending line and hand-off toast against the messages' records: one whose message has not ended, or ended badly,

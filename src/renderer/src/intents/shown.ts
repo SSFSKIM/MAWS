@@ -24,7 +24,11 @@ export function rowShown(intent: Pick<Intent, 'to' | 'messageUuid' | 'queueId'>,
 /** Whether this window follows the session's conversation now, up to its newest: then a row it has not is none to come. */
 export function followsNow(to: string): boolean {
   const view = remoteViewOf(to as AppSessionId);
-  return useTranscriptStore.getState().entries[to]?.phase === 'live' && (view === null || view.state === 'current');
+  const { entries, attached } = useTranscriptStore.getState();
+  return entries[to]?.phase === 'live' && attached(to) && (view === null || view.state === 'current');
 }
 /** Whether this window has the session's conversation at all. */
 export const hasConversation = (to: string): boolean => useTranscriptStore.getState().entries[to] !== undefined;
+/** Whether the session took it, by a name its row will have, and this window's conversation and queue have no such row yet. */
+export const rowMissing = (intent: Intent): boolean =>
+  intent.stands === 'landed' && !intent.seen && (intent.messageUuid !== null || intent.queueId !== null) && hasConversation(intent.to) && !rowShown(intent, useTranscriptStore.getState(), useQueueStore.getState().bySession.get(intent.to as AppSessionId));

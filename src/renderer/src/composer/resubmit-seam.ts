@@ -229,7 +229,9 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
   const before = record(appSessionId);
   const dispatch: Dispatch = async () => {
     // RW6: by its press, as every message goes: one still out past 300 ms leaves the edit for its line, which says the rest
-    const answer = await press(client, { to: appSessionId, words: contentWords(s.content, { origin: 'composer', display: s.display }), conversation: conversationOf(appSessionId), draft: null }, async (message) => {
+    // (`after`: it is sent, never steered into a running turn, from its line again too)
+    const words = contentWords(s.content, { origin: 'composer', display: s.display, when: 'after' });
+    const answer = await press(client, { to: appSessionId, words, conversation: conversationOf(appSessionId), draft: null, after: true }, async (message) => {
       const result = await message.send('session.send', { appSessionId, content: s.content });
       return result.ok ? { disposition: 'sent', started: false } : { disposition: 'refused', started: false, reason: sendErrorWords(result.error) };
     });

@@ -55,7 +55,7 @@ import { PendingUploads } from './PendingUploads'; // P5 O9 M7
 import { useDockedCards } from './docked/registry';
 import { noticeOf } from './docked/swap';
 import { attachmentsOf, emptyDoc, type ComposerDoc } from './editor/doc';
-import { giveBackWords, sentDraftOf, sessionDrafts, type DraftPort, type EditorHandle, type Submitted } from './editor/controller';
+import { boxOf, sentDraftOf, sessionDrafts, type DraftPort, type EditorHandle, type Submitted } from './editor/controller';
 import { isEmptyDoc } from './editor/drafts'; // P5 O7 M2; ticket 851, M3: isEmptyDoc
 import { isRemoteLaneB, useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
@@ -513,7 +513,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       if (controls === null || s.empty) return false;
       const doc = handle.current?.doc() ?? emptyDoc();
       const draft = sentDraftOf(appSessionId);
-      return submitMessage(client, { appSessionId, s, doc, cwd, controls, conversation: sessionId, draft, back: () => giveBackWords(client, appSessionId, doc, draft?.version ?? null), ...(when !== undefined && { when }) });
+      return submitMessage(client, { appSessionId, s, doc, cwd, controls, conversation: sessionId, draft, box: boxOf(client, appSessionId, doc, draft?.version ?? null), ...(when !== undefined && { when }) });
     }
     const modeUnavailable = remoteUnavailableOf(appSessionId, s.mode === 'bash' ? 'session.bash' : 'session.memoryAppend'); // P5 O7 M8: Enter, as the button
     const decided = submitState({ status, intent: null, queue, empty: s.empty, mode: s.mode, availability: availabilityIn(useSessions.getState(), appSessionId), heldBy, driven, modeUnavailable, closed: readerClosed });

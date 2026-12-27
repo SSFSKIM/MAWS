@@ -37,6 +37,7 @@ import { isRemoteLaneB } from '../lane-b/remote-session';
 import { firstSendPending } from '../sessions/remote-spawn';
 import { useSetup } from '../sessions/store';
 import { useComposerStore, type FocusTarget } from '../stores/composer';
+import { recordOfDraft } from '../stores/intents';
 import { useSessions } from '../stores/sessions';
 import { submissionOf, watchAcceptedSends, type EditorHandle } from './editor/controller';
 import type { ComposerDoc } from './editor/doc';
@@ -350,7 +351,8 @@ class HandOver {
     const result = await readRemoteDraft(this.client, this.session);
     if (!result.ok) return { ok: false, result };
     const kept: ComposerDoc | null = result.value === null ? null : docOfDraft(await withoutLine(this.client, this.session, takeWithheld(result.value).draft)); // RW6: none where a message's line holds them
-    const unsaved = unsavedRemoteDraft(this.session);
+    const held = unsavedRemoteDraft(this.session);
+    const unsaved = held && recordOfDraft(this.session, held.updatedAt) !== null ? undefined : held; // RW6: as of the store's
     const other = draftStandsApart(this.session);
     const keep = unsaved === undefined || (unsaved === null && other) ? kept : docOfDraft(unsaved);
     return { ok: true, kept, keep, apart: other && unsaved !== null, revision: result.value?.updatedAt ?? null };

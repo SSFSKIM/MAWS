@@ -7,7 +7,6 @@ import { mentionText } from '../composer/editor/mention-text';
 export interface BoxDoc {
   from: 'box';
   doc: ComposerDoc;
-  when?: 'after';
 }
 
 const textOf = (node: ComposerDoc): string => {
@@ -18,7 +17,7 @@ const textOf = (node: ComposerDoc): string => {
   return (node.content ?? []).map((part) => textOf(part as ComposerDoc)).join(node.type === 'doc' ? '\n' : '');
 };
 /** `display`: the words as the box showed them as it was sent; else as the document has them. */
-export const boxWords = (doc: ComposerDoc, display = textOf(doc), when?: 'after'): { text: string; doc: BoxDoc } => ({
+export const boxWords = (doc: ComposerDoc, display = textOf(doc)): { text: string; doc: BoxDoc } => ({
   text: display.trim() || attachmentsOf(doc).map((a) => a.name).join(', '),
-  doc: { from: 'box', doc, ...(when !== undefined && { when }) },
+  doc: { from: 'box', doc },
 });

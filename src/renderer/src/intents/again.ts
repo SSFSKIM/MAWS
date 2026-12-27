@@ -3,22 +3,22 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { giveBackWords } from '../composer/editor/controller';
-import { clearLineDraft } from '../composer/editor/line-draft';
+import { boxOf, giveBackWords } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { applyIntent, cancelLost, forgetIntent, intentOf } from '../stores/intents';
 import { pressAgain, type Go } from './press';
-import { boxDocOf, wordsIn, type IntentDoc } from './words';
+import { boxDocOf, plainText, wordsIn, type IntentDoc } from './words';
 
-/** The words back where they are typed: into the session's box, or by `give` into the field of the surface that sent them. */
+/** The words back where they are typed: into the session's box, or by `give` into the plain field of the surface that sent them, which takes only what it could have sent. */
 export type Give = (text: string) => void;
 function giveBack(client: MawsBridge, intent: Intent, give?: Give): void {
   const words = wordsIn(intent);
   if (words === null) return;
-  if (give !== undefined && words.from === 'content') give(intent.text ?? '');
+  const plain = give === undefined ? null : plainText(words);
+  if (plain !== null) give!(plain);
   else giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft);
 }
 
@@ -34,28 +34,40 @@ export async function cancelMessage(client: MawsBridge, intent: Intent, give?: G
   giveBack(client, intent, give);
 }
 
+/** Its words are the caller's from here; false: somebody else let the message go first. */
+export async function takeWords(client: MawsBridge, intent: Intent): Promise<boolean> {
+  if (!(await won(client.invoke('intent.close', { id: intent.id, as: 'edit' })))) return false;
+  forgetIntent(intent.id);
+  return true;
+}
 export async function editMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id })))) return;
-  forgetIntent(intent.id);
-  giveBack(client, intent, give);
+  if (await takeWords(client, intent)) giveBack(client, intent, give);
 }
 
+/** The line goes; main keeps the record while a terminal may still take the message in, and until its stored draft is cleared (./connect.ts). */
 export async function dismissMessage(client: MawsBridge, intent: Intent): Promise<void> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id })))) return;
-  forgetIntent(intent.id);
-  if (intent.draft !== null) await clearLineDraft(client, intent.to as AppSessionId, intent.draft);
+  if (!(await won(client.invoke('intent.close', { id: intent.id, as: 'dismiss' })))) return;
+  const held = intentOf(intent.id);
+  if (held !== undefined) applyIntent({ ...held, hidden: true });
 }
 
+/** Settles once the message is this window's to send, or another's: how it goes from there is its line's to say. */
 export async function sendMessageAgain(client: MawsBridge, intent: Intent): Promise<void> {
   const words = wordsIn(intent);
+  if (words === null) return;
+  const to = intent.to as AppSessionId;
   const pressedAt = Date.now();
-  if (words === null || !(await won(client.invoke('intent.again', { id: intent.id, pressedAt })))) return;
+  const conversation = conversationOf(to);
+  const answer = await client.invoke('intent.again', { id: intent.id, pressedAt, conversation });
+  if (!answer.ok || !answer.value.won) return;
+  const { press } = answer.value;
+  const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt };
   // unless main's word of the new press came first, which can already be its end
-  if (intentOf(intent.id)?.pressedAt !== pressedAt) applyIntent({ ...intent, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt });
-  await pressAgain(client, intent, goOf(client, intent.to as AppSessionId, words), () => giveBack(client, intent));
+  if (intentOf(intent.id)?.press !== press) applyIntent(again);
+  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), boxOf(client, to, boxDocOf(words), intent.draft));
 }
 
-function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc): Go {
+function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean): Go {
   if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options);
   return (press) => {
     const controls = sessionControls(appSessionId, client);
@@ -63,6 +75,6 @@ function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc):
     const cwd = runsWhere(appSessionId);
     // as it was pressed: a message once, whatever it begins with
     const s = serializeDraft(words.doc, { sessionId: conversationOf(appSessionId), cwd, literal: true });
-    return goFromBox(client, controls, { appSessionId, s, doc: words.doc, cwd, ...(words.when !== undefined && { when: words.when }) })(press);
+    return goFromBox(client, controls, { appSessionId, s, doc: words.doc, cwd, ...(after && { when: 'after' as const }) })(press);
   };
 }

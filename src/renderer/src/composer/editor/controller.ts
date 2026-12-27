@@ -3,6 +3,7 @@
 // and the imperative handle the Composer drives. One controller per mounted Editor, created once; the component hands
 // it the latest props after every render, so the handlers Tiptap captured at creation always act on the current ones.
 import { closeHistory } from '@tiptap/pm/history';
+import type { Node as DocNode } from '@tiptap/pm/model';
 import { AllSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor as TiptapEditor } from '@tiptap/react';
@@ -13,11 +14,12 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
-import { draftHeldAs, draftIsKept, draftStandsApart, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
-import { holdsInPart } from '../../stores/intents'; // RW6
+import type { PressedBox } from '../../intents/press'; // RW6
+import { draftGone, holdsInPart, recordOfDraft } from '../../stores/intents'; // RW6
 import { useTranscriptStore } from '../../transcript';
 import { overlayHolding } from '../frame/close-focus';
 import { popupTakesKeys } from '../mentions/popup';
@@ -29,7 +31,7 @@ import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSp
 import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
-import { awaitStored, forgetReaders, isAwaited, isStage, leaveWords, stopWaiting, takeLeft, type WaitingBox } from './late-draft';
+import { awaitStored, forgetReaders, isAwaited, isStage, leaveReturned, leaveWords, notStored, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
 import { findMatch, historyNavigation, matchPlace, recallDoc, recallEntries, recallLine, recallText, searchKeyOf, searchLine, type HistoryNav, type Recall } from './history';
 import { flatten, offsetAt, posAt } from '../live-edit/flat'; // mod client repair, U4
 import { LiveEdits } from '../live-edit/live-edit';
@@ -233,13 +235,24 @@ export const sentDraftOf = (appSessionId: AppSessionId): SentDraft | null => sub
 const boxes = new Map<AppSessionId, EditorController>();
 /**
  * The words of a message the person took back (Cancel, Edit), or that a card holds, into the session's box, before what
- * was typed since. With no box open they are its stored draft: `draft`, the version they still are, needs nothing.
+ * was typed since. With no box open they are its stored draft: where `draft`, the version they went by, is kept there
+ * still, nothing changes.
  */
 export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): void {
   const box = boxes.get(appSessionId);
   if (box !== undefined) box.putBack(doc, draft);
-  else if (draft === null || draftHeldAs(appSessionId) !== draft) leaveWords(appSessionId, sessionDrafts(client, appSessionId), doc);
+  else leaveReturned(appSessionId, sessionDrafts(client, appSessionId), { doc, draft });
 }
+/**
+ * The words of a message a card held, out of the box they came back to, now that they have gone: `theirs` says whether a
+ * document given back is that message. False: they are not there as they came back.
+ */
+export const takeOutReturned = (appSessionId: AppSessionId, theirs: (doc: ComposerDoc) => boolean): boolean => boxes.get(appSessionId)?.takeOut(theirs) ?? false;
+/** RW6: the session's box as a message of its goes (../../intents/press.ts). */
+export const boxOf = (client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): PressedBox => ({
+  back: () => giveBackWords(client, appSessionId, doc, draft),
+  keep: (left, version) => void sessionDrafts(client, appSessionId).save(draftOf(left, version)),
+});
 /**
  * UX wave U6b-5a (S1; Interfaces §C): the session's send in flight, whether or not a composer is still mounted for it;
  * it settles once the send has, after the controller handed over the send's own write of the draft (a clear when it was
@@ -303,9 +316,12 @@ export class EditorController {
   private escapeTaken = false;
   // UX wave U4a M3 (decision 13, step 4): a take-back's settle form, named at each save until one is acknowledged
   private settleForm: { replaces: string; taken: () => void } | null = null;
-  // RW6: the stored version that holds the words in the box, exactly; null once they changed. `whole`: every file too.
-  private storedAs: { version: string; whole: boolean } | null = null;
-  private returning: ComposerDoc[] = []; // words given back while the box could not take them
+  // RW6: the stored version this mount last knew of, and the document it holds; `whole`: every file too. The box's words
+  // go by it only while they are that document: a match shown in a search is another, with no edit made.
+  private storedAs: { version: string; whole: boolean; holds: DocNode } | null = null;
+  private writing: DocNode | null = null; // the document of the writer's pending change
+  private returning: Returned[] = []; // words given back while the box could not take them
+  private cameBack: ComposerDoc | null = null; // the last it took
 
   constructor(
     private readonly client: MawsBridge,
@@ -320,10 +336,13 @@ export class EditorController {
     });
   }
 
-  private noteStored(draft: Draft | null): void {
+  private change(doc: ComposerDoc): void {
+    this.writing = this.editor?.state.doc ?? null;
+    this.writer.change(doc);
+  }
+  private noteStored(draft: Draft | null, holds = this.writing): void {
     const doc = docOfDraft(draft);
-    const shown = this.editor?.getJSON();
-    this.storedAs = draft === null || doc === null || !this.takenIn || shown === undefined ? null : { version: draft.updatedAt, whole: attachmentsOf(doc).length === attachmentsOf(shown).length };
+    this.storedAs = draft === null || doc === null || !this.takenIn || holds === null ? null : { version: draft.updatedAt, whole: attachmentsOf(doc).length === attachmentsOf(holds.toJSON() as ComposerDoc).length, holds };
   }
 
   // The version a message's words go by: the one that holds them, or one they are saved under once the line has them. None
@@ -331,11 +350,12 @@ export class EditorController {
   private sentDraft(): SentDraft | null {
     const { appSessionId } = this.inputs;
     if (!this.takenIn || !(this.drafts.clearsOnSend?.() ?? true) || draftStandsApart(appSessionId)) return null;
-    const version = this.storedAs?.version ?? new Date().toISOString();
+    const stored = this.storedAs?.holds.eq(this.editor!.state.doc) ? this.storedAs : null;
+    const version = stored?.version ?? new Date().toISOString();
     const doc = this.editor!.getJSON();
-    const whole = this.storedAs?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
+    const whole = stored?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
     if (!whole) holdsInPart(version);
-    return { version, stored: this.storedAs !== null && whole && draftIsKept(appSessionId, version) };
+    return { version, stored: stored !== null && whole && draftIsKept(appSessionId, version) };
   }
 
   // Every save of this mount's draft: one that a take-back left to settle names its settle form until acknowledged. The
@@ -382,30 +402,50 @@ export class EditorController {
     this.drafts.took?.(loaded);
     const alone = isEmptyDoc(this.editor.getJSON());
     this.takeIn(this.editor, docOfDraft(loaded));
-    if (alone) this.noteStored(loaded);
+    if (alone) this.noteStored(loaded, this.editor.state.doc);
+    this.returning = notStored(this.returning, loaded);
+    this.takeReturned();
     return true;
   }
 
   /** RW6: words given back to the box, before what was typed since; later, where it can't take them now. */
   putBack(doc: ComposerDoc, draft: string | null): void {
-    if (!this.takenIn && draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading holds them
-    this.returning.push(doc);
+    this.returning.push({ doc, draft });
+    if (!this.takenIn && draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
     this.takeReturned();
   }
   private takeReturned(): void {
     const editor = this.editor;
-    if (this.returning.length === 0 || !this.live || !editor || this.busy) return;
+    const ready = this.returning.filter(({ draft }) => this.takenIn || draft === null);
+    if (ready.length === 0 || !this.live || !editor || this.busy) return;
     if (editor.view.composing) return void setTimeout(() => this.takeReturned(), COMPOSING_RETRY_MS);
     this.endSearch();
     this.nav = { index: null, draft: null };
-    const docs = this.returning.splice(0);
-    for (const doc of docs.reverse()) {
+    this.returning = this.returning.filter((returned) => !ready.includes(returned));
+    for (const { doc } of ready.reverse()) {
+      this.cameBack = doc;
       if (isEmptyDoc(editor.getJSON())) this.setDoc(doc, { silently: true, caret: 'end' });
       else this.insertBefore(editor, doc);
     }
     this.revision += 1;
     this.publishHistory();
-    this.writer.change(editor.getJSON());
+    this.change(editor.getJSON());
+  }
+  /** RW6: the last words that came back, removed where they stand first and unchanged. */
+  takeOut(theirs: (doc: ComposerDoc) => boolean): boolean {
+    const editor = this.editor;
+    const doc = this.cameBack;
+    if (!editor || this.busy || doc === null || !theirs(doc)) return false;
+    const [now, came] = [editor.state.doc, editor.schema.nodeFromJSON(doc)];
+    const untouched = came.childCount <= now.childCount && came.content.content.every((block, i) => block.eq(now.child(i)));
+    if (!untouched) return false;
+    this.cameBack = null;
+    const files = new Set(attachmentsOf(doc).map((file) => file.id));
+    const rest = now.content.content.slice(came.childCount).map((block) => block.toJSON() as ComposerDoc);
+    this.setDoc(docOf(rest.length > 0 ? rest : [paragraph()], attachmentsOf(editor.getJSON()).filter((file) => !files.has(file.id))), { silently: true, caret: editor.isFocused ? 'end' : null });
+    this.revision += 1;
+    this.change(editor.getJSON());
+    return true;
   }
 
   private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
@@ -414,7 +454,7 @@ export class EditorController {
       this.setDoc(stored, { silently: true, caret: null });
       this.inputs.onRestore?.(stored);
     } else if (stored) this.insertBefore(editor, stored);
-    if (this.revision !== this.mountedAt) this.writer.change(editor.getJSON()); // the saves held meanwhile
+    if (this.revision !== this.mountedAt) this.change(editor.getJSON()); // the saves held meanwhile
   }
 
   // before the words typed, the caret staying in them, and no step of the person's to undo
@@ -431,6 +471,7 @@ export class EditorController {
   private supersede(): void {
     this.takenIn = true;
     this.unread = false;
+    if (this.returning.length > 0) queueMicrotask(() => this.takeReturned()); // RW6: before the document it was given
   }
 
   /** UX wave U4a M3: a take-back could not have its settling save acknowledged: this writer names it from now on. */
@@ -516,7 +557,6 @@ export class EditorController {
     // E9: the human edited inside the interim words: they stay as typed over, and the sink ends
     if (this.dictation && interimOf(editor.state)?.settledByEdit) this.endDictation(null);
     const doc = editor.getJSON();
-    if (transaction.docChanged) this.storedAs = null;
     const mode = modeOf(doc);
     this.view.setMode(mode);
     this.inputs.onDocChange?.(doc);
@@ -527,7 +567,7 @@ export class EditorController {
     this.publishHistory(); // UX wave U4a M6: the line follows every document set (a send's clear, a load, a prefill)
     if (this.silent || !transaction.docChanged) return;
     this.revision += 1;
-    this.writer.change(doc);
+    this.change(doc);
     if (!this.replacing) this.inputs.onEdit?.(doc); // ticket 851, M3: the edits the draft's save follows, told at once
   }
 
@@ -592,6 +632,7 @@ export class EditorController {
     boxes.set(appSessionId, this);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
+    this.returning.push(...takeReturned(appSessionId));
     if (flight) {
       this.takenIn = flight.takenIn;
       this.setDoc(flight.doc, { silently: true, caret: null });
@@ -621,7 +662,7 @@ export class EditorController {
       this.attachmentEpoch += 1;
       off();
       if (boxes.get(appSessionId) === this) boxes.delete(appSessionId);
-      this.returning.splice(0).forEach((doc) => leaveWords(appSessionId, this.drafts, doc));
+      this.returning.splice(0).forEach((returned) => leaveReturned(appSessionId, this.drafts, returned));
       stopWaiting(appSessionId, this.waiting);
       if (this.takenIn) return this.writer.flush();
       this.writer.cancel();
@@ -758,14 +799,20 @@ export class EditorController {
     }
     if (accepted) {
       sendWatchers.get(appSessionId)?.forEach((heard) => heard(doc));
-      // RW6: the line's words are stored under the version its record names, if they are not yet
-      if (accepted === 'line') {
-        if (draft === null) {
-          if (draftStandsApart(appSessionId)) void this.saveDraft(null); // they stood apart from the draft kept there, which stays
-        } else if (draftHeldAs(appSessionId) !== draft.version) void this.saveDraft(draftOf(doc, draft.version));
-      } else if (this.drafts.clearsOnSend?.() ?? true) void this.saveDraft(null);
+      // RW6: the line's words are stored under the version its record names, if they are not yet. One that has its message
+      // already, or names what is left of it by now (./submit.ts `keep`), needs them no more.
+      const record = draft === null ? null : recordOfDraft(appSessionId, draft.version);
+      if (accepted === 'line' && draft === null) {
+        if (draftStandsApart(appSessionId)) void this.saveDraft(null); // they stood apart from the draft kept there, which stays
+      } else if (accepted === 'line' && record !== null && record.stands !== 'landed') {
+        if (draftHeldAs(appSessionId) !== draft!.version) void this.saveDraft(draftOf(doc, draft!.version));
+        else void checkKept(this.client, appSessionId);
+      } else if (this.drafts.clearsOnSend?.() ?? true) {
+        if (draft !== null && draftHeldAs(appSessionId) !== draft.version) draftGone(this.client, appSessionId, draft.version); // it was never stored
+        void this.saveDraft(null);
+      }
     } else {
-      this.writer.change(doc);
+      this.change(doc);
       if (!this.live) this.writer.flush();
     }
     submissions.delete(appSessionId);

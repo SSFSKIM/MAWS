@@ -27,6 +27,7 @@ import { tabId } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
+import { beforeTyped } from '../../intents/field'; // RW6
 import { IntentLines, useLines } from '../../intents/IntentLines'; // RW6
 import { ipc } from '../../ipc/client';
 import { useStopping } from '../../lane-b/stop-act';
@@ -235,10 +236,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   const lines = useLines(target).length > 0; // drawn by `IntentLines`
   const write = (next: string) => handle.setDraft(target, next);
   // RW6: a message taken back from its line, before what was typed since
-  const putBack = (words: string) => {
-    const typed = handle.inputOf(target).draft;
-    write(typed === '' ? words : `${words}\n${typed}`);
-  };
+  const putBack = (words: string) => write(beforeTyped(words, handle.inputOf(target).draft));
 
   // What a send came to: sent, or waiting on its fate in the pending lines, clears the line; anything else is a line, and
   // a refusal puts the words back if the field is empty.
@@ -254,10 +252,17 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   const send = async (words: string) => {
     if (words.trim() === '' || handle.snapshot().sending.has(target)) return; // one in flight to the peer: nothing more
     if (words === handle.inputOf(target).draft) write('');
+    await sendOnce(() => Promise.resolve(words));
+  };
+  // `take` asks for the words once the peer is free for them: a line lets its message go only to a send that starts
+  const sendOnce = async (take: () => Promise<string | null>) => {
     const withdrawals = handle.withdrawalsOf(target);
-    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words));
-    if (sent === undefined || handle.withdrawalsOf(target) !== withdrawals) return; // the peer went meanwhile, its input with it (§3)
-    settle(sent, words);
+    const done = await handle.sendOnce(target, async () => {
+      const words = await take();
+      return words === null ? null : { words, sent: await sendToPeer(peer, words) };
+    });
+    if (done == null || handle.withdrawalsOf(target) !== withdrawals) return; // the peer went meanwhile, its input with it (§3)
+    settle(done.sent, done.words);
   };
 
   // an ended peer has no input; what is still unresolved of earlier sends stays, with its Dismiss and no Send again (the
@@ -267,7 +272,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
-      <IntentLines appSessionId={target} give={putBack} {...(ended ? { resend: null, boxless: true } : route.kind !== 'port' && { resend: (words) => void send(words) })} />
+      <IntentLines appSessionId={target} give={putBack} {...(ended ? { resend: null, boxless: true } : route.kind !== 'port' && { resend: (take) => void sendOnce(take) })} />
       <RecordedLines peer={peer} recorded={recorded} handle={handle} />
       {line !== null && (
         <div role="alert" data-part="send-line" className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">

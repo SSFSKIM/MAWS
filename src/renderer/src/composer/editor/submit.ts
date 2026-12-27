@@ -13,6 +13,7 @@ import { toast, useNotices } from '../../stores/notices';
 import { runBash } from '../modes/bash';
 import { appendMemory } from '../modes/memory';
 import { dispatchHumanPrompt, sendErrorWords } from '../submit/send-human-prompt';
+import { drivenByBridge } from '../../session/controls/controls-for'; // RW6
 import type { SessionControls } from '../../session/controls/types'; // P5 O9 M4
 import { startNoticeId } from '../../sessions/store'; // P2-A
 import { acquireSession, acquisitionWords } from '../../sessions/acquire'; // P2-A
@@ -25,7 +26,7 @@ import { attachmentsOf, type ComposerDoc } from './doc';
 import { composeRemoteSend, forgetUploads, planRemoteSend, STALE_UPLOADS } from './remote-uploads'; // P5 O7 M4; M8: forgetUploads, STALE_UPLOADS
 import type { Serialized } from './serialize';
 import type { SentDraft, Submitted } from './controller';
-import { press, type Go } from '../../intents/press'; // RW6
+import { press, type Go, type PressedBox } from '../../intents/press'; // RW6
 import { boxWords } from '../../intents/box-words';
 
 // A dispatch answers null when the host accepted the submission, else the error to show.
@@ -106,12 +107,12 @@ export interface PressedInBox extends BoxMessage {
   controls: SessionControls;
   conversation: string | null; // the engine session shown
   draft: SentDraft | null;
-  back(): void; // the words into the box again, from the line
+  box: PressedBox;
 }
 
 export async function submitMessage(client: MawsBridge, message: PressedInBox): Promise<Submitted> {
-  const { appSessionId, s, doc, when, controls, conversation, draft, back } = message;
-  const answer = await press(client, { to: appSessionId, words: boxWords(doc, s.display, when), conversation, draft, box: { back } }, goFromBox(client, controls, message));
+  const { appSessionId, s, doc, when, controls, conversation, draft, box } = message;
+  const answer = await press(client, { to: appSessionId, words: boxWords(doc, s.display), conversation, draft, after: when !== undefined, files: goesUpFirst(appSessionId, s, doc), box }, goFromBox(client, controls, message));
   // A new instruction returns to the conversation's live end; a refusal leaves the reader alone.
   if (answer.line !== null) return follow(appSessionId, 'line');
   if (answer.result.disposition === 'held') return false;
@@ -120,6 +121,9 @@ export async function submitMessage(client: MawsBridge, message: PressedInBox): 
   if (answer.error !== undefined || useSessions.getState().records.has(appSessionId) || isRemoteLaneA(appSessionId)) warn(words ?? 'The message was not sent', undefined, startNoticeId(appSessionId));
   return false;
 }
+// Whether files of it go up by themselves before the message: to another machine's session, or to a terminal.
+const goesUpFirst = (appSessionId: AppSessionId, s: Serialized, doc: ComposerDoc): boolean =>
+  isRemoteLaneB(appSessionId) ? planRemoteSend(s.text, attachmentsOf(doc)).upload.length > 0 : attachmentsOf(doc).length > 0 && drivenByBridge(appSessionId);
 const follow = <T>(appSessionId: AppSessionId, submitted: T): T => {
   useTranscriptStore.getState().requestSendFollow(appSessionId);
   return submitted;

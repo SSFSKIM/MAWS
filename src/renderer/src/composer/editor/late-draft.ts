@@ -15,7 +15,12 @@ export const DRAFT_REREAD_MS = 2_000;
 interface Port { load(): Promise<Draft | null | Unread>; save(draft: Draft | null): Promise<boolean>; took?(loaded: Draft | null): void }
 /** A box waiting for the stored draft; `arrive` answers whether it waits no more (false: read again later). */
 export interface WaitingBox { arrive(loaded: Draft | null | Unread): boolean }
-interface Reader { port: Port; boxes: Set<WaitingBox>; left: ComposerDoc | null; newest: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null }
+interface Reader { port: Port; boxes: Set<WaitingBox>; left: ComposerDoc | null; back: Returned[]; newest: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null }
+
+/** RW6: a message's words given back, `draft` the stored version that may hold them still: found there, they are its. */
+export interface Returned { doc: ComposerDoc; draft: string | null }
+/** Those among them that the stored draft, now read, is not. */
+export const notStored = (back: readonly Returned[], loaded: Draft | null): Returned[] => back.filter(({ draft }) => draft === null || draft !== loaded?.updatedAt);
 
 const readers = new Map<AppSessionId, Reader>();
 /** A page reload (tests). */
@@ -28,7 +33,7 @@ export function forgetReaders(): void {
 export const isStage = (draft: Draft | null): draft is Draft => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
 
 function readerOf(id: AppSessionId, port: Port): Reader {
-  const reader = readers.get(id) ?? { port, boxes: new Set(), left: null, newest: null, timer: null };
+  const reader = readers.get(id) ?? { port, boxes: new Set(), left: null, back: [], newest: null, timer: null };
   readers.set(id, reader);
   reader.port = port;
   return reader;
@@ -52,18 +57,20 @@ function read(id: AppSessionId, reader: Reader): Promise<void> {
 
 function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unread): void {
   for (const box of [...reader.boxes]) if (box.arrive(loaded)) reader.boxes.delete(box);
-  if (reader.left !== null && loaded !== UNREAD && !isStage(loaded)) {
-    const [stored, typed] = [docOfDraft(loaded), reader.left];
+  if ((reader.left !== null || reader.back.length > 0) && loaded !== UNREAD && !isStage(loaded)) {
+    const added = [...notStored(reader.back.splice(0), loaded).map(({ doc }) => doc), docOfDraft(loaded), reader.left].filter((doc) => doc !== null);
+    const nothing = added.length === (loaded === null ? 0 : 1);
     reader.left = null;
-    const both = stored === null ? typed : docOf([...(stored.content ?? []), ...(typed.content ?? [])], [...attachmentsOf(stored), ...attachmentsOf(typed)]);
-    reader.port.took?.(loaded);
-    void reader.port.save(draftOf(both, new Date().toISOString()));
+    if (!nothing) {
+      reader.port.took?.(loaded);
+      void reader.port.save(draftOf(docOf(added.flatMap((doc) => doc.content ?? []), added.flatMap(attachmentsOf)), new Date().toISOString()));
+    }
   }
   later(id, reader);
 }
 
 function later(id: AppSessionId, reader: Reader): void {
-  if (reader.boxes.size > 0 || reader.left !== null) reader.timer = setTimeout(() => void read(id, reader), DRAFT_REREAD_MS);
+  if (reader.boxes.size > 0 || reader.left !== null || reader.back.length > 0) reader.timer = setTimeout(() => void read(id, reader), DRAFT_REREAD_MS);
   else if (readers.get(id) === reader) readers.delete(id);
 }
 
@@ -85,6 +92,14 @@ export function leaveWords(id: AppSessionId, port: Port, typed: ComposerDoc): vo
   reader.left = typed;
   if (!under) void read(id, reader);
 }
+/** RW6: words given back with no box open: kept as `leaveWords` keeps them, before the stored draft. */
+export function leaveReturned(id: AppSessionId, port: Port, returned: Returned): void {
+  const reader = readerOf(id, port);
+  reader.back.push(returned);
+  void read(id, reader); // whether the stored draft is theirs is read from now, not by a read already out
+}
+/** Those, for the session's next box. */
+export const takeReturned = (id: AppSessionId): Returned[] => readers.get(id)?.back.splice(0) ?? [];
 /** The words left, for the session's next box. */
 export function takeLeft(id: AppSessionId): ComposerDoc | null {
   const reader = readers.get(id);

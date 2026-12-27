@@ -54,7 +54,6 @@ import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
 import { mayHaveArrivedHere, postMessage, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import type { Press } from '../../intents/press'; // RW6
-import { contentWords } from '../../intents/words';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
 import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
@@ -472,11 +471,11 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         const release = holdWatch(); // the upload's states are followed from its op messages
         const uploaded = await control(client.invoke('laneA.media', { appSessionId, files })).finally(release);
         if (uploaded.state === 'refused') return refuse(sentence(uploaded.message));
-        if (uploaded.state === 'unknown') return refuse(LANE_A_WORDS.unknownMedia);
+        if (uploaded.state === 'unknown') return { ...refuse(LANE_A_WORDS.unknownMedia), unsure: true };
         const upload = (uploaded.result as { upload?: unknown } | null | undefined)?.upload;
         if (typeof upload === 'string') followUpload(appSessionId, upload, files.map((f) => f.name), client);
         if (!words) return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false };
-        options.press?.left(contentWords(text, { origin: options.origin }));
+        options.press?.left(text);
       }
       if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
       const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text });

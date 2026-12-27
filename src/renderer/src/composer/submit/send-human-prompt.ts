@@ -71,6 +71,7 @@ export interface HumanPromptResult {
   messageUuid?: MessageUuid; // sent, steered
   queueId?: string; // queued (the host's queue, paused or non-empty)
   reason?: string; // refused: the words; held: 'trust' | 'relay'
+  unsure?: true; // refused, but nobody can say whether its files arrived
   intent?: string; // unconfirmed: the record whose line has the words
 }
 

@@ -12,7 +12,7 @@ const gone = (): Promise<Answer> => Promise.resolve({ ok: false, error: { code: 
 
 export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknown) => Promise<Answer>, emit: (name: string, payload: unknown) => void): FakeIntents {
   const intents = new Map<string, Intent>();
-  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null } as const;
+  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null } as const;
   const set = (id: string, change: Partial<Intent>) => {
     const held = intents.get(id);
     if (held === undefined) return;
@@ -26,7 +26,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
   };
   const settle = (id: string) => {
     const held = intents.get(id);
-    if (held?.stands === 'landed' && held.seen && held.draft === null) drop(id);
+    if (held?.draft === null && (held.hidden ? held.stands !== 'taken' : held.stands === 'landed' && held.seen)) drop(id);
   };
   const heard = (id: string, answer: Answer) => {
     if (!answer.ok) {
@@ -48,22 +48,22 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
       emit('intent.changed', { intent: intents.get(intent.id), sameDoc: false });
     },
     answer(name, asked, opts) {
-      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; name: string; input: unknown; why: string | null; code?: string };
+      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; after?: boolean; draft?: string | null; text?: string; doc?: unknown; name: string; input: unknown; press: number; is?: string; as?: string; of?: string; why?: string };
       const held = intents.get(input.id);
       switch (name) {
         case 'intent.begin': {
-          const same = input.draft == null ? undefined : [...intents.values()].find((intent) => intent.to === input.to && intent.draft === input.draft);
-          if (same !== undefined) return done({ id: same.id, joined: true });
-          intents.set(input.id, { ...blank, id: input.id, to: input.to, pressedAt: input.pressedAt, text: input.text ?? null, doc: input.doc, draft: input.draft ?? null });
+          const same = input.draft == null ? undefined : [...intents.values()].find((intent) => intent.to === input.to && intent.draft === input.draft && !intent.hidden);
+          if (same !== undefined) return done({ id: same.id, joined: true, press: same.press });
+          intents.set(input.id, { ...blank, id: input.id, to: input.to, pressedAt: input.pressedAt, text: input.text ?? null, doc: input.doc, draft: input.draft ?? null, after: input.after ?? false });
           emit('intent.changed', { intent: intents.get(input.id), sameDoc: false });
-          return done({ id: input.id, joined: false });
+          return done({ id: input.id, joined: false, press: 1 });
         }
         case 'intent.start':
-          if (held === undefined) return done({ started: false });
+          if (held?.press !== input.press || held.stands !== 'ready') return done({ started: false });
           set(input.id, { stands: 'out' });
           return done({ started: true });
         case 'intent.send':
-          if (held === undefined) return gone();
+          if (held?.press !== input.press || !['ready', 'out'].includes(held.stands)) return gone();
           set(input.id, { stands: 'out' });
           return invoke(input.name, input.input, opts).then((answer) => {
             heard(input.id, answer);
@@ -74,23 +74,28 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           const won = held !== undefined && (name === 'intent.cancel' ? held.stands === 'ready' : ['not-sent', 'unknown', 'taken'].includes(held.stands));
           // what is not known of an earlier attempt is not forgotten because a later one was taken back
           if (won && name === 'intent.cancel' && held.doubt) set(input.id, { stands: 'unknown', why: unknownWords(null), doubt: false });
-          else if (won) drop(input.id);
+          else if (won && input.as === 'dismiss') {
+            set(input.id, { hidden: true });
+            settle(input.id);
+          } else if (won) drop(input.id);
           return done({ won });
         }
         case 'intent.end':
-          if (input.why === null) drop(input.id);
-          else set(input.id, { stands: 'not-sent', why: input.why, ...(input.text !== undefined && { text: input.text, doc: input.doc }) });
+          if (held?.press !== input.press) return done();
+          if (input.is === 'back') drop(input.id);
+          else set(input.id, { stands: input.is as Intent['stands'], why: input.why ?? null });
           return done();
         case 'intent.again': {
           const won = held !== undefined && (held.stands === 'not-sent' || held.stands === 'unknown');
-          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, doubt: held.stands === 'unknown' });
-          return done({ won });
+          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, press: held.press + 1, doubt: held.stands === 'unknown' });
+          return done({ won, press: held === undefined ? 0 : held.press + (won ? 1 : 0) });
         }
         case 'intent.seen':
           set(input.id, { seen: true });
           settle(input.id);
           return done();
         case 'intent.words':
+          if (input.of !== undefined && held?.draft !== input.of) return done();
           set(input.id, { ...(input.draft !== undefined && { draft: input.draft }), ...(input.text !== undefined && { text: input.text, doc: input.doc }) });
           settle(input.id);
           return done();
