@@ -197,7 +197,7 @@ it('takes a row dropped on a place’s heading there, on a team into it, and els
   (await lift(row('boat')))(row('lead'));
   expect(stands()).toEqual([{ session: bareOf(sid('boat')), stand: { lead: bareOf(sid('lead')), block: keyOf('orchard') } }]);
   fireEvent.click(within(row('lead')).getByRole('button', { name: 'Team of 1' }));
-  (await lift(row('hand')))(screen.getByRole('heading', { name: /^Working/ }));
+  (await lift(row('hand')))(within(block('orchard')).getByRole('heading', { name: /^Working/ }));
   expect(stands(), 'its own list’s heading is not the block').toHaveLength(1);
   (await lift(row('hand')))(block('orchard'));
   expect(stands()[1]).toEqual({ session: bareOf(sid('hand')), stand: { lead: null, block: keyOf('orchard') } });
