@@ -1082,6 +1082,7 @@ export class Members implements RecordSource, CheckoutSource {
       ...(member.access === undefined ? {} : { access: member.access }),
       ...(member.shares === undefined ? {} : { shares: member.shares }),
       ...(member.launch === undefined ? {} : { launch: member.launch }),
+      ...(member.policyRev === undefined ? {} : { policyRev: member.policyRev }),
     };
   }
 

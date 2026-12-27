@@ -32,6 +32,8 @@ export interface SessionRecord {
   shares?: readonly Share[];
   /** Lane A: the bridge's per-process id, opaque; absent with no bridge (M7 refuses a lane A act without one). */
   launch?: string;
+  /** RW6: sminos's count of its access, share and owner changes; absent from one that keeps none. */
+  policyRev?: number;
 }
 
 export interface RecordSource {

@@ -105,6 +105,20 @@ export class FakeLink implements RemoteLink {
   peerCapabilities() {
     return this.#state === 'up' && this.#channel ? this.peers : null;
   }
+  /** RW6: the machine's ledgers by name, as its endpoint tells them on the channel (`tellLedgers`). */
+  #ledgers: Partial<Record<string, string>> = {};
+  readonly #ledgerListeners = new Set<() => void>();
+  ledger(executor: string): string | null {
+    return this.peerCapabilities() === null ? null : (this.#ledgers[executor] ?? null);
+  }
+  onLedgers(listener: () => void): () => void {
+    this.#ledgerListeners.add(listener);
+    return () => void this.#ledgerListeners.delete(listener);
+  }
+  tellLedgers(names: Partial<Record<string, string>>): void {
+    this.#ledgers = names;
+    for (const listener of [...this.#ledgerListeners]) listener();
+  }
   onState(listener: (state: LinkState) => void): () => void {
     this.#stateListeners.add(listener);
     return () => void this.#stateListeners.delete(listener);
