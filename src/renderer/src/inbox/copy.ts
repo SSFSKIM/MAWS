@@ -20,6 +20,7 @@ export const INBOX = {
   noRecord: 'MAWS has no record of this session.',
   // the questions
   asking: 'Sessions that ask',
+  askers: 'All', // back to them, where there is no room for both
   openSession: (title: string) => `Open ${title}`,
   openAsker: 'Open session',
   open: 'Open',

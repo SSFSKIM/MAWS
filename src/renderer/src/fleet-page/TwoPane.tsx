@@ -17,8 +17,8 @@ export function TwoPane({ name, list, listed, children }: { name: string; list: 
   );
 }
 
-export const BackTo = ({ list, onClick }: { list: string; onClick(): void }) => (
-  <button type="button" onClick={onClick} className="-ml-1 inline-flex h-7 min-w-0 cursor-default items-center gap-1 rounded-sm pr-2 pl-1 text-ui text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 @min-[720px]/fleet:hidden">
+export const BackTo = ({ list, name, onClick }: { list: string; name?: string; onClick(): void }) => (
+  <button type="button" aria-label={name} onClick={onClick} className="-ml-1 inline-flex h-7 min-w-8 shrink-0 max-w-1/2 cursor-default items-center gap-1 rounded-sm pr-2 pl-1 text-ui text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 @min-[720px]/fleet:hidden">
     <ChevronLeftIcon className="size-4 shrink-0" />
     <span className="min-w-0 truncate">{list}</span>
   </button>

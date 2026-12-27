@@ -73,7 +73,7 @@ export function QuestionsPart() {
           {away.map(({ mac, n }) => <p key={mac} className="m-0 px-6 text-center text-ui-sm text-fg-muted @min-[720px]/fleet:hidden">{INBOX.away(n, mac)}</p>)}
         </>
       ) : (
-        <Asked key={row.key} row={row} round={round} back={<BackTo list={INBOX.asking} onClick={() => setTurned(true)} />} />
+        <Asked key={row.key} row={row} round={round} back={<BackTo list={INBOX.askers} name={INBOX.asking} onClick={() => setTurned(true)} />} />
       )}
     </TwoPane>
   );
