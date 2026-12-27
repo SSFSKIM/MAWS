@@ -335,13 +335,13 @@ describe('an adopted session, fix wave 1', () => {
   });
 
   // RW6 (turn-bound Stop): the turn the fold last saw open before a gap may have ended in it, so a Stop bound
-  // to it is refused, nothing written, until the engine is seen to start a turn again; without the gap it is written
+  // to it that came over a link is refused, nothing written, until the engine is seen to start a turn again; without the gap it is written
   it('a gap the fold reads leaves no turn a bound Stop can stand on until a fresh one starts', async () => {
     const turnRows = (w: JournalWriter) => {
       w.row('out', { type: 'user', uuid: 'u-a', message: { role: 'user', content: 'go' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'now' });
       w.row('in', { type: 'command_lifecycle', command_uuid: 'u-a', state: 'started', uuid: 'lc-a', session_id: 's' });
     };
-    const stopOn = (a: ReturnType<typeof adopter>, plan: LaunchPlan) => a.session.interrupt({ cancelEngineQueued: false, presented: { launchId: plan.launchId, turnId: a.session.status().turn!.id } });
+    const stopOn = (a: ReturnType<typeof adopter>, plan: LaunchPlan) => a.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: plan.launchId, turnId: a.session.status().turn!.id } });
     const clean = planOf();
     predecessor(clean, turnRows);
     const c = adopter(clean);

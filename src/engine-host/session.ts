@@ -667,7 +667,7 @@ export class EngineSession {
   async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop; overLink?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
     const presented = opts.presented;
-    this.checkPresented(presented);
+    this.checkPresented(presented, opts.overLink === true);
     let holds = 0;
     const takeHold = () => {
       this.opts.sheet?.stopAccepted(this.spec.appSessionId);
@@ -691,9 +691,10 @@ export class EngineSession {
   // RW1: throws unless the launch and the turn a Stop was pressed on are this launch and the turn open now, exactly: a
   // null turnId says no turn was open, so it stands only while none is, never as "whatever turn runs now". RW6: after a
   // gap in the engine's output (`turnUnsure`) the turn this session last saw may have ended unseen, so none stands
-  private checkPresented(presented: PresentedStop | undefined): void {
+  // for a Stop over a link; this Mac's own window's still stops, or nothing could until the next turn started
+  private checkPresented(presented: PresentedStop | undefined, overLink: boolean): void {
     if (presented === undefined) return;
-    if (this.turnUnsure) throw staleStop('output was lost since that turn was shown, so it may have ended');
+    if (overLink && this.turnUnsure) throw staleStop('output was lost since that turn was shown, so it may have ended');
     if (presented.launchId === this.plan.launchId) {
       if (presented.turnId === this.openTurnId()) return;
       if (presented.turnId === null) throw staleStop('that turn started just as you pressed Stop; press it again');
@@ -721,7 +722,7 @@ export class EngineSession {
     const check = () => {
       const turnId = this.openTurnId();
       if (presented.turnId === null && turnId !== null && this.normalizer.state.currentTurn?.userMessageUuids.some((uuid) => written.includes(uuid)) === true) presented = { ...presented, turnId };
-      this.checkPresented(presented);
+      this.checkPresented(presented, overLink);
     };
     const stands = (phase: StopPhase) => {
       check();

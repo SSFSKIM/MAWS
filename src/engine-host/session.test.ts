@@ -1451,7 +1451,7 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await t.session.exited;
   });
 
-  it('trusts no turn across a gap in the engine’s output until a fresh turn starts', async () => {
+  it('trusts no turn across a gap in the engine’s output until a fresh turn starts, for a Stop over a link', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'maws-rw6-gap-'));
     const t = setup({ transport: { holder: HOLDER }, session: { journal: new JournalWriter(dir, 'L1', { maxBytes: JOURNAL_MAX_BYTES }) }, responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }) });
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -1460,14 +1460,16 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     t.transport.pushProblem({ kind: 'host_gap', message: 'records lost', length: 0, typeGuess: null, gap: { holderId: 'L-host', fence: 2, frontier: 5, firstSeq: 9, lostFrom: 6 } });
     await flush();
     expect(t.session.status().turn?.id).toBe(a.id); // the status still names A, which may have ended in the gap
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: a.id } })).rejects.toMatchObject(STALE);
     expect(t.transport.requestsOf('interrupt')).toEqual([]);
+    await t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: a.id } }); // this Mac's own window's: nothing else could stop it
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
     end(t, a.messageUuid);
     await flush();
-    await expect(t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
+    await expect(t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: null } })).rejects.toMatchObject(STALE);
     const b = await turn(t, 'turn B', 'lc-b');
-    await t.session.interrupt({ cancelEngineQueued: false, presented: { launchId: t.plan.launchId, turnId: b.id } });
-    expect(t.transport.requestsOf('interrupt')).toHaveLength(1);
+    await t.session.interrupt({ cancelEngineQueued: false, overLink: true, presented: { launchId: t.plan.launchId, turnId: b.id } });
+    expect(t.transport.requestsOf('interrupt')).toHaveLength(2);
     t.transport.exit(0);
     await t.session.exited;
   });
