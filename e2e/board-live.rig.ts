@@ -161,15 +161,30 @@ const NOBODY_TOLD = 'Nobody was told.'; // K55
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
-const inboxRow = (page: Page) => sidebarOf(page).locator('[data-inbox-row]');
+const fleetRow = (page: Page) => sidebarOf(page).locator('[data-fleet-row]');
 // The session's row in the sidebar's Attention view, which this shows, while a task of its waits for the person
 async function underNeedsAttention(page: Page, sess: Session): Promise<Locator> {
   await showView(page, 'Attention');
   return waitingRow(page, await addressed(page, sess.appId), TASK_FOR_YOU);
 }
 const taskRow = (page: Page, id: string) => boardPage(page).locator(`[data-task-row="${id}"]`);
-const taskCard = (page: Page, id: string) => boardPage(page).locator(`[data-task-card="${id}"]`);
-const noteField = (page: Page, id: string) => boardPage(page).getByLabel(BOARD_WORDS.fieldName(id), { exact: true });
+// A task's card stands over the window in a popup, which is put away before anything under it is pressed
+const taskPopup = (page: Page) => page.locator('[data-task-popup]');
+const putAway = async (page: Page) => {
+  if (!(await taskPopup(page).isVisible())) return;
+  await page.locator('[data-task-popup-close]').click();
+  await expect(taskPopup(page)).toHaveCount(0);
+};
+const leaveBoard = async (page: Page) => {
+  await putAway(page);
+  await backToTabs(page);
+};
+const showTab = async (tab: Locator) => {
+  await putAway(tab.page());
+  await tab.click();
+};
+const taskCard = (page: Page, id: string) => taskPopup(page).locator(`[data-task-card="${id}"]`);
+const noteField = (page: Page, id: string) => taskPopup(page).getByLabel(BOARD_WORDS.fieldName(id), { exact: true });
 const cardButton = (page: Page, id: string, name: string) => taskCard(page, id).getByRole('button', { name, exact: true });
 const whoOf = (t: StoreTask) => t.askers[0]?.alias ?? BOARD_WORDS.session(t.askers[0]!.session);
 const tabIds = (page: Page) => page.locator('[role="tab"][data-tab-id]').evaluateAll((all) => all.map((tab) => tab.getAttribute('data-tab-id')));
@@ -376,8 +391,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
     const openBoard = async () => {
       if (await boardPage(page()).isVisible()) return;
-      await inboxRow(page()).click();
-      await boardPage(page()).getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name: /^Tasks/ }).click();
+      await fleetRow(page()).click();
+      await pageTitle(page()).getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name: /^Tasks/ }).click();
       await expect(boardPage(page()).locator('[data-task-list], [data-task-list-note]').first()).toBeVisible({ timeout: 30_000 });
     };
 
@@ -540,6 +555,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     /** The card of a task chosen, any `seen` it sends first applied (B2's P13), so an act after it is the only one. */
     const choose = async (id: string) => {
       await openBoard();
+      await putAway(page());
       await taskRow(page(), id).getByRole('button').first().click();
       await expect(taskCard(page(), id)).toBeVisible({ timeout: 15_000 });
       await until(`${id} read as seen`, 15_000, async () => !(await taskOf(made.s!, id)).updated);
@@ -597,7 +613,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await openBoard();
       await expect(boardPage(page()).locator('[data-task-list-note="empty"]')).toContainText(BOARD_WORDS.empty(false), { timeout: 30_000 });
       await picture('0-board-empty');
-      await backToTabs(page());
+      await leaveBoard(page());
       // S1, started in the app: a member of the scratch project with its bridge up, and the commands its shell finds the
       // installed plugins' own (sminos's start guide needs an enrolled machine identity, which a scratch home has none of,
       // B2's M5; what its start hooks put in its context is kept as seen)
@@ -665,7 +681,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(2, 'marked', async () => {
       const sess = s1();
       const p = page();
-      await expect(inboxRow(p).locator('[data-inbox-waiting]')).toHaveText('3', { timeout: 30_000 });
+      await expect(fleetRow(p).locator('[data-fleet-waiting]')).toHaveText('3', { timeout: 30_000 });
       // S1 in front: the mark on its tree row and on its tab, and its row under Needs attention (N4 to N8)
       const row = await sidebarRow(p, { appSessionId: sess.appId });
       await row.click();
@@ -698,9 +714,9 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await line.click();
       await expect(taskCard(p, ids.console), 'its line shows the board at the task').toBeVisible({ timeout: 15_000 });
       // the page: its heading, the three tasks under their classes as the command lists them (C.a), at 1440 and 1200 px
-      await expect(pageTitle(p).getByRole('heading', { level: 1, name: 'Inbox', exact: true })).toBeVisible();
-      await expect(boardPage(p).locator('[data-task-group="blocking"] [data-task-row]')).toHaveCount(2, { timeout: 15_000 });
-      await expect(boardPage(p).locator('[data-task-group="needed"] [data-task-row]')).toHaveCount(1);
+      await expect(pageTitle(p).getByRole('heading', { level: 1, name: 'Fleet', exact: true })).toBeVisible();
+      await expect(boardPage(p).locator('[data-task-row][data-task-class="blocking"]')).toHaveCount(2, { timeout: 15_000 });
+      await expect(boardPage(p).locator('[data-task-row][data-task-class="needed"]')).toHaveCount(1);
       const tasks = await listed();
       for (const id of Object.values(ids)) await expect(taskRow(p, id), `${id} as the command lists it`).toContainText(tasks[id]!.title);
       await choose(ids.console);
@@ -710,7 +726,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await picture('2g-page-1200');
       await wide();
       // ⇧⌘J from another session, the board closed: the board opens at t1 and no tab moves (N10, Q12)
-      await backToTabs(p);
+      await leaveBoard(p);
       const other = await newChatTab(p, made.s!.work);
       await expect(boardPage(p), 'the board closed').toHaveCount(0);
       const tabs = await tabIds(p);
@@ -719,7 +735,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(await tabIds(p), 'and moves no tab').toEqual(tabs);
       await picture('2h-jump-to-t1');
       // the empty chat this check opened, closed: the project's "+" would bring it forward for a later session's start
-      await backToTabs(p);
+      await leaveBoard(p);
       const otherTab = mainTabs(p).locator(`[role="tab"][data-tab-id="session:${await addressed(p, other.id)}"]`);
       await expect(otherTab).toHaveAttribute('aria-selected', 'true');
       await menu(made.maws!.app, 'tab.close');
@@ -747,7 +763,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
       const outcome = (done.outcomes ?? []).find((o) => o.kind === 'done')!;
       expect(outcome.send, 'told now: a sending owed, written with the act').not.toBeNull();
-      await expect(inboxRow(page()).locator('[data-inbox-waiting]')).toHaveText('2', { timeout: 15_000 });
+      await expect(fleetRow(page()).locator('[data-fleet-waiting]')).toHaveText('2', { timeout: 15_000 });
       const closed = await boardSminos(scratch, ['task', 'list', '--closed']);
       expect(closed.stdout, 'the closed list holds it').toMatch(new RegExp(`\\b${ids.billing}\\b`));
       // the notice reaches the running session as a peer's arrival and starts its turn: in the model's request, then the transcript
@@ -1090,8 +1106,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return boardSminos(scratch, args, extra, input);
     };
     const toolbar = () => boardPage(page()).locator('[data-task-toolbar]');
-    const view = (name: 'project' | 'class' | 'tag' | 'sort') => toolbar().locator(`[data-task-view="${name}"]`);
+    // each control in the one menu of the page's own line, with what it has chosen
+    const view = (name: 'project' | 'class' | 'tag' | 'sort') => page().locator(`[role="menu"] [data-task-view="${name}"]`);
+    const openViews = async () => {
+      await putAway(page());
+      await toolbar().locator('[data-task-views]').click();
+    };
     const chooseView = async (name: 'project' | 'class' | 'tag' | 'sort', item: string) => {
+      await openViews();
       await view(name).click();
       await page().getByRole('menuitemradio', { name: item, exact: true }).click();
       await expect(page().getByRole('menu')).toHaveCount(0);
@@ -1102,9 +1124,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const rowOrder = () => boardPage(page()).locator('[data-task-row]').evaluateAll((all) => all.map((e) => e.getAttribute('data-task-row')));
     const openIds = async () => (await openTasks(scratch)).map((t) => t.id).sort();
     const openTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.open}`) });
+    const openCount = () => pageTitle(page()).locator('[data-fleet-count="tasks"]'); // on the page's bar, over the tasks it counts
     const closedTab = () => boardPage(page()).getByRole('tab', { name: BOARD_WORDS.closed });
     /** A row of the tab shown pressed, and its card drawn. */
     const pick = async (id: string) => {
+      await putAway(page());
       await taskRow(page(), id).getByRole('button').first().click();
       await expect(taskCard(page(), id)).toBeVisible({ timeout: 15_000 });
     };
@@ -1156,16 +1180,16 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     // ---- 10 (B6's 2): each row's creation; a revise from the shell drawn within two seconds; the card's head in full --
     await step(10, 'b6-times', async () => {
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       for (const [id, cls] of [[b6.blocking, 'blocking'], [b6.tagged, 'needed'], [b6.optional, 'optional'], [b6Open.second, 'needed'], [b6Open.elsewhere, 'needed']] as const) {
-        await expect(boardPage(page()).locator(`[data-task-group="${cls}"] [data-task-row="${id}"]`), `${id} under its heading`).toHaveCount(1, { timeout: 15_000 });
-        await expect(taskRow(page(), id).locator('[data-task-age]')).toHaveText(/^created (now|\d+m)$/);
-        await expect(taskRow(page(), id).locator('[data-task-changed]'), `${id} unchanged since it was created`).toHaveCount(0);
+        await expect(boardPage(page()).locator(`[data-task-row="${id}"][data-task-class="${cls}"]`), `${id} as its class`).toHaveCount(1, { timeout: 15_000 });
+        await expect(taskRow(page(), id).locator('[data-task-age]')).toHaveText(/^(now|\d+m)$/);
+        await expect(taskRow(page(), id).locator('[data-task-updated]'), `${id} unchanged since it was created`).toHaveCount(0);
       }
       const revised = await shell(['task', 'revise', b6.tagged, '--title', B6_REVISED], as6);
       const returnedAt = Date.now();
       expect(revised.status, revised.stderr).toBe(0);
-      await expect(taskRow(page(), b6.tagged).locator('[data-task-changed], .transcript-badge')).toHaveText(/^(updated|Updated) (now|\d+m)$/, { timeout: MEASURED });
+      await expect(taskRow(page(), b6.tagged).locator('[data-task-updated]')).toHaveText(BOARD_WORDS.updated, { timeout: MEASURED });
       const drawn = twoSeconds('the revise drawn from the command’s return', returnedAt);
       // each card's head: both times, the command's own; opening the revised card writes its `seen`, which moves no time
       const revisedBefore = await taskOf(scratch, b6.tagged);
@@ -1188,7 +1212,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
 
     // ---- 11 (B6's 3): a project, a class, a tag and a sort chosen; the app quit and launched: all four kept, no search --
     await step(11, 'b6-kept', async () => {
-      await openTab().click();
+      await showTab(openTab());
       await expect.poll(rowIds, { timeout: 15_000 }).toEqual(await openIds());
       // each choice seen to hide a row or order them: the project hides `elsewhere`, Needed the blocking and the optional
       // ones, Newest puts `second` before the tagged one, the tag hides `second`, the search the last row. Where the two
@@ -1221,10 +1245,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       appProcesses(scratch, '1');
       await boardReady(true);
       await openBoard();
-      await expect(view('sort')).toHaveText(BOARD_WORDS.sort(BOARD_WORDS.sorts.newest), { timeout: 30_000 });
-      await expect(view('project')).toHaveText(project ? b6Project : BOARD_WORDS.project);
-      await expect(view('class')).toHaveText(BOARD_WORDS.classes.needed);
-      await expect(view('tag')).toHaveText(B6_TAG);
+      await expect(toolbar(), 'the page read').toBeVisible({ timeout: 30_000 });
+      await openViews();
+      await expect(view('sort')).toContainText(BOARD_WORDS.sorts.newest);
+      await expect(view('project')).toContainText(project ? b6Project : BOARD_WORDS.all);
+      await expect(view('class')).toContainText(BOARD_WORDS.classes.needed);
+      await expect(view('tag')).toContainText(B6_TAG);
+      await page().keyboard.press('Escape');
       await expect(searchField(), 'the search is the window’s alone').toHaveValue('');
       await expect.poll(rowOrder, { timeout: 15_000, message: 'the four kept, the search not' }).toEqual([...beside, b6.tagged]);
       await picture('11b-relaunched');
@@ -1236,9 +1263,6 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
 
     // ---- 12 (B6's 4): Done and Decline from their cards; the optional task withdrawn from the shell as S -------------
     await step(12, 'b6-closed', async () => {
-      // the blocking card is already shown (step 10's last, kept as the page's address across step 11's relaunch): its
-      // row pressed under Open keeps Open when the task closes, so the tagged row below is on the list shown (P17)
-      await expect(taskCard(page(), b6.blocking), 'the blocking card shown before its row is pressed').toBeVisible({ timeout: 15_000 });
       await choose(b6.blocking);
       await noteField(page(), b6.blocking).fill(B6_TYPED.done);
       // the asker is stopped. A wake box drawn is cleared, so the act asks for none and is told at the next start; none is
@@ -1254,7 +1278,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const doneVerdict = await verdict(done[0]!);
       expect(doneVerdict, `applied, told ${want.told}`).toMatchObject({ verdict: 'applied', told: want.told });
       b6Done = doneVerdict.outcome!;
-      await expect(taskCard(page(), b6.blocking).locator('[data-task-closing="done"]'), 'the card read closed').toBeVisible({ timeout: MEASURED });
+      await expect(taskPopup(page()), 'its card is put away').toHaveCount(0, { timeout: MEASURED });
       await expect(openTab(), 'the row pressed under Open keeps Open as its task closes').toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
       const held = boxDrawn ? null : await nothingStarted(scratch, B6_ASKER, 5_000);
       expect(held, 'the wake held: nothing started, S stopped').toBeNull();
@@ -1265,7 +1289,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(await verdict(declined[0]!), 'applied').toMatchObject({ verdict: 'applied' });
       const withdrawn = await shell(['task', 'withdraw', b6.optional, '--reason', B6_TYPED.withdraw], as6);
       expect(withdrawn.status, withdrawn.stderr).toBe(0);
-      await closedTab().click();
+      await showTab(closedTab());
       for (const id of Object.values(b6)) {
         await pick(id);
         await expect(cardButton(page(), id, BOARD_WORDS.reopen), `${id}’s closed card offers Reopen`).toBeVisible({ timeout: 15_000 });
@@ -1285,18 +1309,19 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       for (const [id, reason] of [[b6.blocking, B6_TYPED.reopen], [b6.tagged, ''], [b6.optional, '']] as const) {
         const revision = (await taskOf(scratch, id)).revision;
         const open = (await openTasks(scratch)).length;
-        await closedTab().click();
+        await showTab(closedTab());
         await pick(id);
         if (reason !== '') await taskCard(page(), id).getByLabel(BOARD_WORDS.reopenFieldName(id), { exact: true }).fill(reason);
         const pressedAt = Date.now();
         const sent = await press(id, BOARD_WORDS.reopen);
         expect(sent.map(actEvidence), 'one line, the Reopen at the card’s revision').toMatchObject([{ act: 'reopen', task: id, revision }]);
         // the task itself under Open: the tab's count, then its own row there, from the press
-        await expect(openTab(), `${id} under Open`).toHaveText(`${BOARD_WORDS.open}${open + 1}`, { timeout: MEASURED });
-        await openTab().click();
+        await expect(openCount(), `${id} counted`).toHaveText(String(open + 1), { timeout: MEASURED });
+        await showTab(openTab());
         await expect(taskRow(page(), id), `${id}’s row under Open`).toBeVisible({ timeout: MEASURED });
         const underOpen = twoSeconds(`${id} under Open from the press`, pressedAt);
         expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
+        await pick(id);
         await expect(cardButton(page(), id, BOARD_WORDS.done), 'the open card, once read').toBeVisible({ timeout: 15_000 });
         const events = taskCard(page(), id).locator('[data-task-event]');
         await expect(events.last()).toContainText(BOARD_WORDS.acted.reopen);
@@ -1325,23 +1350,24 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(14, 'b6-pictures', async () => {
       await wide();
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await choose(b6.optional);
       await expect(taskCard(page(), b6.optional).locator('[data-task-event="withdrawn"]')).toBeVisible({ timeout: 15_000 });
       await picture('14a-1440-list-and-reopened-card');
       await chooseView('class', BOARD_WORDS.classes.needed);
+      await openViews();
       await view('sort').click();
-      await expect(page().getByRole('menu')).toBeVisible();
+      await expect(page().getByRole('menu').last()).toBeVisible();
       await picture('14b-1440-toolbar-sort-menu');
       await page().keyboard.press('Escape');
       await boardPage(page()).locator('[data-task-hidden]').getByRole('button', { name: BOARD_WORDS.showAll }).click();
-      // narrow: the board's own width under 900 px beside the sidebar, the list standing alone, then a card in its place
+      // narrow: fewer columns, and a card over them
       await made.maws!.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1000, 900)));
       // the board left and opened again from its row: the list, no task chosen
-      await backToTabs(page());
+      await leaveBoard(page());
       await openBoard();
       await expect.poll(rowIds, { timeout: 15_000 }).toEqual(await openIds());
-      await expect(boardPage(page()).locator('[data-task-card]')).toHaveCount(0);
+      await expect(taskPopup(page())).toHaveCount(0);
       await picture('14c-1000-list');
       await pick(b6.blocking);
       await picture('14d-1000-reopened-card');
@@ -1472,7 +1498,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(16, 'b7-drawn', async () => {
       await wide();
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await pick(b7.shown);
       const placed = b7Body().locator('li').first().locator('[data-attached-as="placed"] img');
       await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
@@ -1481,7 +1507,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(b7Attached(b7.shown).locator(`[data-attached-file="${b7Media.mp4.id}"]`)).toContainText('run.mp4');
       const opener = b7Body().locator('li').first().getByRole('button', { name: 'the console' });
       await opener.click();
-      const dialog = page().getByRole('dialog');
+      const dialog = page().locator('[data-attached-full-size]');
       await expect(dialog).toContainText('console.png');
       await picture('16a-full-size');
       await page().keyboard.press('Escape');
@@ -1640,7 +1666,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await openBoard();
         // the relaunched board restores step 21's choice, the closed b7.shown, whose card shows the Closed tab once it is
         // read; one press of Open holds, made before that read or after it (#1069)
-        await openTab().click();
+        await showTab(openTab());
         await expect(taskRow(page(), b7.plain)).toBeVisible({ timeout: 15_000 });
         await expect(openTab()).toHaveAttribute('aria-selected', 'true', { timeout: 2_000 });
         await pick(b7.plain);
@@ -1653,7 +1679,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await expect(taskCard(page(), b7.plain).locator('[data-attaching-file]'), 'a paste attaches nothing').toHaveCount(0);
         await picture('22a-older-open');
         const reported = nextReport('the block’s report over the older sminos');
-        await closedTab().click();
+        await showTab(closedTab());
         await pick(b7.shown);
         // the image as before B7: a chip where the window holds S's record, else refused as its session's (B7c: a relative
         // path resolves against its writer's folder alone); either way drawn, not a file
@@ -1691,11 +1717,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const laterTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.later}`) });
     const boardTabs = () => boardPage(page()).locator('[data-task-list] [role="tab"]');
     const markOf = async (sess: Session) => (await sidebarRow(page(), { appSessionId: sess.appId })).getByRole('img', { name: TASK_FOR_YOU });
-    /** The board's counts as drawn: the Open tab's and the Inbox's over B8's base, and the Later tab's. */
+    /** The board's counts as drawn: the page's bar's and the Fleet row's over B8's base, and the Later tab's. */
     const b8Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
-      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${b8Base.open + want.open}`, { timeout });
+      await expect(openCount(), 'the page’s count of open tasks').toHaveText(String(b8Base.open + want.open), { timeout });
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
-      await expect(inboxRow(page()).locator('[data-inbox-waiting]'), 'the Inbox’s count of open tasks').toHaveText(String(b8Base.open + want.open), { timeout });
+      await expect(fleetRow(page()).locator('[data-fleet-waiting]'), 'the Fleet row’s count of open tasks').toHaveText(String(b8Base.open + want.open), { timeout });
     };
     /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line the door was handed (its day too), and its verdict. */
     const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
@@ -1724,7 +1750,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key) as DeferOutcome | undefined);
     /** S started again in the app by a message, as the person starts it: its start context once it names `act`, from its own transcript. */
     const startLineOf = async (sess: Session, act: string) => {
-      if (await boardPage(page()).isVisible()) await backToTabs(page());
+      if (await boardPage(page()).isVisible()) await leaveBoard(page());
       const from = rows(sess).length;
       await say(sess, 'Reply with only OK.');
       const text = await until(`${sess.name}’s start line naming ${act}`, TURN_MS, () => {
@@ -1758,7 +1784,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const standing = await openTasks(scratch);
       expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before B8’s steps').toEqual([]);
       b8Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
-      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      if (await boardPage(page()).isVisible()) await leaveBoard(page()); // a New chat is made from the tabs, as step 0's S1 is
       const sess = await startSession('S8', 'Reply with only OK.');
       await idle(sess);
       proven(sess);
@@ -1787,7 +1813,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await wide();
       await openBoard();
       await expect(boardTabs(), 'three tabs').toHaveText([new RegExp(`^${BOARD_WORDS.open}\\d+$`), new RegExp(`^${BOARD_WORDS.later}\\d+$`), BOARD_WORDS.closed], { timeout: 30_000 });
-      await openTab().click();
+      await showTab(openTab());
       for (const id of Object.values(b8)) await expect(taskRow(page(), id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
       await b8Counts({ open: 3, blocking: 2, later: 0 });
       await expect(await markOf(s8()), 'S’s row shows the task’s mark').toHaveText(TASK_MARK, { timeout: 15_000 });
@@ -1802,7 +1828,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await idle(s8());
       const before = await chatSince(scratch, b8Since);
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await choose(b8.first);
       await noteField(page(), b8.first).fill(B8_TYPED.deferred);
       const { sent, line, verdict: answered, pressedAt, wakeDrawn } = await deferFrom(b8.first, 'tomorrow');
@@ -1816,7 +1842,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(taskRow(page(), b8.first), 'gone from Open').toHaveCount(0);
       await expect(await markOf(s8()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
       await expect(await underNeedsAttention(page(), s8()), 'S has left Needs attention').toHaveCount(0, { timeout: MEASURED });
-      await laterTab().click();
+      await showTab(laterTab());
       await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
       const underLater = twoSeconds8('the task under Later with its day, S unmarked, from the press', pressedAt);
       await pick(b8.first);
@@ -1843,7 +1869,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const ownLine = await logControl(scratch, `The run’s own line between the reads of step 26, ${b8.needed}`);
       const quietFrom = { launches: launches(s8()), tells: tells().length };
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await choose(b8.needed);
       const { sent, line, verdict: answered, pressedAt, wakeDrawn } = await deferFrom(b8.needed, 'no-date');
       expect(sent.map(actEvidence), 'one line, the Defer, its wake not asked').toMatchObject([{ act: 'defer', task: b8.needed, revision: 1 }]);
@@ -1852,7 +1878,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(answered, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
       // within the two seconds: under Later, its row saying no date
       await b8Counts({ open: 1, blocking: 1, later: 2 });
-      await laterTab().click();
+      await showTab(laterTab());
       await expect(taskRow(page(), b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: MEASURED });
       const underLater = twoSeconds8('the needed task under Later with no date, from the press', pressedAt);
       expect(deferOutcomeProblems(await deferOutcomeOf(b8.needed, answered.outcome!, false), { key: answered.outcome!, until: null, text: '', session: s8().sid, sent: 'none' }), 'nothing sent, nothing due').toEqual([]);
@@ -1861,7 +1887,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(logControlProblems(before, after, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
       expect(writers.events(tasksNotices(newEvents(before, after))), 'no notice added').toEqual([]);
       await openBoard();
-      await laterTab().click();
+      await showTab(laterTab());
       await picture('26-later-two');
       const startLine = await startLineOf(s8(), `deferred ${b8.needed}`);
       writeFileSync(join(config.out, '26-start-line.txt'), publicOf(startLine));
@@ -1875,7 +1901,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const before = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
       const ownLine = await logControl(scratch, `The run’s own line between the reads of step 27, ${b8.first}`);
       await openBoard();
-      await laterTab().click();
+      await showTab(laterTab());
       await pick(b8.first);
       const pressedAt = Date.now();
       const sent = await press(b8.first, BOARD_WORDS.moveToOpen);
@@ -1883,7 +1909,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(JSON.parse(sent[0]!.text), 'its members, exactly').toEqual({ v: 1, key: expect.any(String), act: 'undefer', task: b8.first });
       // within the two seconds: under Open, its row there, and S marked again
       await b8Counts({ open: 2, blocking: 2, later: 1 });
-      await openTab().click();
+      await showTab(openTab());
       await expect(taskRow(page(), b8.first), 'its row under Open').toBeVisible({ timeout: MEASURED });
       await expect(await markOf(s8()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
       const underOpen = twoSeconds8('the task under Open, its row there, S marked again, from the press', pressedAt);
@@ -1910,13 +1936,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(deferred.status, deferred.stderr).toBe(0);
       expect(verdictLine(deferred.stdout), 'applied under the first zone').toMatchObject({ act: 'defer', verdict: 'applied', task: b8.second });
       await b8Counts({ open: 1, blocking: 1, later: 2 }, 30_000);
-      await laterTab().click();
+      await showTab(laterTab());
       await expect(taskRow(page(), b8.second), 'S2’s task under Later').toBeVisible({ timeout: 15_000 });
       await picture('28a-behind');
       const digest = storeDigest(scratch);
       await zoneRelaunch(ZONES.ahead.name);
       await b8Counts({ open: 2, blocking: 2, later: 1 }, 30_000);
-      await openTab().click();
+      await showTab(openTab());
       await expect(taskRow(page(), b8.second), 'S2’s task under Open, its day come').toBeVisible({ timeout: 15_000 });
       expect(storeDigest(scratch), 'the store’s file as it was').toBe(digest);
       await picture('28b-ahead');
@@ -1928,7 +1954,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     // again, its start line naming the done ------------------------------------------------------------------------------
     await step(29, 'b8-done', async () => {
       await openBoard();
-      await laterTab().click();
+      await showTab(laterTab());
       await choose(b8.needed);
       await noteField(page(), b8.needed).fill(B8_TYPED.done);
       const box = taskCard(page(), b8.needed).getByRole('checkbox');
@@ -1940,7 +1966,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const answered = await verdict(sent[0]!);
       expect(answered, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
-      await closedTab().click();
+      await showTab(closedTab());
       await expect(taskRow(page(), b8.needed), 'under Closed').toBeVisible({ timeout: 15_000 });
       const shown = await taskOf(scratch, b8.needed);
       expect({ state: shown.state, deferred: shown.deferred ?? null }, 'done, no deferral').toEqual({ state: 'done', deferred: null });
@@ -1968,13 +1994,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         // within the two seconds of the defer: under Later, its row with the day the command gave
         afterDefer: async (returnedAt) => {
           await b8Counts({ open: 1, blocking: 1, later: 1 });
-          await laterTab().click();
+          await showTab(laterTab());
           await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
           return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
         },
       });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
-      await openTab().click();
+      await showTab(openTab());
       await expect(taskRow(page(), b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });
       writeFileSync(join(config.out, '30-terminal.json'), publicOf(JSON.stringify({ later, ran }, null, 2)));
       await picture('30-terminal');
@@ -1995,14 +2021,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const asS = () => ({ CLAUDE_CODE_SESSION_ID: s9().sid });
     const asS2 = { CLAUDE_CODE_SESSION_ID: M6_SECOND };
     const asS3 = { CLAUDE_CODE_SESSION_ID: M6_THIRD };
-    /** The board's counts as drawn: the Open tab's and the Inbox's over M6's base, and the Later tab's. */
+    /** The board's counts as drawn: the page's bar's and the Fleet row's over M6's base, and the Later tab's. */
     const m6Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
-      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${m6Base.open + want.open}`, { timeout });
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
-      const count = inboxRow(page()).locator('[data-inbox-waiting]');
+      const count = fleetRow(page()).locator('[data-fleet-waiting]');
       const openNow = m6Base.open + want.open;
-      if (openNow > 0) await expect(count, 'the Inbox’s count of open tasks').toHaveText(String(openNow), { timeout });
-      else await expect(count, 'no count on the Inbox').toHaveCount(0, { timeout });
+      if (openNow > 0) await expect(openCount(), 'the page’s count of open tasks').toHaveText(String(openNow), { timeout });
+      if (openNow > 0) await expect(count, 'the Fleet row’s count of open tasks').toHaveText(String(openNow), { timeout });
+      else await expect(count, 'no count on the Fleet row').toHaveCount(0, { timeout });
     };
     // M6's two seconds, judged as B6's are on the machine as it was when M6's steps began
     const m6Load = machineLoad();
@@ -2043,8 +2069,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     /** A closed row, under the Closed tab: who closed it (K54), its second line beginning with `words`. */
     const closedRowSays = async (id: string, closer: 'person' | 'session' | 'dismissed', words: string) => {
       await openBoard();
-      await closedTab().click();
-      const who = taskRow(page(), id).locator('[data-task-who]');
+      await showTab(closedTab());
+      const who = taskRow(page(), id).locator('[data-task-closer]');
       await expect(who, `${id}’s Closed row says who closed it`).toHaveAttribute('data-task-closer', closer, { timeout: MEASURED });
       await expect(who).toHaveText(startsWith(words));
     };
@@ -2063,7 +2089,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const standing = await openTasks(scratch);
       expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before M6’s steps').toEqual([]);
       m6Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
-      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      if (await boardPage(page()).isVisible()) await leaveBoard(page()); // a New chat is made from the tabs, as step 0's S1 is
       const sess = await startSession('S9', 'Reply with only OK.');
       await idle(sess);
       proven(sess);
@@ -2087,7 +2113,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       for (const id of Object.values(m6)) expect(tasks.find((t) => t.id === id)?.target, `${id} asked by S, MAWS’s and running`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
       await wide();
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       for (const id of Object.values(m6)) await expect(taskRow(page(), id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
       await m6Counts({ open: 4, blocking: 1, later: 0 });
       await expect(await markOf(s9()), 'S’s row shows the task’s mark').toHaveText(TASK_MARK, { timeout: 15_000 });
@@ -2119,7 +2145,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: MEASURED });
       await expect(closing, 'with the note').toContainText(M6_TYPED.done, { timeout: MEASURED });
       // what the row and the closing drew within the two seconds, kept to be held to S2's name once the store says it
-      const drawn = { row: drawnText(await taskRow(page(), id).locator('[data-task-who]').textContent()), closing: drawnText(await closing.textContent()) };
+      const drawn = { row: drawnText(await taskRow(page(), id).locator('[data-task-closer]').textContent()), closing: drawnText(await closing.textContent()) };
       const closedIn = twoSeconds6('the task under Closed, S unmarked, its row and its card saying who, from the command’s return', returnedAt);
       const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
       expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
@@ -2154,8 +2180,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(printed(reopened), 'what the command prints').toBe(`${id} reopened: revision 2`);
       // within the two seconds: under Open, its row marked Updated
       await m6Counts({ open: 4, blocking: 1, later: 0 });
-      await openTab().click();
-      await expect(taskRow(page(), id).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      await showTab(openTab());
+      await expect(taskRow(page(), id).locator('[data-task-updated]'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
       const openIn = twoSeconds6('the task under Open and marked Updated from the command’s return', returnedAt);
       await expect(await markOf(s9()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
       const shown = await taskOf(scratch, id);
@@ -2210,7 +2236,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(35, 'b8-dismiss', async () => {
       const id = m6.dismissed;
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await choose(id);
       const before = await readMade();
       const ownLine = await logControl(scratch, `The run’s own line between the reads of step 35, ${id}`);
@@ -2222,12 +2248,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       // and under Closed its row reading Dismissed
       await m6Counts({ open: 2, blocking: 1, later: 0 });
       await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      await pick(id);
       const closing = taskCard(page(), id).locator('[data-task-closing]');
       await expect(closing, 'the card’s closing says Dismissed').toHaveAttribute('data-task-closer', 'dismissed', { timeout: MEASURED });
       await expect(closing).toContainText(startsWith('Dismissed'));
       await expect(closing).toContainText(M6_TYPED.dismissed);
       await expect(closing.locator('[data-task-nobody-told]'), 'K55').toHaveText(NOBODY_TOLD);
-      await closedRowSays(id, 'dismissed', 'Dismissed');
       const closedIn = twoSeconds6('the task under Closed, its card and its row reading Dismissed, from the press', pressedAt);
       expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.dismissed }), 'done, dismissed, the note, kept in closings').toEqual([]);
       const after = await readMade();
@@ -2252,7 +2279,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(36, 'b8-dismiss-later', async () => {
       const id = m6.later;
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await choose(id);
       const { verdict: deferral } = await deferFrom(id, 'no-date');
       expect(deferral, 'deferred, S told now').toMatchObject({ verdict: 'applied', told: 'now' });
@@ -2260,7 +2287,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const told = await deferOutcomeOf(id, toldKey, true);
       expect(deferOutcomeProblems(told, { key: toldKey, until: null, text: '', session: s9().sid, sent: 'live' }), 'its notice sent to S').toEqual([]);
       await m6Counts({ open: 1, blocking: 1, later: 1 });
-      await laterTab().click();
+      await showTab(laterTab());
       await expect(taskRow(page(), id), 'under Later').toBeVisible({ timeout: 15_000 });
       const before = await readMade();
       const ownLine = await logControl(scratch, `The run’s own line between the reads of step 36, ${id}`);
@@ -2288,7 +2315,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(37, 'b8-reopen-dismissed', async () => {
       const id = m6.dismissed;
       await openBoard();
-      await closedTab().click();
+      await showTab(closedTab());
       await pick(id);
       const sent = await press(id, BOARD_WORDS.reopen);
       expect(sent.map(actEvidence), 'one line, the Reopen at the card’s revision').toMatchObject([{ act: 'reopen', task: id, revision: 1 }]);
@@ -2308,8 +2335,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(reopened.status, reopened.stderr).toBe(0);
       expect(printed(reopened), 'what the command prints').toBe(`${later} reopened: revision 2`);
       await m6Counts({ open: 3, blocking: 1, later: 0 });
-      await openTab().click();
-      await expect(taskRow(page(), later).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      await showTab(openTab());
+      await expect(taskRow(page(), later).locator('[data-task-updated]'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
       const made = oneMadeKey(before.sendings, await taskOf(scratch, later));
       expect(made.problems, 'one outcome made').toEqual([]);
       expect(sessionOutcomeProblems(await sentOutcome(later, made.key!), { kind: 'session-reopen', by: M6_THIRD, asker: s9().sid, revision: 2 }), 'form 6 by S3, sent to S for the live alone').toEqual([]);
@@ -2368,7 +2395,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     // press, as the board's poll reads it; and the store holds nothing of it (T8), its seq as when the sending was recorded.
     await step(39, 'b10-delivered', async () => {
       const { set } = await readerSetOk(scratch, SET_B10); // a SetupFault: the run stops here
-      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      if (await boardPage(page()).isVisible()) await leaveBoard(page()); // a New chat is made from the tabs, as step 0's S1 is
       const sess = await startSession('S10', 'Reply with only OK.');
       await idle(sess);
       proven(sess);
@@ -2378,7 +2405,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect((await taskOf(scratch, id)).target, `${id} asked by S10, MAWS’s and running`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
       await wide();
       await openBoard();
-      await openTab().click();
+      await showTab(openTab());
       await pick(id);
       await noteField(page(), id).click();
       await until('the card’s seen landed', 15_000, async () => !(await taskOf(scratch, id)).updated);
@@ -2439,7 +2466,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const chip9 = (holder: Locator, path: string) => holder.locator(`[data-chip="path"][data-path="${path}"]`);
     const control9 = (holder: Locator, id: string) => holder.locator(`[data-linked-copy="${id}"][data-linked-copy-control]`);
     const viewer9 = (tail: string) => page().locator(`[data-file-viewer][data-path$="/${tail}"]`);
-    const reader9 = () => page().getByRole('dialog');
+    const reader9 = () => page().locator('[data-attached-full-size]');
     const close9 = async () => {
       await page().keyboard.press('Escape');
       await expect(reader9()).toHaveCount(0);
@@ -2462,7 +2489,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const show9 = async (id: string) => {
       await openBoard();
       if (await taskCard(page(), id).isVisible()) return;
-      if (!(await taskRow(page(), id).isVisible())) await openTab().click();
+      if (!(await taskRow(page(), id).isVisible())) await showTab(openTab());
       await pick(id);
     };
     /** main's downloads, seen and cancelled (lane-a's B9 case): a save reaches main and asks no dialog of the run's. */

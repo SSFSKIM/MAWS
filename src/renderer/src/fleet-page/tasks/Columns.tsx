@@ -12,7 +12,7 @@ import { displayTitle, listedTitle } from '../../sessions/title';
 import { useSessions, type SessionsState } from '../../stores/sessions';
 import { BOARD_WORDS as W, type DrawnRow, type ListRowsProps } from '../../task-board';
 import { engineRecords, sessionOfEngine } from '../../task-board-app/host';
-import { ageOf, askerName, closedHowOf, dueOf, laterDay } from '../../task-board/words';
+import { ageOf, askerName, closedHowOf, closerOf, dueOf, laterDay } from '../../task-board/words';
 import type { GroupKey } from '../../triage/places';
 import { useGroupNames } from '../../triage/use-places';
 import { columnsOf, pack, type Asked, type Packed } from './arrange';
@@ -147,7 +147,7 @@ function Open({ task, now, aged }: { task: Task; now: number; aged: boolean }): 
 const Closed = ({ task, now }: { task: Task; now: number }): ReactNode =>
   task.closed === null ? null : (
     <>
-      <span>{closedHowOf(task.closed)}</span>
+      <span data-task-closer={task.closed.how === 'done' ? closerOf(task.closed).who : undefined}>{closedHowOf(task.closed)}</span>
       <span data-task-age="">{ageOf(actedAt(task.closed), now)}</span>
     </>
   );
