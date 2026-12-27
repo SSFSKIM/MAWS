@@ -13,6 +13,7 @@ import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { undoLast } from '../../triage/acts';
+import { TOLD } from '../../triage/copy';
 import { placesStore } from '../../triage/places';
 import { useFleet } from '../store';
 import { moveTo, resetMoves, setChannel } from './move';
@@ -78,7 +79,7 @@ it('joins the team’s channels, leaves the old team’s, and an Undo takes back
   expect(leadOf()).toBe(LEAD);
   expect(sent()).toEqual(['join c-atlas', 'leave c-old']);
   expect(fake.invoked('fleet.channel')[0]).toMatchObject({ session: 'engine-river-audit' });
-  press('Undo');
+  press(TOLD.undo);
   await vi.waitFor(() => expect(sent()).toEqual(['join c-atlas', 'leave c-old', 'leave c-atlas', 'join c-old']));
   expect(new Set(lines().map(({ key }) => key)).size, 'a key of its own for each').toBe(4);
   expect(leadOf()).toBe(OLD);
@@ -90,7 +91,7 @@ it('says of a move what was refused beside what was done, and Undo sends nothing
   await intoTeam();
   expect(said()).toContain('joined #atlas');
   expect(said()).toContain('did not join #both: Only its lead may add members.');
-  press('Undo');
+  press(TOLD.undo);
   await vi.waitFor(() => expect(sent()).toEqual(['join c-atlas', 'join c-both', 'leave c-atlas']));
 });
 
@@ -146,6 +147,6 @@ it('leaves a channel from the menu, and takes that back', async () => {
   listed(session(WORKER, ['c-own']));
   await setChannel(WORKER, 'c-own', 'leave');
   expect(useFleet.getState().sessions.get(WORKER)!.channels).toEqual([]);
-  press('Undo');
+  press(TOLD.undo);
   await vi.waitFor(() => expect(sent()).toEqual(['leave c-own', 'join c-own']));
 });

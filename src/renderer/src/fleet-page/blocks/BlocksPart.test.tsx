@@ -147,7 +147,7 @@ it('gives the keyboard back to the row when its status is closed, and keeps a re
   await draw();
   await user.click(row('first'));
   await user.type(screen.getByRole('textbox', { name: 'Reply to first' }), 'Use the second one');
-  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await user.keyboard('{Escape}');
   expect(status()).toBeNull();
   expect(document.activeElement).toBe(row('first'));
   await user.keyboard(' ');

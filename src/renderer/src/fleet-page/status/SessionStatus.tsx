@@ -46,6 +46,12 @@ function Status({ listing }: { listing: Listing }) {
     <aside
       aria-label={STATUS.region}
       data-fleet-status={id}
+      // Esc from its field closes it too: what is written in it is kept
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        left.setState({ status: null });
+      }}
       className="absolute inset-y-0 right-0 z-20 flex w-[min(560px,92%)] flex-col border-l border-border bg-bg shadow-(--shadow-float)"
     >
       <header className="flex shrink-0 items-start gap-2.5 px-[22px] pt-4 pb-3">
