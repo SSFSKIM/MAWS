@@ -96,3 +96,9 @@ Two sides that a person could trip over: enrolling another device of one's own c
 - Where a host can write neither the point's file nor its directory while a session goes to work, the last proof stays on disk, and a crash in that very turn is not seen.
 - A transcript written over in place is noticed by the 4 KB before the last read. A change further back, with those bytes as they were, isn't.
 - After lost output in a turn the app session's mark stays unsaid until the next turn.
+
+## Checks
+
+- Static, unit, `e2e:remote` and `e2e:machines` green on `e722b2b965` ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52136179614)). sminos's gates were green on its last commit before main merged it.
+- Reviews at `high`: sminos in three rounds, MAWS in three (12 findings, then 10, then 2 on the last fixes). All fixed but two, which are the second and third limits above.
+- On this Mac, two timer cases of `src/main/lane-b/remote-session.test.ts` failed under a load of 430 and passed in the hosted runs, before and after.
