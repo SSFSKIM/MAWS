@@ -106,6 +106,6 @@ export async function standingOf(ctx: StandingContext, record: SessionRecord | n
   if (!only(await resolveOwners(record.owners, state, machine, certificates, now))) return NOT_YOURS;
   if (record.access !== 'listed' || (record.shares ?? []).length > 0) return NOT_YOURS;
   const word = await ctx.enrollments.word(org, member, machine);
-  if (org.head().state !== state) return null; // a new head meanwhile: said again under it, at once
+  if (org.head().state.version !== state.version) return null; // a new head meanwhile: said again under it, at once
   return { yours: true, mark: digest([record.session, record.policyRev, record.owners, member, machine, word]) };
 }

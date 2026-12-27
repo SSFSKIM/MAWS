@@ -17,7 +17,7 @@ import { EngineSession, FIRST_OUTPUT_MS, SESSION_START_HOOK_MS, type EngineSessi
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
 import { replayedSession } from './conformance/session-harness';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
-import { mkdtempSync, rmSync } from 'node:fs'; // P5 O16 M2
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'; // P5 O16 M2; RW6
 import { tmpdir } from 'node:os'; // P5 O16 M2
 import { JOURNAL_MAX_BYTES, JournalWriter } from './journal'; // P5 O16 M2
 import { mapFileOf } from './holder/checkpoint'; // P5 O16 M2
@@ -26,7 +26,8 @@ import type { SessionJournal } from './session'; // P5 O16 M2
 import { planPrompt } from '@shared/engine/host-prompts'; // ticket 733a
 // C7 start
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { slugOf } from './fs/paths'; // RW6
 import { loadJournal, TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { Catalog } from './session';
 // C7 end
@@ -1867,4 +1868,51 @@ describe('F2 session lifecycle regressions', () => {
     await settled;
     expect(session.status().pendingRequests).toBe(0);
   });
+});
+
+// RW6 (X4): the keeper's own cases are conversation-point.test.ts's; here, that a session's life moves it
+describe('where the conversation stands, in the status', () => {
+  const SESSION = '33333333-3333-4333-8333-333333333333';
+  it('has no mark while a message waits or a turn runs, then the turn’s last row; a launch that ended in a turn leaves the next another name', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'maws-stands-'));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const pointFile = join(home, 'state', 'app-s.point.json');
+    const launch = async (resume: LaunchSpec['resume']) => {
+      const t = setup({ session: { pointFile }, spec: resume === null ? {} : { resume, sessionId: null } });
+      t.plan.env.HOME = home;
+      t.plan.env.CLAUDE_CONFIG_DIR = join(home, '.claude');
+      await t.session.start();
+      return t;
+    };
+    const transcript = join(home, '.claude', 'projects', slugOf('/tmp/maws-session'), `${SESSION}.jsonl`);
+    mkdirSync(dirname(transcript), { recursive: true });
+    const row = (uuid: string) => appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid })}\n`);
+    const stands = (t: Awaited<ReturnType<typeof launch>>) => t.session.status().conversation;
+    const marked = async (t: Awaited<ReturnType<typeof launch>>, mark: string) => vi.waitFor(() => expect(stands(t)?.mark).toBe(mark), { timeout: 5000 });
+
+    const one = await launch(null);
+    await marked(one, 'empty');
+    const { name } = stands(one)!;
+    const sent = await one.session.send('go');
+    expect(stands(one)).toEqual({ name, mark: null });
+    one.transport.push({ type: 'command_lifecycle', command_uuid: sent.messageUuid, state: 'started', uuid: 'lc-1', session_id: SESSION });
+    one.transport.push({ type: 'assistant', uuid: 'a-1', session_id: SESSION, parent_tool_use_id: null, message: { id: 'm-1', type: 'message', role: 'assistant', model: 'claude-sonnet-5', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', usage: {} } });
+    await flush();
+    expect(stands(one)).toEqual({ name, mark: null });
+    row('a-1');
+    one.transport.push({ type: 'result', subtype: 'success', session_id: SESSION, is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', result: 'done', origin: { kind: 'human' }, user_message_uuids: [sent.messageUuid] });
+    one.transport.push({ type: 'command_lifecycle', command_uuid: sent.messageUuid, state: 'completed', uuid: 'lc-2', session_id: SESSION });
+    one.transport.push({ type: 'system', subtype: 'session_state_changed', state: 'idle', uuid: 'idle-1', session_id: SESSION });
+    await marked(one, 'a-1');
+    expect(stands(one)!.name).toBe(name);
+
+    await one.session.send('again');
+    one.transport.exit(1); // with a message in it
+    await one.session.exited;
+    const two = await launch({ sessionId: SESSION, fork: false } as LaunchSpec['resume']);
+    await vi.waitFor(() => expect(stands(two)?.mark ?? null).not.toBeNull(), { timeout: 5000 });
+    expect(stands(two)!.name).not.toBe(name);
+    two.transport.exit(0);
+    await two.session.exited;
+  }, 20_000);
 });

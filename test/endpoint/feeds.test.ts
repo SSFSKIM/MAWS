@@ -28,7 +28,7 @@ import { registerFilesHandlers } from '../../src/services/files/register';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { summary } from '../support/index-fixture';
-import { iso, newDevice } from './org-fixtures';
+import { iso, newDevice, successor } from './org-fixtures';
 import { evs, laneAMember, makeOrg, of, openRemote, sminos, snapshot, snapshots, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
@@ -122,6 +122,46 @@ describe('a session’s checkout feed', () => {
     // A feed is no interest in the session's stream.
     expect(f.interest.filter(([kind, , sessions]) => kind === 'report' && (sessions ?? []).includes('app-1'))).toEqual([]);
   });
+
+  // RW6 (contract X4): `session.stated`, and nothing of it to a device older than it.
+  it('states whose the session is and where its conversation stands to a device that lists it, and again when either changes', async () => {
+    const f = await startEndpoint(org, started);
+    const record = session(f, 'app-1', scratch());
+    const own = { lane: 'B' as const, session: 'eng-app-1', owners: ['@machine'], access: 'listed' as const, shares: [], policyRev: 1 };
+    f.records.set(own, 'app-1');
+    f.spine.handle('git.worktree.list', notARepository);
+    let point = { name: 'n-1', mark: 'row-1' as string | null };
+    f.spine.handle('session.point', () => point);
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.stated'] });
+    const older = await openRemote(f, org.a1, org.A);
+    await feed(a, 'f1', { lane: 'B', id: 'app-1' });
+    await feed(older, 'f0', { lane: 'B', id: 'app-1' });
+    const stated = () => names(a, 'f1').filter(([name]) => name === 'session.stated').map(([, payload]) => payload as { standing: { yours: boolean; mark: string | null } | null; conversation: unknown });
+    const said = async (n: number, what: string) => until(() => stated()[n - 1], what);
+    const first = await said(1, 'the statement at the opening');
+    expect(first).toEqual({ appSessionId: 'app-1', standing: { yours: true, mark: expect.any(String) }, conversation: point });
+
+    point = { name: 'n-1', mark: 'row-2' };
+    f.host.emitMachine('session.changed', { record, cause: 'update', revision: 2 });
+    expect(await said(2, 'the conversation gone on')).toEqual({ ...first, conversation: point });
+
+    // shared and taken back at once: only the count of changes tells
+    f.records.set({ ...own, policyRev: 3 }, 'app-1');
+    const again = await said(3, 'the standing changed');
+    expect(again.standing!.yours).toBe(true);
+    expect(again.standing!.mark).not.toBe(first.standing!.mark);
+
+    f.records.set({ ...own, policyRev: 4, access: 'private' }, 'app-1');
+    expect((await said(4, 'the standing gone')).standing).toEqual({ yours: false, mark: null });
+
+    // the machine given to another owner too, as the org says on the next channel
+    f.records.set({ ...own, policyRev: 5 }, 'app-1');
+    await said(5, 'the standing back');
+    f.chain.push(await successor(f.chain.at(-1)!, [org.a1], (s) => void (s.machines[0].owners = [org.A, org.B])));
+    await openRemote(f, org.a1, org.A);
+    expect((await said(6, 'the machine shared')).standing).toEqual({ yours: false, mark: null });
+    expect(names(older, 'f0').filter(([name]) => name === 'session.stated')).toEqual([]);
+  }, 20_000);
 
   // 2026-11-06 (the home-root rule): a file's change under a root at the machine's home, or above it, within no bound, is
   // not carried, as the files service refuses that path to a remote reader; a project root's, and one elsewhere, are.
