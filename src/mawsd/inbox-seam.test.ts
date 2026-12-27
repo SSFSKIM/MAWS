@@ -19,13 +19,14 @@ afterEach(() => {
 });
 
 /** A daemon on the profile, its spine cold until something loads it. `page.shown`: what the service would say it shows. */
-function daemon(page: { shown: string; until: number }, read = vi.fn((asked: { repliesFrom: number }) => (void asked, { mark: page.shown, until: page.until, records: [] }))) {
+function daemon(page: { shown: string; until: number; strangers?: string[] }, read = vi.fn((asked: { repliesFrom: number }) => (void asked, { mark: page.shown, until: page.until, strangers: page.strangers ?? [], records: [] }))) {
   let loaded: SpineRoot | null = null;
   let told: ((soon: boolean) => void) | null = null;
-  const now = vi.fn(() => ({ mark: page.shown, until: page.until }));
+  const now = vi.fn(() => ({ mark: page.shown, until: page.until, strangers: page.strangers ?? [] }));
+  const discover = vi.fn();
   const root = { messages: { inbox: { now, read, onMoved: (listener: (soon: boolean) => void) => ((told = listener), () => (told = null)) } } } as unknown as SpineRoot;
   const ensure = vi.fn(async () => (state('loaded'), root));
-  const seam = inboxSeam({ profile, spine: { ensure, root: () => loaded } }, { MAWS_INBOX_STORE: '1' }, () => {});
+  const seam = inboxSeam({ profile, spine: { ensure, root: () => loaded }, discover }, { MAWS_INBOX_STORE: '1' }, () => {});
   const state = (to: 'loaded' | 'releasing' | 'cold') => {
     loaded = to === 'loaded' ? root : null;
     seam.spineState(to);
@@ -33,7 +34,7 @@ function daemon(page: { shown: string; until: number }, read = vi.fn((asked: { r
   const changed = vi.fn();
   const source = seam.extras.inbox!.source;
   const unwatch = source.watch(changed);
-  return { source, unwatch, ensure, now, changed, release: (last = () => {}) => (state('releasing'), last(), seam.spineSettled(root), state('cold')), tell: (soon: boolean) => told!(soon) };
+  return { source, unwatch, ensure, now, changed, discover, release: (last = () => {}) => (state('releasing'), last(), seam.spineSettled(root), state('cold')), tell: (soon: boolean) => told!(soon) };
 }
 const sent = async ({ source }: ReturnType<typeof daemon>) => (await source.read({ owner: 'me' }))!.mark;
 
@@ -93,8 +94,33 @@ it('sees a change told as the spine is let go, and begins a new mark after a dae
   expect(daemon(page).source.mark()).not.toBe(second);
 });
 
+it('has a session it never met looked for, again while a look may have been too early, and gives up on one that is gone', async () => {
+  const page = { shown: 'a', until: Date.now() + HOUR, strangers: [] as string[] };
+  const d = daemon(page);
+  await sent(d);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(d.discover).not.toHaveBeenCalled();
+  page.strangers = ['one'];
+  d.tell(true); // its first message, the app closed
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(d.discover).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(40_000); // the look before was still fresh, so nothing was read
+  expect(d.discover).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(d.discover).toHaveBeenCalledTimes(3);
+  d.release();
+  const next = daemon(page); // a unit daemon starts again after each release
+  await sent(next);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(next.discover).not.toHaveBeenCalled();
+  page.strangers = ['one', 'two'];
+  next.tell(true);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(next.discover).toHaveBeenCalledTimes(1);
+});
+
 it('tells a reply’s words only from when the machine’s one owner was alone', async () => {
-  const read = vi.fn(() => ({ mark: 'a', until: Date.now() + HOUR, records: [] }));
+  const read = vi.fn(() => ({ mark: 'a', until: Date.now() + HOUR, strangers: [], records: [] }));
   const from = () => (read.mock.lastCall as unknown as [{ repliesFrom: number }])[0].repliesFrom;
   const first = daemon({ shown: 'a', until: 0 }, read);
   await first.source.read({ owner: 'me' });
@@ -109,7 +135,7 @@ it('tells a reply’s words only from when the machine’s one owner was alone',
 });
 
 it('tells the hub it is off once it was on, and is not there before', () => {
-  const off = () => inboxSeam({ profile, spine: { ensure: vi.fn(), root: () => null } }, {}, () => {}).extras.inbox;
+  const off = () => inboxSeam({ profile, spine: { ensure: vi.fn(), root: () => null }, discover: vi.fn() }, {}, () => {}).extras.inbox;
   expect(off()).toBeUndefined();
   daemon({ shown: 'a', until: 0 });
   expect(off()).toMatchObject({ on: false });

@@ -6,14 +6,14 @@
 # Worker and host are refused by name before any step runs.
 #   prod <label>             production's credential-free X-Desk-Build into prod/prod-build-<label>.txt; with label
 #                            `after`, compared with `before`
-#   deploy                   the checkout to staging under staging-ssfskim
+#   deploy                   the checkout to staging under staging-ssfskim2
 #   build                    acceptance 1: staging's and production's X-Desk-Build, credential-free
-#   acceptance [--no-push]   `deployment acceptance` under staging-ssfskim (its default items); the push item's sink
+#   acceptance [--no-push]   `deployment acceptance` under staging-ssfskim2 (its default items); the push item's sink
 #                            behind an account-less quick tunnel (start_tunnel: cloudflared tunnel --url, then the
 #                            quick-tunnel API asked directly), unless --no-push
-#   relay-measure            `deployment relay-measure` under staging-ssfskim
+#   relay-measure            `deployment relay-measure` under staging-ssfskim2
 #   access-sync              `deployment access-sync`: the people policy read back at the org state's head
-#   admin <args…>            `deployment admin <args…>` against staging-ssfskim with the admin device's keys: adopt,
+#   admin <args…>            `deployment admin <args…>` against staging-ssfskim2 with the admin device's keys: adopt,
 #                            devices, refresh, show run unattended; every verb that signs, posts or deletes confirms at
 #                            /dev/tty, and a pairing or enrollment code goes to the terminal alone, never to the log
 #   admin --pipe <verb…>     the secret-stream mode, for delegation create and code strip-legacy alone: the token in the
@@ -21,7 +21,7 @@
 #                            filtered and logged; refused when stdout is a terminal (production-run.sh's, the same);
 #                            delegation create posts no state; admin delegation publish alone posts its proposal
 #   throwaway <n>            staging deployed under the throwaway org staging-probe-<n>, fake-check and redeploy-check
-#                            there, the account swept (staging-sweep.py), staging restored under staging-ssfskim
+#                            there, the account swept (staging-sweep.py), staging restored under staging-ssfskim2
 #   phone <n> [--rehearse] [--lane-b] [--device <id>]
 #                            P5 O13 M7: test/endpoint/staging-phone.live.test.ts, MAWS's endpoint module enrolled as
 #                            o13-phone-<n>, the owner's cards answered from the phone (--rehearse: by the run's second
@@ -64,7 +64,7 @@
 # The owner's staging Access token is cloudflared's (`cloudflared access login https://<staging host>` once).
 readonly STAGING_WORKER=desk-hub-staging
 readonly STAGING_HOST=desk-hub-staging.opencognita-platform.workers.dev
-readonly STAGING_ORG=staging-ssfskim
+readonly STAGING_ORG=staging-ssfskim2
 readonly PRODUCTION_WORKER=desk-hub
 readonly PRODUCTION_HOST=desk-hub.opencognita-platform.workers.dev
 HERE=${0:A:h}

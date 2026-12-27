@@ -1,7 +1,7 @@
 // The staging phone run's world (P5 O13 M7, Interfaces §H): M4's harness (apps/desk-web/test/local/endpoint.ts, O10's
 // test/endpoint/sub-harness.ts) aimed at desk-hub-staging instead of the local hub. MAWS's endpoint module runs in this
 // process over the fake services, the fake engine host (lane B: the engine host's own op commands over a real ledger)
-// and a fake sminos on the real RL10 socket (lane A), enrolled on staging-ssfskim the v2 way as the scratch machine
+// and a fake sminos on the real RL10 socket (lane A), enrolled on staging-ssfskim2 the v2 way as the scratch machine
 // `o13-phone-<n>` and listed by the staging admin device (`OrgAdmin`); the owner's member owns its lane A session
 // `la-1` and its lane B session, a second member `o13-b-<n>` (one `native-mac` device, no sign-in) owns `la-b`. The owner's
 // second `web-cards` device, `o13-c-<n>`, registers through M3's code path (the device controller, its stores in memory,

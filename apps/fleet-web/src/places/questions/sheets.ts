@@ -1,7 +1,9 @@
 // Questions' sheets (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7b; the hosted store's H7, Z7, "The
 // sheet", S18): each machine's question records as H7's `sheetOfRecord` reads them under the presses its copy holds,
-// the overview's parts from them, and the record an address opens. A session's title is the one Fleet View's `session`
-// record gives, which no machine stores yet (FV2), so every row is "Session ‹id›" until it does.
+// the overview's parts from them, and the record an address opens. A question's record holds no title of its session: it is
+// the one the machine's Messages give (the `inbox` kind's heads, which list every question asked), and a session none of
+// them names, or a machine that sends none, has the row "Session ‹id›".
+import { inboxSort, INBOX_KIND } from '@shared/inbox-store/records';
 import { STORE_KINDS, type StoreIndexKind } from 'org-protocol';
 import { sheetOfRecord, sheetsAt, summaryOf, type CopiedSheet } from '@shared/sheet/store';
 import type { SheetLine } from '@shared/sheet/model';
@@ -9,6 +11,7 @@ import type { StorePress } from '@shared/store-host/host';
 import type { SheetPart } from '../../../../../src/renderer/src/sheet';
 import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
 import { sheetPresses } from '../hosts/surface';
+import { headOf } from '../messages/store';
 import { partsOf } from '@shared/store-client/parts';
 
 const QUESTION = STORE_KINDS.question;
@@ -21,13 +24,27 @@ export function copiedSheets(copy: Pick<StoreCopy, 'records' | 'presses'>, machi
   return { sheets, presses };
 }
 
+/** What a machine's Messages call its sessions, by a sheet's own session: the newest day's word. */
+export function sessionTitles(copy: Pick<StoreCopy, 'records'>, machine: string): ReadonlyMap<string, string> {
+  const heads = copy.records(machine, INBOX_KIND).flatMap((read) => (inboxSort(read.envelope.id) === 'head' ? (headOf(read) ?? []) : []));
+  const titles = new Map<string, string>();
+  for (const { sessions, messages } of heads.sort((a, b) => a.day.localeCompare(b.day))) {
+    const say = (id: string | null, title: string) => void (id !== null && title !== '' && titles.set(id, title));
+    for (const { id, title } of sessions) say(id, title);
+    // A sheet can outlive the conversation it was asked in, whose session is another by now
+    for (const { open, session } of messages) if (open?.in === 'sheet') say(open.sheet, sessions[session]?.title ?? '');
+  }
+  return titles;
+}
+
 /** The overview's parts: one a machine that serves the store, its sheets' rows and its stubs. */
 export function sheetParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machines: readonly MachineCopy[]): SheetPart[] {
   return partsOf(machines, QUESTION).map(({ machine, copy: part }) => {
     const { sheets } = copiedSheets(copy, machine.ref);
+    const titles = sessionTitles(copy, machine.ref);
     return {
       machine,
-      sessions: sheets.flatMap((sheet) => (sheet.is === 'too-large' ? [] : [summaryOf(sheet, null)])),
+      sessions: sheets.flatMap((sheet) => (sheet.is === 'too-large' ? [] : [summaryOf(sheet, titles.get(sheet.session) ?? null)])),
       stubs: sheets.flatMap((sheet) => (sheet.is === 'too-large' ? [{ session: sheet.session, title: sheet.title }] : [])),
       copy: part,
     };
