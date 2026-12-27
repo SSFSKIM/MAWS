@@ -327,4 +327,14 @@ describe('a ready mark', () => {
     expect(h.heard.at(-1)).toEqual(['ended', UNREADABLE]);
     expect(h.sent.at(-1)).toEqual({ t: 'unsub', sub: s.id });
   });
+
+  it('is not taken over a light session’s state whose last page never came, on a resume too', () => {
+    const h = harness();
+    h.channel.peer = ['rl2.light-opening'];
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, light: true }, h.sink, null);
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'replay', epoch: 'L1', seq: 5 });
+    h.table.receive({ t: 'snap', sub: s.id, epoch: 'L1', seq: 5, page: 0, last: false, body: '{' });
+    h.table.receive({ t: 'ready', sub: s.id, epoch: 'L1', seq: 5 });
+    expect(h.heard.map((x) => x[0])).toEqual(['subbed', 'ended']);
+  });
 });

@@ -138,8 +138,8 @@ export const isPeerTarget = (target: RelayTarget): target is PeerTarget => targe
 
 export type PeerRelayState =
   // reworded (E11 W-D): the steer's own turn sent to the address in other words, and that send's result once answered
-  // unsure (RW5): that turn sent something to the address whose words came cut and can't be told, so its end says nothing
-  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; unsure?: true; reworded?: { toolUseId: ToolUseId; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
+  // unsure (RW5): its words came cut, so whether they are the owner's can't be told
+  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
   | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
   | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it

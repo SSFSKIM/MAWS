@@ -153,7 +153,7 @@ describe('an opening of a made-up launch', () => {
   });
 
   it('is refused by its reader past the size an opening may have, which nobody on its way looked at', () => {
-    expect(() => spelled({ events: [], light: [], text: `[${' '.repeat(OPENING_MAX_BYTES)}]` })).toThrow();
+    expect(() => spelled({ events: [], light: [], text: `[${' '.repeat(OPENING_MAX_BYTES / 3)}"${'한'.repeat(OPENING_MAX_BYTES / 4)}"]` })).toThrow();
   });
 
   it('is drawn from its last row still light on, as the whole launch is there, while its content comes in any order between live events; and as the whole launch once it is held', async () => {

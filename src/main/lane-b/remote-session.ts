@@ -84,7 +84,7 @@ import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention
 import { waits } from '@shared/attention/kinds';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { EventId } from '@shared/graph/ids';
-import { marked, marksApart, spelled, type OpeningEvent } from '@shared/graph/light-event';
+import { marked, marksApart, OPENING_MAX_BYTES, spelled, type OpeningEvent } from '@shared/graph/light-event';
 import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch';
 import { OpeningSchema } from '@shared/ipc/schema/session';
 import { sanitiseListId } from '@shared/engine/task-list';
@@ -745,9 +745,11 @@ export class RemoteSession {
     this.#flush();
     if (this.#held === null) return this.#refuse(); // what was on its way ended it (`#yield`)
     const { launchId, launch, before, gaps } = this.#held;
+    const text = launch.text();
+    if (text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
     for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
-    this.#sayOpened(launchId, launch.text(), before, this.#rows);
+    this.#sayOpened(launchId, text, before, this.#rows);
     if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
     return true;

@@ -337,6 +337,7 @@ export class SubTable {
       }
       case 'ready': {
         const at = cursorOf(message);
+        if (this.#cutShort(entry)) return;
         this.#served(entry);
         // A snapshot whose pages were let go was never delivered: nothing vouches for what is held.
         if (entry.pending !== null) return this.#deps.log(`subscription ${entry.id}: ready at ${positionOf(at)} with its snapshot not whole; left out`);

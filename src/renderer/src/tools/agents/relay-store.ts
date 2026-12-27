@@ -230,19 +230,18 @@ export function createRelayStore() {
           // unless the turn sent it to the address in its own words.
           else if (e.state === 'completed') {
             const outcome = state.reworded?.outcome ?? null;
-            if (state.unsure && outcome?.ok !== true) return; // RW5: it may have gone: neither said sent nor handed back
-            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : outcome.ok ? { kind: 'sent', sentAt: outcome.at, reworded: true } : { kind: 'failed', message: outcome.message } });
+            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : outcome.ok ? { kind: 'sent', sentAt: outcome.at, ...(state.reworded?.unsure !== true && { reworded: true as const }) } : { kind: 'failed', message: outcome.message } });
           }
           return;
         }
         if (e.kind === 'tool.use' && e.seq !== null && matchesSendMessage(e, relay.target, relay.text)) {
           putPeer(key, { ...relay, state: { kind: 'forwarded', messageUuid: state.messageUuid, sentAt: state.sentAt, toolUseId: e.toolUseId, forwardedAt: e.at } });
         } else if (e.seq !== null && started.has(state.messageUuid) && sendsToPeer(e, relay.target)) {
-          // the steer's turn, other words; RW5: or words that came cut and can't be told
-          putPeer(key, { ...relay, state: sendCarries(e, relay.text) === null ? { ...state, unsure: true } : { ...state, reworded: { toolUseId: e.toolUseId, outcome: null } } });
+          // the steer's turn, other words; RW5: or words that came cut and can't be told: that they went is all that is said
+          putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: null, ...(sendCarries(e, relay.text) === null && { unsure: true as const }) } } });
         } else if (e.kind === 'tool.result' && e.agentId === null && state.reworded?.toolUseId === e.toolUseId) {
           const outcome = relayOutcome(relay.target, e);
-          putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
+          putPeer(key, { ...relay, state: { ...state, reworded: { ...state.reworded, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
         }
         return;
       }

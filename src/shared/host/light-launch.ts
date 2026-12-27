@@ -211,7 +211,7 @@ export class LightLaunch {
     const newest = this.newestPart();
     const isAfter = ({ seq, id }: Held) => after === null || (seq ?? 0) > after.seq || (seq === after.seq && indexOf(id) > after.idx);
     let lightThrough: number | null = null;
-    let bytes = 0;
+    let bytes = 1; // the list's bracket, and a comma or the last one after each event
     const events: string[] = [];
     for (const held of this.held) {
       if (held.json === null || !isAfter(held)) continue;

@@ -23,6 +23,7 @@ import { SHEET_TOOL } from '../sheet/form';
 import { LOCAL_COMMAND_TAG } from '../engine/engine-markers';
 import { framedWords } from '../engine/peer-envelope';
 import type { EventBase, EventKind, SessionEvent } from './events';
+import { utf8Length } from './history-window';
 
 /** How long the head of a cut text is, in UTF-16 units. */
 export const LIGHT_HEAD = 256;
@@ -76,7 +77,7 @@ export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
 export function spelled<O extends { text?: unknown }>(opening: O): O {
   if (typeof opening.text !== 'string') return opening;
   const { text, ...rest } = opening;
-  if (text.length > OPENING_MAX_BYTES) throw new Error(`an opening of ${text.length} characters`);
+  if (text.length > OPENING_MAX_BYTES || utf8Length(text) > OPENING_MAX_BYTES) throw new Error(`an opening of ${text.length} characters`);
   return { ...rest, ...marksApart(JSON.parse(text) as OpeningEvent[]) } as unknown as O;
 }
 

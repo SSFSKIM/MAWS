@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { AgentId, AppSessionId, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
+import { lightOf } from '@shared/graph/light-event';
 import { parseTranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill';
 import { setAgentWorkClient } from './client';
@@ -268,6 +269,15 @@ describe('relay store, peer targets (E7)', () => {
     batch(peerBetween(200, 220)); // command_lifecycle completed for the steer's uuid, seq 216
     expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt: peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at, reworded: true });
     expect(fake.listeners()).toBe(0);
+  });
+
+  // RW5: a turn a lost link held back comes with its long texts cut
+  it('reads a send whose words came cut as sent when the steer’s own turn ends, so the box is free again', async () => {
+    const text = `${'a long message '.repeat(40)}and its end`;
+    await sendPeer(B, text, REPLY_UUID);
+    batch(peerBetween(140, 200).map((e) => (e.seq !== 191 || e.kind !== 'tool.use' ? e : lightOf({ ...e, input: { ...(e.input as object), message: `Here is what he says: ${text}` } }))) as SessionEvent[]);
+    batch(peerBetween(200, 220));
+    expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt: peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at });
   });
 
   // RW5: another machine's launch told whole, before the watch heard anything
