@@ -10,7 +10,7 @@
 //   nothing of the app's own moves a field that is typed in, or what the main area shows.
 // - `strip`: the main area, over a chat, with no side sheet that draws it.
 //
-// What covers a place for a while (a page, the Overview, the sidebar over a narrow window) neither ends its tab nor moves
+// What covers a place for a while (a page, the sidebar over a narrow window) neither ends its tab nor moves
 // what it owns: a side sheet counts while it is in its place, seen or not, and a session is shown anew when its tab is.
 //
 // A Mac is away once the roster shows it offline and main's word of it says so too (`remote.attention`): the two come in
@@ -50,7 +50,7 @@ export interface Beside { key: string | null; used: boolean }
 export const besideOf = (side: Beside | null | undefined, key: string | null): 'idle' | 'used' | null =>
   side == null || side.key === null || (key !== null && side.key !== key) ? null : side.used ? 'used' : 'idle';
 
-/** Whether the person sees the session's tab: a page, the Overview, the right sidebar and the floating chat can each be in
+/** Whether the person sees the session's tab: a page, the right sidebar and the floating chat can each be in
  * its place. */
 export function onScreen(layout: LayoutState, row: AppSessionId): boolean {
   return cardSession(layout) !== row && conversationsDrawn(layout).some(({ session, covered }) => session === row && !covered);

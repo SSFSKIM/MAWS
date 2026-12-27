@@ -175,13 +175,10 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     return !result.ok || result.value;
   };
   const chosen = (machine: string, task: string) => card?.machine === machine && card.task === task;
-  /** Drawn, with neither Settings nor the Overview's window over it. */
-  const onScreen = (machine: string, task: string) => visible() && chosen(machine, task) && useLayout.getState().settings === null && !useLayout.getState().overviewOpen;
-  /** A notice's Open: the task's card, from whatever the window shows; the Overview, which stays over a page, closes. */
-  const open = (act: StoreUntold) => {
-    useLayout.getState().setOverviewOpen(false);
-    openTaskBoard(act.record, act.machine);
-  };
+  /** Drawn, with Settings not over it. */
+  const onScreen = (machine: string, task: string) => visible() && chosen(machine, task) && useLayout.getState().settings === null;
+  /** A notice's Open: the task's card, from whatever the window shows. */
+  const open = (act: StoreUntold) => openTaskBoard(act.record, act.machine);
 
   /** Gives back the note of an act taken back, and only then tells main: a window that goes between leaves it to the next.
    * Where the field holds something else its card says what was sent, so it waits for that card or for the field; and while
@@ -325,9 +322,9 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     useTaskBoard.subscribe((state, before) => {
       if (state.memory !== before.memory && copy.untold().some((act) => act.kind === TASK && !refused.has(act.press))) moved();
     }),
-    // Settings or the Overview closed over a card: what it says is on screen again
+    // Settings closed over a card: what it says is on screen again
     useLayout.subscribe((state, before) => {
-      if (state.settings !== before.settings || state.overviewOpen !== before.overviewOpen) moved();
+      if (state.settings !== before.settings) moved();
     }),
     useNotices.subscribe((state, before) => {
       if (before.toastHolds > 0 && state.toastHolds === 0) moved();

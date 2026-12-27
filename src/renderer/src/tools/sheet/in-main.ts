@@ -24,7 +24,7 @@ export function dropAsk(appSessionId: AppSessionId): void {
   useSheetAsks.setState({ asks: left });
 }
 
-/** Brings the session's tab on screen where it is not: a page, the Overview, the right sidebar and the floating chat all
+/** Brings the session's tab on screen where it is not: a page, the right sidebar and the floating chat all
  * give way to it, since only the tab draws the sheet. */
 function reveal(appSessionId: AppSessionId): void {
   const layout = useLayout.getState();

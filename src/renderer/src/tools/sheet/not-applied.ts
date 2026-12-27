@@ -81,9 +81,7 @@ export function connectSheetRefusals(deps: RefusalDeps = {}): () => void {
     const machine = act.machine as MachineRef;
     const row = rowOf(machine, act.record);
     if (row === null) return;
-    const layout = useLayout.getState();
-    layout.setOverviewOpen(false);
-    layout.openSession(row);
+    useLayout.getState().openSession(row);
     const id = act.lines.find((line) => typeof (line as { id?: unknown }).id === 'string') as { id?: string } | undefined;
     openSheet(row, id?.id ?? null, act.record);
   }

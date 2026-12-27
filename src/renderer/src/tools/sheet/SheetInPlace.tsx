@@ -1,5 +1,5 @@
 // A session's sheet drawn in place, compact (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H; the
-// composite's §8.1; frame 5): where the Overview's session card and the project channel's waiting cards would mount a
+// composite's §8.1; frame 5): where a session's status and the project channel's waiting cards would mount a
 // request card for a sheet question, the session's sheet questions together mount one `SessionSheet` at `density:
 // 'compact'`, each question folded to its line until chosen, one Send, over the same store and host as the side sheet.
 // A session with no sheet this window can read (another machine's that does not serve the sheet) draws `fallback`, today's

@@ -681,7 +681,7 @@ function SortMenu({ sort }: { sort: SidebarSort }) {
   );
 }
 
-// While narrowing, the results take the destinations' space; the toolbar's Overview and New chat stay in reach.
+// While narrowing, the results take the destinations' space; New chat stays in reach.
 function SidebarDestinations({ children, searching = false }: { children: ReactNode; searching?: boolean }) {
   return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2 pb-1">
     {children}

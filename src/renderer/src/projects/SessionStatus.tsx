@@ -11,7 +11,7 @@ import { useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { TaskLine } from '../attention/other-board';
 import { ipc } from '../ipc/client';
-import { requestFor } from '../overview/SessionCard';
+import { requestFor } from '../request-card/request-for';
 import { useSessionControls } from '../session/controls/controls-for';
 import { placeWords } from '../sessions/gone-folder';
 import { PRIMARY, SECONDARY } from '../sessions/ui';

@@ -40,7 +40,7 @@ export function useLine({ id, placed, running }: Listing): string | null {
     if (placed.why === 'blocked') return heldWords(record?.held?.what);
     const last = digest?.lastAssistantLine ?? null;
     if (!running) return last;
-    // as the Overview says it; of a session a terminal runs, with no bridge, only where it runs is known
+    // of a session a terminal runs, with no bridge, only where it runs is known
     return digest?.activity ?? last ?? (record === undefined ? null : heldLine(record)) ?? WORKING;
   });
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
