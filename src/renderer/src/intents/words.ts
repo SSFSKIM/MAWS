@@ -38,8 +38,11 @@ export function contentWords(content: SendContent, options: HumanPromptOptions):
   return { text: grant !== null ? `${CONSENT.approved} ${grant.subject}` : (display ?? entryDisplay(content as string | readonly ContentBlock[])), doc: { from: 'content', content, options: kept } };
 }
 
-/** The record's words, or null when nobody holds them any more. */
-export const wordsIn = (intent: Pick<Intent, 'text' | 'doc'>): IntentDoc | null => (intent.text === null || intent.doc == null ? null : (intent.doc as IntentDoc));
+/** The record's words, or null when nobody holds them any more. One begun with its text alone (a reply typed in a notification) goes as that text. */
+export function wordsIn({ text, doc }: Pick<Intent, 'text' | 'doc'>): IntentDoc | null {
+  if (text === null) return null;
+  return doc == null ? { from: 'content', content: text, options: { origin: 'reply' } } : (doc as IntentDoc);
+}
 
 /** The words as a box takes them. */
 export const boxDocOf = (words: IntentDoc): ComposerDoc => (words.from === 'box' ? words.doc : entryDoc(words.content as string | readonly ContentBlock[]));

@@ -47,6 +47,12 @@ const wordsOf = (error: unknown): string => (error instanceof Error ? error.mess
 const unsure = (result: CommandResult<IntentSend>): boolean =>
   result.ok ? (result.value as { state?: unknown }).state === 'unknown' : result.error.code === 'timeout' || (result.error.issues as { unknown?: unknown } | null | undefined)?.unknown !== undefined;
 
+const reasonIn = (result: CommandResult<IntentSend>): string | undefined => {
+  if (!result.ok) return result.error.message;
+  const { reason, message } = (result.value ?? {}) as { reason?: string; message?: string };
+  return reason ?? message;
+};
+
 // Whose turn it is to hand a message of a session to main.
 const turns = new Map<AppSessionId, Promise<void>>();
 function takeTurn(to: AppSessionId): { before: Promise<void>; over(): void } {
@@ -65,6 +71,7 @@ async function run(client: MawsBridge, id: string, input: Pick<PressInput, 'to' 
   const turn = takeTurn(input.to);
   let handed = false;
   let unknown = false;
+  let theirs: string | undefined; // the command's own words for why it did not go, which main's record says already
   let left: IntentWords | null = null;
   const press: Press = {
     id,
@@ -85,6 +92,7 @@ async function run(client: MawsBridge, id: string, input: Pick<PressInput, 'to' 
       const answered = await sent;
       const result = (answered.ok ? answered.value : answered) as CommandResult<typeof name>;
       unknown = unsure(result);
+      theirs = reasonIn(result);
       return result;
     },
   };
@@ -119,7 +127,7 @@ async function run(client: MawsBridge, id: string, input: Pick<PressInput, 'to' 
   }
   // main's record has the reason; what this window knows better of it is told: whom to ask, and what went in before
   if (unknown && left !== null) void client.invoke('intent.words', { id, ...(left as IntentWords) });
-  else if (!unknown && why !== undefined && (left !== null || !failed)) void end(notSentWords(why));
+  else if (!unknown && why !== undefined && (left !== null || (!failed && why !== theirs))) void end(notSentWords(why));
   if (input.box !== undefined || unknown) return way.take();
   if (!way.taken()) void client.invoke('intent.close', { id }); // its field says it, and keeps the words
   way.answer(result, error);
