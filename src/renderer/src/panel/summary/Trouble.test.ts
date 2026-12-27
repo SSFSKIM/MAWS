@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // Whose usage limits a session's card may state (./Trouble.tsx): only those the session is known to spend.
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, AttentionId, EventId, RequestId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
@@ -6,6 +7,8 @@ import type { SpineView } from '@shared/spine/view';
 import { outsideAnswers, shownCommand, type OutsideAnswers } from '@shared/attention/outside-answers';
 import { waits } from '@shared/attention/kinds';
 import { neutraliseGrant } from '@shared/engine/grant';
+import type { IntentBook } from '../intents/book'; // RW6
+import { mainClient } from '../ipc/clients';
 import type { HostDispatch } from '../ipc/router';
 
 /** What a permission's notification offers (UX wave U1a §H), and its body when that is the command it allows. */
@@ -27,6 +30,7 @@ const OFFERS_KEPT = 100; // the latest offers' events: one past it is answered i
 export function notificationActions(deps: {
   dispatch: HostDispatch;
   view: Pick<SpineView, 'acquire' | 'attention'>;
+  intents: Pick<IntentBook, 'begin' | 'send' | 'end'>;
 }) {
   const offered = new Map<AttentionId, EventId>();
   // The request the item names, while the item is still the session's waiting permission for that request; else null.
@@ -60,11 +64,17 @@ export function notificationActions(deps: {
     deny: (item: AttentionItem): Promise<void> => answer(item, 'deny', 'denied'),
     async reply(id: AppSessionId, text: string): Promise<void> {
       if (!text.trim()) return;
+      // RW6: under its record from the press, so words that don't go stand in the session, to send again
+      const { intents } = deps;
+      const { id: intent } = intents.begin({ id: randomUUID(), to: id, pressedAt: Date.now(), conversation: null, draft: null, stored: false, text, doc: null }, mainClient);
       const ready = await deps.view.acquire(id, 'send');
-      if (ready.status !== 'ready') throw new Error('Open the session before sending this reply.');
+      if (ready.status !== 'ready') {
+        intents.end(intent, { why: 'Not sent: the session has to be opened first' });
+        throw new Error('Open the session before sending this reply.');
+      }
       // Same command as the hover card: the engine host owns the queue. Never steer.
       // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-      const sent = await deps.dispatch('engine-host', 'session.send', { appSessionId: id, content: neutraliseGrant(text) });
+      const sent = await intents.send(intent, 'session.send', { appSessionId: id, content: neutraliseGrant(text) }, mainClient);
       if (!sent.ok) throw new Error(sent.error.message);
     },
   };

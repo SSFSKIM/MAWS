@@ -84,7 +84,8 @@ export function sendFate(outcome: ActOutcome, machine: string): Pick<LaneADelive
     if (result?.entered === true) return { state: 'entered', ...(typeof result.uuid === 'string' && { uuid: result.uuid }) };
     return { state: 'unconfirmed', code: 'handed-over' };
   }
-  if (outcome.state === 'unknown') return { state: 'unconfirmed', reason: `${machine} can’t say whether this arrived` };
+  // `closed`: this app's link ended, no word of the machine's: the next link asks (src/main/intents/)
+  if (outcome.state === 'unknown') return { state: 'unconfirmed', ...(outcome.reason === 'closed' && { code: 'closed' }), reason: `${machine} can’t say whether this arrived` };
   if (outcome.state === 'not-sent') return { state: 'refused', reason: `${machine} never got it`, code: 'not-sent' };
   const control = controlOf(outcome, machine, 'send') as Extract<ControlResult, { state: 'refused' }>;
   return { state: 'refused', reason: control.message, code: control.code };

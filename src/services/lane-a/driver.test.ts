@@ -1216,6 +1216,9 @@ describe('across the move', () => {
     expect(h.state()).toMatchObject({ engineSessionId: SUCCESSOR, bridge: 'live', reason: null });
     expect(h.state()).not.toHaveProperty('moving');
     expect(delivers(old)).toHaveLength(1); // the old bridge heard nothing after the re-point
+    // RW6: main asks by the key it was given, whichever session the message is in by now
+    expect(h.driver.fate(key(1))).toMatchObject({ state: 'entered', uuid: 'row-2' });
+    expect(h.driver.fate(key(9))).toBeNull();
   });
 
   describe('places, in order of posts and of keys', () => {

@@ -61,6 +61,8 @@ import { randomUUID } from 'node:crypto';
 import { inputSha256, type JsonValue } from 'desk-hub/protocol';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId } from '@shared/graph/ids';
+import { GRACE_MS } from '@shared/intent/words'; // RW6
+import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { failureWords } from '@shared/ipc/remote-unavailable';
@@ -73,6 +75,8 @@ import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LinkState } from '../machines/manager';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
+import type { Attempt } from '../intents/book'; // RW6
+import type { RecordAct } from '../intents/ways'; // RW6
 import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
@@ -110,6 +114,8 @@ export interface RemoteLaneADeps {
   local: MachineRef; // this app's machine: the writer of the keys `deliveries` names its sends by
   emit<N extends LaneAEvent | 'remote.view'>(machine: MachineRef, name: N, payload: EventPayload<N>): void; // emitFrom
   shown?(machine: MachineRef, session: string): boolean; // RW4: whether a window shows the session now: it goes first
+  /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
+  record?: RecordAct;
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
   log(line: string): void;
@@ -148,7 +154,7 @@ type Watch = {
   ended: boolean;
 };
 type Delivery = LaneADelivery & { settled?: 'unseen' | 'seen' }; // over, and whether a window watched since
-type Send = { key: DeliveryKey; text: string; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
+type Send = { key: DeliveryKey; text: string; /** RW6: the person's message it is a go of, which is answered at its end alone. */ attempt?: Attempt; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
 type Session = {
   machine: MachineRef;
   link: RemoteLink;
@@ -159,6 +165,7 @@ type Session = {
   deliveries: Map<string, Delivery>;
   sends: Send[];
   sending: boolean;
+  waits: Promise<unknown>; // RW6: the last message to wait for the machine: the next waits behind it
   acts: Map<string, LaneAAct>; // controls' acts in flight, by opId (a send's is its delivery)
   accepted: Set<string>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
   last: string; // the last state sent
@@ -172,6 +179,10 @@ const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
 const REVOKED: RemoteView = { state: 'unknown', reason: 'removed', missing: [], verifies: false };
 /** `asked`: the subscription that asks whether it is given back, while one is out. `shown`: a window showed it at the last look. */
 type Gone = { asked: Subscription | null; shown: boolean };
+/** RW6: a Stop or an answer whose channel goes as it is written down waits this long for the next, no more. */
+const PRESSED_WAITS_MS = 2_000;
+/** How often a message that waits for its machine looks whether it can go. */
+const LIVE_LOOK_MS = 100;
 const REVOKED_WORDS = (machine: string) => `${machine} no longer lets you open this session`;
 const NOT_OPEN = 'the session isn’t open here: open it to drive it';
 export const STOP_TASK_GAP = 'a background shell on another machine is stopped there: stopping one from here isn’t offered';
@@ -180,7 +191,7 @@ export const MEDIA_GAP = 'attachments to a session on another machine wait for u
 export const AGENT_SCOPE_GAP = (machine: string) => `${machine} can’t show a subagent’s own transcript here yet; update MAWS on ${machine}`;
 const AGENT_READ = 'a read is the session’s: ask it on the session’s own view';
 const DISMISS_GAP = (machine: string) => `dismiss it in the terminal on ${machine}`; // UX wave U1a §G (correction 5)
-export const ACCEPTED_IS_LOCAL = 'laneA.accepted is the session machine’s own word to its spine, never sent to another machine';
+export const ACCEPTED_IS_LOCAL = 'laneA.accepted and laneA.fate are the session machine’s own, never sent to another machine';
 
 export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   const timing: RemoteLaneATiming = { ...REMOTE_LANE_A_TIMING, ...deps.timing };
@@ -263,7 +274,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const sessions = machineOf(link);
     let s = sessions.get(id) ?? null;
     if (s === null && create) {
-      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, acts: new Map(), accepted: new Set(), last: '' };
+      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Set(), last: '' };
       sessions.set(id, s);
     }
     return s;
@@ -326,11 +337,35 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return { s, state, launch: state.launch };
   }
 
+  /** RW6: the same for a person's message, which waits for the machine, and the session's view, as long as its record lets it. */
+  async function liveWithin(s: Session | null, rpc: string, attempt: Attempt | undefined): Promise<ReturnType<typeof liveFor>> {
+    if (s === null || attempt === undefined) return liveFor(s, rpc);
+    const mine = s.waits.then(() => waited(s, rpc, attempt)); // in the order pressed
+    s.waits = mine;
+    return mine;
+  }
+  async function waited(s: Session, rpc: string, attempt: Attempt): Promise<ReturnType<typeof liveFor>> {
+    for (;;) {
+      if (!attempt.open()) return refused('withdrawn', 'it was taken back before it went');
+      const live = liveFor(s, rpc);
+      if ('s' in live || now() >= attempt.pressedAt + GRACE_MS) return live;
+      if (live.state !== 'refused' || (live.code !== 'offline' && live.code !== 'no-bridge') || s.watches.size === 0) return live;
+      await new Promise((resolve) => setTimeout(resolve, LIVE_LOOK_MS));
+    }
+  }
+
   /** The act, sealed by the link; a control's (`target`: what it names, if anything) is in the state until its outcome. */
-  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number } = {}): Promise<ActOutcome> {
+  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef } = {}): Promise<ActOutcome> {
     const { s, launch } = live;
-    const { target, requestDigest, pressedAt } = options;
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }) });
+    const { target, requestDigest, attempt } = options;
+    const pressedAt = attempt?.pressedAt ?? options.pressedAt;
+    // RW6: a Stop and an answer wait for no connection, and are kept while their end isn't known
+    const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' ? 'laneA.answer' : null;
+    if (name !== null && s.link.peerCapabilities() === null) return Promise.resolve({ state: 'refused', reason: 'offline' });
+    const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? (target ?? null) : null, options.client ?? null);
+    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
+    attempt?.made(handle);
+    if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, s.link.name));
     if (rpc === 'send') {
       // a send's progress is its delivery
       const heard = options.progress === undefined ? () => {} : handle.onProgress(options.progress);
@@ -352,10 +387,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     });
   }
 
-  async function control(s: Session | null, rpc: string, args: Fields = {}, target?: string): Promise<ControlResult> {
-    const live = liveFor(s, rpc);
+  async function control(s: Session | null, rpc: string, args: Fields = {}, target?: string, by: { attempt?: Attempt; client?: ClientRef } = {}): Promise<ControlResult> {
+    const live = await liveWithin(s, rpc, by.attempt);
     if (!('s' in live)) return live;
-    return controlOf(await act(live, rpc, args, { target }), live.s.link.name, rpc);
+    return controlOf(await act(live, rpc, args, { target, ...by }), live.s.link.name, rpc);
   }
 
   /**
@@ -363,15 +398,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
    * `interrupt.turn` stops the launch's running turn, whichever that is as the command lands. Every refusal here is the
    * whole sentence, as main's are for a remote Stop.
    */
-  async function interrupt(s: Session | null, presented: LaneAPresentedStop | undefined): Promise<ControlResult> {
+  async function interrupt(s: Session | null, presented: LaneAPresentedStop | undefined, client: ClientRef): Promise<ControlResult> {
     const live = liveFor(s, 'interrupt');
     if (!('s' in live)) return live;
-    if (presented === undefined) return control(s, 'interrupt');
+    if (presented === undefined) return control(s, 'interrupt', {}, undefined, { client });
     const machine = live.s.link.name;
     const stale = staleStop(presented, live.state, machine);
     if (stale !== null) return refused(stale.code, failureWords('session.interrupt', stale.message));
     const compares = live.state.controls[TURN_CONTROL]?.available === true;
-    const result = await control(s, 'interrupt', compares && typeof presented.turn === 'string' ? { turn: presented.turn } : {});
+    const result = await control(s, 'interrupt', compares && typeof presented.turn === 'string' ? { turn: presented.turn } : {}, undefined, { client });
     // the machine's own refusals of the launch sealed, and of the turn named
     return result.state === 'refused' && (result.code === 'context' || result.code === 'turn-ended') ? refused(result.code, failureWords('session.interrupt', TURN_ENDED(machine))) : result;
   }
@@ -626,9 +661,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
-  function send(s: Session | null, text: string): Promise<LaneASendOutput> {
+  async function send(s: Session | null, text: string, attempt?: Attempt): Promise<LaneASendOutput> {
     if (text.trimStart().startsWith('/')) return Promise.resolve({ key: null, state: 'refused', reason: 'a slash command goes as a command, not as words', code: 'bad-args' });
-    const live = liveFor(s, 'send');
+    const live = await liveWithin(s, 'send', attempt);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return Promise.resolve({ key: null, state: 'refused', reason: r.message, code: r.code });
@@ -638,8 +673,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const key: DeliveryKey = { writer, seq: ++sendSeq };
     session.deliveries.set(keyOf(key), { key, at: new Date(now()).toISOString(), state: 'queued' });
     return new Promise((resolve) => {
-      const entry: Send = { key, text, answer: resolve, timer: null };
-      entry.timer = setTimeout(() => {
+      const entry: Send = { key, text, attempt, answer: resolve, timer: null };
+      if (attempt === undefined) entry.timer = setTimeout(() => {
         entry.timer = null;
         if (entry.answer === null) return;
         entry.answer = null;
@@ -657,7 +692,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     s.sending = true;
     try {
       for (let head = s.sends[0]; head !== undefined; head = s.sends[0]) {
-        const live = liveFor(s.watches.size === 0 ? null : s, 'send');
+        const live = await liveWithin(s.watches.size === 0 ? null : s, 'send', head.attempt);
         let fate: ReturnType<typeof sendFate>;
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
@@ -665,7 +700,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         } else {
           const { key } = head;
           const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
-          fate = sendFate(await act(live, 'send', { text: head.text }, { progress, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) }), s.link.name);
+          fate = sendFate(await act(live, 'send', { text: head.text }, { progress, attempt: head.attempt, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) }), s.link.name);
         }
         setDelivery(s, head.key, { ...fate, code: fate.code });
         s.sends.shift();
@@ -685,13 +720,13 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
   // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
-  async function answer(s: Session | null, request: string, given: RequestAnswer, client: string, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+  async function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
     const live = liveFor(s, null);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code: r.code, message: r.message };
     }
-    const own = ownOf(live.s, client);
+    const own = ownOf(live.s, client.id);
     const closed = answersClosed(own.view.state(), live.s.link.name); // RW4: it may have been answered elsewhere
     if (closed !== null) return { outcome: 'refused', code: 'offline', message: closed };
     const { fold } = own;
@@ -730,7 +765,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
     if (raised.appearance !== undefined) args.appearance = raised.appearance;
-    const outcome = await act(live, rpc, args, { target: request, requestDigest: digest });
+    const outcome = await act(live, rpc, args, { target: request, requestDigest: digest, client });
     if (outcome.state === 'done') {
       live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
       changed(live.s);
@@ -755,7 +790,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   async function run(link: RemoteLink, name: LaneACommand, input: Fields, ctx: MainContext): Promise<unknown> {
     if (name === 'laneA.list') return { states: [...machineOf(link).values()].map(stateOf).filter((x): x is LaneAState => x !== null) };
     // UX wave U1a: a session machine's endpoint tells its own spine, inside its daemon; it never crosses a link
-    if (name === 'laneA.accepted') throw new Error(ACCEPTED_IS_LOCAL);
+    if (name === 'laneA.accepted' || name === 'laneA.fate') throw new Error(ACCEPTED_IS_LOCAL);
     const id = String(input.appSessionId);
     machineOf(link); // a link made again: what the last one's end left is settled first
     if (name === 'laneA.watch' && machines.get(link.machine)?.gone.has(id) === true) {
@@ -785,15 +820,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.read':
         return read(s, String(input.watch), input.kind as ReadKind, record(input.args) ?? undefined);
       case 'laneA.send':
-        return send(s, String(input.text));
+        return send(s, String(input.text), ctx.attempt);
       case 'laneA.interrupt':
-        return interrupt(s, input.presented as LaneAPresentedStop | undefined);
+        return interrupt(s, input.presented as LaneAPresentedStop | undefined, ctx.client);
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client.id, input.presented as LaneAPresentedAnswer | undefined);
+        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':
-        return control(s, 'command', { name: input.name, ...(input.args !== '' && { args: input.args }) }, String(input.name));
+        return control(s, 'command', { name: input.name, ...(input.args !== '' && { args: input.args }) }, String(input.name), { attempt: ctx.attempt });
       case 'laneA.btw':
         return control(s, 'btw', { prompt: input.prompt });
       case 'laneA.compact':

@@ -418,12 +418,22 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('refuses a Stop and an answer at once while no channel is there, so the button is there to press again', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.lose();
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('says the same of one that waited for a channel whose endpoint, once reconnected, does not take it: one act, no unbound retry', async () => {
     const l = boundLab();
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
-    l.link.lose(); // no channel current: the act waits under the link's hold, its `requires` judged where it goes
     l.link.onAct = (act) => {
+      l.link.lose(); // its channel drops as it is pressed: the act waits under the link's hold, its `requires` judged where it goes
       l.link.relink(['rl2.executor.machine']); // the next channel's endpoint is older (a rollback)
       act.settle(act.request.requires !== undefined && !l.link.peers.includes(act.request.requires) ? { state: 'refused', reason: 'not-offered' } : STOPPED); // as the act table judges it
     };

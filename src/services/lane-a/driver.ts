@@ -62,7 +62,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
-import type { ControlResult, LaneAAnswerOutput, LaneACatalog, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { ControlResult, DeliveryKey, LaneAAnswerOutput, LaneACatalog, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
 import { holderOrigin } from '@shared/lane-a/agents';
 import { reportsMode } from '@shared/lane-a/mode';
 import { presentedAnswerOf, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
@@ -71,7 +71,7 @@ import { createGitRunner, type GitRun } from '../git/runner';
 import { BridgeAgents } from './agents';
 import { BridgeUnreachable, call, subscribe, type BridgeAnswer, type EventStream } from './bridge-client';
 import { decisionFor } from './decisions';
-import { DeliveryLane, fileSeqStore, LANE_TIMING, MOVED_UNKNOWN_REASON, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
+import { DeliveryFates, DeliveryLane, fileSeqStore, LANE_TIMING, MOVED_UNKNOWN_REASON, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
 import { bridgeSocket, watchBridgeDir, type BridgeDirWatch } from './discovery';
 import { SessionFollow } from './follow';
 import { sendMedia, uploadRecords } from './media';
@@ -271,6 +271,8 @@ export interface LaneADriver {
   /** UC-1: this machine's endpoint heard sminos take an answer to `request` of the engine session `engineSessionId`. A
    * session the driver does not drive (or whose bridge is not live) changes nothing. */
   accepted(engineSessionId: string, request: string): void;
+  /** RW6: what became of a send of this driver's, whichever session it is in by now (`DeliveryFates`). */
+  fate(key: DeliveryKey): LaneADelivery | null;
   onAccepted(listener: LaneAAcceptedListener): () => void; // UC-1: each answer the bridge took, from now on
   readonly probes: Settling; // P5 O3-D M2 (Interfaces §A, D27): the probes in flight, which a release waits for
   stop(): void;
@@ -295,6 +297,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     for (const listener of acceptedListeners) listener(appId, request);
   };
   const probing = new Work(); // P5 O3-D M2
+  const fates = new DeliveryFates(); // RW6
   const uploads = uploadRecords(join(deps.userData, 'lane-a', 'uploads.json'), { log });
   let git: GitRun | null = deps.git ?? null;
   const sweep = () => {
@@ -893,7 +896,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const engine = s.engine; // its posts go to this engine session's bridge only
     return new DeliveryLane({
       writer, session: engine, seqs: (seqs ??= fileSeqStore(join(deps.userData, 'lane-a', 'deliveries.json'), log)), launch: () => launchOf(s), post: (body, launch) => post(s, body, launch, engine),
-      changed: () => changed(s), timing: timing.lane, moveWindowMs: timing.moveWindowMs, gated,
+      changed: () => changed(s), timing: timing.lane, moveWindowMs: timing.moveWindowMs, gated, settled: (delivery) => fates.keep(delivery),
     });
   }
 
@@ -1214,6 +1217,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    fate: (key) => fates.of(key, [...sessions.values()].flatMap((s) => [...(s.previous?.entries() ?? []), ...s.lane.entries()])),
     accepted(engineSessionId, request) {
       for (const s of sessions.values()) if (s.engine === engineSessionId && !s.gone && s.bridge?.bridge === 'live') tellAccepted(s.appId, request);
     },
@@ -1263,6 +1267,7 @@ export function registerLaneA(driver: LaneADriver, register: Register): void {
   register('laneA.tell', ({ appSessionId, agentId, text }) => driver.tell(id(appSessionId), agentId, text));
   register('laneA.stopTask', ({ appSessionId, taskId }) => driver.stopTask(id(appSessionId), taskId));
   register('laneA.media', ({ appSessionId, files }) => driver.media(id(appSessionId), files));
+  register('laneA.fate', ({ key }) => driver.fate(key)); // RW6: main's question of its own message
   register('laneA.accepted', ({ session, request }) => driver.accepted(session, request)); // UC-1: this machine's endpoint's word
 }
 

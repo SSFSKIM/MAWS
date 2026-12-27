@@ -1,5 +1,6 @@
 // RW6: what a message's line says, and the sentences of its ends. One module, so the app, main and what comes to draw a
 // line elsewhere say the same. `machine` is another machine's name, null for a session of this Mac's.
+import { formatDayTime } from '../app/date-format';
 import type { Intent } from '../ipc/schema/intent';
 
 /** How long a message may wait for its machine, from the press (acts.ts's FOLLOW_MS is the same 5 s, for a copy that was lost). */
@@ -18,7 +19,7 @@ export const UNRECORDED_WORDS = notSentWords('this Mac couldn’t save it before
 export const WINDOW_GONE_WORDS = notSentWords('the window closed first');
 export const CANCEL_LOST_WORDS = 'It had already gone out';
 /** The line of a message whose words nobody holds any more. */
-export const wordlessLabel = (pressedAt: number): string => `A message from ${new Date(pressedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+export const wordlessLabel = (pressedAt: number): string => `A message from ${formatDayTime(pressedAt)}`;
 
 /** Why a message a terminal has waits there: a panel open in it holds its input until a key closes it, known or most likely. */
 const HOLDS = { panel: 'Close the panel open in the terminal (Esc) to send it.', stalled: 'Waiting for the terminal. A panel open there holds it; Esc closes it.' } as const;
