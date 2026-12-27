@@ -48,7 +48,7 @@ export function FleetBar({ at, headingId }: { at: Destination; headingId?: strin
             type="button"
             aria-pressed={part === each}
             onClick={() => show(each)}
-            className="flex h-7 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-2.5 text-ui whitespace-nowrap text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 aria-pressed:bg-bg-active aria-pressed:font-medium aria-pressed:text-fg [-webkit-app-region:no-drag]"
+            className="flex h-7 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-1.5 text-ui whitespace-nowrap text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 aria-pressed:bg-bg-active aria-pressed:font-medium aria-pressed:text-fg @min-[420px]/bar:px-2.5 [-webkit-app-region:no-drag]"
           >
             {FLEET.parts[each]}
             {counts[each] > 0 && <span data-fleet-count={each} className={`text-ui-sm tabular-nums ${each === 'questions' ? 'font-medium text-warning' : 'text-fg-faint'}`}>{counts[each]}</span>}

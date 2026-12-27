@@ -12,6 +12,7 @@ import { useAgents, useTitle, useWhen } from '../../projects/session-words';
 import { placeWords } from '../../sessions/gone-folder';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { useSessions } from '../../stores/sessions';
+import { selectSheetHeldKey, useSheets } from '../../stores/sheet';
 import { archive, complete, wake } from '../../triage/acts';
 import { ACT_KEYS, ACT_WORDS } from '../../triage/copy';
 import type { Listing } from '../../triage/places';
@@ -42,6 +43,7 @@ function Status({ listing }: { listing: Listing }) {
   const state = useStateWords(listing);
   const when = useWhen(listing);
   const project = useGroupNames()(group);
+  const sheet = useSheets((s) => selectSheetHeldKey(s, id) !== null); // its questions are answered above, wherever it runs
   return (
     <aside
       aria-label={STATUS.region}
@@ -70,7 +72,7 @@ function Status({ listing }: { listing: Listing }) {
         <Facts listing={listing} />
       </div>
       <footer className="flex shrink-0 flex-col gap-2.5 border-t border-border px-[22px] pt-3 pb-4">
-        <ReplyField id={id} title={title} waits={placed.why === 'blocked'} />
+        <ReplyField id={id} title={title} waits={placed.why === 'blocked' && !sheet} />
         <Acts listing={listing} />
       </footer>
     </aside>
