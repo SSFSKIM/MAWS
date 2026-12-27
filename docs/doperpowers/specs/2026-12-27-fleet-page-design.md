@@ -15,7 +15,7 @@ It must not be dense (two earlier prototypes were refused as "too dense / busy")
 ## Progress
 
 - [x] (2026-12-27) Design approved by the owner; this document written.
-- [ ] Architectural spec review folded.
+- [x] (2026-12-27) One architectural review (ten findings, all taken): what a climb to a lead passes, the settled answer, journal counts and marks, whose channels may be changed and what Undo claims, the team's completion, who may see sminos's words, stored layouts.
 - [ ] Teams and channels: the machine's half, the one rule, the sidebar.
 - [ ] The page, its four parts, and what it retires.
 - [ ] Whole-branch review; on master.
@@ -25,7 +25,7 @@ It must not be dense (two earlier prototypes were refused as "too dense / busy")
 
 ### Words
 
-- **Lead, member, team.** A session started by another session (sminos's `origin.spawnerSession`, followed through hand-offs, `former`) is a **member** of the team of the farthest ancestor it can be followed to through sessions in the same block that are themselves in Needs attention or Working by their own facts. That ancestor is the **lead**. A team has no other source and no upkeep; the person may move a session into or out of one by hand (below), and that holds over the derivation.
+- **Lead, member, team.** A session started by another session (sminos's `origin.spawnerSession`, followed through hand-offs, `former`) is a **member**. Its **lead** is the last session a climb from it reaches, one spawner at a time, while each is *eligible*: in the same block, in Needs attention or Working by its own facts, and drawn there as a row in that same list (not a script session, another person's, or one whose project is out of the lists). The first spawner that is not ends the climb, so where the top of a team is put away the sessions right under it lead their own. A session that can reach itself is in no team. An ancestor whose hand-off is ambiguous or withheld ends the climb as it does for Peers (`src/shared/peers/derive.ts`). A team has no other source and no upkeep; the person may move a session into or out of one by hand (below), and that holds over the derivation.
 - **Block.** One project's part of the page, under the group a session is listed in today (`GroupKey`, `src/renderer/src/triage/places.ts`).
 - **Place.** Needs attention, Working, Snoozed (Quiet inside it), Completed: the sidebar's four, from the one rule, and no fifth.
 
@@ -35,11 +35,12 @@ It must not be dense (two earlier prototypes were refused as "too dense / busy")
 
 - **What a member says does not raise it.** Its message leaves it in Working and is counted on its team's line. *The owner chose this over raising it when it asks for something in bold italics, and over raising it always.*
 - **What waits still raises it:** a question, a permission, a plan, a blocking task, a standing error, a snooze that ran out. It is then listed on its own under Needs attention with its lead's name, wherever its team is folded.
-- **An answer to the person raises it as today.** Where the person prompted the member themselves, the end of the turn they opened is an answer they wait for.
-- **A team never hides anyone.** A lead that is snoozed, completed, quiet or archived leads nobody: its members stand for themselves until it is back. A lead's own place is never decided by its members. *Why:* a team under a closed heading would be a place where a message is lost. A cycle or an ancestor MAWS does not know ends the climb.
-- What is not known is not guessed: where lineage cannot be read (no sminos, one too old, a failed read), there are no teams and everything is as today, and a failed read keeps the last teams rather than dissolving them.
+- **An answer to the person raises it as today.** Where the person prompted the member themselves, the end of the turn they opened is an answer they wait for. The person's facts cannot say this yet: once a turn has ended they hold its answer and a message alike. They gain the time of the newest settled answer (additive, `PERSON_FACTS_VERSION` raised, the provisional rule for Stop hooks kept). A member whose facts do not say is raised.
+- **Membership changes one step only:** the last one, where a session would be under Needs attention for something said to the person and nothing else. It does not touch waits, errors, reminders, snooze, Quiet, what an act covers, what reopens a completed session (a completed member that speaks goes to Working, counted on its team's line), notices, or the inactivity archive. Those callers need no lineage, and every one that lists or counts sessions has it.
+- **A team never hides anyone.** A lead that is snoozed, completed, quiet or archived leads nobody until it is back. *Why:* a team under a closed heading would be a place where a message is lost. A lead's own place is never decided by its members, and a session with no eligible lead follows the ordinary rule. A member listed on its own stays listed there while its team is open too; it is then drawn in both places and counted once.
+- What is not known is not guessed: where lineage cannot be read (no sminos, one too old, a failed read), there are no teams and everything is as today. After one good read, a failed one keeps the last lineage, with who is eligible worked out afresh, and never keeps an edge its reader may no longer see.
 
-The sidebar, the page, a project's block, counts and notices all read that one answer. Needs attention's count is the sessions listed there; Working's is every session at work, those folded in teams included.
+The sidebar, the page, a project's block and every count read that one answer. Needs attention's count is the sessions listed there; Working's is every session at work, those folded in teams included.
 
 ### Teams in the sidebar [binding]
 
@@ -64,13 +65,17 @@ A row **Fleet** stands where Inbox stood, with the same two numbers: what waits,
 
 **Messages.** Projects at the left with their unread counts, the messages of the chosen one or of all at the right, unread first and whole, as the Inbox draws them, with reply. Leads and sessions in no team first; members' behind one line, "34 more from inside teams", which opens in place. Read state is the Inbox's, unchanged.
 
+Unread numbers, on a row, a team's line, the parts and the sidebar, are the Messages service's, from its journal, told by session; not the facts' words, which are capped and hold plain answers. An answer that is unread with no message beside it draws a dot and no number. The list is parted into the two before it is paged, so forty members' messages cannot stand before a lead's only one. **"Mark all read" marks what it names:** the messages of the leads and sessions listed; members' only while their line is open. *Why:* the Inbox's marks a whole project up to a time, which would read what the person was only told the number of.
+
 **Questions.** At the left the sessions that ask, by project, each with its count and the age of its oldest; at the right the chosen one's whole sheet at `full` density: short titles, numbers, previews, earlier questions, one Send. *Why its own part:* the owner found "question in inbox was a bit different"; the Inbox cut the sheet down (`inline`) and ran several sessions together. Sessions that wait at a permission, a plan or their terminal are in this list too, with the card the app has for each. Keys, with the focus not in a text field: ↑ ↓ choose, ↩ picks, ← → go to the previous and next question and over the end of a sheet to the next session's, ⌘↩ sends; after a Send the next session's sheet comes. The keys are drawn at the foot. They belong to the sheet's component, so a session's own sheet has them too.
 
 **Tasks.** A column a project, in it the tasks under the name of the session that asked, blocking first. A press opens the task's whole card as a popup, with everything the board's card has; Esc, a press outside or Done closes it. *The owner: "opening task should be popup window not persistent main panel."* Nothing the board can do is lost: closed and deferred tasks, search and filters, attachments, links, other Macs' tasks and what their copies say of themselves.
 
 ### Acts [binding]
 
-Snooze, Complete, Archive, their keys (⌃S, ⌃X, ⌃X again), Undo and refusals are the sidebar's, on rows, in the status and by dropping a row on a place's heading. Right-click has them, and: move to a team or project, take out of the team, complete the whole team (one act, one Undo), and Channels, a list of channels with those it is in ticked, to join and leave.
+Snooze, Complete, Archive, their keys (⌃S, ⌃X, ⌃X again), Undo and refusals are the sidebar's, on rows, in the status and by dropping a row on a place's heading. Right-click has them, and: move to a team or project, take out of the team, complete the whole team, and Channels, a list of channels with those it is in ticked, to join and leave.
+
+**Completing a whole team** takes the lead and the members in Working as they stand at the press, and covers what was open then: a member that waits for the person stays, and so does what comes after. It is one write and its Undo another, each all or nothing, and an Undo after a newer act on any of them changes nothing and says so.
 
 **Dragging a session changes where it stands, and its channel** (the owner chose this over changing only the view):
 
@@ -80,9 +85,11 @@ Snooze, Complete, Archive, their keys (⌃S, ⌃X, ⌃X again), Undo and refusal
 | on a block, outside a team | on its own in that block | leaves those it shared with the lead of the team it came from |
 | from no team to another block | on its own there | none changes |
 
-- A line at the bottom says what happened ("river-audit is in paper-audit's team and joined #atlas-quality"), with Undo, which takes back both. *Why say it:* a channel's members get its broadcasts, so the person must see that others are told.
-- The channel act is sminos's own door (`channels`, `src/services/channels/service.ts`; lines and verdicts in `src/shared/fleet/acts.ts`), with a key kept across a retry so it is applied once. What sminos refuses or has only passed on ("pending", another Mac's session) is said in its words, and never shown as done; the place is kept either way. MAWS never writes sminos's files.
-- A session MAWS runs is no sminos thread and can be in no channel: only its place changes, and the line says so. A drop that would make a cycle is refused.
+- A line at the bottom says what happened ("river-audit is in paper-audit's team and joined #atlas-quality"), with Undo. *Why say it:* a channel's members get its broadcasts, so the person must see that others are told.
+- **What is sent** is the difference between the channels the session is in at the press and those it is to be in: it never leaves a channel the table does not name, and what it was in already is neither joined nor, by Undo, left. Each change is one line of sminos's own door with its own key, kept across a retry, and each has its own outcome: done, passed on and not yet done, refused, or not known. The line says the least certain of them in sminos's words, and never shows one as done that is not. The place is kept whatever the door says.
+- **Undo** puts the place back if nothing newer has changed it, and sends the opposite line, with a new key, for each change known to be done and still standing. It says which channel it could not take back.
+- **Whose channels may be changed here:** a session that is this Mac's own thread, proved as the hosted store's presses prove it (`src/endpoint/channel-standing.ts`, `src/endpoint/fleet/press.ts`: the act in the door's set, set 3 or above, the installation it was read from, the exact session shown and never its successor). `channels.act` runs a line and checks none of this. For any other, another Mac's session, one MAWS runs (it is kept out of channels), one whose standing cannot be proved, only its place changes and the line says why. The menu's Channels follows the same.
+- A drop that would make a cycle is refused. MAWS never writes sminos's files.
 - Where a session was put by hand is kept on this machine by the session, follows its hand-offs, is dropped when it is archived, and changes nothing on another machine. It never touches the project, the folder or `spawnerSession`.
 
 ### What it retires [binding]
@@ -93,8 +100,9 @@ Snooze, Complete, Archive, their keys (⌃S, ⌃X, ⌃X again), Undo and refusal
 
 ### Contracts [binding]
 
-- **Stored layouts.** An older build that meets this one's stored page must open as it does for a page it does not know, never fail; this build opens a stored Inbox, project's list or Tasks page, chosen or as a tab, at the right part. `taskBoard` stays the stored form of a task's address, which notices, transcripts and other builds hold.
-- **The wire.** Teams, channels and sminos's words of a session reach the window as one machine snapshot and an event, from the listing the spine already keeps (`src/services/peers/service.ts`, whose `RawRow` has every field) and `channel show`; a minor above master's at merge, with grades as `peers.*` and `messages.*` have. No new poll of sminos: a read that is already made is reused, and a channel is read again only when the listing says its members changed or an act was made. sminos's words of a session (`charge`, `summary`) go to a window only for sessions that window may see.
+- **Stored layouts.** An older build that meets this one's stored page must open as it does for a page it does not know, never fail; this build opens every stored page of master's. `taskBoard` stays the stored form of a task's address, which notices, transcripts and other builds hold: with a task (and its Mac) it opens Tasks at that card. Master stores its Inbox and its board alike as `taskBoard` with no task; a tab that kept which part it showed opens at that part, and everything else, "All" included, at Fleet. A stored project's list (`projects.open`, a tab's own) opens Fleet at that block.
+- **The wire, and who may see what.** Main reads the machine's listing and its channels from the spine and gives the window what its person may see, by Peers' projection (`src/main/peers`, `src/shared/peers`): rows, edges, channels, counts, and sminos's words of a session (`charge`, `summary`), each word only where the session that wrote it may be seen, as `src/endpoint/fleet/select.ts` decides it (a seat keeps its predecessor's words). A share withdrawn takes them away at once, from what is kept and from a read under way. "Where the work stands" follows the same. One snapshot and an event; a minor above master's at merge.
+- **Reading sminos.** One listing is shared with Peers, on its signals and its bound; no second loop. The teams need it while a window is shown: at start, when a session appears or is handed off, and else no more often than Peers reads it now. Channels are read when the listing says that members changed, after an act, and, while an act is only passed on, now and then until its fate is known or its time is over, since only `channel show` tells it.
 - **Idle cost.** Sessions here write all the time: a streaming session draws neither the page nor the sidebar again, and the rig (`e2e/idle-cpu.rig.ts`) shows no more than master's.
 - **Other Macs.** Their sessions are listed with state, team, channel, questions and tasks as far as the app has them today. Their messages are not here yet (each Mac keeps its own); the status says so instead of "nothing new". When the `inbox` kind of `2026-12-27-hosted-messages-design.md` is on, its read state is one with this; nothing here is to stand in its way.
 
@@ -105,7 +113,6 @@ Setting a channel's lead, machines pinned to a channel, making a channel, retiri
 ### Notes [advisory]
 
 - Most of a block exists: `projects/ProjectList.tsx` has sections, folds, keys, held order, drop targets, "stay" and the status beside it; the drawing is that, several to a page and names only. Prefer making one block component from it and deleting the list over building beside it.
-- `person.words` (`src/shared/triage/facts.ts`) holds each word to the person since their last prompt, so an unread count a session needs no new read.
 - The team is best computed beside `places.ts`, over its one map, so that a row costs a lookup. The rule needs a lead's place by its own facts first and members' after; do it in that order and there is no circle.
 - `SessionSheet` has the densities; Questions is `KeptSheet` at `full` with a list, and the browser page (`apps/sheet-page`) is the look the owner knows. Its keys must not fight the text field, IME composition, or a preview's frame.
 - Forty rows in a team opened inside a column: the column scrolls with the page, no scroller in a scroller.
@@ -114,17 +121,19 @@ Setting a channel's lead, machines pinned to a channel, making a channel, retiri
 
 ## Acceptance & Verification
 
-On a seeded profile with a lead, its team of eight (one with a question, two with unread messages, one stopped, one whose own spawn is in the team), a second team in the same channel, sessions in no team, a session of another project spawned by the lead, a snoozed lead with a member that has a message, and a session MAWS runs:
+On a seeded profile with a lead, its team of eight (one with a question, two with unread messages, one not running, one whose own spawn is in the team), a second team in the same channel, sessions in no team, a session of another project spawned by the lead, a snoozed lead with a member that has a message, and a session MAWS runs:
 
-1. The sidebar and Fleet agree on every place and count. The two members with messages are in Working, counted on the lead's line; the one with the question is under Needs attention with its lead's name; the snoozed lead's member stands for itself under Needs attention. A member the person prompted comes up when it answers. With lineage unreadable, all is as on master.
+1. The sidebar and Fleet agree on every place and count. The two members with messages are in Working, counted on the lead's line; the one with the question is under Needs attention with its lead's name; the snoozed lead's member stands for itself under Needs attention. A member the person prompted comes up when it answers. It comes up too with a message of its own after that answer, and goes back once the answer is read. With the lead put away, the session under it that has a spawn leads that one. Two sessions that name each other as spawner are in no team. With lineage unreadable from the start, all is as on master; after a read that fails, teams stand.
 2. The page looks as the drawing at 1440 and 1100 px, as a tab, and at 380 px, light and dark, with the drawing's counts of columns and nothing cut in a way that hides a waiting mark.
-3. Dropping a session on a team, out of it, between two teams of one channel and into another block gives the table's outcome, against a stand-in door that records its lines; Undo restores both; a refusal and a pending answer read as such; a second press sends the same key.
-4. ⌃X, ⌃S, Undo, right-click and a drop on Completed act as in the sidebar. A whole team is completed and taken back in one act.
+3. Dropping a session on a team, out of it, between two teams of one channel and into another block gives the table's outcome, against a stand-in door that records its lines; a channel it was in before is kept by both the drop and its Undo; joined and refused together read as such; a retry after a lost answer sends the same key; a request passed on and then refused is told without any member changing; a session of another Mac changes its place alone. A session handed off between the drawing and the press gets no line.
+4. ⌃X, ⌃S, Undo, right-click and a drop on Completed act as in the sidebar. A whole team is completed and taken back; a question that comes at that moment stays up, and after a newer act on one of them Undo changes nothing.
 5. The status shows unread messages whole, answers a question and a permission, sends a reply, goes from row to row with the arrows; a look marks nothing read but messages seen to their end. "Write again" makes one Haiku call per press and shows its failure (against a stand-in; no live call).
 6. Questions is worked through by keys alone over two sessions' sheets, a draft in it is on the session's own sheet, and typing in the answer field moves nothing.
 7. A task opens as a popup from its card, a notice and a transcript's link, and everything the board's own scenes check still holds.
-8. Layouts stored by master with the Inbox, a project's list and Tasks, as pages and tabs, open at the right part; master's reader opens this build's stored page without failing.
-9. With the page open beside twenty streaming sessions its idle cost is within the noise of master's Inbox.
-10. The sidebar is folded on opening Fleet and is as it was on leaving, also after a restart from Fleet.
+8. Layouts stored by master (the Inbox as page and as tab with a part kept, a project's list, the board with and without a task, another Mac's task) open as the contract says; master's reader opens this build's stored page without failing.
+9. With the page open beside twenty streaming sessions its idle cost is within the noise of master's Inbox, and sminos is run no more often than with Peers open on master.
+10. With fifty-one unread messages of members and one older of a lead, the lead's is the first drawn, and "Mark all read" with the members' line closed marks that one alone.
+11. A session whose words were written by a predecessor the person may not see shows none of them, and a share withdrawn takes its row's words, edges and channels away.
+12. The sidebar is folded on opening Fleet and is as it was on leaving, also after a restart from Fleet.
 
 **Verification call:** one architectural read of this document, and `doperpowers:review-code` at **high** on the finished branch, whose brief walks two things: every way a waiting session could be out of sight, and every channel line sent. Gates and pictures run on the mini or CI, never on this Mac. Tests keep to the repository's rule: a case that alone catches a realistic defect, no snapshots, no wording checks.
