@@ -883,7 +883,7 @@ const M4_WORDS = {
 // The scenes that existed before M4 and show its surfaces (scenes.md, "Existing scenes that show M4's surfaces"): M4's
 // evidence as much as its own `m4-` scenes, so each is refused on a build that is not the checkout's, as an m4 scene is
 const M4_CARRIED = new Set([
-  'm0-empty-main', 'm0-new-chat-unplaced', 'overview', 'overview-scrolled', 'session-approval', 'sidebar-hover', 'sidebar-hover-project', 'm0-sidebar-search', 'new-chat',
+  'm0-empty-main', 'm0-new-chat-unplaced', 'session-approval', 'sidebar-hover', 'sidebar-hover-project', 'm0-sidebar-search', 'new-chat',
   'projects', 'm0-customize-all', 'm0-customize-all-hover', 'customize-plugins', 'customize-plugins-hover', 'customize-skills', 'customize-connectors',
   'm0-customize-custom-connector', 'r2-plugin-detail', 'm0-discover', 'm0-discover-detail', 'settings-keyboard', 'r2-dialog-mcp', 'r2-dialog-permissions',
   'r2-dialog-config', 'r2-dialog-context', 'r2-dialog-agents', 'r2-dialog-memory', 'r2-dialog-sandbox', 'r2-dialog-diff', 'r2-dialog-hooks', 'm0-dialog-mcp-signin',
@@ -1429,7 +1429,7 @@ const REPOS = ['MAWS', 'orbit', 'ledger', 'stages'] as const;
 // Launch 1: the scenario (eleven sessions, three waiting on the person), on a manual clock, with the plugin CLI stub as
 // the engine, the widget backend's recorded reads, and the catalog's recorded sources (Discover with no network).
 // ======================================================================================================================
-test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings, typed dialogs', async () => {
+test('scenario: sidebar, waiting sessions, pages, Customize, Settings, typed dialogs', async () => {
   test.setTimeout(1_200_000);
   const repos = REPOS.slice(0, 3).map((name) => makeRepo(name));
   const scenario = scenarioFile(repos);
@@ -1467,20 +1467,6 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
     await shot(page, m0({ id: 'm0-new-chat-unplaced', title: 'New chat with no session in front', how: 'File › New chat (⌘N) before any session is opened', state: 'An empty new chat that has not chosen its project yet', folders: ['composer', 'session', 'destination', 'shell'] }), async () => {
       await menu(app, 'session.new');
       await soft(box(page), 'the new chat’s message box');
-    });
-    await reset(page);
-
-    await shot(page, { id: 'overview', title: 'Overview', how: 'View › Overview (⌘0), or the grid button at the left of the title bar', state: 'A panel floating over the main area: Needs you (an approval, a question, a plan), then each project’s sessions that do not wait: two working, one idle, one held by a terminal, and one with no project under this Mac’s name (studio)', folders: ['overview', 'request-card', 'attention', 'sidebar', 'shell'] }, async () => {
-      await expect.poll(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.enabled ?? false)).toBe(true);
-      if ((await page.locator('[data-region="main"] [data-overview-panel]').count()) === 0) await menu(app, 'tab.overview');
-      await expect(page.locator('[data-region="main"] [data-overview-panel]').first()).toBeVisible();
-    });
-    await shot(page, { id: 'overview-scrolled', title: 'Overview, further down', how: 'Overview, scrolled to its end', state: 'The plan card and the sessions that do not wait', folders: ['overview', 'request-card', 'attention'] }, async () => {
-      if ((await page.locator('[data-region="main"] [data-overview-panel]').count()) === 0) await menu(app, 'tab.overview');
-      await page.locator('[data-region="main"] [data-overview-panel]').first().evaluate((panel) => {
-        const scrollers = [panel, ...Array.from(panel.querySelectorAll('*'))].filter((el) => el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible');
-        for (const el of scrollers) el.scrollTop = el.scrollHeight;
-      });
     });
     await reset(page);
 

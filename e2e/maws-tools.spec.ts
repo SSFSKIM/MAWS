@@ -57,7 +57,7 @@ async function answersWritten(s: Scene, id: string, requestId: string): Promise<
 
 // ---- G3, G6 and the attention item: a blocking ask, held by the host across a reload of the window ---------------------
 
-test('a blocking ask: its form waits in the capsule’s row with every modality and no sheet opens; a reload brings it back from the host; it is a question on the Overview card and under Needs attention; Submit in the row answers it, and after another reload the capsule reopens it read-only', async () => {
+test('a blocking ask: its form waits in the capsule’s row with every modality and no sheet opens; a reload brings it back from the host; it is a question under Needs attention; Submit in the row answers it, and after another reload the capsule reopens it read-only', async () => {
   await scene({ titles: ['E1 tools: blocking ask'] }, async (s) => {
     const [id] = s.ids;
     await show(s, id);
@@ -79,17 +79,12 @@ test('a blocking ask: its form waits in the capsule’s row with every modality 
     await expect(form.locator('section[data-question-id]')).toHaveCount(5);
     await expect(sheetOf(s), 'no sheet opens by itself').toHaveCount(0);
 
-    // the attention item: under Needs attention, and on the session's Overview card
+    // the attention item, under Needs attention
     await showView(s.page, 'Attention');
     const questionRow = waitingRow(s.page, await addressed(s.page, id), 'Question');
     await expect(questionRow).toHaveCount(1);
     const items = async () => value(await invoke(s.page, 'attention.list', undefined)).filter((item) => item.appSessionId === id).map((item) => [item.kind, item.state, item.request.requestId]);
     await expect.poll(items).toEqual([['question', 'pending', opened!.requestId]]);
-    await s.maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
-    const overview = s.page.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' });
-    await expect(overview.getByRole('article').filter({ hasText: 'Questions from the agent' })).toHaveCount(1);
-    await s.page.keyboard.press('Escape');
-    await expect(overview).toHaveCount(0);
 
     // every modality filled: a radio, checkboxes with Other, a typed text then skipped, the native folder pick, a
     // project picked then delegated

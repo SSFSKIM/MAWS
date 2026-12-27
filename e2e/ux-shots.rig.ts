@@ -289,44 +289,6 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
     await page.keyboard.press('ArrowLeft');
   }
 
-  const caret = () => page.evaluate(() => document.getSelection()?.anchorOffset);
-  const beforeOverview = await caret();
-  await menu(app, 'tab.overview');
-  const overview = page.locator('[data-overview-panel]');
-  await expect(overview).toBeVisible();
-  // On the baseline all cards are mounted. On the redesign, inspect the permission (never its action button).
-  const permissionId = await addressed(page, approval);
-  const requestRow = overview.locator(`[data-overview-row="${permissionId}"]`);
-  await expect(overview).toContainText(APPROVAL);
-  if (await requestRow.count()) await requestRow.click();
-  await photograph(maws, 'overview', async () => {
-    await expect(overview).toContainText(QUESTION);
-    await expect(overview).toContainText('Weekend timetable');
-    await expect(overview.locator(`[data-card="${permissionId}"]`)).toBeVisible();
-    await waitForRequest(page, approval, 'permission');
-    await waitForRequest(page, question, 'question');
-  });
-  if (!BUILD) {
-    // Keep the two grant scopes together when both fit on a line.
-    const once = await overview.getByRole('button', { name: 'Allow once', exact: true }).boundingBox();
-    const lasting = await overview.getByRole('button', { name: 'Always allow in Relay' }).boundingBox();
-    if (!once || !lasting || Math.abs(once.y - lasting.y) > 1) throw new Error('Separate deny and allow groups before splitting grant scopes');
-    await requestRow.focus();
-    await page.keyboard.press('ArrowDown');
-    await expect(overview.locator(`[data-card="${await addressed(page, question)}"]`)).toBeVisible();
-    await page.keyboard.press('ArrowUp');
-    await expect(overview.locator(`[data-card="${permissionId}"]`)).toBeVisible();
-  }
-  await page.keyboard.press('Escape');
-  await expect(overview).toBeHidden();
-  await checkDraft();
-  if (!BUILD) {
-    await expect(editor).toBeFocused();
-    await expect.poll(caret).toBe(beforeOverview);
-    await waitForRequest(page, approval, 'permission');
-    await waitForRequest(page, question, 'question');
-  }
-
   await openSession(page, review);
   const answer = pane.locator('[data-transcript-scroller]').getByText('which files the beta commit should include', { exact: false }).last();
   await expect(answer).toBeVisible();

@@ -305,7 +305,7 @@ export async function resizeWindow(s: Scene, pane: Locator, dx: number, dy: numb
 
 // How long main took to hide the view after `act` ran in main (one evaluate, so no round trip is counted): ms, or null
 // if the menu item is missing or disabled, or the view stayed visible for 2 s.
-export async function hiddenAfter(s: Scene, tabId: string, act: 'palette' | 'overview'): Promise<number | null> {
+export async function hiddenAfter(s: Scene, tabId: string, act: 'palette' | 'fleet'): Promise<number | null> {
   const id = act === 'palette' ? 'palette.open' : 'tab.overview';
   return s.maws.app.evaluate(
     ({ Menu }, { id, tabId }) =>

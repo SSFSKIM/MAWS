@@ -186,10 +186,10 @@ test.describe('the card page', () => {
     expect(cards.consoleErrors()).toEqual([]);
   });
 
-  // W4: the Overview card answers a question from its article: a digit picks, Enter moves on, and Skip on the last
+  // W4: a card in a session's status answers a question from its article: a digit picks, Enter moves on, and Skip on the last
   // question sends the reply without it (the replay matches the response by request id and behavior, so the recorded
   // question round trip carries the partial reply; the engine reads an absent answer as unanswered).
-  test('the Overview card steps a question with digits and Enter, and Skip leaves the last question out of the reply', async ({ cards }) => {
+  test('a card in an article steps a question with digits and Enter, and Skip leaves the last question out of the reply', async ({ cards }) => {
     const { page } = cards;
     await openCards(page);
     const journal = questionWithoutPreviews();

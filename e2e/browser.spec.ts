@@ -306,7 +306,7 @@ test('error pages: refused, dns and generic, the summary and Reload; Back from a
 
 // ---- (4) G3: the cover -------------------------------------------------------------------------------------------
 
-test('the cover: the palette hides the view within 200 ms behind its picture and Esc restores it; a menu, a toast and the Overview over the pane cover, a menu beside it does not; the app window’s reload', async () => {
+test('the cover: the palette hides the view within 200 ms behind its picture and Esc restores it; a menu, a toast and a page over the pane cover, a menu beside it does not; the app window’s reload', async () => {
   const within = latencyBudgets();
   await browserScene(['E4a: cover'], async (s) => {
     const [id] = s.ids as [AppSessionId];
@@ -379,11 +379,11 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     await covered(false, 'the toast dismissed');
     await expectOnPane(s, t, paneIn(main), 'main');
 
-    // the Overview floats over the main area: it covers a browser main tab
-    expect(await hiddenAfter(s, t, 'overview')).not.toBeNull();
-    await covered(true, 'the Overview');
-    await s.page.getByRole('dialog', { name: 'Overview' }).getByRole('button', { name: 'Close Overview' }).click();
-    await covered(false, 'the Overview closed');
+    // a page stands over the main area: it covers a browser main tab
+    expect(await hiddenAfter(s, t, 'fleet')).not.toBeNull();
+    await covered(true, 'Fleet');
+    await s.page.getByRole('banner').getByRole('button', { name: 'Back', exact: true }).click();
+    await covered(false, 'Fleet left');
     await expectOnPane(s, t, paneIn(main), 'main');
 
     // the app window's own page reloads: main lets go of its views at once (hidden where they are), and a pane of the

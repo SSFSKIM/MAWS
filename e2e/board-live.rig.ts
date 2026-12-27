@@ -688,19 +688,15 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await shot(mainTabs(p), '2b-tab-strip');
       // its session cards' "Waiting for you": the task's line with the mark (N10)
       const cards = await showSessionCards(p);
-      await expect(cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(p, `board:${ids.console}`)}"]`)).toContainText(`${TASK_MARK}${TITLES.console}`, { timeout: 15_000 });
+      const line = cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(p, `board:${ids.console}`)}"]`);
+      await expect(line).toContainText(`${TASK_MARK}${TITLES.console}`, { timeout: 15_000 });
       await picture('2c-waiting-for-you');
       await row.hover();
       await sleep(1_500);
       await picture('2d-hover-card');
-      // the Overview card: the mark, the task's line, and its Open, which shows the board at the task (N9)
-      await made.maws!.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
-      const card = p.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' }).locator(`[data-card="${at}"]`);
-      await expect(card.getByRole('img', { name: TASK_FOR_YOU }), 'the Overview card’s mark').toBeVisible({ timeout: 15_000 });
-      await expect(card.locator('[data-board-line]').filter({ hasText: ids.console })).toBeVisible({ timeout: 15_000 });
-      await picture('2e-overview-card');
-      await card.getByRole('button', { name: TASKS.openLineName(ids.console), exact: true }).click();
-      await expect(taskCard(p, ids.console), 'Open shows the board at the task').toBeVisible({ timeout: 15_000 });
+      // the line under "Waiting for you" shows the board at the task (N9)
+      await line.click();
+      await expect(taskCard(p, ids.console), 'its line shows the board at the task').toBeVisible({ timeout: 15_000 });
       // the page: its heading, the three tasks under their classes as the command lists them (C.a), at 1440 and 1200 px
       await expect(pageTitle(p).getByRole('heading', { level: 1, name: 'Inbox', exact: true })).toBeVisible();
       await expect(boardPage(p).locator('[data-task-group="blocking"] [data-task-row]')).toHaveCount(2, { timeout: 15_000 });
@@ -730,7 +726,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(otherTab, 'the empty chat closed').toHaveCount(0, { timeout: 15_000 });
       return {
         rows: Object.keys(tasks).length,
-        surfaces: 'project row, tab, Needs attention, Waiting for you, hover card, Overview card, page at 1440 and 1200 px; one marked session (S1), the run has no other',
+        surfaces: 'project row, tab, Needs attention, Waiting for you, hover card, page at 1440 and 1200 px; one marked session (S1), the run has no other',
         pulse: 'seen: the mark pulsing while a turn of S1 ran, its reply held at the stand-in, and at rest after',
       };
     }, { model: true });
