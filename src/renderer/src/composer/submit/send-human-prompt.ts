@@ -10,13 +10,13 @@
 import type { PastedContent } from '@shared/composer/history-entry';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, CommandOutput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { SendUpload } from '@shared/ipc/schema/files';
 import { RESUME_REFUSED, type Resume } from '@shared/ipc/schema/session';
-import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
 import { HOST_GONE, type IpcError } from '@shared/ipc/errors';
 import { ipc } from '../../ipc/client';
-import { untilKnown } from '../../lane-b/late-outcome';
+import type { Press } from '../../intents/press';
 import { acquireSession, acquisitionWords, cardWords } from '../../sessions/acquire';
 import { readSessionQueue, useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
@@ -56,29 +56,29 @@ export interface HumanPromptOptions {
   // what the panel last read. Absent, the seam acquires as before. A session of another machine, which main resumes for
   // the send itself at the act's turn, has the rule carried there (`resume: 'never'`), and main's refusal is this one.
   acquire?: 'never';
-  // RW6: a session on another machine alone: hears main's words when the send's end isn't known in its bound, the send
-  // answering at that end, however late. A caller that gives none shows the send on its way until then.
-  checking?: (words: string) => void;
+  // RW6: the message's press (../../intents/press.ts), by whose record it goes: every message a person sends has one
+  press?: Press;
 }
+
+/** The message as its command: by its press's record, whose answer is the command's own at its end. */
+export const postMessage = <N extends IntentSend>(client: MawsBridge, press: Press | undefined, name: N, input: CommandInput<N>): Promise<CommandResult<N>> =>
+  press === undefined ? client.invoke(name, input) : press.send(name, input);
 export interface HumanPromptResult {
-  // P5 O9 M5: 'unconfirmed', lane A's alone: the bridge took the words and had not said whether they entered when it
-  // answered; the port keeps them in the composer's pending-send strip by their key until their fate arrives
+  // RW6: 'unconfirmed': the message has not ended, or nobody can say whether it arrived; its line says the rest
   disposition: 'sent' | 'steered' | 'queued' | 'held' | 'refused' | 'unconfirmed';
   started: boolean; // P2-A: this call acquired the engine first (launched it, or joined a launch in flight)
   messageUuid?: MessageUuid; // sent, steered
   queueId?: string; // queued (the host's queue, paused or non-empty)
   reason?: string; // refused: the words; held: 'trust' | 'relay'
-  // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 8): unconfirmed only, the key of
-  // the pending send that holds the words (absent when the bridge named none, so none was made)
-  pendingKey?: DeliveryKey;
+  intent?: string; // unconfirmed: the record whose line has the words
 }
 
 // The extracted wire dispatch, also used by the standalone editor's existing explicit send/steer API. Only the
 // shared seam below chooses the action from session state; this primitive preserves that editor API and its tests.
-export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, how: 'send' | 'steer', uploads: readonly SendUpload[] = [], resume?: Resume) =>
+export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, how: 'send' | 'steer', uploads: readonly SendUpload[] = [], resume?: Resume, press?: Press) =>
   how === 'steer'
-    ? client.invoke('session.steer', { appSessionId, content, priority: 'next', ...(resume !== undefined && { resume }) })
-    : client.invoke('session.send', { appSessionId, content, ...(uploads.length > 0 && { uploads: [...uploads] }), ...(resume !== undefined && { resume }) });
+    ? postMessage(client, press, 'session.steer', { appSessionId, content, priority: 'next', ...(resume !== undefined && { resume }) })
+    : postMessage(client, press, 'session.send', { appSessionId, content, ...(uploads.length > 0 && { uploads: [...uploads] }), ...(resume !== undefined && { resume }) });
 
 /** Peers M3: why a send that may not acquire was refused where it would have (`HumanPromptOptions.acquire`). */
 export const NOT_RUNNING = RESUME_REFUSED.notRunning;
@@ -113,8 +113,8 @@ export async function sendHumanPrompt(appSessionId: AppSessionId, content: SendC
   const refusal = declined(options);
   if (refusal !== null) return refusal;
   const how = options.when !== 'after' && isBusy(status, queue.entries) ? 'steer' : 'send';
-  const result = await dispatchHumanPrompt(client, appSessionId, content, how);
-  if (!result.ok) throw hostError(result.error); // the composer shows the host error with its existing Retry
+  const result = await dispatchHumanPrompt(client, appSessionId, content, how, [], undefined, options.press);
+  if (!result.ok) throw hostError(result.error);
   return hostAnswer(result.value, how, false);
 }
 
@@ -131,9 +131,9 @@ export async function sendWithoutAcquiring(appSessionId: AppSessionId, content: 
   // P5 O7 M8: a message naming uploads is sent (the host queues it behind a running turn): a steer carries none; UX wave
   // U4a: so is one kept for after the turn
   const how = uploads.length === 0 && options.when !== 'after' && status?.process === 'ready' && isBusy(status, entries) ? 'steer' : 'send';
-  const result = await untilKnown(client, await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire), options.checking);
+  const result = await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire, options.press);
   if (!result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-running') return { disposition: 'refused', started: false, reason: NOT_RUNNING };
-  // main's words (A4's, or that nobody can say what became of it), shown with Send again; P5 O7 M8: the refusal itself kept as the cause, so a
+  // main's words (A4's, or that nobody can say what became of it); P5 O7 M8: the refusal itself kept as the cause, so a
   // caller can tell a send refused for its uploads (`issues.uploads`)
   if (!result.ok) throw new Error(result.error.message, { cause: result.error });
   return hostAnswer(result.value, how, false);
@@ -163,7 +163,7 @@ async function sendAcquiring(appSessionId: AppSessionId, content: SendContent, o
     return { disposition: 'refused', started: false, reason: cardWords(outcome) };
   }
   if (outcome.status !== 'ready') return { disposition: 'refused', started: false, reason: acquisitionWords(outcome) ?? 'The session could not start' };
-  const result = await dispatchHumanPrompt(client, appSessionId, content, 'send');
+  const result = await dispatchHumanPrompt(client, appSessionId, content, 'send', [], undefined, options.press);
   if (!result.ok) throw hostError(result.error);
   return hostAnswer(result.value, 'send', outcome.launched || outcome.joined);
 }

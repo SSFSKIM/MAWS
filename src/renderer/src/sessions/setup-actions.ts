@@ -7,6 +7,7 @@ import type { StartOptions } from '@shared/ipc/schema/session';
 import type { FirstMessage, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import { isEmptyDoc, liveDraftDoc } from '../composer/editor/drafts';
+import { serializeDraft } from '../composer/editor/serialize';
 import { appendHistory } from '../composer/editor/submit'; // P2-F (L118)
 import { sendToSession } from '../session/controls/controls-for'; // P2-A; P5 O9 M4: through the session's controls port
 import { pickDirectModel } from '../gateway/direct-model'; // debt wave 4: the direct route's model refusal
@@ -20,6 +21,7 @@ import { cleanupTargetAt, confirm, removeWorktreeAction } from './dialogs';
 import { holderWords } from './holder-words';
 import { returnMessage } from './message-return';
 import { holdIntentWrite, intentWritesSettled, writingIntent } from './intent-writes'; // board ticket 854
+import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here'; // P5 O7 M8
 import { failureOf, isStarting, startNoticeId, useSetup, type HeldMessage } from './store'; // P2-A: startNoticeId; P2-F: HeldMessage; U13a: failureOf
 import { machineOf } from '@shared/machine/address';
@@ -177,7 +179,9 @@ async function continueRecord(appSessionId: AppSessionId, options: StartOptions,
       if (sent.disposition === 'refused' || sent.disposition === 'held') return refuse(sent.reason ?? 'The message was not sent');
       appendHistory(ipc, appSessionId, { display: docked.display, pastedContents: docked.pastedContents ?? {} }); // P2-F (L118): the host accepted it
       if (!current()) return dismissed; // dismissed during the send: the draft is the owner's again, never cleared
-      clearComposer(appSessionId);
+      // RW6: words typed since the message left the box for its line, and came back for the card, are the person's to keep
+      const box = liveDraftDoc(appSessionId);
+      if (box === undefined || serializeDraft(box, { sessionId: conversationOf(appSessionId), cwd: runsWhere(appSessionId) }).display === docked.display) clearComposer(appSessionId);
     }
     useSetup.getState().undock(appSessionId);
     return { ok: true };

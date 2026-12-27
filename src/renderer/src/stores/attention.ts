@@ -723,6 +723,31 @@ export function createAttentionStore() {
 
 export const useAttention = createAttentionStore();
 
+/** RW6: how long an answer's end waits for its request to be listed: one that never is was settled meanwhile. */
+const ADOPT_MS = 60_000;
+/**
+ * RW6: how an answer that an earlier run of this window gave ended, said on its request's card as a delivery's end is:
+ * nobody can say (`unsure`), or it was not sent, and is asked for again.
+ */
+export function adoptAnswer(appSessionId: AppSessionId, requestId: string, why: string, unsure: boolean): void {
+  const said = (): boolean => {
+    const item = (useAttention.getState().bySession.get(appSessionId) ?? []).find((one) => one.request.requestId === requestId);
+    if (item === undefined) return false;
+    if (!useAttention.getState().deliveries.has(item.id)) {
+      const entry: Delivery = unsure ? { phase: 'unconfirmed', detail: why } : { phase: 'failed', detail: why, answer: null };
+      useAttention.setState((s) => ({ deliveries: new Map(s.deliveries).set(item.id, entry) }));
+    }
+    return true;
+  };
+  if (said()) return;
+  const stop = () => {
+    off();
+    clearTimeout(timer);
+  };
+  const off = useAttention.subscribe(() => void (said() && stop()));
+  const timer = setTimeout(stop, ADOPT_MS);
+}
+
 const EMPTY: AttentionItem[] = [];
 
 // UC-1 (U1a's Interfaces §A): what waits in a session's list, by the one predicate, each reading memoised per list so a

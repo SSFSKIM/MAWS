@@ -1,0 +1,171 @@
+// RW6 (docs/doperpowers/specs/2026-12-27-rw6-intent-report.md): this window's mirror of what main keeps of each message a
+// person sent, from the press to its end (`intent.list`, then `intent.changed` and `intent.gone`), and what is a window's
+// own matter beside it: whether a message's line is drawn here, and that a Cancel came too late.
+//
+// A line stands from 300 ms after the press, if the message has not ended by then, and from there to the message's end,
+// whatever it passes through. The window that pressed says when (../intents/press.ts: the words leave the box in that
+// step); any other window goes by the clock. One already there when the window loads stands at once.
+//
+// A message's words may be the session's stored draft too, under the version its record names (`draft`). Such a version
+// is no draft: whoever reads drafts asks here first (`recordOfDraft`), and whoever writes one says so here
+// (`draftSaving`, `draftKept`), so the record never names a version that holds other words.
+import { create } from 'zustand';
+import type { MawsBridge } from '@shared/ipc/schema';
+import type { Intent } from '@shared/ipc/schema/intent';
+import { LINE_AFTER_MS } from '@shared/intent/words';
+
+export interface IntentsStore {
+  intents: ReadonlyMap<string, Intent>;
+  standing: ReadonlySet<string>; // the messages whose line stands in this window
+  tooLate: ReadonlySet<string>; // those whose Cancel lost
+}
+
+const empty = (): IntentsStore => ({ intents: new Map(), standing: new Set(), tooLate: new Set() });
+export const useIntents = create<IntentsStore>()(empty);
+
+/** The presses of this window: their box or field says when their line stands. */
+const mine = new Set<string>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+let listing: Promise<void> | null = null;
+
+/** Tests, and nothing else: a window that has just loaded. */
+export function resetIntents(): void {
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
+  mine.clear();
+  inPart.clear();
+  listing = null;
+  useIntents.setState(empty());
+}
+
+export const intentOf = (id: string): Intent | undefined => useIntents.getState().intents.get(id);
+export const pressedHere = (id: string): boolean => mine.has(id);
+
+const HANDED = (intent: Intent): boolean => intent.stands === 'landed';
+
+/** A press of this window's, before main has a record of it. */
+export const pressHere = (id: string): void => void mine.add(id);
+
+/** The record of a press this window has just made, until main's own word of it comes. */
+export function beganHere(intent: Intent): void {
+  if (!useIntents.getState().intents.has(intent.id)) applyIntent(intent);
+}
+
+/** The message's line stands from now on. */
+export function standLine(id: string): void {
+  if (!useIntents.getState().standing.has(id)) useIntents.setState((s) => ({ standing: new Set(s.standing).add(id) }));
+}
+
+export function applyIntent(intent: Intent): void {
+  useIntents.setState((s) => ({
+    intents: new Map(s.intents).set(intent.id, intent),
+    ...(s.tooLate.has(intent.id) && intent.stands !== 'out' && { tooLate: without(s.tooLate, intent.id) }),
+  }));
+  if (intent.kind !== 'message' || mine.has(intent.id) || timers.has(intent.id) || useIntents.getState().standing.has(intent.id)) return;
+  const due = () => {
+    timers.delete(intent.id);
+    const now = intentOf(intent.id);
+    if (now !== undefined && !HANDED(now)) standLine(intent.id);
+  };
+  timers.set(intent.id, setTimeout(due, Math.max(0, intent.pressedAt + LINE_AFTER_MS - Date.now())));
+}
+
+export function forgetIntent(id: string): void {
+  const timer = timers.get(id);
+  if (timer !== undefined) clearTimeout(timer);
+  timers.delete(id);
+  useIntents.setState((s) => {
+    if (!s.intents.has(id)) return s;
+    const intents = new Map(s.intents);
+    intents.delete(id);
+    return { intents, standing: without(s.standing, id), tooLate: without(s.tooLate, id) };
+  });
+}
+
+export const cancelLost = (id: string): void => useIntents.setState((s) => ({ tooLate: new Set(s.tooLate).add(id) }));
+
+function without(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  if (!set.has(id)) return set;
+  const next = new Set(set);
+  next.delete(id);
+  return next;
+}
+
+function applyList(intents: readonly Intent[], changedSince: ReadonlySet<string>): void {
+  for (const intent of intents) {
+    if (changedSince.has(intent.id)) continue; // an event since says it newer, or that it is gone
+    applyIntent(intent);
+    if (intent.kind === 'message' && !mine.has(intent.id)) standLine(intent.id);
+  }
+}
+
+/** Main's records followed from now on; the returned function ends it. */
+export function followIntents(client: MawsBridge): () => void {
+  const since = new Set<string>();
+  const offs = [
+    client.on('intent.changed', ({ intent }) => {
+      since.add(intent.id);
+      applyIntent(intent);
+    }),
+    client.on('intent.gone', ({ id }) => {
+      since.add(id);
+      forgetIntent(id);
+    }),
+  ];
+  listing = read(client, since);
+  return () => offs.forEach((off) => off());
+}
+
+async function read(client: MawsBridge, since: ReadonlySet<string>): Promise<void> {
+  const result = await client.invoke('intent.list', undefined);
+  if (result.ok) applyList(result.value.intents, since);
+  else console.warn('[intents] the messages on their way could not be read', result.error.message);
+}
+
+/** Settles once this window has main's records: what a reader of drafts waits for. */
+export const intentsListed = (client: MawsBridge): Promise<void> => (listing ??= read(client, new Set()));
+
+/** The session's messages whose line stands, oldest first: one the conversation or the queue has is `seen` and has none. */
+export function linesOf(s: IntentsStore, to: string): readonly Intent[] {
+  const lines = [...s.intents.values()].filter((intent) => intent.kind === 'message' && intent.to === to && !intent.seen && s.standing.has(intent.id));
+  return lines.sort((a, b) => a.pressedAt - b.pressedAt);
+}
+
+// ---- the stored draft a message's words are ---------------------------------------------------------------------------
+
+/** What the record says of its words, told to main and held here at once. */
+export async function tellWords(client: MawsBridge, id: string, words: { draft?: string | null; stored?: boolean; text?: string; doc?: unknown }): Promise<void> {
+  const held = intentOf(id);
+  if (held !== undefined) {
+    const { draft, text, doc } = words;
+    applyIntent({ ...held, ...(draft !== undefined && { draft }), ...(text !== undefined && { text, doc }) });
+  }
+  const result = await client.invoke('intent.words', { id, ...words });
+  if (!result.ok) console.warn('[intents] a message’s words could not be told', result.error.message);
+}
+
+/** Whether the message's line stands in this window. */
+export const lineStands = (id: string): boolean => useIntents.getState().standing.has(id);
+
+/** The versions that hold a message's words but not all its files: main is never told that one is stored. */
+const inPart = new Set<string>();
+export const holdsInPart = (version: string): void => void inPart.add(version);
+
+/** The session's messages whose words are, or are about to be, its stored draft. */
+export const draftsNamed = (to: string): Intent[] => [...useIntents.getState().intents.values()].filter((intent) => intent.kind === 'message' && intent.to === to && intent.draft !== null);
+
+/** The message whose words are the session's stored draft of that version. */
+export const recordOfDraft = (to: string, version: string): Intent | null => draftsNamed(to).find((intent) => intent.draft === version) ?? null;
+
+/** Another version is about to be stored over what the session's messages name: from here they name none. */
+export function draftSaving(client: MawsBridge, to: string, version: string): void {
+  for (const intent of draftsNamed(to)) if (intent.draft !== version) void tellWords(client, intent.id, { draft: null });
+}
+
+/** A save (null: a clear) was answered: what the session's store keeps now. `whole`: with every attachment. */
+export function draftKept(client: MawsBridge, to: string, version: string | null, whole: boolean): void {
+  for (const intent of draftsNamed(to)) {
+    if (version === null) void tellWords(client, intent.id, { draft: null });
+    else if (intent.draft === version && whole && !inPart.has(version)) void tellWords(client, intent.id, { stored: true });
+  }
+}

@@ -28,11 +28,11 @@
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
-import { goneNow } from '../sessions/gone-folder';
-import { runFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
+import { press } from '../intents/press'; // RW6
+import { contentWords } from '../intents/words';
+import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { inlineEditOf, resubmitRecordOf, setInlineEdit, setResubmit, useComposerStore, type InlineEdit, type Resubmit, type ResubmitState } from '../stores/composer';
-import { untilKnown } from '../lane-b/late-outcome'; // RW6
 import { useLayout } from '../stores/layout';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -187,12 +187,7 @@ export function cancelInlineEdit(appSessionId: AppSessionId): boolean {
 // (Design 5): a row of one of MAWS's forms goes with what a model, a command or a page wrote in it as its form's reader
 // says (`composedPrefill`).
 function serialized(appSessionId: AppSessionId, edit: InlineEdit) {
-  const status = useSessions.getState().engine.get(appSessionId) ?? null;
-  const session = useSessions.getState().records.get(appSessionId);
-  const sessionId = status?.engineSessionId ?? session?.engineSessionId ?? null;
-  // UX wave U8c-2 (M4 decision 1): the composer's folder, the agent's as the record says; the status's only without a record
-  const cwd = session ? (goneNow(session)?.runsIn ?? runFolder(session).cwd) : (status?.cwd ?? '');
-  return framed(serializeDraft(prefillToDoc(composedPrefill(edit)), { sessionId, cwd, literal: true }), edit.framing);
+  return framed(serializeDraft(prefillToDoc(composedPrefill(edit)), { sessionId: conversationOf(appSessionId), cwd: runsWhere(appSessionId), literal: true }), edit.framing);
 }
 
 // E11 (scale-review C scalpel-2#1): the edited comment (X10's anchored message) framed again with the lead, the
@@ -232,8 +227,12 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
   const s = serialized(appSessionId, edit);
   const before = record(appSessionId);
   const dispatch: Dispatch = async () => {
-    const result = await untilKnown(client, await client.invoke('session.send', { appSessionId, content: s.content }));
-    return result.ok ? null : sendErrorWords(result.error);
+    // RW6: by its press, as every message goes: one still out past 300 ms leaves the edit for its line, which says the rest
+    const answer = await press(client, { to: appSessionId, words: contentWords(s.content, { origin: 'composer', display: s.display }), conversation: conversationOf(appSessionId), draft: null }, async (message) => {
+      const result = await message.send('session.send', { appSessionId, content: s.content });
+      return result.ok ? { disposition: 'sent', started: false } : { disposition: 'refused', started: false, reason: sendErrorWords(result.error) };
+    });
+    return answer.line !== null || answer.result.disposition !== 'refused' ? null : (answer.result.reason ?? 'The message was not sent');
   };
   const failed = before.state === 'rewound_awaiting_send' ? { state: before.state, sendFailed: true } : before;
   return submitOnce(client, appSessionId, () => submitSerialized(client, appSessionId, s, 'send', null, { dispatch }), failed);

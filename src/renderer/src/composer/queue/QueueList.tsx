@@ -22,6 +22,7 @@ import { Tip, UNAVAILABLE_LOOK, UnavailableButton, unavailableClickProps } from 
 import { ipc } from '../../ipc/client';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M4
 import { clearStackNotice, setSendingNow, setStackOpen, useComposerStore } from '../../stores/composer';
+import { linesOf, useIntents } from '../../stores/intents'; // RW6
 import type { SessionQueue } from '../../stores/queue';
 import { deleteRefusal, sendNowRefusal, sendsWithNextStep, stackActs, takeBackRefusal, useRead, useRefusals, type Acts, type Refusals } from './stack-acts';
 import { isWaiting, rowText, STACK_WORDS, stackRows, type StackRow, type TakenRow, type WaitingRow } from './stack';
@@ -71,6 +72,8 @@ export interface QueueListProps {
 // milliseconds, so a fresh one is not shown (nor does it make the list appear); a timer re-renders when one has lasted.
 // A submission is its entry and its `submittedAt` (each submission stamps a new one), so an entry reverted to queued and
 // submitted again waits its 300 ms again; the set keeps only the submissions still under way.
+const FRESH_MS = 1_000;
+const isFresh = (e: QueueEntry): boolean => e.submittedAt !== null && Date.parse(e.submittedAt) - Date.parse(e.createdAt) < FRESH_MS;
 const submission = (e: QueueEntry) => `${e.queueId}@${e.submittedAt ?? ''}`;
 function useLastingSubmissions(entries: readonly QueueEntry[]): ReadonlySet<string> {
   const [lasting, setLasting] = useState<ReadonlySet<string>>(() => new Set());
@@ -96,7 +99,11 @@ function useLastingSubmissions(entries: readonly QueueEntry[]): ReadonlySet<stri
 export function QueueList({ appSessionId, queue, busy, client = ipc, onTakeBack }: QueueListProps) {
   const controls = useSessionControls(appSessionId, { client });
   const acts = useMemo(() => stackActs(appSessionId, controls, client), [appSessionId, controls, client]);
-  const lasting = useLastingSubmissions(queue.entries);
+  // RW6: a message whose line stands says "Sending…" there, and once; its record names no queue id until it lands, so
+  // while one is on its way a fresh submission is taken for it (one the queue held and submits now keeps its row)
+  const lineOnWay = useIntents((s) => linesOf(s, appSessionId).some((line) => line.stands === 'ready' || line.stands === 'out'));
+  const submissions = useLastingSubmissions(queue.entries);
+  const lasting = useMemo(() => (lineOnWay ? new Set(queue.entries.filter((e) => submissions.has(e.queueId) && !isFresh(e)).map((e) => e.queueId)) : submissions), [lineOnWay, submissions, queue.entries]);
   const read = useRead(appSessionId);
   const rows = useMemo(() => stackRows(queue, lasting, read), [queue, lasting, read]);
   const refusals = useRefusals(appSessionId);

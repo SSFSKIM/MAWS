@@ -27,7 +27,7 @@ import { tabId } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
-import { PendingSends } from '../../composer/PendingSends';
+import { IntentLines, useLines } from '../../intents/IntentLines'; // RW6
 import { ipc } from '../../ipc/client';
 import { useStopping } from '../../lane-b/stop-act';
 import { panelHost } from '../../panel/host';
@@ -37,7 +37,7 @@ import { READER } from '../../sessions/share/copy';
 import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/reader';
 import { showPeerThread } from '../../side/card/store';
 import { selectPendingOf, useAttention } from '../../stores/attention';
-import { sameKey, useLaneA, useLaneAState, type PendingSend } from '../../stores/lane-a';
+import { useLaneAState } from '../../stores/lane-a';
 import { useLayout, type LayoutState } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
@@ -221,23 +221,20 @@ function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMac
   );
 }
 
-// The input's place by the route, and above it, whatever the route, the lines of what earlier sends came to: a terminal
-// session's pending sends (their Send again back through the boundary) and the last send's own line. The draft, the
+// The input's place by the route, and above it, whatever the route, the lines of what earlier sends came to: the
+// messages that are not in the conversation yet (RW6) and the last send's own line. The draft, the
 // line and the flight are the tool's (`PeersHandle.inputOf`), so a send that settles after Back is drawn on reopening.
 function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRoute; handle: PeersHandle; alias: string }) {
   const { target } = peer;
   const { draft: text, line, recorded } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
   const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target));
-  const pendingSends = useLaneA((s) => s.pendingSends.get(target)?.some((send) => send.hidden !== true) ?? false); // drawn by `PendingSends`
-  // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
-  useEffect(() => {
-    handle.refill(target, useLaneA.getState().pendingSends.get(target));
-    return useLaneA.subscribe((state, before) => {
-      const sends = state.pendingSends.get(target);
-      if (sends !== before.pendingSends.get(target)) handle.refill(target, sends);
-    });
-  }, [handle, target]);
+  const lines = useLines(target).length > 0; // drawn by `IntentLines`
   const write = (next: string) => handle.setDraft(target, next);
+  // RW6: a message taken back from its line, before what was typed since
+  const putBack = (words: string) => {
+    const typed = handle.inputOf(target).draft;
+    write(typed === '' ? words : `${words}\n${typed}`);
+  };
 
   // What a send came to: sent, or waiting on its fate in the pending lines, clears the line; anything else is a line, and
   // a refusal puts the words back if the field is empty.
@@ -250,30 +247,23 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
     if (handle.inputOf(target).draft === '') write(words);
   };
 
-  // A refill sent untouched from the field is its line's Send again, so the line goes once it is taken; a line's Send
-  // again taken takes its untouched refill from the field.
-  const send = async (words: string, retryOf?: PendingSend) => {
+  const send = async (words: string) => {
     if (words.trim() === '' || handle.snapshot().sending.has(target)) return; // one in flight to the peer: nothing more
-    const input = handle.inputOf(target);
-    const fromField = retryOf === undefined && words === input.draft;
-    const refilled = input.refilledFrom;
-    const again = retryOf ?? (fromField && refilled !== null ? useLaneA.getState().pendingSends.get(target)?.find((pending) => sameKey(pending.key, refilled)) : undefined);
-    if (fromField) write('');
+    if (words === handle.inputOf(target).draft) write('');
     const withdrawals = handle.withdrawalsOf(target);
-    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words, again));
+    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words));
     if (sent === undefined || handle.withdrawalsOf(target) !== withdrawals) return; // the peer went meanwhile, its input with it (§3)
-    if (retryOf !== undefined && sent.state !== 'refused') handle.sentAgain(target, retryOf.key);
     settle(sent, words);
   };
 
   // an ended peer has no input; what is still unresolved of earlier sends stays, with its Dismiss and no Send again (the
   // closing review's scalpel-4#5)
   const ended = route.kind === 'ended';
-  if (ended && line === null && recorded.length === 0 && !pendingSends) return null;
+  if (ended && line === null && recorded.length === 0 && !lines) return null;
   const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
-      <PendingSends appSessionId={target} sendAgain={ended ? null : (pendingSend) => send(pendingSend.text, pendingSend)} />
+      <IntentLines appSessionId={target} give={putBack} {...(ended ? { resend: null, boxless: true } : route.kind !== 'port' && { resend: (words) => void send(words) })} />
       <RecordedLines peer={peer} recorded={recorded} handle={handle} />
       {line !== null && (
         <div role="alert" data-part="send-line" className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">

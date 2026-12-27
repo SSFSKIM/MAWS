@@ -20,7 +20,6 @@ export const SIDE_COPY = {
     noConversation: 'This session has no conversation to fork yet',
     leftOut: (count: number, reason: string) => `${count === 1 ? '1 screenshot is' : `${count} screenshots are`} left out: ${reason}`,
     tooLongRemote: 'Too long for a terminal session on another machine: send fewer comments at a time',
-    notConfirmed: 'The session did not confirm the message', // an unconfirmed hand-off that names no pending send
     notSent: 'The comment was not sent', // a refusal the port gave no words for
     send: 'Send',
     sendMany: (count: number) => `Send ${count} comments`, // UX wave U5a (§E): a pass with more than one comment that has text
@@ -47,7 +46,7 @@ export const SIDE_COPY = {
     sending: (title: string) => `Not confirmed yet in ${title}`,
     handed: (title: string) => `The terminal of ${title} has it`,
     unconfirmed: (title: string) => `Can’t say whether this arrived in ${title}`,
-    refused: (title: string, reason: string | null) => (reason ? `Not entered in ${title}: ${reason}` : `Not entered in ${title}`),
+    refused: (title: string) => `Not sent to ${title}`,
     show: 'Show',
   },
   // P2-E1: the comment card beside the element (P2-E1 document, D12); its form's words are the composer's above
@@ -171,11 +170,9 @@ export function sideRowStatus(row: { state: 'opened' | 'finished' | 'failed'; te
   return row.state === 'failed' ? SIDE_COPY.row.failed(row.text, row.turns) : SIDE_COPY.row.finished(row.text, row.turns);
 }
 
-// UX wave U5a (§E, decision 8): the pending line's words for its pending send's state, the session named; one the
-// session's bridge took and the session holds reads as a queued one does.
-export function pendingWords(send: { state: 'sending' | 'queued' | 'handed' | 'refused' | 'unconfirmed'; reason: string | null }, title: string): string {
-  if (send.state === 'sending') return SIDE_COPY.place.sending(title);
-  if (send.state === 'queued') return SIDE_COPY.place.queued(title);
-  if (send.state === 'handed') return SIDE_COPY.place.handed(title);
-  return send.state === 'refused' ? SIDE_COPY.place.refused(title, send.reason) : SIDE_COPY.place.unconfirmed(title);
+// UX wave U5a (§E, decision 8), RW6: the pending line's words by what is known of its message, the session named.
+export function pendingWords({ stands, why }: Pick<Intent, 'stands' | 'why'>, title: string): string {
+  if (stands === 'taken') return SIDE_COPY.place.handed(title);
+  if (stands === 'not-sent') return why ?? SIDE_COPY.place.refused(title);
+  return stands === 'unknown' ? SIDE_COPY.place.unconfirmed(title) : SIDE_COPY.place.sending(title);
 }

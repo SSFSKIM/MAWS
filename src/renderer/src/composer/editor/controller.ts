@@ -13,9 +13,11 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
-import { loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { draftHeldAs, draftIsKept, draftStandsApart, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
+import { holdsInPart } from '../../stores/intents'; // RW6
 import { useTranscriptStore } from '../../transcript';
 import { overlayHolding } from '../frame/close-focus';
 import { popupTakesKeys } from '../mentions/popup';
@@ -24,7 +26,7 @@ import { openWidgetDialog } from '../WidgetDialog'; // W3 (C6)
 import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attachments';
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
-import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, type DraftWriter } from './drafts';
+import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { awaitStored, forgetReaders, isAwaited, isStage, leaveWords, stopWaiting, takeLeft, type WaitingBox } from './late-draft';
@@ -38,7 +40,6 @@ import { UNREAD, type Unread } from './unread'; // UX wave U6b-5a
 import { classifyRemoteFile, PICKED_BY_PATH } from './remote-uploads'; // P5 O7 M4
 import { mentionLabel, prefillToDoc } from './recall';
 import { modeOf, plainTextOf, serializeDraft, type Serialized } from './serialize';
-import { forgetLate, hearLate, sameWords, tookLate } from './unsettled'; // RW6
 import { FOLLOW_UP_PLACEHOLDER, TASK_PLACEHOLDER } from '../copy';
 import { submitSerialized } from './submit';
 
@@ -134,7 +135,7 @@ export interface ControllerInputs {
   catalog: SessionCatalog;
   widgets: ReadonlySet<string>;
   hasTranscript: boolean; // the session's transcript draws rows: its empty box asks for a follow-up
-  onSubmit?(s: Serialized, when?: 'after'): Promise<boolean>;
+  onSubmit?(s: Serialized, when?: 'after'): Promise<Submitted>;
   onPrefill?(prefill: Prefill): void;
   onDocChange?(doc: ComposerDoc): void;
   onEdit?(doc: ComposerDoc): void; // ticket 851, M3: a change the person made (typed, pasted, a prefill), never a load or a clear
@@ -166,6 +167,14 @@ export interface ControllerView {
   setHistory(line: string | null): void; // UX wave U4a M6: the line under the text while recalling or searching, else null
 }
 
+/**
+ * What became of a submission: accepted (the box empties, its draft goes), not (the words stay), or, RW6, `line`: the
+ * message's line has the words (../../intents/press.ts), so the box empties and the stored draft stays theirs.
+ */
+export type Submitted = boolean | 'line';
+/** RW6: the stored version a message's words are, or are about to be, and whether the store has answered that it keeps them whole. */
+export type SentDraft = { version: string; stored: boolean };
+
 const HISTORY_LIMIT = 200;
 const warn = (text: string) => void toast({ level: 'warning', text, actions: [], dismissible: true });
 
@@ -189,11 +198,18 @@ export function ipcDrafts(client: MawsBridge, appSessionId: AppSessionId): Draft
   };
 }
 
+/** The session's stored draft, on whichever machine keeps it, for a caller with no box. */
+export const sessionDrafts = (client: MawsBridge, appSessionId: AppSessionId): DraftPort =>
+  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isRemoteLaneB(appSessionId), client);
+
 // Nothing holds the keyboard: the page's body has it (or no element does).
 const focusIsOnThePage = () => document.activeElement === null || document.activeElement === document.body;
 // R2: plain text as a document (one paragraph a line) and as inline content (lines joined by hard breaks).
 const textDoc = (text: string): ComposerDoc => docOf(text.split('\n').map((line) => paragraph(...(line ? [textNode(line)] : []))));
 const inlineContent = (text: string) => text.split('\n').flatMap((line, i) => [...(i > 0 ? [hardBreak()] : []), ...(line ? [textNode(line)] : [])]);
+
+/** RW6: words given back during a composition wait for its end, looked for this often. */
+const COMPOSING_RETRY_MS = 100;
 
 // C11 start: how long Enter on a typed `/<widget> <args>` waits for the widget to decide before opening it
 export const TYPED_DECIDE_MS = 300;
@@ -202,14 +218,28 @@ export const TYPED_DECIDE_MS = 300;
 // A pending submission belongs to the session, not the mounted tab. A remount joins its outcome and locked document;
 // only the initiating flight writes the stored draft, even if no editor remains mounted.
 // `takenIn`: the box had taken in the stored draft, so the message holds it.
-interface Submission { doc: ComposerDoc; done: Promise<boolean>; takenIn: boolean }
+// `draft`: the stored version its words go by (RW6).
+interface Submission { doc: ComposerDoc; done: Promise<boolean>; takenIn: boolean; draft: SentDraft | null }
 const submissions = new Map<AppSessionId, Submission>();
 /** A page reload (tests): the new page holds no submission of the old one's, whose answer it never sees. */
 export const forgetSubmissions = (): void => {
   submissions.clear();
   forgetReaders();
-  forgetLate();
 };
+/** RW6: the stored version the words of the session's submission in flight go by, or null. */
+export const sentDraftOf = (appSessionId: AppSessionId): SentDraft | null => submissions.get(appSessionId)?.draft ?? null;
+
+// RW6: the open box of each session, which takes back the words of a message that did not go
+const boxes = new Map<AppSessionId, EditorController>();
+/**
+ * The words of a message the person took back (Cancel, Edit), or that a card holds, into the session's box, before what
+ * was typed since. With no box open they are its stored draft: `draft`, the version they still are, needs nothing.
+ */
+export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): void {
+  const box = boxes.get(appSessionId);
+  if (box !== undefined) box.putBack(doc, draft);
+  else if (draft === null || draftHeldAs(appSessionId) !== draft) leaveWords(appSessionId, sessionDrafts(client, appSessionId), doc);
+}
 /**
  * UX wave U6b-5a (S1; Interfaces §C): the session's send in flight, whether or not a composer is still mounted for it;
  * it settles once the send has, after the controller handed over the send's own write of the draft (a clear when it was
@@ -273,6 +303,9 @@ export class EditorController {
   private escapeTaken = false;
   // UX wave U4a M3 (decision 13, step 4): a take-back's settle form, named at each save until one is acknowledged
   private settleForm: { replaces: string; taken: () => void } | null = null;
+  // RW6: the stored version that holds the words in the box, exactly; null once they changed. `whole`: every file too.
+  private storedAs: { version: string; whole: boolean } | null = null;
+  private returning: ComposerDoc[] = []; // words given back while the box could not take them
 
   constructor(
     private readonly client: MawsBridge,
@@ -281,7 +314,28 @@ export class EditorController {
     inputs: ControllerInputs,
   ) {
     this.inputs = inputs;
-    this.writer = createDraftWriter((draft) => void this.saveDraft(draft));
+    this.writer = createDraftWriter((draft) => {
+      this.noteStored(draft);
+      void this.saveDraft(draft);
+    });
+  }
+
+  private noteStored(draft: Draft | null): void {
+    const doc = docOfDraft(draft);
+    const shown = this.editor?.getJSON();
+    this.storedAs = draft === null || doc === null || !this.takenIn || shown === undefined ? null : { version: draft.updatedAt, whole: attachmentsOf(doc).length === attachmentsOf(shown).length };
+  }
+
+  // The version a message's words go by: the one that holds them, or one they are saved under once the line has them. None
+  // where the box's words are not the session's stored draft (an unstarted session's, or a box still waiting for it).
+  private sentDraft(): SentDraft | null {
+    const { appSessionId } = this.inputs;
+    if (!this.takenIn || !(this.drafts.clearsOnSend?.() ?? true) || draftStandsApart(appSessionId)) return null;
+    const version = this.storedAs?.version ?? new Date().toISOString();
+    const doc = this.editor!.getJSON();
+    const whole = this.storedAs?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
+    if (!whole) holdsInPart(version);
+    return { version, stored: this.storedAs !== null && whole && draftIsKept(appSessionId, version) };
   }
 
   // Every save of this mount's draft: one that a take-back left to settle names its settle form until acknowledged. The
@@ -326,24 +380,32 @@ export class EditorController {
     // not over a message being sent, nor one recalled or searched for, nor within a composition
     if (!this.editor || this.busy || this.search !== null || this.nav.index !== null || this.editor.view.composing) return false;
     this.drafts.took?.(loaded);
-    const stored = docOfDraft(loaded);
-    const went = tookLate(this.inputs.appSessionId, stored); // RW6: the message it holds is in the conversation
-    this.takeIn(this.editor, went ? null : stored);
-    if (went && isEmptyDoc(this.editor.getJSON())) void this.saveDraft(null);
+    const alone = isEmptyDoc(this.editor.getJSON());
+    this.takeIn(this.editor, docOfDraft(loaded));
+    if (alone) this.noteStored(loaded);
     return true;
   }
 
-  // RW6: a message of the box's session is known to have gone after the box had its words back; false: not a moment to look.
-  private wentLate(sent: ComposerDoc): boolean {
-    if (!this.editor || !this.takenIn || this.busy) return false;
-    if (sameWords(sent, this.editor.getJSON())) this.clearWent();
-    return true;
+  /** RW6: words given back to the box, before what was typed since; later, where it can't take them now. */
+  putBack(doc: ComposerDoc, draft: string | null): void {
+    if (!this.takenIn && draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading holds them
+    this.returning.push(doc);
+    this.takeReturned();
   }
-  private clearWent(): void {
+  private takeReturned(): void {
+    const editor = this.editor;
+    if (this.returning.length === 0 || !this.live || !editor || this.busy) return;
+    if (editor.view.composing) return void setTimeout(() => this.takeReturned(), COMPOSING_RETRY_MS);
+    this.endSearch();
+    this.nav = { index: null, draft: null };
+    const docs = this.returning.splice(0);
+    for (const doc of docs.reverse()) {
+      if (isEmptyDoc(editor.getJSON())) this.setDoc(doc, { silently: true, caret: 'end' });
+      else this.insertBefore(editor, doc);
+    }
     this.revision += 1;
-    this.writer.cancel();
-    void this.saveDraft(null);
-    this.setDoc(emptyDoc(), { silently: true, caret: null });
+    this.publishHistory();
+    this.writer.change(editor.getJSON());
   }
 
   private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
@@ -351,16 +413,18 @@ export class EditorController {
     if (stored && isEmptyDoc(editor.getJSON())) {
       this.setDoc(stored, { silently: true, caret: null });
       this.inputs.onRestore?.(stored);
-    } else if (stored) {
-      // before the words typed, the caret staying in them, and no step of the person's to undo
-      const attachments = [...attachmentsOf(stored), ...attachmentsOf(editor.getJSON())];
-      this.byApp(() =>
-        editor.chain().insertContentAt(0, stored.content ?? [], { updateSelection: false })
-          .command(({ tr }) => Boolean(tr.setDocAttribute('attachments', attachments).setMeta('addToHistory', false)))
-          .run(),
-      );
-    }
+    } else if (stored) this.insertBefore(editor, stored);
     if (this.revision !== this.mountedAt) this.writer.change(editor.getJSON()); // the saves held meanwhile
+  }
+
+  // before the words typed, the caret staying in them, and no step of the person's to undo
+  private insertBefore(editor: TiptapEditor, doc: ComposerDoc): void {
+    const attachments = [...attachmentsOf(doc), ...attachmentsOf(editor.getJSON())];
+    this.byApp(() =>
+      editor.chain().insertContentAt(0, doc.content ?? [], { updateSelection: false })
+        .command(({ tr }) => Boolean(tr.setDocAttribute('attachments', attachments).setMeta('addToHistory', false)))
+        .run(),
+    );
   }
 
   // The box was given a document in the stored one's place.
@@ -452,6 +516,7 @@ export class EditorController {
     // E9: the human edited inside the interim words: they stay as typed over, and the sink ends
     if (this.dictation && interimOf(editor.state)?.settledByEdit) this.endDictation(null);
     const doc = editor.getJSON();
+    if (transaction.docChanged) this.storedAs = null;
     const mode = modeOf(doc);
     this.view.setMode(mode);
     this.inputs.onDocChange?.(doc);
@@ -523,11 +588,8 @@ export class EditorController {
     this.lifetime += 1;
     this.mountedAt = this.revision;
     const { appSessionId } = this.inputs;
-    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined, (when) => void this.submit(when));
-    const offLate = hearLate(appSessionId, (sent) => {
-      sendWatchers.get(appSessionId)?.forEach((heard) => heard(sent));
-      return this.wentLate(sent);
-    });
+    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined);
+    boxes.set(appSessionId, this);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
     if (flight) {
@@ -558,7 +620,8 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
-      offLate();
+      if (boxes.get(appSessionId) === this) boxes.delete(appSessionId);
+      this.returning.splice(0).forEach((doc) => leaveWords(appSessionId, this.drafts, doc));
       stopWaiting(appSessionId, this.waiting);
       if (this.takenIn) return this.writer.flush();
       this.writer.cancel();
@@ -681,10 +744,11 @@ export class EditorController {
     const onSubmit = this.inputs.onSubmit;
     this.writer.cancel(); // an unstarted session refuses draft writes while its start runs
     let settle!: (accepted: boolean) => void;
-    const flight: Submission = { doc, done: new Promise((resolve) => { settle = resolve; }), takenIn: this.takenIn };
+    const draft = this.sentDraft();
+    const flight: Submission = { doc, done: new Promise((resolve) => { settle = resolve; }), takenIn: this.takenIn, draft };
     submissions.set(appSessionId, flight);
     const following = this.followSubmission(flight);
-    let accepted = false;
+    let accepted: Submitted = false;
     try {
       // Keep C10's synchronous start gate: it owns the first message before another event can close the tab.
       // a caller that names no `when` is called as before
@@ -694,13 +758,18 @@ export class EditorController {
     }
     if (accepted) {
       sendWatchers.get(appSessionId)?.forEach((heard) => heard(doc));
-      if (this.drafts.clearsOnSend?.() ?? true) void this.saveDraft(null);
+      // RW6: the line's words are stored under the version its record names, if they are not yet
+      if (accepted === 'line') {
+        if (draft === null) {
+          if (draftStandsApart(appSessionId)) void this.saveDraft(null); // they stood apart from the draft kept there, which stays
+        } else if (draftHeldAs(appSessionId) !== draft.version) void this.saveDraft(draftOf(doc, draft.version));
+      } else if (this.drafts.clearsOnSend?.() ?? true) void this.saveDraft(null);
     } else {
       this.writer.change(doc);
       if (!this.live) this.writer.flush();
     }
     submissions.delete(appSessionId);
-    settle(accepted);
+    settle(accepted !== false);
     await following;
   }
 
@@ -730,8 +799,8 @@ export class EditorController {
       // P5 O7 M8: a refused send (a greyed `!` or `#`, a failed send) keeps its text, and the caret where it was
       this.editor?.view.focus();
     }
-    if (this.takenIn && this.editor && tookLate(this.inputs.appSessionId, this.editor.getJSON())) this.clearWent(); // RW6: one that went while this one was out
     this.takePrefill();
+    this.takeReturned(); // RW6: words given back meanwhile
     if (!this.takenIn) {
       this.nav = { index: null, draft: null }; // a recalled message that was sent and refused is the person's own words now
       this.publishHistory();

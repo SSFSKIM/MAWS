@@ -23,7 +23,10 @@ import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { resetLaneAWatches } from '../lane-a/watches';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session';
-import { applyLaneAState, dismissPendingSend, holdPendingSend, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import type { Intent } from '@shared/ipc/schema/intent';
+import { contentWords } from '../intents/words';
+import { applyIntent, resetIntents } from '../stores/intents';
+import { applyLaneAState, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { attachQueue, resetQueueStore, useQueueStore, type SessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -110,27 +113,22 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
     expect(waitingGrants(id).has(blockedKey(BUILD)), 'another key').toBe(false);
   });
 
-  it('a terminal session’s pending send while sending, queued or unconfirmed, not once refused', () => {
-    const id = at('waiting-lane-a') as AppSessionId;
-    holdPendingSend(id, { writer: 'maws/m', seq: 1 }, grant(BUILD));
-    expect([...waitingGrants(id)], 'sending').toEqual([blockedKey(BUILD)]);
-    for (const state of ['queued', 'unconfirmed', 'refused'] as const) {
-      useLaneA.setState({ pendingSends: new Map([[id, [{ key: { writer: 'maws/m', seq: 1 }, text: grant(BUILD), state, reason: null }]]]) });
-      expect([...waitingGrants(id)], state).toEqual(state === 'refused' ? [] : [blockedKey(BUILD)]);
+  // RW6: a grant on its way, or that may have arrived, waits; one that did not go does not, and the button opens again
+  it('a message on its way to the session, until it did not go, its row is there, or the person let it go', () => {
+    const id = at('waiting-intent') as AppSessionId;
+    const content = grant(BUILD);
+    const intent = (over: Partial<Intent>): Intent => ({ id: 'i-1', kind: 'message', to: id, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, doubt: false, ...contentWords(content, { origin: 'answer' }), draft: null, messageUuid: null, queueId: null, seen: false, request: null, ...over });
+    for (const stands of ['ready', 'out', 'taken', 'landed', 'unknown'] as const) {
+      applyIntent(intent({ stands }));
+      expect([...waitingGrants(id)], stands).toEqual([blockedKey(BUILD)]);
     }
-  });
-
-  // The strip's Dismiss on a Queued row hides it: the grant the session holds still waits, until its delivery settles
-  it('a terminal session’s Queued send whose row was dismissed, until its delivery settles', () => {
-    const id = at('waiting-dismissed') as AppSessionId;
-    const key = { writer: 'maws/m', seq: 1 };
-    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'submitted' }] }));
-    holdPendingSend(id, key, grant(BUILD));
-    dismissPendingSend(id, key);
-    expect([...waitingGrants(id)], 'dismissed, still queued').toEqual([blockedKey(BUILD)]);
-    applyLaneAState(id, laneAState(id, { deliveries: [{ key, at: T0, state: 'refused', reason: 'the prompt was cleared' }] }));
-    expect([...waitingGrants(id)], 'settled').toEqual([]);
-    expect(useLaneA.getState().pendingSends.get(id) ?? []).toEqual([]);
+    applyIntent(intent({ stands: 'not-sent' }));
+    expect([...waitingGrants(id)], 'not sent').toEqual([]);
+    applyIntent(intent({ stands: 'landed', seen: true }));
+    expect([...waitingGrants(id)], 'its row is there').toEqual([]);
+    applyIntent(intent({ to: at('another') }));
+    expect([...waitingGrants(id)], 'another session’s').toEqual([]);
+    resetIntents();
   });
 });
 

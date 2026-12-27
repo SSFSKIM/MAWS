@@ -23,7 +23,7 @@
 import { CommandResultEnvelopeSchema, ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
-import type { CommandName, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest } from '@shared/ipc/schema';
+import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import { count, probing, sessionTag } from '@shared/perf/counters'; // perf-under-load M0, M3
 import { ADDRESS_SEPARATOR, addressingOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
@@ -74,6 +74,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
       return bridge().localMachine;
     },
     async invoke(name, asked, ...[opts]) {
+      if (name === 'intent.send') return (await sendRecorded(asked as CommandInput<'intent.send'>)) as CommandResult<typeof name>;
       let input = asked;
       const guarded = launchGuard?.(name, input, client) ?? null; // Peers M3: a launching command for a thread Peers showed
       if (guarded instanceof Promise) {
@@ -109,32 +110,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
       }
       const made = session ?? from;
       const target = made === undefined ? machine : { machine, session: bareOf(made) };
-      const envelope = CommandResultEnvelopeSchema.safeParse(await bridge().invoke(name, lowered.value as never, target));
-      if (!envelope.success) {
-        const message = `malformed result for ${name}: ${z.prettifyError(envelope.error)}`;
-        return { ok: false, error: ipcError('invalid_output', message, envelope.error.issues) };
-      }
-      if (!envelope.data.ok) {
-        // A listener's fault is its own: the caller still gets the refusal, and the other listeners still hear it.
-        for (const listener of refusalListeners) {
-          try {
-            listener(name, envelope.data.error, machine, asked);
-          } catch (error) {
-            console.error(`[ipc] a refusal listener failed on ${name}`, error);
-          }
-        }
-        return { ok: false, error: inWords(envelope.data.error, machine, local) };
-      }
-      const output = validateCommandOutput(name, envelope.data.value);
-      if (!output.ok) return output;
-      heardArtifacts(name, output.value, machine, local);
-      try {
-        return { ok: true, value: addressing.output(name).lift(output.value, machine) };
-      } catch (error) {
-        const message = `${name}: ${error instanceof Error ? error.message : String(error)}`;
-        console.error(`[ipc] ${message}`);
-        return { ok: false, error: ipcError('invalid_output', message) };
-      }
+      return answered(name, asked, await bridge().invoke(name, lowered.value as never, target), machine);
     },
     on(name, listener) {
       return subscribe(name, { listener: listener as Listener, interest: null });
@@ -145,6 +121,54 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     pathForFile: (file) => bridge().pathForFile(file), // C7: no IPC; the preload asks Electron
   };
   return client;
+
+  // Main's answer to a command: its envelope read, a refusal told to who listens for it, its output checked and lifted.
+  function answered<N extends CommandName>(name: N, asked: unknown, raw: unknown, machine: MachineRef): CommandResult<N> {
+    const local = bridge().localMachine;
+    const envelope = CommandResultEnvelopeSchema.safeParse(raw);
+    if (!envelope.success) {
+      const message = `malformed result for ${name}: ${z.prettifyError(envelope.error)}`;
+      return { ok: false, error: ipcError('invalid_output', message, envelope.error.issues) };
+    }
+    if (!envelope.data.ok) {
+      // A listener's fault is its own: the caller still gets the refusal, and the other listeners still hear it.
+      for (const listener of refusalListeners) {
+        try {
+          listener(name, envelope.data.error, machine, asked);
+        } catch (error) {
+          console.error(`[ipc] a refusal listener failed on ${name}`, error);
+        }
+      }
+      return { ok: false, error: inWords(envelope.data.error, machine, local) };
+    }
+    const output = validateCommandOutput(name, envelope.data.value);
+    if (!output.ok) return output;
+    heardArtifacts(name, output.value, machine, local);
+    try {
+      return { ok: true, value: addressing.output(name).lift(output.value, machine) } as CommandResult<N>;
+    } catch (error) {
+      const message = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+      console.error(`[ipc] ${message}`);
+      return { ok: false, error: ipcError('invalid_output', message) };
+    }
+  }
+
+  // RW6: a message by its record in main is the command it goes as, to this window: guarded, refused and read as that
+  // command. Its input goes with the window's own session id, which main lowers.
+  async function sendRecorded(asked: CommandInput<'intent.send'>): Promise<CommandResult<'intent.send'>> {
+    const { name } = asked;
+    const guarded = launchGuard?.(name, asked.input, client) ?? null;
+    if (guarded instanceof Promise) {
+      const refusal = await guarded;
+      if (refusal !== null) return { ok: false, error: refusal };
+    }
+    const input = guarded === null || guarded instanceof Promise ? asked.input : guarded.input;
+    const local = bridge().localMachine;
+    const outer = answered('intent.send', asked, await bridge().invoke('intent.send', { ...asked, input }, local), local);
+    if (!outer.ok) return outer;
+    const { appSessionId } = asked.input as { appSessionId: string };
+    return { ok: true, value: answered(name, asked.input, outer.value, isAddress(appSessionId) ? machineOf(appSessionId) : local) as CommandOutput<'intent.send'> };
+  }
 
   // perf-under-load M3 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): one bridge
   // subscription per event name, held while the name has a listener, so a payload crosses the context bridge, is validated

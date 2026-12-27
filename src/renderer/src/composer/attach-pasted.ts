@@ -32,7 +32,7 @@ import { takeWithheld } from '@shared/sessions/draft-fit';
 import { ipc } from '../ipc/client';
 import { available } from '../keymap/shell-navigation';
 import { isNotOffered, readerRowsOf } from '../lane-b/reader-rows';
-import { draftStandsApart, readRemoteDraft, remoteDraftsSent, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft } from '../lane-b/remote-drafts';
+import { draftStandsApart, readRemoteDraft, remoteDraftsSent, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft, withoutLine } from '../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../lane-b/remote-session';
 import { firstSendPending } from '../sessions/remote-spawn';
 import { useSetup } from '../sessions/store';
@@ -349,7 +349,7 @@ class HandOver {
   private async readOnce(): Promise<Read> {
     const result = await readRemoteDraft(this.client, this.session);
     if (!result.ok) return { ok: false, result };
-    const kept: ComposerDoc | null = result.value === null ? null : docOfDraft(takeWithheld(result.value).draft);
+    const kept: ComposerDoc | null = result.value === null ? null : docOfDraft(await withoutLine(this.client, this.session, takeWithheld(result.value).draft)); // RW6: none where a message's line holds them
     const unsaved = unsavedRemoteDraft(this.session);
     const other = draftStandsApart(this.session);
     const keep = unsaved === undefined || (unsaved === null && other) ? kept : docOfDraft(unsaved);

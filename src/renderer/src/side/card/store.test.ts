@@ -8,7 +8,8 @@ import { deliverableUrl } from '@shared/maws/deliverable';
 import { artifactUrl } from '@shared/artifacts/scheme'; // P3-L (M5b)
 import { fileLineAnchor } from '../../tools/code/anchor/anchor';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
-import { applyLaneAState, dismissPendingSend, holdPendingSend, resetLaneAStore } from '../../stores/lane-a';
+import type { Intent } from '@shared/ipc/schema/intent';
+import { applyIntent, forgetIntent, resetIntents } from '../../stores/intents';
 import { CLAIM_DEADLINE_MS, claimCard, closeCard, dropSession, dropSubject, notePlace, openCard, passKey, placeNoteOf, registerCardHost, resetPlaceNotes, SENT_NOTE_MS, setCommentText, targetOf, useCommentCard } from './store';
 
 const PARENT = 'a1111111-1111-4111-8111-111111111111' as AppSessionId;
@@ -75,14 +76,14 @@ describe('an unhosted card', () => {
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, §C and decision 8): the line a host draws
 // in its card's place after a send to the main conversation, by the place it belongs to
 describe('the place’s note', () => {
-  const KEY = { writer: 'maws/m', seq: 4 };
-  const AT = '2026-11-12T10:00:00.000Z';
+  const ID = '00000000-0000-4000-8000-000000000004';
+  const message = (id: string, over: Partial<Intent> = {}) => applyIntent({ id, kind: 'message', to: PARENT, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, doubt: false, text: 'the words', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, ...over });
   const note = (place: string) => useCommentCard.getState().notes.get(place) ?? null;
-  const pending = { kind: 'pending', appSessionId: PARENT, key: KEY, title: 'Q3 plan' } as const;
+  const pending = { kind: 'pending', appSessionId: PARENT, intent: ID, title: 'Q3 plan' } as const;
 
   beforeEach(() => {
     resetPlaceNotes();
-    resetLaneAStore();
+    resetIntents();
   });
 
   it('a sent line leaves after SENT_NOTE_MS; a newer line at the place is not taken by the older one’s timer', () => {
@@ -97,15 +98,17 @@ describe('the place’s note', () => {
     expect(note('h1')).toBeNull();
   });
 
-  it('a pending line leaves with its pending send when the person dismisses or resends it, and follows no other key', () => {
-    const other = { writer: 'maws/m', seq: 3 };
-    holdPendingSend(PARENT, other, 'the words'); // the same text, an older send
-    holdPendingSend(PARENT, KEY, 'the words');
+  it('a pending line leaves with its message when the person lets that go, and follows no other', () => {
+    const other = '00000000-0000-4000-8000-000000000003';
+    message(other); // the same words, an older message
+    message(ID);
     notePlace('h1', pending);
-    dismissPendingSend(PARENT, other);
-    applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [{ key: other, at: AT, state: 'entered' }] }));
+    message(other, { stands: 'landed' });
+    forgetIntent(other);
     expect(note('h1')).toEqual(pending);
-    dismissPendingSend(PARENT, KEY);
+    message(ID, { stands: 'not-sent', why: 'Not sent: no' });
+    expect(note('h1'), 'it says so in its place').toEqual(pending);
+    forgetIntent(ID);
     expect(note('h1')).toBeNull();
   });
 
@@ -114,14 +117,12 @@ describe('the place’s note', () => {
     const other = 'b2222222-2222-4222-8222-222222222222' as AppSessionId;
     const a = passKey('browser', 'tab-1', PARENT);
     const b = passKey('browser', 'tab-1', other);
-    const key = { writer: 'maws/m', seq: 7 };
-    applyLaneAState(PARENT, laneAState(PARENT));
-    holdPendingSend(PARENT, key, 'the words');
+    message(ID);
     const drawn = () => placeNoteOf(useCommentCard.getState().notes, 'browser', 'tab-1');
-    notePlace(a, { kind: 'pending', appSessionId: PARENT, key, title: 'Q3 plan' });
+    notePlace(a, { kind: 'pending', appSessionId: PARENT, intent: ID, title: 'Q3 plan' });
     notePlace(b, { kind: 'sent', text: 'Sent to B', at: Date.now() });
     expect(drawn()).toMatchObject({ kind: 'sent', text: 'Sent to B' });
-    notePlace(a, { kind: 'pending', appSessionId: PARENT, key, title: 'Q3 plan' });
+    notePlace(a, { kind: 'pending', appSessionId: PARENT, intent: ID, title: 'Q3 plan' });
     expect(drawn()).toMatchObject({ kind: 'pending', appSessionId: PARENT });
     notePlace(b, { kind: 'sent', text: 'Sent to B again', at: Date.now() });
     expect(drawn()).toMatchObject({ text: 'Sent to B again' });
@@ -129,11 +130,15 @@ describe('the place’s note', () => {
     expect(drawn()).toMatchObject({ text: 'Sent to A' });
   });
 
-  it('a pending send whose words entered before its line was set makes the line the sent one at once', () => {
-    holdPendingSend(PARENT, KEY, 'the words');
-    applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [{ key: KEY, at: AT, state: 'entered' }] }));
+  it('a message that landed, before its line was set or after, makes the line the sent one', () => {
+    message(ID, { stands: 'landed' });
     notePlace('h1', pending);
     expect(note('h1')).toMatchObject({ kind: 'sent', text: 'Sent to Q3 plan' });
+    const later = '00000000-0000-4000-8000-000000000005';
+    message(later);
+    notePlace('h2', { ...pending, intent: later });
+    message(later, { stands: 'landed' });
+    expect(note('h2')).toMatchObject({ kind: 'sent' });
   });
 });
 

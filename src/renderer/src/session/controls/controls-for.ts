@@ -22,7 +22,10 @@ import { ipcError } from '@shared/ipc/errors';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
 import type { HumanPromptOptions, HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { ipc } from '../../ipc/client';
+import { press, type Go } from '../../intents/press'; // RW6
+import { contentWords } from '../../intents/words';
 import { holderWords } from '../../sessions/holder-words';
+import { conversationOf } from '../../sessions/runs-where';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
 import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, remoteViewOf, useIsRemoteLaneB, useRemoteLaneBState, useRemoteView } from '../../lane-b/remote-session'; // P5 O7 M2
@@ -124,11 +127,24 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
 // What a caller says when no port drives the session: who holds it, in the words an acquisition's refusal used.
 export const heldWords = (appSessionId: AppSessionId): string => `Held by ${holderWords(useSessions.getState().records.get(appSessionId)?.holder ?? { kind: 'none' })}`;
 
-// A person's words to a session from outside its composer (a quick reply, an answer, a comment, a card's continuation):
-// its port's send, or a refusal naming who holds it.
-export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc): Promise<HumanPromptResult> {
+/** RW6: how words from outside a composer go, by their press: the session's port's send, or a refusal naming who holds it. */
+export const portSends = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions): Go => async (press) => {
   const controls = sessionControls(appSessionId, client);
-  return controls ? controls.send(content, options) : { disposition: 'refused', started: false, reason: heldWords(appSessionId) };
+  if (controls === null) return { disposition: 'refused', started: false, reason: heldWords(appSessionId) };
+  return controls.send(content, { ...options, press, current: () => !press.gone() && (options.current?.() ?? true) });
+};
+
+/**
+ * A person's words to a session from outside its composer (a quick reply, an answer, a comment, a card's continuation).
+ * RW6: it answers with the send's end when that comes within 300 ms of the press, as it threw or refused; past that, or
+ * where nobody can say whether they arrived, the words are the message's line's (`unconfirmed`, with its `intent`), and
+ * the caller lets them go as it does for a sent one.
+ */
+export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc): Promise<HumanPromptResult> {
+  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null }, portSends(client, appSessionId, content, options));
+  if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
+  if (answer.error !== undefined) throw answer.error;
+  return answer.result;
 }
 
 // An answer to a request from a card or a preview: its session's port, or, when none drives the session, a failure

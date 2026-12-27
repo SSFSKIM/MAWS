@@ -208,13 +208,13 @@ describe('sendComments, ticked: the session’s own conversation', () => {
     expect(fake.invoked('side.comment.content')).toEqual([{ comments: [asked(1, shot(1)), asked(2, shot(2)), asked(3, shot(3)), asked(4, shot(4)), asked(5, null)] }]);
   });
 
-  it('an unconfirmed hand-off names its pending send; one with no key is a refusal', async () => {
-    const key = { writer: 'maws/m', seq: 7 };
-    const later = terminal({ 'laneA.send': { key, state: 'submitted' } });
-    await expect(sendComments(MAIN, [comment(1, null)], true, {}, later.client)).resolves.toEqual({ ok: true, to: 'main', disposition: 'unconfirmed', pending: key });
-    expect(useLaneA.getState().pendingSends.get(MAIN)).toEqual([{ key, text: 'the message', state: 'sending', reason: null }]);
-    const lost = terminal({ 'laneA.send': { key: null, state: 'submitted' } });
-    await expect(sendComments(MAIN, [comment(1, null)], true, {}, lost.client)).resolves.toEqual({ ok: false, error: 'The session did not confirm the message' });
+  // RW6: its words are the message's line's, in the session it went to
+  it('a comment a terminal has not said it took in names its message', async () => {
+    const later = terminal({ 'laneA.send': { key: { writer: 'maws/m', seq: 7 }, state: 'unconfirmed' } });
+    const outcome = await sendComments(MAIN, [comment(1, null)], true, {}, later.client);
+    const [message] = [...later.intents.intents.values()];
+    expect(outcome).toEqual({ ok: true, to: 'main', disposition: 'unconfirmed', intent: message!.id });
+    expect(message).toMatchObject({ to: MAIN, text: 'the message', stands: 'taken' });
   });
 
   describe('a terminal session on another machine', () => {
