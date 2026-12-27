@@ -1,0 +1,168 @@
+// Where the conversation of a session this host runs stands (RW6, contract X4): what its status says as `conversation`,
+// kept beside the session's state so it outlives this process (`@shared/sessions/point`, which reads the transcript).
+//
+// The mark is stated only at rest: no turn, nothing queued, steered, held or submitted (`EngineSession.atRest`). A person
+// who chooses to wait while a turn runs hasn't seen how it ends, so nothing needs a mark meanwhile. The file is marked
+// `open` before the status that shows the session at work goes out, and closed once the transcript holds everything this
+// process saw of the turn. So a launch that finds it open, and is no adoption of the launch that opened it, cannot show
+// that nothing was lost, and gives the conversation a new name.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { atomicWriteFileSync } from '@shared/fs/atomic-write';
+import { advancePoint, beginPoint, PointFileSchema, pointOf, UNSAID, type ConversationPoint, type PointFile, type PointRead } from '@shared/sessions/point';
+
+/** The engine writes its transcript a moment after its frames; how long each read waits for what was seen of the turn. */
+const READS_MS = [250, 500, 1000, 2000, 4000, 8000] as const;
+/** A row the engine adds of itself after a turn is read this long after the point was said. */
+const LATE_MS = 5000;
+
+export type ConversationKeeperOptions = {
+  /** Where the point is kept (`pointFileName`). */
+  file: string;
+  launchId: string;
+  /** This process goes on with the launch the file may be open under. */
+  adopted: boolean;
+  /** The launch resumed a conversation, so its transcript is there to be read. */
+  resumed: boolean;
+  transcript(session: string): string;
+  /** What is said has changed. */
+  changed(): void;
+  log(message: string): void;
+};
+
+export class ConversationKeeper {
+  private kept: PointFile | null = null;
+  private rest = false;
+  private row: string | null = null; // the last message seen on the stream, until the transcript holds it
+  private said: ConversationPoint = UNSAID;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private reading: Promise<void> = Promise.resolve();
+  private asked = 0; // moves with what makes a read under way answer for a moment that has passed
+  private ended = false;
+
+  constructor(private readonly opts: ConversationKeeperOptions) {}
+
+  get point(): ConversationPoint {
+    return this.said;
+  }
+
+  /** A message of the conversation went by on the stream. */
+  message(uuid: string): void {
+    this.row = uuid;
+  }
+
+  /** The conversation went back to an earlier message: another branch. */
+  rewound(): void {
+    if (this.kept === null || this.ended) return;
+    this.keep({ ...this.kept, open: true, read: { ...this.kept.read, name: fresh() } });
+    this.row = null; // the transcript has it on the branch left behind, or never will
+    this.asked += 1;
+    this.say(UNSAID);
+    if (this.rest) this.read(0);
+  }
+
+  /** The session as it is now, from its first moment ready on. */
+  note(session: string | null, rest: boolean): void {
+    if (session === null || this.ended) return;
+    if (this.kept?.read.session !== session) this.begin(session);
+    const kept = this.kept!;
+    if (rest) {
+      if (this.rest) return;
+      this.rest = true;
+      this.read(0);
+      return;
+    }
+    this.rest = false;
+    this.asked += 1;
+    this.cancel();
+    if (!kept.open || !kept.began) this.keep({ ...kept, open: true, began: true });
+    this.say({ name: this.said.name, mark: null });
+  }
+
+  /** The process ended: a conversation it left at rest is read a last time, one it left at work stays open. */
+  async end(): Promise<void> {
+    this.ended = true;
+    this.cancel();
+    if (this.kept === null || !this.rest) return this.say(UNSAID);
+    await this.reading;
+    this.asked += 1;
+    await this.take(this.asked, READS_MS.length);
+  }
+
+  // The file as it was left, taken over: open until this process has read the transcript to its end.
+  private begin(session: string): void {
+    const found = this.kept ?? this.load();
+    const kept = found === 'unread' ? null : found;
+    const same = kept !== null && kept.read.session === session;
+    // nothing kept, and nothing that says something was: the name anyone who reads the transcript gives it
+    const proven = found === null || (same && (!kept.open || (this.opts.adopted && kept.launch === this.opts.launchId)));
+    const read: PointRead = same ? kept.read : beginPoint(session);
+    this.rest = false;
+    this.row = null;
+    this.asked += 1;
+    this.keep({ version: 1, launch: this.opts.launchId, open: true, began: found === null ? this.opts.resumed : !same || kept.began, read: proven ? read : { ...read, name: fresh() } });
+    this.say(UNSAID);
+  }
+
+  private load(): PointFile | 'unread' | null {
+    try {
+      return PointFileSchema.parse(JSON.parse(readFileSync(this.opts.file, 'utf8')));
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unread';
+    }
+  }
+
+  private read(attempt: number): void {
+    this.cancel();
+    const asked = this.asked;
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.reading = this.take(asked, attempt);
+      },
+      READS_MS[attempt] ?? LATE_MS,
+    );
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+
+  private async take(asked: number, attempt: number): Promise<void> {
+    const kept = this.kept!;
+    const row = this.row;
+    const got = await advancePoint(this.opts.transcript(kept.read.session), kept.read, row);
+    if (asked !== this.asked || this.kept !== kept) return;
+    if (got === null) return this.say(UNSAID);
+    if (got.read.file === '' ? kept.began : row !== null && !got.saw) {
+      // the transcript doesn't hold what was seen yet; after the last read the point stays unsaid until the next turn
+      if (attempt + 1 < READS_MS.length && !this.ended) this.read(attempt + 1);
+      return;
+    }
+    this.row = null;
+    if (kept.open || got.read.offset !== kept.read.offset || got.read.file !== kept.read.file) this.keep({ ...kept, open: false, read: got.read });
+    this.say(pointOf(got.read, true));
+    if (attempt < READS_MS.length && !this.ended) this.read(READS_MS.length);
+  }
+
+  private keep(file: PointFile): void {
+    this.kept = file;
+    try {
+      mkdirSync(dirname(this.opts.file), { recursive: true });
+      atomicWriteFileSync(this.opts.file, `${JSON.stringify(file)}\n`);
+    } catch (error) {
+      this.opts.log(`where the conversation stands was not kept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private say(point: ConversationPoint): void {
+    if (point.name === this.said.name && point.mark === this.said.mark) return;
+    this.said = point;
+    this.opts.changed();
+  }
+
+  private cancel(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+const fresh = (): string => randomBytes(24).toString('base64url');

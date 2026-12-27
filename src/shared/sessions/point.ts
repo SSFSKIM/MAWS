@@ -1,0 +1,184 @@
+// Where a conversation stands (RW6, contract X4; docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "What a
+// machine states about a session"): `{name, mark}`, which a device compares with what it was told before, and with
+// nothing else. `name`, this branch of the conversation; `mark`, the last row that reached it, whoever wrote it, null
+// while a turn runs or anything waits to enter. Two equal points, neither with a null, say nothing was added between them.
+//
+// Read from the engine's transcript by whoever is asked: the engine host for a session it holds (conversation-point.ts),
+// the machine's services for one it doesn't (services/sessions/point.ts). Both start from the file the engine host keeps
+// beside the session's state, and what follows of it is the same whoever reads, so a point outlives the process that
+// said it. What moves it:
+// - a row that reaches the conversation moves the mark (`reaches`). Those left out are the engine's own notes of a turn
+//   and the context it restates; a kind the list doesn't know counts, so a new one costs a question and hides nothing;
+// - a rewind (`last-prompt` with `rewound`) and a move to another session (`continued-in`) make the name new, the move
+//   until a row is added after it; so does a transcript that is no longer the file read before.
+// sminos reads a terminal's by the same rules (`sminos_point.py`); the two are never compared with each other.
+import { createHash } from 'node:crypto';
+import { open, readFile } from 'node:fs/promises';
+import * as z from 'zod';
+
+export const ConversationPointSchema = z.object({ name: z.string().nullable(), mark: z.string().nullable() });
+export type ConversationPoint = z.infer<typeof ConversationPointSchema>;
+export const UNSAID: ConversationPoint = { name: null, mark: null };
+
+/** The mark of a conversation nothing has reached. */
+const EMPTY = 'empty';
+
+/** What was read of a transcript: how far, and what stands there. */
+export type PointRead = {
+  /** The engine session whose transcript it is. */
+  session: string;
+  name: string;
+  /** The file read (`dev:ino`), or '' where there was none. */
+  file: string;
+  /** Where the next read begins: past the last whole line. */
+  offset: number;
+  /** The last row that reached the conversation, or ''. */
+  last: string;
+  /** The session a move with no row after it names, or ''. */
+  moved: string;
+};
+
+/**
+ * What the engine host keeps of a session's point, `<userData>/engine-host/state/<appSessionId>.point.json`. `open` from
+ * before anything could enter the conversation until all of it was seen in the transcript: a host that finds it so, with
+ * the launch gone, cannot show that nothing was lost. `began`, that something entered under this file, so a transcript
+ * that isn't there is missing rather than not begun.
+ */
+export const PointFileSchema = z.object({
+  version: z.literal(1),
+  launch: z.string(),
+  open: z.boolean(),
+  began: z.boolean(),
+  read: z.object({ session: z.string(), name: z.string(), file: z.string(), offset: z.number().int().nonnegative(), last: z.string(), moved: z.string() }),
+});
+export type PointFile = z.infer<typeof PointFileSchema>;
+
+const digest = (...parts: string[]): string => createHash('sha256').update(parts.join('\n')).digest('base64url').slice(0, 32);
+
+/** The first read of a session's transcript that nothing was kept of: the same name whoever begins. */
+export const beginPoint = (session: string): PointRead => ({ session, name: digest('begin', session), file: '', offset: 0, last: '', moved: '' });
+
+const QUIET_SYSTEM: ReadonlySet<unknown> = new Set([
+  'turn_duration', 'stop_hook_summary', 'away_summary', 'api_error', 'api_metrics', 'informational', 'scheduled_task_fire', 'model_fallback', 'permission_retry',
+]);
+const QUIET_ATTACHMENTS: ReadonlySet<unknown> = new Set([
+  'output_style', 'output_style_instructions', 'deferred_tools_record', 'deferred_tools_delta', 'environment', 'prompt_snapshot', 'date', 'date_change', 'model',
+  'skill_listing', 'mcp_instructions_delta', 'instructions', 'tool_offer_record', 'session_context', 'agent_listing_delta', 'remote_session_change', 'auto_mode',
+  'auto_mode_rules', 'auto_mode_exit', 'secondary_reminder_sent', 'task_reminder', 'silent_turn_reminder', 'critical_system_reminder', 'thinking_stripped',
+  'workflow_size_guideline_change', 'advisor_tool', 'command_permissions', 'hook_success', 'hook_cancelled',
+]);
+
+type Row = Record<string, unknown>;
+const parsed = (line: Buffer): Row | null => {
+  try {
+    const row = JSON.parse(line.toString('utf8')) as unknown;
+    return typeof row === 'object' && row !== null && !Array.isArray(row) ? (row as Row) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether a transcript record is a row that reached the conversation (a record with no uuid is no row of it). */
+export function reaches(row: Row): boolean {
+  if (typeof row.uuid !== 'string' || row.isSidechain === true || row.type === 'progress') return false;
+  if (row.type === 'system') return !QUIET_SYSTEM.has(row.subtype);
+  if (row.type !== 'attachment') return true;
+  const attachment = (row.attachment ?? {}) as Row;
+  return !QUIET_ATTACHMENTS.has(attachment.type) && attachment.hookEvent !== 'SessionStart';
+}
+
+const NEWLINE = 0x0a;
+const SEAMS = [Buffer.from('"last-prompt"'), Buffer.from('"continued-in"')];
+
+/** The whole line around `at` in `lines`, and where it begins. */
+function lineAt(lines: Buffer, at: number): { from: number; line: Buffer } {
+  const from = at === 0 ? 0 : lines.lastIndexOf(NEWLINE, at - 1) + 1;
+  const to = lines.indexOf(NEWLINE, at);
+  return { from, line: lines.subarray(from, to === -1 ? lines.length : to) };
+}
+
+/** `read` once the whole lines of `lines` follow it. Only the rewinds, the moves and the last row that counts are parsed. */
+function follow(read: PointRead, lines: Buffer): PointRead {
+  let last: { from: number; uuid: string } | null = null;
+  for (let to = lines.length - 1; to > 0 && last === null; ) {
+    const { from, line } = lineAt(lines, to - 1);
+    const row = parsed(line);
+    if (row !== null && reaches(row)) last = { from, uuid: row.uuid as string };
+    to = from - 1;
+  }
+  const seams = new Map<number, Row>();
+  for (const key of SEAMS) {
+    for (let at = lines.indexOf(key); at !== -1; at = lines.indexOf(key, at + key.length)) {
+      const { from, line } = lineAt(lines, at);
+      const row = seams.has(from) ? null : parsed(line);
+      if (row !== null && row.uuid === undefined) seams.set(from, row);
+    }
+  }
+  let { name } = read;
+  let moved = last === null ? read.moved : '';
+  for (const [from, row] of [...seams].sort(([a], [b]) => a - b)) {
+    if (row.type === 'last-prompt' && row.rewound === true) name = digest(name, 'rewind', String(row.leafUuid), String(row.cutUuid));
+    else if (row.type === 'continued-in' && typeof row.continuedInSessionId === 'string' && from > (last?.from ?? -1)) moved = row.continuedInSessionId;
+  }
+  return { ...read, name, last: last?.uuid ?? read.last, moved, offset: read.offset + lines.length };
+}
+
+const CHUNK = 1 << 20;
+
+/**
+ * `read` brought up to `path`'s last whole line; `saw`, whether a line past it names `row`. Null when there is no file to
+ * read, though one was read before; `read` as it is when none was.
+ */
+export async function advancePoint(path: string, read: PointRead, row: string | null = null): Promise<{ read: PointRead; saw: boolean } | null> {
+  let handle;
+  try {
+    handle = await open(path, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && read.file === '') return { read, saw: false };
+    return null;
+  }
+  try {
+    const { dev, ino, size } = await handle.stat();
+    const file = `${dev}:${ino}`;
+    let next: PointRead = { ...read, file };
+    // another file, or one cut back: what stood is not shown to be in it
+    if (read.file !== '' && (read.file !== file || size < read.offset)) next = { ...next, name: digest(read.name, 'replaced', file), offset: 0, last: '', moved: '' };
+    let saw = false;
+    let rest = Buffer.alloc(0);
+    for (let at = next.offset; ; ) {
+      const chunk = Buffer.allocUnsafe(CHUNK);
+      const { bytesRead } = await handle.read(chunk, 0, CHUNK, at);
+      if (bytesRead === 0) return { read: next, saw };
+      at += bytesRead;
+      const held = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
+      const whole = held.lastIndexOf(NEWLINE) + 1;
+      if (whole > 0) {
+        const lines = held.subarray(0, whole);
+        next = follow(next, lines);
+        saw ||= row !== null && lines.includes(`"uuid":"${row}"`);
+      }
+      rest = held.subarray(whole);
+    }
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** The point `read` stands for, at rest or not. */
+export function pointOf(read: PointRead, rest: boolean): ConversationPoint {
+  return { name: read.moved === '' ? read.name : digest(read.name, 'moved', read.moved), mark: rest ? read.last || EMPTY : null };
+}
+
+export const pointFileName = (appSessionId: string): string => `${appSessionId}.point.json`;
+
+/** The kept file; null when there is none; `unread` when it can't be read, which shows nothing. */
+export async function readPointFile(path: string): Promise<PointFile | 'unread' | null> {
+  try {
+    const file = PointFileSchema.safeParse(JSON.parse(await readFile(path, 'utf8')));
+    return file.success ? file.data : 'unread';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unread';
+  }
+}
