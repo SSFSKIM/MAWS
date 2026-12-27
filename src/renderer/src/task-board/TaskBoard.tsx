@@ -573,6 +573,7 @@ export function TaskBoard(props: TaskBoardProps) {
       // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
       if (wide && Layout === undefined) return null;
       if (board !== null && !board.ok) return <ReadNote read={board} />;
+      if (board !== null && Layout !== undefined) return <Reading />; // a popup is never empty
       return board !== null ? null : trouble !== null ? <ReadNote trouble={trouble} /> : <Reading />;
     }
     const { task, set, files, links, namesDeferral } = chosenCard;
