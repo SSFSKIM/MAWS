@@ -2,7 +2,7 @@
 // (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Tasks"). Where there are more projects than columns fit, the
 // rest stand under them, so nothing that waits is off to the side. A row is a title and what tells one from another; its
 // card has the rest.
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import { actedAt } from '@shared/task-board/model';
@@ -15,7 +15,7 @@ import { engineRecords, sessionOfEngine } from '../../task-board-app/host';
 import { ageOf, askerName, closedHowOf, dueOf, laterDay } from '../../task-board/words';
 import type { GroupKey } from '../../triage/places';
 import { useGroupNames } from '../../triage/use-places';
-import { columnsOf, pack, type Asked, type Packed } from './columns';
+import { columnsOf, pack, type Asked, type Packed } from './arrange';
 
 const NARROWEST = 300; // px: a column's least width; four stand in a window of 1440
 const GAP = 14;

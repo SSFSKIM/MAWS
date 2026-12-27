@@ -2,7 +2,7 @@
 // the window's store and the window's host, with a client the test answers. The page at the task the layout's page
 // carries, a choice that opens the page at another and keeps it mounted, the wake's box as the board's state says, and no
 // new act on a card read before the link to this machine's daemon last came back.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
@@ -12,6 +12,7 @@ import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { useFleetLeft } from '../fleet-page/left';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
@@ -79,6 +80,38 @@ describe('the board’s page', () => {
     expect(document.querySelector('[data-task-board]'), 'the same page').toBe(board);
     expect(card('t2')).not.toBeNull();
     expect(fake.invoked('taskBoard.act'), 't2 reads no Updated: nothing to mark seen').toEqual([]);
+  });
+
+  it('a card opened from elsewhere is put away to the tasks with the keyboard on its row, and what was typed in it is there again', async () => {
+    useFleetLeft.setState({ part: 'fleet' });
+    await opened('t2');
+    const field = () => within(screen.getByRole('dialog')).getByRole('textbox') as HTMLTextAreaElement;
+    act(() => {
+      field().focus();
+      fireEvent.change(field(), { target: { value: 'half a thought' } });
+    });
+    act(() => void fireEvent.keyDown(field(), { key: 'Escape' }));
+    await waitFor(() => expect(document.activeElement, 'an Esc in the field leaves it').not.toBe(field()));
+    expect(card('t2')).not.toBeNull();
+    act(() => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    expect(card('t2')).toBeNull();
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
+    expect(useFleetLeft.getState().part).toBe('tasks');
+    await waitFor(() => expect(document.activeElement?.closest('[data-task-row]')?.getAttribute('data-task-row')).toBe('t2'));
+    act(() => fireEvent.click(document.activeElement!));
+    expect(field().value).toBe('half a thought');
+  });
+
+  it('puts the card away once its Done was applied, and leaves it where it was not', async () => {
+    await opened('t1');
+    const answered = (n: number, verdict: string) => answer('taskBoard.act', { ok: true, verdicts: [{ v: 1, key: lineOf(fake, n).key, act: 'done', verdict, task: 't1', revision: 3, state: verdict === 'applied' ? 'done' : 'open', outcome: 't1.1', told: 'now' }] });
+    act(() => fireEvent.click(press('Done')));
+    await answered(0, 'stale');
+    expect(card('t1')!.querySelector('[data-task-stale]')).not.toBeNull();
+    act(() => fireEvent.click(press('Done')));
+    await answered(1, 'applied');
+    expect(card('t1')).toBeNull();
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
   });
 
   // perf-under-load M7, review round 2 (board 951): the page subscribes to each value apart, so the wake bit moving alone

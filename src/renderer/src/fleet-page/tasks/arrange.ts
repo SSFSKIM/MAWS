@@ -23,26 +23,27 @@ export interface Column {
 
 /** `rows` as they are ordered, the blocking first: so a session with a blocking task stands over one with none. */
 export function columnsOf(rows: readonly DrawnRow[], local: MachineRef, ofTask: TaskFiler, sessionOf: (engine: string, on: MachineRef) => AppSessionId | null): Column[] {
-  const columns = new Map<InboxProject, Column & { by: Map<string, Asked> }>();
+  const columns = new Map<InboxProject, Column>();
+  const groups = new Map<string, Asked>();
   for (const row of rows) {
     const on = (row.machine ?? local) as MachineRef;
     const project = ofTask(row.task, on);
     let column = columns.get(project);
-    if (column === undefined) columns.set(project, (column = { project, given: null, count: 0, blocking: false, asked: [], by: new Map() }));
+    if (column === undefined) columns.set(project, (column = { project, given: null, count: 0, blocking: false, asked: [] }));
     column.given ??= row.task?.project_name ?? null;
     column.blocking ||= row.blocking && !row.waiting;
     if (!row.waiting) column.count += 1;
     const engine = row.task?.askers[0]?.session ?? null;
     const session = engine === null ? null : sessionOf(engine, on);
-    const key = `${on}/${session ?? engine ?? ''}`; // a session that went on after a /clear is one session
-    let asked = column.by.get(key);
+    const key = `${project} ${on}/${session ?? engine ?? ''}`; // a session that went on after a /clear is one session
+    let asked = groups.get(key);
     if (asked === undefined) {
-      column.by.set(key, (asked = { key, session, first: row, rows: [] }));
+      groups.set(key, (asked = { key, session, first: row, rows: [] }));
       column.asked.push(asked);
     }
     asked.rows.push(row);
   }
-  return [...columns.values()].map(({ by: _by, ...column }) => column);
+  return [...columns.values()];
 }
 
 /** Where each project stands: `tracks` lists of projects beside each other. */

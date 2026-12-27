@@ -6,7 +6,7 @@ import { TaskList, type BoardLayoutProps } from '../../task-board';
 import { TaskColumns } from './Columns';
 import { TaskPopup } from './TaskPopup';
 
-export function TaskLayout({ list, chosen, title, card, onClose }: BoardLayoutProps) {
+export function TaskLayout({ list, chosen, title, children, onClose }: BoardLayoutProps) {
   const board = useRef<HTMLDivElement>(null);
   const placed = usePlaced(); // a tab in a hidden sidebar keeps its task, and draws nothing over the window
   // The keyboard goes to the row the card was opened from; where that has gone, or the card was opened from elsewhere, to the list
@@ -19,7 +19,7 @@ export function TaskLayout({ list, chosen, title, card, onClose }: BoardLayoutPr
       <TaskList {...list} rows={TaskColumns} />
       {chosen !== null && placed && (
         <TaskPopup title={title} onClose={onClose} onClosed={() => giveBack(chosen)}>
-          {card}
+          {children}
         </TaskPopup>
       )}
     </div>

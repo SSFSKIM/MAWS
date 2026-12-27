@@ -112,7 +112,7 @@ export interface LeftStore { getState(): ListLeft; setState(left: ListLeft): voi
 export interface BoardLayoutProps {
   list: TaskListProps;
   chosen: string | null; // the chosen task's key
-  card: ReactNode; // its card, or what stands in its place while it is not read; null with none chosen
+  children: ReactNode; // its card, or what stands in its place while it is not read; null with none chosen
   title: string | null; // the chosen task's, once it is read
   onClose(): void; // the card is put away
 }
@@ -648,7 +648,7 @@ export function TaskBoard(props: TaskBoardProps) {
     onCloseNote: (key) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== key) })),
     now,
   };
-  if (Layout !== undefined) return <Layout list={list} chosen={chosen} card={cardView()} title={chosenTask?.title ?? (chosenCard !== null && chosenCard !== 'none' && 'stub' in chosenCard ? chosenCard.stub.title : null)} onClose={() => onChoose(null)} />;
+  if (Layout !== undefined) return <Layout list={list} chosen={chosen} title={chosenTask?.title ?? (chosenCard !== null && chosenCard !== 'none' && 'stub' in chosenCard ? chosenCard.stub.title : null)} onClose={() => onChoose(null)}>{cardView()}</Layout>;
 
   // The list and the card each keep their place among the board's children whether it is wide or narrow, so a width
   // crossing the line between them restyles the card and does not mount it again (its pictures, frames and the scroll
