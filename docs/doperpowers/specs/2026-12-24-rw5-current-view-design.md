@@ -36,11 +36,13 @@ Rows whose events are whole are drawn. Above them stands "Loading earlier work",
 
 After the first paint the client asks for the content of the running turn, up to 1 MB, at background priority. The rest waits for a scroll or a search. Content comes by position in the launch, from memory or from the journal starting at its nearest checkpoint, and replaces the light event of the same id. At the launch's first row, paging goes on into the transcript as today.
 
+A view that opens with less than a pane of rows stands on the pane's bottom, so that nothing moves when the rest comes.
+
 A single result too large for the newest part travels light there too, with a larger head. Its row says how large it is, claims no outcome the head cannot show, and fetches the rest when it is opened.
 
 ### One opening instead of three reads
 
-Opening a session is one subscription: today's stream from the launch's first event, with light events. Its answer also carries the session's record and the app's own rows (side threads), which today are fetched before and beside it. The events travel compressed.
+Opening a session is one subscription: today's stream from the launch's first event, with light events. Its answer also carries the app's own rows (side threads), which were fetched beside it. The session's record is asked for in the same exchange, by its own call: what it says depends on who reads it. The events travel compressed, a whole launch as one text that nobody on its way reads; its last reader checks its size and then every event, before any is used.
 
 Main holds the view for the machine's session. The transcript and the agents panel read it from there, and neither asks the host for the launch. A local session opens the same way from the engine host, so there is one path to keep right.
 
@@ -88,8 +90,14 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 - 2026-12-26: approved; the mechanism replaced after the second review and a check over real journals.
 - 2026-12-26: delivery 1 built ([report](2026-12-24-rw5-light-report.md)). The largest launch here (47.8 MB) opens with 1.0 MB, 183 KB compressed; one of 13 MB, nearly all plugin requests, with 33 KB compressed; launches of 0.3 to 1.7 MB with 15 to 77 KB. The two turns whose closing time differed in the study were opened by an answer to MAWS's own question: cut, it was read as the person's message. No dropped piece was involved.
 - 2026-12-27: delivery 2 built, switched off ([report](2026-12-24-rw5-reader-report.md), with what each reader of the transcript does). Rows are drawn from the last event whose content has not come on, and only a call or its result stands as a cut row; a message too large for a page is read by itself. RW4 built the ready mark on the stream; the reader takes it with delivery 3's subscription, and over today's read the end of the first read is what it was.
+- 2026-12-27: delivery 3 built, and the capability listed ([report](2026-12-24-rw5-opening-report.md), with the measurements, the bounds, and the rule for whoever reads a launch in the window). The whole part stays 128 KB: 64 KB saves 25 ms on the impaired link and 256 KB costs 185, and neither changes that the newest work of four in nine real launches draws less than half a pane. Reading the running turn's content with the open is delivery 4's first step.
 
 ## Outcomes & Retrospective
+
+**Delivery 3, one opening (2026-12-27).** OUTCOME
+
+- One place in the session's stream made the two guards of delivery 2 unnecessary, as hoped. The mistakes moved to the readers: most of the panel's 24 findings came from readers in the window that heard live events and not what a lost link had held back. One seam that asks each reader both questions, and that nothing may go around, fixed them together.
+- What a person can read at first paint is not a matter of bytes. The newest 128 KB can be one line of calls. Measure rows, not weight, before a bound is chosen.
 
 **Delivery 2, the reader (2026-12-27).** Acceptance 3 holds for the reader over generated launches whose content comes in any order between live events: the rows drawn equal the whole launch's, and with all content held so do every row and the state. Acceptance 5 holds for a relaunch, `/clear`, a rewind and a failed read; a cut link is delivery 3's, since nothing here streams an opening.
 
@@ -98,7 +106,6 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 
 ## Open questions
 
-- The bounds: 128 KB whole, 256 characters light. Measure 64 to 256 KB on the impaired profile, by what a person can read at first paint.
 - A tab counts as open in every pane and space, seen or not. Whether a hidden one should let its host park after a while.
 - Which other readers of whole launches (the unread preview, the side card's delivery check, launch setup) should take light events.
 - Terminal sessions: whether a smaller first snapshot is worth a sminos change. The evidence so far says it matters only on slow links.
