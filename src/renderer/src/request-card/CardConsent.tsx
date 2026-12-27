@@ -42,7 +42,7 @@ export function CardConsent({ item, request, whole, onReview, fallback }: { item
         {(settled !== null || phase === 'not_pending') && <Muted>{settled ?? ANSWERED_ELSEWHERE}</Muted>}
         {failed !== null && (
           <p role="alert" className="m-0 text-ui-sm text-danger">
-            {failed.retry === null ? CARD_WORDS.changed : WAITING.undelivered}
+            {failed.retry === null ? CARD_WORDS.changed : failed.unsure ? CARD_WORDS.unconfirmed : WAITING.undelivered}
             {failed.detail && `: ${failed.detail}`}
           </p>
         )}

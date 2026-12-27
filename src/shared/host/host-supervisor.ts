@@ -30,7 +30,7 @@
 // asked and takes back by command (`disarmExit`), the loss to another client told apart (`onReplaced`), a park told
 // (`onParked`, since it is no HostState transition), and a document channel's end with its reason (doc-relay.ts's
 // `closedBy`).
-import { ipcError } from '../ipc/errors';
+import { HOST_GONE, ipcError } from '../ipc/errors';
 import type { ClientRef } from '../ipc/client'; // P5 O1 M5
 import { HostToMainSchema, type HostDoc, type HostMessage, type HostResponse } from '../ipc/host-protocol';
 import { REGISTRY, type WireRegistry } from '../ipc/registry'; // P5 O1 M5
@@ -609,7 +609,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     for (const [id, pending] of host.pending) {
       if (!pending.sent) continue;
       clearTimeout(pending.timer);
-      pending.resolve({ ok: false, error: ipcError('host_unavailable', `${host.owner} ${reason} before answering ${pending.name}`) });
+      pending.resolve({ ok: false, error: ipcError('host_unavailable', `${host.owner} ${reason} before answering ${pending.name}`, { unknown: HOST_GONE }) }); // RW6: it may have run
       host.pending.delete(id);
     }
   }

@@ -97,6 +97,18 @@ function scoped(raised: Raised, destination: 'session' | 'localSettings', contro
   return ok({ kind: 'allow-scoped', suggestion, destination });
 }
 
+/**
+ * RW6: what an answer names its request's input by (`laneA.answer`'s `presented`), in the window that showed it and where
+ * it is checked. The DX6 hash; an input with no canonical form (a text cut inside a surrogate pair) by its JSON text.
+ */
+export async function shownSha256(input: unknown): Promise<string> {
+  try {
+    return await inputSha256(input as JsonValue);
+  } catch {
+    return inputSha256(String(JSON.stringify(input)));
+  }
+}
+
 /** A suggestion's DX6 hash (the lowercase hex SHA-256 of its canonical JSON), or null when it has no canonical form. */
 export async function suggestionSha256(value: unknown): Promise<string | null> {
   try {

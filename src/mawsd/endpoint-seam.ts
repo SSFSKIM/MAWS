@@ -23,7 +23,7 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import { enrollmentOnDisk, unloadedAnswer, UNENROLLED_STATUS } from '../endpoint/presence';
-import type { CheckoutSource, FleetOptions, MessageOptions, QuestionOptions, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind, TaskStoreOptions } from '../endpoint/index';
+import type { CheckoutSource, FleetOptions, InboxOptions, MessageOptions, QuestionOptions, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind, TaskStoreOptions } from '../endpoint/index';
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
 import { lazyRegistry } from './projects-seam';
@@ -160,7 +160,7 @@ export function loadEndpointModule(build: string, extras: EndpointExtras = {}, r
  * `MAWS_QUESTION_STORE` asks for it or asked for it once (question-seam.ts), and (H5) the `message` kind's switch, where
  * `MAWS_MESSAGE_STORE` asks for it or asked for it once (message-seam.ts).
  */
-export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] }; fleet?: FleetOptions; tasks?: TaskStoreOptions; question?: QuestionOptions; message?: MessageOptions };
+export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] }; fleet?: FleetOptions; tasks?: TaskStoreOptions; question?: QuestionOptions; message?: MessageOptions; inbox?: InboxOptions };
 export type { CheckoutSource };
 
 type Loaded = { createEndpoint(options: { build?: string } & EndpointExtras): EndpointModule };

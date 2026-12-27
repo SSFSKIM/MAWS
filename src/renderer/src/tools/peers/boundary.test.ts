@@ -8,7 +8,7 @@ import { consentMessage } from '@shared/engine/arrival';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Peer } from '@shared/peers/model';
-import { record, status } from '../../../../../test/support/builders';
+import { humanTurn, record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { expectNoGrantSent } from '../../../../../test/support/grant-readers';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
@@ -188,6 +188,7 @@ describe('Stop', () => {
 
   it('makes one Stop while one is out, and says a failed one', async () => {
     maws();
+    useSessions.getState().applyStatus({ appSessionId: HELPER, status: status(HELPER, { turn: humanTurn }) }, TEST_MACHINE);
     useNotices.setState({ notices: [] });
     const fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } }); // session.interrupt waits
     stopPeer(peer({ thread: false }), fake.client);

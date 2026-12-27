@@ -87,6 +87,7 @@ import type { SessionTarget } from '../sources';
 import { SignatureLedger } from './signature-ledger';
 import { LOCATIONS_CAPABILITY, type DirectoryPart } from '../registry';
 import { decideWords } from './words';
+import { ledgerName } from '../ledger-names';
 import type { HeldWord } from '../press-check';
 
 /** What the welcome advertises to sminos (P5 O18 D9): a member frame's `access`, `shares`, `policyRev`, and `reach?`. */
@@ -123,6 +124,9 @@ export const opScopeKey = (opId: string, peer?: string): string => (peer ? `peer
 export function welcomeCapabilities(offers: Offers = OFFERS, press = false): string[] {
   return [...RL10_CAPABILITIES, ...(RECORD_ACTS.every((name) => Object.hasOwn(offers.commands, name)) ? [RECORD_CAPABILITY] : []), ...(press ? [PRESS_CAPABILITY] : [])];
 }
+
+/** RW6: sminos names its operation ledger (its hello's `ledger`, a `ledger` frame, `queried` and `tombstoned`), and the endpoint reads it. */
+export const LEDGER_NAME_CAPABILITY = 'ledger-name';
 
 /** Why `draw` sends nothing (P5 O8 M6b: `not-offered` and `no-session`, a record act's). */
 export type DrawRefusal = 'unavailable' | 'malformed' | 'context' | 'not-offered' | 'no-session';
@@ -195,6 +199,8 @@ export type Rl10Context = {
   press?: (frame: Record<string, unknown>) => Promise<(() => HeldWord | null) | null>;
   now(): number;
   log(line: string): void;
+  /** RW6: the name of sminos's operation ledger, as its hello or a `ledger` frame says it; null from one that names none. */
+  ledgerNamed?(name: string | null): void;
   /** The uplink's cap, reserve and ask wait (the suites'; uplink.ts's defaults unless given). */
   uplink?: RelayContext['uplink'];
   /** P5 O8 M6b: the offer table the welcome's `record` follows (the suites' seam; OFFERS unless given). */
@@ -848,6 +854,7 @@ export class Rl10 {
     if (this.#welcomed !== null) this.#link(false);
     this.#told = null;
     this.#sminos = Array.isArray(hello.capabilities) ? hello.capabilities.filter((c): c is string => typeof c === 'string').slice(0, 32) : [];
+    this.#ctx.ledgerNamed?.(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? ledgerName(hello.ledger) : null);
     this.#audienceSent.clear();
     this.#sentGen = 0;
     this.#keptGen = 0;
@@ -858,7 +865,7 @@ export class Rl10 {
       // P5 O18 D9: sminos may send a member's access, shares and policyRev, and ask `reach?`; P5 O8 M6b: `record`, while
       // this build serves the record acts; the project registry: `locations`, to an sminos that reads them; sminos's
       // declared channels: `channels`, to an sminos that sends them; the session transfer: `moved`, last, to one that lists it.
-      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : []), ...(this.#moves ? [MOVED_CAPABILITY] : [])],
+      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? [LEDGER_NAME_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : []), ...(this.#moves ? [MOVED_CAPABILITY] : [])],
       build: this.#ctx.build,
       identity: { org: identity.org, hub: identity.hub, name: identity.name, former: formerNames(head.state, identity.ref, identity.name), ref: identity.ref, enrolled: identity.enrolled },
       policy: { read_only: current.read_only, ceiling: current.ceiling, ...(current.allow_peer_rpc !== undefined ? { allow_peer_rpc: current.allow_peer_rpc } : {}) },
@@ -972,6 +979,8 @@ export class Rl10 {
         return this.#answered(this.#queries, frame);
       case 'tombstoned':
         return this.#answered(this.#tombstones, frame);
+      case 'ledger':
+        return this.#ctx.ledgerNamed?.(ledgerName(frame.name)); // RW6
       case 'policy-set':
         return this.#policySet(frame);
       case 'legacy-key':

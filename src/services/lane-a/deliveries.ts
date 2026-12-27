@@ -12,7 +12,10 @@
 //   the send `unconfirmed` and the lane moves on;
 // - the fate is tracked by the key: `submitted` at the post's answer, then `entered` or `refused` from the state stream;
 //   a send still `submitted` when that stream ends is `unconfirmed` once its fresh snapshot arrives, since the stream
-//   that would have named its fate is gone. Settled entries are kept a while for the renderer;
+//   that would have named its fate is gone. RW6: its code says `handed-over`, for the terminal has it and may enter it
+//   yet; the lane doesn't count it, and keeps it until a fate or the close. A send no post of which was answered is that
+//   no more once the stream names its key taken (`submitted`, or `duplicate` to a retry). Any other settled entry is
+//   kept a while for the renderer;
 // - while a taken send waits, the stream may say why (`delivered held`, sminos 1.70.2: `hold: "panel"`, a panel open in the
 //   terminal holding the session's input, or `"stalled"`, waiting past the time a prompt takes; `null` once not); the
 //   entry carries it until it settles or the stream is lost.
@@ -116,6 +119,7 @@ type Reply = { send: Send; resolve(answer: LaneASendOutput): void; timer: NodeJS
 // a fate the stream names later still settles it.
 const FINAL = new Set<LaneADelivery['state']>(['entered', 'refused', 'unconfirmed']);
 const KNOWN = new Set<LaneADelivery['state']>(['entered', 'refused']);
+const UNCONFIRMED = 'unconfirmed'; // RW6: sminos's code for a failure after which the act may have run all the same (1.146.0)
 const LOST_REASON = 'the bridge’s stream was lost before it said whether this entered';
 const CLOSED_REASON = 'the session left the terminal before its bridge said whether this entered';
 const MOVED_WORDS = 'the session moved to the background (← in the terminal)'; // the bridge's own, when it gave none
@@ -203,6 +207,7 @@ export class DeliveryLane {
   fate(key: { writer?: unknown; seq?: unknown }, outcome: string, uuid?: string, reason?: string, code?: string): void {
     const send = this.sends.find((s) => sameKey(s.key, key));
     if (!send || KNOWN.has(send.state)) return;
+    if (outcome === 'submitted' || (outcome === 'duplicate' && send.lostPost)) return this.taken(send);
     if (outcome === 'refused' && code === 'moved' && !FINAL.has(send.state)) {
       send.moved = { words: reason ?? MOVED_WORDS };
       this.awaitMove();
@@ -210,7 +215,20 @@ export class DeliveryLane {
       return;
     }
     if (outcome === 'entered') this.settle(send, 'entered', { ...(uuid !== undefined && { uuid }) });
+    else if (outcome === 'refused' && code === UNCONFIRMED) {
+      if (!FINAL.has(send.state)) this.settle(send, 'unconfirmed', { reason: reason ?? LOST_REASON });
+    }
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it', ...(code !== undefined && { code }) });
+  }
+
+  // RW6: the stream says the bridge took the key, of a send whose post's answer has not come or never will.
+  private taken(send: Send): void {
+    if (send.state === 'submitted' || send.code === 'handed-over' || send.moved !== null) return;
+    send.state = 'submitted';
+    delete send.reason;
+    if (send.expiry) clearTimeout(send.expiry);
+    send.expiry = null;
+    this.options.changed();
   }
 
   /** Board 940: since when the lane has waited for a re-point (a bridge said moved, by any connection); null while not. */
@@ -386,7 +404,7 @@ export class DeliveryLane {
     for (const s of this.sends) {
       if (s.lost !== 'lost') continue;
       // board 940: a key the stream named refused as the move keeps that proof across the resync
-      if (s.state === 'submitted' && s.moved === null) this.settle(s, 'unconfirmed', { reason: LOST_REASON });
+      if (s.state === 'submitted' && s.moved === null) this.settle(s, 'unconfirmed', { reason: LOST_REASON, code: 'handed-over' });
       else if (s.state === 'queued') s.lost = 'resnapped';
     }
   }
@@ -415,6 +433,7 @@ export class DeliveryLane {
     for (const s of [...this.sends]) if (s.place !== null) this.burn(s); // the old lane settles its own sends
     this.dropQueued(reason);
     for (const s of this.sends) {
+      if (s.code === 'handed-over') this.settle(s, 'unconfirmed', { reason: CLOSED_REASON }); // the terminal has nothing now
       if (FINAL.has(s.state)) continue;
       if (s.moved !== null) this.settle(s, 'refused', { reason: s.moved.words, code: 'moved' }); // it certainly did not enter
       else if (s === this.head || s.state === 'submitted') this.settle(s, 'unconfirmed', { reason: CLOSED_REASON });
@@ -495,7 +514,7 @@ export class DeliveryLane {
     const { retryDelaysMs } = this.options.timing;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt - 1]));
-      if (FINAL.has(send.state) || this.closed) return; // its fate came on the stream meanwhile, or the lane closed (settling it)
+      if (send.state !== 'queued' || this.closed) return; // its fate, or that it was taken, came on the stream meanwhile, or the lane closed (settling it)
       if (this.parked()) return; // board 940: nothing more goes to a bridge that said moved
       if (this.down) send.lost = 'lost'; // posted with no stream to name its fate
       if (send.launch === undefined) send.launch = this.options.launch(); // taken while gated, or carried: its first post's
@@ -536,8 +555,8 @@ export class DeliveryLane {
         return;
       }
       if (posted.status === 200 && body.ok === true) {
-        if (result.duplicate === true && attempt === 0) this.settle(send, 'refused', { reason: 'the bridge had already taken this key' });
-        else if (send.lost === 'resnapped' && send.moved === null) this.settle(send, 'unconfirmed', { reason: LOST_REASON }); // board 940: a keyed `moved` outranks the resync
+        if (result.duplicate === true && attempt === 0) this.settle(send, 'refused', { reason: 'the terminal took it for an older message' });
+        else if (send.lost === 'resnapped' && send.moved === null) this.settle(send, 'unconfirmed', { reason: LOST_REASON, code: 'handed-over' }); // board 940: a keyed `moved` outranks the resync
         else if (send.state === 'queued') {
           send.state = 'submitted';
           this.options.changed();
@@ -546,19 +565,21 @@ export class DeliveryLane {
         return;
       }
       const code = typeof body.code === 'string' ? body.code : undefined;
+      if (send.lostPost && (send.state as Send['state']) === 'submitted') return; // RW6: the stream has said that the terminal has it: its fate settles it
+      // a refusal says only that this copy did not enter; one before it, its answer lost, may have
+      if (send.lostPost) return this.settle(send, 'unconfirmed', { reason: 'the bridge did not answer its first post' });
+      if (code === UNCONFIRMED) return this.settle(send, 'unconfirmed', { reason: typeof body.error === 'string' ? body.error : LOST_REASON });
       this.settle(send, 'refused', { reason: typeof body.error === 'string' ? body.error : `the bridge answered ${posted.status}`, ...(code !== undefined && { code }) });
       return;
     }
-    if (!FINAL.has(send.state) && !this.parked()) this.settle(send, 'unconfirmed', { reason: 'the bridge did not answer its post' });
+    if (send.state === 'queued' && !this.parked()) this.settle(send, 'unconfirmed', { reason: 'the bridge did not answer its post' });
   }
 
   private settle(send: Send, state: 'entered' | 'refused' | 'unconfirmed', extra: { uuid?: string; reason?: string; code?: string; resentAs?: DeliveryKey }): void {
     send.state = state;
     delete send.hold; // a settled send waits on nothing
-    if (state === 'entered') {
-      delete send.reason; // an unconfirmed send's doubt, answered
-      delete send.code;
-    }
+    if (state === 'entered') delete send.reason; // an unconfirmed send's doubt, answered
+    delete send.code;
     if (extra.uuid !== undefined) send.uuid = extra.uuid;
     if (extra.reason !== undefined) send.reason = extra.reason;
     if (extra.code !== undefined) send.code = extra.code;
@@ -567,6 +588,7 @@ export class DeliveryLane {
     this.options.changed();
     this.successor?.wake();
     if (send.expiry) clearTimeout(send.expiry); // kept a while from its latest settlement
+    if (send.code === 'handed-over') return; // it may enter yet, and the window has no other word of it
     send.expiry = setTimeout(() => {
       const at = this.sends.indexOf(send);
       if (at >= 0) this.sends.splice(at, 1);

@@ -571,6 +571,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     const result = await remoteLaneB.forward.close(input);
     if (!result.ok) throw new CommandFailure(result.error);
   });
+  registerMainHandler('remote.outcome', ({ act }) => remoteLaneB.outcome(act)); // RW6: the end of a send or a Stop answered while its machine was still asked
   // P5 O7 M5a (A10): "Open externally" on another machine's file opens a copy here; invoked on this app, or (a checkout
   // file, its address lowered) on the machine it names, which must be the one the input names
   // UX wave U6f (decision 15): the asking caller passed on, so a file outside the session's folders there is copied for
@@ -630,7 +631,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // U6f: and the open, the listing and the pick of a file outside a session's folders on another machine
   guardCommand(APP_PAGE_ONLY, appPageOnly(appUrl)); // UX wave U6b-4a: and Open in; U11: a skill's Open in
   guardCommand(OPENS_FROM_APP_PAGE_ONLY, openFromAppPageOnly(appUrl)); // UX wave U6f (Decision Log 26): a frame's open
-  installRouter({ appUrl, local, dispatchToHost, remote: routeLaneB(routeLaneA(machines.dispatch, (ref) => machines.remote(ref), remoteLaneA), (ref) => machines.remote(ref), remoteLaneB), machine: { kind: 'host', daemonRenders, daemonDelivers } });
+  installRouter({ appUrl, local, dispatchToHost, remote: routeLaneB(routeLaneA(machines.dispatch, (ref) => machines.remote(ref), remoteLaneA), (ref) => machines.remote(ref), remoteLaneB, (ref) => machines.linked(ref)), machine: { kind: 'host', daemonRenders, daemonDelivers } });
   // P5 O3-C (Interfaces §A): the services bus, bound here to the router and `emit`, so every tap main's own code holds
   // (the menu's) hears mawsd's events, and main's own calls take main's own route. P5 O15 M2: no library registers its
   // commands here any more; `register` is the older-daemon answers' (a `machine` name answered here only while the

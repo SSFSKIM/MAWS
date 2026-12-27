@@ -683,7 +683,7 @@ describe('the permission card', () => {
       graceOver();
       keyAt(frame(), chord); // the first, fresh press
       await flush();
-      expect(sent()).toEqual([{ appSessionId: MAIN_APP, requestId: reapply.requestId, answer }]);
+      expect(sent()).toEqual([{ appSessionId: MAIN_APP, requestId: reapply.requestId, answer, presentedEventId: reapply.id }]);
       list([b]); // the publisher lets the answered item go; the second prompt takes its place
       const owner = frame();
       expect(document.activeElement).toBe(owner); // at the end: the keyboard stays on the row the second prompt opens in
@@ -704,8 +704,8 @@ describe('the permission card', () => {
       keyAt(owner, chord); // let go and pressed again
       await flush();
       expect(sent()).toEqual([
-        { appSessionId: MAIN_APP, requestId: reapply.requestId, answer },
-        { appSessionId: MAIN_APP, requestId: second.requestId, answer },
+        { appSessionId: MAIN_APP, requestId: reapply.requestId, answer, presentedEventId: reapply.id },
+        { appSessionId: MAIN_APP, requestId: second.requestId, answer, presentedEventId: second.id },
       ]);
     });
   });
@@ -731,11 +731,11 @@ describe('card focus owner is the Overview article', () => {
     focusOn(second);
     keyAt(second, CMD_ENTER);
     await flush();
-    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: 'app-b', requestId: 'req-b', answer: { kind: 'permission', decision: 'allow', scope: 'once' } }]);
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: 'app-b', requestId: 'req-b', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: reapply.id }]);
     focusOn(first);
     keyAt(first, ESCAPE);
     await flush();
-    expect(fake.invoked('session.answer').at(-1)).toEqual({ appSessionId: 'app-a', requestId: reapply.requestId, answer: { kind: 'permission', decision: 'deny' } });
+    expect(fake.invoked('session.answer').at(-1)).toEqual({ appSessionId: 'app-a', requestId: reapply.requestId, answer: { kind: 'permission', decision: 'deny' }, presentedEventId: reapply.id });
   });
 });
 
@@ -954,7 +954,7 @@ describe("a plan's next mode", () => {
 // RW1 delayed approval: on a lane B session another machine runs, the answer names the exact `*.requested` event the
 // person was shown (`presentedEventId`), so main can refuse it on a replacement that reuses the request id and the input.
 // A Retry keeps the event its answer was given on, whatever the card shows since; a card with no usable event sends
-// nothing. A session on this Mac sends today's answer.
+// nothing.
 describe('a remote answer names the request it was given on', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
   const shown = { ...unflaggedRead, id: 'app-remote:L1:7:0' as RequestEvent['id'] } as RequestEvent;

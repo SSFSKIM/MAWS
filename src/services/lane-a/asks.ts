@@ -42,13 +42,13 @@ export function createAsks({ ready, title, answer }: AsksDeps): Asks {
           entries.flatMap(({ item, request }) =>
             request.kind !== 'question.requested' || request.questions.length === 0
               ? []
-              : [{ id: item.id, session: item.sessionId!, title: title(appId), subagent: item.request.agentId, askedAt: item.createdAt, waits: item.kind === 'question', questions: request.questions }],
+              : [{ id: request.id /* RW6: which raise the page shows */, session: item.sessionId!, title: title(appId), subagent: item.request.agentId, askedAt: item.createdAt, waits: item.kind === 'question', questions: request.questions }],
           ),
         )
         .sort((a, b) => a.askedAt.localeCompare(b.askedAt)),
 
     async answer(given) {
-      const entry = [...sessions.values()].flat().find(({ item }) => item.id === given.id);
+      const entry = [...sessions.values()].flat().find(({ request }) => request.id === given.id); // one asked again under its id is another
       if (entry === undefined && !known) return refused('MAWS is still connecting to the session. Send it again in a moment.');
       if (entry === undefined || entry.request.kind !== 'question.requested') return { ok: false, why: 'gone' };
       const { item, request } = entry;

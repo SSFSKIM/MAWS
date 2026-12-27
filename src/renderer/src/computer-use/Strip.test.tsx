@@ -113,7 +113,7 @@ describe('its Stop', () => {
     await act(async () => fake.answer(REFUSED));
     expect((stop() as HTMLButtonElement).disabled).toBe(false);
     expect(stop().hasAttribute('aria-busy')).toBe(false);
-    expect(useNotices.getState().notices).toMatchObject([{ kind: 'toast', level: 'warning', text: 'The session’s engine did not answer' }]);
+    expect(useNotices.getState().notices).toMatchObject([{ kind: 'toast', level: 'warning', text: 'Not stopped: The session’s engine did not answer' }]);
   });
 
   // board ticket 815: greyed, it keeps the keyboard, the sentence its tip and its description, and a press does nothing

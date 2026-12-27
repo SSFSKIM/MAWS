@@ -249,8 +249,9 @@ function refusedAt(command: CommandName): string | undefined {
 export function refusalReason(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
   switch (refusal) {
     case 'offline':
-    case 'not-sent':
       return `${machine} is offline`;
+    case 'not-sent': // asked, the machine says it never came and has given it up
+      return `${machine} never got it`;
     case 'not-offered':
       return `update MAWS on ${machine} and try again`;
     case 'owners-only':
@@ -294,6 +295,18 @@ const notDone = (command: CommandName) => `Not ${ACT_WORDS[command]?.done ?? com
  */
 export function refusalWords(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
   return `${notDone(command)}: ${refusalReason(command, machine, refusal, detail)}`;
+}
+
+/**
+ * RW6: an act whose end is not known, said as that, never as done or as failed: `asking`, the machine is still being asked;
+ * `gone`, nobody can say any more. An endpoint's word that it has an act (`accepted`) is not said: it proves nothing of
+ * the session. An answer has its own words (its card's, and main's `unconfirmedAnswer`).
+ */
+export function unsureWords(command: CommandName, machine: string, standing: 'asking' | 'gone'): string {
+  const asking = standing === 'asking';
+  if (command === 'session.send' || command === 'session.steer') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
+  if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
+  return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }
 
 /** The same for an act the machine ran and that failed: `Not <done>: <the machine's own sentence>`. */

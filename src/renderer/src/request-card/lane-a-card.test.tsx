@@ -11,13 +11,14 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { laneARequestId } from '@shared/lane-a/attention-entry';
 import { record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { connectKeys } from '../keymap/dispatcher';
 import { bindingsOf } from '../keymap/useKeyChord';
-import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
+import { applyLaneAState, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useHosts } from '../stores/hosts';
 import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
@@ -70,7 +71,14 @@ const raised = (over: Partial<LaneARaised> = {}): LaneARaised => ({ request: REQ
 const live = (over: Partial<LaneAState> = {}) => applyLaneAState(APP, laneAState(APP, over));
 const answers = () => fake.invoked('laneA.answer').map((input) => (input as { answer: unknown }).answer);
 
-function mount(event: Extract<SessionEvent, { kind: `${string}.requested` }>, over: Partial<AttentionItem> = {}) {
+// RW6: a drawn request's event names the raise it shows, as the session's list gives it (laneAEntryOf)
+function shown<E extends SessionEvent>(event: E): E {
+  const raise = useLaneA.getState().states.get(APP)?.pending[0];
+  return raise === undefined ? event : { ...event, id: laneARequestId(raise) };
+}
+
+function mount(asked: Extract<SessionEvent, { kind: `${string}.requested` }>, over: Partial<AttentionItem> = {}) {
+  const event = shown(asked);
   const item = itemFor(event, APP, over);
   // UX wave U1b: the end row's open card, in a row that takes focus as a transcript's row does
   render(
@@ -155,7 +163,7 @@ describe('a terminal session’s permission card', () => {
 // §H: the hover card offers what the one rule admits, for every lane, each button by the session's port on its own answer:
 // a terminal session whose bridge is not live offers neither.
 describe('a terminal session’s request in the sidebar’s hover card', () => {
-  const hover = (event: Extract<SessionEvent, { kind: `${string}.requested` }>) => render(<RequestCard item={itemFor(event, APP)} request={event} placement="hover" paneIndex={null} />);
+  const hover = (event: Extract<SessionEvent, { kind: `${string}.requested` }>) => render(<RequestCard item={itemFor(event, APP)} request={shown(event)} placement="hover" paneIndex={null} />);
   const buttons = () => screen.queryAllByRole('button').map((b) => b.textContent);
 
   it('offers neither while the bridge is not live', () => {

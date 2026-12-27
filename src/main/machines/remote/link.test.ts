@@ -82,6 +82,12 @@ class FakeChannel implements Channel {
     this.sent.push(message);
     return Promise.resolve();
   }
+  /** A part of a message of the endpoint's `flow` came (RW7). */
+  part: (flow: string) => void = () => {};
+  onPart(listener: (flow: string) => void): () => void {
+    this.part = listener;
+    return () => {};
+  }
   onMessage(listener: (m: ChannelMessage) => void): () => void {
     this.#listeners.add(listener);
     for (const m of this.#buffered.splice(0)) listener(m);
@@ -1034,6 +1040,21 @@ describe('calls', () => {
     expect(await call).toMatchObject({ ok: false, error: { code: 'offline' } });
   });
 
+  it('gives an answer that comes in parts its time from each part, since it shares the way (RW7)', async () => {
+    const h = await harness();
+    await settle();
+    const call = h.link.call('git.diff', {});
+    const [{ id }] = h.last().of('call') as unknown as Array<{ id: string }>;
+    for (let i = 0; i < 3; i++) {
+      await advance(9_000);
+      h.last().deliver({ t: 'pong', at: 0 }); // the channel lives
+      h.last().part(`call:${id}`);
+    }
+    await advance(9_000);
+    h.last().deliver({ t: 'result', id, ok: true, output: 'whole' });
+    expect(await call).toEqual({ ok: true, output: 'whole' });
+  });
+
   // RW4: what isn't on screen is subscribed again after what is, and the machine knows no subscription before its `sub`
   it('sends a call that names a subscription after that one’s `sub` on the next channel, and a read of a view off the screen after those on it', async () => {
     const h = await harness();
@@ -1210,9 +1231,9 @@ describe('what only one channel holds', () => {
     await settle();
     expect(h.channels).toHaveLength(2);
     const next = h.last();
-    // the plain act resealed; nothing of the lease act on the next channel
-    expect((next.of('act') as unknown as Array<{ action: { opId: string } }>).map((m) => m.action.opId)).toEqual([plain.opId]);
-    expect(next.of('query')).toEqual([]);
+    // the plain act asked about; nothing of the lease act on the next channel
+    expect(next.of('act')).toEqual([]);
+    expect((next.of('query') as unknown as Array<{ opId: string }>).map((m) => m.opId)).toEqual([plain.opId]);
   });
 });
 
@@ -2112,26 +2133,6 @@ describe('the winner stays', () => {
     await settle();
     expect(h.link.carrier()).toBe('direct');
     expect(relayChannel.closedWith).toBe('closed');
-  });
-
-  it('an act sent again on the relay after a loss holds the link there until its answer', async () => {
-    const h = await onRelay();
-    h.window.answer(HUB);
-    await settle();
-    const act = h.link.act({ action: 'endpoint.state', args: {} });
-    h.last().end('carrier');
-    await settle();
-    h.window.answer(HUB);
-    await settle();
-    const relayChannel = h.last();
-    expect([relayChannel.carrier, relayChannel.of('act').length]).toEqual(['relay', 1]);
-    h.window.answer(DIRECT);
-    await after(5_000);
-    expect(h.link.carrier()).toBe('relay');
-    relayChannel.deliver({ t: 'done', opId: act.opId, outcome: { state: 'done', result: null } });
-    await after(500);
-    await settle();
-    expect(h.link.carrier()).toBe('direct');
   });
 
   it('a terminal moves at a quiet moment: not before its opening’s output, while it prints, nor before its input is taken', async () => {

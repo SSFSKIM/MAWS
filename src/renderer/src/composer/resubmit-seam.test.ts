@@ -587,6 +587,7 @@ describe('an edited row is sent again as its form’s reader says (ticket 733a, 
     rewinds[0]!.answer(rewound());
     await outcome;
     await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    await vi.waitFor(() => expect(edit()).toBeNull()); // the send settled: the next edit may go
     return String((sends()[0] as { content: unknown }).content);
   }
 
