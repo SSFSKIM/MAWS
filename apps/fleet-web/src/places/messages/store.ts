@@ -242,8 +242,9 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     const { filter } = list;
     const all = passing(entries, filter);
     const page = all.slice(0, PAGE);
-    // More came than one page holds, with nothing on screen among it: the list begins again at the newest
-    if (all.length > PAGE && !page.some((entry) => list!.held.has(entry.id))) list.held = new Set();
+    // More came than one page holds, all of it newer than what is on screen: the list begins again at the newest
+    const top = entries.find((entry) => list!.held.has(entry.id));
+    if (all.length > PAGE && top !== undefined && page.at(-1)!.ms > top.ms) list.held = new Set();
     take(page);
     const { held, fresh } = list;
     const drawn = entries.filter((entry) => held.has(entry.id));
