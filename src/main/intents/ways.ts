@@ -82,6 +82,8 @@ export interface RemoteWayDeps {
   outcome(act: string): Promise<CommandResult<CommandName>>;
   /** The engine session `app` is live in on `machine`, as its adapter knows it. */
   conversation(machine: MachineRef, app: string): string | null;
+  /** The name the machine states for the conversation now. */
+  named(machine: MachineRef, app: string): string | null;
   /** A profile this app reaches by its own socket (a development's): no acts, so no ledger to ask. */
   linked(machine: MachineRef): boolean;
   now(): number;
@@ -156,6 +158,7 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
     machine: name,
     reach: plain ? null : reach,
     conversation: () => deps.conversation(machine, app),
+    named: () => deps.named(machine, app),
     ask,
     async send(command, input, attempt, client) {
       if (plain && !(await attempt.out({ plain: true, name: command }))) return withdrawn();
@@ -268,6 +271,7 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
     machine: null,
     reach: null,
     conversation: () => deps.conversation(app),
+    named: () => null, // nothing states this Mac's
     ask,
     async send(name, input, attempt, client) {
       const fields = { ...(input as Record<string, unknown>), appSessionId: app };

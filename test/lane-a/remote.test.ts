@@ -19,6 +19,9 @@ import { loadDeviceKeys } from '../../src/main/device/keys';
 import { createStepUp } from '../../src/main/device/step-up';
 import type { MainContext } from '../../src/main/ipc/router';
 import { createRemoteLaneA, MEDIA_GAP, routeLaneA, STOP_TASK_GAP, type RemoteLaneA } from '../../src/main/lane-a/remote';
+import { createRemoteCheckout } from '../../src/main/lane-b/remote-checkout';
+import { DEVICE_CAPABILITIES } from '../../src/main/machines/remote/capabilities';
+import { createStatedSessions, type StatedSessions } from '../../src/main/sessions/stated';
 import { dialDirect } from '../../src/main/machines/remote/carriers';
 import { createRemoteLink, type RelaySocket, type RemoteLink } from '../../src/main/machines/remote/link';
 import { heldOrgSession, watchedView, type SignedIn } from '../../src/main/org/session';
@@ -68,6 +71,7 @@ type Lab = {
   plane: FakePlane;
   link: RemoteLink;
   adapter: RemoteLaneA;
+  stated: StatedSessions;
   machine: MachineRef;
   emitted: Emitted[];
   carriers: Array<{ carrier: ByteDuplex; tap: Tap; via: 'direct' | 'relay' }>;
@@ -81,7 +85,7 @@ type Lab = {
 
 /** The endpoint with sminos on RL10 (la-1, the owner's; la-b, B's, shared with A at `approve`; la-v, B's, shared with A at
  * `view`), and main's link up to it. */
-async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promise<Lab> {
+async function lab(options: { relay?: boolean; upGraceMs?: number; capabilities?: string[] } = {}): Promise<Lab> {
   const f = await startEndpoint(org, started, { limits: OPEN });
   const s = await sminos(f, [
     laneAMember(),
@@ -100,7 +104,7 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
   const session = heldOrgSession();
   let signs = 0;
   const signedIn: SignedIn = {
-    identity: { org: ORG, member: org.A, device: 'mac1', clientClass: 'native-mac', channelKey: keys.channel, build: 'o9-m9', capabilities: ['rl2.ready-mark'] },
+    identity: { org: ORG, member: org.A, device: 'mac1', clientClass: 'native-mac', channelKey: keys.channel, build: 'o9-m9', capabilities: ['rl2.ready-mark', ...(options.capabilities ?? [])] },
     view: watchedView(memoryOrgView({ chain }), () => session.changed()),
     stepUp: createStepUp({ device: { org: ORG, device: 'mac1' }, key: keys.stepUp, confirm: async () => (signs++, { ok: true }) }),
     hub: options.relay === true ? { url: 'http://127.0.0.1:9', headers: async () => ({}) } : null,
@@ -150,8 +154,11 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
   await until(() => link.state() === 'up', 'the link up', 10_000);
   const emitted: Emitted[] = [];
   const machine = f.ref as MachineRef;
+  const stated = createStatedSessions({ remote: (ref) => (ref === machine ? link : null), log: () => {} }); // RW6
+  cleanups.push(() => stated.stop());
   const adapter = createRemoteLaneA({
     local: 'local-machine-ref-0001' as MachineRef,
+    stated,
     emit: (to, name, payload) => {
       expect(to).toBe(machine);
       const checked = validateEventPayload(name, payload); // what emitFrom refuses, the suite refuses
@@ -174,6 +181,7 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
     plane,
     link,
     adapter,
+    stated,
     machine,
     emitted,
     carriers,
@@ -648,5 +656,40 @@ describe('a subagent’s own transcript over a real link', { timeout: 30_000 }, 
     l.direct.dead = false;
     await until(() => planeOf(l, watch).some((p) => p.ended === 'not-offered'), 'the watch ended not-offered', 15_000);
     expect(l.plane.frames.some((x) => x.t === 'subscribe')).toBe(false);
+  });
+});
+
+// RW6 (contract X4): the statements themselves have their suites (src/main/sessions/stated.test.ts, test/endpoint/
+// standing.test.ts); this is the way from sminos to main, by both of the flows they come on
+describe('what a machine states of a terminal session, over a real link', { timeout: 30_000 }, () => {
+  it('holds what the machine states of the session, loses it with the channel, and hears of a share made and taken back meanwhile', async () => {
+    const l = await lab({ capabilities: DEVICE_CAPABILITIES.filter((name) => name === 'rl2.stated' || name === 'rl2.ledger-names') });
+    const own = { access: 'listed', shares: [] };
+    const member = (fields: Record<string, unknown>) => l.plane.s.send({ t: 'member', ...laneAMember({ ...own, ...fields }) });
+    member({ policyRev: 1 });
+    l.plane.conversation.set('la-1', { name: 'n-1', mark: 'r1' });
+    l.f.spine.set('app-la-1', 'la-1', { appId: 'app-la-1' });
+    const checkout = createRemoteCheckout({ remote: () => l.link, emit: () => {}, stated: (machine, _app, payload) => l.stated.fed(machine, 'la-1', 'A', payload), log: () => {} });
+    cleanups.push(() => checkout.stop());
+    const watch = await watched(l);
+    checkout.open(l.link, 'app-la-1');
+    const of = () => l.stated.of(l.machine, 'la-1');
+    const given = (row: string | null) => messagesOf(l, watch).some((m) => (m.kind === 'snapshot' ? (m.body as { rows: Array<{ uuid: string }> }).rows.some((r) => r.uuid === row) : m.kind === 'row' && (m.body as { row: { uuid: string } }).row.uuid === row));
+    await until(() => of().standing?.yours === true && of().conversation !== null, 'the statements');
+    const first = of();
+    expect(first).toMatchObject({ conversation: { name: 'n-1', mark: 'r1' }, launch: 'L1', standing: { yours: true, mark: expect.any(String) } });
+    expect(l.stated.at(l.machine, 'la-1', given)).toEqual({ name: 'n-1', mark: 'r1' });
+
+    l.plane.emit('conversation', { name: 'n-1', mark: 'r2' }); // stated before the row it names comes
+    await until(() => of().conversation?.mark === 'r2', 'the conversation gone on');
+    expect(l.stated.at(l.machine, 'la-1', given)).toBeNull();
+    l.plane.emit('row', { row: { uuid: 'r2' }, agentId: null });
+    await until(() => l.stated.at(l.machine, 'la-1', given) !== null, 'the row it names');
+
+    l.carriers.at(-1)!.carrier.close('dropped');
+    await until(() => of().standing === null && of().conversation === null, 'nothing stated without a channel');
+    member({ policyRev: 2, shares: [{ member: org.B, grade: 'view' }] });
+    member({ policyRev: 3 });
+    await until(() => of().standing?.yours === true && of().standing!.mark !== first.standing!.mark, 'another standing on the next channel', 15_000);
   });
 });

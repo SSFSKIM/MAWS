@@ -126,7 +126,7 @@ class App {
       remote: () => this.link, onRemote: () => () => {}, nameOf: () => 'mini', linked: () => false, now: () => Date.now(),
       route: (name: CommandName, input: unknown, ctx: Parameters<typeof route>[3]) => route(MINI, name, input, ctx),
       outcome: (act: string) => adapter.outcome(act),
-      conversation: () => this.engineSession,
+      conversation: () => this.engineSession, named: () => 'branch-1',
     };
     this.book = new IntentBook({
       store: disk,
@@ -498,7 +498,7 @@ describe('Send again', () => {
     expect(app.book.again(id, Date.now(), app.page)).toBe(false); // the first press has it
     app.go(id);
     await pass(100);
-    expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown' }]); // a quit now forgets nothing
+    expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown', named: 'branch-1' }]); // a quit now forgets nothing
     expect(app.book.cancel(id)).toBe(true);
     expect(app.stands(id)).toBe(CANT_SAY);
     expect(app.book.again(id, Date.now(), app.page)).toBe(true);

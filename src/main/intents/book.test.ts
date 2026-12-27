@@ -119,7 +119,7 @@ describe('a message to a session MAWS runs on this Mac', () => {
 
   it('is asked about by the next run of the app', async () => {
     const attempt = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const, ledger: 'L1', name: 'session.send' };
-    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, draft: 'v1', doubt: false, why: null, messageUuid: null, queueId: null, request: null };
+    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, named: null, draft: 'v1', doubt: false, why: null, messageUuid: null, queueId: null, request: null };
     const l = lab({ 'host.opQuery': () => ok({ state: 'done', outcome: { ok: true, value: SENT } }) }, { disk: [{ ...left, attempt }] });
     await l.book.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -198,7 +198,7 @@ describe('a press its window ends', () => {
 describe('the file', () => {
   beforeEach(() => void vi.useRealTimers());
   const dir = () => mkdtempSync(join(tmpdir(), 'maws-intents-'));
-  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, draft: null, doubt: false, why: 'x', messageUuid: null, queueId: null, request: null, attempt: null };
+  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, named: null, draft: null, doubt: false, why: 'x', messageUuid: null, queueId: null, request: null, attempt: null };
 
   it('says a write is done only once what was asked for is in it', async () => {
     const root = dir();

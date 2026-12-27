@@ -35,6 +35,8 @@ export const KeptIntentSchema = z.strictObject({
   pressedAt: z.number(),
   stands: z.enum(['out', 'taken', 'landed', 'unknown']),
   conversation: z.string().nullable(),
+  /** The name its machine stated for that branch of the conversation at the press (../sessions/stated.ts); null where it stated none. */
+  named: z.string().nullable(),
   draft: z.string().nullable(),
   doubt: z.boolean(),
   why: z.string().nullable(),

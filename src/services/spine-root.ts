@@ -107,6 +107,7 @@ import { readUserEngineDefaults } from './settings/user-engine-defaults';
 import { sideThreadEvents, startSideThreads } from './side/side-threads';
 import { startSessions, type HeldReplay } from './sessions';
 import { transcriptPathOf, type SessionServiceDeps } from './sessions/context'; // the question sheet's C5: SessionServiceDeps
+import { sessionPoint } from './sessions/point'; // RW6
 import { trashFor } from './sessions/e2e-trash';
 import { InactiveArchive, scheduleInactiveArchive } from './sessions/inactive-archive';
 import { BootstrapNotes, FileIntentStore } from './sessions/intents';
@@ -771,6 +772,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // reads the link's welcome and never dispatches to learn it, and wakes a parked host only through `want`.
     // a session's transcript, as the teller and the board's waker read who wrote it last (currentTranscriptOf)
     const transcriptOf = async (appSessionId: AppSessionId): Promise<string | null> => transcriptOfRecord(index.sessions, appSessionId, await engineEnv());
+    // RW6 (X4): where a session's conversation stands, for the endpoint to state of one no engine host runs
+    if (index.unavailable === null) {
+      const read = sessionPoint({ userData: profile, record: (id) => index.sessions.get(id), transcriptOf });
+      bus.register('session.point', ({ appSessionId }) => read(appSessionId as AppSessionId));
+    }
     if (sheet !== undefined && index.unavailable === null) {
       const teller = startSheetTeller({
         sheet,

@@ -47,6 +47,8 @@ export interface Way {
   readonly reach: Reach | null;
   /** The conversation the session is in now, by its engine's id; null while not known. */
   conversation(): string | null;
+  /** The name its machine states for it now; kept with the press for a message that is to wait (delivery 4). */
+  named(): string | null;
   send(name: IntentSend, input: unknown, attempt: Attempt, client: ClientRef): Promise<{ result: CommandResult<CommandName>; fate: Fate }>;
   /** What became of an operation of an earlier run, however long it takes; `asking`: whether its machine is being asked. */
   ask(op: KeptOp, asking: (is: boolean) => void): Promise<Fate>;
@@ -80,6 +82,7 @@ type Rec = {
   draft: string | null;
   stored: boolean;
   conversation: string | null;
+  named: string | null;
   messageUuid: string | null;
   queueId: string | null;
   seen: boolean;
@@ -161,9 +164,10 @@ export class IntentBook {
   begin(input: BeginInput, client: ClientRef): Begun {
     const same = [...this.#recs.values()].find((rec) => rec.id === input.id || (rec.kind === 'message' && rec.to === input.to && input.draft !== null && rec.draft === input.draft));
     if (same !== undefined) return { id: same.id, joined: true };
-    const { machine } = this.deps.way(input.to);
+    const way = this.deps.way(input.to);
+    const { machine } = way;
     const rec: Rec = {
-      ...input, kind: 'message', machine, stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false,
+      ...input, named: way.named(), kind: 'message', machine, stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false,
       messageUuid: null, queueId: null, seen: false, request: null, attempt: null, holder: null, run: null, off: null,
     };
     this.#recs.set(rec.id, rec);
@@ -178,7 +182,7 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || (rec.stands !== 'not-sent' && rec.stands !== 'unknown') || rec.text === null) return false;
     rec.doubt = rec.stands === 'unknown';
-    Object.assign(rec, { stands: 'ready', pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation: null } satisfies Partial<Rec>);
+    Object.assign(rec, { stands: 'ready', pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation: null, named: this.deps.way(rec.to).named() } satisfies Partial<Rec>);
     this.#held(rec, client);
     this.#say(rec);
     this.#grace(rec);
@@ -492,7 +496,7 @@ export class IntentBook {
   act(kind: 'stop' | 'answer', name: string, to: string, request: string | null, client: ClientRef | null): ActRecord {
     const rec: Rec = {
       id: randomUUID(), kind, to, machine: this.deps.way(to).machine, pressedAt: this.deps.now(), stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false, text: null, doc: null,
-      draft: null, stored: false, conversation: null, messageUuid: null, queueId: null, seen: false, request, attempt: null, holder: null, run: null, off: null,
+      draft: null, stored: false, conversation: null, named: null, messageUuid: null, queueId: null, seen: false, request, attempt: null, holder: null, run: null, off: null,
     };
     const { leaving, noted } = this.#hooks(rec, name, () => true);
     let gone = client === null;
@@ -576,9 +580,9 @@ export class IntentBook {
 const onDisk = (rec: Rec): boolean => rec.stands === 'out' || rec.stands === 'taken' || rec.stands === 'unknown' || (rec.stands === 'landed' && rec.draft !== null) || (rec.stands === 'ready' && rec.doubt);
 
 function kept(rec: Rec): KeptIntent {
-  const { id, kind, to, machine, pressedAt, conversation, draft, doubt, why, messageUuid, queueId, request, attempt } = rec;
+  const { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, why, messageUuid, queueId, request, attempt } = rec;
   const stands = rec.stands === 'ready' || rec.stands === 'not-sent' ? 'unknown' : rec.stands;
-  return { id, kind, to, machine, pressedAt, stands, conversation, draft, doubt, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, attempt };
+  return { id, kind, to, machine, pressedAt, stands, conversation, named, draft, doubt, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, attempt };
 }
 
 function shown(rec: Rec): Intent {

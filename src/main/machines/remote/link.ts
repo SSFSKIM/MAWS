@@ -141,6 +141,9 @@ export interface RemoteLink extends MachineLink {
   /** P5 O7 M5a: each command's budget, which `dispatchOverLink` gives a call of it (../budgets.ts); none by default. */
   readonly budgets?: CommandBudgets;
   onCaps(listener: (caps: DeviceCaps) => void): () => void;
+  /** RW6: the ledger acting for `executor`, by the name the current channel told (null: none told, or no channel); told of each telling. Optional, as `peerBuild` is. */
+  ledger?(executor: Executor): string | null;
+  onLedgers?(listener: () => void): () => void;
   /** The current channel's `h2` capabilities (capabilities.ts); null while no channel is current (P5 O7 M2). */
   peerCapabilities(): readonly string[] | null;
   /** The current channel's handshake build text (`<version>+<commit>`); null while no channel is current (board ticket 934). Optional, as the links that stand in for one in tests say none. */
@@ -464,6 +467,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   const calls = new Map<string, PendingCall>();
   const stateListeners = new Set<(state: LinkState) => void>();
   const capsListeners = new Set<(caps: DeviceCaps) => void>();
+  const ledgerListeners = new Set<() => void>();
   const clientListeners = new Set<(request: ClientRequest, answer: (answer: unknown) => void) => void>();
   const channelListeners = new Set<(event: 'current' | 'lost') => void>();
   const probedListeners = new Set<() => void>(); // board 952
@@ -834,7 +838,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       case 'queried':
         return acts.receive(message);
       case 'ledgers':
-        return acts.told(message.names); // RW6
+        acts.told(message.names); // RW6
+        for (const listener of [...ledgerListeners]) listener();
+        return;
       case 'subbed':
       case 'ev':
       case 'snap':
@@ -1934,6 +1940,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     onCaps(listener) {
       capsListeners.add(listener);
       return () => void capsListeners.delete(listener);
+    },
+    ledger: (executor) => (current === null ? null : acts.ledger(executor)),
+    onLedgers(listener) {
+      ledgerListeners.add(listener);
+      return () => void ledgerListeners.delete(listener);
     },
     onClient(listener) {
       clientListeners.add(listener);

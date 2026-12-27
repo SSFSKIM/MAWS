@@ -40,6 +40,8 @@ export class FakePlane {
   readonly runs: Rpc[] = [];
   readonly frames: Frame[] = [];
   readonly presence = new Map<string, Record<string, unknown>>();
+  /** RW6: where each session's conversation stands, stated in its snapshots; none, from an sminos that states none. */
+  readonly conversation = new Map<string, unknown>();
   readonly catalog = { fingerprint: 'cat-1', commands: [{ name: 'rename', route: { class: 'run' } }], models: { options: [{ value: 'opus' }, { value: 'haiku' }] } };
   readonly #ledger = new Map<string, Entry>();
   readonly #tombstoned = new Set<string>();
@@ -97,7 +99,7 @@ export class FakePlane {
     if (m.sub === null) return;
     const u = this.#upstream.get(m.sub);
     if (u !== undefined && m.kind === 'snapshot') {
-      this.s.send(plane('snapshot', { rows: [{ uuid: 'r1' }], more: true, subagents: [], presence: this.presenceOf(u.session), streaming: m.body.streaming, catalog: this.catalog }, { session: u.session, sub: m.sub, n: 0 }));
+      this.s.send(plane('snapshot', { rows: [{ uuid: 'r1' }], more: true, subagents: [], presence: this.presenceOf(u.session), streaming: m.body.streaming, catalog: this.catalog, ...(this.conversation.has(u.session) && { conversation: this.conversation.get(u.session) }) }, { session: u.session, sub: m.sub, n: 0 }));
     }
   }
 

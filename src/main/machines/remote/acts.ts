@@ -594,6 +594,11 @@ export class ActTable {
     }
   }
 
+  /** RW6: the name of an executing side's ledger as the current channel told it, null for none. */
+  ledger(executor: Executor): string | null {
+    return this.#toldHere.has(executor) ? (this.#ledgers.get(executor) ?? null) : null;
+  }
+
   /** An outcome settled: sminos's failure that may have run as what it is, unknown (the module's header). */
   #outcome(entry: Entry, outcome: ActOutcome): void {
     const unsure = entry.executor === 'sminos' && outcome.state === 'failed' && mayHaveRun(outcome.error, this.#ledgers.has('sminos'));

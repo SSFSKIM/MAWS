@@ -81,6 +81,7 @@ import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
+import type { StatedSessions } from '../sessions/stated';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
 
@@ -116,6 +117,7 @@ export interface RemoteLaneADeps {
   shown?(machine: MachineRef, session: string): boolean; // RW4: whether a window shows the session now: it goes first
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
+  stated?: Pick<StatedSessions, 'streamed'>; // RW6: what the machine states of a session, held in one place
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
   log(line: string): void;
@@ -314,8 +316,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   /** The watch `client` answers a request from: its own. */
   const ownOf = (s: Session, client: string): Watch => [...s.watches.values()].find((w) => w.agentId === null && w.client === client) ?? primary(s)!;
 
+  /** RW6: where the watch the session stands by has its conversation, and the launch. */
+  function sayStated(s: Session): void {
+    const w = primary(s);
+    deps.stated?.streamed(s.machine, s.id, w === null ? null : { lane: 'A', conversation: w.fold.conversation(), launch: w.fold.launch(), current: w.view.state().state === 'current' });
+  }
+
   function changed(s: Session): void {
     sayViews(s);
+    sayStated(s);
     const state = stateOf(s);
     // UC-1: an entry the state no longer names (settled, or the bridge no longer live) is gone for good
     if (state !== null) s.accepted = new Set(state.accepted);
@@ -529,6 +538,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (s.watches.size === 0) {
       if (s.last !== '' && s.last !== 'null') deps.emit(s.machine, 'laneA.changed', { appSessionId: s.id as AppSessionId, state: null });
       s.last = 'null';
+      sayStated(s);
       forget(s);
       return;
     }

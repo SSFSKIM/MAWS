@@ -118,6 +118,7 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
+import { createStatedSessions } from './sessions/stated';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
 import { createOnScreen, type WindowFocus } from './sessions/on-screen'; // perf-under-load M12, M14
 import { revealPath } from './settings/reveal';
@@ -519,7 +520,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // no file, so it runs in a run that doesn't hold spine.lock too.
   // RW6: a Stop's and an answer's record, in the book of what a person sent (made below, over the spine's view)
   const recordAct = recordActs(() => intents);
-  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
+  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
   const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
@@ -549,6 +551,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     remote: (ref) => machines.remote(ref),
     onRemote: (listener) => machines.onRemote(listener),
     emit: (machine, name, payload) => void emitFrom(machine, name, payload),
+    stated,
     artifactMachines, // P5 O7 M5a: which machine an artifact is on, written by the adapter alone
     openPath: (path) => shell.openPath(path), // P5 O7 M5a: an open copy of another machine's file (A10)
     env: process.env, // P5 O7 M5a: MAWS_E2E_OPEN_LOG, the open seam
@@ -754,6 +757,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       route: (name, input, context) => invokeOwn(name, input, context),
       outcome: (act) => remoteLaneB.outcome(act),
       conversation: (ref, session) => remoteLaneB.conversation(ref, session),
+      named: (ref, session) => stated.of(ref, session).conversation?.name ?? null,
       linked: (ref) => machines.linked(ref),
     },
     here: {

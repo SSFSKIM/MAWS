@@ -48,12 +48,20 @@
 // `checkout` feed, opened by the id the machine's index keeps its record under, carries the same, and the engine host's
 // `fs.tasksChanged` of the session's own list, which a session MAWS runs hears on its own stream.
 //
+// RW6 (`rl2.stated`; docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "What a machine states about a
+// session"): to a device that lists it too, a session's `checkout` feed says `session.stated` as it opens and whenever
+// that changes: the member's `standing` on the session (standing.ts), null where it can't be told; and of an app session
+// `conversation`, where it stands as its transcript shows it, for a reader with no stream of it (a session nothing runs).
+// One that has a stream takes the stream's, which comes in order with the rows; the two flows have no order between them.
+//
 // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
 // `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
 // sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
 import { randomBytes } from 'node:crypto';
 import { sanitiseListId } from '@shared/engine/task-list';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
+import { ConversationPointSchema, UNSAID, type ConversationPoint } from '@shared/sessions/point';
+import type { SessionStated, Standing } from '@shared/sessions/stated';
 import type { ArtifactRanks } from './artifacts';
 import { ArtifactsFeeds, type ArtifactsFeedsContext } from './artifacts-feed';
 import { AttentionFeeds, type AttentionFeedsContext } from './attention-feed';
@@ -98,6 +106,8 @@ export type PlaneFeedsContext = {
   bindings?: SheetBindingSource;
   records?: Pick<RecordSource, 'record'>;
   recheckRetryMs?: readonly number[];
+  /** RW6: whether both sides listed `rl2.stated` on a channel, and the standing of a feed's member on its session; absent, nothing is stated. */
+  stated?: { listed(channel: RemoteChannel): boolean; standing(sub: Subscription): Promise<Standing | null> };
 };
 
 /** How many repositories' latest `git.changed` a feed holds while its bounds are read. */
@@ -125,7 +135,14 @@ type Open = {
   told: Promise<void>;
   /** The bytes of those still waiting to be told, which count in the feed's backlog. */
   telling: number;
+  /** RW6: `session.stated`: what was read of it (`said`) and as last sent, and the reads of its two halves. */
+  stated: { said: Partial<Pick<SessionStated, 'standing' | 'conversation'>>; last: string; standing: Turn; point: Turn; tries: number; retry?: NodeJS.Timeout };
 };
+
+/** RW6: a read of one thing, one at a time: whether one is under way, and whether it was asked for again meanwhile. */
+type Turn = { working: boolean; again: boolean };
+/** RW6: a conversation that couldn't be said is read again after each of these: its engine host closes its file as it exits. */
+const POINT_RETRY_MS: readonly number[] = [1000, 5000];
 
 type Changed = { record: Record<string, unknown>; cause?: unknown; revision?: unknown };
 /** The machine's owners read under a head, and whether that head still stands (synchronously). */
@@ -176,10 +193,11 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
-    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0 };
+    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 } };
     this.#open.set(sub, open);
     sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 });
     void this.#readBounds(open, null);
+    this.#state(open);
   }
 
   close(sub: Subscription): void {
@@ -211,6 +229,96 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.accessChanged();
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
+    this.standingsMoved();
+  }
+
+  /** RW6: something a standing rests on may have changed. */
+  standingsMoved(): void {
+    for (const open of this.#open.values()) this.#readStanding(open);
+  }
+
+  regranted(sub: Subscription): void {
+    const open = this.#open.get(sub);
+    if (open !== undefined) this.#state(open);
+  }
+
+  /** RW6: reads the session's standing and conversation again, each by itself, and states what changed. */
+  #state(open: Open): void {
+    open.stated.tries = 0;
+    clearTimeout(open.stated.retry);
+    this.#readStanding(open);
+    this.#readPoint(open);
+  }
+
+  /** Read again whenever something moved meanwhile; what is no longer "yours" is stated without waiting for that. */
+  #readStanding(open: Open): void {
+    const { stated } = this.#ctx;
+    if (stated === undefined || !stated.listed(open.sub.channel)) return;
+    const { standing } = open.stated;
+    void this.#latest(open, standing, async () => {
+      const value = await stated.standing(open.sub).catch(this.#untold(open, 'the standing'));
+      if (standing.again && value?.yours === true) return;
+      open.stated.said = { ...open.stated.said, standing: value };
+      this.#sayStated(open);
+    });
+  }
+
+  /** Of an app session alone. One that can't be said yet is asked for again: the engine host may be reading the last of it. */
+  #readPoint(open: Open): void {
+    const { sub, stated } = open;
+    if (sub.target?.lane !== 'B' || this.#ctx.stated?.listed(sub.channel) !== true) return;
+    void this.#latest(open, stated.point, async () => {
+      const value = await this.#point(sub.session!.id).catch(this.#untold(open, 'the conversation'));
+      if (stated.point.again) return;
+      stated.said = { ...stated.said, conversation: value ?? UNSAID };
+      if (stated.said.standing !== undefined) this.#sayStated(open);
+      const wait = (value?.name ?? null) === null ? POINT_RETRY_MS[stated.tries++] : undefined;
+      if (wait === undefined) return;
+      stated.retry = setTimeout(() => this.#readPoint(open), wait);
+      stated.retry.unref();
+    });
+  }
+
+  /** `run` once more after the run under way, however often it was asked for meanwhile. */
+  async #latest(open: Open, turn: Turn, run: () => Promise<void>): Promise<void> {
+    turn.again = true;
+    if (turn.working) return;
+    turn.working = true;
+    while (turn.again && this.#live(open)) {
+      turn.again = false;
+      await run();
+    }
+    turn.working = false;
+    if (this.#live(open) && turn === open.stated.standing) this.#sayStated(open); // one dropped as it lapsed
+  }
+
+  /**
+   * What is known now, where that is not what the feed was told last. A "yours" goes only while it is the latest; anything
+   * else goes in its order, since a "no" followed by "can't say" still means that the session was not the person's.
+   */
+  #sayStated(open: Open): void {
+    const { stated, sub } = open;
+    const { standing, conversation } = stated.said;
+    if (standing === undefined || !this.#live(open)) return;
+    const payload: SessionStated = { appSessionId: sub.session!.id, standing, ...(sub.target?.lane === 'B' && { conversation: conversation ?? UNSAID }) };
+    const text = JSON.stringify(payload);
+    if (text === stated.last) return;
+    stated.last = text;
+    const current = () => stated.last === text;
+    this.#send(open, 'session.stated', payload, () => standing?.yours !== true || (current() && !stated.standing.working), () => void (current() && (stated.last = '')));
+  }
+
+  #untold(open: Open, what: string): (error: unknown) => null {
+    return (error) => {
+      this.#ctx.log(`endpoint: ${what} of ${open.sub.session!.id.slice(0, 64)} could not be told: ${(error as Error).message}`);
+      return null;
+    };
+  }
+
+  async #point(appSessionId: string): Promise<ConversationPoint> {
+    const answer = await this.#ctx.dispatch('machine', 'session.point', { appSessionId });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return ConversationPointSchema.parse(answer.value);
   }
 
   /** A machine event (`onEvent`; the engine host's `artifacts.changed` too, P5 O7 M5a): to every feed it concerns. */
@@ -261,6 +369,7 @@ export class PlaneFeeds implements Plane {
         owners ??= this.#owners();
         this.#tell(open, { ...payload, record }, owners);
         void this.#readBounds(open, record);
+        this.#state(open);
       }
     }
   }
@@ -368,10 +477,10 @@ export class PlaneFeeds implements Plane {
     return true;
   }
 
-  #send(open: Open, name: string, payload: unknown, stands?: () => boolean): void {
+  #send(open: Open, name: string, payload: unknown, stands?: () => boolean, lapsed?: () => void): void {
     const { sub } = open;
     if (sub.ended) return;
     if (sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return void sub.end('behind');
-    sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload }, stands);
+    sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload }, stands, lapsed);
   }
 }

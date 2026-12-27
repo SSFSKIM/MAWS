@@ -47,8 +47,10 @@ export interface LiveSocket {
   close(): void;
 }
 
-export const PROOF_WAIT_MS = 5_000; // each step of the opening, as the server's helloMs
-export const RETRY_MS = [1_000, 2_000, 5_000, 10_000] as const; // then every 10 s
+// Each step of the opening, as the server's helloMs. On a Mac short of processor time the daemon can take seconds to
+// answer, and an opening given up starts again at the end of the same queue
+export const PROOF_WAIT_MS = 15_000;
+export const RETRY_MS = [250, 1_000, 2_000, 5_000, 10_000] as const; // then every 10 s
 export const ASK_MS = [5_000, 10_000] as const; // after `unavailable`: then every 10 s
 const SummariesSchema = SheetSummarySchema.array();
 const SummarySchema = SheetSummarySchema.nullable();

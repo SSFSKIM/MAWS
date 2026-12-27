@@ -22,6 +22,7 @@ import type { SessionStateStore } from '@shared/engine/session-state-store';
 import type { LaunchResult } from '@shared/ipc/schema/session';
 import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
 import type { BinaryCheck } from './binary-info';
+import { pointFileName } from '@shared/sessions/point';
 import { JOURNAL_MAX_BYTES, JournalWriter, ownerOnlyJournalDirectory } from './journal'; // P3-HD: ownerOnlyJournalDirectory
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { releaseHome } from '../services/sheet/release'; // MAWS #974: the sminos home every launch names
@@ -249,6 +250,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
           // P5 O16 M2: the session host, named in the spawn row and the status; released if the session ends unspawned
           ...(hosted && { holder: { pid: hosted.pid, holderId: hosted.holderId, binary: hosted.binary }, unspawned: () => hosted.abandon() }),
           sheet: deps.sheet, // the question sheet's C5, M4
+          pointFile: pointFileOf(deps.userData, spec.appSessionId), // RW6
         });
         deps.wire(session, plan, spec, undefined, staged?.stage);
         return session;
@@ -366,6 +368,7 @@ export function createAdopter(deps: LauncherDeps, adoptMs = ADOPT_MS): (entry: R
         holder: { pid: entry.pid, holderId: launchId, binary: entry.binary },
         adopted: { fence, frontier: checkpoint.frontier, owedInterrupt, observerSeen: observerLaunch === launchId, infrastructure: restoredBindings(infrastructure, launchId), envKeys: spawned.envKeys /* the question sheet's C5, M4 (F31) */ },
         sheet: deps.sheet, // the question sheet's C5, M4: the adopter's ringer reads the hold an earlier host or launch left
+        pointFile: pointFileOf(deps.userData, appSessionId), // RW6
       });
       deps.wire(session, plan, spec, journal.lastSeq); // P5 O16 M3c: the launch's events before the adoption, from its journal
       return session;
@@ -417,6 +420,9 @@ async function withParentBudget(spec: LaunchSpec, artifactScope: readonly AppSes
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** RW6: where a session's point is kept (`@shared/sessions/point`), the machine's services reading it too. */
+export const pointFileOf = (userData: string, appSessionId: AppSessionId): string => join(userData, 'engine-host', 'state', pointFileName(appSessionId));
 
 export function journalDir(userData: string, appSessionId: AppSessionId): string {
   assertSafeAppSessionId(appSessionId);
