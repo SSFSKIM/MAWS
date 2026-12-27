@@ -329,6 +329,20 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     }
   });
 
+  it('the channel goes again as the grace ends, the link not yet saying so: nothing goes on the next one', async () => {
+    const { app, machine } = await running(false);
+    const id = app.press();
+    await pass(4_950);
+    app.link.set('up');
+    app.link.lose(); // a channel that never carried anything: the link reads `up` for 2 s more
+    await pass(1_000);
+    expect(app.stands(id)).toBe(NO_ANSWER);
+    app.link.relink();
+    app.back();
+    await pass(1_000);
+    expect(machine.ran).toEqual([]);
+  });
+
   it('the channel changes while the record is written: one copy goes, on the channel current then', async () => {
     const { machine, disk, app } = await running();
     let open!: () => void;

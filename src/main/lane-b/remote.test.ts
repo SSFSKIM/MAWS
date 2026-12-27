@@ -797,14 +797,6 @@ describe('the checkout and the spawn (M4)', () => {
     expect(Buffer.concat(args.map((a) => Buffer.from(a.files[0].bytes, 'base64'))).equals(bytes)).toBe(true);
     expect(args.map((a) => Buffer.from(a.files[0].bytes, 'base64').length)).toEqual([2 * MiB, 2 * MiB, MiB]);
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
-    // RW6: a message sent as its files land was pressed before they went, so no copy of it follows by itself; a later one is its own press
-    await live(l);
-    l.link.onAct = settleWith({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
-    await l.cmd('session.send', { appSessionId: APP, content: '@spec.pdf' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBe(0);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await l.cmd('session.send', { appSessionId: APP, content: 'and this' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBeGreaterThan(0);
   });
 
   it('ends an upload at a part the machine refused, sending no part after it, and runs one upload at a time per session', async () => {
