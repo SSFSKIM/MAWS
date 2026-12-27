@@ -143,7 +143,7 @@ const compiled = (test: { name: string; include: string[]; exclude?: string[]; t
   resolve: { alias: domAlias }, // U10a
   environments: DOM_ENVIRONMENTS,
   plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), resolutionKey()],
-  test: { ...DOM, env: OWNER_LOCALE, setupFiles: HAPPY_DOM_SETUP, ...test },
+  test: { ...DOM, env: OWNER_LOCALE, setupFiles: [...HAPPY_DOM_SETUP, 'test/support/react-waits-setup.ts'], ...test },
 });
 
 // C3 start: the `live` project runs the engine-host suite against the pinned binary through the relay
