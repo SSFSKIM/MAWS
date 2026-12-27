@@ -189,6 +189,8 @@ import { holdAsset, registerDatasetHolds } from './dashboard/holds'; // E3
 // P3-E end
 import { startCatalog } from './catalog'; // P4-AGG M2: Discover's catalog
 import { startPulls } from './pulls';
+import { findEngine, type HostCall } from './pulls/account-engine';
+import { startFleet } from './fleet';
 // P5 O4 M2 start: what stays in the app of the connectors and delivery
 import { startAppConnectors } from './connectors';
 import { adoptLegacyGrants } from './connectors/adoption';
@@ -866,6 +868,21 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   });
   standingOf = (machine, session) => peers.standing(machine, session);
   shutdown.add('peers', () => peers.stop());
+  // The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md): teams, channels and sminos's words of the
+  // sessions this window may see, off that same listing; the channel door; and "Where the work stands", asked of a model
+  const machineHosts: HostCall = (host, name, input) => hosts.dispatch(host, name, input) as never;
+  const fleet = startFleet({
+    local,
+    shared: peers.shared,
+    view,
+    invoke: (name, input) => bus.invoke(name, input, { client: mainClient }) as never,
+    engine: () => findEngine(machineHosts),
+    captured: () => shellEnvironment().read(),
+    emit: (payload) => void emit('fleet.changed', payload),
+    register: registerMainHandler,
+    log: (line) => console.log(line),
+  });
+  shutdown.add('fleet', () => fleet.stop());
   // P5 O8 M6b: a session's reach (src/main/org/policy.ts): another machine's over its link, this Mac's over its own
   // endpoint's local door (mawsd's main-only endpoint.local.*, through main's own route); after each act the rows read
   // that machine's channel listings again, and org.policies.changed tells the windows a machine's whole read

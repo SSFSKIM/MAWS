@@ -77,6 +77,7 @@ import { registerTaskBoard } from './task-board/register'; // the Task Board's B
 import { createPeersListingService, type PeersListingService } from './peers/service'; // the Peers spec's M1
 import { registerPeers } from './peers/register'; // the Peers spec's M1
 import { createPeersSender, type PeersSender } from './peers/send'; // the Peers spec's M4
+import { createFleetDoor, registerFleetDoor } from './fleet-door/service'; // the Fleet page
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
 import { createWordsService, type WordsService } from './words/service'; // the hosted store's H5 M4
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
@@ -581,6 +582,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     });
     parts.push(['channels', () => service.stop()]);
     channels = service;
+    // The Fleet page's own lines at that door, for this Mac's threads, each proved again over a new listing
+    if (peers !== undefined) registerFleetDoor(createFleetDoor({ channels: service, peers, runs: (session) => spineView.view.records().some((record) => record.engineSessionId === session && record.holder.kind === 'self') }), bus.register);
   }
 
   // The hosted store's H5 M4: the words service, from the same inputs. Making it starts nothing: it runs a command only

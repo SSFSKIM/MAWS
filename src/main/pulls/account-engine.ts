@@ -1,4 +1,4 @@
-// One model call for "What changes", through the engine a session would run (charter D-1): the same binary, account and
+// One model call for "What changes", or for "Where the work stands" (../fleet/write.ts), through the engine a session would run (charter D-1): the same binary, account and
 // inference route, with nothing of a session around it. It starts in an empty folder of its own and is offered no tool,
 // no MCP server, no skill, no hook, no plugin, no project's or person's instructions, and writes no transcript; the
 // material goes in on its input. What it may do is answer, once, in a bounded number of words. The person's own settings
@@ -34,10 +34,13 @@ export interface AskDeps { captured(): Promise<Record<string, string>>; spawn?: 
 // In the environment and in the settings, which come after a person's own
 const ALONE = { CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_PLUGIN_DIRS: '', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '0', CLAUDE_CODE_MAX_RETRIES: '2' };
 
-export const argumentsOf = (system: string, route: Route): string[] => [
+/** `model`: the engine's alias. `name`: what the call is named by. */
+export interface Question { system: string; text: string; model?: string; name?: string }
+
+export const argumentsOf = (system: string, route: Route, { model = MODEL, name = 'What changes' }: Pick<Question, 'model' | 'name'> = {}): string[] => [
   '-p',
   '--output-format', 'stream-json', '--verbose', '--include-partial-messages', // its events as they come, whose size bounds the answer
-  '--model', MODEL,
+  '--model', model,
   '--effort', 'low',
   '--max-turns', '1',
   '--tools', '',
@@ -47,7 +50,7 @@ export const argumentsOf = (system: string, route: Route): string[] => [
   '--setting-sources', 'user',
   '--permission-mode', 'dontAsk',
   '--no-session-persistence',
-  '--name', 'What changes', // unnamed, the engine makes a second call to name it from the material
+  '--name', name, // unnamed, the engine makes a second call to name it from the material
   '--system-prompt', system,
   '--settings', JSON.stringify({
     disableAllHooks: true,
@@ -62,7 +65,7 @@ export const argumentsOf = (system: string, route: Route): string[] => [
   }),
 ];
 
-export async function ask(engine: Engine, { system, text }: { system: string; text: string }, deps: AskDeps, stop: AbortSignal): Promise<Asked> {
+export async function ask(engine: Engine, { system, text, model, name }: Question, deps: AskDeps, stop: AbortSignal): Promise<Asked> {
   const stopped: Asked = { ok: false, why: 'stopped', detail: null };
   const env = capturedEnvironment(await deps.captured());
   routeEnvironment(env, engine.route, engine.relayUrl);
@@ -73,7 +76,7 @@ export async function ask(engine: Engine, { system, text }: { system: string; te
   stop.addEventListener('abort', end);
   try {
     if (stop.aborted) return stopped;
-    const run = await runProgram({ program: engine.bin, argv: argumentsOf(system, engine.route), cwd, env, input: text, timeoutMs: TIMEOUT_MS, bytes: ANSWER_BYTES, keep: 'all', children, spawn: deps.spawn, kill: deps.kill });
+    const run = await runProgram({ program: engine.bin, argv: argumentsOf(system, engine.route, { ...(model !== undefined && { model }), ...(name !== undefined && { name }) }), cwd, env, input: text, timeoutMs: TIMEOUT_MS, bytes: ANSWER_BYTES, keep: 'all', children, spawn: deps.spawn, kill: deps.kill });
     if (stop.aborted) return stopped;
     if (run.failure === 'overflow') return { ok: false, why: 'engine', detail: 'The answer ran too long' };
     if (run.failure === 'timeout') return { ok: false, why: 'timeout', detail: null };

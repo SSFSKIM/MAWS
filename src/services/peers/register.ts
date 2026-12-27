@@ -11,9 +11,9 @@ import type { ListingRead, PeersListingService } from './service';
 type PeersCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty' | 'peers.send' | 'peers.seen';
 type Register = <N extends PeersCommand>(name: N, handler: ServiceHandler<N>) => void;
 
-/** A listing as main is handed it: each row cut to the fields Peers reads. */
+/** A listing as main is handed it: each row cut to the fields Peers and the Fleet page read. */
 export const wireListing = (read: ListingRead): WireListingRead =>
-  read.ok ? { ok: true, readAt: read.readAt, sminos: read.sminos, rows: read.rows.map(cutRow).filter((row): row is SminosRow => row !== null) } : read;
+  read.ok ? { ok: true, readAt: read.readAt, sminos: read.sminos, rows: read.rows.map((row) => cutRow(row, read.readAt)).filter((row): row is SminosRow => row !== null) } : read;
 
 export function registerPeers(service: PeersListingService, sender: PeersSender, register: Register, emit: () => void): () => void {
   const holds = new Map<string, () => void>(); // by the asking client's id: its release, which also stops following its end
