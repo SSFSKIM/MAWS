@@ -22,6 +22,7 @@ MEASUREMENTS
 - **Main holds** each remote session's launch while its subscription is open (`src/main/lane-b/remote-session.ts`), adds live events to it, and tells windows only what they lack. The transcript, the agents panel, the side card's delivery check and the submit check ask it (`src/renderer/src/lane-b/open-launch.ts`). Content read by range goes to the host, packed.
 - **One text.** A whole launch crosses as one text: the host joins the light events it holds, as they are held, and nothing on the way reads them. A tail is a list of events, as before. The text's **last reader checks it**, on this Mac as on another: its size before anything is made of it (`spelled`, `src/shared/graph/light-event.ts`: 16 MB), then every event against the schema, before any is used. For a session here that is the window (`src/renderer/src/ipc/client.ts`); for one on another machine it is main (`RemoteSession`), which makes a text of its own for the window, and the window checks that one too. The machine's service and the endpoint pass it on unread and say so where they do.
 - **Packed.** An opening and a content answer go as one deflated message inside the sealed channel (`packMessage` in `apps/org-protocol`), when both ends list `rl2.light-opening`.
+- **Paced.** On a channel that RW7's scheduler paces, the opening of the session on screen goes `live` and one behind it `bulk`, by its subscription's `as`; content goes `bulk`, as older history does. What is packed is cut into parts there like any message, and inflated once it is whole.
 
 ## What was decided here
 
@@ -80,13 +81,13 @@ Who only plays what is new (a sound, a toast, a move of the screen) gives `plays
 
 ## The review
 
-The panel (`xhigh`) read `581e939a7d..491eef8b7e` and found 24 things. Most came from one cause, the gaps and whole launches that only two readers heard, which became the rule above. All were fixed but one, accepted: a launch whose light form passes 16 MB (about 800 MB of journal) opens as before. A second, narrow read of the rule and of what main replays (`reviewer-high`, `491eef8b7e..1f99b52580`) found six more and a small one, fixed. What came after it (the one text, the short list's place) was not read by a reviewer; the made-up launches, the scenes and the measurements ran on it.
+The panel (`xhigh`) read `581e939a7d..491eef8b7e` and found 24 things. Most came from one cause, the gaps and whole launches that only two readers heard, which became the rule above. All were fixed but one, accepted: a launch whose light form passes 16 MB (about 800 MB of journal) opens as before. A second, narrow read of the rule and of what main replays (`reviewer-high`, `491eef8b7e..1f99b52580`) found six more and a small one, fixed. A third, of what came after that (`reviewer-medium`: the one text, the short list's place, the last fixes), found four, all fixed: a state cut before the ready mark was taken as current, a launch that grew past 16 MB while main held it was promised and never came, the text's size was counted in characters, and a message to another session whose text came cut kept its box closed.
 
-Known limits, all in the tech debt tracker:
+Known limits, in the tech debt tracker:
 
-- A relay whose send was cut, and which can't be told, stays "asked" until it is dismissed, the process ends, or a later send.
+- A message to a child agent, sent before its session's first state is known here, waits for the next event that settles it.
 - Only the first event of an opening that does not read gets a gap line.
-- A child agent's relays have no baseline where the session's status is not known yet.
+- An opening of this Mac that does not read waits 10 s before the session opens the old way.
 
 ## For delivery 4 (coming back from what main kept)
 
