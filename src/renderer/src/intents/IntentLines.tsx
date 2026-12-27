@@ -7,7 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { CANCEL_LOST_WORDS, lineButtons, lineWords, SENDING, wordlessLabel, type LineButton } from '@shared/intent/words';
+import { CANCEL_LOST_WORDS, lineButtons, lineWords, wordlessLabel, type LineButton } from '@shared/intent/words';
 import { ipc } from '../ipc/client';
 import { useComposerStore } from '../stores/composer';
 import { linesOf, useIntents } from '../stores/intents';
@@ -92,8 +92,9 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     .map((button) => (button === 'edit' && boxless ? 'dismiss' : button))
     .filter((button) => button !== 'again' || resend !== null)
     .filter((button) => button !== 'cancel' || !tooLate);
+  const failed = line.stands === 'not-sent' || line.stands === 'unknown';
   const words = (
-    <span data-row-text title={text} onClick={toggle} className={`min-w-0 flex-1 cursor-default ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
+    <span data-row-text title={text} onClick={toggle} className={`min-w-0 cursor-default ${failed ? '' : 'grow-[1000] basis-64'} ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
       {text}
     </span>
   );
@@ -102,8 +103,6 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
       {LABELS[button]}
     </button>
   ));
-  const onWay = said === SENDING;
-  const failed = line.stands === 'not-sent' || line.stands === 'unknown';
   return (
     <li
       ref={row}
@@ -116,16 +115,19 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
         event.preventDefault();
         toggle();
       }}
-      className={`flex min-w-0 px-2.5 py-1.5 outline-accent focus-visible:outline-2 ${onWay ? 'items-start gap-2' : 'flex-col gap-1'} ${failed ? 'border-l-2 border-warning bg-bg-hover' : ''}`}
+      className={`flex min-w-0 px-2.5 py-1.5 outline-accent focus-visible:outline-2 ${failed ? 'border-l-2 border-warning bg-bg-hover' : 'items-start gap-2'}`}
     >
-      {onWay && <span aria-hidden className="mt-1 size-3 shrink-0 animate-spin rounded-full border border-border-strong border-t-accent" />}
-      {words}
-      {/* one element whatever it says, so a reader hears it change; what can be done stands after it */}
-      <div className={onWay ? 'mt-px flex shrink-0 items-center gap-1' : 'flex min-w-0 flex-wrap items-center gap-1'}>
-        <span role="status" className={`text-ui-sm ${onWay ? 'text-fg-muted' : 'min-w-0 flex-1 break-words'} ${failed ? 'text-warning' : 'text-fg-muted'}`}>
-          {said}
-        </span>
-        {controls}
+      {!failed && <span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border border-border-strong ${line.stands === 'taken' ? '' : 'animate-spin border-t-accent'}`} />}
+      {/* what is said stands at the end of the words' own line; under them where it did not go, or is too long for that */}
+      <div className={`flex min-w-0 flex-1 ${failed ? 'flex-col gap-1' : 'flex-wrap items-start gap-x-2 gap-y-0.5'}`}>
+        {words}
+        <div className={`flex max-w-full items-center gap-1 ${failed ? 'flex-wrap' : 'mt-px grow'}`}>
+          {/* one element whatever it says, so a reader hears it change */}
+          <span role="status" className={`min-w-0 flex-1 break-words text-ui-sm ${failed ? 'text-warning' : 'text-fg-muted'}`}>
+            {said}
+          </span>
+          {controls}
+        </div>
       </div>
     </li>
   );
