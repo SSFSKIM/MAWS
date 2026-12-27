@@ -10,7 +10,7 @@ import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support
 import { launchOf, numbers } from '../../../test/support/launches';
 import { contentOf, openingOf } from '../../../test/support/launch-window';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import { isLight, LARGE_HEAD, LIGHT_HEAD, unmarked, type OpeningEvent } from '@shared/graph/light-event';
+import { isLight, LARGE_HEAD, LIGHT_HEAD, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
 import { rowsOf, turnRows, withAllExpanded } from '../../renderer/src/transcript/model/derive';
@@ -163,7 +163,7 @@ describe('an opening of a made-up launch', () => {
       const push = (row: SessionEvent[]) => void pushed.push(...row);
       rows.slice(0, from).forEach(push);
       const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), async (range) => contentOf(rowsApart(pushed), range), 3000);
-      const opened = pages.opened(openingOf('l', rowsApart(pushed)))!;
+      const opened = pages.opened(spelled(openingOf('l', rowsApart(pushed))))!;
       let state = applyEvents(createState(null, null), opened);
       pages.onContent((content) => (state = replaceEvents(state, content)));
       const same = (at: string) => {
