@@ -10,7 +10,7 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 
 - [x] (2026-12-27) Approved by the owner; this document written.
 - [x] (2026-12-27) One architectural review (nine findings, all taken). A reply goes by sminos's words door with its proof and not by the local send; a mark names messages and never a time; records are of one day, lapse by their oldest message and keep words apart; reply words stay their writer's; the Mac's half is accepted on the real endpoint.
-- [ ] The kind, on each Mac.
+- [x] (2026-12-27) The kind, on each machine: built, off by default (`MAWS_INBOX_STORE`), reviewed twice at high; acceptance 6 to 11 on CI (`test/endpoint/inbox-store.local.test.ts`).
 - [ ] The page.
 - [ ] Staging, with a real Mac.
 - [ ] Production, and the kind on by default in an app build.
@@ -130,4 +130,11 @@ No notifications, phone layout work or install prompt beyond what the site has; 
 
 ## Outcomes & Retrospective
 
-*(Not yet.)*
+**The machine's half (2026-12-27).** Built as designed, with no change of the hub, the wire or the index's tables. What building it settled:
+
+- The kind is told what the page shows by a mark kept in a small file of the profile, not one that begins anew at each daemon start: a unit daemon starts again after each release of its spine, and would have loaded the spine it had just let go. The file is open while a spine is followed, so a daemon that died with one loaded begins a new mark. A machine nobody uses still loads its spine when messages reach thirty days, once an hour at most.
+- Messages leave the hub up to 75 minutes before their thirty days, on the hour, so that their day is there again without them before the hub drops it.
+- A reply is kept with the time the machine took it, not the press's: whether a held one was given to its session is read from what the session did since.
+- Both reviews' findings of weight were about order: a new index, a daemon that died, an endpoint that stops before the spine. What was left is in `docs/tech-debt-tracker.md` (#1295's rows) and in the pull request.
+
+**The page:** *(not yet.)*
