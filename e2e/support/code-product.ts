@@ -25,10 +25,8 @@ export const COLOUR_TOKENS = [
 ];
 
 // Elements (portals included) whose background, text or border colour is one only the other theme's tokens produce.
-// `paintedOnly` skips elements with no layout box (display: none paints nothing in either theme, e.g. xterm's IME
-// composition view with its own fixed colours until a composition starts); every element is scanned by default.
-export async function otherThemeColours(page: Page, { paintedOnly = false }: { paintedOnly?: boolean } = {}): Promise<string[]> {
-  return page.evaluate(({ names, paintedOnly }) => {
+export async function otherThemeColours(page: Page): Promise<string[]> {
+  return page.evaluate((names) => {
     const resolve = (theme: string) => {
       const host = document.createElement('div');
       host.setAttribute('data-own-look', theme);
@@ -48,14 +46,13 @@ export async function otherThemeColours(page: Page, { paintedOnly = false }: { p
     const props = ['background-color', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'];
     const offenders: string[] = [];
     for (const el of Array.from(document.querySelectorAll('body *'))) {
-      if (paintedOnly && el.getClientRects().length === 0) continue;
       const style = getComputedStyle(el);
       const prop = props.find((p) => forbidden.includes(style.getPropertyValue(p)));
       if (prop) offenders.push(`${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').slice(0, 60)} ${prop} ${style.getPropertyValue(prop)}`);
       if (offenders.length >= 8) break;
     }
     return offenders;
-  }, { names: COLOUR_TOKENS, paintedOnly });
+  }, COLOUR_TOKENS);
 }
 
 // An application-menu item clicked by its id, as the owner's click would (`theme.light`, `file.save`).
@@ -342,7 +339,7 @@ export function toolbarLayout(review: Locator): Promise<{ lines: number; bar: Bo
 // The toolbar as drawn at whatever width it has, measured against the lines it says it drew: on one line its totals
 // beside its controls, on two or three (a comment chip of its own line) its controls under its totals; its controls
 // inside the bar either way.
-export async function expectToolbarAsDrawn(review: Locator, message: string): Promise<void> {
+async function expectToolbarAsDrawn(review: Locator, message: string): Promise<void> {
   await expect
     .poll(
       async () => {

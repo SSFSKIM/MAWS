@@ -10,17 +10,17 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { menu } from './menu';
 
-export type ZoomItem = 'zoom.in' | 'zoom.out' | 'zoom.reset';
+type ZoomItem = 'zoom.in' | 'zoom.out' | 'zoom.reset';
 
 // The factor the window's zoom store holds, read from the root's `--app-zoom`; NaN before the store first applied one.
 export const zoomOfPage = (page: Page): Promise<number> => page.evaluate(() => Number(document.documentElement.style.getPropertyValue('--app-zoom') || Number.NaN));
 
 // Whether View's item is enabled as main's menu holds it (null when it has no such item).
-export const zoomItemEnabled = (app: ElectronApplication, id: ZoomItem): Promise<boolean | null> =>
+const zoomItemEnabled = (app: ElectronApplication, id: ZoomItem): Promise<boolean | null> =>
   app.evaluate(({ Menu }, item) => Menu.getApplicationMenu()?.getMenuItemById(item)?.enabled ?? null, id);
 
 // One act: the item clicked once main reads it enabled; answers the factor the store then holds (polled until it moved).
-export async function zoomAct(app: ElectronApplication, page: Page, id: ZoomItem): Promise<number> {
+async function zoomAct(app: ElectronApplication, page: Page, id: ZoomItem): Promise<number> {
   const before = await settledZoom(page);
   await expect.poll(() => zoomItemEnabled(app, id), { message: `View ▸ ${id} enabled` }).toBe(true);
   await menu(app, id);
@@ -51,13 +51,13 @@ export const windowFactors = (app: ElectronApplication): Promise<{ url: string; 
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => ({ url: win.webContents.getURL(), factor: win.webContents.getZoomFactor() })));
 
 // The zoom's line, "Zoom 125 %" (decision 37), as the toast host draws it; and its text for a factor.
-export const zoomLines = (page: Page): Locator => page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: /Zoom \d+ %/ });
-export const zoomLineOf = (factor: number): string => `Zoom ${Math.round(factor * 100)} %`;
+const zoomLines = (page: Page): Locator => page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: /Zoom \d+ %/ });
+const zoomLineOf = (factor: number): string => `Zoom ${Math.round(factor * 100)} %`;
 
 // The pointer moved off the toast host's place (under the toolbar, in the middle), since Radix pauses its toasts while the pointer moves
 // over their viewport: to the window's top-left corner, the title bar's inset under the traffic lights, where nothing
 // draws a tooltip. A move of Playwright's mouse is dispatched to the page and does not activate the window.
-export const pointerOffToasts = (page: Page): Promise<void> => page.mouse.move(2, 2);
+const pointerOffToasts = (page: Page): Promise<void> => page.mouse.move(2, 2);
 
 // The line for the act that reached `factor` witnessed, then polled until no zoom's line is drawn (each lasts a second
 // and a half; no time is asserted), with the pointer off the toasts so nothing holds it. Call it after an act that

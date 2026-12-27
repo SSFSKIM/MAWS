@@ -3,7 +3,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { EMPTY_STRIP, type Strip, type TabRef } from '@shared/ipc/schema/layout';
 import { useLayout } from '../stores/layout';
-import { useSessions } from '../stores/sessions';
+import { useSessions, type ListedSession } from '../stores/sessions';
 import { A, B, resetPanelStores, sessionTab } from '../test-support/panel';
 import { cardColumnNow } from './shell-view';
 import { showing } from '../test-support/spaces';
@@ -13,35 +13,25 @@ import { showing } from '../test-support/spaces';
 // pane's header out from under the pointer).
 const document: TabRef = { id: 'diagnostics', kind: 'diagnostics', pinned: false };
 const split = (left: TabRef, right: TabRef, focused: 0 | 1): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: [left], activeTabId: left.id }, { tabs: [right], activeTabId: right.id }], focusedPane: focused });
-const single = (tab: TabRef): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: [tab], activeTabId: tab.id }], focusedPane: 0 });
 const WIDE = 1440;
-const sessionsOf = (main: Strip) => main.panes.flatMap((pane) => pane.tabs.filter((tab) => tab.kind === 'session'));
 const column = (main: Strip) => {
-  useLayout.setState({ ...showing(main, sessionsOf(main).length === 0 ? null : A) });
+  useLayout.setState({ ...showing(main, A) });
   const { session, sessionTab: speaks, placed, shown } = cardColumnNow(useLayout.getState(), WIDE);
   return { session, speaks, placed, shown };
 };
-const SPEAKS_OF = (session: AppSessionId | null) => ({ session, speaks: session !== null, placed: session !== null, shown: session !== null });
+const SPEAKS_OF = (session: AppSessionId) => ({ session, speaks: true, placed: true, shown: true });
 
 describe('cardColumnNow across the panes of a split', () => {
   beforeEach(() => {
     resetPanelStores();
-    useSessions.setState({ records: new Map([[A, {} as SessionRecord], [B, {} as SessionRecord]]) });
+    useSessions.setState({ records: new Map([[A, {} as SessionRecord], [B, {} as SessionRecord]]), listed: new Map() });
   });
 
-  it('a session beside a document: the column is the session’s with either pane focused', () => {
-    expect(column(split(sessionTab(A), document, 0))).toEqual(SPEAKS_OF(A));
-    expect(column(split(sessionTab(A), document, 1))).toEqual(SPEAKS_OF(A));
-  });
-
-  it('the same with the document in the first pane', () => {
-    expect(column(split(document, sessionTab(A), 0))).toEqual(SPEAKS_OF(A));
-    expect(column(split(document, sessionTab(A), 1))).toEqual(SPEAKS_OF(A));
-  });
-
-  it('a session beside a document the column cannot speak of is not placed', () => {
+  it('a session with no record has no column, but another machine’s terminal session that is only listed', () => {
     useSessions.setState({ records: new Map() });
     expect(column(split(sessionTab(A), document, 1))).toMatchObject({ speaks: false, placed: false, shown: false });
+    useSessions.setState({ listed: new Map([[A, { lane: 'A' } as ListedSession]]) });
+    expect(column(split(sessionTab(A), document, 1))).toEqual(SPEAKS_OF(A));
   });
 
   // Session tabs (Binding 2): the cards are of the session whose space is shown; a guest beside it brings none of its own.
@@ -57,10 +47,5 @@ describe('cardColumnNow across the panes of a split', () => {
   it('documents in front of the space’s own chat: its cards still', () => {
     const other: TabRef = { id: 'channel:p', kind: 'channel', project: 'p', pinned: false };
     expect(column({ ...split(document, other, 0), panes: [{ tabs: [sessionTab(A), document], activeTabId: document.id }, { tabs: [other], activeTabId: other.id }] })).toEqual(SPEAKS_OF(A));
-  });
-
-  it('documents with no session’s space shown: no cards', () => {
-    expect(column(single(document))).toMatchObject({ session: null, placed: false, shown: false });
-    expect(column(single(sessionTab(A)))).toEqual(SPEAKS_OF(A));
   });
 });

@@ -160,7 +160,7 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
 
 // The copy button's tooltip says what the last copy did, then returns to `Copy path` after a moment. A clipboard that
 // refuses (or is absent) says so rather than failing silently.
-export const COPY_FEEDBACK_MS = 1500;
+const COPY_FEEDBACK_MS = 1500;
 function PathLine({ path }: { path: string }) {
   const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {

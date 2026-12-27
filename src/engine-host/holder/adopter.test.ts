@@ -22,6 +22,7 @@ import { buildLaunch, RELAY_URL, spawnMeta } from '../launch';
 import { createAdopter, journalDir, type LauncherDeps } from '../launcher';
 import { ProcessTable } from '../process-table';
 import { AdoptionFailed } from '../session';
+import { SessionStream } from '../session-stream'; // RW5
 import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { adoptAll } from './adopt';
 import { SESSION_HOST_PROTOCOL } from './protocol';
@@ -213,17 +214,28 @@ describe('the launcher’s adoption', () => {
   });
 
   // P5 O16 M3c: the stream begins at the adoption; what the launch journaled before it is the journal's to answer
-  it('wires the adopted session with its journal’s last seq, through which its stream answers from the journal', async () => {
-    const { entry } = launched();
+  it('wires the adopted session with its journal’s last seq, through which its stream answers from the journal; its opening has every event, the fold’s and those after', async () => {
+    const { entry, launchId } = launched();
+    const said = { type: 'assistant', uuid: '00000000-0000-4000-8000-000000000001', session_id: entry.engineSessionId, parent_tool_use_id: null, message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude', content: [{ type: 'text', text: 'Before' }], stop_reason: null, stop_sequence: null, usage: {} } };
+    appendFileSync(join(journalDir(userData, ID), `${launchId}.jsonl`), `${JSON.stringify({ seq: 4, at: '2026-10-31T10:00:04.000Z', direction: 'in', frame: said })}\n`);
     let through: number | undefined;
-    const a = await adopter({ deps: { wire: (_session, _plan, _spec, historyThrough) => void (through = historyThrough) } });
+    let stream: SessionStream;
+    const a = await adopter({ deps: { wire: (session, plan, _spec, historyThrough) => {
+      through = historyThrough;
+      stream = new SessionStream({ appSessionId: ID, launchId, sessionId: plan.sessionId as never, journalPath: session.status().journalPath!, emit: () => true, historyThrough });
+      session.on('events', (events) => stream.events(events));
+      session.on('folded', (events) => stream.folded(events)); // RW5
+    } } });
     const adopting = a.adopt(entry);
     await until(() => a.transports.length === 1 && a.table.get(ID) !== undefined, 'the reservation');
-    expect(through, 'the spawn row, the initialize and its answer').toBe(3);
+    expect(through, 'the spawn row, the initialize, its answer and a message').toBe(4);
     caughtUp(a.transports[0]!);
     await adopting;
     a.transports[0]!.exit(0);
     await a.table.get(ID)!.exited;
+    const opened = stream!.opening()!.events;
+    expect(opened.map((event) => event.id)).toEqual((await stream!.snapshot(null, null)).events.map((event) => event.id));
+    expect(opened.map((event) => event.kind)).toEqual(expect.arrayContaining(['assistant.block.complete', 'session.reconnect', 'process.exited']));
   });
 
   // P5 O16 M4 (review of 33c3ecb06): `adoptable` takes a host holding no engine beside the newest host of the same

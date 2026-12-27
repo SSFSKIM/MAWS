@@ -2,7 +2,7 @@
 // `../schema/session.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`: an entry
 // added there adds its name here.
 export const commands = [
-  'session.launch', 'session.status', 'session.events', 'session.stop', 'session.pendingRequest', 'session.catalog',
+  'session.launch', 'session.status', 'session.events', 'session.opening', 'session.content', /* RW5: a launch's every event, older ones light, and the whole ones of a range */ 'session.stop', 'session.pendingRequest', 'session.catalog',
   'session.send', 'session.steer', 'session.queue.hold' /* W1 */, 'session.queue.list', 'session.queue.edit', 'session.queue.remove',
   'session.queue.promote', 'session.queue.setPaused', 'session.interrupt', 'session.answer', 'session.bash',
   'session.memoryAppend', 'session.setPermissionMode', 'session.setModel', 'session.setEffort', 'session.setThinking',

@@ -206,7 +206,7 @@ export const SUPERVISOR = {
   restartNow: 'Restart now',
   // Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "The settings row",
   // DL-21): the idle time stops idle sessions, tabbed or not, and the background service's own exit. The field keeps its
-  // name, which an older build's Settings shares (e2e:cross-build reads both by it).
+  // name, which an older build's Settings shares.
   idle: 'Stop idle sessions after',
   idleServer: 'Exit the background service after', // board 951's review: on a server the field sets only the service's exit (serverMinutes below)
   idleWas: 'Exit when idle', // a search keyword

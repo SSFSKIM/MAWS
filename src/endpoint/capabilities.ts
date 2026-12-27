@@ -129,4 +129,10 @@ export const ENDPOINT_CAPABILITIES = [
   // host that compares it at its claim (`engine.requestBoundAnswer`), refusing it `unavailable`, unrun, where its engine
   // host does not. A device sends a bound answer only where its `h2` listed this, and sends none unbound in its place.
   'rl2.request-bound-answer', // REQUEST_BOUND_ANSWER_CAPABILITY
+  // RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md, *One owner above the link*): on a channel whose
+  // device listed it too (`Endpoint.readyMarkListed`), a session's stream sends `ready` at the end of each opening and
+  // each resume, `ended` says `why` where this endpoint knows, and a stream whose service stopped answering is `paused
+  // {reason: 'service'}` until its next `ready`. A device takes a view as current only on a `ready`; one from an
+  // endpoint that doesn't list it stays unverified, and acts as before.
+  'rl2.ready-mark', // READY_MARK_CAPABILITY
 ] as const;

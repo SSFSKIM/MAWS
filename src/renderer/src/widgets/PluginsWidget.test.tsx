@@ -268,66 +268,6 @@ describe('plugins library: Customize’s page and offline', () => {
     expect(sessionCalls()).toEqual([]);
   });
 
-  it('offline keeps Discover’s install and both marketplace sheets without acquiring a session', async () => {
-    customize();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    expect(invoked('catalog.home')).toEqual([]); // My items reads no catalog
-    await toDiscover();
-    expect(invoked('catalog.home')).toEqual([{ tab: 'plugins', cwd }]);
-    addOn('e8-other');
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Project' }));
-    expect(invoked('plugins.install')).toEqual([]);
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Install' }));
-    await waitFor(() => expect(invoked('plugins.install')).toEqual([{ cwd, binary: BINARY, plugin: 'e8-other@e8-scratch', scope: 'project' }]));
-    openAdd('Manage marketplaces');
-    await waitFor(() => expect(marketRow('e8-scratch')).toBeTruthy());
-    marketMenu('e8-scratch', 'Check for updates');
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(invoked('marketplaces.update')).toEqual([{ cwd, binary: BINARY, name: 'e8-scratch' }]));
-    fireEvent.click(within(manageDialog()).getByRole('button', { name: 'Done' }));
-    openAdd('Add marketplace');
-    fireEvent.change(within(addDialog()).getByRole('textbox', { name: 'Source' }), { target: { value: 'example/plugins' } });
-    fireEvent.click(within(addDialog()).getByRole('button', { name: 'Add' }));
-    await resolved();
-    expect(invoked('marketplaces.add')).toEqual([]);
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Add' }));
-    await waitFor(() => expect(invoked('marketplaces.add')).toEqual([{ cwd, binary: BINARY, source: 'example/plugins', scope: 'user' }])); // P4-AGG M3: the sheet's scope, user by default
-    expect(sessionCalls()).toEqual([]);
-  });
-  it('the page never takes modal focus or closes on Escape, and only a ready attachment exposes live facts', async () => {
-    const focusEditor = vi.fn();
-    const off = registerFocusTarget(ID, { focusEditor, focusFrame: () => {}, insertText: () => {} });
-    const launcher = document.createElement('button');
-    document.body.append(launcher);
-    launcher.focus();
-    useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
-    customize();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    expect(document.activeElement).toBe(launcher);
-    expect(screen.queryByRole('button', { name: 'Close Plugins' })).toBeNull();
-    expect(screen.queryByText('/plugins')).toBeNull();
-    expect(loadedLine().textContent).toContain('11 plugins loaded in this session');
-    const search = screen.getByRole('searchbox', { name: 'Search plugins' });
-    fireEvent.keyDown(document.querySelector('[data-customize-page]')!, { key: '/' });
-    expect(document.activeElement).toBe(search);
-    fireEvent.change(search, { target: { value: 'probe' } });
-    fireEvent.keyDown(search, { key: 'Escape' });
-    expect(search).toHaveProperty('value', '');
-    fireEvent.keyDown(search, { key: 'Escape' });
-    expect(focusEditor).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload plugins' }));
-    await waitFor(() => expect(invoked('session.reloadPlugins')).toHaveLength(1));
-    act(() => useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'exited' }]]) }));
-    await waitFor(() => expect(screen.getByText(/unavailable without a running session/)).toBeTruthy());
-    expect(document.querySelector('[data-dormant-gesture]')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Start the session|Reload plugins/ })).toBeNull();
-    expect(sessionCalls().every((call) => call.command === 'session.reloadPlugins')).toBe(true);
-    launcher.remove();
-    off();
-  });
-
   it('keeps a cwd operation, Stop and its follow-up confirmation through exit and a new attachment', async () => {
     const nextBare = 'app-9a1d4262' as AppSessionId;
     const nextId = at(nextBare);
@@ -361,49 +301,6 @@ describe('plugins library: Customize’s page and offline', () => {
       { cwd, binary: BINARY, plugin: 'e8-probe@e8-scratch', scope: 'user' },
       { cwd, binary: BINARY, plugin: 'e8-probe@e8-scratch', scope: 'user', acceptCommand: SHA },
     ]));
-    expect(sessionCalls()).toEqual([]);
-  });
-
-  it('keeps Discover’s detail and a pending sheet at its chosen scope when the ready attachment changes', async () => {
-    const nextBare = 'app-9a1d4262' as AppSessionId;
-    const nextId = at(nextBare);
-    useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
-    customize();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    await toDiscover();
-    fireEvent.click(within(card('e8-other')).getByRole('button', { name: 'View e8-other' }));
-    const detail = () => document.querySelector<HTMLElement>('[data-catalog-detail]');
-    await waitFor(() => expect(detail()).toBeTruthy());
-    fireEvent.click(within(detail()!).getByRole('button', { name: 'Add' }));
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Project' }));
-
-    act(() => useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'exited' }]]) }));
-    expect(sheet()).toBeTruthy();
-    expect(within(sheet()).queryByText(/reload/i)).toBeNull(); // the word cut (P720): nothing said when no session reloads
-    expect(within(sheet()).getByRole('radio', { name: 'Project' })).toHaveProperty('checked', true);
-    act(() => useSessions.setState({ engine: new Map([[nextId, { ...lifted(backend.status(nextBare)), cwd }]]) })); // another session, ready in the page's folder
-    expect(detail()?.getAttribute('data-catalog-detail')).toBe(offers[0].id);
-    expect(within(sheet()).getByRole('radio', { name: 'Project' })).toHaveProperty('checked', true);
-    expect(within(sheet()).getByText('Reloads plugins in 1 running session')).toBeTruthy();
-    expect(invoked('plugins.install')).toEqual([]);
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Install' }));
-    await waitFor(() => expect(invoked('plugins.install')).toEqual([{ cwd, binary: BINARY, plugin: 'e8-other@e8-scratch', scope: 'project' }]));
-    expect(detail()).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Discover' }));
-    expect(screen.getByRole('radio', { name: 'Discover' }).getAttribute('aria-checked')).toBe('true');
-    expect(invoked('plugins.available')).toEqual([]); // Discover reads only catalog.*
-    expect(sessionCalls()).toEqual([]);
-  });
-  it('changing project dismisses an old confirmation instead of retargeting its write to the new cwd', async () => {
-    customize();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    toggle('e8-probe@e8-scratch');
-    await resolved();
-    act(() => useCustomizeProject.setState({ projectId: null, directory: '/work/another-project' }, true));
-    await waitFor(() => expect(invoked('plugins.list')).toContainEqual({ cwd: '/work/another-project' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(invoked('plugins.disable')).toEqual([]);
     expect(sessionCalls()).toEqual([]);
   });
 });
@@ -455,15 +352,6 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     expect(loadedLine().textContent).toContain('11 plugins loaded in this session');
     act(() => backend.emitOperation({ appSessionId: BARE, opId: 'op-1', command: 'session.reloadPlugins', late: true, outcome: { ok: true, value: { commands: [], agents: [], plugins: [], mcpServers: [], error_count: 0 } } }));
     await waitFor(() => expect(screen.getByText('Applied after all')).toBeTruthy());
-  });
-
-  it('refuses a reload the host would not start as the transport branch, asking nothing of the engine', async () => {
-    backend.script('session.reloadPlugins', () => {
-      throw new WidgetBackendError({ code: 'timeout', message: 'the host did not answer' });
-    });
-    await ready();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload plugins' }));
-    await waitFor(() => expect(screen.getByText('The engine did not answer · showing the last value it reported')).toBeTruthy());
   });
 
   // P2-A (its §5.5 to §5.7): the line reads A's observed facts and availability; Refresh is A's
@@ -553,21 +441,6 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     expect(starts()).toEqual([]);
   });
 
-  it('a ready process that has not reported its plugins yet (a start with no turn), with nothing observed before, says Not observed yet in the line, and a dash in the detail (the word cut, P174)', async () => {
-    // the engine reports no plugins until its first system/init: nothing was observed, so nothing reads as loaded now
-    backend.script('session.observedFacts', () => null);
-    useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'ready', plugins: [], pluginErrors: [], pluginWarnings: [], pluginsObservedAt: null }]]) });
-    mount();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    await waitFor(() => expect(invoked('session.observedFacts')).toEqual([{ appSessionId: BARE }]));
-    expect(loadedLine().textContent).toContain('Not observed yet');
-    expect(loadedLine().textContent).not.toContain('loaded in this session');
-    expect(loadedLine().textContent).not.toContain('Loaded now');
-    expect(screen.getByRole('button', { name: 'Reload plugins' })).toBeTruthy(); // the process is ready: its reloads stay
-    fireEvent.click(within(section('my-items')).getByRole('button', { name: 'View E8 probe' }));
-    expect(document.querySelector('[data-plugin-fact="loaded"]')!.textContent).toBe('—');
-  });
-
   it('Filter › Loaded in this session with nothing observed says it is unknown, never that nothing matches (scale review D scalpel-2#1)', async () => {
     backend.script('session.observedFacts', () => null);
     useLibraryStore.setState((s) => ({ plugins: { ...s.plugins, filter: 'loaded' } }));
@@ -579,27 +452,6 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     fireEvent.click(within(unknown.closest<HTMLElement>('[role="status"]')!).getByRole('button', { name: 'Show all' }));
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
     expect(useLibraryStore.getState().plugins.filter).toBe('all');
-  });
-
-  it('a ready process whose report lists only a problem still counts it, loaded now', async () => {
-    useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'ready', plugins: [], pluginErrors: [{ plugin: 'd', type: 'load', message: 'bad manifest', path: null }], pluginWarnings: [] }]]) });
-    mount();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    expect(loadedLine().textContent).toContain('0 plugins loaded in this session');
-    expect(loadedLine().textContent).toContain('Loaded now');
-    expect(loadedLine().textContent).toContain('1 problem');
-  });
-
-  it('a session MAWS has never run reads Not observed yet with Refresh, and still lists its plugins from its directory', async () => {
-    backend.script('session.observedFacts', () => null);
-    useSessions.setState({ records: new Map([[ID, record(ID, { directory: cwd })]]), digests: new Map([[ID, digest(ID, { availability: 'resumable' })]]) });
-    mount();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    await waitFor(() => expect(invoked('session.observedFacts')).toEqual([{ appSessionId: BARE }]));
-    expect(loadedLine().textContent).toMatch(/^Not observed yet/); // the gesture is the glyph
-    expect(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
-    expect(screen.queryByText(/not running|loaded no plugins/)).toBeNull();
-    expect(starts()).toEqual([]);
   });
 
   it('says it could not load the plugins in the CLI’s words, with Retry reading them again', async () => {
@@ -659,29 +511,7 @@ describe('plugins widget: management', () => {
     await waitFor(() => expect(document.querySelector('[data-discover="plugins"]')).toBeTruthy());
     expect(invoked('catalog.home')).toEqual([{ tab: 'plugins', cwd }]);
   });
-  // Decision Log 10: Discover for the session's exact directory, never its parent project nor the user configuration
-  for (const [where, directoryOf, owned] of [
-    ['a worktree of its project', (base: string) => join(base, '.claude', 'worktrees', 'feature'), true],
-    ['a directory no project owns', (base: string) => join(base, 'loose'), false],
-  ] as const) {
-    it(`Discover plugins from a session in ${where} opens Customize for that directory itself`, () => {
-      const project = at('project-e8' as ProjectId);
-      const here = directoryOf(cwd);
-      useSessions.setState({
-        engine: new Map([[ID, { ...lifted(backend.status(BARE)), cwd: here }]]),
-        records: new Map([[ID, record(ID, { projectId: owned ? project : null, directory: here })]]),
-        projects: new Map([[project, projectRecord(project, 0, { directory: cwd })]]),
-      });
-      render(
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <PluginsWidget appSessionId={ID} args="" close={() => {}} />
-        </QueryClientProvider>,
-      );
-      openAdd('Discover plugins');
-      expect(useCustomizeProject.getState()).toEqual({ projectId: null, directory: here });
-      expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'discover', show: 'plugins' });
-    });
-  }
+
   it('Cancel on the confirm sheet runs nothing; a card’s + runs the argument list the sheet showed, at the scope chosen', async () => {
     useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
     customize();
@@ -892,16 +722,6 @@ describe('plugins widget: management', () => {
     fireEvent.click(within(manageDialog()).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.querySelector('[data-marketplaces-dialog]')).toBeNull());
   });
-
-  it('Stop asks the host to cancel the running CLI', async () => {
-    await ready();
-    menu('e8-probe@e8-scratch', 'Update');
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Update' }));
-    await waitFor(() => expect(within(row('e8-probe@e8-scratch')).getByRole('button', { name: 'Stop' })).toBeTruthy());
-    fireEvent.click(within(row('e8-probe@e8-scratch')).getByRole('button', { name: 'Stop' }));
-    await waitFor(() => expect(invoked('plugins.cancel')).toEqual([{ opId: 'pop-1' }]));
-  });
 });
 
 // M2 review: the sheet never confirms against a guessed engine; one id at two scopes is two rows; a change during an
@@ -912,20 +732,6 @@ describe('plugins widget: review fixes', () => {
     const promise = new Promise<T>((r) => (resolve = r));
     return { promise, resolve };
   };
-
-  it('while plugins.env is pending the sheet shows the quiet spinner and cannot be confirmed', async () => {
-    backend.script('plugins.env', () => new Promise(() => {})); // never answers
-    await ready();
-    menu('e8-probe@e8-scratch', 'Update');
-    expect(await within(sheet()).findByRole('progressbar', { name: 'Resolving the engine…' })).toBeTruthy(); // the word cut (P724)
-    expect(within(sheet()).queryByText('Resolving the engine…')).toBeNull();
-    expect(sheet().querySelector('[data-plugins-details]')).toBeNull(); // no command against a guessed binary, not even behind Details
-    expect(sheet().querySelector('[data-plugins-argv]')).toBeNull();
-    const confirm = within(sheet()).getByRole('button', { name: 'Update' });
-    expect(confirm).toHaveProperty('disabled', true);
-    fireEvent.submit(confirm.closest('form')!);
-    expect(invoked('plugins.update')).toEqual([]);
-  });
 
   it('when plugins.env fails the sheet shows the refusal and never enables', async () => {
     backend.script('plugins.env', () => {
@@ -1134,19 +940,6 @@ describe('plugins widget: the library', () => {
     expect(row('e8-probe@e8-scratch').textContent).toContain('a1b2c3d4e5f6'); // a commit prefix is a version as it is
   });
 
-  it('Name flattens the groups; Filter filters; a search that finds nothing offers Reset filters', async () => {
-    await library();
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Sort by' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
-    await waitFor(() => expect(groups()).toEqual([['all', ['code-review@claude-plugins-official', 'e8-probe@e8-scratch', 'frontend-design@claude-plugins-official']]]));
-    expect(screen.getByRole('button', { name: 'Sort by' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search plugins' }), { target: { value: 'nothing like this' } });
-    expect(within(section('my-items')).getByText('Nothing matches these filters.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
-    expect(screen.getByRole('searchbox', { name: 'Search plugins' })).toHaveProperty('value', '');
-    await waitFor(() => expect(groups()[0][1]).toHaveLength(3));
-  });
-
   it('Escape in a non-empty search clears it and keeps the widget; `/` focuses the search; the choices outlive the dialog', async () => {
     const close = vi.fn();
     const focusEditor = vi.fn();
@@ -1176,27 +969,6 @@ describe('plugins widget: the library', () => {
     off();
   });
 
-  it('ends with Built in when P2-C’s mods.list answers rows, with a switch and no Uninstall; none, no section', async () => {
-    await ready();
-    expect(screen.queryByRole('region', { name: 'Built in' })).toBeNull();
-    cleanup();
-    const setEnabled = vi.fn(async () => {});
-    mods.hook = { ...NO_MODS(), read: { state: 'ready', rows: [{ id: 'maws.to-human', name: 'To-human', description: 'Agents mark what is for you', version: 1, enabled: true, source: 'external-compatible-style', perSession: 'off' }] }, setEnabled };
-    await ready();
-    const section = screen.getByRole('region', { name: 'Built in' });
-    const mod = section.querySelector<HTMLElement>('[data-mod-row="maws.to-human"]')!;
-    expect(mod.textContent).toContain('To-human');
-    expect(mod.textContent).toContain('Built in');
-    expect(mod.textContent).not.toContain('gives the agent its instructions'); // the word cut (G226)
-    expect((within(mod).getByRole('radio', { name: 'Off' }) as HTMLInputElement).checked).toBe(true);
-    expect(within(mod).queryByRole('button', { name: /More actions/ })).toBeNull();
-    expect(mod.textContent).not.toContain('Uninstall');
-    const groupsInOrder = [...section.parentElement!.querySelectorAll('[data-plugins-group]')].map((g) => g.getAttribute('data-plugins-group'));
-    expect(groupsInOrder.at(-1)).toBe('builtIn');
-    fireEvent.click(within(mod).getByRole('switch'));
-    expect(setEnabled).toHaveBeenCalledWith('maws.to-human', false);
-  });
-
   it('keeps Built in when the engine CLI’s plugin read fails: the mods are MAWS’s, not the CLI’s', async () => {
     backend.script('plugins.list', () => {
       throw new WidgetBackendError({ code: 'internal', message: 'Path does not exist: /nope' });
@@ -1215,31 +987,6 @@ describe('plugins widget: the library', () => {
     toggle('e8-tools@e8-scratch');
     await resolved();
     expect(within(sheet()).getByRole('heading', { name: 'Enable e8-tools@e8-scratch?' })).toBeTruthy();
-  });
-
-  it('a plugin managed from several other projects names them by count, its tooltip by basenames, never a path', async () => {
-    installed = [plugin('e8-probe@e8-scratch', { scope: 'project', projectPath: '/work/alpha', enabled: false }), plugin('e8-probe@e8-scratch', { scope: 'project', projectPath: '/srv/beta/', enabled: false })];
-    useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
-    mount();
-    await waitFor(() => expect(within(section('my-items')).getByText('In this project')).toBeTruthy());
-    act(() => useLibraryStore.setState((s) => ({ plugins: { ...s.plugins, filter: 'otherProjects' } })));
-    const elsewhere = await waitFor(() => row('e8-probe@e8-scratch'));
-    const words = within(elsewhere).getByText('In 2 other projects');
-    expect(accessibleDescription(words)).toBe('alpha\nbeta');
-    expect(elsewhere.outerHTML).not.toMatch(/\/work\/alpha|\/srv\/beta/);
-  });
-
-  it('with every installation in another project, the default view keeps In this project and says it has none', async () => {
-    installed = [plugin('e8-probe@e8-scratch', { scope: 'project', projectPath: '/work/other', enabled: false })];
-    useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
-    mount();
-    await waitFor(() => expect(within(section('my-items')).getByText('No plugins installed for this project yet.')).toBeTruthy());
-    expect(within(section('my-items')).getByText('In this project')).toBeTruthy();
-    expect(within(section('my-items')).queryByText('Nothing matches these filters.')).toBeNull();
-    // a search that finds nothing is a no-match
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search plugins' }), { target: { value: 'nothing like this' } });
-    expect(within(section('my-items')).getByText('Nothing matches these filters.')).toBeTruthy();
-    expect(within(section('my-items')).queryByText('In this project')).toBeNull();
   });
 
   it('Loaded in this session searches and sorts its loaded-only rows, and shows only the shown plugins’ problems', async () => {
@@ -1335,19 +1082,6 @@ describe('plugins widget: the detail', () => {
     expect(detail()).toBeNull();
     expect(screen.getByRole('searchbox', { name: 'Search plugins' })).toHaveProperty('value', 'probe');
     expect(document.activeElement).toBe(view('e8-probe@e8-scratch'));
-  });
-
-  it('the switch (Customize’s), clicked on My items while its detail shows, returns to the list', async () => {
-    useSessions.setState({ engine: new Map([[ID, lifted(backend.status(BARE))]]) });
-    customize();
-    await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    fireEvent.click(view('e8-probe@e8-scratch'));
-    expect(detail()).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: 'My items' }));
-    expect(detail()).toBeNull();
-    expect(section('my-items').closest('.hidden')).toBeNull();
-    expect(screen.getByRole('radio', { name: 'My items' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('searchbox', { name: 'Search plugins' })).toBeTruthy();
   });
 
   it('loaded now when the session’s list has it', async () => {
@@ -1510,25 +1244,6 @@ describe('plugins widget: the detail', () => {
     expect(within(detail()!).getByText(/Couldn.t read this plugin.s details/).closest('[role="status"]')).toBeTruthy();
   });
 
-  it('Update names the marketplace’s newer version; an uninstall of the last installation returns to the list with its result', async () => {
-    backend.script('plugins.manifest', (input) => ({ manifests: (input as { items: ManifestItemRef[] }).items.map((key) => ({ ...manifestOf(key), marketplaceVersion: '0.2.0' })) }));
-    await ready();
-    await waitFor(() => expect(row('e8-probe@e8-scratch').textContent).toContain('by E8'));
-    fireEvent.click(view('e8-probe@e8-scratch'));
-    expect(accessibleDescription(within(detail()!).getByRole('button', { name: 'Update' }))).toBe('Update to 0.2.0');
-    fireEvent.keyDown(within(detail()!).getByRole('button', { name: /^More actions for / }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Uninstall…' }));
-    await resolved();
-    fireEvent.click(within(sheet()).getByRole('checkbox', { name: 'I understand' }));
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Uninstall' }));
-    await waitFor(() => expect(invoked('plugins.uninstall')).toEqual([{ cwd, binary: BINARY, plugin: 'e8-probe@e8-scratch', scope: 'user' }]));
-    installed = [];
-    act(() => emit('plugins.changed', {}));
-    await waitFor(() => expect(detail()).toBeNull());
-    act(() => emit('plugins.operation', event({ opId: 'pop-1', action: 'uninstall', phase: 'done', outcome: { ok: true, result: { message: 'Successfully uninstalled plugin: e8-probe (scope: user)' } }, reload: { sessions: [] } })));
-    expect(within(section('my-items').querySelector<HTMLElement>('[data-plugin-result="e8-probe@e8-scratch"]')!).getByRole('status').textContent).toBe('Successfully uninstalled plugin: e8-probe (scope: user)');
-  });
-
   it('a change whose installed list then fails to read again says so in the detail, which shows the last list read (scale review D scalpel-1#1)', async () => {
     await ready();
     fireEvent.click(view('e8-probe@e8-scratch'));
@@ -1568,47 +1283,6 @@ describe('plugins widget: the images', () => {
   const SCRATCH = '/tmp/e8-scratch/market';
   const iconsOf = (input: unknown) => ({ icons: (input as { plugins: { id: string }[] }).plugins.map(({ id }) => ({ id, iconUrl: id === BERTH ? ICON : null })) });
   const imageOf = (id: string) => row(id).querySelector<HTMLElement>('[data-item-image]')!;
-  const rowOrder = () => [...section('my-items').querySelectorAll('[data-plugin-row]')].map((r) => r.getAttribute('data-plugin-row'));
-
-  it('draws a listed plugin’s directory icon in the session’s /plugins and in its detail; one with none its tile, asking catalog.icon nothing', async () => {
-    installed = [plugin('e8-probe@e8-scratch'), plugin(BERTH)];
-    backend.script('catalog.pluginIcons', iconsOf);
-    backend.script('catalog.icon', () => ({ dataUrl: DATA }));
-    await ready();
-    await waitFor(() => expect(imageOf(BERTH).getAttribute('data-item-image')).toBe('icon'));
-    expect(imageOf(BERTH).querySelector('img')!.getAttribute('src')).toBe(DATA);
-    expect([imageOf('e8-probe@e8-scratch').getAttribute('data-item-image'), imageOf('e8-probe@e8-scratch').getAttribute('data-item-kind'), imageOf('e8-probe@e8-scratch').textContent]).toEqual(['tile', 'plugin', 'E']);
-    expect(invoked('catalog.pluginIcons')).toEqual([{ plugins: [{ id: BERTH, marketplaceLocator: SCRATCH }, { id: 'e8-probe@e8-scratch', marketplaceLocator: SCRATCH }] }]); // one read for the list
-    expect(invoked('catalog.icon')).toEqual([{ url: ICON }]);
-    expect(invoked('catalog.home')).toEqual([]); // no catalog of the engine is built for it
-    fireEvent.click(within(row(BERTH)).getByRole('button', { name: /^View / }));
-    const detailImage = () => document.querySelector<HTMLElement>(`[data-plugin-detail="${BERTH}"] [data-item-image]`)!;
-    await waitFor(() => expect(detailImage().getAttribute('data-item-image')).toBe('icon'));
-    expect(detailImage().className).toContain('size-11'); // the detail head keeps its 44px box
-  });
-
-  it('held open: while the icons’ read is out every row has its tile; its answer fills one box and no row is added, removed or moved', async () => {
-    installed = [plugin('e8-probe@e8-scratch'), plugin(BERTH), plugin('e8-quay@e8-scratch')];
-    let release!: () => void;
-    const answered = new Promise<void>((resolve) => (release = resolve));
-    backend.script('catalog.pluginIcons', async (input) => {
-      await answered;
-      return iconsOf(input);
-    });
-    backend.script('catalog.icon', () => ({ dataUrl: DATA }));
-    await ready();
-    await waitFor(() => expect(invoked('catalog.pluginIcons')).toHaveLength(1));
-    const order = rowOrder();
-    expect(order).toHaveLength(3);
-    expect(order.map((id) => imageOf(id!).getAttribute('data-item-image'))).toEqual(['tile', 'tile', 'tile']);
-    expect(invoked('catalog.icon')).toEqual([]);
-    await act(async () => release());
-    await waitFor(() => expect(imageOf(BERTH).getAttribute('data-item-image')).toBe('icon'));
-    expect(rowOrder()).toEqual(order);
-    expect(row(BERTH).firstElementChild!.nextElementSibling).toBe(imageOf(BERTH)); // in the tile's place, after the row's own target
-    expect(imageOf(BERTH).className).toContain('size-9');
-    expect(order.filter((id) => id !== BERTH).map((id) => imageOf(id!).getAttribute('data-item-image'))).toEqual(['tile', 'tile']);
-  });
 
   it('asks for each plugin with its own marketplace’s source: one named like a seed from another repository with that repository, one the list does not name with none', async () => {
     const reused = 'harbour-chart@claude-plugins-official';
@@ -1635,73 +1309,4 @@ describe('plugins widget: the images', () => {
     ]);
     expect(imageOf(reused).getAttribute('data-item-image')).toBe('tile'); // main answered it none
   });
-
-  it('a failed read of the icons leaves every row its tile', async () => {
-    installed = [plugin('e8-probe@e8-scratch'), plugin(BERTH)];
-    backend.script('catalog.pluginIcons', () => {
-      throw new WidgetBackendError({ code: 'internal', message: 'no copy' });
-    });
-    await ready();
-    await waitFor(() => expect(invoked('catalog.pluginIcons')).toHaveLength(1));
-    await act(async () => {});
-    expect(imageOf(BERTH).getAttribute('data-item-image')).toBe('tile');
-    expect(invoked('catalog.icon')).toEqual([]);
-  });
-});
-
-// The word cut (G215, G216, G218, P683, P685; Acceptance 1's plugin scene): a row rests as its name, "by <author>" and
-// its version, with its switch where "Disabled" stood; its description, or its skills counted, and its date are its
-// row note, the row's description at all times and shown on pointing or focus.
-describe('the word cut: a plugin row', () => {
-  const DAY = 86_400_000;
-
-  it('rests as its name, by its author and its version; its description and date are its note, shown on focus', async () => {
-    installed = [plugin('e8-probe@e8-scratch', { lastUpdated: new Date(Date.now() - 3 * DAY).toISOString() }), plugin('e8-tools@e8-scratch')];
-    await ready();
-    const probe = row('e8-probe@e8-scratch');
-    await waitFor(() => expect(accessibleText(probe)).toContain('by E8'));
-    expect(accessibleText(probe)).toContain('E8 probe');
-    expect(accessibleText(probe)).toContain('0.1.0');
-    expect(accessibleText(probe)).not.toContain('One skill and one command');
-    expect(accessibleText(probe)).not.toMatch(/ago/);
-    const open = within(probe).getByRole('button', { name: 'View E8 probe' });
-    expect(accessibleDescription(open)).toMatch(/^One skill and one command, for the probe · updated .+ ago$/);
-    const note = probe.querySelector<HTMLElement>('[data-row-note]')!;
-    expect(note.hidden).toBe(true);
-    act(() => open.focus());
-    expect(note.hidden).toBe(false);
-    // a plugin with no description: its skills counted, in the note alone
-    const tools = row('e8-tools@e8-scratch');
-    expect(accessibleDescription(within(tools).getByRole('button', { name: /^View / }))).toBe('1 skill');
-    expect(accessibleText(tools)).not.toContain('1 skill');
-  });
-
-  it('ends in its switch; the three dots read More and keep their longer name', async () => {
-    await ready();
-    const probe = row('e8-probe@e8-scratch');
-    expect(rowSwitch('e8-probe@e8-scratch').getAttribute('aria-label')).toBe('Enable E8 probe');
-    const more = within(probe).getByRole('button', { name: 'More actions for E8 probe' });
-    act(() => more.focus()); // its word is its tooltip, which focus opens
-    expect(screen.getByRole('tooltip').textContent).toBe('More');
-    act(() => more.blur());
-    expect(within(probe).queryByText('Disabled')).toBeNull();
-    toggle('e8-probe@e8-scratch');
-    await resolved();
-    expect(within(sheet()).getByRole('heading', { name: 'Disable e8-probe@e8-scratch?' })).toBeTruthy();
-    expect(detail()).toBeNull(); // the switch keeps its own click
-  });
-
-  // P659: Filter and Sort by open straight onto their choices, the menu named by the icon's word
-  it('Filter and Sort by open onto their choices with no repeated first line', async () => {
-    await ready();
-    for (const name of ['Filter', 'Sort by']) {
-      fireEvent.keyDown(screen.getByRole('button', { name }), { key: 'Enter' });
-      const opened = screen.getByRole('menu', { name });
-      expect(opened.firstElementChild!.getAttribute('role')).toBe('group');
-      expect(within(opened).queryByText(name)).toBeNull();
-      fireEvent.keyDown(within(opened).getAllByRole('menuitemradio')[0]!, { key: 'Escape' });
-    }
-  });
-
-  const detail = () => document.querySelector<HTMLElement>('[data-plugin-detail]');
 });

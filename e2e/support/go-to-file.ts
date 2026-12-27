@@ -5,7 +5,7 @@
 import { expect, type ElectronApplication } from '@playwright/test';
 import { menu } from './menu';
 
-export const goToFileRow = (app: ElectronApplication): Promise<{ enabled: boolean; accelerator: string | null } | null> =>
+const goToFileRow = (app: ElectronApplication): Promise<{ enabled: boolean; accelerator: string | null } | null> =>
   app.evaluate(({ Menu }) => {
     const item = Menu.getApplicationMenu()?.getMenuItemById('files.goToFile');
     return item ? { enabled: item.enabled, accelerator: item.accelerator ?? null } : null;

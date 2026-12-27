@@ -66,6 +66,8 @@ export interface SessionsState {
   // P5 O6 M4: the machine's link came up as a new generation, whose counters start afresh. What the store reconciles that
   // machine by is forgotten; its records, projects, digests and statuses stay shown until its next snapshot replaces them.
   resetMachine(machine: MachineRef): void;
+  // RW4: access to these sessions of the machine was taken away: what it answered of them goes (their listings are the org's)
+  forgetSessions(machine: MachineRef, of: (appSessionId: AppSessionId) => boolean): void;
   setLoaded(): void; // the local machine's snapshot is in
   setReconnecting(on: boolean): void;
   // P5 O8 M2 (Interfaces §G): other machines' sessions as their signed listings say them, by address, and the RL2
@@ -465,6 +467,14 @@ export function createSessionsStore() {
           p.digestRevs = new Map();
           p.listRevision = -1;
           p.projectsRevision = -1;
+        },
+        forgetSessions(machine, of) {
+          const { records, digests, engine, turnsSeen } = get();
+          const removed = [...new Set([...records.keys(), ...digests.keys(), ...engine.keys(), ...turnsSeen.keys()])].filter(of);
+          if (removed.length === 0) return;
+          const left = new Map(records);
+          for (const id of removed) left.delete(id);
+          writeRecords(partition(machine), left, get().revision, removed);
         },
         setLoaded() {
           set({ loaded: true });

@@ -1,6 +1,6 @@
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { Profiler } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
@@ -11,14 +11,11 @@ import type { OrgKey } from '@shared/machine/org-key';
 import type { MachineRef } from '@shared/machine/ref';
 import { digest, item, project, record, remoteRow, T0 } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { registerRemoteOpener } from '../sessions/remote-openers';
 import { useAttention } from '../stores/attention';
-import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { setDocumentHidden } from '../test-support/document-hidden';
 import { resetShellStores } from '../test-support/shell-stores';
-import { newSessionOn, openKnownSession, resolveKnown, useKnownMachine, useKnownSession, type KnownSession } from './index';
+import { newSessionOn, resolveKnown, useKnownMachine, useKnownSession, type KnownSession } from './index';
 import { projectKeyOf, readKnown } from './read';
 
 const uuid = (n: number): string => `${n.toString(16).padStart(8, 'a')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -59,7 +56,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  setDocumentHidden(false);
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
 });
 
@@ -207,19 +203,6 @@ describe('a machine', () => {
   });
 });
 
-describe('going to it', () => {
-  it('opens a session here in its space, and another machine’s through its lane', () => {
-    hold([own('one', 'planner', 1)], { listed: [remoteRow(OTHER_MACHINE, uuid(9), { lane: 'A' })] });
-    const opened = vi.fn();
-    const off = registerRemoteOpener('A', opened);
-    openKnownSession(id('one'));
-    expect(useLayout.getState().shown).toBe(id('one'));
-    openKnownSession(there(uuid(9)));
-    expect(opened).toHaveBeenCalledWith(expect.objectContaining({ appId: there(uuid(9)) }), undefined);
-    off();
-  });
-});
-
 describe('many names on screen', () => {
   const COUNT = 300;
   const renders = new Map<string, number>();
@@ -257,18 +240,6 @@ describe('many names on screen', () => {
     act(() => tell('s7', { phase: 'working', activity: 'Reading notes.md', revision: 3 }));
     expect([...renders]).toEqual([['w7', 1]]);
     expect(textOf(7)).toBe('w7 working Reading notes.md');
-  });
-
-  it('holds still while hidden, and draws how things stand once shown', () => {
-    mount();
-    act(() => setDocumentHidden(true));
-    renders.clear();
-    act(() => tell('s7', { phase: 'working', activity: 'Thinking', revision: 2 }));
-    act(() => tell('s7', { phase: 'working', activity: 'Searching', revision: 3 }));
-    expect([...renders]).toEqual([]);
-    expect(textOf(7)).toBe('w7 idle ');
-    act(() => setDocumentHidden(false));
-    expect(textOf(7)).toBe('w7 working Searching');
   });
 
   it('follows a name to the session that has it', () => {

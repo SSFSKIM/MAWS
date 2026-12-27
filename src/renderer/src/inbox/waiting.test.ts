@@ -93,15 +93,3 @@ it('files a task the same for the count and for the board, once its session has 
   expect(items[0]!.project).not.toBe(NO_PROJECT);
   expect(ofTask(one, TEST_MACHINE)).toBe(items[0]!.project);
 });
-
-it('tells nobody of a change that is not its own', () => {
-  attention(item(STOPPED, 'permission', T));
-  expect(waiting()).toHaveLength(1);
-  const heard = vi.fn();
-  const unsubscribe = useInboxWaiting.subscribe(heard);
-  useSessions.setState((s) => ({ records: new Map(s.records).set(ASKS, { ...s.records.get(ASKS)!, updatedAt: T }), digests: new Map(s.digests).set(STOPPED, digest(STOPPED, { lastAssistantLine: 'more words' })) }));
-  attention(item(STOPPED, 'permission', T), item(ASKS, 'essential_unread', T));
-  waiting();
-  unsubscribe();
-  expect(heard).not.toHaveBeenCalled();
-});

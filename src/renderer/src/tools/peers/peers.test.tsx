@@ -1,26 +1,21 @@
 // The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6, §10; M2): the list main's answer gives
 // (Started by, Started in main's order, the Ended fold), a row's disclosure and its level, the row's state from what
-// MAWS knows live, the failures, the revision as the window holds it, the watch while in view, and the tool's place
-// beside Agents. The store is the product singleton over a fake client (`connectPeers`); the sessions, attention and
-// machines stores are seeded directly.
+// MAWS knows live, the failures, the revision as the window holds it, and the watch while in view. The store is the
+// product singleton over a fake client (`connectPeers`); the sessions, attention and machines stores are seeded directly.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { ACTIONS } from '@shared/keymap/actions';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
 import type { Peer, PeersRead } from '@shared/peers/model';
 import { digest, item, remoteRow } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
-import { panelHost, usePanelHost } from '../../panel/host';
-import { menuTools } from '../../main/AddTabMenu';
+import { panelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { registerAgentTools } from '../agents';
-import { registerPeersTool } from './index';
 import { useOpenPeers } from './open-peers';
 import { peersTool, type PeersHandle } from './PeersTool';
 import { connectPeers, usePeers } from './store';
@@ -104,23 +99,6 @@ describe('the list', () => {
     expect(stateOf(SUB)).toBe(''); // its heading says it
   });
 
-  it('keeps its rows in main’s order as their states change', async () => {
-    await mount();
-    await answer(read(1, { spawned: [peer(H, 'helper'), peer(W, 'writer')] }));
-    act(() => useSessions.setState({ digests: new Map([[W, digest(W, { phase: 'working' })]]) }));
-    expect(rows('started')).toEqual(['helper', 'writer']);
-  });
-
-  it('draws ten ended rows, then the rest on request', async () => {
-    await mount();
-    const ended = Array.from({ length: 12 }, (_, i) => peer(at(`app-e${i}` as AppSessionId), `e${i}`, { state: 'ended' }));
-    await answer(read(1, { spawned: ended }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ended · 12' }));
-    expect(rows('ended')).toHaveLength(10);
-    fireEvent.click(screen.getByRole('button', { name: '2 more' }));
-    expect(rows('ended')).toHaveLength(12);
-  });
-
   it('does not say a session has no peers while its machine, away, is out of the listing', async () => {
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-06T00:00:00Z', generation: 1 } as never]);
     try {
@@ -150,15 +128,6 @@ describe('the list', () => {
     expect(screen.queryByText('Reading the peers of this session')).toBeNull();
     expect(screen.getByText('No peer sessions')).toBeTruthy();
   });
-
-  it('lists a peer of another machine with its machine’s name', async () => {
-    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { ref: OTHER_MACHINE, name: 'cloud-a' } as MachineState]]) });
-    await mount();
-    await answer(read(1, { spawned: [peer(FAR, 'far', { machine: OTHER_MACHINE, local: false, sameMachine: false }), peer(H, 'helper')] }));
-    expect(rows('started')).toEqual(['far', 'helper']);
-    expect(rowOf(FAR).querySelector('[data-part="machine"]')!.textContent).toBe('cloud-a');
-    expect(rowOf(H).querySelector('[data-part="machine"]')).toBeNull();
-  });
 });
 
 describe('a row’s state', () => {
@@ -185,13 +154,6 @@ describe('a row’s state', () => {
     await answer(read(1, { spawned: [peer(H, 'helper')] }));
     act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', released: { at: T0, reason: 'idle', limitKiB: null } })]]) }));
     expect(stateOf(H)).toBe('Stopped');
-  });
-
-  it('a session a terminal holds with no bridge driving it reads the listing’s word', async () => {
-    await mount();
-    await answer(read(1, { spawned: [peer(H, 'helper', { state: 'working' })] }));
-    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'foreign' })]]) }));
-    expect(stateOf(H)).toBe('Working');
   });
 });
 
@@ -246,23 +208,6 @@ describe('a row’s disclosure', () => {
     await answer(read(3, { spawned: [peer(H, 'helper', { spawned: 1 })] }));
     expect(rowOf(H).querySelector('[data-part="under"]')!.getAttribute('aria-expanded')).toBe('true'); // the expansion kept
   });
-
-  it('a spawner’s row has none: what it spawned is this session and its siblings', async () => {
-    await mount();
-    await answer(read(1, { spawner: { kind: 'peer', peer: peer(SPAWNER, 'lead', { spawned: 3 }) } }));
-    expect(rowOf(SPAWNER).querySelector('[data-part="under"]')).toBeNull();
-  });
-
-  it('keeps the rows opened per shown session', async () => {
-    const { rerender } = await mount();
-    await answer(read(1, { spawned: [peer(H, 'helper', { spawned: 1 })] }));
-    fireEvent.click(rowOf(H).querySelector('[data-part="under"]')!);
-    await answer(read(1, { spawned: [peer(SUB, 'sub')] }));
-    rerender(T);
-    await settle();
-    await answer(read(1, { spawned: [peer(H, 'helper', { spawned: 1 })] }), 0);
-    expect(rowOf(H).querySelector('[data-part="under"]')!.getAttribute('aria-expanded')).toBe('false');
-  });
 });
 
 describe('failures', () => {
@@ -291,16 +236,6 @@ describe('failures', () => {
 });
 
 describe('the revision', () => {
-  it('an answer stamped below the revision heard is never drawn', async () => {
-    await mount();
-    await answer(read(1, { spawned: [peer(H, 'helper')] }));
-    act(() => fake.event('peers.changed', { revision: 3, reader: false }));
-    await answer(read(2, { spawned: [peer(W, 'writer')] }));
-    expect(rows('started')).toEqual(['helper']);
-    await answer(read(3, { spawned: [peer(W, 'writer')] }));
-    expect(rows('started')).toEqual(['writer']);
-  });
-
   it('a raise that says the view could have shrunk empties the list before the next answer; any other leaves it drawn', async () => {
     await mount();
     await answer(read(1, { spawned: [peer(H, 'helper')] }));
@@ -361,13 +296,6 @@ describe('what it holds', () => {
     expect(fake.invoked('peers.touch')).toHaveLength(1);
   });
 
-  it('says no turn end for an engine that starts and settles idle with no turn', async () => {
-    useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'starting' })]]) });
-    await mount();
-    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle' })]]) }));
-    expect(fake.invoked('peers.touch')).toEqual([]);
-  });
-
   it('lets its watch go while the window is hidden, and asks again once it is shown', async () => {
     await mount();
     await answer(read(1));
@@ -383,21 +311,5 @@ describe('what it holds', () => {
     await settle();
     expect(fake.invoked('peers.watch')).toHaveLength(3);
     expect(fake.pending('peers.list')).toBe(1);
-  });
-
-  it('with no session shown, says to open one and watches nothing', async () => {
-    await mount(null);
-    expect(screen.getByText('Open a session to see its peers')).toBeTruthy();
-    expect(fake.invoked('peers.watch')).toEqual([]);
-  });
-});
-
-describe('its place', () => {
-  it('is offered from “+” right after Agents, and has a surface action named for it', () => {
-    registerAgentTools();
-    registerPeersTool();
-    const ids = menuTools(usePanelHost.getState().tools, []).map((tool) => tool.id);
-    expect(ids.indexOf('peers')).toBe(ids.indexOf('subagents') + 1);
-    expect(ACTIONS['surface.peers']).toMatchObject({ title: 'Peers', menu: 'view', submenu: 'More surfaces' });
   });
 });

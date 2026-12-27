@@ -55,6 +55,7 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { conversationSnippet } from './snippet';
 import { searchConversations, searchedMachines, type ConversationSearch } from './search'; // P5 O7 M6
+import { accessGone } from '../lane-b/access'; // RW4
 import { openPaletteArtifact, searchArtifacts, type ArtifactSearch } from './artifacts'; // U6b-5a M4
 import { artifactKey, recentRows, type RecentRow } from './recent'; // U6b-5a M4
 import { CHANNEL } from '../channel/copy'; // U11a M5
@@ -140,6 +141,7 @@ function hitGroups(search: ConversationSearch, records: ReadonlyMap<AppSessionId
     .map(({ machine, hits }) => ({
       machine,
       entries: hits.flatMap(({ appSessionId: appId, snippet }): HitEntry[] => {
+        if (accessGone(appId) !== null) return []; // RW4
         const record = records.get(appId);
         if (record) return record.archived ? [] : [{ appId, snippet, kind: 'record', record }];
         const row = listed.get(appId);

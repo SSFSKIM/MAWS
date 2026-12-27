@@ -56,11 +56,10 @@ export async function createBoard(scene: ConnectorScene, page: Page, agent: Agen
   return artifactId;
 }
 
-/** The dashboard written and its query configured through the agent seam alone, as `session`, with no page and no
- * engine (P5 O4 M4: e2e/cross-build.spec.ts asks its refresh of an engine host with no app): its id. */
-export async function writeBoard(agent: AgentSeam, session = AUTHOR): Promise<string> {
-  const { artifactId } = await agent.ok<{ artifactId: string }>(session, 'artifact_create', { kind: 'dashboard', title: BOARD, content: CONTENT });
-  const configured = await agent.ok<{ notFetched?: true; rows?: number }>(session, 'artifact_dataset', { artifact: artifactId, id: DATASET, title: TITLE, source: SOURCE, baseRevision: 'last' });
+/** The dashboard written and its query configured through the agent seam: its id. */
+async function writeBoard(agent: AgentSeam): Promise<string> {
+  const { artifactId } = await agent.ok<{ artifactId: string }>(AUTHOR, 'artifact_create', { kind: 'dashboard', title: BOARD, content: CONTENT });
+  const configured = await agent.ok<{ notFetched?: true; rows?: number }>(AUTHOR, 'artifact_dataset', { artifact: artifactId, id: DATASET, title: TITLE, source: SOURCE, baseRevision: 'last' });
   expect(configured, 'the query configured, nothing fetched').toMatchObject({ notFetched: true });
   return artifactId;
 }
@@ -294,4 +293,3 @@ export async function unclipped(block: Locator): Promise<string[]> {
   });
   return boundsProblems(measured);
 }
-

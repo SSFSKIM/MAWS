@@ -215,7 +215,9 @@ describe('after a lost channel', () => {
       h.drop();
       h.reconnect();
       expect(h.acts()).toHaveLength(2);
+      expect(h.table.busy).toBe(true); // the link may not leave the channel yet (link.ts, "The winner stays")
       h.answer({ t: 'ack', opId: handle.opId, state: 'refused', reason });
+      expect(h.table.busy).toBe(false); // the ledger is asked on any channel
       expect(await settled(handle.outcome)).toBeNull();
       expect(h.queries()).toHaveLength(1);
       h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: 'first' } });

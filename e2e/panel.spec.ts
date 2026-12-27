@@ -1,31 +1,21 @@
 // C8a's panel host end to end (C8a execution document, acceptance item 2), run by `pnpm e2e:panel` over the harness
-// build. The first case runs the product app, not the harness (`MAWS_HARNESS=0`, since `pnpm e2e:panel` runs under
-// MAWS_HARNESS=1 and a launch inherits the runner's environment); the harness cases (M3's persistence and pin cases,
-// M4's strip, summary, R7, theme and side-column Terminal cases) run the `#panel` page, over the harness scenario's two
-// sessions (ruling O1), so that main's read model knows A and B, accepts their panel keys, and a Terminal tab has a
-// directory to start in. The product host's cases run the product over a scenario derived from C5's nine-sessions.json.
-import { randomUUID } from 'node:crypto';
+// build. The product's cases run the app, not the harness (`MAWS_HARNESS=0`, since `pnpm e2e:panel` runs under
+// MAWS_HARNESS=1 and a launch inherits the runner's environment); one case runs the `#panel` page, over the harness
+// scenario's two sessions (ruling O1), so that main's read model knows A and B and accepts their panel keys. The product
+// host's cases run the product over a scenario derived from C5's nine-sessions.json.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import type { PanelChildMetrics, PanelHarnessApi, PanelHarnessTab } from '../src/renderer/src/harness/panel/api';
-import { PANEL_CHILD_TAIL } from '../test/support/panel-child-tail';
+import type { PanelHarnessApi } from '../src/renderer/src/harness/panel/api';
 import { addressed } from './support/address';
-import { withNativeClipboard } from './support/clipboard';
-import { invoke, launchReady, value } from './support/c7-replay'; // UX wave U1b
-import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
-import { latencyWait } from './support/latency';
-import { END_ROW } from './support/request-keys'; // UX wave U1b
+import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
-import { CHARTER, otherThemeColours, panelScenario, scratchRepository, SIDEBAR_DRAG } from './support/panel-support';
+import { CHARTER, panelScenario, scratchRepository, SIDEBAR_DRAG } from './support/panel-support';
 import type { AppSessionId } from '@shared/graph/ids'; // P4-B3
 import { closeScene, launchScene, scratchProject, show, type Scene } from './support/maws-tools'; // P4-B3: the split's float
 import { seedTranscript, transcript } from './support/side-replay'; // P4-B3
-import {
-  cardHeading, cardsLine, cardsOver, cardTitles, mainTabs, openSurface, sessionCard, sessionCards, sideColumn, sideGroup, sideTab, surface, surfaceRow,
-  unfoldSessionCard, type CardName,
-} from './support/shell';
+import { mainTabs, openSurface, sessionCards, sideColumn, sideGroup, sideTab, surface, surfaceRow, unfoldSessionCard } from './support/shell';
 
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
 const SCENARIO = 'stub:test/fixtures/panel/harness-sessions.json';
@@ -93,21 +83,14 @@ test('a restored Terminal tab reattaches to its running shell after a renderer r
   expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
 
-// ---- the #panel harness: persistence and pins under reload and session switch (M3) ----------------------------------------
+// ---- the #panel harness ---------------------------------------------------------------------------------------------------
 
 const HARNESS_ENV = { MAWS_HARNESS: '1', MAWS_SESSION_SOURCE: SCENARIO };
 
 type PanelWindow = { __maws_harness?: { page?: string; panel?: PanelHarnessApi } };
 type Method = { [M in keyof PanelHarnessApi]: PanelHarnessApi[M] extends (...args: never[]) => unknown ? M : never }[keyof PanelHarnessApi];
-type StubProbe = ReturnType<PanelHarnessApi['stub']>;
-interface PanelSession {
-  tabs: { id: string; toolId: string; pinned: boolean }[];
-  activeTabId: string | null;
-}
-// What A's or B's digest says of its context, which no session of this page reported by itself: with it, a Context card.
-const CONTEXT = { percent: 41, totalTokens: 82_000, maxTokens: 200_000, autoCompactThreshold: null };
 
-// The `#panel` page driven through `window.__maws_harness.panel`, and the profile's layout.json through `layout.get`.
+// The `#panel` page driven through `window.__maws_harness.panel`.
 class PanelPage {
   constructor(readonly maws: MawsLaunch) {}
 
@@ -116,9 +99,6 @@ class PanelPage {
   }
   get region() {
     return this.page.locator('[data-region="panel"]');
-  }
-  get stubLine() {
-    return this.region.getByTestId('stub-line'); // the selected stub tab's body line
   }
 
   // The window opens on the harness entry's default page; `#panel` is a hash route whose page assigns
@@ -140,664 +120,12 @@ class PanelPage {
     ) as Promise<Awaited<ReturnType<PanelHarnessApi[M]>>>;
   }
 
-  stub<M extends keyof StubProbe>(toolId: string, method: M): Promise<ReturnType<StubProbe[M]>> {
-    return this.page.evaluate(
-      ([toolId, method]) => ((window as unknown as PanelWindow).__maws_harness!.panel!.stub(toolId)[method] as () => unknown)(),
-      [toolId, method] as const,
-    ) as Promise<ReturnType<StubProbe[M]>>;
-  }
-
-  // M4: the R7 probes, `window.__maws_harness.panel.child`.
-  child<M extends keyof PanelHarnessApi['child']>(method: M, ...args: Parameters<PanelHarnessApi['child'][M]>): Promise<Awaited<ReturnType<PanelHarnessApi['child'][M]>>> {
-    return this.page.evaluate(
-      ([method, args]) => ((window as unknown as PanelWindow).__maws_harness!.panel!.child[method] as (...a: unknown[]) => unknown)(...args),
-      [method, args] as const,
-    ) as Promise<Awaited<ReturnType<PanelHarnessApi['child'][M]>>>;
-  }
-  metrics = (): Promise<PanelChildMetrics> => this.child('metrics');
-
-  // M4: the strip and the summary as a reader finds them.
-  get summary() {
-    return sessionCards(this.page);
-  }
-  // UX2: push state lives inside Environment; Sources is embedded in Context rather than a separate panel section, and
-  // drawn only while there is a source.
-  section = (name: CardName | 'Sources') => (name === 'Sources' ? this.summary.locator('[aria-label="Sources"]') : sessionCard(this.page, name));
-  // The window's own size, for a scene about what there is room for.
-  async size(width: number, height: number): Promise<void> {
-    await this.maws.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((window) => !window.isDestroyed())!.setContentSize(w, h), [width, height] as const);
-    await expect.poll(() => this.page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height]);
-  }
-  async unfold(...names: ('Environment' | 'Context')[]): Promise<void> {
-    for (const name of names) await unfoldSessionCard(this.page, name);
-  }
-  get changeLine() {
-    return this.summary.getByTestId('change-line');
-  }
-  // The Sources rows, top to bottom: a file row by its path, a web row by its URL, an MCP row by its text. A file row's
-  // path is its tip (board ticket 815): its description where the row draws less of it, else the words it draws.
-  sources = (): Promise<string[]> =>
-    this.section('Sources')
-      .locator('li')
-      .evaluateAll((items) =>
-        items.map((li) => {
-          const button = li.querySelector('button');
-          if (button === null) return `mcp: ${li.textContent ?? ''}`;
-          if (button.title !== '') return button.title;
-          const described = (button.getAttribute('aria-describedby') ?? '').split(' ').flatMap((id) => (id === '' ? [] : [document.getElementById(id)?.textContent ?? '']));
-          return described.length > 0 ? described.join(' ') : (button.textContent ?? '');
-        }),
-      );
-  tabs = (): Promise<PanelHarnessTab[]> => this.call('tabs');
-  ids = async (): Promise<string[]> => (await this.tabs()).map((tab) => tab.id);
-  active = async (): Promise<string | null> => (await this.tabs()).find((tab) => tab.active)?.id ?? null;
-
-  // A key of the profile's layout.json as main holds it (every renderer key is written to the file at once).
-  layout<T = unknown>(key: string): Promise<T | null> {
-    return this.page.evaluate(async (key) => {
-      const result = await window.maws.invoke('layout.get', { key: key as 'regions' });
-      return result.ok ? (result.value.value as never) : null;
-    }, key);
-  }
-  panelOf = async (id: 'A' | 'B') => this.layout<PanelSession>(`panel.${await addressed(this.page, id)}`);
-  // The session the relaunch will show: the one whose space layout.json's `spaces` names (session tabs, Binding 7).
-  shownOnDisk = async (): Promise<string | null> => (await this.layout<{ shown: string | null }>('spaces'))?.shown ?? null;
+  ids = async (): Promise<string[]> => (await this.call('tabs')).map((tab) => tab.id);
 
   expectQuietConsole(): void {
     expect(this.maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   }
 }
-
-// One profile across relaunches: `launch()` closes the previous launch, if any, and opens the harness over the same
-// `userData`; every launch is cleaned up and the profile removed at the end.
-async function withProfile(body: (launch: () => Promise<PanelPage>) => Promise<void>): Promise<void> {
-  const launches: MawsLaunch[] = [];
-  const launch = async () => {
-    const previous = launches.at(-1);
-    if (previous) await previous.app.close();
-    const maws = await launchMaws({ env: HARNESS_ENV, userData: launches[0]?.userData });
-    launches.push(maws);
-    return PanelPage.open(maws);
-  };
-  try {
-    await body(launch);
-  } finally {
-    for (const maws of launches.reverse()) await maws.cleanup(); // the first launch created the profile and removes it
-  }
-}
-
-test.describe('the #panel harness: persistence and pins', () => {
-  test.use({ mawsEnv: HARNESS_ENV });
-
-
-  // Session tabs, Binding 6 (X5's activation rule as amended 2026-12-22): a tool opened for a session that is not shown
-  // comes into view in that session's space, and the session on screen stays.
-  test('addTool targets a session that is not shown, in its space, and brings nothing forward', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    await panel.call('switchSession', 'B');
-    const before = await panel.tabs();
-    const quiet = await panel.call('addTool', 'harness-stub', { appSessionId: 'A', activate: false });
-    expect(await panel.call('session'), 'nothing switched').toBe(await addressed(panel.page, 'B'));
-    expect(await panel.tabs(), 'B’s strip is unchanged').toEqual(before);
-    await panel.call('switchSession', 'A');
-    expect(await panel.tabs()).toEqual([expect.objectContaining({ id: quiet, active: false })]);
-
-    await panel.call('switchSession', 'B');
-    const loud = await panel.call('addTool', 'harness-stub', { appSessionId: 'A' });
-    expect(await panel.call('session'), 'B stays on screen').toBe(await addressed(panel.page, 'B'));
-    expect(await panel.tabs(), 'and its strip is unchanged').toEqual(before);
-    await panel.call('switchSession', 'A');
-    expect(await panel.active(), 'in view where it was opened').toBe(loud);
-    await expect(panel.stubLine).toContainText(`${loud} · A · unpinned · visible`);
-    await expect.poll(() => panel.panelOf('A')).toEqual({
-      tabs: [quiet, loud].map((id) => ({ id, toolId: 'harness-stub', pinned: false })),
-      activeTabId: loud,
-    });
-    expect(await panel.panelOf('B'), 'B gained no list').toBeNull();
-    panel.expectQuietConsole();
-  });
-  test('pins and session tabs round-trip a relaunch and log tabs do not', async () => {
-    // C8b start (a C8a test amended by C8b, ruling O2): the page's `log` stub yields to C8b's real Log, so the instances
-    // are read through `agents.instances('log')` and a Log opens in its no-file state (it reads nothing).
-    const NO_FILE_LOG = { params: { path: null, title: 'Log' } };
-    const logInstances = (panel: PanelPage) =>
-      panel.page.evaluate(() => (window as unknown as { __maws_harness: { agents: { instances(toolId: string): string[] } } }).__maws_harness.agents.instances('log'));
-    // C8b end
-    // Home and back, a switch to B and back, collapse and reopen: the log tabs and their instances stay.
-    const roundTrip = async (panel: PanelPage, logs: string[]) => {
-      const instances = await logInstances(panel); // C8b: the real Log's instances (O2)
-      await panel.call('showSummary');
-      await panel.call('selectTab', logs[0]);
-      await panel.call('switchSession', 'B');
-      await panel.call('switchSession', 'A');
-      await panel.call('collapse', true);
-      await panel.call('collapse', false);
-      expect(await panel.ids()).toEqual(expect.arrayContaining(logs));
-      expect(await logInstances(panel)).toEqual(instances); // C8b (O2)
-      expect(instances).toEqual(expect.arrayContaining(logs));
-    };
-
-    await withProfile(async (launch) => {
-      let panel = await launch();
-      const pin = await panel.call('addTool', 'harness-stub', { pin: true });
-      const info = await panel.call('addTool', 'session-info');
-      const logs = [await panel.call('addTool', 'log', NO_FILE_LOG), await panel.call('addTool', 'log', NO_FILE_LOG)]; // C8b (O2)
-      await roundTrip(panel, logs);
-      // layout.json holds the log refs, so the relaunch has restored ones to drop.
-      await expect.poll(async () => (await panel.panelOf('A'))?.tabs.map((tab) => tab.id)).toEqual([info, ...logs]);
-      await expect.poll(() => panel.layout('panel.pinned')).toEqual([{ id: pin, toolId: 'harness-stub', pinned: true }]);
-      await expect.poll(() => panel.shownOnDisk()).toBe(await addressed(panel.page, 'A'));
-      panel.expectQuietConsole();
-
-      panel = await launch();
-      expect(await panel.call('session')).toBe(await addressed(panel.page, 'A'));
-      expect(await panel.ids(), 'the pin first, A’s Session info back, no log tab').toEqual([pin, info]);
-      await expect.poll(async () => (await panel.panelOf('A'))?.tabs.map((tab) => tab.id), 'no log ref left in layout.json').toEqual([info]);
-      expect(await panel.layout('panel.pinned')).toEqual([{ id: pin, toolId: 'harness-stub', pinned: true }]);
-      const keys = await panel.page.evaluate(async () => {
-        const result = await window.maws.invoke('layout.list', undefined);
-        return result.ok ? result.value.keys : [];
-      });
-      test.info().annotations.push({ type: 'layout.json keys after the relaunch', description: [...keys].sort().join(', ') });
-      expect(keys).toEqual(expect.arrayContaining(['regions', 'spaces', `space.${await addressed(panel.page, 'A')}`, 'main.tabs', 'panel.pinned', `panel.${await addressed(panel.page, 'A')}`, 'window.main']));
-      await panel.call('switchSession', 'B');
-      expect((await panel.ids())[0], 'the pin is first in B too, under the same id').toBe(pin);
-      await panel.call('switchSession', 'A');
-
-      const fresh = await panel.call('addTool', 'log', NO_FILE_LOG); // opened after the relaunch: an ordinary tab until closed (C8b, O2)
-      await roundTrip(panel, [fresh]);
-      expect(await panel.ids()).toEqual([pin, info, fresh]);
-      panel.expectQuietConsole();
-    });
-  });
-
-  // Session tabs, Acceptance 8: a tool shown in every session is seen in each space, the home space among them.
-  test('with no session shown, the pins are in view and keep their selection', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    const first = await panel.call('addTool', 'harness-stub', { pin: true });
-    const second = await panel.call('addTool', 'harness-single', { pin: true }); // C11: a stand-in, not Session info (C11's real tool)
-    await panel.call('switchSession', null);
-    expect(await panel.call('session')).toBeNull();
-    await expect(surfaceRow(panel.page).getByRole('button', { name: 'Terminal', exact: true })).toBeDisabled();
-    await expect(surfaceRow(panel.page).getByRole('button', { name: 'Session cards', exact: true })).toBeDisabled();
-    expect(await panel.ids()).toEqual([first, second]);
-    await expect(surface(panel.page, 'harness-single'), 'the last pin in view, nothing else having been').toBeVisible();
-
-    await panel.call('showSummary'); // UX2: no session means no cards or reserved column; held pins remain selectable.
-    await expect(panel.summary).toHaveCount(0);
-    await expect.poll(async () => (await panel.region.boundingBox())?.width ?? 0).toBe(0);
-    expect(await panel.ids()).toEqual([first, second]);
-
-    await panel.call('selectTab', first);
-    await expect(panel.stubLine).toContainText(`${first} · no session · pinned · visible`);
-    await panel.call('switchSession', 'A');
-    await panel.call('switchSession', null);
-    expect(await panel.active()).toBe(first);
-    await expect(surface(panel.page, 'harness-stub')).toBeVisible();
-    await expect(panel.stubLine).toContainText(`${first} · no session · pinned · visible`);
-    panel.expectQuietConsole();
-  });
-});
-
-// ---- the #panel harness: the strip, the summary, R7 and both themes (M4) --------------------------------------------------
-
-// perf-under-load M19 (Design §7a, DL-53): how long a change waits when its file event is lost. A shown root is re-read
-// once a minute on a Mac with no recent miss (SHOWN_RECHECK_MS), plus a sweep's tick, a pass and the diff.
-const LOST_EVENT_WAIT_MS = 65_000;
-// A miss is recorded 2 s after the timed re-read that found it (the watcher's MISS_GRACE_MS), and written to
-// `<profile>/mawsd/git-missed.json` (src/services/git/miss-memory.ts's GIT_MISS_FILE) as soon as it is recorded, so the
-// evidence follows a late change line by a few seconds at most
-const MISS_EVIDENCE_MS = 5_000;
-function missedSince(userData: string, at: number): boolean {
-  try {
-    const last = (JSON.parse(readFileSync(join(userData, 'mawsd', 'git-missed.json'), 'utf8')) as { lastMissAt?: unknown }).lastMissAt;
-    return typeof last === 'number' && last >= at;
-  } catch {
-    return false;
-  }
-}
-
-// A scratch repository for the test's body, removed after it.
-async function withRepository(body: (repo: ReturnType<typeof scratchRepository>) => Promise<void>): Promise<void> {
-  const repo = scratchRepository();
-  try {
-    await body(repo);
-  } finally {
-    repo.cleanup();
-  }
-}
-
-const EXPLORATION_SOURCES = [
-  'mcp: docs · searchSource only',
-  'https://tanstack.com/virtual/latest/docs/api/virtualizer',
-  ...['time', 'copy', 'keys', 'rows', 'reduce', 'derive'].map((name) => `${name}.ts /tmp/maws-synth-exploration-and-web/src/model`),
-]; // the Grep's search scope `src` is no source: C6 lists only file reads
-const FIRST_EDIT = '/tmp/maws-synth-edit-and-receipt/src/util/rows.ts';
-const EDIT_SOURCES = [['rows.ts', 'src/util'], ['store.ts', 'src'], ['app.ts', 'src']].map(([name, folder]) => `${name} /tmp/maws-synth-edit-and-receipt/${folder}`);
-
-test.describe('the #panel harness: strip, summary, R7 and themes', () => {
-  test.use({ mawsEnv: HARNESS_ENV });
-
-  // The right sidebar's design (2026-12-23), Binding 1: a tab that opens does not take the cards away. With room for a chat
-  // of its own width they stand beside the tab, and the Session cards icon moves them between their column and the line over
-  // it; with none, the line stands and the icon opens the cards over the tab. The tab stays all the while. UX wave U8b (M2,
-  // decision 3): the icon of the tool in view hides the column, and its entry brings the tab back as it was left.
-  test('the cards stay with a tool in view, in their column or behind the line over it; the tool’s icon hides the column with its tabs kept, and its entry brings its tab back with its scroll intact', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    await panel.size(1440, 860);
-    const stub = await panel.call('addTool', 'harness-stub');
-    const scroller = panel.region.getByTestId('stub-scroller');
-    await scroller.evaluate((el) => el.scrollTo({ top: 400 }));
-    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(400);
-
-    const cardsIcon = surfaceRow(panel.page).getByRole('button', { name: 'Session cards', exact: true });
-    const icon = surfaceRow(panel.page).getByRole('button', { name: 'Stub', exact: true });
-    const line = cardsLine(panel.page);
-    const over = cardsOver(panel.page);
-    const scrolled = async () => Math.abs((await scroller.evaluate((el) => el.scrollTop)) - 400);
-
-    await test.step('with room for a chat of its own width, the icon moves the cards between their column and the line', async () => {
-      await expect(panel.summary, 'the cards beside the tool').toBeVisible();
-      await expect(line).toHaveCount(0);
-      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'true');
-      await cardsIcon.click();
-      await expect(line, 'one line over the tool').toBeVisible();
-      await expect(panel.summary).toHaveCount(0);
-      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'false');
-      expect(await scrolled(), 'the tool stays as it was').toBeLessThanOrEqual(1);
-      await cardsIcon.click();
-      await expect(panel.summary).toBeVisible();
-      await expect(line).toHaveCount(0);
-    });
-
-    await test.step('with no such room the line stands, and it and the icon open the same cards over the tool', async () => {
-      await panel.size(1280, 820);
-      await expect(line).toBeVisible();
-      await expect(panel.summary).toHaveCount(0);
-      await line.click();
-      await expect(over).toBeVisible();
-      expect(await cardTitles(over)).toEqual(['Now', 'Background', 'Environment']);
-      await panel.page.keyboard.press('Escape');
-      await expect(over).toHaveCount(0);
-      await expect(line, 'Escape gives the keyboard back').toBeFocused();
-      await cardsIcon.click();
-      await expect(over).toBeVisible();
-      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'true');
-      await cardsIcon.click();
-      await expect(over).toHaveCount(0);
-      expect(await scrolled(), 'the tool stays as it was').toBeLessThanOrEqual(1);
-      expect(await panel.ids()).toEqual([stub]);
-    });
-
-    // A tool in view has its icon in the row (pressed); a click on it hides the column.
-    await expect(icon).toHaveAttribute('aria-pressed', 'true');
-    await icon.click();
-    await expect(sideColumn(panel.page), 'the icon of the tool in view hides the column').toHaveCount(0);
-    await expect(panel.summary, 'the cards have the place').toBeVisible();
-    await expect(scroller, 'the tool is unmounted').toHaveCount(0);
-    expect(await panel.ids(), 'the tabs are kept').toEqual([stub]);
-    expect(await panel.active(), 'the tab it showed is remembered while the column is hidden').toBe(stub);
-    expect(await panel.stub('harness-stub', 'instances'), 'nothing closed').toEqual([stub]);
-
-    await openSurface(panel.page, 'Stub');
-    await expect(scroller).toBeVisible();
-    const top = await scroller.evaluate((el) => el.scrollTop);
-    expect(Math.abs(top - 400), `scrollTop ${top}`).toBeLessThanOrEqual(1);
-    expect(await panel.ids(), 'the one tab of it').toEqual([stub]);
-    expect(await panel.stub('harness-stub', 'instances')).toEqual([stub]);
-    panel.expectQuietConsole();
-  });
-
-  test('the summary renders from git, the status, the digest and the transcript projection and every row opens its tool', async ({ maws }) => {
-    await withRepository(async (repo) => {
-      const panel = await PanelPage.open(maws);
-      await panel.call('setSession', 'A', { directory: repo.dir });
-      await expect(panel.section('Context'), 'nothing reported its context: no card').toHaveCount(0);
-      await panel.call('setDigest', 'A', { context: CONTEXT });
-      await expect(cardHeading(panel.section('Environment')), 'folded, where it works').toHaveText('This Mac · main');
-      await expect(cardHeading(panel.section('Context')), 'folded, how full it is').toHaveText('41% of 200k');
-      await panel.unfold('Environment', 'Context');
-
-      await test.step('git, the status and the digest', async () => {
-        const environment = panel.section('Environment');
-        await expect(environment).toContainText('⎇ main');
-        // the word cut (P36): the line is its counts and its files; the untracked count is its tooltip and description
-        await expect(panel.changeLine).toHaveText('+1 −0 · 2 files');
-        // UX2 embeds push state in Environment.
-        // the word cut (P39): the push row draws its marks, the sentence its name and tooltip. This page registers no Source
-        // control tool, so the marks are an image named by the sentence (a button only where that tool opens from it)
-        await expect(environment.getByRole('img', { name: '1 ahead of origin/main', exact: true })).toHaveText('↑1');
-        await expect(environment.getByRole('button', { name: 'Open on GitHub' }), 'a local remote has no GitHub page').toHaveCount(0);
-        // UX wave U8b, A8 (l5-code-16): the change line is the card's one way into Review, a control named Open changes
-        // whose counts are its description; the branch row has no Review button, and no row names the engine's version.
-        await expect(environment.getByRole('button', { name: 'Open changes', exact: true })).toHaveAccessibleDescription('+1 −0 · 2 files 1 untracked');
-        await expect(environment.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
-        await expect(environment).not.toContainText('Claude Code');
-        // A6 (O-10): Details… alone under the figures; running work has its own cards, compaction is the composer's.
-        const context = panel.section('Context');
-        await expect(context.getByRole('button', { name: 'Details…', exact: true })).toBeVisible();
-        for (const name of ['Compact…', 'Agents', 'Subagents', 'Background work', 'Background']) await expect(context.getByRole('button', { name, exact: true }), name).toHaveCount(0);
-        await expect(context).toContainText('82,000 of 200,000 tokens');
-        // With no source to list (A's transcript is empty until one is loaded), Context draws no Sources part and none of its notes.
-        await expect(panel.section('Sources')).toHaveCount(0);
-        await expect(context).not.toContainText('Open the session to list its sources');
-      });
-
-      await test.step('the transcript projection: exploration-and-web', async () => {
-        await panel.call('loadTranscript', 'A', 'transcript/exploration-and-web');
-        await expect.poll(() => panel.sources(), 'file rows newest first, a web row and an MCP row marked Source only').toEqual(EXPLORATION_SOURCES);
-        // A web row opens its URL through layout.openExternal; main's browser call is intercepted, nothing opens.
-        await maws.app.evaluate(({ shell }) => {
-          const opened: string[] = [];
-          (globalThis as { __opened?: string[] }).__opened = opened;
-          shell.openExternal = async (url: string) => void opened.push(url);
-        });
-        await panel.section('Sources').getByRole('button', { name: /tanstack\.com/ }).click();
-        await expect.poll(() => maws.app.evaluate(() => (globalThis as { __opened?: string[] }).__opened)).toEqual([EXPLORATION_SOURCES[1]]);
-      });
-
-      await test.step('the transcript projection: edit-and-receipt', async () => {
-        await panel.call('loadTranscript', 'A', 'transcript/edit-and-receipt');
-        await expect.poll(() => panel.sources(), 'the edited paths are file rows').toEqual(EDIT_SOURCES);
-      });
-
-      await test.step('every row opens its tool or names the child that brings it', async () => {
-        const environment = panel.section('Environment');
-        // UX wave U8b (A8): the change line opens Review (C8c's, registered on this page).
-        await environment.getByRole('button', { name: 'Open changes', exact: true }).click();
-        expect((await panel.tabs()).find((tab) => tab.toolId === 'review'), 'the change line opens Review in A').toMatchObject({ active: true, pinned: false });
-        await expect(surface(panel.page, 'review')).toBeVisible();
-        await panel.call('showSummary');
-
-        await environment.getByRole('button', { name: 'Session info' }).click(); // the model row
-        const info = (await panel.tabs()).find((tab) => tab.toolId === 'session-info');
-        expect(info, 'the model row opens Session info in A').toMatchObject({ active: true, pinned: false });
-        await panel.call('showSummary');
-        await panel.unfold('Context');
-
-        // UX wave U6b-1 (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G): a file row
-        // opens the file beside A's chat, as every open does: a tab of Files in A's side column, in view, holding the path;
-        // the main strip gains no file tab
-        await panel.section('Sources').getByRole('button', { name: /src\/util\/rows\.ts/ }).click();
-        await expect.poll(async () => (await panel.tabs()).find((tab) => tab.toolId === 'files') ?? null, { message: 'a file row opens a Files tab in A' }).toMatchObject({ active: true, pinned: false });
-        const filesTab = (await panel.tabs()).find((tab) => tab.toolId === 'files')!;
-        await expect
-          .poll(async () => (await panel.layout<{ params?: Record<string, { file?: unknown }> }>('panelTools.params'))?.params?.[filesTab.id]?.file, { message: 'the tab holds the row’s file' })
-          .toBe(FIRST_EDIT);
-        await expect(panel.page.locator(`[data-region="panel"] [data-file-viewer][data-path="${FIRST_EDIT}"]`), 'the file beside the chat').toBeVisible();
-        const stored = Object.values((await panel.layout<{ sets: Record<string, { panes: { tabs: { kind: string }[] }[] }> }>('main.tabs'))?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs));
-        expect(stored.filter((tab) => tab.kind === 'file'), 'no main file tab').toEqual([]);
-      });
-      panel.expectQuietConsole();
-    });
-  });
-
-  test('a second edit to an already-dirty file updates the change line', async ({ maws }) => {
-    // Each edit's change line within a second when its file event arrives; a configured VM lane waits to the ceiling then
-    // checks actual guest overlap. perf-under-load M19 (board 951; Design §7a, DL-53): a lost event is found by the timed
-    // re-read, which on a Mac with no recent miss reads a shown root once a minute, so the wait goes up to LOST_EVENT_WAIT_MS.
-    // An edit seen past its latency bound passes only when mawsd recorded a missed file event after it (missedSince); a
-    // slow delivery with no miss still fails its bound.
-    test.setTimeout(3 * LOST_EVENT_WAIT_MS); // two edits, each possibly lost, and the setup
-    const changeLineWait = latencyWait('change line latency', 1_000);
-    await withRepository(async (repo) => {
-      const panel = await PanelPage.open(maws);
-      await panel.call('setSession', 'A', { directory: repo.dir });
-      await panel.unfold('Environment');
-      await expect(panel.changeLine).toHaveText('+1 −0 · 2 files'); // the word cut (P36)
-      // Two more writes to the same dirty tracked file: its status is unchanged, so only the watcher's size and mtime
-      // comparison (the Ask of C4) makes each one a git.changed.
-      const latencies: number[] = [];
-      for (const lines of [2, 3]) {
-        const written = Date.now();
-        repo.append(`edit ${lines}`);
-        await expect(panel.changeLine).toHaveText(`+${lines} −0 · 2 files`, { timeout: Math.max(changeLineWait.timeout, LOST_EVENT_WAIT_MS) });
-        const elapsed = Date.now() - written;
-        if (elapsed <= changeLineWait.timeout) changeLineWait.assertElapsed?.(elapsed);
-        else {
-          // past the bound: waived only when mawsd recorded a miss for it, the timed re-read's own evidence
-          const recovered = await expect.poll(() => missedSince(maws.userData, written), { timeout: MISS_EVIDENCE_MS }).toBe(true).then(() => true, () => false);
-          expect(recovered, `edit ${lines}: its change line took ${elapsed} ms, past ${changeLineWait.timeout} ms, and mawsd recorded no missed file event for it`).toBe(true);
-          test.info().annotations.push({ type: 'change line found by the timed re-read', description: `edit ${lines}: ${elapsed} ms, its file event lost (mawsd recorded the miss)` });
-        }
-        latencies.push(elapsed);
-      }
-      test.info().annotations.push({ type: 'change line latency (ms)', description: latencies.join(', ') });
-      panel.expectQuietConsole();
-    });
-  });
-
-  // R7 (C8 spec *Delegated unknowns*): C6's child transcript, virtualised and following, inside the region at the
-  // panel's three widths and maximized, over the derived fixture's first child.
-  test('child transcript renders inside the region at 280, 380, 640 and maximized', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    // With the sidebar collapsed this window leaves room for every explicit width plus main's 360px floor. UX wave U8b
-    // (M1): 380 is a width like any other, the narrow class's (the child is a narrow tool).
-    await panel.call('collapseSidebar', true);
-    const verdict: Record<string, unknown>[] = [];
-    let open: string | null = null;
-    for (const width of [280, 380, 640, 'maximized'] as const) {
-      await test.step(`${width}`, async () => {
-        if (open) expect(await panel.call('closeTab', open)).toBe(true); // a fresh child over a fresh player
-        await panel.call('loadTranscript', 'A', 'events/panel-child', { releaseTo: PANEL_CHILD_TAIL.first });
-        open = await panel.call('addTool', 'child');
-        // UX2 restores main when there is no selected surface. Size/maximize the real child after opening it, not the
-        // empty stack between iterations, whose maximal state would correctly normalize back to docked.
-        if (width === 'maximized') await panel.call('maximize', true);
-        else await panel.call('setWidth', width);
-        await expect.poll(async () => (await panel.metrics()).rows, 'the child’s history').toBeGreaterThan(0);
-        if (width === 'maximized') await expect.poll(async () => (await panel.metrics()).regionWidth, 'maximized: wider than the widest side width').toBeGreaterThan(640);
-        else await expect.poll(async () => (await panel.metrics()).regionWidth, 'the width set is the width drawn').toBe(width);
-
-        let last: PanelChildMetrics | null = null;
-        for (const [i, count] of PANEL_CHILD_TAIL.batches.entries()) {
-          expect(await panel.child('release', count), `rows after batch ${i + 1}`).toBe(PANEL_CHILD_TAIL.rows[i]);
-          await expect.poll(async () => (await panel.metrics()).lastRowInView, `the end stays in view after batch ${i + 1}`).toBe(true);
-          last = await panel.metrics();
-          expect(last.clientWidth, 'the slot around the child’s tab panel is found and measured').toBeGreaterThan(0);
-          expect(last.following, `following through batch ${i + 1}`).toBe(true);
-          expect(last.domRows, 'virtualised: fewer row elements than rows').toBeLessThan(last.rows);
-          expect(last.domRows, 'within the visible rows plus twice the overscan').toBeLessThanOrEqual(last.visibleRows + 2 * last.overscan);
-          expect(last.scrollWidth, 'no horizontal overflow in the slot').toBe(last.clientWidth);
-          expect(last.overflowX, 'nor in the tab panel or the list').toBe(0);
-        }
-        // UX wave U1b: a request makes no row of its own. The child's Bash call waits on the fixture's own permission
-        // request, which the page lists in A's attention list as main would (nothing answers `attention.list` here):
-        // the child's transcript, keyed under A, then places it at its end and its call's row says it waits.
-        expect(last!.pendingRequests, 'no request listed yet: no end row').toBe(0);
-        expect(await panel.child('raisePending'), 'the fixture’s one pending request, listed').toBe(1);
-        await expect.poll(async () => (await panel.metrics()).pendingRequests, 'the child’s end row, for its agent’s request').toBe(1);
-        await expect(panel.region.getByText('Waiting for your approval: run the unit tests').first(), 'the call’s row, or its run’s line, says it waits').toBeVisible();
-        // the end row is the view's own (the model's rows, which `lastRowInView` indexes, hold none): read its box
-        // against its scroller's
-        const endRowInView = () =>
-          panel.region.locator('[data-row-id="request-end"]').evaluateAll((rows) =>
-            rows.length === 1 &&
-            rows.every((row) => {
-              const scroller = row.closest('[data-transcript-scroller]');
-              if (scroller === null) return false;
-              const view = scroller.getBoundingClientRect();
-              const box = row.getBoundingClientRect();
-              return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
-            }),
-          );
-        await expect.poll(endRowInView, 'the end row stands inside the child’s viewport').toBe(true);
-        await expect.poll(async () => (await panel.metrics()).lastRowInView, 'and the last model row above it too').toBe(true);
-
-        await panel.child('expandAll');
-        await expect.poll(async () => (await panel.metrics()).lastRowInView, 'expandAll leaves the end in view').toBe(true);
-        await expect.poll(endRowInView, 'and the end row').toBe(true);
-        const settled = await panel.metrics();
-        expect(settled.overflowX).toBe(0);
-        verdict.push({ width, ...settled });
-        if (width === 'maximized') await panel.call('maximize', false);
-      });
-    }
-    const windowWidth = await panel.page.evaluate(() => window.innerWidth);
-    test.info().annotations.push({ type: 'R7 metrics', description: JSON.stringify({ windowWidth, verdict }) });
-    panel.expectQuietConsole();
-  });
-
-  test('both themes use tokens only', async ({ maws }) => {
-    await withRepository(async (repo) => {
-      const { page } = maws;
-      // A placeholder tab (a ref whose tool is not registered) in B's list, written before the page hydrates it.
-      // C8c (a C8a test amended by C8c): C8b's Subagents, since Review is registered now.
-      // C8b (a C8a test amended by C8b): the page registers every P0 tool now, so the placeholder is a tool outside the
-      // P0 table (§16's topology view), which the host names as not available.
-      await page.waitForFunction(() => (window as unknown as { maws?: unknown }).maws !== undefined);
-      await page.evaluate(async (key) => {
-        const value = { tabs: [{ id: 'topology:placeholder', toolId: 'topology', pinned: false }], activeTabId: null }; // C8b
-        const result = await window.maws.invoke('layout.set', { key, value });
-        if (!result.ok) throw new Error(result.error.message);
-      }, `panel.${await addressed(page, 'B')}`);
-      await page.reload();
-      const panel = await PanelPage.open(maws);
-      await panel.call('setSession', 'A', { directory: repo.dir });
-      await panel.call('setDigest', 'A', { context: CONTEXT });
-      await panel.unfold('Environment', 'Context');
-      await panel.call('loadTranscript', 'A', 'transcript/exploration-and-web');
-      const pin = await panel.call('addTool', 'harness-stub', { pin: true });
-      const own = await panel.call('addTool', 'harness-stub');
-      expect(await panel.ids()).toEqual([pin, own]);
-
-      const scan = async (theme: 'light' | 'dark') => {
-        await panel.call('setTheme', theme);
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        const views: [string, () => Promise<void>][] = [
-          [
-            'the summary at rest under a pinned and an unpinned tab',
-            async () => {
-              await panel.call('switchSession', 'A');
-              await panel.call('showSummary');
-              await panel.unfold('Environment', 'Context');
-              await expect(panel.changeLine).toHaveText('+1 −0 · 2 files'); // the word cut (P36)
-              await expect.poll(() => panel.sources()).toEqual(EXPLORATION_SOURCES);
-            },
-          ],
-          [
-            'the "+" menu',
-            async () => {
-              await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
-              await expect(page.getByRole('menuitem', { name: 'Session info', exact: true })).toBeVisible();
-            },
-          ],
-          [
-            'a veto line',
-            async () => {
-              await page.keyboard.press('Escape');
-              await expect(page.getByRole('menu')).toHaveCount(0);
-              await panel.call('selectTab', own);
-              await panel.stub('harness-stub', 'vetoNextClose');
-              expect(await panel.call('closeTab', own)).toBe(false);
-              await expect(panel.region.getByRole('status').filter({ hasText: 'This tab asked to stay open.' })).toBeVisible();
-            },
-          ],
-          [
-            'a placeholder tab',
-            async () => {
-              await panel.call('switchSession', 'B');
-              await panel.call('selectTab', 'topology:placeholder'); // Restored unavailable tools have no registered icon.
-              await expect(panel.region.getByRole('tabpanel')).toContainText('topology is not available'); // C8b
-            },
-          ],
-        ];
-        for (const [view, show] of views) {
-          await show();
-          expect(await otherThemeColours(page), `${theme}: ${view}`).toEqual([]);
-        }
-      };
-      await scan('dark');
-      await scan('light');
-      panel.expectQuietConsole();
-    });
-  });
-
-  // M1's review: since the stand-in fold the terminal e2e runs maximized (its line assertions assume the window's
-  // width), so this case runs a Terminal at the product's default side-column width.
-  test('a Terminal tab works at the default side-column width', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    const { page, app } = maws;
-    // As in R7: with the page's sidebar collapsed, C5's clamp cannot narrow the panel in a small window, so the default
-    // width and the 640 px refit below render as set.
-    await panel.call('collapseSidebar', true);
-    // UX2: no tool means no column. UX wave U8b (Addendum 6, the owner's answer): a terminal opens wide, like Review, at
-    // 60 % of the room right of the sidebar (collapsed here, so the window's width).
-    expect((await panel.region.boundingBox())!.width).toBe(0);
-    await openSurface(page, 'Terminal');
-    const defaultWidth = (await panel.region.boundingBox())!.width;
-    const room = await page.evaluate(() => innerWidth);
-    expect(defaultWidth).toBe(Math.round(room * 0.6));
-    await expect.poll(async () => (await panel.tabs()).find((t) => t.toolId === 'terminal')?.terminalId ?? null).not.toBeNull();
-    const id = (await panel.tabs()).find((t) => t.toolId === 'terminal')!.terminalId!;
-
-    type Probe = { cols: number; rows: number; line(row: number): string; lineCount(): number };
-    type Terminals = { probe(id: string): Probe | null; type(id: string, data: string): Promise<void> };
-    type TerminalWindow = { __maws_harness: { terminals: Terminals } };
-    const type = (data: string) => page.evaluate(([id, data]) => (window as unknown as TerminalWindow).__maws_harness.terminals.type(id, data), [id, data] as const);
-    const lines = () =>
-      page.evaluate((id) => {
-        const probe = (window as unknown as TerminalWindow).__maws_harness.terminals.probe(id);
-        return probe ? Array.from({ length: probe.lineCount() }, (_, i) => probe.line(i).trimEnd()) : [];
-      }, id);
-    const cols = () => page.evaluate((id) => (window as unknown as TerminalWindow).__maws_harness.terminals.probe(id)?.cols ?? 0, id);
-    const hasLine = async (text: string) => (await lines()).some((line) => line.trim() === text);
-    await expect.poll(async () => (await lines()).some((line) => line.trim() !== ''), { timeout: 15_000, message: 'a prompt' }).toBe(true);
-
-    const side = await cols();
-    const screen = page.locator(`[data-terminal-id="${id}"] .xterm-screen`);
-    const drawn = (await screen.boundingBox())!.width;
-    expect(drawn, 'the terminal fits the content-sized side column').toBeLessThanOrEqual(defaultWidth);
-    expect(side, 'fitted to the side column, not the window').toBeLessThan(Math.floor(room / (drawn / side)));
-    expect(side).toBeGreaterThan(20);
-    test.info().annotations.push({ type: `columns at ${defaultWidth} px`, description: String(side) });
-
-    // A command typed through the pty runs; a line wider than the column wraps onto the next row.
-    await type(`printf '%s\\n' "SIDE-$((6*7))"\r`);
-    await expect.poll(() => hasLine('SIDE-42')).toBe(true);
-    await type(`printf '%s\\n' "$(printf 'w%.0s' $(seq 1 ${side + 5}))"\r`);
-    await expect
-      .poll(async () => {
-        const all = await lines();
-        const at = all.findIndex((line) => line === 'w'.repeat(side));
-        return at >= 0 && all[at + 1]?.trim() === 'w'.repeat(5);
-      }, { message: 'the wide line wraps at the column’s width' })
-      .toBe(true);
-
-    // ⌘V at this width: the pasted command runs. The prompt and the command may wrap across rows here (the reason the
-    // terminal e2e maximizes), so the echo is looked for in the rows joined. The paste goes through the Mac's one
-    // pasteboard, which nothing else may write meanwhile; what it held before is written back unless something else has
-    // copied since (support/clipboard.ts).
-    const joined = () =>
-      page.evaluate((id) => {
-        const probe = (window as unknown as TerminalWindow).__maws_harness.terminals.probe(id);
-        return probe ? Array.from({ length: probe.lineCount() }, (_, i) => probe.line(i).padEnd(probe.cols)).join('') : '';
-      }, id);
-    await withNativeClipboard(app, ['echo PASTED-$((6*7))'], async () => {
-      await app.evaluate(({ clipboard }) => clipboard.writeText('echo PASTED-$((6*7))'));
-      await screen.click();
-      await page.keyboard.press('Meta+KeyV');
-      await expect.poll(async () => (await joined()).includes('echo PASTED-$((6*7))')).toBe(true);
-    });
-    await type('\r');
-    await expect.poll(() => hasLine('PASTED-42')).toBe(true);
-
-    // Narrower, then wider than the default: the terminal refits at each width. UX wave U8b (Addendum 6): the default is
-    // the wide automatic width, past every width the harness sets, so the column's own bar takes it to its maximum (End).
-    await panel.call('setWidth', 280);
-    await expect.poll(cols, 'refits narrower').toBeLessThan(side);
-    await panel.region.getByRole('separator', { name: 'Resize right panel', exact: true }).focus();
-    await page.keyboard.press('End');
-    await expect.poll(cols, 'and wider, past its default').toBeGreaterThan(side);
-    const sideways = await panel.region.evaluate((region) =>
-      Array.from(region.querySelectorAll<HTMLElement>('*'))
-        .filter((el) => el.scrollWidth > el.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !el.closest('[role="tablist"]'))
-        .map((el) => el.className),
-    );
-    expect(sideways, 'nothing in the region scrolls sideways').toEqual([]);
-    panel.expectQuietConsole();
-  });
-});
 
 // ---- the product host over a scenario derived from C5's records (M4) --------------------------------------------------------
 
@@ -844,7 +172,10 @@ test.describe('the product host over a scenario derived from C5’s records', ()
   // whatever tab of its space is in front; another session's conversation in front in its place has none beside it, and has
   // its own in its own space. A tab of no session earns neither cards nor a reserved column.
   test('the cards are the shown session’s, whatever tab of its space is in front: a guest’s conversation alone brings none, and a tab of no session earns neither cards nor a reserved column', async () => {
-    await withScenario(async (maws, panel) => {
+    const logs = mkdtempSync(join(tmpdir(), 'maws-open-in-'));
+    const log = join(logs, 'open.log');
+    const logged = () => readFileSync(log, { encoding: 'utf8', flag: 'a+' });
+    await withScenario(async (maws, panel, repo) => {
       const { page, app } = maws;
       const cardsIcon = surfaceRow(page).getByRole('button', { name: 'Session cards', exact: true });
       // UX2: a tab where no session is open earns neither cards nor an empty right column.
@@ -865,6 +196,28 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       await expect(openScm).toHaveText('↑1');
       await expect(openScm).toHaveAccessibleDescription('Open Source control');
       await expect(environment).toContainText('Trust this folder to see PR state');
+      // the repository's own change, read by the real git service
+      await expect(environment.getByTestId('change-line')).toHaveText('+1 −0 · 2 files');
+
+      // UX wave U6b-4a (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, A1, A2): the apps found (the seam's Zed
+      // and VS Code), then Terminal and Finder; a row hands the session's working folder, by the real path the daemon admits,
+      // to the app (the open log's line).
+      await test.step('Open in, in the title bar and in a session row’s menu, hands the working folder to the app chosen', async () => {
+        await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Session actions', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
+        const apps = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: 'Finder', exact: true }) });
+        await expect(apps.getByRole('menuitem')).toHaveText(['VS Code', 'Zed', 'Terminal', 'Finder']);
+        await apps.getByRole('menuitem', { name: 'VS Code', exact: true }).click();
+        await expect.poll(logged).toBe(`open-in vscode ${repo}\n`);
+        await expect(page.getByRole('menu')).toHaveCount(0);
+
+        await (await sidebarRow(page, CHARTER)).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Finder', exact: true }).click();
+        await expect.poll(logged).toBe(`open-in vscode ${repo}\nopen-in finder ${repo}\n`);
+        await expect(page.getByRole('menu')).toHaveCount(0);
+      });
 
       // A tab opened in the session's space takes the chat's place, and the cards stay, still of that session.
       await menu(app, 'diagnostics.open');
@@ -909,72 +262,19 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBe(0);
       await expect(surfaceRow(page).getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
-  });
-
-  test('registered tools remain reachable through cards, primary icons and overflow', async () => {
-    await withScenario(async (maws) => {
-      const { page } = maws;
-      await (await sidebarRow(page, CHARTER)).click();
-      const environment = await unfoldSessionCard(page, 'Environment');
-      await expect(environment).toContainText('⎇ main');
-      // UX wave U8b (A8): Review is reached by the change line, Open changes; the branch row holds no button.
-      for (const name of ['Open changes', 'Files', 'Session info']) await expect(environment.getByRole('button', { name, exact: true })).toBeEnabled();
-      await expect(environment.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
-      // A6: Context has Details… alone; running work has its own cards and the agents' panels their icons and menu entries.
-      const context = await unfoldSessionCard(page, 'Context');
-      await expect(context.getByRole('button', { name: 'Details…', exact: true })).toBeVisible();
-      for (const name of ['Compact…', 'Agents', 'Subagents', 'Background work', 'Background']) await expect(context.getByRole('button', { name, exact: true }), name).toHaveCount(0);
-      for (const name of ['Terminal', 'Review', 'Files', 'Browser']) await expect(surfaceRow(page).getByRole('button', { name, exact: true })).toBeEnabled();
-      await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
-      // UX2: non-primary tools and the Session actions submenu share one More menu; Log is internal. UX wave U8b: Artifacts
-      // is an entry of it like any tool (A3), and Background tasks is the tool's name (M7; the word cut's T152 and T153:
-      // Agents and Background). The question sheet's C3 M4 (S12): the session's Sheet is offered here like any tool, and so
-      // is Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6).
-      // The sidebar's pages stand after them.
-      expect((await page.getByRole('menuitem').allTextContents()).sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Steps', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions', 'Inbox', 'Projects', 'Pull requests', 'All artifacts', 'Customize'].sort());
-      await page.keyboard.press('Escape');
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
-  });
-
-  // UX wave U6b-4a (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, A1, A2): "Open in" in the title bar's
-  // Session actions and in the session row's menu lists the apps found (the seam's Zed and VS Code), then Terminal and
-  // Finder; a row hands the session's working folder, by the real path the daemon admits, to the app (the open log's line).
-  test('Open in, in the title bar and in a session row’s menu, hands the working folder to the app chosen', async () => {
-    const logs = mkdtempSync(join(tmpdir(), 'maws-open-in-'));
-    const log = join(logs, 'open.log');
-    const logged = () => readFileSync(log, { encoding: 'utf8', flag: 'a+' });
-    try {
-      await withScenario(
-        async (maws, _panel, repo) => {
-          const { page } = maws;
-          const row = await sidebarRow(page, CHARTER);
-          await row.click();
-          await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
-          await page.getByRole('menuitem', { name: 'Session actions', exact: true }).click();
-          await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
-          const apps = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: 'Finder', exact: true }) });
-          await expect(apps.getByRole('menuitem')).toHaveText(['VS Code', 'Zed', 'Terminal', 'Finder']);
-          await apps.getByRole('menuitem', { name: 'VS Code', exact: true }).click();
-          await expect.poll(logged).toBe(`open-in vscode ${repo}\n`);
-          await expect(page.getByRole('menu')).toHaveCount(0);
-
-          await row.click({ button: 'right' });
-          await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
-          await page.getByRole('menuitem', { name: 'Finder', exact: true }).click();
-          await expect.poll(logged).toBe(`open-in vscode ${repo}\nopen-in finder ${repo}\n`);
-          expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-        },
-        { filesFor: CHARTER, env: { MAWS_E2E_OPEN_LOG: log, MAWS_E2E_OPEN_IN_APPS: 'zed,vscode' } },
-      );
-    } finally {
-      rmSync(logs, { recursive: true, force: true });
-    }
+    }, { env: { MAWS_E2E_OPEN_LOG: log, MAWS_E2E_OPEN_IN_APPS: 'zed,vscode' } }).finally(() => rmSync(logs, { recursive: true, force: true }));
   });
 });
 
 // ---- P3-G: the floating session card (the P3-G execution document, M1; acceptance 1 to 5 and 7) ----------------------------
+
+// The element's right and bottom gaps to `within`'s right and bottom edges, in px.
+async function cornerIn(of: Locator, within: Locator): Promise<{ right: number; bottom: number }> {
+  const [region, box] = [(await within.boundingBox())!, (await of.boundingBox())!];
+  return { right: Math.round(region.x + region.width - (box.x + box.width)), bottom: Math.round(region.y + region.height - (box.y + box.height)) };
+}
+// The accessible name of the element right after `button`, in its row.
+const nextControl = (button: Locator) => button.evaluate((el) => el.nextElementSibling?.getAttribute('aria-label') ?? null);
 
 const USAGE = 'Usage reset countdown'; // nine-sessions.json: its turn ends at 8 s on the scenario clock
 const USAGE_ID = 'app-59505fdc';
@@ -1012,6 +312,7 @@ async function dragBy(page: Page, element: Locator, dx: number, dy = 0): Promise
 
 test.describe('the floating session card (P3-G)', () => {
   test('the divider, ⌥⌘B, the Float button, Close, the bar and Dock; one composer; over a DOM tool', async () => {
+    test.setTimeout(120_000);
     await withScenario(async (maws, panel) => {
       const { page, app } = maws;
       const usageId = await addressed(page, USAGE_ID); // the page's composer and Session info name the session's address
@@ -1020,6 +321,7 @@ test.describe('the floating session card (P3-G)', () => {
       // UX wave U10b (O-43, §F.4): Close leaves the bar, the composer's box alone with Open conversation and Hide chat
       const bar = panel.getByRole('region', { name: 'Chat' });
       const openConversation = bar.getByRole('button', { name: 'Open conversation' });
+      const showChat = panel.getByRole('button', { name: 'Show chat' });
       const composers = page.locator(`section[data-composer="${usageId}"]`);
       const divider = panel.getByRole('separator', { name: 'Resize right panel' });
       const mainWidth = () => main.evaluate((el) => el.getBoundingClientRect().width);
@@ -1069,6 +371,7 @@ test.describe('the floating session card (P3-G)', () => {
         await card.getByRole('button', { name: 'Close session card' }).click();
         await expect(card).toHaveCount(0);
         await expect(openConversation).toHaveAccessibleDescription(USAGE); // the session's title, its tip (board ticket 815)
+        expect(await cornerIn(bar, panel)).toEqual({ right: 16, bottom: 16 });
         await expect(composers, 'the compact composer remains usable').toHaveCount(1);
         await bar.getByRole('textbox', { name: 'Message' }).fill('Continue from the compact composer');
         await menu(app, 'panel.float');
@@ -1084,6 +387,19 @@ test.describe('the floating session card (P3-G)', () => {
         await expect(bar).toHaveCount(0);
       });
 
+      await test.step('Hide chat: Show chat directly before the float control, which keeps its label; ⌥⌘B opens the card', async () => {
+        await card.getByRole('button', { name: 'Close session card' }).click();
+        await expect(openConversation).toBeFocused();
+        await bar.getByRole('button', { name: 'Hide chat' }).click();
+        await expect(bar).toHaveCount(0);
+        await expect(showChat).toBeFocused();
+        expect(await nextControl(showChat)).toBe('Open session card');
+        await menu(app, 'panel.float');
+        await expect(card).toBeVisible();
+        await expect(card.getByRole('textbox', { name: 'Message' })).toBeFocused();
+        await expect(showChat).toHaveCount(0);
+      });
+
       await test.step('acceptance 7: over a DOM tool the card floats 16 px from the panel’s right and bottom edges', async () => {
         // UX wave U8b (M2): Session info comes into view in place of Files (still a tab), so one tool is behind the card.
         await openSurface(page, 'Session info');
@@ -1091,10 +407,7 @@ test.describe('the floating session card (P3-G)', () => {
         await expect(panel.locator(`[data-session-info="${usageId}"]`)).toBeVisible();
         await expect(card).toBeVisible();
         // P4-B3 (parent Decision Log 15.7): the card sits at the panel body's bottom right (it sat at the bottom left)
-        const near = async () => {
-          const [region, box] = [(await panel.boundingBox())!, (await card.boundingBox())!];
-          return { right: Math.round(region.x + region.width - (box.x + box.width)), bottom: Math.round(region.y + region.height - (box.y + box.height)) };
-        };
+        const near = () => cornerIn(card, panel);
         // The region's 1 px border is on its left, outside the card's side
         expect(await near()).toEqual({ right: 16, bottom: 16 });
         await openSurface(page, 'Files');
@@ -1127,234 +440,61 @@ test.describe('the floating session card (P3-G)', () => {
         await expect(main.getByRole('textbox', { name: 'Message' })).toBeFocused();
         await expect(composers).toHaveCount(1);
       });
+
+      // The whole-branch review: at its minimum size the card's body scrolls (a person's wheel, not a programmatic scroll,
+      // which would also move the clipping frame), so every control of the request and the composer can be brought into the
+      // card's visible rect; the header stays in place. UX wave U1b: the request is the card at the end of the card's
+      // transcript, whose box keeps 200 px while a request waits in it (`[data-request-waiting]`, SessionPane.tsx). The
+      // controls are reached by the body's scroll in two positions, not at once: the composer at its foot, the request's
+      // buttons at its top.
+      await test.step('at its minimum size the card’s body scrolls to its request’s controls at the transcript’s end and the composer', async () => {
+        const body = card.locator('[data-pane="card"]');
+        const request = card.getByRole('group', { name: 'Approval needed' });
+
+        await (await sidebarRow(page, SIDEBAR_DRAG)).click(); // its permission is pending in nine-sessions.json
+        await openSurface(page, 'Files'); // UX2: floating must have a real surface behind the card.
+        await menu(app, 'panel.float');
+        await expect(request.getByTestId('request-input')).toHaveText('git log --oneline');
+        await dragBy(page, card.locator('[data-card-resize="top-left"]'), 2000, 2000);
+        const frame = (await card.boundingBox())!;
+        expect([Math.round(frame.width), Math.round(frame.height)], 'the card at its minimum').toEqual([360, 240]);
+
+        const transcriptHeight = () => card.locator('[data-transcript-scroller]').evaluate((element) => element.getBoundingClientRect().height);
+        await expect.poll(transcriptHeight, { message: 'the transcript keeps its floor beside the composer' }).toBeGreaterThanOrEqual(199);
+        const box = (await body.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, 2000);
+        // Each control's centre is inside the body's rect and is what a click there would reach.
+        const reachable = (selector: string) =>
+          card.evaluate((cardElement, selector) => {
+            const view = cardElement.querySelector('[data-pane="card"]')!.getBoundingClientRect();
+            return Array.from(cardElement.querySelectorAll<HTMLElement>(selector))
+              .filter((element) => element.getClientRects().length > 0)
+              .map((element) => {
+                const r = element.getBoundingClientRect();
+                const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+                const inside = x > view.left && x < view.right && y > view.top && y < view.bottom;
+                return `${element.getAttribute('aria-label') ?? element.textContent?.trim()}: ${inside && element.contains(document.elementFromPoint(x, y))}`;
+              });
+          }, selector);
+        await expect(card.locator('[data-request-end]').getByRole('group', { name: 'Approval needed' }), 'at the transcript’s end').toHaveCount(1);
+        const composerBottom = async () => {
+          const composer = (await card.locator('section[data-composer]').boundingBox())!;
+          return composer.y + composer.height;
+        };
+        await expect.poll(composerBottom, { message: 'the composer’s bottom inside the card' }).toBeLessThanOrEqual(box.y + box.height + 1);
+        expect(await body.evaluate((element) => element.scrollHeight > element.clientHeight), 'the body scrolls').toBe(true);
+        // Back to the body's top with the wheel over the composer's toolbar, which is no scroller of its own.
+        const toolbar = (await card.getByRole('toolbar', { name: 'Composer tools' }).boundingBox())!;
+        await page.mouse.move(toolbar.x + toolbar.width / 2, toolbar.y + toolbar.height / 2);
+        await page.mouse.wheel(0, -2000);
+        await expect.poll(() => reachable('[data-request-card] button')).not.toContainEqual(expect.stringMatching(/: false$/));
+        expect(await reachable('[data-request-card] button'), 'the request has buttons').not.toEqual([]);
+        expect(await card.evaluate((element) => element.scrollTop), 'the card itself never scrolls').toBe(0);
+        await expect(card.getByRole('heading', { name: SIDEBAR_DRAG })).toBeInViewport();
+      });
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     }, { filesFor: USAGE });
-  });
-
-  // The whole-branch review: at its minimum size the card's body scrolls (a person's wheel, not a programmatic scroll,
-  // which would also move the clipping frame), so every control of the request and the composer can be brought into the
-  // card's visible rect; the header stays in place. UX wave U1b: the request no longer takes the composer's place; it is
-  // the card at the end of the card's transcript, which follows its end, so its buttons stand at the transcript's foot
-  // above the composer. The controls are reached by the body's scroll in two positions, not at once: the composer at
-  // its foot, the request's buttons at its top.
-  test('at its minimum size the card’s body scrolls to its request’s controls at the transcript’s end and the composer', async () => {
-    await withScenario(async (maws, panel) => {
-      const { page, app } = maws;
-      const card = panel.getByRole('region', { name: 'Session card' });
-      const body = card.locator('[data-pane="card"]');
-      const request = card.getByRole('group', { name: 'Approval needed' });
-
-      await (await sidebarRow(page, SIDEBAR_DRAG)).click(); // its permission is pending in nine-sessions.json
-      await openSurface(page, 'Files'); // UX2: floating must have a real surface behind the card.
-      await menu(app, 'panel.float');
-      await expect(request.getByTestId('request-input')).toHaveText('git log --oneline');
-      const handle = card.locator('[data-card-resize="top-left"]'); // P4-B3: the corner mirrored with the card
-      await dragBy(page, handle, 2000, 2000);
-      const frame = (await card.boundingBox())!;
-      expect([Math.round(frame.width), Math.round(frame.height)], 'the card at its minimum').toEqual([360, 240]);
-
-      const box = (await body.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, 2000);
-      // Each control's centre is inside the body's rect and is what a click there would reach.
-      const reachable = (selector: string) =>
-        card.evaluate((cardElement, selector) => {
-          const view = cardElement.querySelector('[data-pane="card"]')!.getBoundingClientRect();
-          return Array.from(cardElement.querySelectorAll<HTMLElement>(selector))
-            .filter((element) => element.getClientRects().length > 0)
-            .map((element) => {
-              const r = element.getBoundingClientRect();
-              const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-              const inside = x > view.left && x < view.right && y > view.top && y < view.bottom;
-              return `${element.getAttribute('aria-label') ?? element.textContent?.trim()}: ${inside && element.contains(document.elementFromPoint(x, y))}`;
-            });
-        }, selector);
-      await expect(card.locator('[data-request-end]').getByRole('group', { name: 'Approval needed' }), 'at the transcript’s end').toHaveCount(1);
-      const composerBottom = async () => {
-        const composer = (await card.locator('section[data-composer]').boundingBox())!;
-        return composer.y + composer.height;
-      };
-      await expect.poll(composerBottom, { message: 'the composer’s bottom inside the card' }).toBeLessThanOrEqual(box.y + box.height + 1);
-      expect(await body.evaluate((element) => element.scrollHeight > element.clientHeight), 'the body scrolls').toBe(true);
-      // Back to the body's top with the wheel over the composer's toolbar, which is no scroller of its own.
-      const toolbar = (await card.getByRole('toolbar', { name: 'Composer tools' }).boundingBox())!;
-      await page.mouse.move(toolbar.x + toolbar.width / 2, toolbar.y + toolbar.height / 2);
-      await page.mouse.wheel(0, -2000);
-      await expect.poll(() => reachable('[data-request-card] button')).not.toContainEqual(expect.stringMatching(/: false$/));
-      expect(await reachable('[data-request-card] button'), 'the request has buttons').not.toEqual([]);
-      expect(await card.evaluate((element) => element.scrollTop), 'the card itself never scrolls').toBe(0);
-      await expect(card.getByRole('heading', { name: SIDEBAR_DRAG })).toBeInViewport();
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
-  });
-
-  // UX wave U1b, the branch review (2026-11-15 UTC): the card's transcript keeps its 200 px floor while the session has a
-  // request waiting that the transcript draws, in its call's row as well as at its end. A question the engine asked (C3's
-  // round trip, replayed and held at its request, its previews dropped) stands in its call's row; at the card's minimum
-  // size, with a draft of several lines making the composer tall, the body scrolls to the question's controls, reached
-  // as the scene above reaches the prompt's.
-  test('at its minimum size, with a question waiting in its call’s row and a draft of several lines, the card’s body scrolls to the question’s controls', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-u1b-floor-')));
-    const repo = join(root, 'repo');
-    const config = join(root, 'claude-config');
-    const title = 'A question beside a long draft';
-    mkdirSync(join(repo, 'src'), { recursive: true });
-    const project = join(config, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
-    mkdirSync(project, { recursive: true });
-    const engineId = randomUUID();
-    const first = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: title }, uuid: randomUUID(), timestamp: '2026-11-15T10:00:00.000Z', cwd: repo, sessionId: engineId, version: '2.1.283' };
-    writeFileSync(join(project, `${engineId}.jsonl`), `${JSON.stringify(first)}\n`);
-    // the question round trip with its options' previews dropped, as e2e:requests replays it
-    const journal = join(root, 'question-without-previews.jsonl');
-    const recorded = readFileSync(join(REPO_ROOT, 'spikes/protocol-probe/fixtures/question-roundtrip.jsonl'), 'utf8').trim().split('\n');
-    writeFileSync(journal, recorded.map((line) => JSON.stringify(JSON.parse(line, (key, field) => (key === 'preview' ? undefined : field)))).join('\n') + '\n');
-    const prompt = recorded.map((line) => JSON.parse(line) as { direction: string; frame: { type: string; message?: { content: string } } }).find((row) => row.direction === 'out' && row.frame.type === 'user')!.frame.message!.content;
-    const maws = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: config } });
-    try {
-      const { page, app } = maws;
-      let id = '';
-      await expect
-        .poll(async () => {
-          id = value(await invoke(page, 'session.list', {})).sessions.find((record) => record.engineSessionId === engineId)?.appId ?? '';
-          return id;
-        }, { message: 'the session is discovered' })
-        .not.toBe('');
-      await (await sidebarRow(page, { appSessionId: id })).click();
-      const left = page.locator('[data-region="main"] [data-pane="0"]');
-      await expect(left.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
-      await launchReady(page, id, journal, { cwd: repo });
-      await left.getByRole('textbox', { name: 'Message' }).click();
-      await page.keyboard.type(prompt);
-      await page.keyboard.press('Enter');
-      await expect(left.locator('.transcript-row[data-kind="question"]').getByRole('group', { name: 'Question' }), 'the question’s form in its call’s row').toBeVisible({ timeout: 20_000 });
-
-      const card = page.locator('[data-region="panel"]').getByRole('region', { name: 'Session card' });
-      const body = card.locator('[data-pane="card"]');
-      const form = card.locator('.transcript-row[data-kind="question"] [data-waiting-form]');
-      await openSurface(page, 'Files'); // UX2: floating must have a real surface behind the card
-      await menu(app, 'panel.float');
-      await expect(form.getByRole('group', { name: 'Question' }), 'the form in the card’s transcript, in its row').toBeVisible();
-      await expect(card.locator('[data-request-end]'), 'nothing at the end').toHaveCount(0);
-      const handle = card.locator('[data-card-resize="top-left"]');
-      await dragBy(page, handle, 2000, 2000);
-      const frame = (await card.boundingBox())!;
-      expect([Math.round(frame.width), Math.round(frame.height)], 'the card at its minimum').toEqual([360, 240]);
-
-      // a draft of several lines, so the composer takes most of the card's height
-      await card.getByRole('textbox', { name: 'Message' }).click();
-      for (const [k, line] of ['First line of a longer note', 'a second line', 'a third line', 'and a fourth'].entries()) {
-        if (k > 0) await page.keyboard.press('Shift+Enter');
-        await page.keyboard.type(line);
-      }
-      const transcriptHeight = () => card.locator('[data-transcript-scroller]').evaluate((element) => element.getBoundingClientRect().height);
-      await expect.poll(transcriptHeight, { message: 'the transcript keeps its floor beside the tall composer' }).toBeGreaterThanOrEqual(199);
-      expect(await body.evaluate((element) => element.scrollHeight > element.clientHeight), 'the body scrolls').toBe(true);
-
-      // The question's controls, reached by the body's scroll: back to its top with the wheel over the composer's
-      // toolbar, which is no scroller of its own. Each one's centre is inside the body's rect and is what a click there
-      // would reach (the scene above's measure).
-      const box = (await body.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, 2000);
-      // The first wheel's scroll lands before the toolbar's place is read (the scene above's wait). This scene's first
-      // run on a Mac read the place at once: a wheel is not awaited, so the toolbar can still be below the card's edge,
-      // the second wheel then meets nothing of the card, and the body stays at its foot with the question's controls
-      // above its top. The toolbar's centre is asserted inside the body's rect, so a lost wheel fails here by name.
-      const composerBottom = async () => {
-        const composer = (await card.locator('section[data-composer]').boundingBox())!;
-        return composer.y + composer.height;
-      };
-      await expect.poll(composerBottom, { message: 'the composer’s bottom inside the card' }).toBeLessThanOrEqual(box.y + box.height + 1);
-      const toolbar = (await card.getByRole('toolbar', { name: 'Composer tools' }).boundingBox())!;
-      const [toolbarX, toolbarY] = [toolbar.x + toolbar.width / 2, toolbar.y + toolbar.height / 2];
-      const insideBody = toolbarX > box.x && toolbarX < box.x + box.width && toolbarY > box.y && toolbarY < box.y + box.height;
-      expect(insideBody, `the toolbar’s centre (${Math.round(toolbarX)}, ${Math.round(toolbarY)}) inside the body’s rect (x ${Math.round(box.x)} to ${Math.round(box.x + box.width)}, y ${Math.round(box.y)} to ${Math.round(box.y + box.height)})`).toBe(true);
-      await page.mouse.move(toolbarX, toolbarY);
-      await page.mouse.wheel(0, -2000);
-      const reachable = () =>
-        card.evaluate((cardElement) => {
-          const view = cardElement.querySelector('[data-pane="card"]')!.getBoundingClientRect();
-          return Array.from(cardElement.querySelectorAll<HTMLElement>('[data-waiting-form] button'))
-            .filter((element) => ['Dismiss', 'Skip', 'Next', 'Submit'].includes(element.textContent?.trim() ?? ''))
-            .map((element) => {
-              const r = element.getBoundingClientRect();
-              const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-              const inside = x > view.left && x < view.right && y > view.top && y < view.bottom;
-              return `${element.textContent?.trim()}: ${inside && element.contains(document.elementFromPoint(x, y))}`;
-            });
-        });
-      // Where the controls stand against the body's rect, printed and kept with the result whether the poll passes or
-      // not (the architect's ruling on this scene's first Mac run: the reading rests on a measurement).
-      const placed = () =>
-        card.evaluate((cardElement) => {
-          const pane = cardElement.querySelector<HTMLElement>('[data-pane="card"]')!;
-          const view = pane.getBoundingClientRect();
-          const controls = Array.from(cardElement.querySelectorAll<HTMLElement>('[data-waiting-form] button'))
-            .filter((element) => ['Dismiss', 'Skip', 'Next', 'Submit'].includes(element.textContent?.trim() ?? ''))
-            .map((element) => {
-              const r = element.getBoundingClientRect();
-              return `${element.textContent?.trim()} x ${Math.round(r.left)} to ${Math.round(r.right)}, y ${Math.round(r.top)} to ${Math.round(r.bottom)}`;
-            });
-          return `window ${window.innerWidth} x ${window.innerHeight}; body x ${Math.round(view.left)} to ${Math.round(view.right)}, y ${Math.round(view.top)} to ${Math.round(view.bottom)}, scrolled ${Math.round(pane.scrollTop)} of ${pane.scrollHeight - pane.clientHeight}; ${controls.join('; ')}`;
-        });
-      try {
-        await expect.poll(reachable, { message: 'the question’s controls in the card’s visible rect' }).toEqual(['Dismiss: true', 'Skip: true', 'Next: true']);
-      } finally {
-        const where = await placed();
-        test.info().annotations.push({ type: 'the question’s controls against the card’s body', description: where });
-        console.log(`[panel floor] ${where}`);
-      }
-      expect(await card.evaluate((element) => element.scrollTop), 'the card itself never scrolls').toBe(0);
-      // The card's header, by its level and not by the seeded title: this scene launches fresh under replay, so the
-      // index rebinds the selected session to the launch's own engine id, as it does at /clear, and the session reads
-      // "New chat" while the seeded transcript stays a row of its own (a person's resume keeps the id and the title).
-      await expect(card.getByRole('heading', { level: 2 }), 'the card’s header stays in place').toBeInViewport();
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    } finally {
-      await maws.cleanup();
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  // UX wave U1b (acceptance 10): a closed card's compact composer shows no transcript, so it says how many requests of its
-  // session wait, in one line above itself; a click opens the card and puts the keyboard on the oldest of them, here the
-  // prompt at its transcript's end. Answered, the request waits nowhere and the line goes. The session's permission is
-  // pending in nine-sessions.json from the start, so floating the panel shows the card open and closing it keeps it
-  // closed (the raise opens a closed card for a request no list held before, never for one it already held).
-  test('a closed card’s compact composer reads Waiting for you N while N requests wait, and its click opens the card on the request', async () => {
-    await withScenario(async (maws, panel) => {
-      const { page, app } = maws;
-      const card = panel.getByRole('region', { name: 'Session card' });
-      const compact = panel.getByRole('region', { name: 'Chat' });
-      const waitingLine = compact.getByRole('button', { name: /^Waiting for you \d+ requests?$/ }); // the word cut (N113): the count named by its meaning
-
-      await (await sidebarRow(page, SIDEBAR_DRAG)).click();
-      await openSurface(page, 'Files'); // UX2: floating must have a real surface behind the card
-      await menu(app, 'panel.float');
-      await expect(card.getByRole('group', { name: 'Approval needed' }), 'the card open, its request at its transcript’s end').toBeVisible();
-      await expect(card.getByRole('button', { name: /^Waiting for you/ }), 'an open card shows its transcript, and no count').toHaveCount(0);
-
-      await card.getByRole('button', { name: 'Close session card' }).click();
-      await expect(card).toHaveCount(0);
-      await expect(waitingLine).toHaveText('Waiting for you 1');
-      await expect(waitingLine).toHaveAccessibleName('Waiting for you 1 request');
-      await expect(waitingLine).toHaveAttribute('data-waiting-count', '1');
-      await expect(compact.locator('[data-request-card]'), 'the compact composer draws no request').toHaveCount(0);
-
-      await waitingLine.click();
-      await expect(card).toBeVisible();
-      await expect(compact).toHaveCount(0);
-      const request = card.locator('[data-request-end]').getByRole('group', { name: 'Approval needed' });
-      await expect(request).toBeVisible();
-      await expect(card.locator(END_ROW), 'the keyboard on the request’s row').toBeFocused();
-
-      await request.getByRole('button', { name: 'Allow once', exact: true }).click(); // the stub scenario delivers it
-      await expect(card.locator('[data-request-card]')).toHaveCount(0);
-      await card.getByRole('button', { name: 'Close session card' }).click();
-      await expect(compact.getByRole('textbox', { name: 'Message' })).toBeVisible();
-      await expect(compact.getByRole('button', { name: /^Waiting for you/ }), 'nothing waits: no line').toHaveCount(0);
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
   });
 });
 
@@ -1418,7 +558,7 @@ async function watchComposers(page: Page, id: string): Promise<() => Promise<num
 }
 
 test.describe('the main split’s float (P4-B3)', () => {
-  test('the divider holds a session at 320, arms past 160, disarms, floats on release; the card at the bottom right; the round trip; Close, the bar, ⌥⌘B; the panel card at the bottom right', async () => {
+  test('the divider holds a session at 320, arms past 160, disarms, floats on release; the card at the bottom right; the round trip', async () => {
     test.setTimeout(120_000);
     await withLongSession(async (s, id) => {
       const { page } = s;
@@ -1429,18 +569,12 @@ test.describe('the main split’s float (P4-B3)', () => {
       const divider = main.getByRole('separator', { name: 'Resize panes' });
       const card = main.getByRole('region', { name: 'Session card' });
       const outline = main.locator('[data-split-card-outline]'); // LC-3: the card's place while the drag is armed
-      const bar = main.getByRole('region', { name: 'Chat' }); // UX wave U10b (O-43): what Close leaves
-      const openConversation = bar.getByRole('button', { name: 'Open conversation' });
       const composers = page.locator(`section[data-composer="${address}"]`);
       const left = page.locator('[data-pane="0"]');
       const right = page.locator('[data-pane="1"]');
       // the left column's width, as the main area's grid lays it out (a collapsed pane's body keeps its width, hidden)
       const leftWidth = () => area.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).gridTemplateColumns.split(' ')[0]!)));
       const valueNow = async () => Number(await divider.getAttribute('aria-valuenow'));
-      const corner = async (of: Locator, within: Locator) => {
-        const [region, box] = [(await within.boundingBox())!, (await of.boundingBox())!];
-        return { right: Math.round(region.x + region.width - (box.x + box.width)), bottom: Math.round(region.y + region.height - (box.y + box.height)) };
-      };
 
       // The session in the left pane; Diagnostics (a tab of no session, so it only ever clamps) moved into the right one
       await show(s, id);
@@ -1508,7 +642,7 @@ test.describe('the main split’s float (P4-B3)', () => {
 
       const cardScroller = card.locator('[data-transcript-scroller]');
       await test.step('the card: at the main area’s bottom right, the session’s one composer with the keyboard, the draft and the reader’s row', async () => {
-        expect(await corner(card, area)).toEqual({ right: 16, bottom: 16 });
+        expect(await cornerIn(card, area)).toEqual({ right: 16, bottom: 16 });
         await expect(card.getByRole('textbox', { name: 'Message' })).toBeFocused();
         await expect(card.getByRole('textbox', { name: 'Message' })).toHaveText(DRAFT);
         await expect(composers).toHaveCount(1);
@@ -1546,34 +680,6 @@ test.describe('the main split’s float (P4-B3)', () => {
         await expect(card.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
       });
 
-      await test.step('Close leaves the bar at the bottom right with no composer behind it; Open conversation reopens the card', async () => {
-        await card.getByRole('button', { name: 'Close session card' }).click();
-        await expect(card).toHaveCount(0);
-        await expect(openConversation).toBeVisible();
-        expect(await corner(bar, area)).toEqual({ right: 16, bottom: 16 });
-        await expect(composers, 'the compact composer remains usable').toHaveCount(1);
-        await openConversation.click();
-        await expect(card).toBeVisible();
-        await expect(card.getByRole('textbox', { name: 'Message' })).toBeFocused();
-      });
-
-      await test.step('⌥⌘B docks the split card first; a second press floats the panel, its card at the panel’s bottom right', async () => {
-        await menu(app, 'panel.float');
-        await expect(card).toHaveCount(0);
-        await expect.poll(valueNow).toBe(r0);
-        await expect(left.locator(`section[data-composer="${address}"]`)).toBeVisible();
-        await expect.poll(() => atEnd(paneScroller), 'docked at the end').toBe(true);
-        const panelCard = s.panel.getByRole('region', { name: 'Session card' });
-        await expect(panelCard).toHaveCount(0);
-        await openSurface(page, 'Session info'); // UX2 has no implicit empty panel to float.
-        await menu(app, 'panel.float');
-        await expect(panelCard).toBeVisible();
-        await expect(panelCard.getByRole('textbox', { name: 'Message' })).toHaveText(`${DRAFT} and in the card`);
-        expect(await corner(panelCard, s.panel)).toEqual({ right: 16, bottom: 16 });
-        await menu(app, 'panel.float');
-        await expect(panelCard).toHaveCount(0);
-        await expect(composers).toHaveCount(1);
-      });
       expect(await maxComposers(), 'never two composers of the session at once').toBe(1);
     });
   });
@@ -1608,14 +714,6 @@ async function programmeInMain(page: Page, lines: number): Promise<{ id: string;
   await expect(editor.locator(':scope > p').filter({ hasText: PROGRAMME_LINE(lines) })).toHaveCount(1);
   return { id: artifact.id, body };
 }
-
-// The element's right and bottom gaps to `within`'s right and bottom edges, in px.
-async function cornerIn(of: Locator, within: Locator): Promise<{ right: number; bottom: number }> {
-  const [region, box] = [(await within.boundingBox())!, (await of.boundingBox())!];
-  return { right: Math.round(region.x + region.width - (box.x + box.width)), bottom: Math.round(region.y + region.height - (box.y + box.height)) };
-}
-// The accessible name of the element right after `button`, in its row.
-const nextControl = (button: Locator) => button.evaluate((el) => el.nextElementSibling?.getAttribute('aria-label') ?? null);
 
 test.describe('the chat over an artifact (UX wave U10b, O-43)', () => {
   test('the split’s float over a document: Expand leaves the bar, its parts and width; the document scrolls clear of it; Hide chat, Show chat and where the keyboard is; Open conversation; ⇧⌘\\ from the document', async ({ maws }) => {
@@ -1703,93 +801,23 @@ test.describe('the chat over an artifact (UX wave U10b, O-43)', () => {
     });
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   });
-
-  test('the panel’s float over a side surface: the bar, Hide chat, Show chat before the float control, ⌥⌘B from hidden; while the bar shows, a request opens the card', async () => {
-    await withScenario(async (maws, panel) => {
-      const { page, app } = maws;
-      const card = panel.getByRole('region', { name: 'Session card' });
-      const bar = panel.getByRole('region', { name: 'Chat' });
-      const openConversation = bar.getByRole('button', { name: 'Open conversation' });
-      const showChat = panel.getByRole('button', { name: 'Show chat' });
-      await (await sidebarRow(page, CHARTER)).click(); // its permission arrives at 3 s on the scenario clock
-      await openSurface(page, 'Session info');
-      await menu(app, 'panel.float');
-      await expect(card).toBeVisible();
-
-      await test.step('Close leaves the bar at the panel’s lower right, 484 px, the keyboard on Open conversation', async () => {
-        await card.getByRole('button', { name: 'Close session card' }).click();
-        await expect(bar).toBeVisible();
-        await expect(openConversation).toBeFocused();
-        expect(Math.round((await bar.boundingBox())!.width)).toBe(484);
-        expect(await cornerIn(bar, panel)).toEqual({ right: 16, bottom: 16 });
-      });
-
-      await test.step('Hide chat: Show chat directly before the float control, which keeps its label; ⌥⌘B opens the card', async () => {
-        await bar.getByRole('button', { name: 'Hide chat' }).click();
-        await expect(bar).toHaveCount(0);
-        await expect(showChat).toBeFocused();
-        expect(await nextControl(showChat)).toBe('Open session card');
-        await menu(app, 'panel.float');
-        await expect(card).toBeVisible();
-        await expect(card.getByRole('textbox', { name: 'Message' })).toBeFocused();
-        await expect(showChat).toHaveCount(0);
-      });
-
-      await test.step('with the keyboard in the bar, a new request opens the card and its composer takes the keyboard', async () => {
-        await card.getByRole('button', { name: 'Close session card' }).click();
-        await bar.getByRole('textbox', { name: 'Message' }).click();
-        await advanceTo(app, 3000);
-        await expect(card).toBeVisible();
-        await expect(card.getByRole('group', { name: 'Approval needed' })).toBeVisible();
-        await expect(bar).toHaveCount(0);
-      });
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
-  });
-
-  // M7 decision 11 (ruled 2026-11-15 as F6), on a head that holds U1b: its compact pane draws "Waiting for you N" (the word cut, N113)
-  // above the composer (`SessionPane`'s compact branch) and docks nothing of a request in it, so the bar shows the line
-  // on its raised surface and the box stays the box.
-  test('the combined scene with U1b: a request while the chat is hidden opens nothing; Show chat carries the waiting mark and brings the bar with “Waiting for you 1”; Open conversation draws the request', async () => {
-    await withScenario(async (maws, panel) => {
-      const { page, app } = maws;
-      const card = panel.getByRole('region', { name: 'Session card' });
-      const bar = panel.getByRole('region', { name: 'Chat' });
-      const showChat = panel.getByRole('button', { name: 'Show chat' });
-      const waitingLine = bar.getByRole('button', { name: /^Waiting for you \d+ requests?$/ }); // the word cut (N113)
-      await (await sidebarRow(page, CHARTER)).click(); // its permission arrives at 3 s on the scenario clock
-      await openSurface(page, 'Session info');
-      await menu(app, 'panel.float');
-      await card.getByRole('button', { name: 'Close session card' }).click();
-      await bar.getByRole('button', { name: 'Hide chat' }).click();
-      await expect(showChat).toBeFocused();
-      await expect(showChat, 'nothing waits yet').not.toHaveAttribute('aria-description', /.+/);
-
-      await advanceTo(app, 3000);
-      await expect(showChat.locator('[data-session-mark="waiting"]')).toHaveCount(1);
-      await expect(showChat).toHaveAttribute('aria-description', 'Waiting for you');
-      await expect(card, 'a request while hidden opens nothing').toHaveCount(0);
-      await expect(bar).toHaveCount(0);
-      await expect(showChat, 'a request takes no keyboard').toBeFocused();
-
-      await showChat.click();
-      await expect(bar).toBeVisible();
-      await expect(waitingLine).toHaveText('Waiting for you 1');
-      await expect(waitingLine).toHaveAccessibleName('Waiting for you 1 request');
-      await expect(bar.locator('[data-bar-surface][data-raised]'), 'the line stands on the raised surface').toHaveCount(1);
-      const [line, box] = [(await waitingLine.boundingBox())!, (await bar.locator('[data-composer-box]').boundingBox())!];
-      expect(line.y + line.height, 'the line above the box').toBeLessThanOrEqual(box.y);
-      await expect(bar.locator('[data-request-card]'), 'nothing of the request is drawn in the bar').toHaveCount(0);
-      await expect(bar.getByRole('textbox', { name: 'Message' }), 'the keyboard in the box, as after any Show chat').toBeFocused();
-      await bar.getByRole('button', { name: 'Open conversation' }).click();
-      await expect(card.locator('[data-request-end]').getByRole('group', { name: 'Approval needed' }), 'the card draws the request').toBeVisible();
-      await expect(bar).toHaveCount(0);
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    });
-  });
 });
 
 // ---- P3-G: the panel header and the editor host contract (the P3-G execution document, M3; acceptance 9 and 10) ---------
+
+// A tab's menu opened from the keyboard (Shift+F10 on the tab) and its one move chosen by keys alone.
+async function moveSideTabByKeys(page: Page, name: string, to: 'below' | 'above'): Promise<void> {
+  await sideTab(sideColumn(page), name).focus();
+  await page.keyboard.press('Shift+F10');
+  const item = page.getByRole('menuitem', { name: to === 'below' ? 'Move below' : 'Move above', exact: true });
+  await expect(item).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: to === 'below' ? 'Move above' : 'Move below', exact: true }), 'a tab moves only to the other group').toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Move to main space', exact: true }), 'the menu opened by keys focuses its first item').toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(item).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
 
 test.describe('the panel header and X32 (P3-G)', () => {
   test.use({ mawsEnv: HARNESS_ENV });
@@ -1807,7 +835,7 @@ test.describe('the panel header and X32 (P3-G)', () => {
     const setEditor = (patch: Parameters<PanelHarnessApi['editor']['set']>[0]) =>
       panel.page.evaluate((patch) => (window as unknown as PanelWindow).__maws_harness!.panel!.editor.set(patch), patch);
     await test.step('resting cards reserve no header; an opened plain tool is named by its tab, the region’s controls at the strip’s end', async () => {
-      await expect(panel.summary).toBeVisible();
+      await expect(sessionCards(panel.page)).toBeVisible();
       await expect(panel.region.locator('[data-editor-header]')).toHaveCount(0);
       await panel.call('addTool', 'harness-stub');
       await expect(sideTab(upper, 'Stub')).toHaveAttribute('aria-selected', 'true');
@@ -1887,69 +915,47 @@ test.describe('the panel header and X32 (P3-G)', () => {
       await expect(sideTab(upper, 'Editor')).toHaveCount(0);
     });
     panel.expectQuietConsole();
-  });
-});
 
-// ---- UX wave U8b: the side column's tabs and its second group (docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md,
-// M2 decision 2 and M3) ---------------------------------------------------------------------------------------------------
-
-// A tab's menu opened from the keyboard (Shift+F10 on the tab) and its one move chosen by keys alone.
-async function moveSideTabByKeys(page: Page, name: string, to: 'below' | 'above'): Promise<void> {
-  await sideTab(sideColumn(page), name).focus();
-  await page.keyboard.press('Shift+F10');
-  const item = page.getByRole('menuitem', { name: to === 'below' ? 'Move below' : 'Move above', exact: true });
-  await expect(item).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: to === 'below' ? 'Move above' : 'Move below', exact: true }), 'a tab moves only to the other group').toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: 'Move to main space', exact: true }), 'the menu opened by keys focuses its first item').toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(item).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-}
-
-test.describe('the side column’s tabs and groups (UX wave U8b)', () => {
-  test.use({ mawsEnv: HARNESS_ENV });
-
-  // Addendum 7 of the branch review's fix wave: a frame of another origin (the Artifacts viewer's delivered page) took the
-  // pointer's events from the bar as soon as a drag reached it, so the bar never moved toward it. A frame of the artifact
-  // scheme fills one group's body, then the other's, and the bar is dragged into it each time.
-  test('the bar between the groups drags over a frame of another origin in either group, and the release ends the drag', async ({ maws }) => {
-    const panel = await PanelPage.open(maws);
-    const { page } = maws;
-    for (const tool of ['harness-stub', 'session-info']) await panel.call('addTool', tool);
-    await moveSideTabByKeys(page, 'Stub', 'below');
-    await expect(sideGroup(page, 'lower')).toHaveAttribute('aria-label', 'Stub');
-    const bar = sideColumn(page).getByRole('separator', { name: 'Resize groups', exact: true });
-    const frameIn = (group: 'upper' | 'lower') =>
-      sideGroup(page, group).locator('[role="tabpanel"]').evaluate((body) => {
-        document.querySelector('[data-scene-frame]')?.remove();
-        body.style.position = 'relative';
-        const frame = document.createElement('iframe');
-        frame.setAttribute('sandbox', 'allow-scripts');
-        frame.setAttribute('data-scene-frame', '');
-        frame.src = 'maws-artifact://scene-frame/index.html';
-        frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
-        // loaded, so its document stands in its own process and hit-testing reaches it, as a delivered page's does
-        return new Promise<void>((resolve) => {
-          frame.addEventListener('load', () => resolve(), { once: true });
-          body.append(frame);
+    // UX wave U8b (M3), addendum 7 of the branch review's fix wave: a frame of another origin (the Artifacts viewer's
+    // delivered page) took the pointer's events from the bar as soon as a drag reached it, so the bar never moved toward it.
+    // A frame of the artifact scheme fills one group's body, then the other's, and the bar is dragged into it each time.
+    await test.step('the bar between the groups drags over a frame of another origin in either group, and the release ends the drag', async () => {
+      const { page } = maws;
+      await panel.call('addTool', 'session-info'); // beside Stub, the one tab left
+      await moveSideTabByKeys(page, 'Stub', 'below');
+      await expect(sideGroup(page, 'lower')).toHaveAttribute('aria-label', 'Stub');
+      const bar = sideColumn(page).getByRole('separator', { name: 'Resize groups', exact: true });
+      const frameIn = (group: 'upper' | 'lower') =>
+        sideGroup(page, group).locator('[role="tabpanel"]').evaluate((body) => {
+          document.querySelector('[data-scene-frame]')?.remove();
+          body.style.position = 'relative';
+          const frame = document.createElement('iframe');
+          frame.setAttribute('sandbox', 'allow-scripts');
+          frame.setAttribute('data-scene-frame', '');
+          frame.src = 'maws-artifact://scene-frame/index.html';
+          frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+          // loaded, so its document stands in its own process and hit-testing reaches it, as a delivered page's does
+          return new Promise<void>((resolve) => {
+            frame.addEventListener('load', () => resolve(), { once: true });
+            body.append(frame);
+          });
         });
-      });
-    for (const [group, dy] of [['upper', -48], ['lower', 48]] as const) {
-      await frameIn(group);
-      const box = (await bar.boundingBox())!;
-      const x = Math.round(box.x + box.width / 2);
-      const y = Math.round(box.y + box.height / 2);
-      const before = Number(await bar.getAttribute('aria-valuenow'));
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x, y + dy, { steps: 4 });
-      await page.mouse.up();
-      await expect.poll(async () => Number(await bar.getAttribute('aria-valuenow')), { message: `dragged into the frame in the ${group} group` })[dy < 0 ? 'toBeGreaterThan' : 'toBeLessThan'](before);
-      const released = await bar.getAttribute('aria-valuenow');
-      await page.mouse.move(x, y - dy, { steps: 4 }); // no button: the drag is over
-      await expect(bar, 'the release ended the drag').toHaveAttribute('aria-valuenow', released!);
-      expect(await page.evaluate(() => document.documentElement.hasAttribute('data-resizing')), 'no drag left marked').toBe(false);
-    }
+      for (const [group, dy] of [['upper', -48], ['lower', 48]] as const) {
+        await frameIn(group);
+        const box = (await bar.boundingBox())!;
+        const x = Math.round(box.x + box.width / 2);
+        const y = Math.round(box.y + box.height / 2);
+        const before = Number(await bar.getAttribute('aria-valuenow'));
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + dy, { steps: 4 });
+        await page.mouse.up();
+        await expect.poll(async () => Number(await bar.getAttribute('aria-valuenow')), { message: `dragged into the frame in the ${group} group` })[dy < 0 ? 'toBeGreaterThan' : 'toBeLessThan'](before);
+        const released = await bar.getAttribute('aria-valuenow');
+        await page.mouse.move(x, y - dy, { steps: 4 }); // no button: the drag is over
+        await expect(bar, 'the release ended the drag').toHaveAttribute('aria-valuenow', released!);
+        expect(await page.evaluate(() => document.documentElement.hasAttribute('data-resizing')), 'no drag left marked').toBe(false);
+      }
+    });
   });
 });

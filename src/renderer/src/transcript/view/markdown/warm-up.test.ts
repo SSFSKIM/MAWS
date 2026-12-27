@@ -34,9 +34,7 @@ function fakeEnv() {
   const paints: (() => void)[] = [];
   const listeners: (() => void)[] = [];
   let visible = true;
-  let busyHeap = 1_000;
   const env: WarmEnv = {
-    now: () => now,
     idle: (run) => {
       if (idle !== null) throw new Error('a second idle callback asked for while one waits');
       idle = run;
@@ -45,11 +43,10 @@ function fakeEnv() {
     painted: (run) => void paints.push(run),
     visible: () => visible,
     onVisible: (run) => void listeners.push(run),
-    heap: () => (busyHeap += 100),
   };
   return {
     env,
-    // one idle callback with `remaining` ms of idle time, each step it runs taking `stepMs`
+    // one idle callback with `remaining` ms of idle time
     runIdle(remaining = 50) {
       const run = idle;
       if (run === null) throw new Error('no idle callback asked for');

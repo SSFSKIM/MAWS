@@ -271,6 +271,10 @@ export const ENGINE_TURN_BOUND_STOP_CAPABILITY = 'engine.turnBoundStop';
 // `mawsd`'s endpoint hands a bound answer only to a host that lists it; an older one would refuse the field, and no answer
 // is ever sent to it unbound in its place.
 export const ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY = 'engine.requestBoundAnswer';
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "Older versions"): that the engine host answers
+// `session.opening` and `session.content`. No peer lists it yet: the reader is behind a test switch until one opening
+// serves local and remote sessions alike (the spec's third delivery), which lists it.
+export const ENGINE_OPENING_CAPABILITY = 'engine.opening';
 // The project registry's M12 (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §K, §L): on an app's hello
 // to machine.sock, that the app answers `projects.act.request` (a terminal's `maws project …` aimed at another machine,
 // shown in its page and sent over that machine's link). `mawsd` posts the request only to the attached app's connection

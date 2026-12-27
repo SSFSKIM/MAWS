@@ -74,6 +74,7 @@ import { installOrgPageFixture } from './org/page-fixture'; // P5 O8 M4a Task 8:
 import { installChannelFixture } from './org/channel-fixture'; // P5 O8 M7a Task 3: a harness build's only
 import { installRegistryFixture } from './org/registry-fixture'; // the project registry's M11: a harness build's only
 import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
+import { shownSessions } from './lane-b/remote-interest'; // RW4
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
 import { ArtifactMachines } from './artifacts/machines'; // P5 O7 M5a
 import { dialDirect } from './machines/remote/carriers'; // P5 O7 M2: the dev session's directMap in front of it
@@ -89,7 +90,7 @@ import { openRemoteQuestions } from './attention/remote-questions'; // the quest
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
 import { ModDrawings } from './layout/mod-drawings';
-import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
+import { askToQuit, installQuitGuard } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
 import { electronClientPort } from './client/electron-port'; // P5 O1 M3
@@ -501,7 +502,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // P5 O7 M1: the org session the RL2 links read; P5 O8 M1: production's sign-in, or O7's development session
     session,
     wake, // P5 O15 M2b: its wake notices reach every link, its unlocks probe them
-    reach,
+    reach: reach.links, // RW4: with a window of the links' own for each launch and loss
     // P5 O7 M2: the development session's directMap, read at each dial (it is set once the session signed in); P5 O7 M7:
     // the relay case before it (MAWS_E2E_REMOTE_CARRIER=relay, MAWS_E2E, unpackaged), every direct dial refused.
     // P5 O15 M2b §F: the window's probes go where the dials go (`directTarget`): through the directMap, and on the relay
@@ -515,9 +516,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O9 M9: `laneA.*` for a machine O7's link reaches is remote lane A's (src/main/lane-a/remote.ts), over that link;
   // every other command for another machine, and `laneA.*` for a socket-linked profile, goes to the manager. It writes
   // no file, so it runs in a run that doesn't hold spine.lock too.
-  const remoteLaneA = createRemoteLaneA({ local, emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  const remoteLaneA = createRemoteLaneA({ local, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
+  const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
+  layout.onChange(() => remoteLaneA.refresh()); // RW4
   // P5 O7 M2: lane B's acts, and the reads the pane makes that no offer row carries, for a machine O7's link reaches are
   // remote lane B's (src/main/lane-b/remote.ts), around lane A's; its subscriptions follow the tabs of that machine's
   // sessions. It writes no file either.
@@ -716,6 +719,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {
     roster = refs;
+    remoteLaneA.refresh(); // RW4
     for (const listener of [...rosterListeners]) listener();
   });
   const home = app.getPath('home');
@@ -1312,9 +1316,6 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     saveAll: () => unsavedFiles.saveAll((requestId) => void emit('layout.saveAll', { requestId })),
     // E5 end
   });
-  // The e2e's seam, under MAWS_E2E=1 in a build that is not packaged: the busy report a quit would read now, read through
-  // Playwright's `app.evaluate` (e2e/supervisor.spec.ts (h) settles on it before its quit)
-  if (process.env.MAWS_E2E === '1' && !app.isPackaged) (globalThis as { __maws_quit?: { report(): Promise<BusyReport> } }).__maws_quit = { report: () => quitGuard.report() };
   // C12 start: the banner's reads and answers
   registerMainHandler('layout.quitWait', () => ({ waiting: quitGuard.waiting() }));
   registerMainHandler('layout.quitWaitAnswer', ({ action }) => (action === 'quitNow' ? quitGuard.quitNow() : quitGuard.cancelWait()));

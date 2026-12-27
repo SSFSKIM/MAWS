@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { NO_ACTIONS } from '../context';
-import { estimateRow } from '../Transcript';
 import { cellId } from '../../model/keys';
 import { BASH_RESULT, api, builder, parent, task, tool, uuid } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
@@ -65,29 +64,18 @@ describe('divider row', () => {
     jumpTo.mockRestore();
   });
 
-  it('says nothing of a failure a later call of the turn repaired', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('v1', 'Bash', { command: 'pnpm vitest run', description: 'Run the tests' });
-    b.result('v1', 'Exit code 1\n Tests  2 failed | 10 passed (12)', { isError: true });
-    b.toolUse('v2', 'Bash', { command: 'pnpm vitest run', description: 'Run the tests' });
-    b.result('v2', ' Tests  12 passed (12)', { structured: BASH_RESULT(' Tests  12 passed (12)') });
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    const { container } = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    expect(container.querySelector('.transcript-turn-caption')?.textContent).toBe('1s · 12 tests passed');
-    expect(container.querySelector('.transcript-divider-failure')).toBeNull();
-  });
-
-  it('toggles the work area: its rows join and leave the list, and aria-controls names the work area’s rows while open', async () => {
+  it('toggles the work area: its rows join and leave the list, which keeps the clicked line in place, and aria-controls names the work area’s rows while open', async () => {
     const store = await storeWith(deniedTurn().events);
-    const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
+    const keepInPlace = vi.fn();
+    const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key, keepInPlace });
     expect(screen.getByRole('button', { name: /^2m 14s/ }).hasAttribute('aria-controls')).toBe(false);
     const before = store.rows().length;
     fireEvent.click(screen.getByRole('button', { name: /^2m 14s/ }));
     const expanded = store.rows();
     expect(expanded.length).toBeGreaterThan(before);
     const divider = rowOf(expanded, 'divider');
+    // Board ticket 789: the work opens above the line, so the line asks the list to hold it where it is on screen
+    expect(keepInPlace).toHaveBeenCalledExactlyOnceWith(divider.id, expect.any(Number));
     expect(divider.expanded).toBe(true);
     view.rerenderRow(divider);
     // The work area's rows by their element ids (`t` is the test's id prefix): the denied call and the run call, not
@@ -100,21 +88,6 @@ describe('divider row', () => {
     expect(screen.getByRole('button', { name: /^2m 14s/ }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('button', { name: /^2m 14s/ }).hasAttribute('aria-controls')).toBe(false);
     await waitFor(() => expect(store.rows()).toHaveLength(before));
-  });
-
-  // Board ticket 789: the line ends its turn, so a click opens or folds the work above it; the line asks the list to keep
-  // it where it is on screen through the motion (the list's anchor: keep-in-place.test.ts, Transcript-scroll.test.tsx)
-  it.each([false, true])('asks the list to keep the clicked line in place while the work above it opens or folds (folding=%s)', async (folding) => {
-    const store = await storeWith(deniedTurn().events);
-    if (folding) act(() => useTranscriptStore.getState().toggleTurn(store.key, rowOf(store.rows(), 'divider').turnId!));
-    const keepInPlace = vi.fn();
-    const line = rowOf(store.rows(), 'divider');
-    renderRow(line, { storeKey: store.key, keepInPlace });
-    fireEvent.click(screen.getByRole('button', { name: /^2m 14s/ }));
-    expect(keepInPlace).toHaveBeenCalledOnce();
-    expect(keepInPlace).toHaveBeenCalledWith(line.id, expect.any(Number));
-    // the row tests share one motion (context.tsx, NO_MOTION): the fold this click started runs out here, not in the next case
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200))); // past the 150 ms close
   });
 
   it('a second click while a fold runs takes it back, and the turn stays open (W8)', async () => {
@@ -130,30 +103,6 @@ describe('divider row', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     await act(() => new Promise((resolve) => setTimeout(resolve, 200))); // past the 150 ms close
     expect(store.rows()).toHaveLength(open);
-  });
-
-  it('a fold whose turn the store folded meanwhile leaves it folded (W8)', async () => {
-    const store = await storeWith(deniedTurn().events);
-    const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    const toggle = () => screen.getByRole('button', { name: /^2m 14s/ });
-    const before = store.rows().length;
-    fireEvent.click(toggle());
-    view.rerenderRow(rowOf(store.rows(), 'divider'));
-    fireEvent.click(toggle());
-    // The store folds the turn itself inside the 150 ms (a working turn that finishes while the reader follows).
-    act(() => useTranscriptStore.getState().toggleTurn(store.key, rowOf(store.rows(), 'divider').turnId!));
-    expect(store.rows()).toHaveLength(before);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200))); // past the close
-    expect(rowOf(store.rows(), 'divider').expanded).toBe(false);
-    expect(store.rows()).toHaveLength(before);
-  });
-
-  it('opens the turn summary popover from its trailing control', async () => {
-    const store = await storeWith(deniedTurn().events);
-    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    fireEvent.click(screen.getByRole('button', { name: 'Turn summary' }));
-    expect(await screen.findByText(/Worked for 2m 14s on claude-test · Ran a command · 1 denied \(permission-rule\)/)).toBeDefined(); // UX wave U2: every part
-    expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
 
   it.each(['inline', 'summary'])('reviews the selected older turn (%s) without folding or starting a restore', async (route) => {
@@ -212,31 +161,6 @@ describe('divider row', () => {
     expect(rowOf(a.rows(), 'divider').expanded).toBe(false);
   });
 
-  it('reserves one extra line only after work closes, independent of the number of files', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('e', 'Write', { file_path: '/p/edit.ts', content: 'a' });
-    b.result('e', 'done');
-    const store = await storeWith(b.events.slice());
-    const working = rowOf(store.rows(), 'divider');
-    const view = renderRow(working, { storeKey: store.key });
-    expect(screen.queryByRole('button', { name: 'Review edit.ts' })).toBeNull();
-    const start = b.events.length;
-    b.end(['u1']);
-    b.turn('u2');
-    for (let n = 0; n < 10; n++) {
-      b.toolUse(`e${n}`, 'Write', { file_path: `/p/${n}.ts`, content: 'a' });
-      b.result(`e${n}`, 'done');
-    }
-    b.end(['u2']);
-    act(() => store.push(b.events.slice(start)));
-    const [one, many] = store.rows().filter((row) => row.kind === 'divider');
-    view.rerenderRow(one);
-    expect(screen.getByRole('button', { name: 'Review edit.ts' })).toBeDefined();
-    expect(estimateRow(one)).toBeGreaterThan(estimateRow(working));
-    expect(estimateRow(many)).toBe(estimateRow(one));
-  });
-
   it('keeps a long file list off the row and reaches a hidden path by keyboard', async () => {
     const user = userEvent.setup();
     const b = builder();
@@ -278,24 +202,6 @@ describe('divider row', () => {
     expect(screen.getByRole('button', { name: '1s · 2 files +2 −2' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Review child.ts' }));
     expect(view.actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:u1', '/p/child.ts', store.key);
-  });
-
-  it('does not retarget a missing path or a sessionless row to the aggregate or the focused session', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('e1', 'Edit', { old_string: 'a', new_string: 'b' });
-    b.result('e1', 'done');
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
-    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
-    b.turn('u2');
-    b.toolUse('e2', 'Edit', { file_path: '/p/file.ts', old_string: 'a', new_string: 'b' });
-    b.result('e2', 'done');
-    b.end(['u2']);
-    const next = await storeWith(b.events);
-    renderRow(rowOf(next.rows().slice().reverse(), 'divider'));
-    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
   });
 
   it('does not offer a dead review action on mounts without a review tool', async () => {

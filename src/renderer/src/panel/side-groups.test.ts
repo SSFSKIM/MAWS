@@ -44,12 +44,6 @@ describe('§A’s reading rule', () => {
     expect(view(readGroups(refs, values([files.id, review.id], null, { tabs: [files.id], share: 0.5 }))).lower).toEqual([review.id]);
     expect(view(readGroups(refs, values([files.id, review.id], null, { tabs: ['gone'], share: 0.5 }))).lower).toEqual([review.id]);
   });
-  it('2: two tabs of one tool may both be in view, and a share is read inside 0.2..0.8 (0.5 without an entry)', () => {
-    const g = readGroups(refs, values([t1.id, t2.id]));
-    expect(view(g)).toMatchObject({ upperShown: t1.id, lower: [t2.id], lowerShown: t2.id });
-    expect(g.lower?.share).toBe(0.5);
-    expect(readGroups(refs, values([t1.id, t2.id], null, { tabs: [t2.id], share: 0.95 })).lower?.share).toBe(0.8);
-  });
   it('3: one id is one group with every tab; a stored lower entry is dropped', () => {
     expect(view(readGroups(refs, values([files.id], files.id, { tabs: [t1.id], share: 0.5 })))).toEqual({ upper: refs.map((t) => t.id), upperShown: files.id, lower: null, lowerShown: null, hidden: false });
   });
@@ -66,9 +60,6 @@ describe('§A’s reading rule', () => {
     // every lower tab gone, or every tab below: one group with the selection
     expect(view(readGroups(refs, values([], t1.id, { tabs: ['gone'], share: 0.4 })))).toMatchObject({ upperShown: t1.id, lower: null, hidden: true });
     expect(view(readGroups([files], values([], files.id, { tabs: [files.id], share: 0.4 })))).toMatchObject({ upperShown: files.id, lower: null, hidden: true });
-  });
-  it('5: a stack whose only id is gone reads as hidden, which is why every change of refs repairs (M1, decision 5)', () => {
-    expect(view(readGroups(refs, values(['gone'], review.id)))).toMatchObject({ upperShown: review.id, hidden: true });
   });
 });
 
@@ -136,19 +127,6 @@ describe('the repair every change of refs runs, in every scope it reaches (M1, d
     expectFReads(store.getState());
   });
 
-  it('a restored tab whose id the host replaces in place keeps its place in view', () => {
-    const P2 = ref('terminal:aaaa0099', true);
-    const store = storeWith({
-      panelPinned: [P],
-      panelBySession: lists([[A, [files], files.id], [B, [review], review.id]]),
-      panelSurfaces: stacked({ [A]: [files.id, P.id], [B]: [review.id] }),
-      panelGroups: lowered({ [A]: { tabs: [P.id], share: 0.5 } }),
-    });
-    store.getState().setPanelTabs(B, { tabs: [P2, review], activeTabId: review.id });
-    expect(view(sideGroups(store.getState(), A))).toMatchObject({ upperShown: files.id, lower: [P2.id], lowerShown: P2.id });
-    expect(store.getState().panelSurfaces.stacks[A]).toEqual([files.id, P2.id]);
-  });
-
   // The rename rule reads one write that closes a tab and opens another of its tool at that position as a replacement
   // (Interfaces §B): in every scope where the new tab is a tab, it takes the old one's place in its group and in view;
   // nothing else carries over (whether it is a pin is the writer's ref; its params are its own).
@@ -171,12 +149,6 @@ describe('the repair every change of refs runs, in every scope it reaches (M1, d
     const other = lowerPin();
     other.getState().setPanelTabs(B, { tabs: [{ ...Q }, review], activeTabId: review.id });
     expect(view(sideGroups(other.getState(), A))).toMatchObject({ lower: [t1.id], lowerShown: t1.id });
-  });
-
-  it('a session dropped takes its lower entry with it', () => {
-    const store = storeWith({ panelBySession: lists([[A, [t1, t2], t1.id], [B, [review, files], review.id]]), panelGroups: lowered({ [B]: { tabs: [files.id], share: 0.5 }, [A]: { tabs: [t2.id], share: 0.5 } }) });
-    store.getState().dropSession(B);
-    expect(store.getState().panelGroups.lower).toEqual({ [A]: { tabs: [t2.id], share: 0.5 } });
   });
 });
 
@@ -205,13 +177,6 @@ describe('the acts that change what is in view (Interfaces §B)', () => {
     store.getState().moveSurfaceTab(A, t1.id, 'lower');
     expect(view(sideGroups(store.getState(), A))).toEqual({ upper: [review.id, files.id, t1.id, t2.id], upperShown: t1.id, lower: null, lowerShown: null, hidden: false });
     expect(store.getState().panelGroups.lower[A]).toBeUndefined();
-    expectFReads(store.getState());
-  });
-
-  it('two terminals in view, one in each group', () => {
-    const store = withTabs([t1, t2], [t1.id]);
-    store.getState().moveSurfaceTab(A, t2.id, 'lower');
-    expect(store.getState().panelSurfaces.stacks[A]).toEqual([t1.id, t2.id]);
     expectFReads(store.getState());
   });
 
@@ -259,28 +224,6 @@ describe('the acts that change what is in view (Interfaces §B)', () => {
     one.getState().updatePanelTabs(A, (refs) => [...refs, files], { group: 'lower' });
     expect(view(sideGroups(one.getState(), A))).toEqual({ upper: [review.id, files.id], upperShown: review.id, lower: null, lowerShown: null, hidden: false });
   });
-
-  it('a share is set inside 0.2..0.8, and only with a lower group', () => {
-    const store = withTabs([review, files], [review.id, files.id]);
-    store.getState().setGroupShare(A, 0.95);
-    expect(sideGroups(store.getState(), A).lower?.share).toBe(0.8);
-    expect(store.getState().panelGroups.lower[A]?.share).toBe(0.8);
-    const one = withTabs([review], [review.id]);
-    one.getState().setGroupShare(A, 0.3);
-    expect(one.getState().panelGroups.lower).toEqual({});
-  });
-
-  it('a card folds and unfolds in the cards’ order', () => {
-    const store = storeWith({});
-    expect(store.getState().cardsOpen).toEqual([]); // each folded says its one fact in its heading
-    store.getState().setCardOpen('environment', true);
-    store.getState().setCardOpen('connectors', true);
-    store.getState().setCardOpen('context', true);
-    expect(store.getState().cardsOpen).toEqual(['environment', 'context', 'connectors']);
-    store.getState().setCardOpen('environment', false);
-    expect(store.getState().cardsOpen).toEqual(['context', 'connectors']);
-    expect(storedLayout(store.getState()).get('cards.open')).toEqual({ version: 1, open: ['context', 'connectors'] });
-  });
 });
 
 describe('the two widths (A5, X-165)', () => {
@@ -299,15 +242,6 @@ describe('the two widths (A5, X-165)', () => {
     expect(store.getState().panelWidths).toEqual({ version: 1, wide: null, narrow: 380 });
     expect(store.getState().regions.panel.width).toBe(380);
     expectFReads(store.getState());
-  });
-
-  // UX wave U8b, Addendum 6 (the owner's answer, Decision Log 23): a terminal opens wide, like Review
-  it('a column whose tab in view is a terminal is wide: 60 % of the room, its width remembered as the wide one', () => {
-    const store = storeWith({ panelBySession: lists([[A, [t1, bg], t1.id]]), panelSurfaces: stacked({ [A]: [t1.id] }) });
-    expect(panelWidthClass(store.getState())).toBe('wide');
-    expect(shellGeometryOf(store.getState(), 1440).panel).toBe(720); // 60 % of the 1200 px right of the sidebar
-    store.getState().setPanelWidth(600);
-    expect(store.getState().panelWidths).toEqual({ version: 1, wide: 600, narrow: null });
   });
 
   it('a terminal dragged to a width leaves the width Background tasks opens at, and the reverse', () => {

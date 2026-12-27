@@ -88,9 +88,10 @@ const spokenOf = (row: SpokenRow): SpokenEntry => ({ ...toldOf(row), text: row.t
 
 // A MAWS-run session's words reach the journal by both lanes, lane B's at once and lane A's once sminos wrote them down,
 // under two origins: the same words of the same session are one message, lane A's.
-const ONCE = `NOT (lane = 'B' AND EXISTS (SELECT 1 FROM channel_entries a WHERE a.project = channel_entries.project AND a.lane = 'A'
+const LANE_A = `FROM channel_entries a WHERE channel_entries.lane = 'B' AND a.project = channel_entries.project AND a.lane = 'A'
   AND a.at BETWEEN channel_entries.at - 1000 AND channel_entries.at + 86400000 AND a.kind = channel_entries.kind
-  AND a.engine_session_id = channel_entries.engine_session_id AND a.text = channel_entries.text))`;
+  AND a.engine_session_id = channel_entries.engine_session_id AND a.text = channel_entries.text`;
+const ONCE = `NOT EXISTS (SELECT 1 ${LANE_A})`;
 const NEWEST_FIRST = 'ORDER BY at DESC, id DESC';
 
 // The question sheet's C5, M5's fix wave 2: where a sheet question stands in the journal (the project of its first
@@ -194,6 +195,11 @@ export class ChannelJournal {
   told(now: number): ToldEntry[] {
     const since = now - CHANNEL_BOUNDS.maxAgeMs;
     return this.db.all<ToldRow>(`SELECT id, project, app_session_id, engine_session_id, kind, at, src, call FROM channel_entries WHERE at >= ? AND ${ONCE} ORDER BY at, id`, since).map(toldOf);
+  }
+
+  /** Each origin a message or a question kept was recorded under, with the number of the entry `told` tells it as. */
+  origins(now: number): { src: string; id: number }[] {
+    return this.db.all<{ src: string; id: number }>(`SELECT src, COALESCE((SELECT a.id ${LANE_A} ORDER BY a.at, a.id LIMIT 1), id) AS id FROM channel_entries WHERE at >= ? AND kind != 'answered'`, now - CHANNEL_BOUNDS.maxAgeMs);
   }
 
   /** The newest entry's number, 0 with none: it moves with every entry recorded. */

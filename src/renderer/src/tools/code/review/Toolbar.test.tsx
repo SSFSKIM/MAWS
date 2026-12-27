@@ -1,6 +1,7 @@
 // How Review's toolbar wraps (UX wave U5b, M3; the execution document's §F and card 1 at its default): on one line when its
 // parts fit and otherwise by measure. happy-dom lays nothing out: the widths are stubbed through the stack's one seam. The
-// toolbar's controls are held by review.test.tsx, over the real tool.
+// toolbar's controls are held by review.test.tsx, over the real tool; Wrap and the disabled Split by
+// e2e/code-tools.spec.ts.
 import { cleanup, render } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';

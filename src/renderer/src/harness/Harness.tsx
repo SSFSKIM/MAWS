@@ -6,22 +6,16 @@
 // with `variant: 'child'` over that agent's own events (C8's drill-in). UX wave U1b: once the page is asked to raise one
 // of a fixture's asynchronous questions (`raise`, as a terminal session's bridge raises one), the transcript draws its
 // requests through the real card's renderer, so the waiting question's form stands in the row of its call (Proof 3,
-// `synthetic/questions`). UX wave U2b (M6): `foldsFile` hands the transcript the runs of a to-human folds file as its stored
-// summaries, as the session's slot hands it what the window read of the mod's file, so a scene measures the labelled
-// record lines. UX wave U3b, landing 2 (M11): once a scene asks (`transcriptKeys`), the session's transcript opts into the
+// `synthetic/questions`). UX wave U3b, landing 2 (M11): once a scene asks (`transcriptKeys`), the session's transcript opts into the
 // transcript keys as a session pane's does, and `key` runs one on it as the app's handler would (its find bar, its prompt
-// steps and arrows); until then it is mounted as before, so the measured scenes that compare base and landing read the
-// same mount; `deriveTurn` times one turn's derivation for the measured scenes of find.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// steps and arrows); until then it is mounted without them.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import type { AppSessionId, AttentionId, MessageUuid } from '@shared/graph/ids';
-import { storedRunsOf, type StoredRun } from '@shared/owner/folds'; // UX wave U2b
+import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { renderSessionRequest } from '../request-card'; // UX wave U1b
 import { useTranscriptStore } from '../stores/transcript';
-import { expandedTurnRows } from '../transcript/model/derive'; // UX wave U3b, landing 2 (M11)
-import { warmCodeAtIdle } from '../transcript/view/markdown/warm-up'; // UX wave U3b, landing 2
 import { rowId } from '../transcript/model/keys';
-import type { CellId, Row, RowId, SubagentRef, TurnId } from '../transcript/model/rows';
+import type { Row, SubagentRef } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
 import type { TranscriptActions, RewindInterface } from '../transcript/view/context';
 import { NO_ACTIONS } from '../transcript/view/context'; // E7
@@ -32,7 +26,7 @@ import { FIXTURES, loadFixture } from './fixtures';
 import { FrameMetrics, percentile } from './metrics';
 import { HarnessSession } from './player';
 import { textOfTurn } from './paged';
-import { lowerQuestion, questionCalls, raiseQuestion } from './questions'; // UX wave U1b
+import { questionCalls, raiseQuestion } from './questions'; // UX wave U1b
 
 // `window.__maws_harness` is declared once for every harness page, this one's members included (`./env.d.ts`).
 
@@ -45,8 +39,6 @@ const painted = async () => {
   await nextFrame();
   await nextFrame();
 };
-
-const noMoments = () => undefined; // the harness has no folds store to tell of a moment
 
 export function Harness() {
   const params = new URLSearchParams(location.search);
@@ -64,9 +56,7 @@ export function Harness() {
   const [child, setChild] = useState<{ ref: SubagentRef; source: TranscriptSource } | null>(null);
   const [cards, setCards] = useState(false);
   const [realCards, setRealCards] = useState(false); // UX wave U1b: the real card's renderer, from the first `raise`
-  const [stored, setStored] = useState<readonly StoredRun[] | null>(null); // UX wave U2b: the folds file's runs, if one was handed in
   const [keys, setKeys] = useState(false); // UX wave U3b, landing 2 (M11): the transcript keys, once a scene opts in
-  const summaries = useMemo(() => (stored === null ? undefined : { stored, moved: noMoments }), [stored]); // `moved` as the product hands it, so its per-change watch is inside the measured reading
   const sessionRef = useRef<HarnessSession | null>(null);
   const listRef = useRef<TranscriptListHandle>(null);
   const frames = useRef(new FrameMetrics());
@@ -87,7 +77,6 @@ export function Harness() {
       setOpened(null);
       setChild(null);
       setError(null);
-      setStored(null);
       await painted();
       return { ms: performance.now() - started, rows: next.rows().length, events: next.eventCount };
     };
@@ -108,7 +97,6 @@ export function Harness() {
       },
       pause: () => current().player.pause(),
       step: () => current().player.step(),
-      seek: (seq) => current().player.seek(seq),
       turnId: (n) => current().turnId(n),
       expandAll: async (options) => {
         useTranscriptStore.getState().expandAll(current().key, options);
@@ -126,15 +114,6 @@ export function Harness() {
         const turn = session.turnId(n);
         listRef.current?.scrollToIndex(session.rows().findIndex((row) => row.turnId === turn), 'start');
         await painted();
-      },
-      scrollToRow: async (id, align) => {
-        const index = current().rows().findIndex((row) => row.id === id);
-        if (index < 0) throw new Error(`no drawn row ${id}`);
-        listRef.current?.scrollToIndex(index, align);
-        await painted();
-      },
-      jumpTo: (id, turn) => {
-        useTranscriptStore.getState().jumpTo(current().key, id as RowId | CellId, { align: 'center', focus: false, ...(turn !== null && { turnId: turn as TurnId }) });
       },
       metrics: (): HarnessMetrics => {
         const session = current();
@@ -182,69 +161,12 @@ export function Harness() {
         flushSync(() => setRealCards(true));
         return raiseQuestion(sessionOfKey(session.key), asked.call, asked.questions);
       },
-      lower: (id) => lowerQuestion(sessionOfKey(current().key), id as AttentionId),
-      foldsFile: (text) => {
-        current();
-        const runs = storedRunsOf(text);
-        flushSync(() => setStored(runs ?? []));
-        return runs === null ? null : runs.length;
-      },
       transcriptKeys: (on) => flushSync(() => setKeys(on)),
       key: (id) => {
         current();
         const controls = paneControlsIn(document.body);
         if (!controls) throw new Error('no transcript registered its keys (a scene opts in with `transcriptKeys(true)`)');
         PANE_KEYS[id](controls);
-      },
-      deriveTurn: (n) => {
-        const session = current();
-        const state = useTranscriptStore.getState().entries[session.key]?.state;
-        if (!state) throw new Error('the session is not attached');
-        const started = performance.now();
-        expandedTurnRows(state, session.turnId(n));
-        return performance.now() - started;
-      },
-      topInset: async (px) => {
-        listRef.current?.setTopInset(px);
-        await painted();
-      },
-      revealFound: async ({ target, turn, row, scope, nth, query }) => {
-        const [{ revealMatch, DOM_GEOMETRY }, { rangesIn, scopeIn }, { fold }] = await Promise.all([import('../transcript/view/find/reveal'), import('../transcript/view/find/scope'), import('../transcript/model/find')]);
-        api.jumpTo(target, turn);
-        const list = listRef.current;
-        if (list === null) throw new Error('no transcript list');
-        const folded = fold(query).folded;
-        const resolve = () => {
-          const element = list.scrollElement?.querySelector(`[data-row-id="${CSS.escape(row)}"]`) ?? null;
-          const part = element === null ? null : scopeIn(element, scope);
-          return part === null ? null : (rangesIn(part, folded)[nth] ?? null);
-        };
-        // as find's jump does (`goTo`): a frame after the store's jump, so the list has applied it, then the range looked
-        // up at each of at most three frames (`REVEAL_FRAMES`)
-        let found = false;
-        for (let tries = 0; tries < 3 && !found; tries += 1) {
-          await nextFrame();
-          found = resolve() !== null;
-        }
-        if (!found) return null;
-        // the tops the reveal itself reads, noted as it reads them: no reading of its own inside the timed window
-        const tops: number[] = [];
-        const geometry = { ...DOM_GEOMETRY, rect: (range: Range) => {
-          const rect = DOM_GEOMETRY.rect(range);
-          tops.push(rect === null ? Number.NaN : Math.round(rect.top * 10) / 10);
-          return rect;
-        } };
-        const revealed = await revealMatch(resolve, { list, disclosures: { isOpen: () => true, open: () => {} }, frame: nextFrame, settle: async () => false, stale: () => false, geometry });
-        return revealed === null ? null : { ...revealed, tops };
-      },
-      highlightWarm: () => warmCodeAtIdle(),
-      drawnWords: async (id) => {
-        const { drawnWordsOf } = await import('../transcript/view/find/words'); // find's chunk, loaded as the bar loads it
-        const row = current().rows().find((drawn) => drawn.id === id);
-        if (!row) throw new Error(`no drawn row ${id}`);
-        const started = performance.now();
-        drawnWordsOf(row, null);
-        return performance.now() - started;
       },
     };
     const frameMetrics = frames.current;
@@ -320,7 +242,7 @@ export function Harness() {
       </div>
       {session ? (
         <div className="flex min-h-0 flex-1">
-          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" ownerLane={session.ownerLane} summaries={summaries} navigationKeys={keys} />
+          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" navigationKeys={keys} />
           {child && (
             <section className="flex w-[44%] min-w-0 flex-col border-l border-border" aria-label="Child transcript" data-harness-child="">
               <div className="flex items-center justify-between border-b border-border bg-bg-raised px-3 py-1 text-ui-sm text-fg-muted">

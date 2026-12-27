@@ -19,7 +19,7 @@ export const SHOW_IN_TEXT_FIELD = 'Show in text field';
 
 // A numbered name (`Pasted text #k`, `Image #k`, `PDF #k`) takes the atom's place in the document, the number `display`
 // and `pastedContents` give it; any other name (a dropped file's) stays as it is.
-export function chipName(name: string, n: number | null): string {
+function chipName(name: string, n: number | null): string {
   const numbered = /^(Pasted text|Image|PDF) #\d+$/.exec(name);
   return numbered && n !== null ? `${numbered[1]} #${n}` : name;
 }

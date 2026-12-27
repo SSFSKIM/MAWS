@@ -5,7 +5,7 @@ import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
-import type { AgentId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { AskCancelReason } from '@shared/maws/ask'; // E1
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools'; // E1
 // E3 start
@@ -98,7 +98,7 @@ export type Row = RowBase &
     | { kind: 'assistant_text'; messageUuid: MessageUuid | null; blockIndex: number; markdown: string; live: boolean; phase: 'answer' | 'commentary'; forHuman?: boolean; model: string | null; cut?: true; partway?: true; reportOnly?: true } // cut (P5 O9): a terminal session's reply an interrupt cut before the engine wrote it, which the session kept none of; partway: its text starts partway through; reportOnly (UX wave U2b): set by the mirror alone, on a closed stretch's head, whose words outside its messages are out of sight
     | {
         kind: 'divider'; state: 'working' | 'completed' | 'stopped' | 'failed'; cause?: 'crash' | 'message' /* E11: present when the engine, not the reader, stopped it; UX wave U4a: `message`, a message sent now ended it */; origin: 'human' | 'engine' | 'peer'; startedAt: string; endedAt: string | null;
-        toolCalls: number; denied: number; autoDenied: number; firstDeniedCell: CellId | RowId | null; expanded: boolean; summary: TurnSummary; files?: ChangedFile[];
+        toolCalls: number; partial?: { edits: boolean } /* RW5: some of the turn is held light (cut.ts): what is added up over it (its counts, files and parts) is not known, and nothing says it; `edits`, it changed a file */; denied: number; autoDenied: number; firstDeniedCell: CellId | RowId | null; expanded: boolean; summary: TurnSummary; files?: ChangedFile[];
         // UX wave U3 (UC-2, "The rows"): on a turn the person did not start, what stands at its head and opened it, for U2
         // to name the turn from: that arrival's class and its row's words (no lead mark, no owners)
         opener?: { class: Arrival['class']; line: string };
@@ -111,7 +111,7 @@ export type Row = RowBase &
         outcome: TurnOutcome; // tool rows (spec 2026-12-23, binding 10): what came of the turn, in place of a caption that said again what its runs say
       }
     // UX wave U2 (O-29; Interfaces §B): `summary` is the run's caption (caption.ts), `counts` its finished edits' lines
-    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* tool rows: the run's words (run-line.ts), whole in `summary`; `failure` the call its red reason is about */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
+    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* tool rows: the run's words (run-line.ts), whole in `summary`; `failure` the call its red reason is about */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; partial?: true /* RW5: its first calls are not read yet: these are the last of them, `summary` the last one’s own words */; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
     | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `aloneInRun`), its run's open state */ } & Cell) // a standalone cell
     | { kind: 'receipt'; files: ChangedFile[]; added: number; removed: number; state: 'applied' | 'undoing' | 'undone' | 'reapplying'; canUndo: boolean; canReapply: boolean }
     // Agents started one after another (spec 2026-12-23). `statuses` is each one's, by its task's id, and `told` what one
@@ -232,6 +232,8 @@ export type Row = RowBase &
     // end: placed by the view (`view/compacting.ts`), never derived and never in the store's rows; `since` when this
     // window first saw the session compacting
     | { kind: 'activity'; activity: 'compacting'; since: string }
+    // RW5: above the first row, while the launch has work before it that is held light (cut.ts); `failed`, why the last read of it did not come
+    | { kind: 'activity'; activity: 'earlier'; failed: string | null }
     // Mod client repair, U4: a row a mod placed in the conversation (`$.ui.place`, `name` its own id for it), among the
     // drawn rows by the view (`placed.ts`), never derived and never in the store's rows
     | { kind: 'mod_row'; plugin: string; name: string; requestId: string }
@@ -385,6 +387,8 @@ export interface Cell {
   outcome?: Outcome;
   away?: true; // it works in the background and no end of it has been heard, whether or not its turn closed
   repaired?: true; // it failed, and a later call of the turn, the same in kind and subject, did not (repair.ts)
+  /** RW5: the call or its result is too large to have come whole (cut.ts, a head): the events cut, and how much there is of them. What it did is not said past its head; its opened detail brings the rest. */
+  large?: { events: EventId[]; length: number };
   /** UX wave U1c: what a grant for this call names; present only on a call auto mode blocked that has a name. */
   blocked?: BlockedCall;
 }

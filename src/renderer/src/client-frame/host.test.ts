@@ -1,5 +1,5 @@
 // The page's side of a code frame (the mod client repair's U5): what it frames, how it is let go, and each way it is
-// ended. The frame here is a port a test answers on; the real one is the built app's (e2e/lane-a.spec.ts).
+// ended. The frame here is a port a test answers on; the real one is the built app's (e2e/mod-client.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrameModules, FromFrame, ToFrame } from '@shared/client-frame/protocol';
 import { FRAME_HELLO, MESSAGES_PER_SECOND } from '@shared/client-frame/protocol';

@@ -58,7 +58,7 @@ export function markRepaired(cells: readonly Cell[]): void {
   const said = new Map<string, boolean>(); // the model's words, and whether a command under them says what it is about
   const through: Subject[] = [];
   for (const cell of cells.toReversed()) {
-    if (cell.toolName === 'thinking' || cell.classification.denial !== null) continue;
+    if (cell.toolName === 'thinking' || cell.classification.denial !== null || cell.large !== undefined /* RW5: how it went is not known */) continue;
     const words = saidOf(cell);
     if (failedCall(cell)) {
       const wanted = toRepair(cell);

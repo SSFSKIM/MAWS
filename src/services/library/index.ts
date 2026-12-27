@@ -20,8 +20,9 @@ export interface LibraryDeps {
   e2e?: boolean; // MAWS_E2E=1: installs the seam below
 }
 
-// The end-to-end seam (MAWS_E2E=1 only), read in main by `app.evaluate` (e2e/library.spec.ts): main's library stops
-// following change events until the next host connection (sync.ts's `holdRefreshes`).
+// The end-to-end seam (MAWS_E2E=1 only), read by the `library.holdRefreshes` variant of `daemon.e2eSeam`
+// (src/mawsd/e2e-seam.ts): the library stops following change events until the next host connection (sync.ts's
+// `holdRefreshes`). No test asks for it; it goes with that variant at the wire's next major.
 export interface LibraryE2eSeam {
   holdRefreshes(): Promise<void>;
 }

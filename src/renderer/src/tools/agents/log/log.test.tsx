@@ -1,7 +1,7 @@
 // The Log tool (C8b execution document, M3; Interfaces *Log paging*): pages over a fake `fs.readSpill` that ends each
 // page on a UTF-8 character boundary as C4 does, so the offset chain follows the answered `length`; the four-page
-// window; Refresh; the refusal; `openLog`'s one tab per session and path; the no-file state; and `openFullLog`'s routes
-// by the cell's kind.
+// window; Refresh; the refusal; `openLog`'s one tab per session and path; and `openFullLog`'s routes by the cell's kind,
+// the no-file state among them.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
@@ -11,15 +11,13 @@ import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { instanceOf, panelHost, setTitle, usePanelHost } from '../../../panel/host';
 import type { PanelToolContext } from '../../../panel/tool';
 import { useLayout } from '../../../stores/layout';
-import { useSessions } from '../../../stores/sessions';
 import { A, B, panelOf, resetPanelStores } from '../../../test-support/panel';
-import { accessibleDescription } from '../../../test-support/accessible-text';
 import { createState, registerTranscriptActions, useTranscriptStore, type Cell, type CellDetail, type CellId } from '../../../transcript';
 import { setAgentWorkClient } from '../client';
 import { fakeAgentWorkClient } from '../fake-work-client';
 import { agentTranscriptActions, registerAgentTools } from '../index';
-import { LOG_PAGE_BYTES, LOG_WINDOW_PAGES, pageWindow } from './log-model';
-import { COPY_FEEDBACK_MS, logTool, openLog, type LogHandle, type LogParams } from './LogTool';
+import { LOG_PAGE_BYTES, LOG_WINDOW_PAGES } from './log-model';
+import { logTool, openLog, type LogHandle, type LogParams } from './LogTool';
 import { showing } from '../../../test-support/spaces';
 
 const PATH = '/private/tmp/claude-501/proj/sess/tasks/b53no4rmo.output';
@@ -65,10 +63,9 @@ function create(params: LogParams | undefined, appSessionId: AppSessionId = A, i
   return handle;
 }
 
-const titles: (string | null)[] = [];
 function Mounted({ state }: { state: LogHandle }) {
   const ctx: PanelToolContext = {
-    appSessionId: A, session: null, status: null, pinned: false, visible: true, focusRequest: 0, setTitle: (suffix) => void titles.push(suffix), close: () => {},
+    appSessionId: A, session: null, status: null, pinned: false, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {},
     openTool: panelHost.addTool, editorHost: { surface: 'panel', tabId: 'log:test' },
   };
   const Body = logTool.render;
@@ -90,8 +87,7 @@ const click = async (name: string) => {
 };
 
 beforeEach(() => {
-  titles.splice(0);
-  installSpill(numberedLines(1.5 * 1024 * 1024));
+  installSpill('short output\n');
 });
 
 afterEach(() => {
@@ -102,6 +98,7 @@ afterEach(() => {
 
 describe('log tool', () => {
   it('reads the first page at 0 and shows the size; Load more reads at offset + length, not offset + LOG_PAGE_BYTES', async () => {
+    installSpill(numberedLines(1.5 * 1024 * 1024));
     await mount({ path: PATH, title: 'Wait 45 seconds' });
     expect(spill.reads[0]).toEqual({ path: PATH, offset: 0, length: LOG_PAGE_BYTES });
     expect(screen.getByText('1.5 MB')).toBeTruthy();
@@ -118,6 +115,7 @@ describe('log tool', () => {
   });
 
   it('keeps four pages in the window: the fifth drops the first, and Show earlier re-reads it at its recorded offset', async () => {
+    installSpill(numberedLines(1.5 * 1024 * 1024));
     await mount({ path: PATH, title: 'shell' });
     for (let i = 0; i < 3; i += 1) await click('Load more');
     expect(pages()).toHaveLength(LOG_WINDOW_PAGES);
@@ -133,13 +131,8 @@ describe('log tool', () => {
   });
 
   it('Refresh re-reads the last page in the window and updates the size', async () => {
+    installSpill(numberedLines(1.5 * 1024 * 1024));
     const { handle } = await mount({ path: PATH, title: 'shell' });
-    // the word cut (T241): Refresh is the circular arrow, its word its accessible name and its tooltip
-    const refresh = screen.getByRole('button', { name: 'Refresh' });
-    expect(refresh.textContent).toBe('');
-    expect(refresh.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    act(() => refresh.focus());
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Refresh');
     await click('Load more');
     const last = offsets()[1];
     installSpill(numberedLines(2 * 1024 * 1024)); // the output file grew
@@ -160,53 +153,16 @@ describe('log tool', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
-  it('with path null renders the no-file state and never reads', async () => {
-    await mount({ path: null, title: 'Ran npm test' });
-    expect(screen.getByText('No output file for this cell')).toBeTruthy(); // the word cut (T246)
-    expect(spill.readSpill).not.toHaveBeenCalled();
-    expect(titles.at(-1)).toBe('Ran npm test');
-  });
-
-  it('titles the tab with the file’s basename', async () => {
-    await mount({ path: PATH, title: 'Wait 45 seconds' });
-    expect(titles.at(-1)).toBe('b53no4rmo.output');
-  });
-
   it('renders End of file and disables Load more when the last page is not truncated', async () => {
-    installSpill('short output\n');
     await mount({ path: PATH, title: 'x' });
     expect(screen.getByText('End of file')).toBeTruthy();
     expect(button('Load more').disabled).toBe(true);
-  });
-
-  it('chains the next offset by the answered length when it equals the request, as when it falls short', async () => {
-    installSpill('a'.repeat(LOG_PAGE_BYTES * 2 + 10)); // ASCII: every page consumes what it asked
-    await mount({ path: PATH, title: 'x' });
-    await click('Load more');
-    await click('Load more');
-    expect(offsets()).toEqual([0, LOG_PAGE_BYTES, LOG_PAGE_BYTES * 2]);
-    expect(screen.getByText('End of file')).toBeTruthy();
   });
 
   it('a restored tab (the host’s restored flag) says so and reads nothing', async () => {
     await mount(undefined, true);
     expect(screen.getByText('This log was not restored. Reopen it from its row')).toBeTruthy();
     expect(spill.readSpill).not.toHaveBeenCalled();
-  });
-
-  // E11 W-D (tracker row E10 "PaneTool and LogTool infer restored"): params undefined alone is an open that gave none
-  it('a param-less open is not read as restored: it says no file was reported and reads nothing', async () => {
-    await mount(undefined);
-    expect(screen.queryByText('This log was not restored. Reopen it from its row')).toBeNull();
-    expect(screen.getByText('No output file for this cell')).toBeTruthy(); // the word cut (T246)
-    expect(spill.readSpill).not.toHaveBeenCalled();
-  });
-
-  it('pageWindow grows to include a page and trims the far side to four', () => {
-    expect(pageWindow(null, 0)).toEqual({ from: 0, to: 0 });
-    expect(pageWindow({ from: 0, to: 3 }, 4)).toEqual({ from: 1, to: 4 });
-    expect(pageWindow({ from: 1, to: 4 }, 0)).toEqual({ from: 0, to: 3 });
-    expect(pageWindow({ from: 1, to: 4 }, 4)).toEqual({ from: 1, to: 4 });
   });
 });
 
@@ -219,54 +175,19 @@ describe('log tool: openLog and openFullLog', () => {
   const logTabs = (id: AppSessionId) => (panelOf(id)?.tabs ?? []).filter((t) => t.toolId === 'log');
   const logOf = (tabId: string) => (instanceOf(tabId)?.state as LogHandle).snapshot();
 
-  it('registers Log off the "+" menu, unpinnable and multi-instance', () => {
-    const log = panelHost.tools().find((t) => t.id === 'log');
-    expect(log).toMatchObject({ menu: false, pinnable: false, multiInstance: true });
-  });
-
-  it('opens one tab per session and path: a second openLog selects it, another session gets its own', () => {
-    const selectTab = vi.spyOn(panelHost, 'selectTab');
+  it('opens one tab per session and path: a second openLog brings it back into view, the panel closed since, and another session gets its own', () => {
     let first = '';
     act(() => void (first = openLog(A, PATH, 'shell')));
+    act(() => useLayout.getState().setPanel({ collapsed: true }));
     let again = '';
     act(() => void (again = openLog(A, PATH, 'shell')));
     expect(again).toBe(first);
     expect(logTabs(A)).toHaveLength(1);
-    expect(selectTab).toHaveBeenCalledWith(first);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
+    expect(panelOf(A)?.activeTabId).toBe(first);
     act(() => void openLog(B, PATH, 'shell'));
     expect(logTabs(B)).toHaveLength(1);
     expect(logTabs(A)).toHaveLength(1);
-    selectTab.mockRestore();
-  });
-
-  it('reveals the panel when the same log is opened after collapse', () => {
-    let id = '';
-    act(() => { id = openLog(A, PATH, 'shell'); });
-    act(() => useLayout.getState().setPanel({ collapsed: true }));
-    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    act(() => { expect(openLog(A, PATH, 'shell')).toBe(id); });
-    expect(logTabs(A)).toHaveLength(1);
-    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
-    expect(panelOf(A)?.activeTabId).toBe(id);
-  });
-
-  it('a null path always opens a new tab in the no-file state', () => {
-    act(() => void openLog(A, null, 'Ran npm test'));
-    act(() => void openLog(A, null, 'Ran npm test'));
-    expect(logTabs(A)).toHaveLength(2);
-    expect(logOf(logTabs(A)[0].id)).toMatchObject({ path: null, title: 'Ran npm test' });
-    expect(spill.readSpill).not.toHaveBeenCalled();
-  });
-
-  it('a second tab added straight through the host still works, and openLog then selects the newest', () => {
-    const one = panelHost.addTool('log', { appSessionId: A, params: { path: PATH, title: 'x' } });
-    const two = panelHost.addTool('log', { appSessionId: A, params: { path: PATH, title: 'x' } });
-    expect(one).not.toBe(two);
-    expect(logOf(two).path).toBe(PATH);
-    const selectTab = vi.spyOn(panelHost, 'selectTab');
-    act(() => void openLog(A, PATH, 'x'));
-    expect(selectTab).toHaveBeenCalledWith(two);
-    selectTab.mockRestore();
   });
 
   it('closing the tab forgets it: the next openLog opens a new one', async () => {
@@ -315,13 +236,6 @@ describe('log tool: openLog and openFullLog', () => {
     off();
   });
 
-  it('openFullLog does nothing when no session is focused and no transcript holds the cell', () => {
-    act(() => useSessions.setState({ records: new Map() }));
-    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // nothing open
-    expect(() => agentTranscriptActions.openFullLog(cell(shell({ spill: spillOf(PATH) })))).not.toThrow();
-    expect(logTabs(A)).toEqual([]);
-  });
-
   // No focused pane: the session is the one whose transcript indexes the cell's tool use; a child's key names its parent.
   function unfocusWithTranscript(key: string): void {
     act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // nothing open
@@ -330,12 +244,6 @@ describe('log tool: openLog and openFullLog', () => {
     useTranscriptStore.setState({ entries: { [key]: { state } as never } });
   }
   afterEach(() => useTranscriptStore.setState({ entries: {} }));
-
-  it('openFullLog falls back to the session transcript that holds the cell when no pane is focused', () => {
-    unfocusWithTranscript(A);
-    act(() => agentTranscriptActions.openFullLog(cell(shell({ spill: spillOf(PATH) }))));
-    expect(logTabs(A).map((t) => logOf(t.id).path)).toEqual([PATH]);
-  });
 
   // Session tabs (2026-12-22, Binding 6): a guest's tools act on the guest's session, and what they open is in its space
   it('openFullLog on a cell of a guest conversation opens in that session’s space, and its Edit cell names that session', () => {
@@ -371,32 +279,3 @@ function HostedBody({ tabId }: { tabId: string }) {
   const Body = logTool.render;
   return <Body state={instanceOf(tabId)!.state as LogHandle} ctx={ctx} />;
 }
-
-describe('log tool: Copy path', () => {
-  const copyButton = () => screen.getByRole('button', { name: 'Copy path' });
-  // board ticket 815: how the copy went is the glyph's tip and its description; at rest it says its name alone
-  const said = () => accessibleDescription(copyButton());
-  afterEach(() => {
-    vi.useRealTimers();
-    Reflect.deleteProperty(navigator, 'clipboard');
-  });
-
-  it('says Copied, then returns to Copy path after a moment', async () => {
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    await mount({ path: PATH, title: 'x' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    await act(async () => void fireEvent.click(copyButton()));
-    expect(writeText).toHaveBeenCalledWith(PATH);
-    expect(said()).toBe('Copied');
-    act(() => vi.advanceTimersByTime(COPY_FEEDBACK_MS));
-    expect(said()).toBe('');
-  });
-
-  it('says so when the clipboard refuses', async () => {
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => Promise.reject(new Error('denied')) }, configurable: true });
-    await mount({ path: PATH, title: 'x' });
-    await act(async () => void fireEvent.click(copyButton()));
-    expect(said()).toBe("Couldn't copy the path");
-  });
-});

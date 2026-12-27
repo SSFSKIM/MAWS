@@ -39,6 +39,7 @@ import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address
 import type { MachineRef } from '@shared/machine/ref';
 import type { SheetClosed, SheetModel, SheetSent, SheetSummary } from '@shared/sheet/model';
 import { modelOfView, SHEET_LOOKUP_MAX, SheetLookupIdsSchema, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
+import { accessGone } from '../lane-b/access'; // RW4
 import { EMPTY_MEMORY, type SheetMemory } from '../sheet/memory';
 
 /** What another machine's watched sheet holds beside its model (Z14): its stubs, its door, and the closings a lookup answered too large. */
@@ -181,6 +182,15 @@ const unreached = (error: { code?: string }): boolean => error.code === undefine
 type Failure = { ok: false; error: { code?: string; message: string; issues?: unknown } };
 const thrown = (error: unknown): Failure => ({ ok: false, error: { message: error instanceof Error ? error.message : String(error) } });
 
+// RW4: whether another machine's sheet is closed to this person, by the sessions its last summary names.
+function closedToPerson(machine: MachineRef, session: string): boolean {
+  const summary = useSheets.getState().remote.get(machine)?.get(session);
+  const names = [summary?.keeper ?? session, summary?.appSessionId];
+  return names.some((name) => name != null && accessGone((isAddress(name) ? name : addressOf(machine, name)) as AppSessionId) !== null);
+}
+// RW4: a memory with what the person wrote and has not sent alone.
+const draftsOf = (memory: SheetMemory): SheetMemory => ({ ...EMPTY_MEMORY, drafts: memory.drafts });
+
 // A remote key's model, view and lookups gone, and every read of it in flight outdated; its memory too where `memory`.
 function dropKey(key: string, memory: boolean): void {
   applied.set(key, Math.max(issued.get(key) ?? 0, applied.get(key) ?? 0));
@@ -207,9 +217,11 @@ function remoteChanged(client: MawsBridge, machine: MachineRef, session: string,
   if (!serving.has(machine)) return;
   const key = addressOf(machine, session);
   const listing = listings.get(machine);
+  const memory = summary === null && closedToPerson(machine, session) ? useSheets.getState().memories.get(key) : undefined; // RW4: not a record that went
   if (listing !== undefined) listing.held.push([session, summary]);
   else setRemoteSummary(machine, session, summary);
   if (summary === null) dropKey(key, true);
+  if (memory !== undefined && memory.drafts.size > 0) useSheets.setState((s) => ({ memories: new Map(s.memories).set(key, draftsOf(memory)) }));
   if (watchers.has(key)) read(client, key);
 }
 
@@ -239,8 +251,11 @@ export function listSheets(machine: MachineRef): void {
   void client.invoke('sheet.list', {}, { machine }).then(settle, (error: unknown) => settle(thrown(error)));
 }
 
-/** Drops another machine's sheets (it left the roster, or stopped serving the sheet): what is shown of it is no sheet, and nothing is asked of it until `listSheets`. */
-export function forgetSheets(machine: MachineRef): void {
+/**
+ * Drops another machine's sheets (it left the roster, or stopped serving the sheet): what is shown of it is no sheet, and
+ * nothing is asked of it until `listSheets`. RW4: `closed`, this person's access to it was taken away: what they wrote stays.
+ */
+export function forgetSheets(machine: MachineRef, closed = false): void {
   serving.delete(machine);
   listings.delete(machine);
   epochs.set(machine, (epochs.get(machine) ?? 0) + 1);
@@ -251,7 +266,7 @@ export function forgetSheets(machine: MachineRef): void {
   remote.delete(machine);
   const models = new Map(without(state.models, of));
   for (const key of watchers.keys()) if (of(key)) models.set(key, null); // drawn as no sheet
-  useSheets.setState({ remote, models, views: without(state.views, of), memories: without(state.memories, of) });
+  useSheets.setState({ remote, models, views: without(state.views, of), memories: closed ? new Map([...state.memories].map(([key, memory]) => [key, of(key) ? draftsOf(memory) : memory])) : without(state.memories, of) });
 }
 
 // The pages of one cut, from page 0, or why there is none: 'refused' when the machine refused the read, 'failed' when it

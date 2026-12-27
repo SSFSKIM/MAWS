@@ -34,7 +34,7 @@ export const readingAgrees = (r: FrameReading): boolean => r.place === Math.min(
  * the document's lowest line of all, and none where the frame does not stand wholly on screen. Zero where the frame's
  * paint stops above the line.
  */
-export async function lowestLineInk(frame: Locator, { whole = false } = {}): Promise<{ line: TextBox | null; ink: number }> {
+async function lowestLineInk(frame: Locator, { whole = false } = {}): Promise<{ line: TextBox | null; ink: number }> {
   // the frame's box on screen, cut by every ancestor that clips and by the window, in the window's coordinates
   const shown = await frame.evaluate((element) => {
     const box = element.getBoundingClientRect();

@@ -2,7 +2,8 @@
 // G5; charter §5.1 as amended 2026-10-01, W11, I7): on the stub scenario, the search icon on an expanded project's row
 // opens the chooser in X19's library box, scoped to the project. A search narrows it; the preview shows the cached facts
 // at once and the recent turns read from the scenario's engine transcript (`session.recentTurns`), starting no engine and
-// leaving the session unread; Enter opens in the current tab. `/resume` opens the same chooser: widgets.spec.ts.
+// leaving the session unread; Enter opens in the current tab. That `/resume` opens the same chooser is
+// widgets.spec.ts's, and what it does from there src/renderer/src/widgets/SessionWidgets.test.tsx's.
 import { expect, test, type Page } from '@playwright/test';
 import { clickRevealed } from './support/hover';
 import { launchMaws } from './support/launch';

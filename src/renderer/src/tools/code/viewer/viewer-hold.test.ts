@@ -52,6 +52,23 @@ describe('a file whose tab moves between the main area and the right sidebar', (
   });
 });
 
+// RW4: access to the session was taken away
+it('forgets what it read of a session’s files, a read on its way included, and keeps a document with unsaved edits', async () => {
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  for (const i of [0, 1]) shown(i);
+  await settle();
+  const text = (i: number) => useViewer.getState().entries.get(KEY(i))!.text;
+  expect([text(0), text(1)]).toEqual(['0\n', '1\n']);
+  act(() => useViewer.getState().setDirty(KEY(1), true));
+  shown(2); // its read is on its way
+  act(() => useViewer.getState().forget((id) => id === A, 'mini no longer lets you open this session'));
+  await settle();
+  expect([text(0), text(1), text(2)]).toEqual(['', '1\n', '']);
+  expect(useViewer.getState().entries.get(KEY(1))).toMatchObject({ dirty: true, error: 'mini no longer lets you open this session' });
+  act(() => useViewer.getState().forget((id) => id === A, '', true)); // another member signed in: the edits are not theirs
+  expect(useViewer.getState().entries.get(KEY(1))).toMatchObject({ dirty: false, text: '' });
+});
+
 // perf-under-load M7 (board 951; the spec's Design §6): a file tab's watch follows what is shown. A tab not shown gives
 // its folder's watch back, which goes after the Files tree's grace; shown again, it watches the folder and reads its file
 // once, since a change made meanwhile was not heard. Shown again within the grace, nothing was missed and nothing is read.

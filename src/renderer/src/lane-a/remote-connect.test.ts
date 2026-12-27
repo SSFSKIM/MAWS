@@ -1,18 +1,13 @@
-// Another machine's terminal sessions in this window (P5 O9 M9): a listed lane A row opens its tab through O8's opener
-// registry, and the requests its bridge raised are cards in its pane, put in the attention store with their request views
-// while the page watches it.
+// Another machine's terminal sessions in this window (P5 O9 M9): the requests a session's
+// bridge raised are cards in its pane, put in the attention store with their request views while the page watches it.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { remoteRow } from '../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
-import { remoteOpenerFor } from '../sessions/remote-openers';
 import { selectQuestion, useAttention } from '../stores/attention';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
-import { useLayout } from '../stores/layout';
-import { activeTab } from '../stores/layout-model';
 import { laneAState } from './test-support/lane-a-state';
 import { connectRemoteLaneA } from './remote-connect';
 
@@ -29,15 +24,6 @@ beforeEach(() => {
 afterEach(() => off());
 
 describe('connectRemoteLaneA', () => {
-  it('registers lane A’s opener: a listed lane A row opens its session’s tab', () => {
-    const open = remoteOpenerFor('A');
-    expect(open).not.toBeNull();
-    open!({ ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE });
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: REMOTE });
-    off();
-    expect(remoteOpenerFor('A')).toBeNull();
-  });
-
   it('puts a remote session’s pending requests in its pane’s attention, each with its request view, until settled or unwatched', () => {
     applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [raised] }));
     const [item] = useAttention.getState().bySession.get(REMOTE)!;
@@ -96,15 +82,6 @@ describe('connectRemoteLaneA', () => {
     expect(ids()).toEqual(['toolu_2']);
     applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [raised, second], accepted: [] })); // a reset: the request restated waits again
     expect(ids()).toEqual(['toolu_1', 'toolu_2']);
-  });
-
-  // §B, the default of Reported 9: the machine's feed never carries a terminal session's item, and its snapshot replaces
-  // that machine's partition whole; the mirror writes its sessions again after it
-  it('keeps the mirrored cards across a feed snapshot of the machine: the accepted request stays undrawn, the other waiting one drawn', () => {
-    const second = { ...raised, request: 'toolu_2', input: { command: 'echo made-up' } };
-    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [raised, second], accepted: ['toolu_1'] }));
-    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
-    expect((useAttention.getState().bySession.get(REMOTE) ?? []).map((i) => i.request.requestId)).toEqual(['toolu_2']);
   });
 
   // The review of M1: the snapshot must not prune a mirrored question's draft before the list is back

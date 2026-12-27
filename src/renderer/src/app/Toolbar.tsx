@@ -14,15 +14,13 @@ import { preserveSubmenuPointer } from '@artifacts/ui/menu-pointer';
 import { type ReactNode } from 'react';
 import { DropdownMenu } from 'radix-ui';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SessionRecord } from '@shared/graph/session';
-import type { Destination, TabRef } from '@shared/ipc/schema/layout';
+import type { Destination } from '@shared/ipc/schema/layout';
 import { runAction } from '../keymap/actions-runtime';
 import { selectNeedsYou, useAttention } from '../stores/attention';
 import { WAITING_TONE_CLASS, waitingTone } from '../attention/derive'; // the question sheet's C3 look wave (L5)
 import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
-import { placeWords } from '../sessions/gone-folder';
-import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
+import { selectListRecords, useSessions } from '../stores/sessions';
 import { OverviewIcon } from '../ui/workspace-icons';
 import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
 import { NamedGlyph } from '../ui/glyph';
@@ -46,56 +44,11 @@ import { useReaderRowsOf } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { useSessionActionUnavailable } from '../lane-b/remote-unavailable'; // the UX wave, U9
 import { openAddOwner, openShare, useCanAddOwner, useCanShare } from '../sessions/share/target'; // P5 O8 M6b, M5b
 import { OWNER, SHARE } from '../sessions/share/copy'; // P5 O8 M6b, M5b
-import { displayTitle } from '../sessions/title';
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { useOtherMachine } from '../open-in/open'; // UX wave U6b-4a
-// P3-L start
-import { LIBRARY_COPY } from '../library/copy';
-// P3-L end
-// E4a start
-import { BROWSER_COPY } from '../tools/browser/copy';
-// E4a end
-import { CHANNEL } from '../channel/copy'; // P5 O8 M7a
 import { readable, useWhileShown } from './shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
-
-const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
-
-// E4a: `browserTitle` is a `browser` tab's page title (else host), when the browser store lists the tab. (E2's
-// `deliverable` tab and its title left with P3-L's cutover, M6b.)
-export function toolbarTitle(
-  tab: Exclude<TabRef, { kind: 'tool' }> | null,
-  records: ReadonlyMap<AppSessionId, SessionRecord>,
-  browserTitle: string | null = null, // E4a
-  artifactTitle: string | null = null, // P3-L: an `artifact` tab's row title, when the library store holds it
-  listed: ReadonlyMap<AppSessionId, ListedSession> = new Map(), // P5 O9 M9: another machine's session, titled by its row
-  channelProject: string | null = null, // P5 O8 M7a: a `channel` tab's org project's name, when the sidebar's index holds it
-): { title: string; branch: string | null } {
-  switch (tab?.kind) {
-    case undefined:
-      return { title: '', branch: null }; // an empty main area (W5: the Overview is no tab)
-    case 'session':
-    case 'agent': {
-      const record = records.get(tab.appSessionId);
-      const row = record ? undefined : listed.get(tab.appSessionId)?.title.trim(); // P5 O9 M9: a session of another machine has its row alone
-      const title = row || displayTitle(record); // no record yet (an unstarted session) or no title yet: "New chat"
-      return { title: tab.kind === 'agent' ? `${title} · agent` : title, branch: record ? placeWords(record) : null }; // W9 (H2); UX wave U8c-2: the working folder's
-    }
-    case 'file':
-      return { title: basename(tab.path), branch: null };
-    case 'diff':
-      return { title: `Diff · ${tab.ref}`, branch: null };
-    case 'diagnostics':
-      return { title: 'Diagnostics', branch: null };
-    case 'artifact': // P3-L
-      return { title: artifactTitle ?? LIBRARY_COPY.fallbackTitle, branch: null };
-    case 'browser': // E4a
-      return { title: browserTitle ?? BROWSER_COPY.title, branch: null };
-    case 'channel': // P5 O8 M7a: "<project> · channel"
-      return { title: CHANNEL.title(channelProject), branch: null };
-  }
-}
 
 // The room the usage ring takes from the surface icons' count: its 28 px button (UX wave U7b, M7 decision 1).
 const USAGE_RING_ROOM = 28;

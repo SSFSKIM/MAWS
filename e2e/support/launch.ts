@@ -90,9 +90,6 @@ export interface ShellLaunchOptions extends MawsLaunchOptions {
   // launch names no CLAUDE_CONFIG_DIR at all: the engine and main then read `~/.claude` and `~/.claude.json` as the
   // owner's own MAWS does (a CLAUDE_CONFIG_DIR of `~/.claude` would move the global config file inside it).
   ownerConfigHome?: boolean;
-  // UX wave U3b, landing 2 (Proof 14's warm-up line): extra Chromium switches for this launch, after the locale
-  // (`--enable-precise-memory-info`, without which `performance.memory` is bucketed and cached)
-  chromiumSwitches?: string[];
   // P4-AGG M1 (docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md): the real pinned engine (real-engine.ts:
   // MAWS_E2E_ENGINE_BIN, else the installed 2.1.309; missing or another version fails the launch), with the Discover
   // scratch around it (discover-scratch.ts): the engine's Anthropic Directory off, scratch projects, the test
@@ -257,11 +254,10 @@ export async function launchMaws(opts: ShellLaunchOptions = {}): Promise<MawsLau
     // preparation, and again at finish so a later unknown override cannot leave raw logs in public test-results.
     evidence = canKeepEvidence() ? processEvidence(info.outputPath(), userData, canKeepEvidence, env, { daemon: join(userData, 'mawsd') }) : null; // ticket 784: mawsd's and its pty host's logs too, where the launch runs them
     const launchedAt = Date.now();
-    const appArgs = [...E2E_APP_ARGS, ...(opts.chromiumSwitches ?? [])];
     const defaults = Object.entries(opts.appKitDefaults ?? {}).flatMap(([key, value]) => [`-${key}`, value]); // P5 O8 M4a Task 8
     app = executable
-      ? await _electron.launch({ executablePath: executable, args: [...appArgs, ...defaults], env, cwd: REPO_ROOT })
-      : await _electron.launch({ ...(electron !== undefined && { executablePath: electron }), args: [...loader, ...(opts.requireFirst ? ['-r', opts.requireFirst] : []), ...appArgs, main, ...defaults], env, cwd: root });
+      ? await _electron.launch({ executablePath: executable, args: [...E2E_APP_ARGS, ...defaults], env, cwd: REPO_ROOT })
+      : await _electron.launch({ ...(electron !== undefined && { executablePath: electron }), args: [...loader, ...(opts.requireFirst ? ['-r', opts.requireFirst] : []), ...E2E_APP_ARGS, main, ...defaults], env, cwd: root });
     // Playwright's process() reads its live application channel, which may already be disposed before 'close' arrives.
     // Keep the actual ChildProcess while available, including for cleanup's failed-close fallback.
     child = app.process();

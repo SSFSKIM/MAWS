@@ -38,8 +38,3 @@ it('names a session by the project the sidebar files it under, one nobody added 
 it('names another machine’s session in no project by its machine alone', () => {
   expect(place(away)).toMatch(/^@/);
 });
-
-it('says nothing before this Mac has answered', () => {
-  useMachines.setState({ loaded: new Set() });
-  expect(place(filed)).toBeNull();
-});

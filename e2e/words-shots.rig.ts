@@ -2515,7 +2515,7 @@ test('replay: transcripts, the right column, the Artifacts library and an editor
   // a file outside every session's folder, which File › Open picks through the e2e pick seam (src/main/client/e2e-pick.ts).
   // It is in MAWS's own profile folder: a file the person picks anywhere else opens editable, with no Read-only mark (the
   // pick grants it, services/files/service.ts), and MAWS's own files are the ones a pick still opens read-only
-  // (services/files/own.ts; e2e/sessions.spec.ts's A8 opens one so)
+  // (services/files/own.ts; services/files/service.test.ts holds it)
   mkdirSync(join(SCRATCH, 'profile-replay'), { recursive: true });
   const outside = join(SCRATCH, 'profile-replay', 'notes.txt');
   writeFileSync(outside, 'Notes kept outside every project.\n');
@@ -3595,7 +3595,7 @@ test('round 2: running agents and shells, the queue, a blocked command, Source c
     await shot(page, m0({ id: 'm0-auto-blocked', title: 'A command auto mode blocked', how: 'A finished turn whose command auto mode refused, its count on the turn’s line opened', state: 'The blocked call’s row, the command it blocked and Approve and retry', folders: ['transcript', 'transcript/view', 'composer/queue'] }), async () => {
       await openSession(page, ids.block!);
       if (!blockLaunched) {
-        await launchReady(page, ids.block!, recordedBlockJournal(join(SCRATCH, 'journals'), 'blk', 'u1-soft-seeded-1'), { cwd: repo });
+        await launchReady(page, ids.block!, recordedBlockJournal(join(SCRATCH, 'journals'), 'blk'), { cwd: repo });
         blockLaunched = true;
         await box(page).click();
         await page.keyboard.type('Run the marker command.');
@@ -5484,7 +5484,7 @@ test('the report view repair: the to-human view of recorded sessions, one starte
 // session's launch), a process that writes nothing until the host gives up on it (session.ts FIRST_OUTPUT_MS, 30 s), so a
 // start stays under way long enough to photograph. The route is set direct, as e2e/sessions-available.spec.ts sets it,
 // so a start reaches the engine binary. The index lists the sessions, so a session's override of a mod can be written
-// (`mods.setSessionOverride`), which the scenario's read-model sessions cannot take (e2e/widgets.spec.ts, P2-C).
+// (`mods.setSessionOverride`), which the scenario's read-model sessions cannot take.
 // ======================================================================================================================
 // Three user plugins of one marketplace, each a state M4's plugin row changes: one at rest (atlas), one turned off
 // (quill: G215's switch in the place of "Disabled"), one with no description (bare: P683, its one skill counted in its
@@ -8438,14 +8438,13 @@ test('board 815: tooltips the keyboard reaches', async () => {
 // "The look"): the sheet's surfaces as the owner first sees them built. Three sessions the engine store lists and nothing
 // runs, so each reads stopped; the door is the stand-in (test/support/fake-sminos-cli.mjs) behind sheet-look's launcher,
 // which runs it with this Node whatever PATH the shell has and refuses a Send on demand. Every scene reaches its state by
-// the steps of e2e/support/sheet-look.ts, which e2e:lane-a's two built-look cases take and assert:
+// the steps of e2e/support/sheet-look.ts, which assert it:
 //   sheet   the pin's `batch` record (q1 and q3 the main conversation's, q2 the subagent reviewer's) beside the two calls
 //           that asked q1 and q3: its row under Needs attention, the waiting card, the side sheet at q2, q1's draft carried over its
 //           rewrite, q3's Send refused, then queued;
 //   rows    the same record seeded as its own and made one call's, beside that call: its row at rest, then its receipts;
 //   forms   a transcript alone: calls that added two questions, revised both, did nothing, and were refused whole.
-// The records are seeded when their scenes begin, as the cases seed theirs, so Needs attention holds the one session the case's
-// picture holds. The scenes run in order and build on each other; a step that ran already leaves the state as it was.
+// The records are seeded when their scenes begin, so Needs attention holds the one session the scene is about. The scenes run in order and build on each other; a step that ran already leaves the state as it was.
 // ======================================================================================================================
 const QS_IDS = ['qs-needs-you-calm', 'qs-waiting-card', 'qs-side-sheet', 'qs-carried-draft', 'qs-refused-send', 'qs-queued-stopped', 'qs-row-rest', 'qs-row-receipts', 'qs-row-forms'];
 test('the question sheet: the calm row under Needs attention, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {

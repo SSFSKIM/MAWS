@@ -1,0 +1,65 @@
+// A launch as its opening carries it (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): the older events
+// *light*, their long texts cut to a head (`@shared/graph/light-event`). The state holds them like any other, since what
+// it works out about the present does not change with a cut text, and says here which of them are cut. Two sorts:
+//  - *unread*: its content is on its way. Nothing is drawn from it: the rows begin after the last one (derive.ts), and
+//    what is before it is the source's older pages (source/launch.ts).
+//  - a *head*: a call or a result too large for a page. Its cell is drawn, says how large it is, and fetches the rest
+//    once it is opened.
+// `replaceEvents` (reduce.ts) puts the whole event in a light one's place.
+import type { SessionEvent } from '@shared/graph/events';
+import type { EventId } from '@shared/graph/ids';
+import { isLight, isUndrawn, unmarked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+
+export interface CutEvents {
+  unread: ReadonlySet<EventId>;
+  heads: ReadonlySet<EventId>;
+}
+
+type Head = LightEvent & { head: true };
+
+/** The light event as a head: all that a page brings of it. */
+export const asHead = (event: LightEvent): Head => ({ ...event, head: true });
+export const isHead = (event: OpeningEvent): event is Head => 'head' in event;
+/** Whether the event waits for its content; one that lacks only lists no view draws is as good as whole. */
+export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isHead(event) && !isUndrawn(event);
+
+type Short = SessionEvent & { short: true };
+/** An event too large for any read, as far as it came: its text says where it was cut, an image that lacks its end is said in words, and it is waited for no more. */
+export function asShort(event: LightEvent): Short {
+  const as = { ...structuredClone(unmarked(event)), short: true } as Short;
+  for (const [at, length] of event.light) {
+    const path = at.split('.');
+    const reach = (steps: readonly string[]) => steps.reduce<unknown>((value, step) => (value as Record<string, unknown> | undefined)?.[step], as) as Record<string, unknown> | undefined;
+    const source = path.lastIndexOf('source');
+    if (source > 1) {
+      const blocks = reach(path.slice(0, source - 1));
+      if (blocks !== undefined) blocks[path[source - 1]!] = { type: 'text', text: '(A picture or a file, too large to show)' };
+      continue;
+    }
+    const key = path.pop()!;
+    const holder = reach(path);
+    const text = holder?.[key];
+    if (typeof text === 'string') holder![key] = `${text}\n\n… ${(length - text.length).toLocaleString('en-US')} more characters, too large to show`;
+  }
+  return as;
+}
+/** Whether the event never came whole: a person's message that did not cannot be edited, which would send it again as it stands. */
+export const isShort = (event: SessionEvent): boolean => 'short' in event;
+
+/** How long the texts cut in the event were, in UTF-16 units. */
+export const cutLength = (event: OpeningEvent): number => (isLight(event) ? event.light.reduce((sum, [, length]) => sum + length, 0) : 0);
+
+/** How much there is of a head, to say: a result's output stands in it twice, as its text and in its structured form, and is one. */
+export function headLength(event: OpeningEvent): number {
+  const fields = new Map<string, number>();
+  if (isLight(event)) for (const [at, length] of event.light) fields.set(at.split('.')[0]!, (fields.get(at.split('.')[0]!) ?? 0) + length);
+  return Math.max(0, ...fields.values());
+}
+
+/** The state's cut events with those `added` told apart in it; the same object when none is cut. */
+export function withCut(cut: CutEvents | null, added: readonly SessionEvent[]): CutEvents | null {
+  const unread = added.filter(isUnread);
+  const heads = added.filter(isHead);
+  if (unread.length === 0 && heads.length === 0) return cut;
+  return { unread: new Set([...(cut?.unread ?? []), ...unread.map((event) => event.id)]), heads: new Set([...(cut?.heads ?? []), ...heads.map((event) => event.id)]) };
+}

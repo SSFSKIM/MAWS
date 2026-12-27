@@ -34,7 +34,8 @@ const ZWSP = String.fromCharCode(0x200b);
 
 // happy-dom 20 does not decode CSS escapes in a selector (`#\37 ` finds nothing, `#a\ b` throws) where Chromium does.
 // The suite's document reads selectors through this shim, which rewrites a leading escaped `#id` step into the
-// attribute selector happy-dom matches, so the round trip below is the one Chromium gives (e2e case 3 runs it there).
+// attribute selector happy-dom matches, so the round trip below is the one Chromium gives (the five-comment
+// step of e2e/browser-comment.spec.ts's case 1 runs it there).
 // eslint-disable-next-line no-control-regex -- the range is the grammar's "any code point at or above U+0080"
 const ESCAPED_ID = /^#((?:\\[0-9a-fA-F]{1,6} ?|\\[^0-9a-fA-F]|[\w-]|[^\x00-\x7f])+)/u;
 const unescapeIdent = (text: string) =>

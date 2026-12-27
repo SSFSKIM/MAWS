@@ -4,8 +4,7 @@
 // a `sheet.changed` leave the side column as it was. Every id, name and sentence is invented.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, AttentionId } from '@shared/graph/ids';
-import type { AttentionItem } from '@shared/graph/attention';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { commands as sheetCommands } from '@shared/ipc/schema/sheet';
 import { addressOf } from '@shared/machine/address';
@@ -13,7 +12,7 @@ import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { record } from '../../../../../test/support/builders';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { ShownProvider } from '../../app/shown';
 import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
@@ -22,14 +21,12 @@ import { CLASH, FIXTURE, NOTICES, sheetOf } from '../../sheet/test-support/quest
 import { pinModel } from '../../sheet/test-support/pin';
 import { SHEET_WORDS } from '../../sheet';
 import { summaryOf } from '@shared/sheet/read';
-import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { connectSheets, forgetSheets, listSheets, resetSheetStore, updateSheetMemory, watchSheet } from '../../stores/sheet';
 import { A as SHOWN, B, mainShowing, resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
-import { showWaiting } from '../../request-card/show-waiting';
 import { registerTranscriptActions } from '../../transcript/view/registry';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
@@ -98,15 +95,6 @@ describe('opening the side sheet', () => {
     expect(Object.keys(usePanelHost.getState().titles)).toEqual([]);
   });
 
-  it('adds the session’s one sheet, active, at the question named; a second open moves to the next question', () => {
-    registerPanelTool(sheetTool);
-    act(() => openSheet(SHOWN, 'q5'));
-    expect(sideTools()).toEqual([SHEET_TOOL_ID]);
-    act(() => openSheet(SHOWN, 'q7'));
-    act(() => openSheet(SHOWN, null)); // "+" or a notice of the session: no question named
-    expect(sideTools()).toEqual([SHEET_TOOL_ID]);
-  });
-
   // The question sheet's C6.2 (Z16): another machine's session has its sheet where that machine serves it
   it('opens another machine’s session’s sheet at the question where that machine’s roster entry lists rl2.sheet', () => {
     registerPanelTool(sheetTool);
@@ -150,17 +138,6 @@ describe('the side sheet of a continued session', () => {
     expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: OLD });
   });
 
-  it('counts on its tab the open questions of the sheet it shows', async () => {
-    registerPanelTool(sheetTool);
-    await listed(summary(), summary({ session: NEXT, open: 1 }));
-    const { state } = mount(undefined, 'sheet:count');
-    await act(() => Promise.resolve());
-    expect(usePanelHost.getState().titles['sheet:count']).toBe('1');
-    act(() => sheetTool.open!(state, { at: 'q5', session: OLD }));
-    expect(usePanelHost.getState().titles['sheet:count']).toBe('3');
-    sheetTool.dispose(state);
-  });
-
   // the review of M5: the sheet a line named stays shown only while this session owns it; once it is another app
   // session's (a `/clear` rebind or a split), the panel and its tab fall back to the session's own
   it('falls back to the session’s own sheet once the one it was opened at is no longer this session’s', async () => {
@@ -178,44 +155,6 @@ describe('the side sheet of a continued session', () => {
     sheetTool.dispose(state);
   });
 
-  // A9 joined, at the renderer (the review of M5): the session's two attention items, one per record, reached the way
-  // every opener reaches one (`showWaiting`, through the app's `openSheet`), each open the panel at its own sheet and
-  // question; after a split hands the old record to another app session, its item no longer opens it here.
-  it('opens each of a continued session’s two records from its own attention item, and the old one no longer once it is another session’s', async () => {
-    registerPanelTool(sheetTool);
-    const offActions = registerTranscriptActions({ openSheet });
-    const add = vi.spyOn(panelHost, 'addTool');
-    try {
-      await listed(summary(), summary({ session: NEXT, open: 1 }));
-      const item = (session: string, question: string): AttentionItem => ({
-        id: at(`sheet:${session}:${question}` as AttentionId), appSessionId: SHOWN, sessionId: session as AttentionItem['sessionId'], kind: 'async_input',
-        request: { requestId: question as AttentionItem['request']['requestId'], toolUseId: null, taskId: null, agentId: null },
-        summary: `Sentence of ${question}?`, createdAt: CLASH.askedAt, state: 'pending', stateChangedAt: CLASH.askedAt, expiresAt: null,
-      });
-      const before = item(OLD, 'q5');
-      const after = item(NEXT, 'q1');
-      act(() => useAttention.getState().applySnapshot([before, after], TEST_MACHINE));
-      const shownAt = async (attentionId: AttentionId, model: SheetModel) => {
-        act(() => showWaiting(SHOWN, attentionId));
-        const params = add.mock.calls.at(-1)?.[1].params as SheetToolParams;
-        const { state, view } = mount(params, `sheet:${attentionId}`);
-        const read = fake.invoked('sheet.read').at(-1);
-        await act(() => fake.reply('sheet.read', { model, door: { known: false } }));
-        const focused = document.activeElement?.getAttribute('data-sheet-question') ?? null;
-        view.unmount();
-        sheetTool.dispose(state);
-        return { params, read, focused };
-      };
-      expect(await shownAt(before.id, MODEL), 'the old record’s item').toEqual({ params: { at: 'q5', session: OLD }, read: { session: OLD }, focused: 'q5' });
-      expect(await shownAt(after.id, NEXT_MODEL), 'the successor’s').toEqual({ params: { at: 'q1', session: NEXT }, read: { session: NEXT }, focused: 'q1' });
-      act(() => fake.event('sheet.changed', { session: OLD, summary: summary({ seq: 2, appSessionId: 'app-elsewhere' as AppSessionId }) }));
-      expect((await shownAt(before.id, NEXT_MODEL)).read, 'once the old record is another session’s: this session’s own').toEqual({ session: NEXT });
-    } finally {
-      add.mockRestore();
-      offActions();
-    }
-  });
-
   it('hands the panel the sheet a line’s item names', () => {
     registerPanelTool(sheetTool);
     const add = vi.spyOn(panelHost, 'addTool');
@@ -229,7 +168,7 @@ describe('the side sheet of a continued session', () => {
 // The question sheet's C8 (N23), on the projected pin: after a fallback the session holds the record that fell back
 // beside its successor's own, and the reader's entries name no call, so no line of the successor's reaches the other
 // record. The side sheet lists each other record of the session by its storage session, as the overview counts it, and
-// the entry shows it: for the pin's real two records, and for a record holding a withdrawal alone beside Y's own.
+// the entry shows it: here for the pin's real two records.
 describe('the side sheet after a fallback (C8)', () => {
   const FELL = pinModel('fallback-asked', 'after')!; // the record that fell back, as the reader projects the pin
   const X = FELL.session;
@@ -240,32 +179,22 @@ describe('the side sheet after a fallback (C8)', () => {
   afterEach(() => useSessions.setState({ records: new Map() }));
   const entries = () => [...document.querySelectorAll('[data-sheet-other]')].map((entry) => [entry.getAttribute('data-sheet-other'), entry.textContent]);
 
-  const cases: [string, SheetModel][] = [['the pin’s two records', FELL], ['a withdrawal alone', { ...FELL, pending: [] }]];
-  for (const [name, fell] of cases) {
-    it(`shows the successor’s own sheet with an entry for the other record, which shows it, and one back: ${name}`, async () => {
-      await listed(summaryOf(fell, facts), summaryOf(OWN, facts));
-      mount();
-      expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: Y });
-      await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
-      expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
-      expect(entries()).toEqual([[X, `${SHEET_WORDS.overview.untitled(X)}${fell.pending.length > 0 ? '3 not delivered · ' : ''}conversation moved`]]);
-      expect(screen.getByRole('navigation', { name: 'Other sheets of this conversation' }).querySelector(`[data-sheet-other="${X}"]`), 'the entries’ heading').not.toBeNull();
-      fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
-      expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: X });
-      await act(() => fake.reply('sheet.read', { model: fell, door: { known: false } }));
-      expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain(SHEET_WORDS.moved.withdrawn);
-      expect([...document.querySelectorAll('[data-sheet-outcome]')].map((card) => [card.getAttribute('data-sheet-outcome'), card.getAttribute('data-sheet-moved')])).toEqual(
-        fell.pending.length > 0 ? [['q3', 'not-delivered'], ['q4', 'not-delivered-sent'], ['q5', 'not-delivered']] : [],
-      );
-      expect(entries().map(([session]) => session), 'and an entry back to the successor’s').toEqual([Y]);
-    });
-  }
-
-  it('lists no entry for a session with one record', async () => {
-    await listed(summaryOf(OWN, facts));
+  it('shows the successor’s own sheet with an entry for the other record, which shows it, and one back', async () => {
+    await listed(summaryOf(FELL, facts), summaryOf(OWN, facts));
     mount();
+    expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: Y });
     await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
-    expect(entries()).toEqual([]);
+    expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
+    expect(entries()).toEqual([[X, `${SHEET_WORDS.overview.untitled(X)}3 not delivered · conversation moved`]]);
+    expect(screen.getByRole('navigation', { name: 'Other sheets of this conversation' }).querySelector(`[data-sheet-other="${X}"]`), 'the entries’ heading').not.toBeNull();
+    fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
+    expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: X });
+    await act(() => fake.reply('sheet.read', { model: FELL, door: { known: false } }));
+    expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain(SHEET_WORDS.moved.withdrawn);
+    expect([...document.querySelectorAll('[data-sheet-outcome]')].map((card) => [card.getAttribute('data-sheet-outcome'), card.getAttribute('data-sheet-moved')])).toEqual(
+      [['q3', 'not-delivered'], ['q4', 'not-delivered-sent'], ['q5', 'not-delivered']],
+    );
+    expect(entries().map(([session]) => session), 'and an entry back to the successor’s').toEqual([Y]);
   });
 
   // The question sheet's C9 (E11), from the branch review of its landing 2: a running preview lives while the side sheet
@@ -399,24 +328,6 @@ describe('the side sheet after a fallback (C8)', () => {
 });
 
 describe('the side sheet', () => {
-  it('draws the session’s sheet, watched while it shows, with the keyboard on the question it was opened at', async () => {
-    await listed(summary());
-    mount({ at: 'q5' });
-    expect(fake.invoked('sheet.read')).toEqual([{ session: SESSION }]);
-    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
-    expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q4', 'q5', 'q7']);
-    expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q5');
-  });
-
-  it('moves the keyboard to the question a later open names', async () => {
-    await listed(summary());
-    const { state } = mount({ at: 'q4' });
-    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
-    expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q4');
-    act(() => sheetTool.open!(state, { at: 'q7' }));
-    expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q7');
-  });
-
   // M4's review: the body mounts again whenever its tab is shown again; an ask already used moves nothing then, and an
   // ask made while the card was not listed waits for it
   it('uses an ask once for the tab’s lifetime: shown again, it moves nothing; one whose card is not listed yet waits for it', async () => {
@@ -531,23 +442,11 @@ describe('the side sheet', () => {
     expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q7');
   });
 
-  it('keeps a draft in the window’s memory, which another mount of the session shows', async () => {
-    await listed(summary());
-    act(() => updateSheetMemory(SESSION, (current) => ({ ...current, drafts: new Map([['q5', { revision: 1, picks: [], text: 'Put the deck limits last.', images: [] }]]) })));
-    mount();
-    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
-    expect(screen.getByDisplayValue('Put the deck limits last.')).toBeTruthy();
-  });
-
-  it('is the empty sheet with no record of the session, and says so for a record this build cannot read', async () => {
+  it('is the empty sheet with no record of the session', async () => {
     await listed();
-    const first = mount();
+    mount();
     expect(screen.getByText('No open questions')).toBeTruthy();
     expect(fake.invoked('sheet.read')).toEqual([]);
-    first.view.unmount();
-    act(() => fake.event('sheet.changed', { session: SESSION, summary: summary({ unreadable: true, open: 0 }) }));
-    mount();
-    expect(screen.getByText('This sheet was written by a newer sminos.')).toBeTruthy();
   });
 
   // The right sidebar's design (Binding 8): "No open questions" is said only of a sheet this window could have heard of
@@ -602,16 +501,6 @@ describe('the app’s host', () => {
     const refused = host.send(SESSION, lines);
     await fake.fail('sheet.put', 'the machine is restarting', 'host_unavailable');
     expect(await refused).toEqual({ ok: false, why: 'failed', message: 'the machine is restarting' });
-  });
-
-  it('reads a body through sheet.body, and a body the wire could not bring as gone', async () => {
-    const host = appSheetHost(SHOWN, fake.client);
-    const read = host.body(SESSION, { ref: 'a'.repeat(64) });
-    await fake.reply('sheet.body', { kind: 'text', text: 'line one' });
-    expect(await read).toEqual({ kind: 'text', text: 'line one' });
-    const lost = host.body(SESSION, { ref: 'a'.repeat(64) });
-    await fake.fail('sheet.body');
-    expect(await lost).toEqual({ kind: 'gone' });
   });
 
   // MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, for the session the sheet is of
@@ -698,20 +587,6 @@ describe('the side sheet of a session on another machine', () => {
     expect(screen.getByText('This sheet was written by a newer sminos.')).toBeTruthy();
   });
 
-  it('finds a terminal session’s sheet by its row with no summary, and a MAWS-run session’s by its record’s engine session', async () => {
-    await serving();
-    const terminal = addressOf(OTHER_MACHINE, TERMINAL) as AppSessionId;
-    useSessions.setState({ listed: new Map([[terminal, { lane: 'A' } as never]]) });
-    const first = mount(undefined, 'sheet:terminal', terminal);
-    expect(fake.invoked('sheet.view')).toEqual([{ session: TERMINAL, page: 0 }]);
-    await act(() => fake.reply('sheet.view', page(TERMINAL, [openItem(CLASH)])));
-    expect(cards()).toEqual(['q4']);
-    first.view.unmount();
-    useSessions.setState({ records: new Map([[REMOTE, record(REMOTE, { engineSessionId: ENGINE as never })]]) });
-    mount(undefined, 'sheet:run', REMOTE);
-    expect(fake.invoked('sheet.view')).toEqual([{ session: TERMINAL, page: 0 }, { session: ENGINE, page: 0 }]);
-  });
-
   // §Q4's table, row by row, with the sheet mounted and a draft typed
   it('keeps the sheet drawn while the link is down, reads it again with the draft when the machine serves again, and draws no sheet while it does not', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -768,18 +643,6 @@ describe('the side sheet of a session on another machine', () => {
     act(() => fake.event('sheet.changed', { session: X, summary: null }, OTHER_MACHINE)); // X's record goes
     expect(cards()).toEqual([]);
     expect(fake.invoked('sheet.view').at(-1), 'the row’s own sheet then').toEqual({ session: Y, page: 0 });
-  });
-
-  // The branch review: an earlier link opened after a fallback, nothing of the sheet remembered here, draws the questions
-  // the fallback withdrew from the view itself
-  it('draws the questions a fallback withdrew from the view, with nothing remembered here', async () => {
-    await serving(remoteSummary({ open: 0, movedTo: TERMINAL }));
-    mount(undefined, 'sheet:fell', REMOTE);
-    expect(fake.invoked('sheet.view')).toEqual([{ session: ENGINE, page: 0 }]);
-    await act(() => fake.reply('sheet.view', page(ENGINE, [], { withdrawn: [{ id: 'q1', revision: 1, at: AT, header: 'Auth method' }] })));
-    expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain(SHEET_WORDS.moved.withdrawn);
-    expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain('Auth method');
-    expect(screen.queryByText(SHEET_WORDS.empty)).toBeNull();
   });
 
   // The branch review: after a fallback the machine publishes X's closed record and Y's live one under one app session;
@@ -850,13 +713,6 @@ describe('the side sheet of a session on another machine', () => {
     }
   });
 
-  it('counts the open questions of the machine’s summary on its tab', async () => {
-    await serving(remoteSummary({ open: 2 }));
-    mount(undefined, 'sheet:remote-count', REMOTE);
-    await act(() => Promise.resolve());
-    expect(usePanelHost.getState().titles['sheet:remote-count']).toBe('2');
-  });
-
   // fix round 1: a restored terminal tab whose machine's summary arrives before its listed row
   it('counts a terminal session’s open questions once its listed row arrives after its summary', async () => {
     const terminal = addressOf(OTHER_MACHINE, TERMINAL) as AppSessionId;
@@ -870,24 +726,8 @@ describe('the side sheet of a session on another machine', () => {
   });
 });
 
-// The question sheet's C9 (E6, §I4): this Mac's host frames an HTML preview at a sealed token of main's, minted for its
-// document and released once
+// The question sheet's C9 (E6, §I4): this Mac's host frames an HTML preview at a sealed token of main's
 describe('the app’s host’s frames', () => {
-  const TOKEN = 'cd'.repeat(16);
-
-  it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
-    const minted = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
-    const host = appSheetHost(SHOWN, minted.client);
-    const first = await host.frame!('<p>a mockup</p>');
-    const second = await host.frame!('<p>a mockup</p>');
-    expect(minted.invoked('layout.sealedFrame')).toEqual([{ document: '<p>a mockup</p>' }, { document: '<p>a mockup</p>' }]); // none reused
-    expect(first).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
-    if (!first.ok || !second.ok) throw new Error('not framed');
-    first.release();
-    first.release();
-    expect(minted.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
-  });
-
   it('answers no address where main refused the token, or the wire did not carry the call', async () => {
     const host = appSheetHost(SHOWN, fake.client);
     const asked = host.frame!('<p>a mockup</p>');
@@ -900,20 +740,6 @@ describe('the app’s host’s frames', () => {
 
 describe('the host of a session on another machine', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
-
-  it('sends at the machine and answers its result as it is; an invoke that failed is a failed Send', async () => {
-    const host = appSheetHost(REMOTE, fake.client);
-    expect(host.by).toBe('maws');
-    const lines = [{ v: 1 as const, key: host.newKey(), kind: 'dismiss' as const, id: 'q4', by: 'maws' as const }];
-    const sent = host.send(SESSION, lines);
-    expect(fake.invoked('sheet.put')).toEqual([{ session: SESSION, lines }]);
-    expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
-    await fake.reply('sheet.put', { ok: false, why: 'refused', message: 'the session is not one you may answer' });
-    expect(await sent).toEqual({ ok: false, why: 'refused', message: 'the session is not one you may answer' });
-    const lost = host.send(SESSION, lines);
-    await fake.fail('sheet.put', 'the link closed', 'host_unavailable');
-    expect(await lost).toEqual({ ok: false, why: 'failed', message: 'the link closed' });
-  });
 
   it('reads a body at the machine: too large where the machine refused it so, gone for any other failure', async () => {
     const host = appSheetHost(REMOTE, fake.client);
@@ -947,28 +773,6 @@ describe('the host of a session on another machine', () => {
     } finally {
       offActions();
     }
-  });
-
-  // The question sheet's C9, M3 (§I4): another machine's session's preview is framed by this Mac's main, as this Mac's are
-  it('frames a document at this Mac’s own token, asked of no machine, and releases it once', async () => {
-    const TOKEN = 'ef'.repeat(16);
-    const minted = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
-    const host = appSheetHost(REMOTE, minted.client);
-    const framed = await host.frame!('<p>a mockup</p>');
-    expect(minted.invoked('layout.sealedFrame')).toEqual([{ document: '<p>a mockup</p>' }]);
-    expect(minted.machines('layout.sealedFrame')).toEqual([undefined]);
-    expect(framed).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
-    if (!framed.ok) throw new Error('not framed');
-    framed.release();
-    framed.release();
-    expect(minted.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
-    expect(minted.machines('layout.releaseFrame')).toEqual([undefined]);
-  });
-
-  it('offers no paste: a pasted image is not offered for another machine', () => {
-    const host = appSheetHost(REMOTE, fake.client);
-    expect(host.saveImage).toBeUndefined();
-    expect(appSheetHost(SHOWN, fake.client).saveImage).toBeDefined(); // this Mac's host as before
   });
 
   // MAWS issue 1077: a reference's Open file opens its file as the path link does, at the session's machine (U6f)

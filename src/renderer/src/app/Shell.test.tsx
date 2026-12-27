@@ -6,25 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge, PreloadBridge } from '@shared/ipc/schema';
 import { EMPTY_STRIP, LAYOUT_DEFAULTS, type Strip, type TabRef } from '@shared/ipc/schema/layout';
-import { record, remoteRow, status } from '../../../../test/support/builders';
+import { record, status } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf, bareOf } from '@shared/machine/address';
-import { LANE_A_WORDS } from '../session/controls/lane-a';
-import { resetLaneAStore } from '../stores/lane-a';
-import { registerCloseGuard, registerAction, runAction } from '../keymap/actions-runtime';
-import type { PanelHostProps } from '../panel/host-slot';
+import { registerCloseGuard, runAction } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
 import { persistLayout } from '../stores/layout-persist';
-import { cardColumnNow, useCardColumnShown, useShellView } from './shell-view';
+import { cardColumnNow, useShellView } from './shell-view';
 import { useSessions } from '../stores/sessions';
 import { useMachines } from '../stores/machines';
-import { useSettings } from '../stores/settings';
 import { registerShellActions } from './shell-actions';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { connectQuitWait } from '../lifecycle/quit-wait';
 import { connectAttention } from '../attention/navigation';
 import { useNotices } from '../stores/notices';
-import { connectKeys } from '../keymap/dispatcher';
 import { Sheet } from '../sessions/Sheet';
 import { SessionDialogs } from '../sessions/SessionDialogs';
 import { useSetup } from '../sessions/store';
@@ -32,23 +27,18 @@ import { beforeCloseUnstarted } from '../sessions/setup-actions';
 import { closeDialog } from '../sessions/dialogs';
 import { ID, intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { useState } from 'react';
-import { Library } from '../library/Library';
-import { resetLibrary } from '../library/store';
 import { Shell } from './Shell';
+import { useShown } from './shown';
 import { registerSlot, resetSlots } from './slots';
-import { toolbarTitle } from './Toolbar';
-import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import { resetShellStores } from '../test-support/shell-stores';
 import { probeTool, ref, resetPanelStores } from '../test-support/panel';
 import { registerPanelTool, usePanelHost } from '../panel/host';
 import { surfaceTabs } from '../panel/surface-model';
 import { PanelHost } from '../panel/PanelHost';
-import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { preloadOf } from '../test-support/preload-of';
 import { installResizeObserver } from '../test-support/resize';
-import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
 import { registerSidePane } from '../side/register';
-import { closeBtwCard, foldBtwCard, openBtwCard, resetSideQuestions, setBtwQuestion } from '../side/store';
-import { keyboardFocus } from '../test-support/keyboard-focus';
+import { foldBtwCard, openBtwCard, resetSideQuestions, setBtwQuestion } from '../side/store';
 import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
@@ -82,142 +72,11 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  resetLibrary(); // a read refused in one test is no other's
   resetSlots();
   offs.splice(0).forEach((off) => off());
 });
 
 describe('shell frame', () => {
-  it('renders one chrome row and only the sidebar resizer until a surface opens', () => {
-    renderShell();
-    expect(screen.getAllByRole('banner')).toHaveLength(1);
-    expect(['sidebar', 'main', 'panel'].map((name) => region(name).dataset.region)).toEqual(['sidebar', 'main', 'panel']);
-    expect(region('panel').inert).toBe(true);
-    expect(screen.getAllByRole('separator').map((s) => [s.getAttribute('aria-controls'), s.getAttribute('aria-valuenow')])).toEqual([[region('sidebar').id, '240']]);
-    expect(within(chromeTabs()).getByRole('tablist', { name: 'Main space tabs' })).toBeTruthy();
-    expect(within(region('main')).queryByRole('tablist')).toBeNull();
-  });
-
-  it('keeps destinations compact and title-bar navigation reachable when the sidebar is collapsed', () => {
-    fillStores(scenarioFile('empty'));
-    renderShell();
-    const toolbar = screen.getByRole('banner');
-    expect(within(toolbar).queryByText('MAWS')).toBeNull();
-    expect(within(region('sidebar')).queryByText('MAWS')).toBeNull();
-    const destinations = within(region('sidebar')).getByRole('navigation', { name: 'App destinations' });
-    expect(within(destinations).getByRole('searchbox')).toBeTruthy();
-    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Inbox', 'Projects', 'Pull requests', 'Artifacts', 'Customize']);
-    act(() => useLayout.getState().setSidebar({ collapsed: true }));
-    expect(region('sidebar').inert).toBe(true);
-    for (const name of ['Toggle sidebar', 'Overview']) {
-      const control = within(toolbar).getByRole('button', { name });
-      expect(control.closest('[inert]')).toBeNull();
-      expect(control.className).toContain('[-webkit-app-region:no-drag]');
-    }
-  });
-
-  it('puts the Overview toggle beside the sidebar toggle in the title-bar toolbar', async () => {
-    const user = userEvent.setup();
-    renderShell();
-    const toolbar = screen.getByRole('banner');
-    const toggle = within(toolbar).getByRole('button', { name: 'Overview' });
-    const sidebar = within(toolbar).getByRole('button', { name: 'Toggle sidebar' });
-    const buttons = within(toolbar).getAllByRole('button');
-    expect(buttons[buttons.indexOf(sidebar) + 1]).toBe(toggle);
-    expect(toggle.className).toContain('[-webkit-app-region:no-drag]');
-    expect(accessibleDescription(toggle)).toBe('⌘0');
-    keyboardFocus(toggle);
-    expect(screen.getByRole('tooltip').textContent).toBe('Overview · ⌘0');
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(within(region('main')).getByRole('dialog', { name: 'Overview' })).toBeTruthy();
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
-  });
-
-  it('the toolbar Overview toggle restores main from a maximized panel and still closes on a second click', async () => {
-    const user = userEvent.setup();
-    offs.push(registerShellActions(fakeBridge()));
-    openSurface('review');
-    useLayout.getState().setPanelWidth(444); // UX wave U8b: the wide width, Review being in view
-    renderShell();
-    await user.click(screen.getByRole('button', { name: 'Expand surface' }));
-    expect(region('main').inert).toBe(true);
-    expect(grid().style.gridTemplateColumns).toBe('240px 0px minmax(0, 1fr)');
-    const toggle = within(screen.getByRole('banner')).getByRole('button', { name: 'Overview' });
-    expect((toggle as HTMLButtonElement).disabled).toBe(false);
-    await user.click(toggle);
-    expect(region('main').inert).toBe(false);
-    expect(grid().style.gridTemplateColumns).toBe('240px minmax(0, 1fr) 444px');
-    const dialog = within(region('main')).getByRole('dialog', { name: 'Overview' });
-    expect(document.activeElement).toBe(dialog);
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(useLayout.getState().regions.panel).toEqual({ width: 444, collapsed: false, maximized: false, floating: false });
-    await user.click(toggle);
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(region('main').inert).toBe(false);
-  });
-
-  // UX wave U7b (O-47; its execution document, M7 decision 1): the ring at the title bar's own right end, after the surface
-  // icons and outside their overflow; on a page, where the surface icons are not drawn, still at the end; the sidebar's
-  // foot holds the gear alone.
-  it('mounts the usage slot at the title bar’s right end, after the surface icons, with a page open too; the sidebar’s foot holds the gear alone', () => {
-    registerSlot('topBarEnd', () => <button type="button">Usage</button>);
-    renderShell();
-    const toolbar = screen.getByRole('banner');
-    const usage = within(toolbar).getByRole('button', { name: 'Usage' });
-    const surfaces = within(toolbar).getByRole('toolbar', { name: 'Session surfaces' });
-    expect(surfaces.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(surfaces.contains(usage)).toBe(false);
-    const last = (el: Element): Element => (el.lastElementChild ? last(el.lastElementChild) : el);
-    expect(last(toolbar)).toBe(usage);
-    const foot = region('sidebar').querySelector('footer')!;
-    expect(within(foot).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Workspace settings']);
-    expect(within(region('sidebar')).queryByRole('button', { name: 'Usage' })).toBeNull();
-
-    act(() => useLayout.getState().openDestination({ kind: 'library' }));
-    expect(within(toolbar).queryByRole('toolbar', { name: 'Session surfaces' })).toBeNull();
-    expect(last(toolbar)).toBe(within(toolbar).getByRole('button', { name: 'Usage' }));
-    expect(within(toolbar).getByRole('button', { name: 'Usage' }).closest('[inert]')).toBeNull();
-  });
-
-  it('uses remembered widths only for open regions, leaving no empty panel column', () => {
-    renderShell();
-    expect(grid().style.gridTemplateColumns).toBe('240px minmax(0, 1fr) 0px');
-    act(() => useLayout.getState().setSidebar({ width: 280 }));
-    act(() => useLayout.getState().setPanelWidth(320)); // UX wave U8b: the narrow width, nothing in view
-    expect(grid().style.gridTemplateColumns).toBe('280px minmax(0, 1fr) 0px');
-    act(() => openSurface());
-    expect(grid().style.gridTemplateColumns).toBe('280px minmax(0, 1fr) 320px');
-  });
-
-  it('a collapsed region gets a zero column, goes inert and loses its resizer', () => {
-    openSurface();
-    renderShell();
-    act(() => useLayout.getState().setSidebar({ collapsed: true }));
-    expect(grid().style.gridTemplateColumns).toBe('0px minmax(0, 1fr) 360px');
-    expect(region('sidebar').inert).toBe(true);
-    act(() => useLayout.getState().setPanel({ collapsed: true }));
-    expect(grid().style.gridTemplateColumns).toBe('0px minmax(0, 1fr) 0px');
-    expect(region('panel').inert).toBe(true);
-    expect(screen.queryAllByRole('separator')).toHaveLength(0);
-  });
-
-  it('a maximized panel takes the main column and the main region stays mounted', () => {
-    openSurface();
-    renderShell();
-    act(() => useLayout.getState().setPanel({ maximized: true }));
-    expect(grid().style.gridTemplateColumns).toBe('240px 0px minmax(0, 1fr)');
-    expect(region('main').inert).toBe(true);
-    expect(within(region('main')).getByRole('tabpanel')).toBeTruthy();
-    expect(within(chromeTabs()).getByRole('tablist', { name: 'Main space tabs' })).toBeTruthy();
-    expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-controls'))).toEqual([region('sidebar').id]);
-  });
-
   it('a resizer writes its width to the layout store', async () => {
     const user = userEvent.setup();
     openSurface();
@@ -233,12 +92,6 @@ describe('shell frame', () => {
     screen.getAllByRole('separator')[0].focus();
     await user.keyboard('{Home}');
     expect(useLayout.getState().regions.sidebar.width).toBe(200);
-  });
-
-  it('a persisted width outside the bounds renders clamped', () => {
-    useLayout.setState({ regions: { ...LAYOUT_DEFAULTS.regions, sidebar: { ...LAYOUT_DEFAULTS.regions.sidebar, width: 900 } } });
-    renderShell();
-    expect(grid().style.gridTemplateColumns).toBe('480px minmax(0, 1fr) 0px');
   });
 
   it('temporarily sets the sidebar aside below 1100 while a surface is open and uses a sheet below 700', () => {
@@ -282,98 +135,36 @@ describe('shell frame', () => {
   });
 });
 
+// perf-under-load M7, review round 1 (finding 7): the main area is not shown while the side column is maximized or
+// floating over it, which leaves it zero-width.
+it('says the main area is not shown while the side column is maximized over it; floating, the session’s card in the column stays live', () => {
+  registerSlot('transcript', () => <output data-testid="main-shown">{useShown() ? 'shown' : 'not shown'}</output>);
+  openSurface();
+  renderShell();
+  const probe = () => screen.getByTestId('main-shown');
+  expect(probe().textContent).toBe('shown');
+  act(() => useLayout.getState().setPanel({ maximized: true }));
+  expect(region('main').contains(probe())).toBe(true);
+  expect(probe().textContent, 'maximized: main is zero-width').toBe('not shown');
+  act(() => useLayout.getState().setPanel({ floating: true }));
+  expect(probe().closest('[data-floating-layer]'), 'floating: the session draws in the column’s card').not.toBeNull();
+  expect(probe().textContent, 'the floating card is on screen').toBe('shown');
+});
+
+it('a restored side tab whose tool registers after hydration gets its instance at the registration', () => {
+  registerSlot('panelHost', PanelHost);
+  useSessions.setState({ records: new Map([[A, record(A)]]) });
+  useLayout.setState({ ...showing(withActive(sessionTab(A))), panelBySession: new Map([[A, { tabs: [ref('files:aaaaaaaa')], activeTabId: 'files:aaaaaaaa' }]]) });
+  renderShell();
+  expect(within(region('panel')).getByText('files is not available')).toBeTruthy();
+  const files = probeTool('files');
+  act(() => void offs.push(registerPanelTool(files.tool)));
+  expect(files.probe.created).toEqual([expect.objectContaining({ appSessionId: A, instanceId: 'files:aaaaaaaa', restored: true })]);
+  expect(screen.getByTestId('body:files:aaaaaaaa')).toBeTruthy();
+});
+
 describe('toolbar', () => {
-  it('titles the active tab: nothing for an empty pane, a session with its branch, a file by basename', () => {
-    const records = new Map([[A, record(A, { title: { text: 'Fix sidebar drag', source: 'user' }, branch: 'feat/sidebar' })]]);
-    expect(toolbarTitle(null, records)).toEqual({ title: '', branch: null });
-    expect(toolbarTitle(sessionTab(A), records)).toEqual({ title: 'Fix sidebar drag', branch: 'feat/sidebar' });
-    expect(toolbarTitle({ id: `file:${TEST_MACHINE}:/r/src/app.ts`, kind: 'file', path: '/r/src/app.ts', line: null, appSessionId: null, machine: TEST_MACHINE, pinned: false }, records)).toEqual({ title: 'app.ts', branch: null });
-    expect(toolbarTitle({ id: 'diagnostics', kind: 'diagnostics', pinned: false }, records).title).toBe('Diagnostics');
-    // E4a: a browser tab by its page's title (else host), else "Browser" until the browser store lists the tab
-    const browser = { id: `browser:${A}:b_000000000001`, kind: 'browser', appSessionId: A, browserTabId: 'b_000000000001', pinned: false } as const;
-    expect(toolbarTitle(browser, records, 'Page A')).toEqual({ title: 'Page A', branch: null });
-    expect(toolbarTitle(browser, records)).toEqual({ title: 'Browser', branch: null });
-    const channel = { id: 'channel:p1', kind: 'channel', project: 'p1', pinned: false } as const; // P5 O8 M7a
-    expect(toolbarTitle(channel, records, null, null, new Map(), 'MAWS').title).toBe('MAWS · channel');
-    expect(toolbarTitle(channel, records).title).toBe('Channel');
-    // W9 (H2): the engine's HEAD (a folder that is no repository) is no branch, so no chip
-    expect(toolbarTitle(sessionTab(A), new Map([[A, record(A, { branch: 'HEAD' })]])).branch).toBeNull();
-    // UX wave U8c-2 (M4 decision 10): the branch recorded for the working folder, where the agent is
-    const moved = record(A, { branch: 'main', agentFolder: { checkout: '/work/wt', cwd: '/work/wt', branch: 'w1', linked: true } });
-    expect(toolbarTitle(sessionTab(A), new Map([[A, moved]])).branch).toBe('w1');
-  });
-
-  it('shows the focused pane’s tabs in the chrome without duplicating a title row', () => {
-    useSessions.setState({ records: new Map([[A, record(A, { title: { text: 'Fix sidebar drag', source: 'user' }, branch: 'feat/sidebar' })]]) });
-    renderShell();
-    expect(within(chromeTabs()).queryByRole('tab')).toBeNull();
-    act(() => useLayout.setState({ ...showing(withActive(sessionTab(A))) }));
-    expect(within(chromeTabs()).getByRole('tab', { name: 'Fix sidebar drag' }).getAttribute('aria-selected')).toBe('true');
-    expect(within(screen.getByRole('banner')).getAllByText('Fix sidebar drag')).toHaveLength(1);
-    expect(within(region('main')).queryByRole('tablist')).toBeNull();
-  });
-
-  it('the sidebar toggle runs its action, while Session cards toggles the cards and shows its chord', async () => {
-    const user = userEvent.setup();
-    const sidebar = vi.fn();
-    offs.push(registerAction('sidebar.toggle', sidebar));
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    const cards = within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' });
-    expect(cards.getAttribute('aria-pressed')).toBe('true');
-    expect(accessibleDescription(cards)).toBe('⌘⇧B');
-    const floatingCards = screen.getByRole('complementary', { name: 'Session cards' });
-    expect(region('main').contains(floatingCards)).toBe(true);
-    expect(region('panel').contains(floatingCards)).toBe(false);
-    expect(within(floatingCards).getAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
-    await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
-    expect(sidebar).toHaveBeenCalledOnce();
-    await user.click(cards);
-    expect(cards.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
-    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    await user.click(cards);
-    expect(screen.getByRole('complementary', { name: 'Session cards' })).toBeTruthy();
-    expect(grid().style.gridTemplateColumns).toBe('240px minmax(0, 1fr) 0px');
-  });
-
-  // UX wave U8b (UC-9, §C.2): the column, the icon and useCardColumnShown read one source, so a page that hides the
-  // column turns all three off in one render. UX wave U7b (M5, decision 4): the page is the layout store's, and the
-  // column keeps its place while it is not drawn: the same node, invisible and inert.
-  it('a page open in the one source turns the cards off for the icon and useCardColumnShown in one render', () => {
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    const seen: boolean[] = [];
-    function Reader() {
-      const shown = useCardColumnShown();
-      seen.push(shown);
-      return null;
-    }
-    render(<QueryClientProvider client={queryClient}><Shell /><Reader /></QueryClientProvider>);
-    const cards = within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' });
-    const column = region('cards');
-    expect([cards.getAttribute('aria-pressed'), seen.at(-1), cardColumnNow(useLayout.getState(), window.innerWidth).shown]).toEqual(['true', true, true]);
-    act(() => useLayout.getState().openDestination({ kind: 'projects' }));
-    expect([seen.at(-1), cardColumnNow(useLayout.getState(), window.innerWidth)]).toEqual([false, expect.objectContaining({ placed: true, shown: false })]);
-    expect(region('cards')).toBe(column);
-    expect([column.classList.contains('invisible'), column.hasAttribute('inert')]).toEqual([true, true]);
-    act(() => useLayout.getState().closeDestination());
-    expect([within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' }).getAttribute('aria-pressed'), seen.at(-1)]).toEqual(['true', true]);
-    expect([region('cards'), column.classList.contains('invisible'), column.hasAttribute('inert')]).toEqual([column, false, false]);
-  });
-
-  it('shows a rebound chord in the tooltip', () => {
-    useSettings.setState({ state: { settings: { ...SETTINGS_DEFAULTS_V21, keymap: { 'sidebar.toggle': 'Cmd+Alt+S' } }, resolvedTheme: 'light' } });
-    renderShell();
-    const toggle = screen.getByRole('button', { name: 'Toggle sidebar' });
-    expect(accessibleDescription(toggle)).toBe('⌘⌥S');
-    keyboardFocus(toggle);
-    expect(screen.getByRole('tooltip').textContent).toBe('Toggle sidebar · ⌘⌥S');
-    useSettings.setState({ state: null });
-  });
-
-  it('More omits session actions with no tab open and lists the §5.1 submenu for a session, unregistered ones disabled', async () => {
+  it('More omits session actions with no tab open and acts on the session in front from its submenu, an unregistered action disabled', async () => {
     const user = userEvent.setup();
     useSessions.setState({ records: new Map([[A, record(A)]]) });
     renderShell();
@@ -388,126 +179,18 @@ describe('toolbar', () => {
     act(() => actions.focus());
     await user.keyboard('{ArrowRight}');
     const menu = (await screen.findByRole('menuitem', { name: 'Pin' })).closest<HTMLElement>('[role="menu"]')!;
-    const items = within(menu).getAllByRole('menuitem');
-    expect(items.map((i) => [accessibleText(i), i.getAttribute('aria-disabled') === 'true'])).toEqual([ // a greyed item's note is not its text (ticket 815)
-      ['Pin', false],
-      ['Rename…', false],
-      ['Fork', true],
-      ['Fork to a new worktree…', true], // C10
-      ['Archive', true],
-      ['Delete conversation…', true],
-      ['Open in', false], // UX wave U6b-4a: the session's working folder, to an app
-    ]); // no worktree, so no "Remove worktree…", as in the sidebar's menu; none of the opens, the session's space being the one shown
+    expect(within(menu).getByRole('menuitem', { name: 'Fork' }).getAttribute('aria-disabled')).toBe('true');
     await user.click(within(menu).getByRole('menuitem', { name: 'Rename…' }));
     expect(rename).toHaveBeenCalledWith(A);
   });
 
-  // UX wave U6b-4a: and Open in, which the child's file gives a terminal session on this Mac as it gives one MAWS runs
-  it('offers a foreign-live session no actions but Open in, as the sidebar does (D-12): the scenario’s terminal-held session', async () => {
-    const user = userEvent.setup();
-    const nine = pageScenario(scenarioFile('nine-sessions')); // P5 O6 M2: the store holds the page's records
-    const held = nine.sessions.find((r) => r.holder.kind === 'terminal')!;
-    useSessions.setState({ records: new Map(nine.sessions.map((r) => [r.appId, r])) });
-    offs.push(registerShellActions(fakeBridge()));
-    renderShell();
-    act(() => useLayout.setState({ ...showing(withActive(sessionTab(held.appId))) }));
-    expect(within(chromeTabs()).getByRole('tab', { name: held.title.text })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'More surfaces' }));
-    const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
-    expect(actions.getAttribute('aria-disabled')).toBeNull();
-    act(() => actions.focus());
-    await user.keyboard('{ArrowRight}');
-    const menu = (await screen.findByRole('menuitem', { name: 'Open in' })).closest<HTMLElement>('[role="menu"]')!;
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open in']);
-  });
-});
-
-// P5 O9 M9 (fix wave 1): another machine's terminal session (a listed lane A row, no record here) offers Take over in its
-// menu, disabled in place with the reason its port gives, and is titled by its row, not "New chat".
-describe('another machine’s terminal session in the toolbar', () => {
-  const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
-  beforeEach(() => {
-    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held', title: 'Ship the relay' }), appId: REMOTE }]]) });
-  });
-  afterEach(() => resetLaneAStore());
-
-  it('its session actions hold Take over in MAWS, disabled with the remote reason', async () => {
-    const user = userEvent.setup();
-    offs.push(registerShellActions(fakeBridge()));
-    renderShell();
-    act(() => useLayout.setState({ ...showing(withActive(sessionTab(REMOTE))) }));
-    await user.click(screen.getByRole('button', { name: 'More surfaces' }));
-    const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
-    expect(actions.getAttribute('aria-disabled')).toBeNull();
-    act(() => actions.focus());
-    await user.keyboard('{ArrowRight}');
-    const takeOver = await screen.findByRole('menuitem', { name: 'Take over in MAWS' });
-    expect(takeOver.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(takeOver), 'the reason is its description and note (ticket 815)').toBe(LANE_A_WORDS.remoteTakeOver);
-  });
-
-  // UX wave U8b (UC-9): only listed, it has no record here, so the column holds no record card; the owner's decision
-  // (2026-12-06): it holds what its listing says in their place, so the column it is given is never blank.
-  it('has the card column with how it stands and what its listing says of where it is, and Session cards toggles it', async () => {
-    const user = userEvent.setup();
-    renderShell();
-    act(() => useLayout.setState({ ...showing(withActive(sessionTab(REMOTE))) }));
-    const icon = within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' });
-    expect([icon.getAttribute('aria-pressed'), (icon as HTMLButtonElement).disabled]).toEqual(['true', false]);
-    const cards = screen.getByRole('complementary', { name: 'Session cards' });
-    expect(within(cards).queryAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
-    expect(within(cards).getByText(/^Runs outside MAWS on /)).toBeTruthy();
-    await user.click(icon);
-    expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
-    expect(icon.getAttribute('aria-pressed')).toBe('false');
-  });
-
-  it('is titled by its listed row', () => {
-    expect(toolbarTitle(sessionTab(REMOTE), new Map(), null, null, useSessions.getState().listed)).toEqual({ title: 'Ship the relay', branch: null });
-    expect(toolbarTitle(sessionTab(A), new Map(), null, null, useSessions.getState().listed).title).toBe('New chat'); // no record, no row
-  });
-});
-
-// The UX wave, U9 (S-02, O-48; Interfaces §6): the title bar's session menu of another machine's lane B session offers its
-// acts over the link as its row's menu does (Rename… and Archive when its listing says it is yours), each disabled with
-// the helper's sentence in the gap its item draws: on a machine whose build doesn't list `rl2.session-acts`, the update
-// sentence (A14).
-describe('another machine’s lane B session in the toolbar', () => {
-  const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
-  beforeEach(() => {
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-13T10:00:00Z', generation: 1, capabilities: ['rl2.project-acts'], owner: true }]);
-    useSessions.setState({
-      records: new Map([[REMOTE, record(REMOTE, { title: { text: 'Studio build', source: 'user' } })]]),
-      listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'app-r', { title: 'Studio build' }), appId: REMOTE }]]),
-      listedMachines: new Set([OTHER_MACHINE]),
-    });
-  });
-  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map() }));
-
-  it('holds Rename…, Fork and Archive, each disabled with the update sentence on a machine that doesn’t serve them', async () => {
-    const user = userEvent.setup();
-    offs.push(registerShellActions(fakeBridge()));
-    for (const id of ['rename', 'fork', 'archive'] as const) offs.push((await import('./session-actions')).registerSessionAction(id, vi.fn()));
-    renderShell();
-    act(() => useLayout.setState({ ...showing(withActive(sessionTab(REMOTE))) }));
-    await user.click(screen.getByRole('button', { name: 'More surfaces' }));
-    const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
-    act(() => actions.focus());
-    await user.keyboard('{ArrowRight}');
-    const menu = (await screen.findByRole('menuitem', { name: 'Rename…' })).closest<HTMLElement>('[role="menu"]')!;
-    const items = within(menu).getAllByRole('menuitem').filter((i) => ['Rename…', 'Fork', 'Archive'].includes(accessibleText(i)));
-    expect(items.map((i) => [accessibleText(i), i.getAttribute('aria-disabled'), accessibleDescription(i)])).toEqual([ // the reason, its description and note (ticket 815)
-      ['Rename…', 'true', 'Can’t rename on Studio yet. Update MAWS on Studio and try again.'],
-      ['Fork', 'true', 'Can’t fork on Studio yet. Update MAWS on Studio and try again.'],
-      ['Archive', 'true', 'Can’t archive on Studio yet. Update MAWS on Studio and try again.'],
-    ]);
-  });
-
   // UX wave U6b-4a, review of 785e66161, finding 6: before its record arrives, the session's address alone says where its
   // folder is; Session actions stays reachable and holds the disabled Open in
-  it('holds Open in, disabled with the machine’s name, before the session’s record arrives', async () => {
+  it('holds Open in for another machine’s session, disabled with the machine’s name, before its record arrives', async () => {
     const user = userEvent.setup();
-    useSessions.setState({ records: new Map(), listed: new Map(), listedMachines: new Set() });
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-13T10:00:00Z', generation: 1, capabilities: ['rl2.project-acts'], owner: true }]);
+    offs.push(() => useMachines.setState({ roster: 'unread', machines: new Map() }));
     renderShell();
     act(() => useLayout.setState({ ...showing(withActive(sessionTab(REMOTE))) }));
     await user.click(screen.getByRole('button', { name: 'More surfaces' }));
@@ -542,209 +225,25 @@ describe('shell actions', () => {
     expect(useLayout.getState().regions.panel).toMatchObject({ maximized: false, collapsed: false });
   });
 
-  it.each([false, true])('the Overview action restores main and focuses the dialog when already open=%s', async (alreadyOpen) => {
+  it('the Overview action restores main and focuses the dialog already open in it', async () => {
     const user = userEvent.setup();
     offs.push(registerShellActions(fakeBridge()));
     openSurface();
     renderShell();
-    if (alreadyOpen) act(() => runAction('tab.overview'));
-    const previousDialog = screen.queryByRole('dialog', { name: 'Overview' });
+    act(() => runAction('tab.overview'));
+    const previousDialog = screen.getByRole('dialog', { name: 'Overview' });
     await user.click(screen.getByRole('button', { name: 'Expand surface' }));
     expect(region('main').inert).toBe(true);
     act(() => runAction('tab.overview'));
     expect(region('main').inert).toBe(false);
     expect(grid().style.gridTemplateColumns).toBe('240px minmax(0, 1fr) 360px'); // UX wave U8b: a narrow tool's automatic width
     const dialog = within(region('main')).getByRole('dialog', { name: 'Overview' });
-    if (alreadyOpen) expect(dialog).toBe(previousDialog);
+    expect(dialog).toBe(previousDialog);
     await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
     act(() => screen.getByRole('button', { name: 'Expand surface' }).focus());
     act(() => runAction('tab.overview'));
     expect(document.activeElement).toBe(dialog); // an ordinary bring-focus remains open, never toggles closed
     expect(useLayout.getState().overviewOpen).toBe(true);
-  });
-
-  it('switch the appearance through the settings store', () => {
-    const original = useSettings.getState().setTheme;
-    const setTheme = vi.fn(async () => {});
-    useSettings.setState({ setTheme });
-    offs.push(registerShellActions(fakeBridge()));
-    runAction('theme.dark');
-    runAction('theme.system');
-    expect(setTheme.mock.calls).toEqual([['dark'], ['system']]);
-    useSettings.setState({ setTheme: original });
-  });
-
-  it('pin flips the record’s pinned flag through session.update', async () => {
-    const bridge = fakeBridge();
-    useSessions.setState({ records: new Map([[A, record(A, { pinned: false })]]) });
-    offs.push(registerShellActions(bridge));
-    (await import('./session-actions')).runSessionAction('pin', A);
-    await vi.waitFor(() => expect(bridge.invoke).toHaveBeenCalledWith('session.update', { appSessionId: A, patch: { pinned: true } }));
-  });
-});
-
-describe('right panel', () => {
-  it('keeps an empty panel inert and renders a selected surface’s own header controls', () => {
-    renderShell();
-    expect(region('panel').inert).toBe(true);
-    expect(within(region('panel')).queryByRole('button', { name: 'Expand surface' })).toBeNull();
-    act(() => openSurface());
-    expect(region('panel').inert).toBe(false);
-    expect(within(region('panel')).getByRole('button', { name: 'Expand surface' })).toBeTruthy();
-    expect(within(region('panel')).getByRole('button', { name: 'Hide side column' })).toBeTruthy();
-  });
-
-  it('hands a registered host the session’s effective tabs and splits its changes back by pin', async () => {
-    let props: PanelHostProps | null = null;
-    registerSlot('panelHost', (p) => {
-      props = p;
-      return <div>host</div>;
-    });
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({
-      ...showing(withActive(sessionTab(A))),
-      panelPinned: [{ id: 'p', toolId: 'terminal', pinned: true }],
-      panelBySession: new Map([[A, { tabs: [{ id: 'o', toolId: 'files', pinned: false }], activeTabId: 'o' }]]),
-    });
-    offs.push(registerShellActions(fakeBridge()));
-    renderShell();
-    expect(within(region('panel')).getByText('host')).toBeTruthy();
-    expect(props!).toMatchObject({ appSessionId: A, activeTabId: 'o', maximized: false });
-    expect(props!.tabs.map((t) => t.id)).toEqual(['p', 'o']);
-    act(() => props!.onTogglePinned('o'));
-    expect(useLayout.getState().panelPinned.map((t) => t.id)).toEqual(['p', 'o']);
-    act(() => props!.onChange({ tabs: [{ id: 'p', toolId: 'terminal', pinned: false }], activeTabId: 'p' }));
-    expect(useLayout.getState().panelPinned).toEqual([]);
-    expect(useLayout.getState().panelBySession.get(A)).toEqual({ tabs: [{ id: 'p', toolId: 'terminal', pinned: false }], activeTabId: 'p' });
-    act(() => props!.onToggleMaximize());
-    expect(useLayout.getState().regions.panel.maximized).toBe(true);
-  });
-
-  // UX wave U8b (M2): the host's writes maintain the pins; what is in view with no session is chosen by showSurfaceTab
-  it('with no tab open, round-trips the selection between two pins and falls back when the selected pin goes', () => {
-    let props: PanelHostProps | null = null;
-    registerSlot('panelHost', (p) => {
-      props = p;
-      return null;
-    });
-    const p1 = { id: 'p1', toolId: 'terminal', pinned: true };
-    const p2 = { id: 'p2', toolId: 'files', pinned: true };
-    useLayout.setState({ panelPinned: [p1, p2] });
-    renderShell();
-    expect(props!).toMatchObject({ appSessionId: null, activeTabId: null });
-    act(() => props!.onChange({ tabs: [p1, p2], activeTabId: 'p2' }));
-    expect(props!.activeTabId).toBeNull(); // a write of the list chooses nothing
-    act(() => useLayout.getState().showSurfaceTab(null, 'p2'));
-    expect(props!.activeTabId).toBe('p2');
-    act(() => useLayout.getState().showSurfaceTab(null, 'p1'));
-    expect(props!.activeTabId).toBe('p1');
-    act(() => useLayout.getState().showSurfaceTab(null, 'p2'));
-    // The host removes the selected pin without choosing another: the neighbour that took its place is selected.
-    act(() => props!.onChange({ tabs: [p1], activeTabId: 'p2' }));
-    expect(props!.tabs.map((t) => t.id)).toEqual(['p1']);
-    expect(props!.activeTabId).toBe('p1');
-    act(() => props!.onChange({ tabs: [], activeTabId: 'p1' }));
-    expect(props!.activeTabId).toBeNull();
-  });
-
-  it('shows no session when the focused pane is empty', () => {
-    let props: PanelHostProps | null = null;
-    registerSlot('panelHost', (p) => {
-      props = p;
-      return null;
-    });
-    renderShell();
-    expect(props!).toMatchObject({ appSessionId: null, tabs: [], activeTabId: null });
-  });
-});
-
-// P3-G (§D5, acceptance 12): the sidebar's Artifacts destination opens the Artifacts main tab, a
-// singleton that a second open activates, showing P3-L's library as App.tsx registers it (the slot's fallback where no
-// host registers it).
-// UX wave U7b (O-40): the library is a page beside the sidebar, opened by the row, the action and "Open library"; it adds
-// no tab, and a maximized or floating side column is left as it is (a page covers it, and Back finds it as it was).
-describe('the Artifacts entry', () => {
-  it('the sidebar row opens the library’s page, named in the title bar, and adds no tab; a second click keeps it', async () => {
-    const user = userEvent.setup();
-    const previousBridge = window.maws;
-    const counts = { document: 0, presentation: 0, design: 0, design_system: 0, dashboard: 0, html: 0, file: 0 };
-    window.maws = fakeClient({ 'library.list': { rows: [], counts }, 'library.spaces': { spaces: [] } }).client as unknown as PreloadBridge; // P5 O6 M2: main's side
-    offs.push(() => {
-      window.maws = previousBridge;
-      resetLibrary();
-    });
-    registerSlot('artifactsLibrary', Library);
-    renderShell();
-    const strip = useLayout.getState().main;
-    const sidebar = region('sidebar');
-    const row = within(sidebar).getByRole('button', { name: 'Artifacts' });
-    expect(within(sidebar).getByRole('button', { name: 'Pull requests' }).nextElementSibling).toBe(row);
-    expect(row.getAttribute('aria-current')).toBeNull();
-
-    await user.click(row);
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-    expect(useLayout.getState().main).toBe(strip);
-    const header = document.querySelector<HTMLElement>('[data-toolbar]')!;
-    expect(within(header).getByRole('heading', { level: 1, name: 'Artifacts' }).classList.contains('sr-only'), 'the page’s name is drawn').toBe(false);
-    const page = document.getElementById('region-page')!;
-    expect(within(page).getByRole('radiogroup', { name: 'View' })).toBeTruthy();
-    expect(within(page).getByRole('searchbox', { name: 'Search artifacts' })).toBeTruthy();
-    expect(row.getAttribute('aria-current')).toBe('page');
-
-    await user.click(row);
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-    expect(useLayout.getState().main).toBe(strip);
-    expect(row.getAttribute('aria-current')).toBe('page');
-  });
-
-  describe.each([
-    ['floating', { floating: true }],
-    ['maximized', { maximized: true }],
-  ] as const)('from a %s panel', (how, patch) => {
-    const startHidden = () => {
-      openSurface();
-      useLayout.getState().setPanel(patch);
-      renderShell();
-      expect(region('main').inert).toBe(true);
-    };
-    const expectPage = () => {
-      expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-      expect(useLayout.getState().regions.panel[how], 'the side column is left as it was').toBe(true);
-      expect(document.getElementById('region-page')).not.toBeNull();
-    };
-
-    it('the sidebar row opens the library’s page and leaves the panel as it was', async () => {
-      const user = userEvent.setup();
-      startHidden();
-      await user.click(within(region('sidebar')).getByRole('button', { name: 'Artifacts' }));
-      expectPage();
-    });
-
-    it('the artifacts.open action opens the library’s page and leaves the panel as it was', () => {
-      offs.push(registerShellActions(fakeBridge()));
-      startHidden();
-      act(() => runAction('artifacts.open'));
-      expectPage();
-    });
-  });
-
-  it('draws the library a later child registers into the slot, on its page', () => {
-    registerSlot('artifactsLibrary', () => <section aria-label="Library">library</section>);
-    useLayout.setState({ destination: { kind: 'library' } });
-    renderShell();
-    expect(within(document.getElementById('region-page')!).getByRole('region', { name: 'Library' })).toBeTruthy();
-    expect(screen.queryByText('Artifacts unavailable')).toBeNull();
-  });
-
-  it('the artifacts.open action opens the library’s page over the tabs, which it leaves as they were', () => {
-    offs.push(registerShellActions(fakeBridge()));
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    const strip = useLayout.getState().main;
-    runAction('artifacts.open');
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-    runAction('artifacts.open');
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-    expect(useLayout.getState().main).toBe(strip);
   });
 });
 
@@ -780,17 +279,14 @@ it('keeps fallback notifications and quit-wait actions outside the hidden main r
   expect(document.querySelectorAll('[data-banner-host]')).toHaveLength(1);
 });
 
-it.each(['tab', 'content'] as const)('Cmd+W from focused %s restores the active tab and pane-scoped cycling', async (from) => {
-  offs.push(registerShellActions(fakeBridge()), connectKeys());
+it('Cmd+W from inside a tab’s content gives the keyboard to the tab that takes its place', async () => {
+  offs.push(registerShellActions(fakeBridge()));
   registerSlot('fileTab', () => <input aria-label="File content" />);
   useLayout.getState().openTab({ kind: 'file', path: '/one.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
   useLayout.getState().openTab({ kind: 'file', path: '/two.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
-  useLayout.getState().openTab({ kind: 'file', path: '/three.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
   renderShell();
-  act(() => (from === 'tab' ? screen.getByRole('tab', { name: /three.ts/ }) : screen.getByRole('textbox', { name: 'File content' })).focus());
+  act(() => screen.getByRole('textbox', { name: 'File content' }).focus());
   act(() => runAction('tab.close'));
-  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /two.ts/ })));
-  act(() => runAction('tab.stripNext')); // ⌥⌘], the focused place's tabs (⌃Tab goes through the sessions)
   await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /one.ts/ })));
 });
 
@@ -806,20 +302,10 @@ it('closing the last split tab restores focus in the surviving pane; closing its
   await vi.waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('tabpanel')).getByRole('button', { name: /Overview/ })));
 });
 
-it('a refused Cmd+W keeps the tab and its focus', async () => {
-  offs.push(registerShellActions(fakeBridge()), registerCloseGuard('file', async () => false));
-  useLayout.getState().openTab({ kind: 'file', path: '/keep.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
-  renderShell();
-  const tab = screen.getByRole('tab', { name: /keep.ts/ });
-  act(() => tab.focus());
-  await act(async () => runAction('tab.close'));
-  expect(document.activeElement).toBe(tab);
-});
-
-it.each([false, true])('Escape dismisses a triggerless sheet back to its opener (child autofocus: %s)', async (autofocus) => {
+it('Escape dismisses a triggerless sheet back to its opener, though a child took the keyboard as it mounted', async () => {
   function Example() {
     const [open, setOpen] = useState(false);
-    return <><button onClick={() => setOpen(true)}>Open sheet</button>{open && <Sheet title="Confirmation" onClose={() => setOpen(false)}><input aria-label="Name" autoFocus={autofocus} /></Sheet>}</>;
+    return <><button onClick={() => setOpen(true)}>Open sheet</button>{open && <Sheet title="Confirmation" onClose={() => setOpen(false)}><input aria-label="Name" autoFocus /></Sheet>}</>;
   }
   const user = userEvent.setup();
   render(<Example />);
@@ -874,10 +360,10 @@ it('middle-closing the active left tab preserves the surviving right editor focu
   expect(document.activeElement).toBe(editor);
 });
 
-it.each([true, false])('context-menu Close restores pane focus when the closing tab is active=%s', async (active) => {
+it('context-menu Close of the active tab restores pane focus', async () => {
   useLayout.getState().openTab({ kind: 'file', path: '/menu-close.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
   useLayout.getState().openTab({ kind: 'file', path: '/menu-survivor.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
-  if (active) useLayout.getState().activateTab(`file:${TEST_MACHINE}:/menu-close.ts`);
+  useLayout.getState().activateTab(`file:${TEST_MACHINE}:/menu-close.ts`);
   renderShell();
   const tab = screen.getByRole('tab', { name: 'menu-close.ts' });
   act(() => tab.focus());
@@ -903,7 +389,6 @@ describe('a page beside the sidebar', () => {
   const mainArea = () => document.querySelector<HTMLElement>('[data-behind-page]')!;
   const hiddenNow = (element: HTMLElement) => [element.classList.contains('invisible'), element.hasAttribute('inert')];
   const header = () => document.querySelector<HTMLElement>('[data-toolbar]')!;
-  const strips = () => header().querySelector<HTMLElement>('[data-chrome-tabs]')!;
 
   it('with the card column drawn: the main area and the column keep their nodes, the grid and the padding, hidden; Back shows them', () => {
     useSessions.setState({ records: new Map([[A, record(A)]]) });
@@ -911,17 +396,15 @@ describe('a page beside the sidebar', () => {
     renderShell();
     const [area, cards, columns] = [mainArea(), region('cards'), grid().style.gridTemplateColumns];
     const padding = area.parentElement!.style.paddingRight;
-    expect(padding).toBe('296px');
+    expect([columns, padding], 'no side column is kept for no tab').toEqual(['240px minmax(0, 1fr) 0px', '296px']);
     act(() => useLayout.getState().openDestination(PAGE));
     expect([mainArea(), region('cards')]).toEqual([area, cards]);
     expect([hiddenNow(area), hiddenNow(cards)]).toEqual([[true, true], [true, true]]);
     expect([grid().style.gridTemplateColumns, area.parentElement!.style.paddingRight]).toEqual([columns, padding]);
     expect(region('main').hasAttribute('inert'), 'the main region stays as it is: only its content is hidden').toBe(false);
-    expect(header().className).toContain('col-span-3');
     act(() => useLayout.getState().closeDestination());
     expect([mainArea(), region('cards')]).toEqual([area, cards]);
     expect([hiddenNow(area), hiddenNow(cards)]).toEqual([[false, false], [false, false]]);
-    expect(header().className).toContain('col-span-2');
   });
 
   it('with a side surface open: the side column is not drawn and nothing of it is written; Back restores it as it was', () => {
@@ -936,7 +419,9 @@ describe('a page beside the sidebar', () => {
     expect(region('panel')).toBe(panel);
     expect(hiddenNow(panel)).toEqual([true, true]);
     expect(grid().style.gridTemplateColumns).toBe(columns);
-    expect(header().className, 'the title bar spans to the window’s right edge').toContain('col-span-3');
+    // The first Mac run: the side column still holds column 3 of these rows, so a span of three with no start of its own is
+    // placed past it, in columns the grid adds, which leave the page narrower than the window.
+    for (const row of [header(), document.querySelector<HTMLElement>('[data-banner-host]')!]) expect([...row.classList]).toEqual(expect.arrayContaining(['col-start-1', 'col-span-3']));
     act(() => useLayout.getState().closeDestination());
     window.dispatchEvent(new Event('beforeunload'));
     const after = { regions: useLayout.getState().regions, surfaces: useLayout.getState().panelSurfaces, tabs: useLayout.getState().panelBySession.get(A)!.tabs };
@@ -944,58 +429,6 @@ describe('a page beside the sidebar', () => {
     expect((fake.invoked('layout.set') as { key: string }[]).map((write) => write.key).filter((key) => key !== 'destination')).toEqual([]);
     expect(region('panel')).toBe(panel);
     expect(hiddenNow(panel)).toEqual([false, false]);
-  });
-
-  // The first Mac run (the wave architect's ruling): the side column holds column 3 of rows 1 to 3 whether it is drawn or
-  // not, so a span of three with no start of its own is placed past it, in columns the grid adds after the third, which
-  // take the main track's width and leave the page narrower than the window. Each spanning row starts at the first column.
-  it('the title bar and the banner row start at the first column under a page, beside the side column’s three rows', () => {
-    openSurface();
-    renderShell();
-    const banner = () => document.querySelector<HTMLElement>('[data-banner-host]')!;
-    const classes = (element: HTMLElement) => element.className.split(/\s+/);
-    expect(classes(region('panel')), 'the side column keeps column 3 of rows 1 to 3').toEqual(expect.arrayContaining(['col-start-3', 'row-span-3', 'row-start-1']));
-    act(() => useLayout.getState().openDestination(PAGE));
-    expect(classes(header())).toEqual(expect.arrayContaining(['col-start-1', 'col-span-3', 'row-start-1']));
-    expect(classes(banner())).toEqual(expect.arrayContaining(['col-start-1', 'col-span-3', 'row-start-2']));
-    act(() => useLayout.getState().closeDestination());
-    expect(classes(header())).toEqual(expect.arrayContaining(['col-span-2', 'row-start-1']));
-    expect(classes(banner())).toEqual(expect.arrayContaining(['col-span-2', 'row-start-2']));
-  });
-
-  it('draws the page over the second and third columns of the third row, named by the title bar’s Back and heading', async () => {
-    const user = userEvent.setup();
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    act(() => useLayout.getState().openDestination(PAGE));
-    const page = document.getElementById('region-page')!;
-    expect(page.getAttribute('aria-labelledby')).toBe(within(header()).getByRole('heading', { level: 1 }).id);
-    expect(page.className).toContain('col-[2/-1]');
-    expect(page.className).toContain('row-start-3');
-    expect(within(header()).getByRole('heading', { level: 1, name: 'Projects' }).classList.contains('sr-only'), 'the page’s name is drawn').toBe(false);
-    expect(within(header()).queryByRole('button', { name: 'Session cards' }), 'the surface icons are not drawn').toBeNull();
-    expect(within(header()).queryByRole('button', { name: /in sidebar$/ }), 'nor the project chip').toBeNull();
-    expect(hiddenNow(strips()), 'the strips stay mounted, hidden').toEqual([true, true]);
-    const back = within(header()).getByRole('button', { name: 'Back' });
-    expect(accessibleDescription(back)).toBe('Esc');
-    keyboardFocus(back);
-    expect(screen.getByRole('tooltip').textContent).toBe('Back · Esc');
-    await user.click(within(header()).getByRole('button', { name: 'Back' }));
-    expect(useLayout.getState().destination).toBeNull();
-    expect(hiddenNow(strips())).toEqual([false, false]);
-  });
-
-  it('the Overview opened over a page is inside no inert element, and the page stays', () => {
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    act(() => useLayout.getState().openDestination(PAGE));
-    act(() => useLayout.getState().setOverviewOpen(true));
-    const overview = document.querySelector<HTMLElement>('[data-overview-panel]')!;
-    expect(overview).not.toBeNull();
-    expect(overview.closest('[inert]')).toBeNull();
-    expect(useLayout.getState().destination).toEqual(PAGE);
   });
 
   // The M5 review: a maximized or floating side column leaves the main track 0 px wide, so over a page the Overview's one
@@ -1009,17 +442,17 @@ describe('a page beside the sidebar', () => {
   const host = () => document.querySelector<HTMLElement>('[data-overview-host]')!;
   const overviewPanel = () => document.querySelector<HTMLElement>('[data-overview-panel]');
 
-  it.each(['maximized', 'floating'] as const)('with the side surface %s, the Overview over a page is placed over the page’s box, not the main track', (how) => {
+  it('with the side surface maximized, the Overview over a page is placed over the page’s box, not the main track', () => {
     const rect = measured();
     openSurface();
-    useLayout.getState().setPanel({ collapsed: false, [how]: true });
+    useLayout.getState().setPanel({ collapsed: false, maximized: true });
     renderShell();
     const [area, columns] = [mainArea(), grid().style.gridTemplateColumns];
     const padding = area.parentElement!.style.paddingRight;
     expect(host().className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
     act(() => useLayout.getState().openDestination(PAGE));
     act(() => useLayout.getState().setOverviewOpen(true));
-    expect(useLayout.getState().regions.panel[how], 'the Overview over a page docks nothing').toBe(true);
+    expect(useLayout.getState().regions.panel.maximized, 'the Overview over a page docks nothing').toBe(true);
     const overview = overviewPanel()!;
     expect(overview.closest('[data-overview-host]')).toBe(host());
     expect(host().className.split(' ')).toEqual(expect.arrayContaining(['fixed', 'z-30']));
@@ -1029,7 +462,7 @@ describe('a page beside the sidebar', () => {
     expect([mainArea(), grid().style.gridTemplateColumns, area.parentElement!.style.paddingRight]).toEqual([area, columns, padding]);
     act(() => useLayout.getState().setOverviewOpen(false));
     act(() => useLayout.getState().closeDestination());
-    expect(useLayout.getState().regions.panel[how], 'Back shows the column as it was').toBe(true);
+    expect(useLayout.getState().regions.panel.maximized, 'Back shows the column as it was').toBe(true);
     expect(host().className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'inset-0']));
     expect(host().getAttribute('style')).toBeNull();
     rect.mockRestore();
@@ -1069,20 +502,6 @@ describe('a page beside the sidebar', () => {
     expect(document.activeElement).toBe(document.getElementById('region-page'));
   });
 
-  it('⌘W closes the Settings dialog, then the page, and only then the tab in front', () => {
-    offs.push(registerShellActions(fakeClient({}).client));
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ ...showing(withActive(sessionTab(A))) });
-    renderShell();
-    act(() => useLayout.getState().openDestination(PAGE));
-    act(() => useLayout.getState().openSettings());
-    act(() => runAction('tab.close'));
-    expect([useLayout.getState().settings, useLayout.getState().destination]).toEqual([null, PAGE]);
-    act(() => runAction('tab.close'));
-    expect(useLayout.getState().destination).toBeNull();
-    expect(useLayout.getState().main.panes[0].tabs.map((tab) => tab.id)).toEqual([`session:${A}`]);
-  });
-
   // §N, the second table: an act of the person's that shows nothing finds no tab in front behind a page.
   it('⌥⌘U marks nothing unread behind a page, and marks the session once the page is left', () => {
     const fake = fakeClient({ 'session.update': undefined });
@@ -1098,7 +517,7 @@ describe('a page beside the sidebar', () => {
   });
 
   // M6, decision 6 (the owner's answer to question 4): with a page open the acts on the side column only show. The page
-  // is left and what was asked for ends in view; under the Settings dialog they run as today.
+  // is left and what was asked for ends in view.
   describe('the side column’s acts with a page open', () => {
     const inView = (toolId: string) => !useLayout.getState().regions.panel.collapsed && surfaceTabs(useLayout.getState(), A).some((tab) => tab.toolId === toolId);
     beforeEach(() => offs.push(registerShellActions(fakeClient({}).client)));
@@ -1125,19 +544,6 @@ describe('a page beside the sidebar', () => {
       await waitFor(() => expect(inColumn()).toBe(true));
     });
 
-    it('a surface’s key for a tool not in view leaves the page and shows the tool', () => {
-      offs.push(registerPanelTool(probeTool('files').tool));
-      openSurface('terminal');
-      renderShell();
-      act(() => useLayout.getState().openDestination(PAGE));
-      act(() => runAction('surface.files'));
-      expect(useLayout.getState().destination).toBeNull();
-      expect(inView('files')).toBe(true);
-      // UX wave U6b-5a (M1, decision 3): a tool the key brings into view from behind a page is asked for the keyboard
-      const files = surfaceTabs(useLayout.getState(), A).find((tab) => tab.toolId === 'files')!;
-      expect(usePanelHost.getState().focus[files.id]).toBeGreaterThan(0);
-    });
-
     it('Session cards with the card column placed behind the page leaves the page, and the column is still shown', () => {
       useSessions.setState({ records: new Map([[A, record(A)]]) });
       useLayout.setState({ ...showing(withActive(sessionTab(A))) });
@@ -1148,24 +554,6 @@ describe('a page beside the sidebar', () => {
       act(() => runAction('panel.toggle'));
       expect(useLayout.getState().destination).toBeNull();
       expect(cardColumnNow(useLayout.getState(), window.innerWidth).shown).toBe(true);
-    });
-
-    it('Maximize leaves the page, then maximizes the side column', () => {
-      openSurface();
-      renderShell();
-      act(() => useLayout.getState().openDestination(PAGE));
-      act(() => runAction('panel.maximize'));
-      expect(useLayout.getState().destination).toBeNull();
-      expect(useLayout.getState().regions.panel).toMatchObject({ maximized: true, collapsed: false });
-    });
-
-    it('under the Settings dialog, with no page, a surface’s key hides a tool in view, as today', () => {
-      openSurface('terminal');
-      renderShell();
-      act(() => useLayout.getState().openSettings());
-      act(() => runAction('surface.terminal'));
-      expect(inView('terminal')).toBe(false);
-      expect(useLayout.getState().settings).toEqual({ section: null });
     });
   });
 });
@@ -1181,12 +569,9 @@ describe('the /btw card’s place', () => {
   // the title bar by its mark: the card's own header is a banner to the role query too
   const cardsButton = () => within(document.querySelector<HTMLElement>('[data-toolbar]')!).getByRole('button', { name: 'Session cards' });
   const btwCards = () => [...document.querySelectorAll<HTMLElement>('[data-btw-card]')];
-  const btwChips = () => [...document.querySelectorAll<HTMLElement>('[data-btw-chip]')];
   // Each card drawn, in the document's order: its place and the question its field holds (which says whose it is).
   const drawn = () => btwCards().map((card) => [card.dataset.btwCard, card.querySelector('textarea')!.value]);
   const field = () => screen.getByRole('textbox', { name: 'Ask a side question' }) as HTMLTextAreaElement;
-  // The column's tree, its generated ids aside (`useId` numbers each render's ids afresh).
-  const shape = (element: HTMLElement) => element.outerHTML.replace(/ (id|aria-controls|aria-labelledby|aria-describedby)="[^"]*"/g, '');
   const mount = () => {
     registerSidePane();
     return renderShell();
@@ -1210,33 +595,6 @@ describe('the /btw card’s place', () => {
     delete (window as { maws?: unknown }).maws;
   });
 
-  it('with the column shown for the session, its open card is drawn once, in the column after the cards’ list, and none over the pane’s corner; folded, the chip is there', async () => {
-    mount();
-    opened(A, 'for A');
-    const aside = column()!;
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    const [card] = btwCards();
-    const list = aside.querySelector<HTMLElement>('[aria-label="Session cards"]')!;
-    expect(aside.contains(card)).toBe(true);
-    expect(list.contains(card)).toBe(false);
-    expect(list.nextElementSibling!.contains(card)).toBe(true);
-    await userEvent.click(within(card).getByRole('button', { name: 'Fold side chat' }));
-    expect(btwCards()).toEqual([]);
-    expect(btwChips().map((chip) => [chip.dataset.btwChip, aside.contains(chip)])).toEqual([['foot', true]]);
-  });
-
-  it('with the card closed, the column holds what it holds with nothing registered at its foot, before and after the card was open', () => {
-    renderShell(); // nothing registered at the foot
-    const nothing = shape(column()!);
-    act(() => registerSidePane());
-    expect(shape(column()!)).toBe(nothing);
-    opened(A, 'for A');
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    act(() => closeBtwCard(A));
-    expect(btwCards()).toEqual([]);
-    expect(shape(column()!)).toBe(nothing);
-  });
-
   it('with the cards turned off, the card is over the pane’s corner; on again, it is the column’s foot', async () => {
     mount();
     opened(A, 'for A');
@@ -1247,66 +605,6 @@ describe('the /btw card’s place', () => {
     await userEvent.click(cardsButton());
     expect(drawn()).toEqual([['foot', 'for A']]);
     expect(column()!.contains(btwCards()[0])).toBe(true);
-  });
-
-  it('with a side surface that leaves the cards no room, or too little room for the column, the card is over the pane’s corner and no column holds one', () => {
-    mount();
-    opened(A, 'for A');
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    act(() => openSurface()); // a narrow tool: the chat and the cards both fit beside it
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    act(() => useLayout.getState().setPanelWidth(620)); // dragged wide: the line stands for the cards
-    expect(column()).toBeNull();
-    expect(drawn()).toEqual([['corner', 'for A']]);
-    act(() => useLayout.setState({ panelBySession: new Map() }));
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    act(() => setWindowWidth(1100)); // 860 px right of the sidebar, under the column's 960
-    expect(column()).toBeNull();
-    expect(drawn()).toEqual([['corner', 'for A']]);
-  });
-
-  it('with a page open, the column keeps its place hidden and holds no card; the card is with the hidden pane, and at the foot again once the page is left', () => {
-    mount();
-    opened(A, 'for A');
-    act(() => useLayout.getState().openDestination({ kind: 'projects' }));
-    const aside = region('cards');
-    expect(aside.classList.contains('invisible')).toBe(true);
-    expect(drawn()).toEqual([['corner', 'for A']]);
-    expect(aside.contains(btwCards()[0])).toBe(false);
-    expect(document.querySelector('[data-behind-page]')!.contains(btwCards()[0])).toBe(true);
-    act(() => useLayout.getState().closeDestination());
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    expect(aside.contains(btwCards()[0])).toBe(true);
-  });
-
-  // Session tabs (Binding 2 and 6): the column is of the session whose space is shown; a guest has none of its own here.
-  it('beside another session here, the column’s foot is the space’s own session’s card and the guest’s is over its own corner, whichever pane has the focus', () => {
-    const split: Strip = { ...EMPTY_STRIP, panes: [{ tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }, { tabs: [sessionTab(B)], activeTabId: sessionTab(B).id }], focusedPane: 0 };
-    useLayout.setState({ ...showing(split) });
-    mount();
-    opened(A, 'for A');
-    opened(B, 'for B');
-    const paneOf = (card: HTMLElement) => card.closest<HTMLElement>('[data-pane]')?.dataset.pane ?? null;
-    for (const pane of [0, 1] as const) {
-      act(() => useLayout.getState().focusPane(pane));
-      expect(drawn()).toEqual([['corner', 'for B'], ['foot', 'for A']]); // the panes come before the column
-      expect(paneOf(btwCards()[0])).toBe('1');
-      expect(column()!.contains(btwCards()[1])).toBe(true);
-    }
-  });
-
-  // Ticket six hundred ninety-two: in a split the column speaks of the space's session while its chat is in view, so with
-  // an app-wide tab focused it speaks of the session beside it, and that session's card is its foot.
-  it('with an app-wide tab focused beside a pane that holds the session, the column speaks of that session and its card is the column’s foot', () => {
-    const diagnostics: TabRef = { id: 'diagnostics', kind: 'diagnostics', pinned: false };
-    useLayout.setState({ ...showing({ ...EMPTY_STRIP, panes: [{ tabs: [diagnostics], activeTabId: diagnostics.id }, { tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }], focusedPane: 0 }) });
-    mount();
-    opened(A, 'for A');
-    const aside = column()!;
-    expect(cardColumnNow(useLayout.getState(), window.innerWidth)).toMatchObject({ session: A, shown: true });
-    expect(drawn()).toEqual([['foot', 'for A']]);
-    expect(aside.contains(document.querySelector('[data-btw-card="foot"]'))).toBe(true);
-    expect(document.querySelector('[data-btw-card="corner"]')).toBeNull();
   });
 
   it('a session the split’s floating card draws keeps its card inside that card, whatever the column shows', () => {

@@ -2,7 +2,7 @@
 // first. A test that reaches a session's row does it in the Projects view, where every session of a project is: its
 // project opens (one at a time) and, inside it, whichever folded list holds the row. The project comes from the session's
 // own record (`session.list`), so a test names only the session. What needs the person is read in the Attention view
-// (`needsRow`).
+// (`waitingRow`).
 import { expect, type Locator, type Page } from '@playwright/test';
 import { addressOf } from '../../src/shared/machine/address';
 import type { MachineRef } from '../../src/shared/machine/ref';
@@ -34,7 +34,7 @@ export async function showView(page: Page, view: 'Attention' | 'Projects'): Prom
 export const listHeading = (page: Page, list: 'Needs attention' | 'Working' | 'Snoozed' | 'Completed') => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^${list}, \\d`) });
 
 /** A session's row under Needs attention, by its address; the Attention view has to show. It stands for no session that needs nothing. */
-export const needsRow = (page: Page, address: string) => sidebarOf(page).locator(`[data-place="attention"][data-menu="session:${address}"]`);
+const needsRow = (page: Page, address: string) => sidebarOf(page).locator(`[data-place="attention"][data-menu="session:${address}"]`);
 
 // What the mark says while something waits for the person's answer (src/renderer/src/attention/glyph.ts). A session that
 // only wrote to them, stopped on an error or came back from a snooze needs them too, and asks nothing.

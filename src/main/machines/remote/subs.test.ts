@@ -17,6 +17,7 @@ function harness() {
     paused: (reason) => void heard.push(['paused', reason]),
     resumed: () => void heard.push(['resumed']),
     ended: (reason) => void heard.push(['ended', reason]),
+    ready: (at, missing) => void heard.push(['ready', at, missing]),
   };
   return { table, sent, channel, heard, sink, subs: () => sent.filter((m) => m.t === 'sub') as Array<Extract<DeviceMessage, { t: 'sub' }>> };
 }
@@ -243,5 +244,63 @@ describe('a subagent’s transcript', () => {
     expect(later.subs()).toHaveLength(1);
     expect(later.heard).toEqual([['ended', 'not-offered']]);
     expect(later.table.size).toBe(0);
+  });
+});
+
+// RW4: what is on screen first, everything else once it was served.
+describe('the order at a channel', () => {
+  const onScreen = { first: () => true };
+  const asked = (h: ReturnType<typeof harness>) => h.subs().map((m) => (m.feed === undefined ? m.session.id : m.feed));
+
+  it('sends what is on screen and the attention feed, and the rest once each of those is ready, first whole, or ended', async () => {
+    const h = harness();
+    h.channel.current = false;
+    h.table.subscribe({ session: { lane: 'B', id: 'behind' } }, h.sink, null);
+    const shown = h.table.subscribe({ session: { lane: 'B', id: 'shown' } }, h.sink, null, onScreen);
+    const feed = h.table.subscribe({ feed: 'attention' }, h.sink, null);
+    h.channel.current = true;
+    h.channel.peer = ['rl2.feeds', 'rl2.ready-mark'];
+    let late: ReturnType<typeof h.table.subscribe> | null = null;
+    h.table.onCurrent(() => (late = h.table.subscribe({ session: { lane: 'A', id: 'late' } }, h.sink, null, onScreen))); // asked again as the channel came
+    let turned = false;
+    void h.table.turn().then(() => (turned = true));
+    expect(asked(h)).toEqual(['shown', 'attention', 'late']);
+    h.table.receive({ t: 'subbed', sub: feed.id, mode: 'snapshot', epoch: 'F', seq: 0 });
+    for (const page of pages(feed.id, { epoch: 'F', seq: 0 }, [], 100)) h.table.receive(page);
+    h.table.receive({ t: 'ended', sub: late!.id, reason: 'unavailable', why: 'service' });
+    // answered is not served: its ready is
+    h.table.receive({ t: 'subbed', sub: shown.id, mode: 'replay', epoch: 'L1', seq: 3, idx: 0 });
+    await Promise.resolve();
+    expect([asked(h), turned]).toEqual([['shown', 'attention', 'late'], false]);
+    h.table.receive({ t: 'ready', sub: shown.id, epoch: 'L1', seq: 3, idx: 0 });
+    await Promise.resolve();
+    expect([asked(h), turned]).toEqual([['shown', 'attention', 'late', 'behind'], true]);
+    expect(h.heard.at(-1)).toEqual(['ready', { epoch: 'L1', seq: 3, idx: 0 }, []]);
+  });
+
+  it('holds the rest no longer than its bound for one that is slow, and not at all with nothing on screen', () => {
+    const h = harness();
+    h.table.subscribe({ session: { lane: 'B', id: 'behind' } }, h.sink, null);
+    const shown = h.table.subscribe({ session: { lane: 'B', id: 'shown' } }, h.sink, null, onScreen);
+    h.sent.length = 0;
+    h.table.onCurrent();
+    expect(asked(h)).toEqual(['shown']);
+    vi.advanceTimersByTime(timingOf().BACKGROUND_WAIT_MS);
+    expect(asked(h)).toEqual(['shown', 'behind']);
+    shown.close();
+    h.sent.length = 0;
+    h.table.onCurrent();
+    expect(asked(h)).toEqual(['behind']);
+  });
+});
+
+describe('a ready mark', () => {
+  it('vouches for nothing when the snapshot before it was not whole', () => {
+    const h = harness();
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' } }, h.sink, null);
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'snapshot', epoch: 'L1', seq: 0 });
+    h.table.receive({ t: 'snap', sub: s.id, epoch: 'L1', seq: 0, page: 1, last: true, body: '}' });
+    h.table.receive({ t: 'ready', sub: s.id, epoch: 'L1', seq: 0 });
+    expect(h.heard.map((x) => x[0])).toEqual(['subbed']);
   });
 });

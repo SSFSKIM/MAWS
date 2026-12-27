@@ -75,34 +75,3 @@ export const GROWING_BLOCK = [
   '</script>',
   '</div>',
 ].join('\n');
-
-/** A small block of its own, for a body of many. */
-export const smallBlock = (i: number) => `<div style="padding: 4px;">block ${i}</div>`;
-
-/** A sentence of tags: two the board draws as elements, three it draws as their text, the image never asked for. */
-export const TAGS_SENTENCE = 'Text with <span style="color: #c00; position: fixed">red</span> and <b>bold</b>, then <span onclick="alert(1)">clicked</span> <img src="https://images.example.com/x.png"> <a href="https://example.com/a">a link</a>.';
-
-/**
- * A block as an agent writes one to show states in colour (the Task Board's B7, M8: the owner's pictures): a table in
- * the board's own colours by the frame's variables, one state in an orange of its own.
- */
-export const STATES_BLOCK = [
-  '<table style="border-collapse: collapse; margin: 4px 0;">',
-  '<tr><th style="text-align: left; padding: 4px 16px 4px 0; color: var(--fg-muted);">Key</th><th style="text-align: left; padding: 4px 0; color: var(--fg-muted);">State</th></tr>',
-  '<tr><td style="padding: 4px 16px 4px 0; border-top: 1px solid var(--border);">signing-2026</td><td style="padding: 4px 0; border-top: 1px solid var(--border); color: var(--accent);">rotated</td></tr>',
-  '<tr><td style="padding: 4px 16px 4px 0; border-top: 1px solid var(--border);">signing-2025</td><td style="padding: 4px 0; border-top: 1px solid var(--border); color: #c2410c;">kept for a week</td></tr>',
-  '</table>',
-].join('\n');
-
-/** The owner's pictures' body (M8): a picture between two steps, a frame, and a sentence with a coloured word. */
-export const PICTURES_BODY = [
-  '1. Open the console and sign in.',
-  '',
-  '   ![the console](console.png)',
-  '',
-  '2. Press Rotate, then check the keys:',
-  '',
-  STATES_BLOCK,
-  '',
-  'The old key stays <span style="color: #c00">active</span> for a week after the rotation.',
-].join('\n');

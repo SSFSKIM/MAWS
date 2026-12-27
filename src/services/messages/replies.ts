@@ -39,6 +39,10 @@ export class ReplyStore {
     this.changed();
   }
 
+  has(key: string): boolean {
+    return this.all().some((reply) => reply.key === key);
+  }
+
   settle(key: string, { state, why }: Pick<KeptReply, 'state' | 'why'>): void {
     this.db.run('UPDATE message_replies SET state = ?, why = ? WHERE key = ?', state, why, key);
     this.changed();

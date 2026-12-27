@@ -46,7 +46,7 @@ const TIMING_NODE_TESTS = [
   'src/engine-host/documents/sigkill.test.ts', // P3-A: bundles and forks a writer, kills it mid-stream, reopens the store
   'test/services/boundary.test.ts', // P5 O3-C M3: the portability test's pattern, for the services library's boundary (rules A and B)
   'test/sheet/boundary.test.ts', // Question sheet C3: the same pattern, for the sheet's components
-  'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and a real spine.lock wait (5 s)
+  'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and waits on real timers
   'test/endpoint/enroll.test.ts', // P5 O10 M2: enrolls against desk-hub's local runner, a wrangler dev child process
   'test/endpoint/provision.test.ts', // P5 O14 M1: provisions, retires and unenrolls against the same local runner
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub
@@ -61,6 +61,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: a question's push and a Send across a kill, with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/message-store.local.test.ts', // the hosted store's H5 M7: its acceptance with built mawsd daemons, the scripted words door and sminos's RL10 side, and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/inbox-store.local.test.ts', // the hosted Messages page's machine: its acceptance 6 to 11 with built mawsd daemons and their own index, the scripted words door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
   'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/question-app.local.test.ts', // the hosted store's H8 Q3: an answer to an offline Mac's question from the app's client, over the same

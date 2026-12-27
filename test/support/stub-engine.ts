@@ -11,19 +11,14 @@
 //
 // Options: `--stub-fixture-for <engine session id>=<journal>` plays that journal for a launch whose `--session-id` or
 // `--resume` names the id, as does `--stub-fixture-dir <dir>` with `<dir>/<id>.jsonl` (read at the spawn, so a scene
-// names each launch's journal after the app has started); `--stub-row-ms <n>` paces each `in` row; the directives `--stub-spawn-child` (a `sleep` it
-// parents, its pid printed as the stderr line `stub-engine child <pid>`, ended with the stub), `--stub-count-stdin`
-// (the stderr line `stub-engine stdin <frames> frames, <user> user` at its exit) and `--stub-print-env <K1,K2>` (each
-// as the stderr line `stub-engine env K=V` at its start); `--stub-mcp-status <json>` (every `mcp_status` read answered at once with that
-// response, where the replay would answer an unrecorded read empty: the question sheet's C5, M4, whose ring is written
-// only for a process that shows sminos's tool); `--stub-inbox <dir>` (MAWS #974: the harness's peer inbox, as the
-// engine keeps one: a record `<dir>/sessions/<pid>.json` naming the session and the Unix socket `<dir>/<pid>.sock`, each
-// JSON line written to
+// names each launch's journal after the app has started); `--stub-row-ms <n>` paces each `in` row; `--stub-print-env <K1,K2>`
+// writes each as the stderr line `stub-engine env K=V` at its start; `--stub-inbox <dir>` (MAWS #974: the harness's peer
+// inbox, as the engine keeps one: a record `<dir>/sessions/<pid>.json` naming the session and the Unix socket
+// `<dir>/<pid>.sock`, each JSON line written to
 // that socket appended to `<dir>/received.jsonl` with the session it reached, the record and socket gone at the exit).
 // `--version` alone answers the tested version. A write the
 // fixture never recorded ends the replay as a mismatch: the reason on stderr and exit 1. An `end_session` and the end of
 // stdin end it with 0, SIGTERM with the signal, as the engine does.
-import { spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -49,7 +44,6 @@ const option = (name: string): string | undefined => {
   const at = own.lastIndexOf(name);
   return at === -1 ? undefined : own[at + 1];
 };
-const flag = (name: string): boolean => own.includes(name);
 const engineOption = (name: string): string | undefined => {
   const at = engineArgs.indexOf(name);
   return at === -1 ? undefined : engineArgs[at + 1];
@@ -84,9 +78,6 @@ if (!prelude) {
 
 for (const key of (option('--stub-print-env') ?? '').split(',').filter(Boolean)) process.stderr.write(`stub-engine env ${key}=${process.env[key] ?? ''}\n`);
 
-const mcpStatus = option('--stub-mcp-status');
-const mcpAnswer: unknown = mcpStatus === undefined ? undefined : JSON.parse(mcpStatus);
-
 // MAWS #974: the peer inbox a delivery reaches (above)
 const inbox = option('--stub-inbox');
 const inboxSession = engineOption('--session-id') ?? engineOption('--resume');
@@ -119,18 +110,10 @@ if (inbox !== undefined && inboxSession !== undefined) {
   });
 }
 
-let child: ChildProcess | null = null;
-if (flag('--stub-spawn-child')) {
-  child = spawn('sleep', ['600'], { stdio: 'ignore' });
-  process.stderr.write(`stub-engine child ${child.pid}\n`);
-}
-
 const rows = appReplayHandshake(readJournal(fixtureOf()), null);
 const rowMs = Number(option('--stub-row-ms') ?? 0);
 const replay = replayEngine(rows, { prelude: readJournal(prelude), surfaceReads: true, rowDelayMs: Number.isFinite(rowMs) && rowMs > 0 ? rowMs : undefined });
 
-let frames = 0;
-let users = 0;
 let mismatch: string | null = null;
 let stdinEnded = false;
 
@@ -152,13 +135,6 @@ input.on('line', (line) => {
     frame = JSON.parse(line) as StdinFrame;
   } catch {
     process.stderr.write(`stub-engine: a stdin line that is not JSON: ${line.slice(0, 120)}\n`);
-    return;
-  }
-  frames += 1;
-  if ((frame as { type?: string }).type === 'user') users += 1;
-  const request = frame as { type?: string; request_id?: string; request?: { subtype?: string } };
-  if (mcpAnswer !== undefined && request.type === 'control_request' && request.request?.subtype === 'mcp_status') {
-    process.stdout.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: mcpAnswer } })}\n`);
     return;
   }
   adoptInitialize(frame as never);
@@ -188,8 +164,6 @@ void (async () => {
   }
   await stderr;
   const exit = await replay.exited;
-  if (flag('--stub-count-stdin')) process.stderr.write(`stub-engine stdin ${frames} frames, ${users} user\n`);
-  child?.kill('SIGTERM');
   if (mismatch !== null) process.stderr.write(`stub-engine: ${mismatch}\n`);
   const done = () => {
     if (mismatch !== null) process.exit(1);

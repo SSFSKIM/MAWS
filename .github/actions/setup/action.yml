@@ -52,7 +52,7 @@ runs:
         id=$("$displayplacer" list | sed -n 's/^Persistent screen id: //p' | head -1)
         "$displayplacer" "id:$id res:1920x1080 hz:60 color_depth:7 scaling:off origin:(0,0) degree:0"
         # Automatic chooses legacy 15px gutters on this VM's input devices. Use overlay scrollbars, as on the
-        # mini's desktop: layout-transfer accounts for the whole document width, with no reserved tools column.
+        # mini's desktop: the layout specs measure the whole width, with no gutter reserved.
         echo "AppleShowScrollBars before: $(defaults read -g AppleShowScrollBars 2>/dev/null || echo Automatic)"
         defaults write -g AppleShowScrollBars -string WhenScrolling
         echo "AppleShowScrollBars after: $(defaults read -g AppleShowScrollBars)"
@@ -84,8 +84,7 @@ runs:
     # ci-kit's own Macs (the mini's host and its guest): their display mode is ci-kit's job-started line (`ci-kit desktop
     # (job-started): … display=…`); beside it, the Dock and the visible frame, read from the job, never set.
     # In the guest, overlay scroll bars, as on the host and the hosted Macs: its virtual mouse makes Automatic choose
-    # legacy 15 px bars, which the layout specs measure (guest runs 43413169788, layout-transfer 593 against 608, and
-    # 43593448839, settings 745 against 760). Every guest job, written in its disposable clone; never on the host.
+    # legacy 15 px bars, which the layout specs measure (guest run 43593448839, settings 745 against 760). Every guest job, written in its disposable clone; never on the host.
     - if: runner.environment == 'self-hosted' && runner.os == 'macOS'
       shell: bash
       run: |

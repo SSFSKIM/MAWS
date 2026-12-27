@@ -2,8 +2,8 @@
 // as MAWS ships it, with the installed Claude Code (never patched, D-1) under a scratch CLAUDE_CONFIG_DIR under /tmp
 // (`settings.json` `{}`, a `.claude.json` that trusts the scratch repository), through ClaudeUsage's relay, on Haiku in
 // default permission mode, a session each: M2's blocking ask, whose session also carries G1's check of the init (board
-// ticket 848 retired `send_file`, which it does not list). The async ask answered in its row and show_pane are
-// e2e/maws-tools.spec.ts's, over the recorded sessions. The tool-choice plan's M6 (board
+// ticket 848 retired `send_file`, which it does not list). The async ask answered in its row is
+// e2e/to-human.spec.ts's and show_pane e2e/maws-tools.spec.ts's, over the recorded sessions. The tool-choice plan's M6 (board
 // tickets 421 and 420, docs/doperpowers/plans/2026-11-23-tool-choice.md) adds two sessions, each in the permission mode a
 // new chat has (auto): one with Question "Default", whose set lists no `ask`, so the engine's built-in AskUserQuestion
 // asks and is answered in its call's row; one with MAWS's ask, told only of a question it can work past, which passes

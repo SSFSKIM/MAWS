@@ -19,9 +19,7 @@ export interface FakeBus extends ServicesBus {
   main<N extends CommandName>(name: N, input?: unknown, client?: ClientRef | HandlerContext): Promise<CommandResult<N>>;
   readonly emitted: { name: EventName; payload: unknown }[]; // what `emit` sent, in order
   emittedOf<N extends EventName>(name: N): EventPayload<N>[];
-  registered(): CommandName[];
   intercepted(): CommandName[];
-  tapped(): EventName[]; // the events some tap still hears
 }
 
 type AnyHandler = (input: unknown, context: HandlerContext) => unknown;
@@ -90,8 +88,6 @@ export function fakeBus(): FakeBus {
     },
     main: (name, rawInput, asked = asker) => route(name, rawInput, asked),
     emittedOf: <N extends EventName>(name: N) => emitted.filter((entry) => entry.name === name).map((entry) => entry.payload as EventPayload<N>),
-    registered: () => [...handlers.keys()],
     intercepted: () => [...interceptors.keys()],
-    tapped: () => [...taps].flatMap(([name, set]) => (set.size > 0 ? [name] : [])),
   };
 }

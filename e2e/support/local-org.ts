@@ -86,10 +86,15 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     return {
       url: hub.url,
       async revokeClient() {
+        const lost = (await member.head()).state.members.find(m => m.id === member.id)?.devices.find(d => d.id === client);
+        if (!client || lost === undefined) throw new Error('missing scratch device');
+        // a device's keys leave the state for `revoked` alone, each under the holder it had (org-state.ts, `keysAccounted`)
+        const revoked = await Promise.all((['channel', 'step-up'] as const).map(async key => (
+          { keyId: await keyId(String(key === 'channel' ? lost.channelPub : lost.stepUpPub)), holder: { member: member.id, device: client, class: lost.class, key } })));
         await member.amend('remove first scratch device', state => {
-          const own = state.members.find(m => m.id === member.id);
-          if (!client || !own?.devices.some(d => d.id === client)) throw new Error('missing scratch device');
+          const own = state.members.find(m => m.id === member.id)!;
           own.devices = own.devices.filter(d => d.id !== client);
+          state.revoked.push(...revoked);
         });
       },
       async revokeMachine(name, ref) {

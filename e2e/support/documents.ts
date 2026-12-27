@@ -1,5 +1,5 @@
 // The page's documents seam (src/renderer/src/artifacts/e2e-seam.ts), as the store's e2e cases drive it: replicas opened
-// through the window's real ArtifactHost (P3-A M4; M5 moved it here for the detached case of e2e/supervisor.spec.ts).
+// through the window's real ArtifactHost (P3-A M4; M5 moved it here for e2e/supervisor.spec.ts, cases (b) and (c′)).
 import type { Page } from '@playwright/test';
 
 export interface Json {

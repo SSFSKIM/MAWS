@@ -116,40 +116,6 @@ export async function pastGrace(page: Page, card: Locator, opts: { deny?: boolea
     .toBe('armed');
 }
 
-// A chord dispatched by the page itself at the frame `frame` (a selector: since U1b, the transcript row that holds the
-// prompt, e.g. `END_ROW` under a pane), `after` ms after that frame first holds a keyed button: the one way a scene can be sure a key lands inside a prompt's first 400 ms on a loaded machine. The frame is
-// focused first, as a real press would find it: the keymap's dispatcher gives a key to a binding only when both the
-// event's target and the focused element are inside it, so a key sent at an unfocused frame would answer nothing for a
-// reason other than the 400 ms. Armed before the prompt is drawn; `earlyPress` then answers how long after the drawing
-// the key went and whether the frame held the focus when it did (the scene asserts both, so a slow page or a lost focus
-// fails the scene rather than passing it).
-export async function armEarlyPress(page: Page, opts: { frame: string; key: string; meta?: boolean; shift?: boolean; after: number }): Promise<void> {
-  await page.evaluate(({ frame, key, meta, shift, after }) => {
-    (window as unknown as { __u1aEarly?: Promise<EarlyPress> }).__u1aEarly = new Promise<EarlyPress>((resolve) => {
-      const look = (): boolean => {
-        const target = document.querySelector(frame);
-        if (target === null || target.querySelector('[aria-keyshortcuts]') === null) return false;
-        const at = performance.now();
-        setTimeout(() => {
-          (target as HTMLElement).focus();
-          const focused = document.activeElement !== null && target.contains(document.activeElement);
-          if (focused) target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, metaKey: meta, shiftKey: shift, bubbles: true, cancelable: true }));
-          resolve({ after: performance.now() - at, focused });
-        }, after);
-        return true;
-      };
-      if (look()) return;
-      const observer = new MutationObserver(() => {
-        if (look()) observer.disconnect();
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-    });
-  }, { frame: opts.frame, key: opts.key, meta: opts.meta ?? false, shift: opts.shift ?? false, after: opts.after });
-}
-
-type EarlyPress = { after: number; focused: boolean };
-export const earlyPress = (page: Page): Promise<EarlyPress> => page.evaluate(() => (window as unknown as { __u1aEarly: Promise<EarlyPress> }).__u1aEarly);
-
 // The session scope on a permission prompt (§D): its own button, the third, or, beside a project rule ("Always allow in
 // <project>"), the one entry of the menu on Allow once; Allow once where the prompt offers no lasting scope (an ask rule).
 export async function allowForTheSession(frame: Locator): Promise<void> {

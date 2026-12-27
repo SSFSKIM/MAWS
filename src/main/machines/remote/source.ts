@@ -6,7 +6,8 @@
 // left out, each kept when `machineKeys` answers at least one key for it, the check `openChannel` makes against `h2`, so a
 // contested ref, a dead certificate and a revoked key are all left out. A machine is named by its entry, else by its live
 // certificate's name. It is recomputed at each change of the org session and at each certificate's delegation expiry,
-// and is empty signed out.
+// and is empty signed out. RW4: one read for another person or enrollment (the org, the member or the device changed) is
+// empty first, so every link of the one before is closed, and what was read over it goes with its access.
 //
 // The network watch reads the non-internal interface addresses every NETWORK_POLL_MS while any link exists, and probes
 // every link (`network`) when the set changes (`reachAddresses`: a local VM's interfaces left out). Electron-free:
@@ -110,6 +111,7 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
   const links = new Map<MachineRef, RemoteLink & { rename(name: string): void }>();
   const listeners = new Set<() => void>();
   let roster: Roster = [];
+  let whose: string | null = null; // the enrollment `roster` was read for
   let closed = false;
   let poll: ReturnType<typeof setInterval> | null = null;
   let seen = '';
@@ -148,14 +150,20 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
       } catch (error) {
         return log(`the roster could not be read: ${(error as Error).message}`);
       }
+      const me = signedIn?.identity;
+      const enrolled = me === undefined ? null : `${me.org} ${me.member} ${me.device}`;
+      if (enrolled !== whose && whose !== null && next.length > 0) publish([]);
+      whose = enrolled;
       const same = next.length === roster.length && next.every((m, i) => m.ref === roster[i].ref && m.name === roster[i].name && m.owner === roster[i].owner);
-      if (same) return;
-      roster = next;
-      for (const machine of next) links.get(machine.ref)?.rename(machine.name);
-      for (const ref of [...links.keys()]) if (!next.some((m) => m.ref === ref)) links.delete(ref); // the manager closes it
-      for (const listener of [...listeners]) listener();
-      watchNetwork();
+      if (!same) publish(next);
     });
+  }
+  function publish(next: Roster): void {
+    roster = next;
+    for (const machine of next) links.get(machine.ref)?.rename(machine.name);
+    for (const ref of [...links.keys()]) if (!next.some((m) => m.ref === ref)) links.delete(ref); // the manager closes it
+    for (const listener of [...listeners]) listener();
+    watchNetwork();
   }
   const unsubscribe = deps.session.onChanged(refresh);
   refresh();

@@ -2,11 +2,9 @@
 // registers Subagents, Background work and the Log before the page registers its own tools (so the page's `log` stub
 // yields to the real Log), installs the fake agent-work client (the tools' and stores' only route to X2 here) and sets
 // the drill-in's `childSourceFor` seam to the loaded fixture's `HarnessSession.childSource`, one source object per
-// child, so the drill-in and a second child transcript share one store attachment as C5's agent tab and the drill-in do
-// in the product. `feed` binds the fake client's wire half to the loaded player and starts the task graph over. The
-// column (`AgentsHarnessBlock`) renders the fed session's transcript with `agentTranscriptActions`, so a subagent row and
-// "Open full log" are the real hand-offs, and, when asked, a second child transcript standing in for C5's agent tab. A
-// child's permission request seeds C5's attention store as main's attention service would (nothing supplies it here),
+// child. `feed` binds the fake client's wire half to the loaded player and starts the task graph over. The column
+// (`AgentsHarnessBlock`) renders the fed session's transcript with `agentTranscriptActions`, so a subagent row and
+// "Open full log" are the real hand-offs. A child's permission request seeds C5's attention store as main's attention service would (nothing supplies it here),
 // so C7's inline card renders in the drill-in and the row reads `waiting`.
 import { useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -30,29 +28,23 @@ import { loadedSession, onTranscriptLoading, sessionSourceOf, summaryProbes } fr
 import type { AgentsFakeId } from './api';
 import { createFakeAgentWorkClient, snapshotOf, type FakeWire } from './fakeClient';
 
-export const REPLAY_LAUNCH = 'journal'; // the launch segment of every replayed and derived event id
+const REPLAY_LAUNCH = 'journal'; // the launch segment of every replayed and derived event id
 
 export const fake = createFakeAgentWorkClient({ session: fakeId('A'), roots: [FAKE_RECORDS.get(fakeId('A'))!.directory] }); // E7: A's root resolves
 
-// ---- the column's state: what was fed, and the second child transcript -------------------------------------------------
+// ---- the column's state: what was fed -----------------------------------------------------------------------------------
 
-interface ColumnView {
-  session: HarnessSession | null; // the fed session A's transcript
-  agentTab: AgentId | null;
-}
-let view: ColumnView = { session: null, agentTab: null };
-const viewListeners = new Set<() => void>();
-const setView = (patch: Partial<ColumnView>) => {
-  view = { ...view, ...patch };
-  viewListeners.forEach((listener) => listener());
+let shown: HarnessSession | null = null; // the fed session A's transcript
+const shownListeners = new Set<() => void>();
+const show = (session: HarnessSession | null) => {
+  shown = session;
+  shownListeners.forEach((listener) => listener());
 };
-const subscribeView = (listener: () => void) => {
-  viewListeners.add(listener);
-  return () => void viewListeners.delete(listener);
+const subscribeShown = (listener: () => void) => {
+  shownListeners.add(listener);
+  return () => void shownListeners.delete(listener);
 };
-const currentView = () => view;
-export const columnView = currentView;
-export const setAgentTab = (agentId: AgentId | null) => setView({ agentTab: agentId });
+export const columnSession = () => shown;
 
 // The column's session transcript list, for the probes (scrolling to reach a row the virtualiser has not mounted).
 export const columnHandle: { current: TranscriptListHandle | null } = { current: null };
@@ -81,7 +73,7 @@ function refOf(session: HarnessSession, appSessionId: AppSessionId, agentId: Age
   return { taskId: agentId, agentId, toolUseId: node?.toolUseId ?? null } as unknown as SubagentRef;
 }
 
-export function childSourceFor(appSessionId: AppSessionId, agentId: AgentId): TranscriptSource {
+function childSourceFor(appSessionId: AppSessionId, agentId: AgentId): TranscriptSource {
   const session = loadedSession(appSessionId);
   if (!session) return emptySource(`${appSessionId}:${agentId}`); // nothing loaded: nothing to show (never the real bridge)
   let known = childSources.get(session);
@@ -129,11 +121,6 @@ function seedAttention(appSessionId: AppSessionId, events: SessionEvent[]): void
 
 // ---- install and feed -----------------------------------------------------------------------------------------------------
 
-// Every `attach` into the transcript store, by key: the calls and the distinct sources (the shared-attachment case: one
-// source attached twice is one attachment, counted twice; a second source would replace the first).
-const attachLog = new Map<string, { attaches: number; sources: Set<TranscriptSource> }>();
-export const attachesOf = (key: string) => attachLog.get(key) ?? { attaches: 0, sources: new Set<TranscriptSource>() };
-
 let installed = false;
 export function installAgentsHarness(): void {
   if (installed) return; // once per page load: registration is never undone (a registration's disposer closes the tabs)
@@ -142,17 +129,9 @@ export function installAgentsHarness(): void {
   setAgentWorkClient(fake.client);
   setChildSourceFor(childSourceFor);
   onTranscriptLoading((appSessionId) => {
-    if (appSessionId === fakeId('A') && view.session !== null) flushSync(() => setView({ session: null, agentTab: null })); // E7 (M7)
+    if (appSessionId === fakeId('A') && shown !== null) flushSync(() => show(null)); // E7 (M7)
   });
   fake.client.onEventBatch(null, ({ appSessionId, events }) => seedAttention(appSessionId, events));
-  const attach = useTranscriptStore.getState().attach;
-  useTranscriptStore.setState({
-    attach(key, source, options) {
-      const logged = attachLog.get(key) ?? { attaches: 0, sources: new Set<TranscriptSource>() };
-      attachLog.set(key, { attaches: logged.attaches + 1, sources: logged.sources.add(source) });
-      return attach(key, source, options);
-    },
-  });
 }
 
 // The fed status: A's live status with the replayed ids' launch, and no background task the fixture did not start.
@@ -179,7 +158,7 @@ export async function feed(id: AgentsFakeId, fixture: string): Promise<void> {
     fedEvents.set(appSessionId, events);
     seedAttention(appSessionId, wire.snapshot(null).events);
   });
-  if (id === 'A') setView({ session, agentTab: null }); // the column shows A, the session the cases load
+  if (id === 'A') show(session); // the column shows A, the session the cases load
 }
 
 // Starts the session's task graph over: the wire goes (a snapshot in flight is stale), the entry and the session's relays
@@ -219,9 +198,8 @@ export function releaseThrough(id: AgentsFakeId, seq: number): number {
 // ---- the column -------------------------------------------------------------------------------------------------------
 
 export function AgentsHarnessBlock() {
-  const { session, agentTab } = useSyncExternalStore(subscribeView, currentView);
+  const session = useSyncExternalStore(subscribeShown, columnSession);
   if (!session) return null;
-  const A = fakeId('A');
   // E7 (M7): `font-ui`, the app's face as a session's column has it (the strip around it is mono)
   return (
     <div data-agents-harness className="mt-3 flex flex-col gap-2 border-t border-border pt-3 font-ui">
@@ -229,11 +207,6 @@ export function AgentsHarnessBlock() {
       <div data-agents-harness-transcript className="flex h-[26rem] min-h-0 flex-col rounded-sm border border-border bg-bg">
         <Transcript key={session.key} source={columnSource(session)} variant="session" actions={agentTranscriptActions} handle={columnHandle} className="min-h-0 flex-1" />
       </div>
-      {agentTab !== null && (
-        <div data-agents-harness-agent-tab={agentTab} className="flex h-64 min-h-0 flex-col rounded-sm border border-border bg-bg">
-          <Transcript key={`${session.key}:${agentTab}`} source={childSourceFor(A, agentTab)} variant="child" className="min-h-0 flex-1" />
-        </div>
-      )}
     </div>
   );
 }

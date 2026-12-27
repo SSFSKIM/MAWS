@@ -1,8 +1,8 @@
 // The Task Board toolbar as a browser drew it, judged against the plan's K19 as the owner ruled it on 2026-12-02 (docs/
 // doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md): two rows, the search alone at full width, then
 // Project, Priority, Tag and the sort, each value cut with "…" where it does not fit and read whole on hover, the sort
-// on a line of its own when the row is full, every control one press away, K24's line below. The app's pictures
-// (e2e/lane-a.spec.ts) read the boxes and assert no problem.
+// on a line of its own when the row is full, every control one press away, K24's line below. The app's K19
+// layout scene (e2e/lane-a.spec.ts) reads the boxes and asserts no problem.
 
 export interface Box {
   left: number;

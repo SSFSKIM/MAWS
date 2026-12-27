@@ -128,8 +128,10 @@ import { keptIn } from './fleet/kept';
 import { fleetKinds } from './fleet/kinds';
 import { FleetReader } from './fleet/reader';
 import { QuestionKind } from './question/kind';
+import { InboxKind } from './inbox/kind';
 import { MessageKind } from './message/kind';
 import type { HostMessage } from './message/journal';
+import type { InboxSource } from '@shared/inbox-store/source';
 import type { WordsDoor } from '@shared/message-store/reply';
 import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
@@ -220,6 +222,11 @@ export type EndpointOptions = {
    * None, and it does not exist, no journal is kept, and no `notify` carries `cause: 'message'`.
    */
   message?: MessageOptions;
+  /**
+   * The hosted store's `inbox` kind (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md): `mawsd` gives it only
+   * where `MAWS_INBOX_STORE` asks for it, or asked for it here once (inbox-seam.ts). `on` false, it says it is off.
+   */
+  inbox?: InboxOptions;
 };
 
 /** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
@@ -228,6 +235,8 @@ export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<
 export type QuestionOptions = { source: QuestionSource; on: boolean };
 /** The `message` kind as `mawsd` gives it: whether it is on (MS2's `1`) or off (`0`), and the words door a reply reaches (MS12). */
 export type MessageOptions = { on: boolean; door: WordsDoor };
+/** The `inbox` kind as `mawsd` gives it: whether it is on, the machine's Messages page, and the words door a reply reaches. */
+export type InboxOptions = { on: boolean; source: InboxSource; door: WordsDoor };
 
 /** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
 type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
@@ -336,6 +345,10 @@ export class Endpoint implements EndpointModule {
   sheetCardsListed(channel: RemoteChannel): boolean {
     return this.sheetCardsOffered() && channel.capabilities.includes('rl2.sheet-cards');
   }
+  /** RW4: both sides listed `rl2.ready-mark` on this channel. */
+  readyMarkListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has('rl2.ready-mark') && channel.capabilities.includes('rl2.ready-mark');
+  }
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
   /** The hosted store's engine (store/engine.ts), where a kind was given; else null. */
@@ -350,6 +363,8 @@ export class Endpoint implements EndpointModule {
   readonly #question: QuestionKind | null;
   /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
   readonly #message: MessageKind | null;
+  /** The `inbox` kind, where `mawsd` gave it; else null. */
+  readonly #inbox: InboxKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -379,7 +394,7 @@ export class Endpoint implements EndpointModule {
   /** The changes of the enrollment begun, one after another (`EnrollContext.lifecycle`). */
   #lifecycle: Promise<unknown> = Promise.resolve();
   /**
-   * 2026-11-06: e2e:remote's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
+   * 2026-11-06: the paired rig's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
    * names, a comma list, withheld from its `h2`, so a scene meets a device's old-peer path against this build.
    */
   readonly #withheld: ReadonlySet<string>;
@@ -514,12 +529,15 @@ export class Endpoint implements EndpointModule {
             now: this.deps.now,
             log,
           });
+    const inbox = options.inbox;
+    this.#inbox = inbox === undefined ? null : new InboxKind({ ...inbox, machineOwners: () => this.#ownersRead(), now: this.deps.now, log });
     const kinds = [
       ...(options.store?.kinds ?? []),
       ...(fleet === undefined ? [] : fleetKinds(this.#fleet)),
       ...(this.#tasks === null ? [] : [this.#tasks]),
       ...(this.#question === null ? [] : [this.#question.kind]),
       ...(this.#message === null ? [] : [this.#message.kind]),
+      ...(this.#inbox === null ? [] : [this.#inbox.kind]),
     ];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
@@ -703,8 +721,8 @@ export class Endpoint implements EndpointModule {
       channel: { record: (entry) => this.#services?.channel.record(entry) },
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
-      // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
-      ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
+      // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where a kind whose presses reach the words door is on
+      ...(message?.on === true || inbox?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),
@@ -1053,6 +1071,7 @@ export class Endpoint implements EndpointModule {
     this.rl10.onPending((project, raised) => this.planeA.pendingSet(project, raised));
     this.rl10.onLink((connected) => connected || this.planeA.linkLost());
     this.subscriptions = new Subscriptions({
+      marks: (channel) => this.readyMarkListed(channel),
       recheckRetryMs: seams.recheckRetryMs,
       transmitDeadlineMs: seams.transmitDeadlineMs,
       authorize: (request, who, now) => this.authorizer.authorize(request, who, now),
@@ -1184,6 +1203,7 @@ export class Endpoint implements EndpointModule {
       this.#tasks?.headMoved(); // H3: the machine's owners, whose the board's records are, may have moved
       this.#question?.headMoved(); // H4: likewise for whose a sheet is
       this.#message?.headMoved(); // H5: likewise for whose a stream is
+      this.#inbox?.headMoved(); // whether the machine has one owner, whose words its replies are
     });
     this.#state = state;
     this.#org = org;
@@ -1223,6 +1243,7 @@ export class Endpoint implements EndpointModule {
       this.#options.projectsSource?.onChange(() => this.registry.own.kick()) ?? (() => {}),
       services.onUpstream((link) => {
         if (!link.connected) {
+          this.planeB.unlinked(); // RW4
           this.rl10.members.hostLinkLost(); // ticket 851 (the prestart panel, scalpel-5#1): a settlement begun on it decides nothing more
           return this.assetHolds.upstreamLost(); // P5 O7 M5c round 3: the host released its connection's holds
         }
@@ -1720,6 +1741,7 @@ export class Endpoint implements EndpointModule {
     this.#tasks?.headMoved(); // H3: and the board's records are theirs
     this.#question?.headMoved(); // H4: likewise for whose a sheet is
     this.#message?.headMoved(); // H5: likewise for whose a stream is
+    this.#inbox?.headMoved();
   }
 
   /**

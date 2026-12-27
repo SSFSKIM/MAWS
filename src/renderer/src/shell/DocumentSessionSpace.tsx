@@ -28,8 +28,7 @@ export function DocumentSessionSpace({ surface, enabled, children }: { surface: 
   const column = enabled && requested !== null && width >= READING_WIDTH + CARD_MIN.w ? Math.min(requested, width - READING_WIDTH) : null;
   const reserving = column !== null;
   useLayoutEffect(() => reserving && spacer.current ? useFloatingCard.getState().reserveColumn(spacer.current) : undefined, [reserving]);
-  // the width the column was last drawn from (`data-document-session-width`), so a reader can tell it from the width now
-  return <div ref={self} data-document-session-width={width} className="flex h-full min-h-0 min-w-0" style={room > 0 ? ({ '--float-bar-room': `${room}px` } as CSSProperties) : undefined}>
+  return <div ref={self} className="flex h-full min-h-0 min-w-0" style={room > 0 ? ({ '--float-bar-room': `${room}px` } as CSSProperties) : undefined}>
     <div className="relative min-h-0 min-w-0 flex-1">{children}</div>
     {column !== null && <div ref={spacer} aria-hidden data-document-session-column className="shrink-0" style={{ width: column }} />}
   </div>;

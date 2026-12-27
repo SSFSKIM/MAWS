@@ -10,6 +10,8 @@ import { coversOf, isAway, placeInputOf, placeOf } from '@shared/triage/place';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import type { SendOutcome } from '../peers/send';
+import { InboxHeadSchema, InboxTextSchema, wordsIn } from '@shared/inbox-store/records';
+import { replyWords } from '@shared/messages/reply-words';
 import { createMessagesService, type MessagesService } from './service';
 
 const NOW = Date.parse('2026-12-24T12:00:00.000Z');
@@ -22,16 +24,18 @@ let service: MessagesService;
 let show: ReturnType<typeof vi.fn<(id: AppSessionId) => void>>;
 let send: ReturnType<typeof vi.fn<(session: string, text: string) => Promise<SendOutcome>>>;
 let seq: number;
+let later: number; // how far the clock is past NOW
 
 const open = () => {
   index = new Index(join(dir.path, 'index.sqlite'));
-  service = createMessagesService({ index, show, send, now: () => NOW });
+  service = createMessagesService({ index, show, send, now: () => NOW + later });
 };
 beforeEach(() => {
   dir = tempDir('maws-messages-');
   show = vi.fn();
   send = vi.fn(async () => ({ outcome: 'pending' as const, words: 'sent to helper', id: 'ab12cd34' }));
   seq = 0;
+  later = 0;
   open();
 });
 afterEach(() => {
@@ -320,4 +324,115 @@ it('answers no question that still waits', async () => {
   const question = said(1, -10, { kind: 'question', call: 'toolu_q' });
   expect(await service.reply({ message: question, key: KEY, text: 'The second' })).toMatchObject({ ok: false });
   expect(send).not.toHaveBeenCalled();
+});
+
+// ---- the hosted page's records (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md) -------------------------------
+
+const DAY = 24 * 60;
+const inbox = (replyWords = true) => {
+  const { records, mark } = service.inbox.read({ replyWords });
+  const heads = records.flatMap((record) => (record.body.is === 'head' ? [InboxHeadSchema.parse(record.body)] : []));
+  const texts = records.filter((record) => record.body.is === 'text');
+  return { mark, records, texts, messages: heads.flatMap((head) => head.messages.map((message) => ({ ...message, session: head.sessions[message.session]!, project: head.project }))), words: texts.map((record) => InboxTextSchema.parse(record.body)) };
+};
+const nameAt = (minutes: number) => inbox().messages.find((message) => message.at === at(minutes))!.name;
+const door = (message: string, text = replyWords({ at: 0, kind: 'message', text: 'said' }, 'Ship it.')) => ({ key: KEY, message, session: sessionIdFor(1), text, state: 'sent' as const, why: null });
+
+it('marks what the hosted page names, though its session was put away meanwhile, and after the index was made again', () => {
+  const tell = () => [-30, -20, -10].forEach((minutes, i) => said(1, minutes, { src: `${P}/w/${i}` }));
+  session(1, words([`${P}/w/0`, -30], [`${P}/w/1`, -20], [`${P}/w/2`, -10]));
+  tell();
+  const [older, newest] = [nameAt(-20), nameAt(-10)];
+  index.close();
+  dir.dispose();
+  dir = tempDir('maws-messages-');
+  open();
+  said(2, -60, { src: 'another' }); // the numbers start again, and not at the same message
+  const id = session(1, words([`${P}/w/0`, -30], [`${P}/w/1`, -20], [`${P}/w/2`, -10]));
+  tell();
+  service.inbox.saw([newest]);
+  expect(page().map((message) => message.at)).toEqual([at(-20), at(-30)]);
+  expect(unreadInApp(id)).toBe(at(-20));
+  expect(inbox().messages.filter(({ unread }) => unread).map((message) => message.at)).toEqual([at(-30), at(-20)]);
+
+  later = 4 * DAY * 60_000; // silent for four days, so nothing of it is unread
+  service.inbox.saw([older]);
+  session(1, words([`${P}/w/0`, -30], [`${P}/w/1`, -20], [`${P}/w/2`, -10]), at(4 * DAY - 1));
+  expect(page().map((message) => message.at)).toEqual([at(-30)]);
+});
+
+it('keeps the hosted page’s reply once under its message, which it alone reads, in the owner’s own words', () => {
+  session(1, words(['toolu_0', -20], ['toolu_1', -10]));
+  said(1, -20);
+  said(1, -10);
+  const name = nameAt(-10);
+  service.inbox.replied(door(name));
+  service.inbox.replied(door(name)); // its daemon died before the receipt
+  expect(page().map((message) => message.at)).toEqual([at(-20)]);
+  expect(page(false)[0]!.replies).toEqual([{ key: KEY, at: at(0), text: 'Ship it.', state: 'sent', why: null }]);
+  const told = inbox();
+  expect(told.messages.find((message) => message.name === name)!.replies).toEqual([{ key: KEY, at: at(0), state: 'sent', why: null }]);
+  expect(wordsIn(told.words, name)!.replies.get(KEY)).toBe('Ship it.');
+  expect(JSON.stringify(inbox(false).records)).not.toContain('Ship it.'); // more than one owner: nothing says whose it is
+  expect(JSON.stringify(told.records.filter(({ body }) => body.is === 'head'))).not.toMatch(/Ship it|said/);
+});
+
+it('names lane A’s entry by the origin the page was shown it under before that lane told it', () => {
+  const id = session(1);
+  index.channel.record({ project: P, appSessionId: id, engineSessionId: sessionIdFor(1), lane: 'B', kind: 'message', text: 'said 0', at: at(-10), src: `${P}/lane-b/x` }, NOW);
+  const name = nameAt(-10);
+  said(1, -9.9, { call: 'uuid#0' });
+  service.inbox.saw([name]);
+  expect(unread()).toBe(0);
+});
+
+it('rewrites a message’s own day alone, and its words only where they changed', () => {
+  session(1);
+  session(2);
+  said(1, -DAY - 60, { text: 'yesterday' });
+  said(2, -10, { text: 'of another session' });
+  said(1, -5, { kind: 'question', call: 'toolu_q', text: 'Which?' });
+  const before = inbox();
+  const changed = (now: ReturnType<typeof inbox>) => now.records.filter((record) => !before.records.includes(record)).map((record) => record.envelope.id.split('/', 2).join(' ')).sort();
+  expect(before.records).toHaveLength(5);
+
+  service.inbox.saw([nameAt(-10)]);
+  expect(changed(inbox())).toEqual(['head 2026-12-24']);
+  const { mark } = service.inbox.now();
+  session(1, { promptAt: at(-120) }, at(0)); // it works, and says nothing
+  expect(service.inbox.now().mark).toBe(mark);
+  said(1, -1, { kind: 'answered', call: 'toolu_q', text: 'The user answered: "Which?"="This one".' });
+  const after = inbox();
+  expect(changed(after)).toEqual(['head 2026-12-24', 'text 2026-12-24']);
+  const question = after.messages.find((message) => message.kind === 'question')!;
+  expect([question.answered, question.open, wordsIn(after.words, question.name)!.answer]).toEqual([true, null, 'This one']);
+});
+
+it('lets a message go before its thirty days, on the hour, and its record lapse by the oldest left', () => {
+  session(1);
+  for (const minutes of [-30 * DAY + 70, -30 * DAY + 200]) said(1, minutes);
+  const lapses = () => inbox().records.map((record) => record.envelope.lapses);
+  expect(lapses()).toEqual([at(200), at(200)]);
+  const { mark, until } = service.inbox.now();
+  expect(until).toBe(NOW + 3 * 60 * 60_000); // the hour before the other's last
+  later = until - NOW - 1;
+  expect(service.inbox.now().mark).toBe(mark);
+  later = until - NOW;
+  expect(inbox().records).toEqual([]);
+});
+
+it('splits a day whose words are past a record, so that none is cut, and past a list leaves the oldest days out', () => {
+  session(1);
+  const long = '\u0001'.repeat(60_000); // six bytes each as the store writes them
+  for (const minutes of [-3, -2, -1]) said(1, minutes, { text: `${long}${minutes}` });
+  const { messages, words: held, texts } = inbox();
+  expect(texts).toHaveLength(3);
+  expect(messages.map(({ name }) => wordsIn(held, name)!.text.slice(60_000))).toEqual(['-3', '-2', '-1']);
+
+  for (let n = 0; n < 2_500; n += 1) said(1_000 + n, -2 * DAY - n / 1_000, { project: `busy-${n % 2}` });
+  said(1, -2 * DAY);
+  said(1, -DAY);
+  const { records } = inbox();
+  expect(records.length).toBeLessThan(2_500);
+  expect(records.flatMap(({ body }) => (body.is === 'head' ? [[body.day, body.older]] : []))).toEqual([['2026-12-24', undefined], ['2026-12-23', true]]);
 });

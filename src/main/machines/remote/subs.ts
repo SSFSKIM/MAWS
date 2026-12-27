@@ -13,10 +13,15 @@
 // delivered `ev` and `snap` costs its message's UTF-8 JSON length, as the endpoint charges it, and goes back as `credit`
 // in batches: the sink is in-process, so delivery is consumption.
 //
+// The order at a channel (RW4): what is on screen, and the machine's feeds a waiting request is heard on (`attention`,
+// `sheet`), subscribe first; everything else once each of those was served (its `ready`; from an endpoint that sends none,
+// its first whole state), ended, or BACKGROUND_WAIT_MS passed, whichever is first. So a background view never contends
+// with the one a person waits for, and a slow one holds up nobody. `turn` gives a read of a background view that moment.
+//
 // P5 O15 M2b §H: each `subbed` is a line with its mode, its position and the cursor the `sub` on this channel asked
 // from, and so is the first delivery after it (the first `ev` after a replay, the first whole snapshot after a snapshot
 // or a missing), once on a channel: the wake's bound is read off `subbed`, and when content resumed off the second.
-import { base64urlEncode, SUB_CREDIT_MAX, type Cursor, type DeviceMessage, type EndpointMessage, type SessionFeed, type SessionRef } from '../../../../apps/org-protocol/src/index.ts';
+import { base64urlEncode, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type DeviceMessage, type EndpointMessage, type SessionFeed, type SessionRef } from '../../../../apps/org-protocol/src/index.ts';
 import { MAX_SUBS, type RemoteTiming } from './timing';
 
 /**
@@ -58,11 +63,20 @@ export interface SubscriptionSink {
   snapshot(at: Cursor, value: unknown): void;
   /** Lane B: a SessionEvent (or `{ omitted: 'too-large', bytes }`); lane A: one sminos plane message. */
   event(at: Cursor, body: unknown): void;
-  /** The endpoint's ('no-app') or the link's ('offline'). */
+  /**
+   * RW4, from an endpoint that listed `rl2.ready-mark`: everything up to `at` was delivered, but the parts of the state
+   * `missing` names, which the machine couldn't read.
+   */
+  ready?(at: Cursor, missing: readonly string[]): void;
+  /** The endpoint's ('no-app', RW4's 'service') or the link's ('offline'). */
   paused(reason: string): void;
   resumed(): void;
-  /** Final; the link won't resume it. */
-  ended(reason: string): void;
+  /** Final; the link won't resume it. `why` where the endpoint said it (RW4). */
+  ended(reason: string, why?: EndedWhy): void;
+}
+export interface SubscribeOptions {
+  /** RW4: whether its view is on screen, read at each channel: it goes before the rest. */
+  first?(): boolean;
 }
 export interface Subscription {
   /** Stable across channels; a lane A read names it in input.sub. */
@@ -76,6 +90,8 @@ export interface SubTableDeps {
   /** Sends on the current channel; false when none is current. */
   send(message: DeviceMessage): boolean;
   current(): boolean;
+  /** RW4: the subscriptions that waited their turn on this channel went. */
+  wentOn?(): void;
   /** The capabilities the current channel's peer listed in `h2`; null while none is current (P5 O7 M4: feeds). */
   peerCapabilities(): readonly string[] | null;
   timing: RemoteTiming;
@@ -102,6 +118,9 @@ type Entry = {
   asked: Cursor | null;
   /** The first delivery the line after a `subbed` waits for on this channel, or null once written. */
   firstOwed: 'event' | 'snapshot' | null;
+  first: (() => boolean) | null;
+  /** RW4: it waits for those ahead of it on this channel: its `sub` has not gone. */
+  behind: boolean;
 };
 
 const same = (a: Cursor, b: Cursor) => a.epoch === b.epoch && a.seq === b.seq && (a.idx ?? -1) === (b.idx ?? -1);
@@ -121,6 +140,10 @@ function whatOf(request: SubscribeRequest): string {
 export class SubTable {
   readonly #entries = new Map<string, Entry>();
   readonly #deps: SubTableDeps;
+  /** RW4: those the rest waits for on this channel, not served yet; null once the rest went. */
+  #ahead: Set<Entry> | null = null;
+  #aheadTimer: ReturnType<typeof setTimeout> | null = null;
+  #turns: Array<() => void> = [];
 
   constructor(deps: SubTableDeps) {
     this.#deps = deps;
@@ -131,7 +154,7 @@ export class SubTable {
   }
 
   /** `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
-  subscribe(request: SubscribeRequest, sink: SubscriptionSink, ended: 'removed' | 'closed' | null): Subscription {
+  subscribe(request: SubscribeRequest, sink: SubscriptionSink, ended: 'removed' | 'closed' | null, options: SubscribeOptions = {}): Subscription {
     const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
     const entry: Entry = {
       id,
@@ -147,14 +170,17 @@ export class SubTable {
       ended: false,
       asked: null,
       firstOwed: null,
+      first: options.first ?? null,
+      behind: false,
     };
     const subscription: Subscription = {
       id,
       cursor: () => entry.cursor,
       close: () => {
         if (entry.ended) return;
+        const sent = !entry.behind;
         this.#remove(entry);
-        if (this.#deps.current()) this.#deps.send({ t: 'unsub', sub: id });
+        if (sent && this.#deps.current()) this.#deps.send({ t: 'unsub', sub: id });
       },
     };
     const refusal = ended ?? (this.#entries.size >= MAX_SUBS ? 'busy' : null);
@@ -164,18 +190,81 @@ export class SubTable {
       return subscription;
     }
     this.#entries.set(id, entry);
-    if (this.#deps.current()) this.#sub(entry);
+    if (this.#deps.current()) this.#inTurn(entry);
     return subscription;
   }
 
-  /** A channel became current: every subscription again, from its cursor, with fresh credit. */
-  onCurrent(): void {
+  /**
+   * A channel became current: every subscription again, from its cursor, with fresh credit, those on screen first.
+   * `between`: what else goes ahead of the rest (a subscription made in it that is on screen is waited for too).
+   */
+  onCurrent(between: () => void = () => {}): void {
+    this.#ahead = new Set();
     for (const entry of [...this.#entries.values()]) {
       entry.assembly = null;
       entry.pending = null;
       this.#dropCredit(entry);
-      this.#sub(entry);
+      this.#inTurn(entry);
     }
+    between();
+    if (this.#ahead === null) return;
+    if (this.#aheadTimer !== null) clearTimeout(this.#aheadTimer);
+    this.#aheadTimer = setTimeout(() => this.#goOn(), this.#deps.timing.BACKGROUND_WAIT_MS);
+    this.#served(null);
+  }
+
+  /** The channel ended: nothing waits for a turn on it. */
+  onLost(): void {
+    this.#goOn();
+  }
+
+  /** RW4: when a read of a view that is not on screen may go (one that is asks at once). */
+  turn(): Promise<void> {
+    return this.#ahead === null ? Promise.resolve() : new Promise((resolve) => this.#turns.push(resolve));
+  }
+
+  /** RW4: whether what is on screen is still being served on this channel, the rest waiting. */
+  holding(): boolean {
+    return this.#ahead !== null;
+  }
+
+  /** Whether subscription `id` waits its turn: a read naming it (lane A's) waits too, since the machine doesn't know it yet. */
+  waiting(id: unknown): boolean {
+    return typeof id === 'string' && this.#entries.get(id)?.behind === true;
+  }
+
+  #inTurn(entry: Entry): void {
+    const { feed } = entry.request;
+    const first = feed === 'attention' || feed === 'sheet' || entry.first?.() === true;
+    entry.behind = this.#ahead !== null && !first;
+    if (entry.behind) return;
+    this.#ahead?.add(entry);
+    this.#sub(entry);
+  }
+
+  #served(entry: Entry | null): void {
+    if (entry !== null) this.#ahead?.delete(entry);
+    // the timer is set once every subscription ahead was made
+    if (this.#ahead?.size === 0 && this.#aheadTimer !== null) this.#goOn();
+  }
+
+  #goOn(): void {
+    const waited = this.#ahead !== null;
+    if (this.#aheadTimer !== null) clearTimeout(this.#aheadTimer);
+    this.#aheadTimer = null;
+    this.#ahead = null;
+    for (const entry of [...this.#entries.values()]) {
+      if (!entry.behind) continue;
+      entry.behind = false;
+      if (this.#deps.current()) this.#sub(entry);
+    }
+    if (waited && this.#deps.current()) this.#deps.wentOn?.();
+    for (const go of this.#turns.splice(0)) go();
+  }
+
+  /** Whether the endpoint ends this subscription's openings with a mark. */
+  #marked(entry: Entry): boolean {
+    return entry.request.feed === undefined && this.#deps.peerCapabilities()?.includes('rl2.ready-mark') === true;
   }
 
   /** The link went `down` past its grace: each sink hears `paused('offline')` once. */
@@ -211,7 +300,9 @@ export class SubTable {
         }
         entry.firstOwed = message.mode === 'replay' ? 'event' : 'snapshot';
         this.#deps.log(`subscription ${entry.id} ${whatOf(entry.request)}: subbed ${message.mode} at ${positionOf(at)}, asked from ${positionOf(entry.asked)}`);
-        return entry.sink.subbed(message.mode, at);
+        entry.sink.subbed(message.mode, at);
+        if (message.mode === 'replay' && !this.#marked(entry)) this.#served(entry);
+        return;
       }
       case 'snap':
         this.#owe(entry, costOf(message));
@@ -226,13 +317,20 @@ export class SubTable {
         if (entry.firstOwed === 'event') this.#first(entry, 'event', at);
         return entry.sink.event(at, message.body);
       }
+      case 'ready': {
+        const at = cursorOf(message);
+        this.#served(entry);
+        // A snapshot whose pages were let go was never delivered: nothing vouches for what is held.
+        if (entry.pending !== null) return this.#deps.log(`subscription ${entry.id}: ready at ${positionOf(at)} with its snapshot not whole; left out`);
+        return entry.sink.ready?.(at, message.unknown ?? []);
+      }
       case 'paused':
         return entry.sink.paused(message.reason);
       case 'resumed':
         return entry.sink.resumed();
       case 'ended':
         this.#remove(entry);
-        return entry.sink.ended(message.reason);
+        return entry.sink.ended(message.reason, message.why);
     }
   }
 
@@ -284,6 +382,7 @@ export class SubTable {
     }
     if (entry.firstOwed === 'snapshot') this.#first(entry, 'snapshot', at);
     entry.sink.snapshot(at, value);
+    if (!this.#marked(entry)) this.#served(entry);
   }
 
   /** The first delivery after this channel's `subbed`: when the subscription's content resumed. */
@@ -320,5 +419,6 @@ export class SubTable {
     entry.ended = true;
     this.#dropCredit(entry);
     this.#entries.delete(entry.id);
+    this.#served(entry);
   }
 }

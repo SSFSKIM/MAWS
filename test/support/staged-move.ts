@@ -20,7 +20,7 @@ export interface StagedMove {
 export const stagedMove = (x: string, y: string, cwd: string): StagedMove => ({ x, y, job: y.slice(0, 8), cwd });
 
 // The old transcript's last word at the move (its own `timestamp`; no `uuid`: it is no conversation row).
-export const continuedInRow = (move: StagedMove, at: string): Row => ({ type: 'continued-in', timestamp: at, sessionId: move.x, continuedInSessionId: move.y });
+const continuedInRow = (move: StagedMove, at: string): Row => ({ type: 'continued-in', timestamp: at, sessionId: move.x, continuedInSessionId: move.y });
 
 // The successor's transcript as the worker writes it: its bookkeeping, then every row of the old session's chain (a row
 // with a `uuid`) with its `uuid`, `parentUuid` and `timestamp` unchanged and in order, `sessionId` the successor's and
