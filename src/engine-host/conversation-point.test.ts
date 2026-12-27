@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -137,6 +137,41 @@ it('follows what another process adds to the transcript while it rests', async (
   write('s', 'in a terminal');
   await vi.waitFor(() => expect(k.point).toEqual({ name, mark: 'in a terminal' }), { timeout: 8000 });
 }, 10_000);
+
+it('waits, as that host, for a message that came while no host ran, and not for one the transcript had before', async () => {
+  const first = keeper();
+  first.note('s', true);
+  const { name } = await turn(first, 'a');
+  appendFileSync(join(dir, 's.jsonl'), `${JSON.stringify({ type: 'system', subtype: 'local_command', uuid: 'later' })}\n`);
+  await vi.waitFor(() => expect(first.point.mark).toBe('later'), { timeout: 8000 });
+  first.leave();
+  const calm = keeper({ adopted: true, resumed: true });
+  calm.message('a');
+  calm.note('s', true);
+  expect(await stated(calm)).toEqual({ name, mark: 'later' });
+  calm.leave();
+  const busy = keeper({ adopted: true, resumed: true });
+  busy.message('b');
+  busy.note('s', true);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(busy.point.mark).toBeNull();
+}, 10_000);
+
+it('keeps the name of a transcript that was another one meanwhile, though it ends as before', async () => {
+  const first = keeper();
+  first.note('s', true);
+  const { name } = await turn(first, 'a');
+  const path = join(dir, 's.jsonl');
+  const was = readFileSync(path);
+  write('s', 'b');
+  await vi.waitFor(() => expect(first.point.mark).toBe('b'), { timeout: 8000 });
+  writeFileSync(path, was);
+  await vi.waitFor(() => expect(first.point.name).not.toBe(name), { timeout: 8000 });
+  await first.end();
+  const second = keeper({ launchId: 'L2', resumed: true });
+  second.note('s', true);
+  await vi.waitFor(() => expect(second.point.name).toBe(first.point.name));
+}, 20_000);
 
 it('gives a new name where a message came with nothing running and the host died before the transcript had it', async () => {
   const first = keeper();

@@ -12,8 +12,8 @@
 // - a rewind (`last-prompt` with `rewound`) and a move to another session (`continued-in`) make the name new, the move
 //   until a row is added after it; so does a transcript that is no longer the file read before, or was rewritten where
 //   it was read;
-// - after either there is no mark until a row follows: the last one is the other branch's too, so a view that shows it
-//   may not have seen the change.
+// - after each of these there is no mark until a row follows: the last one is the other branch's too, so a view that
+//   shows it may not have seen the change.
 // sminos reads a terminal's by the same rules (`sminos_point.py`); the two are never compared with each other.
 import { createHash } from 'node:crypto';
 import { open, readFile, type FileHandle } from 'node:fs/promises';
@@ -39,7 +39,7 @@ export type PointRead = {
   tail: string;
   /** The last row that reached the conversation, or ''. */
   last: string;
-  /** The conversation went back, and no row followed yet. */
+  /** The conversation went back, or the file became another, and no row followed yet. */
   cut: boolean;
   /** The session a move with no row after it names, or ''. */
   moved: string;
@@ -128,8 +128,7 @@ function follow(read: PointRead, lines: Buffer): PointRead {
     if (row.type === 'last-prompt' && row.rewound === true) {
       name = digest(name, 'rewind', String(row.leafUuid), String(row.cutUuid));
       cut ||= from > (last?.from ?? -1);
-    }
-    else if (row.type === 'continued-in' && typeof row.continuedInSessionId === 'string' && from > (last?.from ?? -1)) moved = row.continuedInSessionId;
+    } else if (row.type === 'continued-in' && typeof row.continuedInSessionId === 'string' && from > (last?.from ?? -1)) moved = row.continuedInSessionId;
   }
   return { ...read, name, last: last?.uuid ?? read.last, cut, moved, offset: read.offset + lines.length };
 }
@@ -137,12 +136,25 @@ function follow(read: PointRead, lines: Buffer): PointRead {
 const CHUNK = 1 << 20;
 const TAIL = 4096;
 
-/** What stands in the file right before `offset`: other bytes there, and what was read is no longer what the file holds. */
-async function tailOf(handle: FileHandle, offset: number): Promise<string> {
-  const from = Math.max(0, offset - TAIL);
-  const bytes = Buffer.alloc(offset - from);
-  const { bytesRead } = await handle.read(bytes, 0, bytes.length, from);
-  return offset === 0 ? '' : createHash('sha256').update(bytes.subarray(0, bytesRead)).digest('base64url');
+const before = async (handle: FileHandle, offset: number, length: number): Promise<Buffer> => {
+  const bytes = Buffer.alloc(Math.min(offset, length));
+  const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset - bytes.length);
+  return bytes.subarray(0, bytesRead);
+};
+/** What stands right before the cursor: other bytes there, and what was read is no longer what the file holds. */
+const tailOf = (bytes: Buffer): string => (bytes.length === 0 ? '' : createHash('sha256').update(bytes).digest('base64url'));
+
+/** Whether the last megabyte before `offset` names `row`. */
+export async function heldBefore(path: string, offset: number, row: string): Promise<boolean> {
+  let handle: FileHandle | null = null;
+  try {
+    handle = await open(path, 'r');
+    return (await before(handle, offset, CHUNK)).includes(`"uuid":"${row}"`);
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
 }
 
 /**
@@ -162,19 +174,25 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
     const file = `${dev}:${ino}`;
     let next: PointRead = { ...read, file };
     // another file, one cut back, or one written over: what stood is not shown to be in it
-    if (read.file !== '' && (read.file !== file || size < read.offset || (await tailOf(handle, read.offset)) !== read.tail)) next = { ...next, name: digest(read.name, 'replaced', file, read.tail), offset: 0, tail: '', last: '', cut: false, moved: '' };
+    let tail = await before(handle, read.offset, TAIL);
+    const replaced = read.file !== '' && (read.file !== file || size < read.offset || tailOf(tail) !== read.tail);
+    if (replaced) {
+      next = { ...next, name: digest(read.name, 'replaced', file, read.tail), offset: 0, last: '', cut: false, moved: '' };
+      tail = Buffer.alloc(0);
+    }
     let saw = false;
     let rest = Buffer.alloc(0);
     for (let at = next.offset; ; ) {
       const chunk = Buffer.allocUnsafe(CHUNK);
       const { bytesRead } = await handle.read(chunk, 0, CHUNK, at);
-      if (bytesRead === 0) return { read: next.offset === read.offset && next.name === read.name ? next : { ...next, tail: await tailOf(handle, next.offset) }, saw };
+      if (bytesRead === 0) return { read: { ...next, cut: next.cut || replaced, tail: tailOf(tail) }, saw };
       at += bytesRead;
       const held = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
       const whole = held.lastIndexOf(NEWLINE) + 1;
       if (whole > 0) {
         const lines = held.subarray(0, whole);
         next = follow(next, lines);
+        tail = Buffer.from((lines.length < TAIL ? Buffer.concat([tail, lines]) : lines).subarray(-TAIL)); // of the bytes that were read, not of what stands there now
         saw ||= row !== null && lines.includes(`"uuid":"${row}"`);
       }
       rest = held.subarray(whole);

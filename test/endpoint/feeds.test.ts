@@ -163,7 +163,7 @@ describe('a session’s checkout feed', () => {
     expect(names(older, 'f0').filter(([name]) => name === 'session.stated')).toEqual([]);
   }, 20_000);
 
-  it('never sends a statement that the person is alone once it no longer stands, one that waited for the device’s credit included', async () => {
+  it('never sends a statement that the person is alone once it no longer stands, one that waited for the device’s credit included, and always the word that they are not', async () => {
     const f = await startEndpoint(org, started);
     session(f, 'app-1', scratch());
     const own = { lane: 'B' as const, session: 'eng-app-1', owners: ['@machine'], access: 'listed' as const, shares: [], policyRev: 1 };
@@ -172,16 +172,18 @@ describe('a session’s checkout feed', () => {
     f.spine.handle('session.point', () => ({ name: 'n-1', mark: 'row-1' }));
     const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.stated'] });
     await feed(a, 'f1', { lane: 'B', id: 'app-1' }, 'checkout', 1);
-    const stated = () => names(a, 'f1').filter(([name]) => name === 'session.stated').map(([, payload]) => (payload.standing as { yours: boolean }).yours);
+    const stated = () => names(a, 'f1').filter(([name]) => name === 'session.stated').map(([, payload]) => (payload.standing as { yours: boolean } | null)?.yours ?? null);
     await until(() => stated().length > 0, 'the statement the credit reached for');
     f.records.set({ ...own, policyRev: 2 }, 'app-1');
     await sleep(200); // worked out, and waiting
     f.records.set({ ...own, policyRev: 3, shares: [{ member: org.B, grade: 'view' }] }, 'app-1');
     await sleep(200);
-    await a.channel.send({ t: 'credit', sub: 'f1', bytes: 1024 * 1024 });
+    f.records.set({ ...own, policyRev: undefined }, 'app-1'); // and then can't be told
     await sleep(200);
-    expect(stated().length).toBeGreaterThan(1);
-    expect(stated()).not.toContain(true);
+    await a.channel.send({ t: 'credit', sub: 'f1', bytes: 1024 * 1024 });
+    await until(() => stated().at(-1) === null, 'the last of them');
+    expect(stated().filter((yours, k) => yours !== stated()[k - 1])).toEqual([false, null]);
+    expect(stated().length).toBeGreaterThan(2); // the no of the share, beside the first
     expect(of(a, 'f1').some((m) => m.t === 'ended')).toBe(false);
   }, 20_000);
 

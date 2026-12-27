@@ -28,7 +28,7 @@ A stream's word counts while its view is `current`. Without such a stream the fe
 
 ## The name and the mark
 
-**The name is new** after `/clear`, a rewind, a fork, a move to another session and a transcript that was replaced or written over. In an app session a rewind or a move also leaves no mark until a row follows: the last row is on the branch left too, so a view that shows it may not have seen the change. Compaction appends to the same transcript: the name stays and the mark moves.
+**The name is new** after `/clear`, a rewind, a fork, a move to another session and a transcript that was replaced or written over. In an app session each of these but `/clear` and a fork also leaves no mark until a row follows: the last row is on the branch left too, so a view that shows it may not have seen the change. Compaction appends to the same transcript: the name stays and the mark moves.
 
 **A new process.**
 
@@ -92,5 +92,7 @@ Two sides that a person could trip over: enrolling another device of one's own c
 
 - No case drives a real engine: the transcript rules rest on 300 conversations of this Mac (aggregates only) and on the pinned engine's records.
 - An org's certificate for a machine that lapsed and was renewed while nobody looked isn't counted as a change, since the states of the org don't show it.
+- A rewind is seen by the record that the pinned engine writes for it. An older engine in a terminal can go back in an app session's conversation without one: the mark moves with its first row, so a message that waited asks, but the name stays.
+- Where a host can write neither the point's file nor its directory while a session goes to work, the last proof stays on disk, and a crash in that very turn is not seen.
 - A transcript written over in place is noticed by the 4 KB before the last read. A change further back, with those bytes as they were, isn't.
 - After lost output in a turn the app session's mark stays unsaid until the next turn.

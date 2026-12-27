@@ -778,9 +778,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           opens.get(`${machine}/${app}`)?.record();
           recordsChanged(); // the Peers spec's M1
         },
-        // RW6: each status as it came: one that doesn't read is told to no window, and takes back what the last one said
+        // RW6: one that doesn't read is told to no window, and takes back what the last one said
         status(status) {
-          Object.assign(stream, { conversation: status.conversation, launch: status.process === 'exited' || typeof status.launchId !== 'string' ? null : status.launchId });
+          Object.assign(stream, { conversation: status?.conversation, launch: status === null || status.process === 'exited' ? null : status.launchId });
           deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
@@ -818,6 +818,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   /** A lane's stream and feed closed, said as `ended` when given. */
   function end(machine: MachineRef, app: string, lane: Lane, ended?: string): void {
     lane.session.stop(ended);
+    deps.stated?.streamed(machine, app, null); // RW6: a stop is quiet, and the lane may be held for a send still out
     streamFeed.close(machine, app);
   }
 

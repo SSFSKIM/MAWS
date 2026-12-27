@@ -27,7 +27,8 @@ async function lab({ peers = PEERS, terminal = false } = {}) {
   link.answers.set('session.get', (input) => ({ ok: true, output: record(String(input.appSessionId)) }));
   link.answers.set('session.terminalRecord', (input) => ({ ok: true, output: { ...record('P-1' as AppSessionId), engineSessionId: String(input.session) } }));
   const id = addressOf(MINI, APP as AppSessionId);
-  const tabs = { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: { panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] };
+  const listeners = new Set<() => void>();
+  let tabs: unknown = { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: { panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] };
   const remote = (machine: MachineRef) => (machine === MINI ? link : null);
   const stated = createStatedSessions({ remote, log: () => {} });
   const changes: string[] = [];
@@ -35,7 +36,7 @@ async function lab({ peers = PEERS, terminal = false } = {}) {
   stated.onChange((_machine, session) => void changes.push(session));
   const laneB = createRemoteLaneB({
     local: LOCAL, stated, remote, onRemote: () => () => {}, emit: () => {}, log: () => {},
-    layout: { get: (key) => (key === 'main.tabs' ? tabs : null) as never, onChange: () => () => {} },
+    layout: { get: (key) => (key === 'main.tabs' ? tabs : null) as never, onChange: (listener) => (listeners.add(listener as () => void), () => {}) },
     laneOf: (_machine, session) => lanes.get(session) ?? (terminal ? 'A' : 'B'),
   });
   const laneA = createRemoteLaneA({ local: LOCAL, stated, emit: () => {}, log: () => {} });
@@ -47,6 +48,10 @@ async function lab({ peers = PEERS, terminal = false } = {}) {
     stream: () => sub(undefined).sink,
     feed: () => sub('checkout').sink,
     of: () => stated.of(MINI, APP),
+    closeTab() {
+      tabs = null;
+      for (const listener of listeners) listener.call(null, ...(['main.tabs'] as unknown as []));
+    },
     at: (given: (row: string | null) => boolean) => stated.at(MINI, APP, given),
     /** The app session's stream current on launch L1, its status saying `conversation`. */
     runs(conversation: unknown) {
@@ -133,6 +138,22 @@ describe('an app session', () => {
     l.runs({ name: 'n', mark: 'r-1' });
     l.stream().snapshot({ epoch: 'L1', seq: 90 }, { status: { launchId: 7 } });
     expect(l.of()).toMatchObject({ conversation: null, launch: null });
+    l.says({ name: 'n', mark: 'r-2' });
+    expect(l.of().launch).toBe('L1');
+    l.stream().snapshot({ epoch: 'L1', seq: 91 }, { status: null });
+    expect(l.of()).toMatchObject({ conversation: null, launch: null });
+  });
+
+  it('has nothing of a stream that was let go while a send is still out', async () => {
+    const l = await lab();
+    l.runs({ name: 'n', mark: 'r-1' });
+    const ctx = { client: { id: 'page', onGone: () => () => {} }, target: MINI } as never;
+    void l.laneB.dispatch(l.link, 'session.send', { appSessionId: APP, content: 'hi' } as never, ctx);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts).toHaveLength(1);
+    l.closeTab();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(l.of()).toEqual(NOTHING);
   });
 
   it('has nothing stated by an older machine: a status without the field, a feed on a channel that lists none', async () => {

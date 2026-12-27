@@ -78,7 +78,10 @@ describe('advancePoint', () => {
     const read = await on(beginPoint('s'));
     writeFileSync(path, line(user('b')));
     const cut = await on(read);
-    expect(said(cut)).toEqual({ name: expect.not.stringMatching(read.name), mark: 'b' });
+    expect(said(cut).name).not.toBe(said(read).name);
+    expect(said(cut).mark).toBeNull(); // a view of the one before may show this row too
+    add(user('c'));
+    expect(said(await on(cut))).toEqual({ name: said(cut).name, mark: 'c' });
     unlinkSync(path);
     expect(await advancePoint(path, cut)).toBeNull();
   });
@@ -90,7 +93,6 @@ describe('advancePoint', () => {
       writeFileSync(path, line(user('a')) + line(user('c')) + more);
       const over = await on(read);
       expect(said(over).name).not.toBe(said(read).name);
-      expect(said(over).mark).toBe(more === '' ? 'c' : 'd');
     }
   });
 

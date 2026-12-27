@@ -136,7 +136,7 @@ type Open = {
   /** The bytes of those still waiting to be told, which count in the feed's backlog. */
   telling: number;
   /** RW6: `session.stated`: what was read of it (`said`) and as last sent, and the reads of its two halves. */
-  stated: { said: Partial<Pick<SessionStated, 'standing' | 'conversation'>>; last: string; standing: Turn; point: Turn; tries: number };
+  stated: { said: Partial<Pick<SessionStated, 'standing' | 'conversation'>>; last: string; standing: Turn; point: Turn; tries: number; retry?: NodeJS.Timeout };
 };
 
 /** RW6: a read of one thing, one at a time: whether one is under way, and whether it was asked for again meanwhile. */
@@ -244,6 +244,8 @@ export class PlaneFeeds implements Plane {
 
   /** RW6: reads the session's standing and conversation again, each by itself, and states what changed. */
   #state(open: Open): void {
+    open.stated.tries = 0;
+    clearTimeout(open.stated.retry);
     this.#readStanding(open);
     this.#readPoint(open);
   }
@@ -270,9 +272,10 @@ export class PlaneFeeds implements Plane {
       if (stated.point.again) return;
       stated.said = { ...stated.said, conversation: value ?? UNSAID };
       if (stated.said.standing !== undefined) this.#sayStated(open);
-      if ((value?.name ?? null) !== null) return void (stated.tries = 0);
-      const wait = POINT_RETRY_MS[stated.tries++];
-      if (wait !== undefined) setTimeout(() => this.#readPoint(open), wait).unref?.();
+      const wait = (value?.name ?? null) === null ? POINT_RETRY_MS[stated.tries++] : undefined;
+      if (wait === undefined) return;
+      stated.retry = setTimeout(() => this.#readPoint(open), wait);
+      stated.retry.unref();
     });
   }
 
@@ -289,7 +292,10 @@ export class PlaneFeeds implements Plane {
     if (this.#live(open) && turn === open.stated.standing) this.#sayStated(open); // one dropped as it lapsed
   }
 
-  /** What is known now, where that is not what the feed was told last; dropped if the standing is read again before it goes. */
+  /**
+   * What is known now, where that is not what the feed was told last. A "yours" goes only while it is the latest; anything
+   * else goes in its order, since a "no" followed by "can't say" still means that the session was not the person's.
+   */
   #sayStated(open: Open): void {
     const { stated, sub } = open;
     const { standing, conversation } = stated.said;
@@ -299,7 +305,7 @@ export class PlaneFeeds implements Plane {
     if (text === stated.last) return;
     stated.last = text;
     const current = () => stated.last === text;
-    this.#send(open, 'session.stated', payload, () => current() && !(stated.standing.working && standing?.yours === true), () => void (current() && (stated.last = '')));
+    this.#send(open, 'session.stated', payload, () => standing?.yours !== true || (current() && !stated.standing.working), () => void (current() && (stated.last = '')));
   }
 
   #untold(open: Open, what: string): (error: unknown) => null {

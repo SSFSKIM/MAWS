@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { dirname } from 'node:path';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { advancePoint, beginPoint, PointFileSchema, pointOf, UNSAID, type ConversationPoint, type PointFile, type PointRead } from '@shared/sessions/point';
+import { advancePoint, beginPoint, heldBefore, PointFileSchema, pointOf, UNSAID, type ConversationPoint, type PointFile, type PointRead } from '@shared/sessions/point';
 
 /** The engine writes its transcript a moment after its frames; how long each read waits for what was seen of the turn. */
 const READS_MS = [250, 500, 1000, 2000, 4000, 8000] as const;
@@ -39,6 +39,7 @@ export class ConversationKeeper {
   private kept: PointFile | null = null;
   private rest = false;
   private row: string | null = null; // the last message seen on the stream, until the transcript holds it
+  private inherited = false; // `row` is from the journal of a launch taken over: the transcript may have had it already
   private said: ConversationPoint = UNSAID;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private reading: Promise<void> = Promise.resolve();
@@ -56,6 +57,7 @@ export class ConversationKeeper {
   /** A message of the conversation went by on the stream. */
   message(uuid: string): void {
     this.row = uuid;
+    this.inherited = false;
     if (!this.rest || this.ended) return;
     this.asked += 1; // with nothing running: read before anything more is said
     this.opened();
@@ -121,8 +123,9 @@ export class ConversationKeeper {
     const read: PointRead = same ? kept.read : beginPoint(session);
     this.rest = false;
     this.unwatch();
-    // an adopted launch left at work: the last message its journal holds is still to be seen in the transcript
-    if (this.kept !== null || !this.opts.adopted || !same || !kept.open || this.row === kept.read.last) this.row = null;
+    // an adopted launch: the last message its journal holds is to be seen in the transcript, written while no host ran or not
+    if (this.kept !== null || !this.opts.adopted || !same || this.row === kept.read.last) this.row = null;
+    this.inherited = this.row !== null;
     this.asked += 1;
     this.keep({ version: 1, launch: this.opts.launchId, open: true, began: found === null ? this.opts.resumed : !same || kept.began, read: proven ? read : { ...read, name: fresh() } });
     this.say(UNSAID);
@@ -158,20 +161,22 @@ export class ConversationKeeper {
   private async take(asked: number, attempt: number): Promise<void> {
     const kept = this.kept!;
     const row = this.row;
-    const got = await advancePoint(this.opts.transcript(kept.read.session), kept.read, row);
+    const path = this.opts.transcript(kept.read.session);
+    const got = await advancePoint(path, kept.read, row);
+    const waits = row !== null && got?.saw !== true && !(this.inherited && (await heldBefore(path, kept.read.offset, row)));
     if (asked !== this.asked || this.kept !== kept) return;
     if (got === null) return this.say(UNSAID);
-    if (got.read.file === '' ? kept.began : row !== null && !got.saw) {
+    if (got.read.file === '' ? kept.began : waits) {
       // the transcript doesn't hold what was seen yet; after the last read the point stays unsaid until the next turn
       if (attempt + 1 < READS_MS.length && !this.ended) this.read(attempt + 1);
       return;
     }
     this.row = null;
-    if (kept.open) this.keep({ ...kept, open: false, read: got.read });
-    else this.kept = { ...kept, read: got.read }; // a reader of the closed file comes to the same
+    if (kept.open || got.read.name !== kept.read.name) this.keep({ ...kept, open: false, read: got.read });
+    else this.kept = { ...kept, read: got.read }; // a reader of the closed file comes to the same, but for a file that was another meanwhile
     this.say(pointOf(got.read, true));
     if (this.ended) return;
-    if (got.read.file !== '') this.watch(this.opts.transcript(kept.read.session));
+    if (got.read.file !== '') this.watch(path);
     if (attempt < READS_MS.length || this.watcher === null) this.read(READS_MS.length);
   }
 
