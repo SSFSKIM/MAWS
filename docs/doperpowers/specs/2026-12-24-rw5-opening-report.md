@@ -12,7 +12,50 @@ Delivery 3 of [the current view of an app session](2026-12-24-rw5-current-view-d
 6. **A link drops and comes back:** what came since is added after what they see. Where that was long, its older part comes light, and the first few steps of its content are read without being asked for.
 7. **The launch ended, or the machine runs an older version:** the session opens as it did.
 
-MEASUREMENTS
+## Measured
+
+Hosted Macs, 2026-12-27, 20 opens a cell, none dropped. Milliseconds from the press to the frame in the page that shows the latest work, median / 90th percentile. "Quick" is 100 Mbit/s and 40 ms there and back; "slow" is 10 Mbit/s and 200 ms. Before is master at `581e939a7d`; after is `79adf2e2d3`, with RW7's paced channel in ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52095551685)). What came later on this branch is a merge of master that touches nothing on the opening's path, and documents.
+
+| Route | | 0.3 MB | 3 MB | 3 MB, ends in a 2 MB result | 3 MB and 20,000 plugin requests | 30 MB |
+|---|---|---|---|---|---|---|
+| This Mac | before | 201 / 282 | 379 / 509 | 723 / 1263 | 1586 / 2086 | 2574 / 4221 |
+| | **after** | 136 / 199 | 201 / 341 | 217 / 357 | 245 / 365 | 689 / 1111 |
+| Direct, quick | before | 273 / 427 | 639 / 1165 | 1639 / 2545 | 2892 / 4313 | 5598 / 6799 |
+| | **after** | 248 / 328 | 334 / 446 | 318 / 475 | 380 / 560 | 997 / 1510 |
+| Direct, slow | before | 860 / 938 | 6375 / 6651 | 15137 / 15688 | 19278 / 19600 | 47269 / 88710 |
+| | **after** | 358 / 465 | 491 / 586 | 498 / 709 | 525 / 622 | 1906 / 2013 |
+| Relay, quick | before | 520 / 727 | 2040 / 3353 | 3907 / 5009 | 10367 / 15302 | 14299 / 17688 |
+| | **after** | 195 / 326 | 349 / 566 | 302 / 454 | 286 / 440 | 1471 / 1784 |
+| Relay, slow | before | 956 / 1158 | 7118 / 7496 | 33834 / 34601 | 24541 / 36667 | 51954 / 72700 |
+| | **after** | 344 / 513 | 463 / 661 | 464 / 620 | 465 / 562 | 2128 / 2387 |
+
+**Against the targets**
+
+- **One round trip and 300 ms on the quick route (about 345 ms):** met at the median for 3 MB directly (334), for the large result (318 and 302) and over the relay with plugin requests (286); at the edge over the relay for 3 MB (349) and directly with plugin requests (380). Before, 0.6 to 10.4 s.
+- **The same speed however long the launch, within 20%:** held at 3 MB of every kind on every route but two: this Mac, where the plugin requests take 44 ms more (245 against 201), and the quick relay, where 3 MB took 349 against 286. **Not held at 30 MB**, which takes 0.7 s here, 1.0 to 1.5 s on the quick route and 1.9 to 2.1 s on the slow one. Main ruled that good enough to land. A launch of 0.3 MB brings less than the newest part holds, so it is faster, as ruled; nothing is slowed for it.
+- **Why 30 MB takes longer:** its light form comes to 630 KB compressed, against 100 KB at 3 MB, and the page reads all of it. The made-up launch is about three times as dense in events as real ones: real launches of 33 to 48 MB here come to 183 to 190 KB.
+- **Controls** (composer, approvals) are right after 45 to 60 ms here, 120 to 180 ms on the quick route and 280 to 320 ms on the slow one, and stay right up to 3 MB (one open of 320 lost them for a moment). At 30 MB, over a machine link, they were right at first and then closed until the launch had come: on the slow route in every open, on the quick one in 21 of 40.
+- **Bytes to the app before the latest work:** 3 MB, 7.8 MB before and 0.1 MB after; 30 MB, 70 MB before and 0.63 MB after.
+
+**What the paced channel (RW7) costs an opening.** The same cells before and after taking it in, over the relay: 3 MB on the slow route 535 to 491 ms, quick 368 to 357. 30 MB on the slow route 1723 to 2135 ms: the scheduler starts with 96 KB on the way and opens up with each round trip, so 600 KB takes a few more. A larger start would cost the keystroke it protects.
+
+**Everything else a person does**, median, before to after:
+
+| | This Mac | Direct, quick |
+|---|---|---|
+| Switch to an open session | 56 to 39 ms | 92 to 52 ms |
+| Send, until the message is drawn | 67 to 49 ms | 148 to 98 ms |
+| Send, until the reply's first words | 70 to 52 ms | 152 to 99 ms |
+| Stop, until the button is Send again | 70 to 45 ms | 111 to 81 ms |
+| Link back after a short drop, until current | | 334 to 338 ms |
+| Frames over 25 ms in 4 s of streaming, at the end | 1 to 0 | 1 to 1 |
+| Frames over 25 ms in 9 s of streaming, scrolling up | 57 to 50 | 45 to 18 |
+| Longest frame, scrolling up | 41 to 61 ms | 47 to 64 ms |
+| Window with ten 3 MB sessions opened (private memory) | 186 to 172 MB | 207 to 174 MB |
+| Main with the same | 79 to 76 MB | 157 to 95 MB |
+
+Nothing is slower beyond noise but the longest frame while scrolling up, by some 20 ms once in nine seconds, where a step of older content is put in. The reader gets as far in that time (27,500 px against 28,100).
+
 
 ## How it works
 

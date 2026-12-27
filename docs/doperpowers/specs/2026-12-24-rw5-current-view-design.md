@@ -94,7 +94,7 @@ Each lands on its own, after `doperpowers:review-code` at `high`; the third gets
 
 ## Outcomes & Retrospective
 
-**Delivery 3, one opening (2026-12-27).** OUTCOME
+**Delivery 3, one opening (2026-12-27).** An app session's latest work is on screen in 0.2 s on this Mac, 0.3 to 0.4 s on a quick route and 0.5 s on a slow one, at 3 MB of any kind, where it took up to 34 s ([the measurements](2026-12-24-rw5-opening-report.md#measured)). Acceptance 1 holds, at the edge of the target in two cells. Acceptance 2 holds between launches of 3 MB of every kind and not at 30 MB, which takes 0.7 to 2.1 s; the design session ruled that good enough to land. Acceptance 4, 5 and 6 hold in tests that play made-up launches through the front and a real link, with cuts, relaunches, `/clear` and an older engine host in between at points drawn at random, and in the cross-build gate, whose other side is a build of master.
 
 - One place in the session's stream made the two guards of delivery 2 unnecessary, as hoped. The mistakes moved to the readers: most of the panel's 24 findings came from readers in the window that heard live events and not what a lost link had held back. One seam that asks each reader both questions, and that nothing may go around, fixed them together.
 - What a person can read at first paint is not a matter of bytes. The newest 128 KB can be one line of calls. Measure rows, not weight, before a bound is chosen.
