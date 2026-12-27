@@ -446,9 +446,9 @@ describe('the row actions', () => {
     expect(within(menu).queryByRole('menuitem', { name: 'Export' })).toBeNull();
   });
 
-  // P3-H (P3 Decision Log 92): the first menu to ask for a kind shows Export once main answers, in the same opening. Run
-  // in `renderer-compiled` too, where a format read from the module's cache in render was memoized on the kind and the
-  // answer never showed until the menu was opened again.
+  // P3-H (P3 Decision Log 92): the first menu to ask for a kind shows Export once main answers, in the same opening. Under
+  // the React Compiler a format read from the module's cache in render was memoized on the kind, and the answer never
+  // showed until the menu was opened again.
   // (UX wave U10b: on the deck's row, since an html page's Save a copy… shows Export before main answers)
   it('Export appears in the opening that asked, when main answers after the menu opened', async () => {
     const answer = deferred<unknown>();

@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // A terminal session's thinking block as it streams (P5 O7 M10, defect C: "Thinking · 0s" never counts up). The lane A
 // overlay draws the block from the bridge's chunks, which carry no thinking text, so its row reads the live label with
 // the time it has run. That time is the block's own, on this window's clock from when the block was first drawn: never
