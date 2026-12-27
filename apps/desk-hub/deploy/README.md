@@ -11,7 +11,7 @@ org's genesis (`orgGenesis`) once the org is rooted:
 | Configuration | Worker | Host | Org | What it is |
 | --- | --- | --- | --- | --- |
 | `config.json` (the default) | `desk-hub` | `desk-hub.opencognita-platform.workers.dev` | `ssfskim` | Production: the owner's machines and phone |
-| `staging.json` | `desk-hub-staging` | `desk-hub-staging.opencognita-platform.workers.dev` | `staging-ssfskim` | Staging, for live tests (P5 O11's M2); an agent's live tests run here |
+| `staging.json` | `desk-hub-staging` | `desk-hub-staging.opencognita-platform.workers.dev` | `staging-ssfskim2` | Staging, for live tests (P5 O11's M2); an agent's live tests run here |
 
 Everything here goes through one command, run from the MAWS worktree root:
 
@@ -54,13 +54,20 @@ comment there, this reader at LF alone), is refused.
 
 Staging is its own Worker, so its own Durable Objects, Access applications,
 policies and secrets (its own `VAPID_KEY`; `CF_API_TOKEN` is the same
-service-token API token as production's). Its org id is `staging-ssfskim`:
+service-token API token as production's). Its org id is `staging-ssfskim2`:
 a machine's service token is named `desk-<org>-<machine>` in the account-wide
 namespace, and redemption deletes every token of that name first. A staging org
 named `ssfskim` would delete production machines' credentials, and so would one
 that extends it (`ssfskim-staging` with machine `x` is `desk-ssfskim-staging-x`,
 production's name for a machine `staging-x`). No production token name starts
 `desk-staging-`.
+
+Staging's org is rooted by a test device whose keys are on the Mac that runs the
+live tests (`DESK_STAGING_DEVICE`, below) and nowhere else. Were they lost, no one
+could sign its state again: give staging a new org id (here, in `config.ts`,
+`vm/scene.sh` and the two staging scripts), take `orgGenesis` out of
+`staging.json`, deploy, then `admin init` and `admin genesis`, and commit the hash
+it prints. That is how `staging-ssfskim2` replaced `staging-ssfskim` on 2026-12-27.
 
 ## Credentials
 
@@ -854,7 +861,7 @@ place of a `bad-code` refusal; and desk-web, holding no key, stays locked.
 
 Each runs against the deployment through Access and enrolls throwaway
 machines. Each requires `--test-org <id>`: a throwaway org, never the
-configuration's own (staging's `staging-ssfskim` included), which the
+configuration's own (staging's `staging-ssfskim2` included), which the
 deployment must be serving (`deploy --config <file> --org-id <id>` first). Before enrolling or writing anything, each checks that `/api/me` names
 that org, and refuses otherwise. Their projects and events outlive the machines'
 revocation, and their events are sealed with a throwaway org key.
@@ -896,7 +903,7 @@ build before M5b runs them. `probe`, `probe --rpc` and `probe --retired` drive n
 
 The live runs on staging (O11 M8's phase B; O13's and O14's acceptance re-run them) are three scripts beside the
 commands, run from any clean MAWS checkout. They act on `desk-hub-staging` alone: each holds staging's Worker, host and
-org (`desk-hub-staging`, `desk-hub-staging.opencognita-platform.workers.dev`, `staging-ssfskim`) and production's
+org (`desk-hub-staging`, `desk-hub-staging.opencognita-platform.workers.dev`, `staging-ssfskim2`) and production's
 (`desk-hub`, `desk-hub.opencognita-platform.workers.dev`) as named constants, reads `deploy/staging.json` first, and
 stops before anything else runs unless it names exactly staging's Worker, host and org; a configuration naming
 production's Worker or host, or a preview alias of it (`<alias>-desk-hub.…`), is refused as production by name.
@@ -911,26 +918,26 @@ production's Worker or host, or a preview alias of it (`<alias>-desk-hub.…`), 
   - `prod <label>`: production's `X-Desk-Build`, credential-free, into `prod/prod-build-<label>.txt`; `prod after`
     compares it with `prod before`.
   - `deploy`, `build`: the checkout to staging; staging's and production's `X-Desk-Build`.
-  - `acceptance [--no-push]`, `relay-measure`: those commands under `staging-ssfskim` with the admin device's keys.
+  - `acceptance [--no-push]`, `relay-measure`: those commands under `staging-ssfskim2` with the admin device's keys.
     `acceptance`'s push item gets its sink behind an account-less quick tunnel, stopped when the run ends; `--no-push`
     skips the item. The tunnel (`start_tunnel`, shared with `phone`) is `cloudflared tunnel --url` tried three times,
     then the quick-tunnel API asked directly with a 60 s wait (cloudflared's own request gives up after 15 s, and the
     API has taken 22-33 s to answer), with cloudflared run on the credentials it answered. That credentials file is
     written 0600 into the state directory and removed when the tunnel stops; its secret is never printed.
-  - `endpoint [args…]`, `endpoint-vm setup <base> --vm <vm> | teardown --vm <vm>`: `endpoint-acceptance` under `staging-ssfskim` with the
+  - `endpoint [args…]`, `endpoint-vm setup <base> --vm <vm> | teardown --vm <vm>`: `endpoint-acceptance` under `staging-ssfskim2` with the
     admin device's keys, its hub-deploy item this script's own `deploy`, the secrets it handled searched for in its log
     after; the VM scene set up from a bundle cut at <base> (a commit the VM's MAWS checkout holds), or removed. The
     run names its VM and the listener it dials (`--vm <vm> --direct-url ws://<address>:<port>`), and setup and
     teardown the VM (`--vm <vm>`, which the step forwards and checks the shape of): the VM the defaults
     named was deleted on 2026-11-01, and devcloud is the one on PATH.
   - `reach [args…]`, `reach-vm setup [--vm <vm>] [--sminos <commit>] [--old-sminos <commit>] | teardown [--vm <vm>]`:
-    `reach-acceptance` (below) under `staging-ssfskim` with the admin device's keys, the secrets it handled searched
+    `reach-acceptance` (below) under `staging-ssfskim2` with the admin device's keys, the secrets it handled searched
     for in its log after, production's build compared before and after; it deploys nothing, and refuses `--config`,
     `--device-keys`, `--scan`, `--production` and the VM's setup among its arguments. `reach-vm` reads no token.
-  - `hub-reads`: `deployment hub-reads` (above) under `staging-ssfskim` with the admin device's keys, the token on its
+  - `hub-reads`: `deployment hub-reads` (above) under `staging-ssfskim2` with the admin device's keys, the token on its
     stdin alone, the probes' secrets searched for in its log after; it deploys nothing and takes no arguments.
   - `access-sync`: the people policy read back at the org state's head, with the machine credentials access-sync uses.
-  - `admin <args…>`: `deployment admin` against `staging-ssfskim` with the admin device's `keys.json` (its anchor,
+  - `admin <args…>`: `deployment admin` against `staging-ssfskim2` with the admin device's `keys.json` (its anchor,
     `keys.json.org.json`, beside it once `admin adopt` ran). `adopt`, `devices` and `refresh` run unattended; `pair` and
     `remove-device` ask at `/dev/tty`, and `pair`'s code goes to the terminal and the clipboard, never the step's log.
     The step names the deployment and the keys itself: it refuses `--hub`, `--user`, `--yes`, `--config`, `--keys`
@@ -938,8 +945,8 @@ production's Worker or host, or a preview alias of it (`<alias>-desk-hub.…`), 
     `admin --pipe <verb…>` is the secret-stream mode, as `production-run.sh`'s below.
   - `throwaway <n>`: staging deployed under the throwaway org `staging-probe-<n>`, then `fake-check` and
     `redeploy-check` there (its RL1 leg included), then the account swept and staging deployed back under
-    `staging-ssfskim`. The sweep and the restore run however the step ends, a failure or Ctrl-C included; the step
-    fails unless both checks, the sweep and the restore passed and `/api/me` names `staging-ssfskim` again (read
+    `staging-ssfskim2`. The sweep and the restore run however the step ends, a failure or Ctrl-C included; the step
+    fails unless both checks, the sweep and the restore passed and `/api/me` names `staging-ssfskim2` again (read
     within 30 s; a read that fails or times out is `restore check failed: …`). An `INCONCLUSIVE` redeploy-check
     (status 3) fails the step too. Both checks drive DX2 (The checks, above), so from a checkout with M5b in it (master
     since 2026-10-30) the step fails.
@@ -947,7 +954,7 @@ production's Worker or host, or a preview alias of it (`<alias>-desk-hub.…`), 
     DX2's routes (P5 O14 M5b); O13 M7's `phone <n>` below supersedes it.
   - `phone <n> [--rehearse] [--lane-b] [--device <id>]` (P5 O13 M7): `test/endpoint/staging-phone.live.test.ts`, the
     owner's phone against a real endpoint module. MAWS's endpoint runs in the suite's process over the suites' fake
-    engine host and fake sminos, enrolled the v2 way on `staging-ssfskim` as the scratch machine `o13-phone-<n>` and
+    engine host and fake sminos, enrolled the v2 way on `staging-ssfskim2` as the scratch machine `o13-phone-<n>` and
     listed by the admin device. Its sessions are the owner's `la-1` (*o13 staging run <n>: yours to answer*) and `la-2`
     (the harness's own), the owner's lane B `app-1` and `app-2`, and `la-b`, owned by a second member `o13-b-<n>`
     (`@staging.invalid`, one `native-mac` device, no sign-in). The owner's second `web-cards` device `o13-c-<n>` (a
@@ -1041,8 +1048,8 @@ it reads production's objects with the setup token, which no script here does.
 ### The owner's sitting: the phone on staging (P5 O13 M7)
 
 The owner's phone joins staging once, at the owner's hand. The steps run in order from a MAWS checkout of the branch
-under test, with `export DESK_STAGING_DEVICE=~/.local/share/dsk-scripts/p5-o11/staging-device` set in the owner's
-terminal: it holds the staging admin's `keys.json` and its anchor, `keys.json.org.json`. `<n>` is a fresh run id
+under test. The staging admin's `keys.json` and its anchor, `keys.json.org.json`, are in `DESK_STAGING_DEVICE`, by
+default `~/.local/state/desk-hub-staging/device`. `<n>` is a fresh run id
 (`[a-z0-9-]{1,20}`), and `<drive>` is the owner's USB drive as Finder mounts it under `/Volumes`.
 
 0. **The USB drive meets the removable-media check** (the owner, at the terminal; P5 Decision Log 74). This is a

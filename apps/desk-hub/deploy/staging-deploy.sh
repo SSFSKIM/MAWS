@@ -16,7 +16,7 @@
 # where the log goes; DESK_HEAVY_WRAPPER, a command prefix for the web build (a slot limiter, say).
 readonly STAGING_WORKER=desk-hub-staging
 readonly STAGING_HOST=desk-hub-staging.opencognita-platform.workers.dev
-readonly STAGING_ORG=staging-ssfskim
+readonly STAGING_ORG=staging-ssfskim2
 readonly PRODUCTION_WORKER=desk-hub
 readonly PRODUCTION_HOST=desk-hub.opencognita-platform.workers.dev
 # Staging's secrets directory unless DESK_STAGING_SECRETS names one: under $HOME, as staging-secrets-dir says (data, read
