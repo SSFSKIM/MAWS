@@ -466,7 +466,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));
   // The hosted Messages page (inbox-seam.ts): the inbox kind, only where `MAWS_INBOX_STORE` asks for it, or asked for it in
   // this profile once (off at landing)
-  const inbox = inboxSeam({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason), root: () => spine.root() } }, env, (line) => log(`[inbox store] ${line}`));
+  const inbox = inboxSeam({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, discover: () => void wakeForDiscovery('session.list', false, Date.now()) }, env, (line) => log(`[inbox store] ${line}`));
   const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message, ...inbox.extras };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects

@@ -11,6 +11,10 @@
 // The file also holds since when the machine has had the one owner it has: a reply's words are its writer's alone, and
 // one made before that may be another's.
 //
+// A message comes from sminos whether or not the app is open, and the session that said it is not in the index until the
+// engine host has looked at the transcripts, which it does for the app, the local page or another machine's app. Until then
+// the message has no title and is never unread, so the seam asks for that look itself (`discover`) for a session not met.
+//
 // Types alone from the endpoint module: an unenrolled daemon loads none of that chunk (endpoint-seam.ts's header).
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -28,9 +32,12 @@ export const INBOX_STORE_MARKER = 'store-inbox-was-on';
 export const INBOX_MARK_FILE = 'store-inbox-mark.json';
 const SOON_MS = 300;
 const LOOK_MS = 5_000;
+/** Longer than a look is taken to be fresh (discovery-wake.ts, `DISCOVERY_FRESH_MS`), within which asking again does nothing. */
+const SEEK_MS = 35_000;
+const SEEKS = 3; // for one session: its transcript may be gone
 
 /** `mark`: what the kind is told. `shown`: the service's own mark it stands for; null while no loaded spine has said. */
-interface Kept { mark: string; shown: string | null; until: number | null; open?: boolean; owner?: { id: string | null; since: number } }
+interface Kept { mark: string; shown: string | null; until: number | null; open?: boolean; owner?: { id: string | null; since: number }; sought?: Record<string, number> }
 const isKept = (value: unknown): value is Kept => {
   const { mark, shown, until, owner } = (value ?? {}) as Partial<Record<keyof Kept, unknown>>;
   const { id, since } = (owner ?? { id: null, since: 0 }) as Partial<Record<'id' | 'since', unknown>>;
@@ -45,7 +52,7 @@ export interface InboxSeam {
   spineSettled(root: SpineRoot): void;
 }
 
-export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensure: LazySpine['ensure']; root(): SpineRoot | null; file: string; now?(): number; log(line: string): void }): InboxSource & Pick<InboxSeam, 'spineState' | 'spineSettled'> {
+export function inboxSource({ ensure, root, discover, file, now = Date.now, log }: { ensure: LazySpine['ensure']; root(): SpineRoot | null; discover(): void; file: string; now?(): number; log(line: string): void }): InboxSource & Pick<InboxSeam, 'spineState' | 'spineSettled'> {
   const load = (): Promise<SpineRoot | null> => ensure('event').catch(() => null);
   const watchers = new Set<() => void>();
   let kept: Kept | null = null;
@@ -53,7 +60,7 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
   let moved = false; // something was told since the service was last asked
   let timer: { at: number; stop: ReturnType<typeof setTimeout> } | null = null;
 
-  const unknown = (last?: Kept): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null, owner: last?.owner });
+  const unknown = (last?: Kept): Kept => ({ mark: `new-${randomUUID()}`, shown: null, until: null, owner: last?.owner, sought: last?.sought });
   function held(): Kept {
     if (kept !== null) return kept;
     let last: Kept | undefined;
@@ -89,12 +96,28 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
   }
 
   // The service's answer: another than the one the mark stands for is another mark
-  function took(answer: { mark: string; until: number }): void {
-    const { mark, shown, owner } = held();
+  function took(answer: { mark: string; until: number; strangers: readonly string[] }): void {
+    const { mark, shown, owner, sought } = held();
     const same = shown === null || shown === answer.mark;
     moved = false;
-    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until, owner });
+    keep({ mark: same ? mark : answer.mark, shown: answer.mark, until: answer.until, owner, sought });
     if (!same) tell();
+    seek(answer.strangers);
+  }
+  let soughtAt = Number.NEGATIVE_INFINITY;
+  function seek(strangers: readonly string[]): void {
+    // How often each was asked for is kept with the mark: a daemon that starts again would ask anew for one that is gone
+    const { sought: before } = held();
+    const sought = Object.fromEntries(strangers.flatMap((id) => (typeof before?.[id] === 'number' ? [[id, before[id]]] : [])));
+    const missing = strangers.filter((id) => (sought[id] ?? 0) < SEEKS);
+    if (missing.length === 0) return;
+    const wait = soughtAt + SEEK_MS - now();
+    if (wait > 0) return void (attached !== null && lookIn(wait));
+    soughtAt = now();
+    for (const id of missing) sought[id] = (sought[id] ?? 0) + 1;
+    keep({ ...held(), sought });
+    discover();
+    if (attached !== null) lookIn(SEEK_MS);
   }
   function look(from: SpineRoot | null = attached?.root ?? root()): void {
     if (from?.messages === undefined) return;
@@ -206,7 +229,7 @@ export function inboxSource({ ensure, root, file, now = Date.now, log }: { ensur
  * decides, and while it is false the kind is off where the marker says it was on here once, and nothing is handed to the
  * endpoint where it was never on.
  */
-export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure' | 'root'> }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): InboxSeam {
+export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure' | 'root'>; discover(): void }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): InboxSeam {
   const value = env.MAWS_INBOX_STORE;
   const said = value === '1' || value === '0';
   if (value !== undefined && !said) log('MAWS_INBOX_STORE is neither 1 nor 0; taken as unset');
@@ -226,6 +249,6 @@ export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure
       on = false;
     }
   }
-  const { spineState, spineSettled, ...source } = inboxSource({ ensure: own.spine.ensure, root: own.spine.root, file: join(own.profile, INBOX_MARK_FILE), log });
+  const { spineState, spineSettled, ...source } = inboxSource({ ensure: own.spine.ensure, root: own.spine.root, discover: own.discover, file: join(own.profile, INBOX_MARK_FILE), log });
   return { extras: { inbox: { on, source, door: wordsDoor(own.spine) } }, spineState, spineSettled };
 }
