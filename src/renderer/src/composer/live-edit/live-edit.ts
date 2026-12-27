@@ -10,6 +10,7 @@ import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/st
 import { Mapping } from '@tiptap/pm/transform';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { listenToLaunch } from '../../lane-b/open-launch'; // RW5
 import { remoteUnavailableOf } from '../../lane-b/remote-unavailable';
 import { useSessions } from '../../stores/sessions';
 import { hardBreak, textNode } from '../editor/doc';
@@ -130,9 +131,9 @@ export class LiveEdits {
       () => dom.removeEventListener('keydown', onKey, true),
       () => dom.removeEventListener('compositionend', onComposed),
       useSessions.subscribe((s, before) => void (s.engine !== before.engine && look())),
-      client.onSessionEvents({ appSessionId, kinds: ['plugin.invalidate'] }, ({ events }) => {
-        if (this.on && events.some((event) => event.kind === 'plugin.invalidate' && event.instances === undefined)) this.sync.listen();
-      }),
+      listenToLaunch(client, { appSessionId, kinds: ['plugin.invalidate'] }, { events: ({ how, events }) => {
+        if (this.on && how !== 'whole' && events.some((event) => event.kind === 'plugin.invalidate' && event.instances === undefined)) this.sync.listen();
+      }, readAgain: () => void (this.on && this.sync.listen()) }),
     );
     look();
   }

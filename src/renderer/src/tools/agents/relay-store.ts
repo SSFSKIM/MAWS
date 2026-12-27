@@ -6,8 +6,10 @@
 // the O1 edges (the engine dropping the steer before starting it; the parent's exit) and the ended-child rules.
 import { create } from 'zustand';
 import { sendContentRefusal } from '@shared/engine/session-state-store';
+import { liveEventIdOf, type LiveEventId } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
+import type { Told } from '../../lane-b/open-launch'; // RW5
 import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
 import { RELAY_COPY } from './copy';
@@ -40,6 +42,7 @@ function endedAt(e: SessionEvent, agentId: AgentId): string | null {
 interface SessionWatch {
   off: () => void;
   lastSeq: number | null;
+  heard: LiveEventId | null; // RW5: the last event of the launch heard, whoever's
   rounds: SessionEvent[];
   inFlight: number;
   buffered: SessionEvent[];
@@ -151,6 +154,7 @@ export function createRelayStore() {
       if (!w) return;
       for (const e of events) {
         if (e.agentId === null && e.seq !== null) w.lastSeq = w.lastSeq === null ? e.seq : Math.max(w.lastSeq, e.seq);
+        w.heard = (e.seq === null ? null : liveEventIdOf(e.id)) ?? w.heard;
         if (w.inFlight > 0) w.buffered.push(e);
         if (e.kind === 'assistant.block.complete' && e.agentId === null && e.seq !== null && e.block.type === 'tool_use') w.rounds.push(e);
         for (const [key] of ofSession(id)) step(key, e);
@@ -159,11 +163,31 @@ export function createRelayStore() {
       tidy(id);
     };
 
+    // RW5: a launch told whole holds what was missed where that couldn't be told by itself: its events past the last one
+    // heard; of another launch, that the process the steers went to is gone.
+    const onTold = (id: AppSessionId, told: Told) => {
+      if (told.how !== 'whole') return onBatch(id, told.events);
+      const heard = watches.get(id)?.heard ?? null;
+      if (heard === null) return;
+      const missed = ({ id: eventId }: SessionEvent) => {
+        const at = liveEventIdOf(eventId);
+        return at !== null && (at.seq > heard.seq || (at.seq === heard.seq && at.n > heard.n));
+      };
+      if (told.opening.launchId === heard.launchId) return onBatch(id, told.events.filter(missed));
+      for (const [key, relay] of ofSession(id)) {
+        if (!isPending(relay.state)) continue;
+        release(key, relay);
+        put(key, null);
+      }
+      for (const [key, relay] of peersOf(id)) if (isPeerPending(relay.state)) putPeer(key, null);
+      tidy(id);
+    };
+
     const subscribe = (id: AppSessionId): SessionWatch => {
       let w = watches.get(id);
       if (!w) {
-        const watch: SessionWatch = { off: () => {}, lastSeq: null, rounds: [], inFlight: 0, buffered: [] };
-        watch.off = agentWorkClient().onEventBatch(id, ({ events }) => onBatch(id, events));
+        const watch: SessionWatch = { off: () => {}, lastSeq: null, heard: null, rounds: [], inFlight: 0, buffered: [] };
+        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), readAgain() {} }); // the whole launch, which the transcript or the panel asks for again, says it
         watches.set(id, (w = watch));
       }
       return w;

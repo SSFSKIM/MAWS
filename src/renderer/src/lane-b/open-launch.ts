@@ -1,13 +1,69 @@
-// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): the launch
-// of a session, as whatever in this window reads it from its start asks for it: the transcript, the agents panel, a
-// reply waited for. `session.open` asks, and `session.opened` tells it, at one place in the session's events: every
-// `session.eventBatch` heard before holds only what the opening tells too, and every one after only what it does not.
-// Main holds the launch of a session on another machine, so none of this asks that machine again; one of this Mac comes
-// from its engine host. An older host, and a session nobody runs, has none to tell, and is read with `session.events`.
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): how anything
+// in this window hears what a session's launch does. Nothing else in the window listens to `session.eventBatch` or
+// `session.opened` (test/lane-b/renderer-guards.test.ts), because a launch goes on in more ways than one:
+//  - live, a batch of new events at a time;
+//  - missed: after a lost link, what came meanwhile in one telling, its older texts cut;
+//  - whole: some reader here asked for all of it (`openLaunch`), and it is told to the window;
+//  - or by none of these: where this window stands in it can't be told, and it is to be read again.
+//
+// To hear a session, call `listenToLaunch` and answer both of a `LaunchReader`:
+//  - `events`: what each telling (`how`) does to what is kept here. Missed events are new to this window. A whole launch
+//    holds what is kept already; who has a read of their own leaves it. A cut event is marked (`isLight`): its ids,
+//    numbers, flags, names, questions and answers are whole, its long texts are not, so no text is compared as if it were.
+//  - `readAgain`: how what is kept comes right without having heard what happened. Empty only where the whole launch, told
+//    next to whoever asks for it again, does that; say so there.
+// Who only plays what is new (a sound, a toast, a move of the screen) gives `playsNew` instead, and hears live alone.
+//
+// `openLaunch` asks for a launch from its start. `session.open` asks, and `session.opened` tells it, at one place in the
+// session's events: every batch heard before holds only what the opening tells too, and every one after only what it does
+// not. Main holds the launch of a session on another machine, so none of this asks that machine again; one of this Mac
+// comes from its engine host. An older host, and a session nobody runs, has none to tell, and is read with
+// `session.events`.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { EventPayload, MawsBridge } from '@shared/ipc/schema';
+import { marked } from '@shared/graph/light-event';
+import type { EventSource, MawsBridge, SessionEventsInterest } from '@shared/ipc/schema';
 import type { OpeningAnswer } from '@shared/ipc/schema/session';
+
+/** Events of a session's launch as they reach this window. */
+export type Told = { appSessionId: AppSessionId; events: SessionEvent[] } & (
+  | { how: 'live' }
+  | { how: 'missed' | 'whole'; opening: OpeningAnswer; rows: SessionEvent[] } // `rows`, the app's own (side threads)
+);
+/** Who keeps something from what a session does. */
+export interface LaunchReader {
+  events(told: Told, from: EventSource): void;
+  readAgain(appSessionId: AppSessionId): void;
+}
+/** Who keeps nothing: what happened while nobody could hear it is not played afterwards. */
+export interface NewPlayer {
+  playsNew(told: Extract<Told, { how: 'live' }>, from: EventSource): void;
+}
+
+const markedOf = new WeakMap<OpeningAnswer, SessionEvent[]>(); // one telling's, for every reader of it
+function eventsOf(opening: OpeningAnswer): SessionEvent[] {
+  const known = markedOf.get(opening);
+  if (known !== undefined) return known;
+  const events = marked(opening.events, opening.light);
+  markedOf.set(opening, events);
+  return events;
+}
+
+/** The window's one way to hear sessions: those of `interest`, by session, by kinds of event (a telling that holds one comes whole), or all. */
+export function listenToLaunch(client: Pick<MawsBridge, 'on' | 'onSessionEvents'>, interest: SessionEventsInterest, reader: LaunchReader | NewPlayer): () => void {
+  if ('playsNew' in reader) return client.onSessionEvents(interest, ({ appSessionId, events }, from) => reader.playsNew({ how: 'live', appSessionId, events }, from));
+  const { appSessionId: wanted, kinds } = interest;
+  const offs = [
+    client.onSessionEvents(interest, ({ appSessionId, events }, from) => reader.events({ how: 'live', appSessionId, events }, from)),
+    client.on('session.opened', ({ appSessionId, opening, rows }, from) => {
+      if (wanted !== undefined && appSessionId !== wanted) return;
+      if (opening === null) return reader.readAgain(appSessionId);
+      if (kinds !== undefined && !opening.events.some((event) => kinds.includes(event.kind))) return;
+      reader.events({ how: opening.after === undefined ? 'whole' : 'missed', appSessionId, events: eventsOf(opening), opening, rows }, from);
+    }),
+  ];
+  return () => offs.forEach((off) => off());
+}
 
 /** A launch from its start, with the rows the app adds of its own. */
 export interface OpenedLaunch {
@@ -34,7 +90,10 @@ export function openLaunch(client: Client, appSessionId: AppSessionId, hear: (la
   const hearers = [hear];
   const told = new Promise<boolean>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
     const over = (is: boolean) => {
+      if (settled) return;
+      settled = true;
       if (out.get(appSessionId)?.hearers === hearers) out.delete(appSessionId);
       off();
       clearTimeout(timer);
@@ -47,21 +106,11 @@ export function openLaunch(client: Client, appSessionId: AppSessionId, hear: (la
     });
     client.invoke('session.open', { appSessionId }).then((answer) => {
       if (!answer.ok || !answer.value.opened) over(false);
-      else timer = setTimeout(() => over(false), UNHEARD_MS);
+      else if (!settled) timer = setTimeout(() => over(false), UNHEARD_MS); // told already, as a session of this Mac is
     }, () => over(false));
   });
   out.set(appSessionId, { hearers, told });
   return told;
-}
-
-/**
- * What the session's launch did while a reader of it held on: the events since where the windows stand (`after`), some
- * light, or null where they can't be told and it is to be read again. Not the whole one another reader asked for.
- */
-export function onLaunchMoved(client: Pick<MawsBridge, 'on'>, appSessionId: AppSessionId, listener: (moved: EventPayload<'session.opened'>) => void): () => void {
-  return client.on('session.opened', (moved) => {
-    if (moved.appSessionId === appSessionId && (moved.opening === null || moved.opening.after !== undefined)) listener(moved);
-  });
 }
 
 /**
@@ -79,13 +128,10 @@ export function watchLaunch(client: Client & Pick<MawsBridge, 'onSessionEvents'>
     else failed(new Error(answer.error.message));
   };
   const again = () => void read().catch((error: unknown) => over || failed(error));
-  const offs = [
-    client.onSessionEvents({ appSessionId, kinds }, ({ events }) => over || hear(events)),
-    onLaunchMoved(client, appSessionId, ({ opening }) => over || (opening === null ? again() : hear(opening.events))),
-  ];
+  const off = listenToLaunch(client, { appSessionId, kinds }, { events: ({ events }) => over || hear(events), readAgain: () => over || again() });
   again();
   return () => {
     over = true;
-    for (const off of offs) off();
+    off();
   };
 }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { ScrollSite, SurfaceElement } from '@shared/engine/surface';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { focus as sendFocus, type Site } from './actions';
 
 // Geometry keys also address Markdown; only these nodes belong to the focus ring.
@@ -67,14 +68,14 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
     };
     host.addEventListener('focusin', onFocus);
     host.addEventListener('focusout', onBlur);
-    const off = client.onSessionEvents({ appSessionId, kinds: ['plugin.focus'] }, (batch) => {
-      for (const event of batch.events) {
+    const off = listenToLaunch(client, { appSessionId, kinds: ['plugin.focus'] }, { playsNew({ events }) {
+      for (const event of events) {
         if (event.kind !== 'plugin.focus' || event.component !== component || event.instanceId !== instanceId) continue;
         generation += 1;
         const target = resolve(event);
         if (target) { accepted = target; place(target); }
       }
-    });
+    } });
     // The panel may have taken the keyboard while its first render answer was still in flight.
     if (host === document.activeElement) take(host, null);
     else if (woke.current && host.contains(document.activeElement)) request(true, document.activeElement as HTMLElement, null, 'person');

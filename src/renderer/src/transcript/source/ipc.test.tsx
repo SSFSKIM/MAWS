@@ -406,6 +406,7 @@ describe('ipcSource', () => {
       fake.emit('remote.gap', { appSessionId: REMOTE, launchId: 'L2', at: { seq: 20, idx: 0 } }, OTHER_MACHINE);
       fake.calls[0].answer({ ok: true, value: { events: [...launched(b1, 1), ...launched(b2, 20)], lastSeq: 40, complete: true } } as never);
       await hydrated;
+      fake.emit('remote.gap', { appSessionId: REMOTE, launchId: 'L2', at: { seq: 20, idx: 0 } }, OTHER_MACHINE); // told to another view that opens it now (RW5)
       const order = kinds(REMOTE);
       expect(order.filter((kind) => kind === 'gap')).toHaveLength(1);
       expect(order.indexOf('gap')).toBeGreaterThan(order.indexOf('assistant_text'));
@@ -1138,6 +1139,30 @@ describe('child source provenance', () => {
     expect(fake.calls.map((call) => call.name)).toEqual(['session.events']);
     fake.emit('session.eventBatch', batch([...child.slice(2), { ...child[0], id: 'other' as EventId, agentId: 'agent-8' as AgentId }, parent[0]]));
     expect(received).toEqual([child.slice(2).map((event) => event.id)]);
+  });
+
+  // RW5: what a lost link held back is told with its long texts cut
+  it('live: what the child did while the link was lost is taken where it came whole, and its slice is read again where it is cut', async () => {
+    const { parent, child } = live();
+    const fake = fakeClient();
+    const source = childSource(fake);
+    const received: EventId[][] = [];
+    const resets = vi.fn();
+    source.subscribe((events) => received.push(events.map((event) => event.id)));
+    source.onReset!(resets);
+    const snapshot = source.snapshot();
+    answer(fake, 'session.events', { events: [...parent, ...child.slice(0, 1)], lastSeq: 9, complete: true });
+    await snapshot;
+    const missed = (event: SessionEvent, cut: boolean) => fake.emit('session.opened', { appSessionId: APP, rows: [], opening: { launchId: 'l', events: [event], light: cut ? [{ at: 0, cuts: [['content', 5_000]] }] : [], lastSeq: 9, lightThrough: null, after: { seq: 3, idx: 0 } } } as never);
+    missed(child[1]!, false);
+    missed(parent[0]!, true); // nothing of the child's
+    await flush();
+    expect(received).toEqual([[child[1]!.id]]);
+    expect(resets).not.toHaveBeenCalled();
+    missed(child[2]!, true);
+    await flush();
+    expect(received).toHaveLength(1);
+    expect(resets).toHaveBeenCalledOnce();
   });
 
   // C3 tags the parent's lifecycle reports on a local agent with that agent's id (rebase equivalence gate): they are
@@ -3266,6 +3291,15 @@ describe('a launch that opens light', () => {
     const drawn = shown(b.events.map((event) => (event.id === notice.id ? lightOf(event) : event)));
     expect(drawn).toContain('Again');
     expect(drawn).not.toContain('word word');
+  });
+
+  it('asks for no history beside the launch of one that ended and its engine host still keeps', async () => {
+    const fake = fakeClient();
+    fake.opens.light = true;
+    useSessions.setState({ records: new Map([[APP, { ...record(APP), holder: { kind: 'none' } }]]), engine: new Map([[APP, status(APP)]]) } as never);
+    onTestFinished(() => useSessions.setState({ records: new Map(), engine: new Map() }));
+    void useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+    expect(fake.calls.map(({ name }) => name)).toEqual(['session.open']);
   });
 
   it('drops what it held of the launch when the opening tells it, takes what follows, and is opened again when what came since can’t be told', async () => {

@@ -136,6 +136,11 @@ export function reloadAsks(client: MawsBridge, machine: MachineRef): void {
   for (const appSessionId of requested) if (machineOf(appSessionId) === machine) void loadAsks(appSessionId, client);
 }
 
+/** RW5: what a session's asks did can't be told: read again if it was read. */
+export function reloadAsksOf(appSessionId: AppSessionId, client: MawsBridge): void {
+  if (requested.has(appSessionId)) void loadAsks(appSessionId, client);
+}
+
 // ---- live events ---------------------------------------------------------------------------------------------------------
 
 // Applies a batch's `maws.ask.*` events.

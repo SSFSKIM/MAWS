@@ -15,6 +15,7 @@ import { CONTENT_MAX_BYTES, type ContentPage, type OpeningAnswer } from '@shared
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import { liveEventIdOf } from '@shared/graph/event-id';
 import { isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
@@ -39,7 +40,10 @@ export class LaunchPages implements OlderPages {
   private unread = new Map<EventId, LightEvent>(); // whose content is on its way, or will be, in order
   private heads = new Map<EventId, LightEvent>();
   private launch: readonly OpeningEvent[] = []; // as it was opened: where a message stands in it
-  private tools = new Map<ToolUseId, string>(); // its calls, by what they called
+  private tools = new Map<ToolUseId, string>(); // its calls, by what they called: as opened, and those that came live since
+  private parts: number[] = []; // the first row of each telling of what came later: what lies between two of them came live, whole
+  private missed = new Set<EventId>(); // of what the last ones told, what is read without being asked for
+  private steps = 0; // and how many more reads that may take
   private kept: { launchId: string; events: Map<EventId, SessionEvent> } | null = null; // what was read of the launch, for the key opened again
   private unreadable: string | null = null; // the launch whose journal could not be read: it opens as one with no light form
   private generation = 0;
@@ -66,6 +70,8 @@ export class LaunchPages implements OlderPages {
     this.heads = new Map();
     this.launch = [];
     this.tools = new Map();
+    this.parts = [];
+    this.missed = new Set();
     this.loading = 0;
     this.failed = null;
     this.tell();
@@ -86,15 +92,30 @@ export class LaunchPages implements OlderPages {
   /** What came of the launch after what the key holds, as `opened` gives it; null when the key holds another, or one that was not opened so. */
   goesOn(opening: OpeningAnswer): SessionEvent[] | null {
     if (this.launchId !== opening.launchId) return null;
+    const held = new Set(this.unread.keys());
+    if (opening.events.length > 0) this.parts.push(opening.events[0]!.seq!);
     const events = this.taken(opening);
-    void this.missed();
+    const reading = this.missed.size > 0;
+    for (const id of this.unread.keys()) if (!held.has(id)) this.missed.add(id);
+    this.steps = MISSED_STEPS;
+    if (!reading) void this.readMissed();
     return events;
   }
 
-  private async missed(): Promise<void> {
-    for (let steps = 0; steps < MISSED_STEPS && this.unread.size > 0; steps += 1) {
-      if ((await this.bring(() => this.newest([...this.unread.values()]), false)) !== 'read') return;
+  // Only what was missed: what was unread before is the reader's to ask for
+  private async readMissed(): Promise<void> {
+    const { generation } = this;
+    const left = () => [...this.unread.values()].filter(({ id }) => this.missed.has(id));
+    while (this.steps > 0 && left().length > 0) {
+      this.steps -= 1;
+      if ((await this.bring(() => this.newest(left()), false)) !== 'read') break;
     }
+    if (generation === this.generation) this.missed = new Set();
+  }
+
+  /** What came live, of the launch as it was opened: a result can come light later, by a telling, and its call says what it is. */
+  heard(events: readonly SessionEvent[]): void {
+    for (const event of events) if (event.kind === 'tool.use' && liveEventIdOf(event.id)?.launchId === this.launchId) this.tools.set(event.toolUseId, event.toolName);
   }
 
   private taken({ events: all, light, lightThrough }: OpeningAnswer): SessionEvent[] {
@@ -131,7 +152,8 @@ export class LaunchPages implements OlderPages {
    */
   ahead(ids: ReadonlySet<EventId>): void {
     void this.bring(async () => {
-      const unread = [...this.unread.values()].filter((event) => ids.has(event.id));
+      const part = this.partOf([...this.unread.values()].findLast((event) => ids.has(event.id)));
+      const unread = [...this.unread.values()].filter((event) => ids.has(event.id) && this.partOf(event) === part);
       let room = this.step * 0.8; // of a guess at their size; the read's own bound is the step
       const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
       if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
@@ -225,13 +247,25 @@ export class LaunchPages implements OlderPages {
 
   private newest(events: LightEvent[]): Promise<void> {
     let size = 0;
-    const from = events.findLastIndex((event) => (size += cutLength(event)) >= this.step);
-    return this.span(events.slice(Math.max(from, 0)));
+    const part = this.partOf(events.at(-1));
+    const from = events.findLastIndex((event) => this.partOf(event) !== part || (size += cutLength(event)) >= this.step);
+    return this.span(events.slice(from < 0 ? 0 : this.partOf(events[from]) === part ? from : from + 1));
   }
 
-  // The content from the first of `events` to the last, whatever is light between them with it
+  // The telling an event came with. A read that ran from one's to another's would carry all that came live between them.
+  private partOf(event: LightEvent | undefined): number {
+    return event === undefined ? -1 : this.parts.findLastIndex((from) => event.seq! >= from);
+  }
+
+  // The content from the first of `events` to the last, whatever is light between them with it, the newest telling's first
   private async span(events: LightEvent[]): Promise<void> {
     if (events.length === 0) return;
+    const part = this.partOf(events.at(-1));
+    const before = events.filter((event) => this.partOf(event) !== part);
+    if (before.length > 0) {
+      await this.span(events.filter((event) => this.partOf(event) === part));
+      return this.span(before);
+    }
     const seqs = events.map((event) => event.seq!);
     const through = Math.max(...seqs);
     for (let after = Math.min(...seqs) - 1; after < through; ) {

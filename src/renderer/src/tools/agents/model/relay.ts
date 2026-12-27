@@ -6,6 +6,7 @@
 // `user.message` once the relay store follows the child (debt wave 4); a resumed child's receipt is its resume start.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import { isLight } from '@shared/graph/light-event'; // RW5
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
 import { RELAY_COPY } from '../copy';
@@ -80,14 +81,26 @@ function textOf(content: string | { type: string; [key: string]: unknown }[]): s
   return content.map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('\n');
 }
 
+// RW5: what happened while the session's link was lost is told with its long texts cut to a head (`isLight`), so whether
+// one carries what was typed is read from the head and from how long the whole was; null where they can't say.
+const BEGUN = 16; // so much of the text at the head's end says that it goes on past it
+function carries(held: string, length: number | null, text: string): boolean | null {
+  const [head, typed] = [asTyped(held), asTyped(text)];
+  if (head.includes(typed)) return true;
+  if (length === null || length < typed.length) return false;
+  for (let at = Math.max(0, head.length - typed.length); at <= head.length - BEGUN; at += 1) if (typed.startsWith(head.slice(at))) return true;
+  return length > typed.length ? null : false;
+}
+/** How long what stood in the event's field was, where it was cut. */
+const cutOf = (event: SessionEvent, field: string): number | null => (isLight(event) ? (event.light.find(([at]) => at === field || at.startsWith(`${field}.`))?.[1] ?? null) : null);
+
 // (c): a child `user.message` carrying the text, any origin, live form or disk form (O3: so C4's tracked ask, surfacing
 // the `queued_command` attachment as a disk-form message, needs no change here); or the resume start of the agent whose
 // `prompt` carries it, the `agent-stopped` route's live receipt (relay-to-child.jsonl seq 548).
 // Ticket 733a: matched on the text as sent, which `neutraliseGrant` may have given a joiner: both sides are read as typed.
 export function matchesReceipt(event: SessionEvent, relay: Relay): boolean {
-  const text = asTyped(relay.text);
-  if (event.kind === 'user.message') return event.agentId === relay.agentId && asTyped(textOf(event.content)).includes(text);
-  if (event.kind === 'subagent.started') return (event.taskId as string) === relay.agentId && asTyped(event.prompt ?? '').includes(text);
+  if (event.kind === 'user.message') return event.agentId === relay.agentId && carries(textOf(event.content), cutOf(event, 'content'), relay.text) === true;
+  if (event.kind === 'subagent.started') return (event.taskId as string) === relay.agentId && carries(event.prompt ?? '', cutOf(event, 'prompt'), relay.text) === true;
   return false;
 }
 
@@ -157,8 +170,10 @@ function peerRelayText(target: PeerTarget, text: string): string | null {
 // the owner's relay.
 function matchesPeerSend(event: Extract<SessionEvent, { kind: 'tool.use' }>, target: PeerTarget, text: string): boolean {
   const input = (event.input ?? {}) as { message?: unknown; content?: unknown };
-  const message = typeof input.message === 'string' ? input.message : typeof input.content === 'string' ? input.content : '';
-  return sendsToPeer(event, target) && text !== '' && asTyped(message).includes(asTyped(text)); // ticket 733a: as typed, as the receipt
+  const field = typeof input.message === 'string' ? 'message' : 'content';
+  const message = input[field];
+  // ticket 733a: as typed, as the receipt; RW5: a cut one that can't say is taken as carrying it, never as other words
+  return sendsToPeer(event, target) && text !== '' && carries(typeof message === 'string' ? message : '', cutOf(event, `input.${field}`), text) !== false;
 }
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.

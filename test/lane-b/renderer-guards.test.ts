@@ -149,6 +149,32 @@ function unguardedIn(list: readonly Module[], declared: Readonly<Record<string, 
   });
 }
 
+// RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): a session's launch goes on in more ways than one, so
+// whatever listens to it in the window does so through the one function whose reader answers them all.
+const SEAM = 'lane-b/open-launch.ts';
+/** The calls in a source that listen to a session's events themselves: `onSessionEvents(…)`, or `on(…)` of either event. */
+function listensItself({ path, source }: Pick<Module, 'path' | 'source'>): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const called = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ts.isIdentifier(node.expression) ? node.expression.text : '';
+      const [first] = node.arguments;
+      if (called === 'onSessionEvents') out.push(called);
+      else if (called === 'on' && first !== undefined && ts.isStringLiteral(first) && ['session.eventBatch', 'session.opened'].includes(first.text)) out.push(first.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parsed(path, source));
+  return out;
+}
+
+describe('every renderer module that hears what a session does', () => {
+  it('listens through listenToLaunch (lane-b/open-launch.ts), which says how to join', () => {
+    expect(modules.flatMap((module) => (module.path === SEAM ? [] : listensItself(module).map((what) => `${module.path}: ${what}`)))).toEqual([]);
+    expect(listensItself(modules.find(({ path }) => path === SEAM)!)).not.toEqual([]); // it finds one that does
+  });
+});
+
 describe('every renderer module that issues a declared command', () => {
   it('reads the window’s helper, or is declared with the guard it relies on', () => {
     expect(unguardedIn(modules, GUARDED_ELSEWHERE)).toEqual([]);

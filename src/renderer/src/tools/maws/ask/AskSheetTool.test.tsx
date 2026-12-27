@@ -524,6 +524,22 @@ describe('Open beside', () => {
   beforeEach(() => resetPanelStores());
   afterEach(() => resetPanelStores());
 
+  it('an ask answered elsewhere while the session’s link was lost is asked no more, and one whose telling was lost is read again (RW5)', async () => {
+    const off = connectAsks();
+    try {
+      render(<HoverAsk appSessionId={SHOWN} askId={ASK.askId} />);
+      await fake.reply('maws.asks.list', { asks: [ASK] });
+      const answered = { ...opened(ASK), id: 'answered', kind: 'maws.ask.answered', askId: ASK.askId, answers: [] };
+      const missed = { launchId: 'l', events: [answered], light: [], lastSeq: 9, lightThrough: null, after: { seq: 3, idx: 0 } };
+      act(() => fake.event('session.opened', { appSessionId: SHOWN, opening: missed, rows: [] }));
+      expect(askSheet(SHOWN).getState().asks.size).toBe(0);
+      act(() => fake.event('session.opened', { appSessionId: SHOWN, opening: null, rows: [] }));
+      expect(fake.pending('maws.asks.list')).toBe(1);
+    } finally {
+      off();
+    }
+  });
+
   it('opens the sheet with the row’s draft', async () => {
     const files = { id: 'files:aaaa0002', toolId: 'files', pinned: false };
     const { tool, probe } = probeTool(ASK_SHEET_TOOL_ID, { multiInstance: false, pinnable: false });

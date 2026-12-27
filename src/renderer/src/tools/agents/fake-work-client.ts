@@ -9,6 +9,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { FilesChanged, FilesReadOutput } from '@shared/ipc/schema/files'; // E7
+import type { MachineRef } from '@shared/machine/ref';
 import type { AgentWorkClient } from './client';
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
@@ -85,8 +86,7 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     unfollowAgent: async (appSessionId, agentId) => void calls.push(`unfollow ${appSessionId} ${agentId}`),
     steer: (appSessionId, content, priority) => call('steer', `steer ${appSessionId}`, [appSessionId, content, priority]),
     stopTask: (appSessionId, taskId) => call('stopTask', `stopTask ${taskId}`, [appSessionId, taskId]),
-    onEventBatch: (appSessionId, listener) => listen(batches, 'eventBatch', (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && listener(batch))),
-    onLaunchLost: () => () => {},
+    onSession: (appSessionId, reader) => listen(batches, 'eventBatch', (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && reader.events({ how: 'live', ...batch }, { machine: 'fake' as MachineRef }))),
     onSubagentsChanged: (listener) => listen(subagents, 'subagentsChanged', listener),
     onWorkflowChanged: (listener) => listen(workflowsChanged, 'workflowChanged', listener),
     onTasksChanged: () => () => {},

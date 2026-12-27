@@ -16,7 +16,7 @@ import { ipc } from '../../ipc/client';
 import { IpcCommandError } from '../../ipc/query';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { onLaunchMoved, openLaunch } from '../../lane-b/open-launch'; // RW5
+import { listenToLaunch, openLaunch, type LaunchReader } from '../../lane-b/open-launch'; // RW5
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
 export interface AgentWorkClient {
@@ -33,11 +33,9 @@ export interface AgentWorkClient {
   unfollowAgent(appSessionId: AppSessionId, agentId: AgentId): Promise<void>; // fs.unfollow for that child only: releases the follow agentEvents started
   steer(appSessionId: AppSessionId, content: string, priority: 'next'): Promise<{ messageUuid: MessageUuid }>; // the relay never sends 'now'
   stopTask(appSessionId: AppSessionId, taskId: TaskId): Promise<void>; // bounded, 8 s
-  // one session's batches, or every session's (null: the harness's); perf-under-load M3: the session is the batch's declared
-  // reader, so a batch of another session is dropped unvalidated (`MawsBridge.onSessionEvents`)
-  onEventBatch(appSessionId: AppSessionId | null, listener: (batch: { appSessionId: AppSessionId; events: SessionEvent[] }) => void): () => void;
-  // RW5: the launch's events since this window's place in it can't be told: it is read again
-  onLaunchLost(appSessionId: AppSessionId, listener: () => void): () => void;
+  // what one session does, or every session (null: the harness's), as any reader of a launch hears it (RW5: lane-b/open-launch.ts);
+  // perf-under-load M3: a batch of another session is dropped unvalidated
+  onSession(appSessionId: AppSessionId | null, reader: LaunchReader): () => void;
   onSubagentsChanged(listener: (payload: EventPayload<'fs.subagentsChanged'>) => void): () => void;
   onWorkflowChanged(listener: (payload: EventPayload<'fs.workflowChanged'>) => void): () => void;
   onTasksChanged(listener: (payload: EventPayload<'fs.tasksChanged'>) => void): () => void;
@@ -77,16 +75,7 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
       const stopped = await stopSessionTask(appSessionId, taskId, bridge);
       if (stopped.state === 'refused') throw new Error(stopped.message);
     },
-    onEventBatch(appSessionId, listener) {
-      const off = bridge.onSessionEvents(appSessionId === null ? {} : { appSessionId }, listener);
-      if (appSessionId === null) return off;
-      const offMoved = onLaunchMoved(bridge, appSessionId, ({ opening }) => opening !== null && listener({ appSessionId, events: opening.events })); // RW5
-      return () => {
-        off();
-        offMoved();
-      };
-    },
-    onLaunchLost: (appSessionId, listener) => onLaunchMoved(bridge, appSessionId, ({ opening }) => opening === null && listener()),
+    onSession: (appSessionId, reader) => listenToLaunch(bridge, appSessionId === null ? {} : { appSessionId }, reader),
     onSubagentsChanged: (listener) => bridge.on('fs.subagentsChanged', listener),
     onWorkflowChanged: (listener) => bridge.on('fs.workflowChanged', listener),
     onTasksChanged: (listener) => bridge.on('fs.tasksChanged', listener),

@@ -12,6 +12,7 @@ import type { PaneRoster } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { requestCloseTab } from '../keymap/actions-runtime';
 import { instanceOf, panelHost, registerPanelTool, setName, shownSession } from '../panel/host';
@@ -248,7 +249,8 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     nameAll();
     for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });
-  const offEvents = client.onSessionEvents({ kinds: ['plugin.panes'] }, ({ appSessionId, events }) => {
+  // each telling's last roster is the one that stands
+  const offEvents = listenToLaunch(client, { kinds: ['plugin.panes'] }, { events({ appSessionId, events }) {
     const id = appSessionId as AppSessionId;
     const process = useSessions.getState().engine.get(id)?.process;
     if (process === 'exiting' || process === 'exited') return; // a buffered batch cannot revive the ended surface
@@ -257,7 +259,9 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     if (latest === null) return;
     pushed.set(id, (pushed.get(id) ?? 0) + 1);
     setRoster(id, latest);
-  });
+  }, readAgain(appSessionId) {
+    if (attached.has(appSessionId)) read(appSessionId); // another machine's has no read: the whole launch tells its last one
+  } });
   const offWaking = useWaking.subscribe(() => {
     for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });

@@ -3,6 +3,7 @@
 // reads a spilled result, `ipcRewind` backs the receipt's Undo, `ipcOpenExternal` opens a markdown link. Each has an
 // `…Over(client)` form so tests drive it with a fake X2 client; the plain forms use the app's validated client.
 import type { SessionEvent } from '@shared/graph/events';
+import { isLight } from '@shared/graph/light-event'; // RW5
 import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { CommandName, CommandOutput, CommandResult, MawsBridge } from '@shared/ipc/schema';
@@ -24,7 +25,7 @@ import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
 import { remoteLaneBStateOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
-import { onLaunchMoved, openLaunch } from '../../lane-b/open-launch'; // RW5
+import { listenToLaunch, openLaunch } from '../../lane-b/open-launch'; // RW5
 import { launchPages } from './launch'; // RW5
 import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
 import type { TranscriptSource } from './types';
@@ -691,19 +692,29 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
           if (latest === subscription) for (const held of gaps) tellGap(held.gap, held.place);
         });
       };
-      const off = client.onSessionEvents({ appSessionId }, (batch) => {
-        // P5 O7 M8, by arrival: only a turn of the parent's own, as the key shows it (a child's slice is not)
-        if ((subscription.gapped || heldHeal !== null) && batch.events.some((event) => isTurnEvent(event) && shown(event))) liveTurnArrived();
-        subscription.batch?.();
-        if (subscription.held) subscription.held.push(batch.events);
-        else subscription.pass(provisional ? batch.events.filter((event) => !diskForm(event)) : batch.events); // tail-first
-      });
-      const offMoved = onLaunchMoved(client, appSessionId, ({ opening, rows }) => { // RW5
-        if (subscription.opening) return;
-        if (subscription.held !== null) return void (subscription.moved = true);
-        const events = opening === null ? null : launch.goesOn(opening);
-        if (events === null) reread([]);
-        else subscription.pass(withAppEvents(rows, events));
+      const off = listenToLaunch(client, { appSessionId }, {
+        events(told) {
+          if (told.how === 'whole') return; // the snapshot asks for its own
+          // P5 O7 M8, by arrival: only a turn of the parent's own, as the key shows it (a child's slice is not)
+          if ((subscription.gapped || heldHeal !== null) && told.events.some((event) => isTurnEvent(event) && shown(event))) liveTurnArrived();
+          if (told.how === 'missed') { // RW5
+            if (subscription.opening) return; // the opening on its way tells it too
+            if (subscription.held !== null) return void (subscription.moved = true);
+            const events = launch.goesOn(told.opening);
+            if (events === null) reread([]);
+            else subscription.pass(withAppEvents(told.rows, events));
+            return;
+          }
+          launch.heard(told.events); // RW5
+          subscription.batch?.();
+          if (subscription.held) subscription.held.push(told.events);
+          else subscription.pass(provisional ? told.events.filter((event) => !diskForm(event)) : told.events); // tail-first
+        },
+        readAgain() { // RW5
+          if (subscription.opening) return;
+          if (subscription.held !== null) subscription.moved = true;
+          else reread([]);
+        },
       });
       // tail-first: the follow has read the transcript through (or failed to start: a read again says so); a provisional
       // window gives way to its window
@@ -778,8 +789,17 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         } else subscription.pass([gap]);
         awaitHealing(); // P5 O7 M8
       };
+      // RW5: the places a gap was told of here: main tells it again to every view when another opens the launch
+      const toldAt = new Set<string>();
+      const isTold = ({ launchId, at }: GapPlace) => {
+        if (at === null) return false;
+        const place = `${launchId}:${at.seq}:${at.idx ?? ''}`;
+        const told = toldAt.has(place);
+        toldAt.add(place);
+        return told;
+      };
       const offGap = client.on('remote.gap', ({ appSessionId: gapped, launchId, at }) => {
-        if (gapped !== appSessionId) return;
+        if (gapped !== appSessionId || isTold({ launchId, at: at ?? null })) return;
         const sessionId = subscription.running?.sessionId ?? (bareOf(appSessionId) as string as SessionId);
         const gap = historyGapEvent(bareOf(appSessionId), `${launchId}:${Date.now()}:${++gaps}`, new Date().toISOString(), sessionId);
         const place = { launchId, at: at ?? null };
@@ -787,13 +807,12 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         else waiting.push({ gap, place }); // P5 O15 M2b: the stream's answer decides
       });
       // P5 O15 M2b: the gaps the re-read that made this subscription carries, held behind its snapshot as any gap is
-      for (const held of carried.splice(0)) tellGap(held.gap, held.place);
+      for (const held of carried.splice(0)) if (!isTold(held.place)) tellGap(held.gap, held.place);
       const offTooLarge = client.on('remote.historyTooLarge', ({ appSessionId: said, window }) => {
         if (said === appSessionId) tooLarge.add(window);
       });
       return () => {
         off();
-        offMoved();
         offFollowing();
         offChanged();
         offReleased();
@@ -820,9 +839,11 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         tooLarge.delete('newest');
         launch.forget(); // RW5
         const history = () => readHistory(subscription);
-        // RW5: one its record says nobody runs has no launch to open, and its transcript is asked for in the same turn
-        const holder = useSessions.getState().records.get(appSessionId)?.holder.kind ?? 'self';
-        const beside = holder === 'self' ? null : history();
+        // RW5: one that another process holds, or that nobody runs, has no launch to open, and its transcript is asked for
+        // in the same turn; one that ended and is still kept by its engine host, which a status says, has
+        const { records, engine } = useSessions.getState();
+        const holder = records.get(appSessionId)?.holder.kind ?? 'self';
+        const beside = holder === 'self' || (holder === 'none' && engine.has(appSessionId)) ? null : history();
         beside?.catch(() => {}); // read below, or not at all
         const opened: Awaited<ReturnType<typeof history>>[] = [];
         if (subscription !== null) subscription.opening = true;
@@ -1060,6 +1081,26 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
       for (const listener of [...resets]) listener();
     });
   };
+  // RW5: what the child did while the session's link was lost, told with its long texts cut or not told at all, is read
+  // again whole: now, or once the read under way, which can lack it, is over.
+  let reads = 0;
+  let missed = false;
+  const signalMissed = () => {
+    if (reads > 0) missed = true;
+    else signalReset();
+  };
+  const whileReading = async <T>(read: () => Promise<T>): Promise<T> => {
+    reads += 1;
+    try {
+      return await read();
+    } finally {
+      reads -= 1;
+      if (missed && reads === 0) {
+        missed = false;
+        signalReset();
+      }
+    }
+  };
   const toDisk = () => {
     decide('disk');
     signalReset();
@@ -1081,7 +1122,14 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
     subscribe(listener) {
       const subscriber: Subscriber = { listener, held: [], ended: new AbortController() };
       subscribers.add(subscriber);
-      const off = client.onSessionEvents({ appSessionId }, (batch) => receive(subscriber, batch.events));
+      const off = listenToLaunch(client, { appSessionId }, {
+        events({ how, events }) {
+          if (how === 'whole') return; // the snapshot reads the child's slice
+          if (how === 'missed' && events.some((event) => isLight(event) && (own(event) || starts(event) || finishes(event)))) signalMissed();
+          else receive(subscriber, events);
+        },
+        readAgain: signalMissed,
+      });
       const offFollow = client.on('fs.followState', (state) => {
         // Both resume and the index's live-status handling stop all session followers. The child's stopped event
         // comes after its entry was removed, unlike parent status (which can precede the index's queued unfollow).
@@ -1117,7 +1165,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
         offGap();
       };
     },
-    async snapshot() {
+    snapshot: () => whileReading(async () => {
       // A rebuild (an older page joined the disk history) answers the pager's history.
       const rebuilt = pager.takeRebuilt();
       if (rebuilt !== null) return rebuilt;
@@ -1219,7 +1267,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
           flush();
         }
       }
-    },
+    }),
     onReset(listener) {
       resets.add(listener);
       return () => resets.delete(listener);

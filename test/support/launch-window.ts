@@ -11,7 +11,7 @@ import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { LightLaunch, type LaunchPlace } from '@shared/host/light-launch';
 import type { CommandName, CommandResult, EventName, MawsBridge } from '@shared/ipc/schema';
 import type { ContentPage, OpeningAnswer } from '@shared/ipc/schema/session';
-import { onLaunchMoved, openLaunch } from '../../src/renderer/src/lane-b/open-launch';
+import { listenToLaunch, openLaunch } from '../../src/renderer/src/lane-b/open-launch';
 import { rowsOf, withAllExpanded } from '../../src/renderer/src/transcript/model/derive';
 import { applyEvents, createState, replaceEvents, type TranscriptState } from '../../src/renderer/src/transcript/model/reduce';
 import { LaunchPages, launchPages } from '../../src/renderer/src/transcript/source/launch';
@@ -81,19 +81,25 @@ export class LaunchWindow {
     pager.onRebuild(() => void this.open());
     this.pages = launchPages(pager, this.#client, app as AppSessionId);
     this.pages.onContent((events) => (this.state = replaceEvents(this.state, events)));
-    listen((name, payload) => {
-      const { appSessionId, events } = payload as { appSessionId?: string; events: SessionEvent[] };
-      if (name !== 'session.eventBatch' || appSessionId !== app) return;
-      if (this.#held !== null) this.#held.push(events);
-      else this.#draw(events);
-    });
-    onLaunchMoved(this.#client, app as AppSessionId, ({ opening }) => {
+    const missed = (opening: OpeningAnswer | null) => {
       if (this.#opening || this.opens === 0) return;
       if (this.#held !== null) return void (this.#moved = true);
       const events = opening === null ? null : this.pages.goesOn(opening);
       this.heard[events === null ? 'lost' : 'tails'] += 1;
       if (events === null) void this.open();
       else this.#draw(events);
+    };
+    const onSessionEvents = ((_interest: unknown, listener: (batch: never, from: never) => void) =>
+      listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(payload, {} as never)))) as unknown as MawsBridge['onSessionEvents'];
+    listenToLaunch({ on: this.#client.on, onSessionEvents }, { appSessionId: app as AppSessionId }, {
+      events: (told) => {
+        if (told.how === 'whole') return;
+        if (told.how === 'missed') return missed(told.opening);
+        this.pages.heard(told.events);
+        if (this.#held !== null) this.#held.push([...told.events]);
+        else this.#draw(told.events);
+      },
+      readAgain: () => missed(null),
     });
   }
 

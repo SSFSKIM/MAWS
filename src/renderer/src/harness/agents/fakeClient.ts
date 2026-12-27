@@ -15,6 +15,7 @@ import type { EventPayload } from '@shared/ipc/schema';
 import type { FsReadSpillInput, FsReadSpillOutput, SubagentEntry, WorkflowRun } from '@shared/ipc/schema/fs';
 import type { EventsSnapshot } from '@shared/ipc/schema/session';
 import type { FilesChanged } from '@shared/ipc/schema/files'; // E7
+import type { MachineRef } from '@shared/machine/ref';
 import type { PersistedTask } from '@shared/wire/store';
 import type { AgentWorkClient } from '../../tools/agents/client';
 import { fakeFileHash } from '../../tools/agents/fake-work-client'; // E7
@@ -140,8 +141,7 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
       const outcome = stopAnswers.get(taskId) ?? 'ok';
       return track(outcome === 'ok' ? Promise.resolve() : Promise.reject(new Error(FAKE_STOP_REFUSAL)));
     },
-    onLaunchLost: () => () => {},
-    onEventBatch: (appSessionId, listener) => listen(batchListeners, (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && listener(batch))),
+    onSession: (appSessionId, reader) => listen(batchListeners, (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && reader.events({ how: 'live', ...batch }, { machine: 'fake' as MachineRef }))),
     onSubagentsChanged: (listener) => listen(subagentListeners, listener),
     onWorkflowChanged: (listener) => listen(workflowListeners, listener),
     onTasksChanged: (listener) => listen(taskListeners, listener),
