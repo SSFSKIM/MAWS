@@ -109,12 +109,11 @@ describe('proven()', () => {
 });
 
 describe('after a close', () => {
-  it('tries again after 1, 2, 5 and then every 10 seconds, with a new nonce each time', () => {
-    expect(RETRY_MS).toEqual([1_000, 2_000, 5_000, 10_000]);
+  it('tries again at once, then after 1, 2, 5 and every 10 seconds, with a new nonce each time', () => {
     live();
     last().open();
     const nonces = [last().hello().nonce];
-    for (const wait of [1_000, 2_000, 5_000, 10_000, 10_000]) {
+    for (const wait of [250, 1_000, 2_000, 5_000, 10_000, 10_000]) {
       last().end(1006);
       vi.advanceTimersByTime(wait - 1);
       const before = sockets.length;

@@ -21,7 +21,7 @@ export const SHEET_PAGE_TIMING: SheetPageTiming = {
   heartbeatMs: 10_000,
   portRetryMs: 30_000,
   codeTtlMs: 300_000,
-  helloMs: 5_000,
+  helloMs: 15_000,
   pingMs: 20_000,
   silentMs: 45_000,
   lastSeenGrainMs: 3_600_000,

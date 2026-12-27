@@ -13,6 +13,7 @@ import type { MessagesAnswer, MessagesApi } from '../api';
 
 export const MESSAGES_EVERY_MS = 5_000;
 export const MARK_AFTER_MS = 600;
+export const AGAIN_MS = 1_000; // a read that did not arrive is made again after this, and said only if that one does not either
 
 export interface MessagesState {
   projects: MessagesProject[] | null;
@@ -60,6 +61,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   let wanted: Filter | null = null; // the filter the person chose for the project on screen
   let timer: ReturnType<typeof setInterval> | null = null;
   let reading = false;
+  let again: ReturnType<typeof setTimeout> | null = null; // set by the first miss, until a read arrives
   const marked = new Set<string>(); // read in this tab, whatever an answer on its way says
   let owed: { project: string; ids: Set<string> } | null = null;
   let marking: ReturnType<typeof setTimeout> | null = null;
@@ -77,6 +79,15 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   };
   const asRead = (page: MessagesPage): MessagesPage => ({ ...page, messages: page.messages.map((message) => (marked.has(message.id) ? { ...message, unread: false } : message)) });
   const trouble = (answer: Extract<MessagesAnswer<unknown>, { ok: false }>) => void (answer.why !== 'unproven' && set({ trouble: answer.why }));
+  // One miss is no trouble: a request cut off as the tab came back, or as the daemon was restarted
+  function missed(answer: Extract<MessagesAnswer<unknown>, { ok: false }>): void {
+    if (again !== null) return trouble(answer);
+    again = setTimeout(() => void read(), AGAIN_MS);
+  }
+  function arrived(): void {
+    if (again !== null) clearTimeout(again);
+    again = null;
+  }
   const on = () => live && place !== null;
 
   function tick(): void {
@@ -95,7 +106,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       while (failed.length > 0 && (await mark(failed[0]!))) failed = failed.slice(1);
       const answer = await api.messages();
       if (at !== era) return;
-      if (!answer.ok) return trouble(answer);
+      if (!answer.ok) return missed(answer);
       await took(answer.read);
     } finally {
       reading = false;
@@ -107,15 +118,16 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     set({ projects: overview.projects, trouble: null });
     const id = place?.project;
     const project = overview.projects.find((each) => each.id === id);
-    if (!id) return;
-    if (project === undefined) return set({ shown: { id, filter: 'all', messages: [], more: false, loading: false, fresh: new Set() } });
-    if (project.stamp === stamp && state.shown?.id === id) return;
+    if (!id) return arrived();
+    if (project === undefined) return arrived(), set({ shown: { id, filter: 'all', messages: [], more: false, loading: false, fresh: new Set() } });
+    if (project.stamp === stamp && state.shown?.id === id) return arrived();
     const at = era;
     const filter = state.shown?.id === id ? state.shown.filter : (wanted ?? (project.unread > 0 ? 'unread' : 'all'));
     if (state.shown?.id !== id) set({ shown: { id, filter, messages: null, more: false, loading: false, fresh: new Set() } });
     const answer = await api.project(id, { unread: filter === 'unread', before: null });
     if (at !== era || state.shown?.id !== id) return;
-    if (!answer.ok) return trouble(answer);
+    if (!answer.ok) return missed(answer);
+    arrived();
     stamp = project.stamp;
     const { shown } = state;
     const page = asRead(answer.read);
@@ -152,8 +164,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   async function mark(read: MessagesRead): Promise<boolean> {
     const at = era;
     const answer = await api.read(read);
-    if (!answer.ok) trouble(answer);
-    else if (at === era) set({ projects: answer.read.projects }); // its stamp is not taken: the project is read again at the next tick
+    if (answer.ok && at === era) set({ projects: answer.read.projects }); // its stamp is not taken: the project is read again at the next tick
     return answer.ok;
   }
 
@@ -180,6 +191,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     },
     ended() {
       live = false;
+      arrived();
       tick();
     },
     reset() {
