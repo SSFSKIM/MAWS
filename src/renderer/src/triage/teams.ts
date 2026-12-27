@@ -1,5 +1,5 @@
 // Which sessions work for which (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Words"). Pure, over how each
-// session stands by its own facts (./places.ts), who started whom (sminos's word, src/renderer/src/fleet/store.ts) and
+// session stands by its own facts (./places.ts), who started whom (sminos's word, src/renderer/src/fleet-page/store.ts) and
 // where the person put a session by hand, which holds over that.
 //
 // A session's lead is the last one a climb from it reaches, one spawner at a time, while each may lead: a row of the

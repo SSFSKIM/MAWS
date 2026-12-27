@@ -6,7 +6,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { PersonFacts } from '@shared/triage/facts';
 import { digest, item, project, record } from '../../../../test/support/builders';
 import { at } from '../../../../test/support/machine';
-import { useFleet } from '../fleet/store';
+import { useFleet } from '../fleet-page/store';
 import { useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';

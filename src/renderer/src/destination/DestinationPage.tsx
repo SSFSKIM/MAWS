@@ -1,5 +1,5 @@
 // The page (UX wave U7b, O-40; docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M5 and
-// Interfaces §F and §H): Customize, Projects, the Artifacts library or the Inbox, drawn beside the sidebar over the main area and
+// Interfaces §F and §H): Customize, Projects, the Artifacts library or the Fleet page, drawn beside the sidebar over the main area and
 // the side column's place, as a grid item of the shell. It decides the size of nothing: what it covers stays mounted at
 // its box, invisible and inert (the shell's, decision 2), and its name and Back are the title bar's.
 //
@@ -18,7 +18,7 @@ import { focusPaneElement, paneDomId } from '../main/pane-dom';
 import { leavePage } from '../projects/open';
 import { ProjectsView } from '../projects/ProjectsView';
 import { PullsPage } from '../pulls/PullsPage';
-import { InboxPage } from '../inbox/InboxPage';
+import { FleetPage } from '../fleet-page/FleetPage';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { escapeTaker, leaveField } from './escape';
@@ -121,7 +121,7 @@ export function PageBody({ destination }: { destination: Destination }) {
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;
     case 'taskBoard':
-      // the Inbox, which took the board's page in: at the task the page carries, or its list; a choice of another keeps it mounted
-      return <InboxPage task={destination.task} machine={destination.machine} />;
+      // the Fleet page, which took the Inbox's place and the board's: at the task the address carries, or as it was left
+      return <FleetPage task={destination.task} machine={destination.machine} />;
   }
 }

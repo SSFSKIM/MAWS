@@ -48,8 +48,8 @@ import { connectElsewhere } from './shell/elsewhere';
 import { registerArtifactRemoval } from './shell/unsaved';
 import { SnoozeMenuHost } from './triage/SnoozeMenu';
 import { connectTriage } from './triage/store';
-import { connectFleet } from './fleet/store';
-import { useFleetView } from './fleet/view';
+import { connectFleet } from './fleet-page/store';
+import { useFleetView } from './fleet-page/view';
 import { connectTakeHidden } from './sidebar/take-hidden';
 import { useSidebarView } from './sidebar/view';
 import { connectTranscript } from './transcript/shell'; // C6

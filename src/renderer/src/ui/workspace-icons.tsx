@@ -19,10 +19,13 @@ export const TasksIcon = (props: MarkSize) => (
     <path d="m6.7 9.3 2.95 3 7.55-7.85" strokeWidth="1.85" />
   </Mark>
 );
-export const InboxIcon = (props: MarkSize) => (
+// Projects' blocks, in columns
+export const FleetIcon = (props: MarkSize) => (
   <Mark {...props}>
-    <path d="m2.6 11.4 2-6.3a1.6 1.6 0 0 1 1.5-1.1h7.8a1.6 1.6 0 0 1 1.5 1.1l2 6.3v3.2a1.8 1.8 0 0 1-1.8 1.8H4.4a1.8 1.8 0 0 1-1.8-1.8z" />
-    <path d="M2.9 11.4h3.5l1.2 2.2h4.8l1.2-2.2h3.5" />
+    <rect x="2.4" y="2.8" width="6.6" height="9" rx="1.7" fill="currentColor" fillOpacity=".15" />
+    <rect x="2.4" y="14" width="6.6" height="3.4" rx="1.4" />
+    <rect x="11.6" y="2.8" width="6" height="4.6" rx="1.7" />
+    <rect x="11.6" y="9.6" width="6" height="7.8" rx="1.7" />
   </Mark>
 );
 // A case, and no folder: Files and a project's row in the sidebar are folders

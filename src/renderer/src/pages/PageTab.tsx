@@ -1,7 +1,7 @@
 // The one tool that draws a page of the sidebar as a tab: a declaration for each page (`pageTools`), the same body for all.
 // The tab holds the page's address and how it was left (`place.ts`), stores both for the next start, and keeps where it was
 // scrolled while it is behind another tab, when it has no body. What stands in the title bar over the page, the way back
-// from a project's list, stands over the tab's body here; the Inbox has its own way back from a task's card.
+// from a project's list, stands over the tab's body here; the Fleet page has its own bar and ways back.
 //
 // While the same page is open beside the sidebar, which covers the tab, only that one is drawn: each keeps its own state,
 // and what one page may have open once (a sheet, the board's reads) is open once.
@@ -15,13 +15,13 @@ import { ProjectTitle } from '../projects/ProjectTitle';
 import { PullIcon } from '../pulls/icons';
 import { useLayout } from '../stores/layout';
 import type { GroupKey } from '../triage/places';
-import { ArtifactsIcon, CustomizeIcon, InboxIcon, ProjectsIcon } from '../ui/workspace-icons';
-import { inboxBack } from '../inbox/back';
+import { ArtifactsIcon, CustomizeIcon, FleetIcon, ProjectsIcon } from '../ui/workspace-icons';
+import { fleetBack, fleetLeftOf } from '../fleet-page/left';
 import { PAGES } from './copy';
 import { PAGE_KINDS, pageToolId, START, type PageOpen } from './open';
 import { holdPage, letPageGo, likeThePage, PagePlaceContext, type PageKind, type PagePlace } from './place';
 
-const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: InboxIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon };
+const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: FleetIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon };
 
 interface PageTabState {
   id: string;
@@ -104,7 +104,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
     if (taker === 'own') return;
     if (taker === 'field') event.currentTarget.focus({ preventScroll: true });
     else if (back !== null) place.go(back);
-    else if (!inboxBack(event.currentTarget)) return;
+    else if (!fleetBack(fleetLeftOf(state.id))) return;
     event.preventDefault();
   };
   return (

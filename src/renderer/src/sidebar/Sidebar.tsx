@@ -43,7 +43,7 @@ import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
 import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, selectRowRecords, useSessions } from '../stores/sessions';
-import { InboxRow } from '../inbox/InboxRow';
+import { FleetRow } from '../fleet-page/FleetRow';
 import { NO_PROJECT_WORDS } from '../triage/copy';
 import { countsOf, nextWake, placements, type PlacementKey } from '../triage/groups';
 import { CHATS, type GroupKey, type Listing } from '../triage/places';
@@ -57,7 +57,7 @@ import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, 
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
 import { useDrafts } from './drafts';
-import { foldTeam, useFleetView } from '../fleet/view';
+import { foldTeam, useFleetView } from '../fleet-page/view';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
@@ -688,7 +688,7 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
     {!searching && (
       <>
         <NewChatRow />
-        <InboxRow />
+        <FleetRow />
         <DestinationRow kind="projects" />
         <DestinationRow kind="pulls" />
         <ArtifactsRow />

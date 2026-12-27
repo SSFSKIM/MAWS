@@ -19,7 +19,7 @@ import { isTemporaryFolder } from '@shared/machine/temporary-folder';
 import { coversOf, isScript, placeInputOf, placeOf, type Placed, type PlaceInput } from '@shared/triage/place';
 import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
-import { kinOf, useFleet, type FleetState } from '../fleet/store';
+import { kinOf, useFleet, type FleetState } from '../fleet-page/store';
 import { ipc } from '../ipc/client';
 import { issuedAt, lastActivity, seenAt } from '../overview/derive';
 import { isInBackground, listedStateOf } from '../sessions/listed-state';

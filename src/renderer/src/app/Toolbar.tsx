@@ -27,6 +27,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
+import { FleetBar } from '../fleet-page/FleetBar';
 import { PageAsTab } from '../pages/ways';
 import { ProjectTitle } from '../projects/ProjectTitle';
 import type { GroupKey } from '../triage/places';
@@ -93,7 +94,7 @@ export function Toolbar() {
         style={{ width: leading }}
       >
         <div className="flex items-center gap-1">
-          <IconButton label="Toggle sidebar" action="sidebar.toggle" pressed={geometry.sidebarAside ? overlay : !sidebar.collapsed} onClick={() => runAction('sidebar.toggle')}>
+          <IconButton label="Toggle sidebar" action="sidebar.toggle" pressed={geometry.sidebarAside ? overlay : geometry.sidebar > 0} onClick={() => runAction('sidebar.toggle')}>
             <SidebarIcon />
           </IconButton>
           <IconButton
@@ -135,6 +136,16 @@ export function Toolbar() {
 function PageTitle({ destination }: { destination: Destination }) {
   if (destination.kind === 'projects' && destination.project !== undefined) return <ProjectTitle project={destination.project as GroupKey} headingId={PAGE_TITLE_ID} />;
   const name = DESTINATION.names[destination.kind];
+  if (destination.kind === 'taskBoard') {
+    return (
+      <div data-page-title className="flex min-w-0 flex-1 items-center gap-1">
+        <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
+          <ChevronLeftIcon />
+        </NamedGlyph>
+        <FleetBar at={destination} headingId={PAGE_TITLE_ID} />
+      </div>
+    );
+  }
   return (
     <div data-page-title className="flex min-w-0 shrink items-center gap-1 pr-2">
       <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>

@@ -714,7 +714,7 @@ export const SIDEBAR_VIEW_DEFAULT: SidebarView = { version: 1, view: 'attention'
 // The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "The page"). `columns`: the blocks as they stand,
 // a list of columns for each number of columns the page was as wide as, so a window made narrow and wide again finds its
 // own; `folded`, the blocks folded to their heads; `open`, a block's lists that are open besides the two that always are;
-// the teams open in the sidebar and on the page, by their leads. Written by `fleet/view.ts`.
+// the teams open in the sidebar and on the page, by their leads. Written by `fleet-page/view.ts`.
 export const FleetViewSchema = z.strictObject({
   version: z.literal(1),
   columns: z.record(z.string(), z.array(z.array(z.string()))),

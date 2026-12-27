@@ -17,7 +17,7 @@ import { EMPTY_REGISTRY } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
 import { useSidebarView } from '../sidebar/view';
 import { resetPlaces } from '../triage/places'; // the attention sidebar
-import { useFleet } from '../fleet/store'; // the Fleet page
+import { useFleet } from '../fleet-page/store'; // the Fleet page
 import { useShownHolds } from '../triage/shown';
 import { useTriage } from '../triage/store';
 import { TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';

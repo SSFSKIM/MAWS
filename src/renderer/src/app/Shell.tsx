@@ -24,7 +24,7 @@ import { OverviewHost } from '../destination/OverviewHost';
 import { SettingsDialog } from '../destination/SettingsDialog';
 import { COLLAPSE_THRESHOLD_PX, SIDEBAR_BOUNDS } from './regions';
 import { CARD_COLUMN_WIDTH } from './shell-geometry';
-import { useCardColumn, useShellGeometry, useShellView } from './shell-view';
+import { toggleSidebar, useCardColumn, useShellGeometry, useShellView } from './shell-view';
 import { Resizer } from './Resizer';
 import { connectSelectAll } from './select-all';
 import { ToastHost } from './ToastHost';
@@ -112,7 +112,7 @@ function SidebarRegion() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><Sidebar /></div>
       <ShownProvider shown={!hidden}><PullMarks /></ShownProvider>
       {!hidden && !floating && <Resizer label="Resize sidebar" controls={SIDEBAR_REGION_ID} value={width} min={SIDEBAR_BOUNDS.min} max={SIDEBAR_BOUNDS.max} defaultValue={240} collapseThreshold={COLLAPSE_THRESHOLD_PX} restoreValue={persisted}
-        onChange={(next) => setSidebar({ width: next })} onCollapse={(restore) => setSidebar({ collapsed: true, width: restore })} className="absolute inset-y-0 -right-0.75" />}
+        onChange={(next) => setSidebar({ width: next })} onCollapse={(restore) => (useLayout.getState().destination?.kind === 'taskBoard' ? (setSidebar({ width: restore }), toggleSidebar()) : setSidebar({ collapsed: true, width: restore }))} className="absolute inset-y-0 -right-0.75" />}
     </section>
   );
 }

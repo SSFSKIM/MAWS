@@ -3,7 +3,7 @@
 // own, whose team it is in.
 import type { AppSessionId } from '@shared/graph/ids';
 import { useWhileShown, readable } from '../app/shown';
-import { useTeamUnread } from '../fleet/roster';
+import { useTeamUnread } from '../fleet-page/roster';
 import { useSessions } from '../stores/sessions';
 import { ChevronDownIcon } from '../ui/icons';
 import { titleOf } from '../triage/copy';
