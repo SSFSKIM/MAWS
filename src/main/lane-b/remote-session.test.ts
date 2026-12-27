@@ -10,7 +10,7 @@ import { humanTurn, item, record, status } from '../../../test/support/builders'
 import { deliver, FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import { READ_REFUSED } from '@shared/org/reader';
 import type { CallResult } from '../machines/remote/link';
-import { RemoteSession, type KeptApp } from './remote-session';
+import { RemoteSession, type KeptApp, type ReadHistory } from './remote-session';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -880,6 +880,24 @@ describe('the launch held here', () => {
       expect(l.of('remote.view').at(-1)).toMatchObject({ view: { reason: 'not-running' } });
       expect((l.of('remote.view').at(-1) as { view: object }).view).not.toHaveProperty('kept');
       expect(await l.session.open(), 'its transcript is read').toBe(false);
+    });
+
+    it('has its windows read a transcript again that they drew as it was kept, once a run of it began, whether its stream brings the launch or not', async () => {
+      for (const opening of [{ launchId: 'L2', events: [], light: [], lastSeq: 1, lastIdx: 0, lightThrough: null }, undefined]) {
+        const first = light();
+        first.session.start();
+        first.link.open()[0]!.sink.ended('unavailable', 'not-running');
+        await vi.advanceTimersByTimeAsync(0);
+        first.session.read({ events: { events: [said(1)], lastSeq: 0, complete: true } as unknown as ReadHistory['events'], bytes: 100 });
+        const l = await back(first);
+        expect(await l.session.open()).toBe(false);
+        expect(l.session.keptHistory?.events?.events).toHaveLength(1);
+        const sub = l.link.open()[0]!;
+        sub.sink.subbed('snapshot', { epoch: 'L2', seq: 1, idx: 0 });
+        sub.sink.snapshot({ epoch: 'L2', seq: 1, idx: 0 }, { ...state([]), status: statusOf('L2'), opening });
+        expect(l.of('session.opened')).toMatchObject([{ opening: null }]);
+        expect(l.session.keptHistory).toBeNull();
+      }
     });
 
     it('keeps nothing of a session the person may not open any more, nor of one it never read', async () => {

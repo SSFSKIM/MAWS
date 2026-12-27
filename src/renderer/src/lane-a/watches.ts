@@ -47,6 +47,7 @@ import type { Job } from 'desk-hub/protocol';
 import type { LaneAAgent } from '@shared/lane-a/agents';
 import { forgetLaneAContext, laneAAgentsWatchEnded, laneAJobsWatchEnded, laneARunningModel, noteLaneAAgents, noteLaneAJobs, noteLaneAReading, noteLaneAUsage, useLaneA, type LaneAUsage } from '../stores/lane-a';
 import { learnReaderGrade, readerGradeOf, useReader } from '../sessions/share/reader';
+import { useTranscriptStore } from '../stores/transcript';
 import { accessGone } from '../lane-b/access';
 import { noteWatch } from '../lane-b/remote-session';
 import { isRemoteLaneA } from './remote-session';
@@ -160,6 +161,7 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
     // board 525: another member's session the member can't read: let go, and asked again only once that is forgotten
     if (entry.watch !== null) void entry.client.invoke('laneA.unwatch', { appSessionId, watch: entry.watch });
     end(appSessionId, entry, 'grade');
+    for (const key of [appSessionId, ...Object.keys(useTranscriptStore.getState().entries).filter((key) => key.startsWith(`${appSessionId}:`))]) useTranscriptStore.getState().drop(key); // RW5: nor is what was read of it before
   } else if ('resumed' in payload) {
     tell(entry, { kind: 'resumed' }); // the replay log stands: nothing was lost
   } else if ('paused' in payload && !session) {

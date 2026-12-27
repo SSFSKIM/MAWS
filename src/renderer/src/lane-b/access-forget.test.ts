@@ -30,7 +30,8 @@ describe('what this window keeps of a session no tab of it shows', () => {
     expect(held()).toBe(false);
     await attach();
     detach();
-    forgetMoved(before, new Map([listed(OTHER_MACHINE, ['you'])]));
+    forgetMoved(before, new Map()); // a while without it
+    forgetMoved(new Map(), new Map([listed(OTHER_MACHINE, ['you'])]));
     expect(held()).toBe(false);
   });
 });

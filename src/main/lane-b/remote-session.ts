@@ -249,7 +249,7 @@ type Op = { command: OperationCommand; state: 'waiting' | 'completed' | 'lost'; 
 
 export class RemoteSession {
   readonly state: RemoteSessionState;
-  readonly #deps: RemoteSessionDeps;
+  readonly #deps: Omit<RemoteSessionDeps, 'kept' | 'seen'>;
   #running = false;
   /** The current subscription's, or record read's: a callback of an earlier one is ignored. */
   #token: object = {};
@@ -318,18 +318,25 @@ export class RemoteSession {
   /** RW5: what was asked with the opening, for the first window that wants it. */
   #recent: (() => Promise<CommandResult<CommandName>>) | null = null;
 
-  constructor(deps: RemoteSessionDeps) {
-    this.#deps = deps;
+  constructor({ kept = null, seen = false, ...deps }: RemoteSessionDeps) {
+    this.#deps = deps; // without what was kept, which goes with what is made of it
     const first = () => deps.shown?.() === true;
     this.#retry = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
-    this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()), held: deps.kept != null || deps.seen === true });
+    this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()), held: kept !== null || seen });
     this.state = { machine: deps.machine, app: deps.app, status: null, record: null, stream: 'opening', launch: null, sends: 0, ended: null };
-    this.#returned = deps.seen === true;
-    if (deps.kept == null) return;
-    const { record, launch, rows, cursor, history } = deps.kept;
+    if (seen || kept !== null) this.comeBack(kept);
+  }
+
+  /** The session was let go here before, and is opened again (`start` follows): from what was kept of it, where anything was. */
+  comeBack(kept: KeptApp | null): void {
+    this.#returned = true;
+    this.state.status = null;
+    this.#lastParts = {};
+    if (kept === null) return;
+    const { record, launch, rows, cursor, history } = kept;
     this.state.record = record;
     this.state.launch = launch?.launchId ?? null;
-    [this.#held, this.#rows, this.#cursor, this.#history, this.#returned] = [launch, rows, cursor, history, true];
+    [this.#held, this.#rows, this.#cursor, this.#history] = [launch, rows, cursor, history];
   }
 
   /** What is worth keeping of the session as it is let go, and about what it weighs; null where nothing of it was read here, or this person may see it no more. */
@@ -341,7 +348,7 @@ export class RemoteSession {
     const history = launch === null ? this.#history : null;
     if (launch === null && (history?.events ?? null) === null) return null;
     const value: KeptApp = { record, launch, rows: launch === null ? [] : this.#rows, cursor: launch === null ? null : (this.#sub?.cursor() ?? this.#cursor), history };
-    return { value, bytes: (launch?.launch.weight ?? 0) + 2 * JSON.stringify([record, value.rows]).length + 2 * (history?.bytes ?? 0) };
+    return { value, bytes: (launch?.launch.weight ?? 0) + 2 * JSON.stringify([record, value.rows, history?.app]).length + 2 * (history?.bytes ?? 0) };
   }
 
   /** The window read the session's transcript: what it was given, or what was kept of it, before the machine says how the session stands. */
@@ -889,6 +896,7 @@ export class RemoteSession {
     launch.push(opened, lightThrough);
     this.#held = { launchId, launch, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
     this.#plain = false;
+    this.#history = null;
     if (this.#yield(true)) return false;
     let follows = true;
     if (this.#windows === 'here' && (since !== null || held === null || (held.over && this.#unbroken))) {
@@ -997,7 +1005,9 @@ export class RemoteSession {
   #withoutOpening(): void {
     this.#plain = true;
     this.#recent = null;
-    if (this.#held !== null && this.#windows === 'here') {
+    const drawn = this.#held !== null ? this.#windows === 'here' : this.#returned && this.#history !== null && this.#windows !== 'nothing';
+    this.#history = null; // a run of it began since: nothing of that goes on from a transcript as it was kept
+    if (drawn) {
       this.#sayAskAgain();
       this.#windows = 'unsure';
     }

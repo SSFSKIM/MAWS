@@ -51,6 +51,8 @@ export const forgetSessionContent = (appSessionId: AppSessionId, shell: Shell): 
 export const forgetMachineContent = (machine: MachineRef, shell: Shell): void =>
   forget(`"${machine}`, machine, (id) => isAddress(id) && machineOf(id) === machine, machineGone(useMachines.getState(), useHubAccess.getState().standing, machine) ?? '', shell);
 
+/** RW5: whose each session was that this window keeps something of, as the lists last said: they can lack one for a while. */
+let ownersOf = new Map<AppSessionId, string>();
 /**
  * RW5: what this window keeps of a session no tab of it shows goes once the machines' lists give it another owner, or have
  * it on another machine and not there; main lets its own go by the same (src/main/sessions/kept.ts).
@@ -58,12 +60,17 @@ export const forgetMachineContent = (machine: MachineRef, shell: Shell): void =>
 export function forgetMoved(before: ReadonlyMap<AppSessionId, ListedSession>, after: ReadonlyMap<AppSessionId, ListedSession>): void {
   const transcripts = useTranscriptStore.getState();
   const listed = new Set([...after.values()].map((row) => row.session));
+  const ownersIn = (rows: ReadonlyMap<AppSessionId, ListedSession>, id: AppSessionId) => rows.get(id)?.owners.toSorted().join(' ');
+  const owners = new Map<AppSessionId, string>();
   for (const key of Object.keys(transcripts.entries)) {
     const id = key.split(':')[0] as AppSessionId;
-    if (!isAddress(id) || machineOf(id) === ipc.localMachine || transcripts.attached(key)) continue;
-    const [was, now] = [before.get(id), after.get(id)];
-    if (now === undefined ? listed.has(bareOf(id)) : was !== undefined && was.owners.toSorted().join(' ') !== now.owners.toSorted().join(' ')) transcripts.drop(key);
+    if (!isAddress(id) || machineOf(id) === ipc.localMachine) continue;
+    const [was, now] = [ownersIn(before, id) ?? ownersOf.get(id), ownersIn(after, id)];
+    const gone = now === undefined ? listed.has(bareOf(id)) : was !== undefined && was !== now;
+    if (gone && !transcripts.attached(key)) transcripts.drop(key);
+    else if ((now ?? was) !== undefined) owners.set(id, (now ?? was)!);
   }
+  ownersOf = owners;
 }
 
 /** Another member signed in on this Mac: what the one before wrote for sessions of other machines, and never sent, is not theirs to find. */

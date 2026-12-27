@@ -7,8 +7,8 @@ import { createKeptSessions, type KeptSessionsDeps } from './kept';
 
 function lab(over: Partial<KeptSessionsDeps> = {}) {
   let link: RemoteLink = new FakeLink();
-  const kept = createKeptSessions({ remote: (machine: MachineRef) => (machine === MINI ? link : null), sessions: 3, bytes: 100, ...over });
-  return { kept, link: link as FakeLink, relink: () => (link = new FakeLink()) };
+  const all = createKeptSessions({ remote: (machine: MachineRef) => (machine === MINI ? link : null), sessions: 3, bytes: 100, ...over });
+  return { all, kept: all.of('B'), link: link as FakeLink, relink: () => (link = new FakeLink()) };
 }
 const held = ({ kept, link }: ReturnType<typeof lab>, ids: string) => [...ids].filter((id) => kept.look(link, id) !== null).join('');
 
@@ -22,7 +22,7 @@ describe('what is kept of a session', () => {
     const bytes = lab({ sessions: 30 });
     for (const id of 'abcdef') bytes.kept.put(bytes.link, id, { id }, 25);
     bytes.kept.put(bytes.link, 'g', {}, 26); // a quarter of all is the most one may weigh
-    expect([held(bytes, 'abcdefg'), bytes.kept.size()]).toEqual(['cdef', { sessions: 4, bytes: 100 }]);
+    expect([held(bytes, 'abcdefg'), bytes.all.size()]).toEqual(['cdef', { sessions: 4, bytes: 100 }]);
   });
 
   it('goes with the link it came over, with access to it, with another owner, and with its machine’s having it no more', () => {
@@ -34,10 +34,22 @@ describe('what is kept of a session', () => {
     owners.set('b', 'ben');
     moved = 'c';
     expect(held(l, 'abc')).toBe('a');
-    l.kept.refresh();
-    expect(l.kept.size().sessions).toBe(1);
+    l.all.refresh();
+    expect(l.all.size().sessions).toBe(1);
     expect(l.kept.seen(l.link, 'b'), 'a window may still draw it').toBe(true);
     l.relink();
     expect(held(l, 'a')).toBe('');
+  });
+
+  it('is one lane’s alone, and the first owner the lists name is whose it was', () => {
+    let owner: string | undefined;
+    const l = lab({ ownerOf: () => owner });
+    l.kept.put(l.link, 'a', { id: 'a' }, 10);
+    const terminal = l.all.of('A');
+    expect([terminal.seen(l.link, 'a'), terminal.take(l.link, 'a'), held(l, 'a')]).toEqual([false, null, 'a']);
+    for (const [now, still] of [['ana', 'a'], [undefined, 'a'], ['ben', '']] as const) {
+      owner = now;
+      expect(held(l, 'a')).toBe(still);
+    }
   });
 });

@@ -23,6 +23,13 @@ export const KEPT_SESSIONS = 30;
 export const KEPT_BYTES = 32 * 1024 * 1024;
 
 export interface KeptSessions {
+  /** One lane's: each keeps values of its own shape, and a listing can change the lane a tab's session is taken for. */
+  of(lane: 'A' | 'B'): KeptLane;
+  /** The machines' lists changed. */
+  refresh(): void;
+  size(): { sessions: number; bytes: number };
+}
+export interface KeptLane {
   put(link: RemoteLink, session: string, value: object, bytes: number): void;
   /** What was kept of the session as this link gave it, which is kept no more; null for nothing. */
   take(link: RemoteLink, session: string): object | null;
@@ -30,9 +37,6 @@ export interface KeptSessions {
   seen(link: RemoteLink, session: string): boolean;
   /** `take`'s, left where it is. */
   look(link: RemoteLink, session: string): object | null;
-  /** The machines' lists changed. */
-  refresh(): void;
-  size(): { sessions: number; bytes: number };
 }
 
 export interface KeptSessionsDeps {
@@ -53,21 +57,22 @@ export function createKeptSessions(deps: KeptSessionsDeps): KeptSessions {
   const kept = new Map<string, Kept>(); // the one let go longest ago first
   const seen = new WeakMap<RemoteLink, Set<string>>();
   let total = 0;
-  const keyOf = (machine: MachineRef, session: string) => `${machine}/${session}`;
 
   function drop(key: string): void {
     total -= kept.get(key)?.bytes ?? 0;
     kept.delete(key);
   }
 
-  function stands({ link, session, owner }: Kept): boolean {
+  function stands(entry: Kept): boolean {
+    const { link, session } = entry;
     if (deps.remote(link.machine) !== link || ownerOf(link).barred(session) || deps.movedFrom?.(link.machine, session) === true) return false;
     const now = deps.ownerOf?.(link.machine, session);
-    return owner === undefined || now === undefined || now === owner;
+    entry.owner ??= now; // the lists can lack a session for a while, and say it is another's after
+    return now === undefined || now === entry.owner;
   }
 
-  function look(link: RemoteLink, session: string): Kept | null {
-    const entry = kept.get(keyOf(link.machine, session));
+  function look(key: string, link: RemoteLink): Kept | null {
+    const entry = kept.get(key);
     return entry?.link === link && stands(entry) ? entry : null;
   }
 
@@ -75,34 +80,37 @@ export function createKeptSessions(deps: KeptSessionsDeps): KeptSessions {
     for (const [key, entry] of [...kept]) if (!stands(entry)) drop(key);
   }
 
-  return {
-    put(link, session, value, bytes) {
-      const key = keyOf(link.machine, session);
-      drop(key);
-      let before = seen.get(link);
-      if (before === undefined) {
-        seen.set(link, (before = new Set()));
-        ownerOf(link).onBarred(refresh);
-        link.onState(refresh);
-      }
-      before.add(session);
-      const entry: Kept = { link, session, value, bytes, owner: deps.ownerOf?.(link.machine, session) };
-      if (bytes > most.bytes / 4 || !stands(entry)) return;
-      kept.set(key, entry);
-      total += bytes;
-      for (const oldest of kept.keys()) {
-        if (kept.size <= most.sessions && total <= most.bytes) break;
-        drop(oldest);
-      }
-    },
-    take(link, session) {
-      const entry = look(link, session);
-      drop(keyOf(link.machine, session));
-      return entry?.value ?? null;
-    },
-    seen: (link, session) => seen.get(link)?.has(session) === true,
-    look: (link, session) => look(link, session)?.value ?? null,
-    refresh,
-    size: () => ({ sessions: kept.size, bytes: total }),
+  const lane = (name: 'A' | 'B'): KeptLane => {
+    const keyOf = (link: RemoteLink, session: string) => `${name}/${link.machine}/${session}`;
+    return {
+      put(link, session, value, bytes) {
+        const key = keyOf(link, session);
+        drop(key);
+        let before = seen.get(link);
+        if (before === undefined) {
+          seen.set(link, (before = new Set()));
+          ownerOf(link).onBarred(refresh);
+          link.onState(refresh);
+        }
+        before.add(key);
+        const entry: Kept = { link, session, value, bytes, owner: deps.ownerOf?.(link.machine, session) };
+        if (bytes > most.bytes / 4 || !stands(entry)) return;
+        kept.set(key, entry);
+        total += bytes;
+        for (const oldest of kept.keys()) {
+          if (kept.size <= most.sessions && total <= most.bytes) break;
+          drop(oldest);
+        }
+      },
+      take(link, session) {
+        const key = keyOf(link, session);
+        const entry = look(key, link);
+        drop(key);
+        return entry?.value ?? null;
+      },
+      seen: (link, session) => seen.get(link)?.has(keyOf(link, session)) === true,
+      look: (link, session) => look(keyOf(link, session), link)?.value ?? null,
+    };
   };
+  return { of: lane, refresh, size: () => ({ sessions: kept.size, bytes: total }) };
 }

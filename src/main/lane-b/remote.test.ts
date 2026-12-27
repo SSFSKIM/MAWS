@@ -668,6 +668,26 @@ describe('session.events', () => {
     expect(reads(), 'what the machine has now').toBe(before + 1);
   });
 
+  it('gives a session that a send still out kept the lane of as any it comes back to: last known, its old status forgotten', async () => {
+    const l = lab({ kept: true });
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    sub!.sink.subbed('snapshot', { epoch: 'L1', seq: 3, idx: 0 });
+    sub!.sink.snapshot({ epoch: 'L1', seq: 3, idx: 0 }, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    sub!.sink.ready?.({ epoch: 'L1', seq: 3, idx: 0 }, []);
+    void l.cmd('session.send', { appSessionId: APP, content: 'hi' });
+    await vi.advanceTimersByTimeAsync(0);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(l.link.open()).toEqual([]);
+    l.setTabs(APP);
+    expect(await l.cmd('session.open', { appSessionId: APP })).toEqual({ ok: true, value: { opened: true } });
+    expect(l.of('session.opened').at(-1)).toMatchObject({ lastKnown: true, opening: { launchId: 'L1' } });
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'last-known', kept: true } });
+    expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
+  });
+
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);

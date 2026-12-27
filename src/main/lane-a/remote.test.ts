@@ -6,6 +6,7 @@ import type { LaneAState } from '@shared/ipc/schema/lane-a';
 import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { FakeLink } from '../../../test/lane-b/fake-link';
 import type { RemoteLink, SubscriptionSink } from '../machines/remote/link';
+import { createKeptSessions } from '../sessions/kept';
 import { createRemoteLaneA } from './remote';
 
 const S = 'la-1';
@@ -161,6 +162,29 @@ it('ends every watch of a session whose access was taken away, and answers no mo
   link.end('closed'); // the machine left the roster: a link made again says anew
   lane.refresh();
   expect(said.slice(-2)).toEqual(['ended removed', 'view none']);
+  lane.stop();
+});
+
+// RW5: another member's session that they no longer let this person read: its window lets it go at the refusal
+it('gives what was kept of a session to one more window, and to none after its machine refused that one', async () => {
+  const link = new FakeLink();
+  link.peers = ['rl2.ready-mark'];
+  const messages: unknown[] = [];
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, kept: createKeptSessions({ remote: () => link }), emit: (_machine, name, payload) => void (name === 'laneA.plane' && messages.push(...((payload as { messages?: unknown[] }).messages ?? []))) });
+  const ctx = { client: { id: 'w1', onGone: () => () => {} } } as never;
+  const watch = async () => ((await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx)) as unknown as { value: { watch: string } }).value.watch;
+  const first = await watch();
+  link.open()[0].sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+  link.open()[0].sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+  await lane.dispatch(link, 'laneA.unwatch', { appSessionId: S, watch: first }, ctx);
+  messages.length = 0;
+  const second = await watch();
+  expect(messages).toMatchObject([{ body: { kept: true } }]);
+  link.open()[0].sink.ended('grade');
+  await lane.dispatch(link, 'laneA.unwatch', { appSessionId: S, watch: second }, ctx);
+  messages.length = 0;
+  await watch();
+  expect(messages).toEqual([]);
   lane.stop();
 });
 

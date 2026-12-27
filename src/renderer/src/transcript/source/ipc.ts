@@ -24,7 +24,7 @@ import type { Spill, TurnId } from '../model/rows';
 import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
-import { remoteLaneBStateOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
+import { remoteLaneBStateOf, remoteViewOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
 import { listenToLaunch, openLaunch } from '../../lane-b/open-launch'; // RW5
 import { launchPages } from './launch'; // RW5
 import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
@@ -178,7 +178,8 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
 const generationOf = (machine: MachineRef) => useMachines.getState().machines.get(machine)?.generation ?? 0;
 
 async function askedOfMachine<N extends CommandName>(appSessionId: AppSessionId, machine: MachineRef, watch: KnownWatch | null, read: () => Promise<CommandResult<N>>): Promise<CommandResult<N>> {
-  const down = () => selectOffline(useMachines.getState(), machine);
+  // RW5: what main kept of the session it answers itself, whether the machine is there or not
+  const down = () => selectOffline(useMachines.getState(), machine) && remoteViewOf(appSessionId)?.kept !== true;
   const asked = generationOf(machine);
   const result: CommandResult<N> | null = down() ? null : await read(); // null: what the manager would answer, with no read the link holds
   if (result !== null && (result.ok || !unreachable(result) || watch?.ended.signal.aborted)) return result;

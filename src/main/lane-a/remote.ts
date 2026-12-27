@@ -203,6 +203,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   let sendSeq = 0;
   let readSeq = 0;
   const writer = `remote/${deps.local}`;
+  const keptA = deps.kept?.of('A'); // RW5
 
   const emitPlane = (s: Session, payload: Fields) => deps.emit(s.machine, 'laneA.plane', { appSessionId: s.id as AppSessionId, ...payload } as EventPayload<'laneA.plane'>);
 
@@ -408,8 +409,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
     const owner = ownerOf(s.link);
     const first = () => deps.shown?.(s.machine, s.id) === true;
-    const returned = agentId === null && s.watches.size === 0 && deps.kept?.seen(s.link, s.id) === true; // RW5
-    const given = returned ? ((deps.kept?.take(s.link, s.id) ?? null) as Watch['given']) : null;
+    const returned = agentId === null && s.watches.size === 0 && keptA?.seen(s.link, s.id) === true; // RW5
+    const given = returned ? ((keptA?.take(s.link, s.id) ?? null) as Watch['given']) : null;
     const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s), held: returned }), drew: new KeptView(), given, returned, retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
     if (given !== null) {
@@ -516,8 +517,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (w.ended) return;
     w.ended = true;
     // RW5: let go by its window, the last of the session's
-    const kept = reason === null && w.agentId === null && ![...s.watches.values()].some((other) => other !== w && other.agentId === null) ? (w.drew.kept() ?? w.given) : null;
-    if (kept !== null) deps.kept?.put(s.link, s.id, kept, 2 * kept.message.length);
+    const refused = w.paused === 'grade'; // it may not be this person's to read any more: what was kept of it isn't kept on
+    const kept = reason === null && !refused && w.agentId === null && ![...s.watches.values()].some((other) => other !== w && other.agentId === null) ? (w.drew.kept() ?? w.given) : null;
+    if (kept !== null) keptA?.put(s.link, s.id, kept, 2 * kept.message.length);
     w.token = {};
     w.view.close();
     w.sub?.close();

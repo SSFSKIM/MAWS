@@ -27,9 +27,9 @@ export function remoteStandingOf(appSessionId: AppSessionId): RemoteStanding | n
   return withKept({ machine: machineName(useMachines.getState().machines, machine, ipc.localMachine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null }, remoteViewOf(appSessionId));
 }
 
-/** RW5: with why Send and Stop are closed while the tab shows what was kept of the session. */
+/** RW5: with why nothing acts on what the tab shows, while that is what was kept of the session. */
 const withKept = (standing: RemoteStanding, view: RemoteView | null): RemoteStanding => {
-  const kept = view === null || standing.phase !== 'up' ? null : keptWords(view, standing.machine, true, true);
+  const kept = view === null ? null : keptWords(view, standing.machine, standing.phase === 'up', false);
   return kept === null ? standing : { ...standing, kept };
 };
 
@@ -47,7 +47,7 @@ export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | 
 
 /** UC-7.5's sentences for Send and Stop while the machine is offline, or (RW5) while the tab shows what was kept of the session; null otherwise, and with no standing. */
 export function offlineActs(standing: RemoteStanding | null): { send: string; stop: string } | null {
-  if (standing?.kept !== undefined) return { send: standing.kept, stop: standing.kept };
+  if (standing?.kept !== undefined && standing.phase === 'up') return { send: standing.kept, stop: standing.kept };
   if (standing?.phase !== 'offline') return null;
   return { send: disabledWords('session.send', standing) ?? '', stop: disabledWords('session.interrupt', standing) ?? '' };
 }

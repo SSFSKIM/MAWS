@@ -756,6 +756,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
 
   /** The UX wave, U9 (M5): each remote tab's open, from the moment its interest opened the session, for its timing line. */
   const opens = new Map<string, OpenTiming>();
+  const keptB = deps.kept?.of('B'); // RW5
   /** RW5: the sessions a window read the history of with no tab of them open here. */
   const readElsewhere = new Set<string>();
   const chooser = chooserTimings(deps.log);
@@ -765,6 +766,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (link === null) return;
     const lanes = lanesOf(link);
     let lane = lanes.get(app);
+    const seen = lane?.open !== true && keptB?.seen(link, app) === true; // RW5
+    const kept = seen ? (keptB!.take(link, app) as KeptApp | null) : null;
     if (lane === undefined) {
       const stream = { lane: 'B' as const, conversation: undefined as unknown, launch: null as string | null, current: false }; // RW6
       const session = new RemoteSession({
@@ -797,8 +800,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         othersSession: () => deps.othersOf?.(machine, app) ?? false, // board #525: a refused read is a reader's grade only there
         nextAnswer: () => countAnswer(machine, app), // P5 O15 M2b
         shown: () => shown(machine, app), // RW4
-        seen: deps.kept?.seen(link, app), // RW5
-        kept: (deps.kept?.take(link, app) ?? null) as KeptApp | null,
+        seen, // RW5
+        kept,
         recentContent: () => recentContent(link, app), // RW5
         revoked() {
           // RW4: what is followed and held beside the stream goes with it
@@ -810,7 +813,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       });
       lanes.set(app, (lane = { session, open: false, shown: false, sends: [], sending: false, acquiring: null }));
       opens.set(`${machine}/${app}`, openTiming(link.name, app, link.state() === 'up', now, deps.log));
-    }
+    } else if (seen) lane.session.comeBack(kept); // a send still out kept the lane
     const was = lane.open;
     lane.open = true;
     // RW4: a session closed to this person is asked for again when it comes on screen (or the link returns, `lanesOf`), not
@@ -836,7 +839,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const was = lane.open;
     lane.open = false;
     const kept = was ? lane.session.kept() : null; // RW5
-    if (kept !== null) deps.kept?.put(lane.session.link, app, kept.value, kept.bytes);
+    if (kept !== null) keptB?.put(lane.session.link, app, kept.value, kept.bytes);
     end(machine, app, lane);
     forget(machine, app, lane);
     if (was) attention.rowsChanged(); // C6.2 (Z9): a lane closed, though a send keeps it, no longer places its sheet items
@@ -1392,7 +1395,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   /** RW5: the newest of a transcript as it was kept, until its machine answers; a window that comes back asks before its tab is open here, too. */
   function keptHistory(link: RemoteLink, app: string): ReadHistory | null {
     const lane = laneNow(link, app);
-    const kept = lane !== undefined ? lane.session.keptHistory : ((deps.kept?.look(link, app) as KeptApp | null | undefined)?.history ?? null);
+    const kept = lane !== undefined ? lane.session.keptHistory : ((keptB?.look(link, app) as KeptApp | null | undefined)?.history ?? null);
     if (kept !== null && lane === undefined) readElsewhere.add(`${link.machine}/${app}`);
     return kept;
   }
