@@ -50,6 +50,19 @@ describe('advancePoint', () => {
     expect(new Set(names.map((read) => said(read).name)).size).toBe(3);
   });
 
+  // the last row is on the branch left too, so a view that shows it may not have seen the rewind
+  it('has no mark after a rewind or a move until a row follows', async () => {
+    for (const seam of [rewind('a'), { type: 'continued-in', sessionId: 's', continuedInSessionId: 'n' }]) {
+      add(user('a'));
+      const read = await on(beginPoint('s'));
+      add(seam);
+      const after = await on(read);
+      expect(said(after)).toEqual({ name: expect.any(String), mark: null });
+      add(user('b'));
+      expect(said(await on(after)).mark).toBe('b');
+    }
+  });
+
   it('counts a move until the session goes on itself', async () => {
     add(user('a'));
     const read = await on(beginPoint('s'));
@@ -68,6 +81,17 @@ describe('advancePoint', () => {
     expect(said(cut)).toEqual({ name: expect.not.stringMatching(read.name), mark: 'b' });
     unlinkSync(path);
     expect(await advancePoint(path, cut)).toBeNull();
+  });
+
+  it('gives a new name to a transcript written over where it was read, at the same length or longer', async () => {
+    add(user('a'), user('b'));
+    const read = await on(beginPoint('s'));
+    for (const more of ['', line(user('d'))]) {
+      writeFileSync(path, line(user('a')) + line(user('c')) + more);
+      const over = await on(read);
+      expect(said(over).name).not.toBe(said(read).name);
+      expect(said(over).mark).toBe(more === '' ? 'c' : 'd');
+    }
   });
 
   it('says whether what follows holds a row', async () => {

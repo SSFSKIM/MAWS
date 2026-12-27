@@ -80,7 +80,12 @@ export function createStatedSessions(deps: { remote(machine: MachineRef): Remote
     const moved = () => {
       for (const session of [...sessions.keys()]) tell(link.machine, session);
     };
-    const offs = [link.onChannel(moved), link.onLedgers?.(moved) ?? (() => {})];
+    // the link tells a feed nothing of a channel it comes back from within its grace
+    const channel = (event: 'current' | 'lost') => {
+      if (event === 'lost') for (const entry of sessions.values()) entry.feed = null;
+      moved();
+    };
+    const offs = [link.onChannel(channel), link.onLedgers?.(moved) ?? (() => {})];
     machines.set(link.machine, { link, sessions, off: () => offs.forEach((off) => off()) });
     return sessions;
   }

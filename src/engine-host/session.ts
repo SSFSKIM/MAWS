@@ -680,6 +680,7 @@ export class EngineSession {
       this.opts.sheet?.stopAccepted(this.spec.appSessionId);
       this.stopsAccepted += 1;
       holds += 1;
+      this.touch(); // RW6
     };
     if (presented === undefined) takeHold();
     try {
@@ -687,6 +688,7 @@ export class EngineSession {
     } finally {
       this.stopsAccepted -= holds;
       this.considerRing();
+      this.touch(); // RW6: a Stop over is part of what the conversation's rest is
     }
   }
 
@@ -2867,7 +2869,7 @@ export class EngineSession {
   private noteConversation(): void {
     if (this.point === null || this.hidden || !this.handshakeDone) return;
     const { engineState, activity } = this.tracker;
-    const rest = !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && this.broker.live === 0
+    const rest = !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
       && this.tracker.heldPeerMessages.length === 0 && activity === null && engineState !== 'running' && engineState !== 'requires_action';
     this.point.note(this.normalizer.state.sessionId ?? this.plan.sessionId, rest);
   }

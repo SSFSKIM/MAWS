@@ -32,6 +32,14 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 const enrollmentOf = (state: OrgState, member: string, machine: string): string =>
   digest([state.members.find((m) => m.id === member) ?? null, state.machines.find((m) => m.ref === machine) ?? state.delegations]);
 
+/** A head is asked about for every open feed, at every change of any of them. */
+const hashes = new WeakMap<OrgState, Promise<string>>();
+function headHash(state: OrgState): Promise<string> {
+  let hash = hashes.get(state);
+  if (hash === undefined) hashes.set(state, (hash = stateHash(state)));
+  return hash;
+}
+
 export class Enrollments {
   #kept: Kept | null = null;
   #queue: Promise<unknown> = Promise.resolve();
@@ -51,7 +59,7 @@ export class Enrollments {
     const kept = (this.#kept ??= this.#load());
     const was = Object.hasOwn(kept, member) ? kept[member] : null;
     const head = org.head();
-    const hash = await stateHash(head.state);
+    const hash = await headHash(head.state);
     if (was !== null && was.hash === hash) return was.word;
     const read = enrollmentOf(head.state, member, machine);
     const same = was !== null && was.read === read && (await this.#unbroken(org, head, was, member, machine));
@@ -70,7 +78,7 @@ export class Enrollments {
       if (state.prev !== hash || enrollmentOf(state, member, machine) !== was.read) return false;
       hash = await stateHash(state);
     }
-    return hash === (await stateHash(head.state));
+    return hash === (await headHash(head.state));
   }
 
   #load(): Kept {

@@ -769,11 +769,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         link,
         emit: <N extends EventName>(on: MachineRef, name: N, payload: EventPayload<N>) => {
           deps.emit(on, name, payload);
-          if (name === 'session.status') {
-            const { status } = payload as EventPayload<'session.status'>;
-            Object.assign(stream, { conversation: status.conversation, launch: status.process === 'exited' ? null : status.launchId });
-            deps.stated?.streamed(machine, app, { ...stream });
-          } else if (name === 'remote.view') {
+          if (name === 'remote.view') {
             const { view } = payload as EventPayload<'remote.view'>;
             stream.current = view?.state === 'current' && !view.missing.includes('status');
             deps.stated?.streamed(machine, app, view === null ? null : { ...stream });
@@ -781,6 +777,11 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           if (name !== 'session.changed') return;
           opens.get(`${machine}/${app}`)?.record();
           recordsChanged(); // the Peers spec's M1
+        },
+        // RW6: each status as it came: one that doesn't read is told to no window, and takes back what the last one said
+        status(status) {
+          Object.assign(stream, { conversation: status.conversation, launch: status.process === 'exited' || typeof status.launchId !== 'string' ? null : status.launchId });
+          deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),

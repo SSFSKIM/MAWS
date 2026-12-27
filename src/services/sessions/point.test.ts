@@ -21,28 +21,32 @@ const transcript = () => join(dir, 's.jsonl');
 const write = (uuid: string) => appendFileSync(transcript(), `${JSON.stringify({ type: 'user', uuid })}\n`);
 const point = () => sessionPoint({ userData: dir, record: () => ({ engineSessionId: 's' as SessionId, holder }), transcriptOf: () => Promise.resolve(transcript()) });
 
-it('says what the engine host says of a session at rest, before it ever ran it, after, and nothing while it works', async () => {
+it('says of a session nothing runs what its engine host said of it at rest, and nothing where the host left it at work', async () => {
   write('a');
   const read = point();
   const before = await read(ID);
-  const host = new ConversationKeeper({ file: join(dir, 'engine-host', 'state', pointFileName(ID)), launchId: 'L', adopted: false, resumed: true, transcript, changed: () => {}, log: () => {} });
-  host.note('s', true);
-  await vi.waitFor(() => expect(host.point.mark).not.toBeNull());
-  expect(host.point).toEqual(before);
-  host.note('s', false);
-  expect(await read(ID)).toEqual(UNSAID);
-  host.message('b');
+  const host = () => new ConversationKeeper({ file: join(dir, 'engine-host', 'state', pointFileName(ID)), launchId: 'L', adopted: false, resumed: true, transcript, changed: () => {}, log: () => {} });
+  const one = host();
+  one.note('s', true);
+  await vi.waitFor(() => expect(one.point.mark).not.toBeNull());
+  expect(one.point).toEqual(before);
+  one.note('s', false);
+  one.message('b');
   write('b');
-  host.note('s', true);
-  await host.end();
+  one.note('s', true);
+  await one.end();
   expect(await read(ID)).toEqual({ name: before.name, mark: 'b' });
-  expect(await read(ID)).toEqual(host.point);
+  expect(await read(ID)).toEqual(one.point);
+  const two = host();
+  two.note('s', false);
+  await two.end();
+  expect(await read(ID)).toEqual(UNSAID);
 });
 
-it('says nothing of a session another process has', async () => {
+it('says nothing of a session a process has, its own engine host included', async () => {
   write('a');
   holder = { kind: 'terminal', pid: 1 };
   expect(await point()(ID)).toEqual(UNSAID);
-  holder = { kind: 'self', contestedBy: { kind: 'terminal', pid: 1 } };
+  holder = { kind: 'self' };
   expect(await point()(ID)).toEqual(UNSAID);
 });

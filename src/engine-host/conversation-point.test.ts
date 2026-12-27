@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -113,6 +113,55 @@ it('keeps the name where another host goes on with the launch that was at work',
   expect(await stated(successor)).toEqual({ name, mark: 'b' });
 });
 
+it('waits, as the host that goes on with a launch, for the last message its journal holds', async () => {
+  const first = keeper();
+  first.note('s', true);
+  const { name } = await turn(first, 'a');
+  first.note('s', false);
+  first.message('b');
+  first.leave();
+  const successor = keeper({ adopted: true, resumed: true });
+  successor.message('b'); // from the journal, before the session is ready
+  successor.note('s', true);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(successor.point.mark).toBeNull();
+  write('s', 'b');
+  expect(await stated(successor)).toEqual({ name, mark: 'b' });
+});
+
+it('follows what another process adds to the transcript while it rests', async () => {
+  const k = keeper();
+  k.note('s', true);
+  const { name } = await turn(k, 'a');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  write('s', 'in a terminal');
+  await vi.waitFor(() => expect(k.point).toEqual({ name, mark: 'in a terminal' }), { timeout: 8000 });
+}, 10_000);
+
+it('gives a new name where a message came with nothing running and the host died before the transcript had it', async () => {
+  const first = keeper();
+  first.note('s', true);
+  const { name } = await turn(first, 'a');
+  first.message('late');
+  first.leave();
+  const second = keeper({ launchId: 'L2', resumed: true });
+  second.note('s', true);
+  expect((await stated(second)).name).not.toBe(name);
+});
+
+it('leaves no proof behind where it could not say that the session was at work', async () => {
+  const first = keeper();
+  first.note('s', true);
+  const { name } = await turn(first, 'a');
+  chmodSync(join(dir, 'state'), 0o500); // no file can be made beside it; the one there can still be written
+  first.note('s', false);
+  first.leave();
+  chmodSync(join(dir, 'state'), 0o700);
+  const second = keeper({ launchId: 'L2', resumed: true });
+  second.note('s', true);
+  expect((await stated(second)).name).not.toBe(name);
+});
+
 it('gives a new name after a /clear, on going back to the session before it, after a rewind, and for a kept file it cannot read', async () => {
   const k = keeper();
   k.note('s', true);
@@ -121,7 +170,9 @@ it('gives a new name after a /clear, on going back to the session before it, aft
   names.push((await turn(k, 'b')).name);
   k.rewound();
   expect(k.point).toEqual({ name: null, mark: null });
-  names.push((await stated(k)).name);
+  await vi.waitFor(() => expect(k.point.name).not.toBeNull());
+  expect(k.point.mark).toBeNull(); // the last row is on the branch left too
+  names.push(k.point.name);
   k.leave();
   writeFileSync(join(dir, 'state', 'app.point.json'), '{');
   const next = keeper({ launchId: 'L2', resumed: true });

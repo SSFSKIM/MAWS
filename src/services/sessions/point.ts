@@ -19,8 +19,8 @@ export function sessionPoint(deps: SessionPointDeps): (id: AppSessionId) => Prom
   const reads = new Map<string, PointRead>(); // from where the engine host's file stood
   return async (id) => {
     const record = deps.record(id);
-    // another process that has it, a terminal for one, adds what no host here sees wait
-    if (record === null || record.engineSessionId === null || (record.holder.kind !== 'self' && record.holder.kind !== 'none') || (record.holder.kind === 'self' && record.holder.contestedBy !== undefined)) return UNSAID;
+    // while a process has it, its engine host or a terminal, only that one knows what waits
+    if (record === null || record.engineSessionId === null || record.holder.kind !== 'none') return UNSAID;
     const [kept, path] = await Promise.all([readPointFile(join(deps.userData, 'engine-host', 'state', pointFileName(id))), deps.transcriptOf(id)]);
     if (path === null || kept === 'unread' || (kept !== null && (kept.open || kept.read.session !== record.engineSessionId))) return UNSAID;
     const from = kept?.read ?? beginPoint(record.engineSessionId);

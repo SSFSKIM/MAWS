@@ -1905,6 +1905,12 @@ describe('where the conversation stands, in the status', () => {
     one.transport.push({ type: 'system', subtype: 'session_state_changed', state: 'idle', uuid: 'idle-1', session_id: SESSION });
     await marked(one, 'a-1');
     expect(stands(one)!.name).toBe(name);
+    const stopping = one.session.interrupt({ cancelEngineQueued: false });
+    expect(stands(one)).toEqual({ name, mark: null });
+    for (let i = 0; i < 50 && one.transport.requestsOf('interrupt').length === 0; i += 1) await flush();
+    if (one.transport.requestsOf('interrupt').length > 0) one.transport.answer('interrupt', { still_queued: [] });
+    await stopping;
+    await marked(one, 'a-1');
 
     await one.session.send('again');
     one.transport.exit(1); // with a message in it

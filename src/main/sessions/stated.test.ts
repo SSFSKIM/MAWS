@@ -98,6 +98,7 @@ describe('an app session', () => {
     expect(l.of()).toEqual(NOTHING);
     expect(l.changes.length).toBeGreaterThan(told);
     l.link.relink();
+    expect(l.of().standing, 'before the feed is answered there').toBeNull();
     l.feed().subbed('snapshot', { epoch: 'c2', seq: 0 });
     expect(l.of().standing, 'the last channel’s word').toBeNull();
     l.feeds({ appSessionId: APP, standing: { yours: true, mark: 'standing-2' } }, false);
@@ -125,6 +126,13 @@ describe('an app session', () => {
     expect(l.of().standing).toEqual(YOURS);
     l.feed().ended('behind');
     expect(l.of().standing).toBeNull();
+  });
+
+  it('has no point or launch of the status before one that doesn’t read', async () => {
+    const l = await lab();
+    l.runs({ name: 'n', mark: 'r-1' });
+    l.stream().snapshot({ epoch: 'L1', seq: 90 }, { status: { launchId: 7 } });
+    expect(l.of()).toMatchObject({ conversation: null, launch: null });
   });
 
   it('has nothing stated by an older machine: a status without the field, a feed on a channel that lists none', async () => {

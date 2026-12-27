@@ -135,9 +135,14 @@ type Open = {
   told: Promise<void>;
   /** The bytes of those still waiting to be told, which count in the feed's backlog. */
   telling: number;
-  /** RW6: `session.stated` as last sent; whether it is being worked out, and whether something changed meanwhile. */
-  stated: { last: string; working: boolean; again: boolean };
+  /** RW6: `session.stated`: what was read of it (`said`) and as last sent, and the reads of its two halves. */
+  stated: { said: Partial<Pick<SessionStated, 'standing' | 'conversation'>>; last: string; standing: Turn; point: Turn; tries: number };
 };
+
+/** RW6: a read of one thing, one at a time: whether one is under way, and whether it was asked for again meanwhile. */
+type Turn = { working: boolean; again: boolean };
+/** RW6: a conversation that couldn't be said is read again after each of these: its engine host closes its file as it exits. */
+const POINT_RETRY_MS: readonly number[] = [1000, 5000];
 
 type Changed = { record: Record<string, unknown>; cause?: unknown; revision?: unknown };
 /** The machine's owners read under a head, and whether that head still stands (synchronously). */
@@ -188,7 +193,7 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
-    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { last: '', working: false, again: false } };
+    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 } };
     this.#open.set(sub, open);
     sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 });
     void this.#readBounds(open, null);
@@ -229,7 +234,7 @@ export class PlaneFeeds implements Plane {
 
   /** RW6: something a standing rests on may have changed. */
   standingsMoved(): void {
-    for (const open of this.#open.values()) this.#state(open);
+    for (const open of this.#open.values()) this.#readStanding(open);
   }
 
   regranted(sub: Subscription): void {
@@ -237,32 +242,71 @@ export class PlaneFeeds implements Plane {
     if (open !== undefined) this.#state(open);
   }
 
-  /** RW6: states the session to a feed that takes it, where that is not what it was told last; one work at a time. */
+  /** RW6: reads the session's standing and conversation again, each by itself, and states what changed. */
   #state(open: Open): void {
+    this.#readStanding(open);
+    this.#readPoint(open);
+  }
+
+  /** Read again whenever something moved meanwhile; what is no longer "yours" is stated without waiting for that. */
+  #readStanding(open: Open): void {
     const { stated } = this.#ctx;
     if (stated === undefined || !stated.listed(open.sub.channel)) return;
-    open.stated.again = true;
-    if (open.stated.working) return;
-    open.stated.working = true;
-    void (async () => {
-      for (;;) {
-        if (!open.stated.again || !this.#live(open)) return void (open.stated.working = false);
-        open.stated.again = false;
-        const { sub } = open;
-        const { target } = sub;
-        const unsaid = (what: string) => (error: unknown) => {
-          this.#ctx.log(`endpoint: ${what} of ${sub.session.id.slice(0, 64)} could not be told: ${(error as Error).message}`);
-          return null;
-        };
-        const [standing, conversation] = await Promise.all([stated.standing(sub).catch(unsaid('the standing')), target?.lane === 'B' ? this.#point(sub.session.id).catch(unsaid('the conversation')) : undefined]);
-        if (open.stated.again || !this.#live(open)) continue;
-        const payload: SessionStated = { appSessionId: sub.session.id, standing, ...(conversation !== undefined && { conversation: conversation ?? UNSAID }) };
-        const said = JSON.stringify(payload);
-        if (said === open.stated.last) continue;
-        open.stated.last = said;
-        this.#send(open, 'session.stated', payload);
-      }
-    })();
+    const { standing } = open.stated;
+    void this.#latest(open, standing, async () => {
+      const value = await stated.standing(open.sub).catch(this.#untold(open, 'the standing'));
+      if (standing.again && value?.yours === true) return;
+      open.stated.said = { ...open.stated.said, standing: value };
+      this.#sayStated(open);
+    });
+  }
+
+  /** Of an app session alone. One that can't be said yet is asked for again: the engine host may be reading the last of it. */
+  #readPoint(open: Open): void {
+    const { sub, stated } = open;
+    if (sub.target?.lane !== 'B' || this.#ctx.stated?.listed(sub.channel) !== true) return;
+    void this.#latest(open, stated.point, async () => {
+      const value = await this.#point(sub.session!.id).catch(this.#untold(open, 'the conversation'));
+      if (stated.point.again) return;
+      stated.said = { ...stated.said, conversation: value ?? UNSAID };
+      if (stated.said.standing !== undefined) this.#sayStated(open);
+      if ((value?.name ?? null) !== null) return void (stated.tries = 0);
+      const wait = POINT_RETRY_MS[stated.tries++];
+      if (wait !== undefined) setTimeout(() => this.#readPoint(open), wait).unref?.();
+    });
+  }
+
+  /** `run` once more after the run under way, however often it was asked for meanwhile. */
+  async #latest(open: Open, turn: Turn, run: () => Promise<void>): Promise<void> {
+    turn.again = true;
+    if (turn.working) return;
+    turn.working = true;
+    while (turn.again && this.#live(open)) {
+      turn.again = false;
+      await run();
+    }
+    turn.working = false;
+    if (this.#live(open) && turn === open.stated.standing) this.#sayStated(open); // one dropped as it lapsed
+  }
+
+  /** What is known now, where that is not what the feed was told last; dropped if the standing is read again before it goes. */
+  #sayStated(open: Open): void {
+    const { stated, sub } = open;
+    const { standing, conversation } = stated.said;
+    if (standing === undefined || !this.#live(open)) return;
+    const payload: SessionStated = { appSessionId: sub.session!.id, standing, ...(sub.target?.lane === 'B' && { conversation: conversation ?? UNSAID }) };
+    const text = JSON.stringify(payload);
+    if (text === stated.last) return;
+    stated.last = text;
+    const current = () => stated.last === text;
+    this.#send(open, 'session.stated', payload, () => current() && !(stated.standing.working && standing?.yours === true), () => void (current() && (stated.last = '')));
+  }
+
+  #untold(open: Open, what: string): (error: unknown) => null {
+    return (error) => {
+      this.#ctx.log(`endpoint: ${what} of ${open.sub.session!.id.slice(0, 64)} could not be told: ${(error as Error).message}`);
+      return null;
+    };
   }
 
   async #point(appSessionId: string): Promise<ConversationPoint> {
@@ -427,10 +471,10 @@ export class PlaneFeeds implements Plane {
     return true;
   }
 
-  #send(open: Open, name: string, payload: unknown, stands?: () => boolean): void {
+  #send(open: Open, name: string, payload: unknown, stands?: () => boolean, lapsed?: () => void): void {
     const { sub } = open;
     if (sub.ended) return;
     if (sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return void sub.end('behind');
-    sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload }, stands);
+    sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload }, stands, lapsed);
   }
 }

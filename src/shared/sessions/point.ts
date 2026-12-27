@@ -10,10 +10,13 @@
 // - a row that reaches the conversation moves the mark (`reaches`). Those left out are the engine's own notes of a turn
 //   and the context it restates; a kind the list doesn't know counts, so a new one costs a question and hides nothing;
 // - a rewind (`last-prompt` with `rewound`) and a move to another session (`continued-in`) make the name new, the move
-//   until a row is added after it; so does a transcript that is no longer the file read before.
+//   until a row is added after it; so does a transcript that is no longer the file read before, or was rewritten where
+//   it was read;
+// - after either there is no mark until a row follows: the last one is the other branch's too, so a view that shows it
+//   may not have seen the change.
 // sminos reads a terminal's by the same rules (`sminos_point.py`); the two are never compared with each other.
 import { createHash } from 'node:crypto';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import * as z from 'zod';
 
 export const ConversationPointSchema = z.object({ name: z.string().nullable(), mark: z.string().nullable() });
@@ -32,8 +35,12 @@ export type PointRead = {
   file: string;
   /** Where the next read begins: past the last whole line. */
   offset: number;
+  /** What stands right before `offset` (`tailOf`). */
+  tail: string;
   /** The last row that reached the conversation, or ''. */
   last: string;
+  /** The conversation went back, and no row followed yet. */
+  cut: boolean;
   /** The session a move with no row after it names, or ''. */
   moved: string;
 };
@@ -49,14 +56,14 @@ export const PointFileSchema = z.object({
   launch: z.string(),
   open: z.boolean(),
   began: z.boolean(),
-  read: z.object({ session: z.string(), name: z.string(), file: z.string(), offset: z.number().int().nonnegative(), last: z.string(), moved: z.string() }),
+  read: z.object({ session: z.string(), name: z.string(), file: z.string(), offset: z.number().int().nonnegative(), tail: z.string(), last: z.string(), cut: z.boolean(), moved: z.string() }),
 });
 export type PointFile = z.infer<typeof PointFileSchema>;
 
 const digest = (...parts: string[]): string => createHash('sha256').update(parts.join('\n')).digest('base64url').slice(0, 32);
 
 /** The first read of a session's transcript that nothing was kept of: the same name whoever begins. */
-export const beginPoint = (session: string): PointRead => ({ session, name: digest('begin', session), file: '', offset: 0, last: '', moved: '' });
+export const beginPoint = (session: string): PointRead => ({ session, name: digest('begin', session), file: '', offset: 0, tail: '', last: '', cut: false, moved: '' });
 
 const QUIET_SYSTEM: ReadonlySet<unknown> = new Set([
   'turn_duration', 'stop_hook_summary', 'away_summary', 'api_error', 'api_metrics', 'informational', 'scheduled_task_fire', 'model_fallback', 'permission_retry',
@@ -116,21 +123,34 @@ function follow(read: PointRead, lines: Buffer): PointRead {
   }
   let { name } = read;
   let moved = last === null ? read.moved : '';
+  let cut = last === null && read.cut;
   for (const [from, row] of [...seams].sort(([a], [b]) => a - b)) {
-    if (row.type === 'last-prompt' && row.rewound === true) name = digest(name, 'rewind', String(row.leafUuid), String(row.cutUuid));
+    if (row.type === 'last-prompt' && row.rewound === true) {
+      name = digest(name, 'rewind', String(row.leafUuid), String(row.cutUuid));
+      cut ||= from > (last?.from ?? -1);
+    }
     else if (row.type === 'continued-in' && typeof row.continuedInSessionId === 'string' && from > (last?.from ?? -1)) moved = row.continuedInSessionId;
   }
-  return { ...read, name, last: last?.uuid ?? read.last, moved, offset: read.offset + lines.length };
+  return { ...read, name, last: last?.uuid ?? read.last, cut, moved, offset: read.offset + lines.length };
 }
 
 const CHUNK = 1 << 20;
+const TAIL = 4096;
+
+/** What stands in the file right before `offset`: other bytes there, and what was read is no longer what the file holds. */
+async function tailOf(handle: FileHandle, offset: number): Promise<string> {
+  const from = Math.max(0, offset - TAIL);
+  const bytes = Buffer.alloc(offset - from);
+  const { bytesRead } = await handle.read(bytes, 0, bytes.length, from);
+  return offset === 0 ? '' : createHash('sha256').update(bytes.subarray(0, bytesRead)).digest('base64url');
+}
 
 /**
  * `read` brought up to `path`'s last whole line; `saw`, whether a line past it names `row`. Null when there is no file to
  * read, though one was read before; `read` as it is when none was.
  */
 export async function advancePoint(path: string, read: PointRead, row: string | null = null): Promise<{ read: PointRead; saw: boolean } | null> {
-  let handle;
+  let handle: FileHandle;
   try {
     handle = await open(path, 'r');
   } catch (error) {
@@ -141,14 +161,14 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
     const { dev, ino, size } = await handle.stat();
     const file = `${dev}:${ino}`;
     let next: PointRead = { ...read, file };
-    // another file, or one cut back: what stood is not shown to be in it
-    if (read.file !== '' && (read.file !== file || size < read.offset)) next = { ...next, name: digest(read.name, 'replaced', file), offset: 0, last: '', moved: '' };
+    // another file, one cut back, or one written over: what stood is not shown to be in it
+    if (read.file !== '' && (read.file !== file || size < read.offset || (await tailOf(handle, read.offset)) !== read.tail)) next = { ...next, name: digest(read.name, 'replaced', file, read.tail), offset: 0, tail: '', last: '', cut: false, moved: '' };
     let saw = false;
     let rest = Buffer.alloc(0);
     for (let at = next.offset; ; ) {
       const chunk = Buffer.allocUnsafe(CHUNK);
       const { bytesRead } = await handle.read(chunk, 0, CHUNK, at);
-      if (bytesRead === 0) return { read: next, saw };
+      if (bytesRead === 0) return { read: next.offset === read.offset && next.name === read.name ? next : { ...next, tail: await tailOf(handle, next.offset) }, saw };
       at += bytesRead;
       const held = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
       const whole = held.lastIndexOf(NEWLINE) + 1;
@@ -168,7 +188,7 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
 
 /** The point `read` stands for, at rest or not. */
 export function pointOf(read: PointRead, rest: boolean): ConversationPoint {
-  return { name: read.moved === '' ? read.name : digest(read.name, 'moved', read.moved), mark: rest ? read.last || EMPTY : null };
+  return { name: read.moved === '' ? read.name : digest(read.name, 'moved', read.moved), mark: rest && !read.cut && read.moved === '' ? read.last || EMPTY : null };
 }
 
 export const pointFileName = (appSessionId: string): string => `${appSessionId}.point.json`;

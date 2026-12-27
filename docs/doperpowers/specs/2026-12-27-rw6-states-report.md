@@ -28,14 +28,14 @@ A stream's word counts while its view is `current`. Without such a stream the fe
 
 ## The name and the mark
 
-**The name is new** after `/clear`, a rewind, a fork, a move to another session and a transcript that was replaced. Compaction appends to the same transcript: the name stays and the mark moves.
+**The name is new** after `/clear`, a rewind, a fork, a move to another session and a transcript that was replaced or written over. In an app session a rewind or a move also leaves no mark until a row follows: the last row is on the branch left too, so a view that shows it may not have seen the change. Compaction appends to the same transcript: the name stays and the mark moves.
 
 **A new process.**
 
-- App session: the engine host keeps a small file beside the session's state. It is marked open before the status says that anything runs or waits, and closed once the transcript holds everything this host saw. A launch that finds it closed keeps the name; one that finds it open gives a new one. An engine host that takes over a running engine goes on with it as it was. The daemon restarting changes nothing.
+- App session: the engine host keeps a small file beside the session's state. It is marked open before the status says that anything runs or waits, and closed once the transcript holds everything this host saw. A launch that finds it closed keeps the name; one that finds it open, or can't read it, gives a new one. An engine host that takes over a running engine goes on with it, and waits for the last message its journal holds. The daemon restarting changes nothing.
 - Terminal session: a new process always means a new name. sminos can't show that the one before lost nothing.
 
-**The mark is the last row that reached the conversation**, whoever wrote it: a person here, another device, another session, an agent, a scheduled task, a command typed in the terminal. Not counted are the engine's own notes of a turn (durations, retries), the context it repeats to the model, and rows of a SessionStart hook at a wake. A kind of row the list doesn't know counts, so a new one costs a question and hides nothing.
+**The mark is the last row that reached the conversation**, whoever wrote it: a person here, another device, another session, an agent, a scheduled task, a command typed in the terminal. Not counted are the engine's own notes of a turn (durations, retries), the context it repeats to the model, and rows of a SessionStart hook at a wake. A kind of row the list doesn't know counts, so a new one costs a question and hides nothing. While a mark is said of an app session at rest, its transcript is watched, so what a terminal or another program adds is seen within about a second.
 
 **While something waits there is no mark:**
 
@@ -45,6 +45,8 @@ A stream's word counts while its view is `current`. Without such a stream the fe
 | Terminal session | The bridge's queue, a delivery under way, the engine's own queue, messages handed to the inbox and not yet logged | On a machine that watches no arrivals, a message in the inbox and not yet logged; the milliseconds around a turn's start |
 
 Whoever chooses to wait while X works hasn't seen how that turn ends, so asking later is what the spec wants. Neither 3 nor 4 needs a mark mid-turn.
+
+The feed gives an app session's point only while no process has the session. One that runs has its stream's word or none.
 
 After a host died in the middle of a turn, the services say nothing of the session until it is launched again, and then the name is new.
 
@@ -72,11 +74,12 @@ Two sides that a person could trip over: enrolling another device of one's own c
 
 ## For delivery 4
 
-- **The comparison and the hand-over must be one step at the machine.** What main holds is what this Mac saw, never the check. The engine host has its own point in memory (`EngineSession.status().conversation`) and is where the step belongs: compare name and mark, find the session at rest, hand over, without waiting for anything in between.
+- **The comparison and the hand-over must be one step at the machine.** What main holds is what this Mac saw, never the check. The engine host is where the step belongs: read the transcript once more, then compare name and mark, find the session at rest and hand over, without waiting for anything in between. The point it holds in memory can be a second behind what another program wrote, and a terminal that has the same session open may hold a message nobody here sees.
 - **Ask main for the point with `at`, not `of`.** A statement can arrive before the rows it speaks of: the feed and the stream have no order between them, and a status can overtake the rows it follows. `at` answers only where the view was *given* the row the mark names, whichever came first. The caller says which rows that is. Count every row delivered, drawn or not: over 300 of this Mac's conversations, the last row at rest in a terminal session was a local command's record four times in ten, and it draws little or nothing.
 - **The other order costs a question.** A row that was drawn before its statement came leaves the older point standing for a moment. A message bound to it is found passed by at the machine, and asks.
 - **An app session that nothing runs** has its point from the feed. After a wake the engine host's first status says the same name and mark, if nothing was added.
 - **Terminal sessions ask, as the spec says.** The spec's open question, whether the bridge can see a hand-off to another session in time: it can within about a second, not at the instant of a submit. The engine records ← and `/background` 0.34 to 0.62 s after the key; `/clear` and a fork are seen by the changed session at once. So "a conversation that may have moved counts as moved" stays right.
+- After a rewind with nothing sent since, an app session has no mark, so the message asks. sminos does state one for a terminal session then, under the new name: `at` can answer it to a view that hasn't seen the rewind yet. Terminals ask anyway.
 - A Stop doesn't move the mark by itself. The row the engine writes for an interrupted turn does.
 
 ## For RW5's saved copies
@@ -89,4 +92,5 @@ Two sides that a person could trip over: enrolling another device of one's own c
 
 - No case drives a real engine: the transcript rules rest on 300 conversations of this Mac (aggregates only) and on the pinned engine's records.
 - An org's certificate for a machine that lapsed and was renewed while nobody looked isn't counted as a change, since the states of the org don't show it.
+- A transcript written over in place is noticed by the 4 KB before the last read. A change further back, with those bytes as they were, isn't.
 - After lost output in a turn the app session's mark stays unsaid until the next turn.

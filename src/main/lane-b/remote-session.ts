@@ -138,6 +138,8 @@ export interface RemoteSessionDeps {
   app: string;
   link: RemoteLink;
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
+  /** RW6: a status as its stream gave it, unread. */
+  status?(status: Record<string, unknown>): void;
   timing: RemoteSessionTiming;
   /** The revision a `session.changed` carries: rising across the app's run. */
   revision(): number;
@@ -984,6 +986,7 @@ export class RemoteSession {
       this.#statuses += 1;
       this.state.status = value.status;
       if (typeof value.status.launchId === 'string') this.state.launch = value.status.launchId;
+      this.#deps.status?.(value.status);
       this.#emit('session.status', { appSessionId: app, status: value.status });
     }
     if (isObject(value.queue)) {
