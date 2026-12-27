@@ -33,7 +33,7 @@ export function channelRefusal(id: AppSessionId): string | null {
 }
 
 const channelsOf = (id: AppSessionId): readonly string[] => useFleet.getState().sessions.get(id)?.channels ?? [];
-const nameOf = (channel: string): string => useFleet.getState().channels.get(channel) ?? channel;
+const nameOf = (channel: string): string | null => useFleet.getState().channels.get(channel) ?? null;
 
 // ---- one line ---------------------------------------------------------------------------------------------------------
 

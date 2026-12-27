@@ -125,6 +125,15 @@ describe('the snapshot', () => {
     expect(s.emitted).toEqual([{ revision: expect.any(Number), reader: true }]);
   });
 
+  it('has the name of a channel whose session is known only after the listing', async () => {
+    const s = scene([row(LEAD, { channels: ['c1'] })]);
+    s.watch();
+    expect(await s.read()).toMatchObject({ sessions: [], channels: [] });
+    s.records.push(record('app-lead', LEAD));
+    await s.read();
+    await vi.waitFor(async () => expect((await s.read()).channels).toEqual([{ id: 'c1', name: '#c1' }]));
+  });
+
   it('keeps the teams through a failed read, and has none before a good one', async () => {
     const good = [row(LEAD), row(MEMBER, by(LEAD))];
     const s = scene(good);

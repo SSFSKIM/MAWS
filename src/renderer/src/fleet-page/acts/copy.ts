@@ -3,10 +3,11 @@ import type { FleetSession } from '@shared/teams/model';
 
 export type Op = 'join' | 'leave';
 export type Is = 'sending' | 'done' | 'passed' | 'refused' | 'unknown';
-export interface Said { op: Op; name: string; is: Is; words: string }
+export interface Said { op: Op; name: string | null; is: Is; words: string } // `name`: the channel's, null while it is not known here
 
-const listed = (names: readonly string[]): string => {
-  const all = names.map((name) => `#${name}`);
+const nameIs = (name: string | null): string => (name === null ? 'a channel' : `#${name}`);
+const listed = (names: readonly (string | null)[]): string => {
+  const all = names.map(nameIs);
   return all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`;
 };
 const ending = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
@@ -53,10 +54,10 @@ export const ACTS = {
     return rest.length === 0 ? first : [head === '' ? first : ending(first), ...rest].join(' ');
   },
   ended: (title: string, { op, name, is, words }: Said) =>
-    is === 'done' ? `${title} ${PAST[op]} #${name}`
-      : is === 'refused' ? `${title} did not ${WISH[op]} #${name}: ${ending(words || 'sminos refused')}`
-        : `sminos has not said whether ${title} ${PAST[op]} #${name}.`,
-  notTakenBack: (names: readonly string[]) => `${listed(names)} could not be taken back: it is not known to be done.`,
+    is === 'done' ? `${title} ${PAST[op]} ${nameIs(name)}`
+      : is === 'refused' ? `${title} did not ${WISH[op]} ${nameIs(name)}: ${ending(words || 'sminos refused')}`
+        : `sminos has not said whether ${title} ${PAST[op]} ${nameIs(name)}.`,
+  notTakenBack: (names: readonly (string | null)[]) => `${listed(names)} could not be taken back: it is not known to be done.`,
 
   // why a session's channels stay as they are
   stays: {

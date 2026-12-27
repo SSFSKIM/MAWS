@@ -9,7 +9,8 @@
 //   step that gives it.
 // - The last good listing is kept through a failed read (`known` stays true); before any, `known` is false. The revision
 //   rises, and `fleet.changed` is told, only where the snapshot differs: an age alone makes no difference (`steadied`).
-// - A channel's name is asked for once, when a row first lists it.
+// - A channel's name is asked for once, when a session the person may see is first in it; one that could not be read is
+//   asked for again a minute later.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
@@ -41,6 +42,7 @@ export interface FleetDeps extends AskDeps {
 
 const SETTLE_MS = 100; // a burst of records is one projection
 const NAMED_AT_ONCE = 5;
+const NAME_AGAIN_MS = 60_000;
 
 export const FLEET_WORDS = {
   anotherMac: 'It runs on another Mac, so its channels are not changed from here.',
@@ -81,6 +83,7 @@ export function startFleet(deps: FleetDeps): { stop(): void } {
     const channels = [...names].filter(([id]) => listed.has(id)).map(([id, name]) => ({ id, name }));
     channels.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
     const next = { known: true, sessions, channels };
+    void name();
     const said = JSON.stringify(next);
     if (said === signature) return;
     now = next;
@@ -115,27 +118,30 @@ export function startFleet(deps: FleetDeps): { stop(): void } {
       } while (again && watched());
       await project();
     })().finally(() => (loading = null));
-    void loading.then(name);
     return loading;
   }
 
-  // the names of the channels the sessions here are in that no answer has named yet; one that cannot be read is asked for
-  // again when the listing next moves
+  // the names of the channels the sessions here are in that no answer has named yet
   let naming = false;
+  let unnamed: ReturnType<typeof setTimeout> | null = null; // some could not be read, and are left until it is over
   async function name(): Promise<void> {
-    if (naming) return;
+    if (naming || unnamed !== null) return;
     naming = true;
-    try {
-      const wanted = [...new Set(now.sessions.flatMap((session) => session.channels))].filter((id) => !names.has(id));
-      for (let at = 0; at < wanted.length && watched(); at += NAMED_AT_ONCE) {
-        const read = await deps.invoke('fleet.channels', { ids: wanted.slice(at, at + NAMED_AT_ONCE) });
-        if (!read.ok) break;
-        for (const channel of read.value.channels) names.set(channel.id, channel.name);
-        if (read.value.channels.length > 0) await project();
-      }
-    } finally {
-      naming = false;
+    const wanted = () => (watched() ? [...new Set(now.sessions.flatMap((session) => session.channels))].filter((id) => !names.has(id) && !tried.has(id)).slice(0, NAMED_AT_ONCE) : []);
+    const tried = new Set<string>();
+    await null; // the projection that asks is told first
+    for (let ids = wanted(); ids.length > 0; ids = wanted()) {
+      for (const id of ids) tried.add(id);
+      const read = await deps.invoke('fleet.channels', { ids });
+      for (const channel of read.ok ? read.value.channels : []) names.set(channel.id, channel.name);
+      if (read.ok && read.value.channels.length > 0) await project();
     }
+    naming = false;
+    if (stopped || [...tried].every((id) => names.has(id))) return;
+    unnamed = setTimeout(() => {
+      unnamed = null;
+      void name();
+    }, NAME_AGAIN_MS);
   }
 
   offs.push(
@@ -227,6 +233,7 @@ export function startFleet(deps: FleetDeps): { stop(): void } {
       stopped = true;
       writer.stop();
       if (settling !== null) clearTimeout(settling);
+      if (unnamed !== null) clearTimeout(unnamed);
       for (const off of offs) off();
       for (const end of [...watching.values()]) end();
     },
