@@ -1,5 +1,5 @@
 // What the protocol code may use of its runtime: WebCrypto's HMAC, SHA-256, P-256 ECDSA and ECDH, HKDF, AES-GCM and
-// random values, UTF-8 text encoding, URL parsing, and timers (RL2's handshake waits a bounded time for each message). Browsers, Workers, and Node provide each alike. Only the neutral
+// random values, UTF-8 text encoding, deflate streams, URL parsing, and timers (RL2's handshake waits a bounded time for each message). Browsers, Workers, and Node provide each alike. Only the neutral
 // typechecks read this file (apps/org-protocol/tsconfig.json, apps/desk-hub/tsconfig.protocol.json); the Worker, the web
 // app, and the tests compile the same code against their runtime's own declarations of the same names.
 
@@ -72,6 +72,23 @@ declare class TextEncoder {
 declare class TextDecoder {
   constructor(label?: 'utf-8', options?: { fatal?: boolean; ignoreBOM?: boolean });
   decode(input?: Uint8Array<ArrayBuffer>): string;
+}
+
+interface WritableStream<W> {
+  getWriter(): { write(chunk: W): Promise<void>; close(): Promise<void> };
+}
+interface ReadableStream<R> {
+  getReader(): { read(): Promise<{ done: boolean; value?: R }>; cancel(): Promise<void> };
+}
+declare class CompressionStream {
+  constructor(format: 'deflate-raw');
+  readonly writable: WritableStream<Uint8Array<ArrayBuffer>>;
+  readonly readable: ReadableStream<Uint8Array>;
+}
+declare class DecompressionStream {
+  constructor(format: 'deflate-raw');
+  readonly writable: WritableStream<Uint8Array<ArrayBuffer>>;
+  readonly readable: ReadableStream<Uint8Array>;
 }
 
 declare class URL {

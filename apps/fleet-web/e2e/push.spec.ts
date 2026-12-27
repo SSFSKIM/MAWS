@@ -128,6 +128,6 @@ test('a tap moves the open page to the address in place, as the worker tells it'
     for (const client of await clients.matchAll({ type: 'window', includeUncontrolled: true })) client.postMessage({ type: 'fleet-open', url: to });
   }, url);
   await expect(page).toHaveURL(`${SITE}${url}`);
-  await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveText(`Tasks/${REF}`);
+  await expect(page.locator('[data-fleet-page]')).toHaveAttribute('data-place', 'tasks');
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 });

@@ -607,7 +607,7 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
 
 /**
  * RW5: a new state with each light event it holds that `events` names replaced by the one given, by id: its whole form,
- * or its head. A light event and its whole make the same state but for the texts cut (src/engine-host/light-launch.test.ts),
+ * or its head. A light event and its whole make the same state but for the texts cut (src/shared/host/light-launch.test.ts),
  * so what changes is the event where it stands, and the words the reducer keeps of one: a block's text, how a task ended,
  * an agent's report. Joins the lineage like `applyEvents`; an event the state does not hold light is passed by.
  */

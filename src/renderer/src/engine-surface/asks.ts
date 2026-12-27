@@ -14,6 +14,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { SURFACE_ANSWER_MS, type SurfaceAnswer } from '@shared/engine/surface';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { shownHere } from '../app/plugin-toasts';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable';
 import { ipc } from '../ipc/client';
 import { useComposerStore } from '../stores/composer';
@@ -59,7 +60,8 @@ async function answerOf(appSessionId: AppSessionId, ask: Ask): Promise<SurfaceAn
 }
 
 export function connectSurfaceAsks(client: MawsBridge = ipc): () => void {
-  return client.onSessionEvents({ kinds: ['plugin.ask'] }, ({ appSessionId, events }) => {
+  // new ones alone: the engine waits 5 s for an answer, and a launch told leaves them out
+  return listenToLaunch(client, { kinds: ['plugin.ask'] }, { playsNew({ appSessionId, events }) {
     for (const event of events) {
       if (event.kind !== 'plugin.ask' || expired(event, Date.now())) continue;
       if (remoteUnavailableOf(appSessionId as AppSessionId, 'session.ui.answer') !== null) continue;
@@ -69,5 +71,5 @@ export function connectSurfaceAsks(client: MawsBridge = ipc): () => void {
         if (!result.ok) console.warn(`[engine-surface] ${event.ask} not answered: ${result.error.message}`);
       });
     }
-  });
+  } });
 }

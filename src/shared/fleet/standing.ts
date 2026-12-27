@@ -32,7 +32,7 @@ export type ActStanding =
 
 export type ReplyStanding = PressPhase | { is: 'answered'; verdict: WordsVerdict; at: string } | { is: 'unreadable' };
 
-function phase(press: FleetPress): PressPhase | null {
+function phase(press: Pick<FleetPress, 'standing'>): PressPhase | null {
   const { standing } = press;
   switch (standing.state) {
     case 'unknown':
@@ -85,7 +85,7 @@ export function actStanding(press: FleetPress, requests: (channel: string) => Ch
 export const actSettled = (standing: ActStanding): boolean => !(standing.is === 'waiting' || standing.is === 'pending' || standing.is === 'unknown');
 
 /** Where a reply stands: its press's fate, else the words door's verdict. */
-export function replyStanding(press: FleetPress): ReplyStanding {
+export function replyStanding(press: Pick<FleetPress, 'standing'>): ReplyStanding {
   const first = phase(press);
   if (first !== null) return first;
   const standing = press.standing as Extract<FleetPress['standing'], { receipt: unknown }>;

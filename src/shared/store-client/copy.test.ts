@@ -4,7 +4,7 @@
 // sending settled, one of unknown arrival never drawn as not sent, and nothing of any of it kept past the session. The
 // hub here is a stand-in; the real one's answers are test/hosts.test.ts's.
 import { describe, expect, it } from 'vitest';
-import type { PressFate, StoreIndex, StorePressSummary, StorePressView } from 'org-protocol';
+import type { PressFate, StoreIndex, StorePressSummary, StorePressView, StoreRead } from 'org-protocol';
 import type { FeedSocket, StoreClient } from './client';
 import { LiveCopy } from './copy';
 
@@ -16,7 +16,8 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 function stand() {
   const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
   const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
-  const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: () => {} };
+  let hear: ((text: string) => void) | null = null;
+  const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: (on) => void (hear = on.message) };
   const client = {
     machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
     index: async () => {
@@ -35,7 +36,7 @@ function stand() {
     feed: async () => quiet,
   } as unknown as StoreClient;
   const copy = new LiveCopy(client, { reReadMs: 3_600_000, log: () => {} });
-  return { state, copy };
+  return { state, copy, told: (key: string) => hear!(JSON.stringify({ t: 'press', machine: M, key })) };
 }
 
 const summary = (key: string, state: StorePressSummary['state'], kind = 'task', parts = 0): StorePressSummary => ({ key, kind, record: 't1', recorded: AT, state, parts });
@@ -58,6 +59,34 @@ describe('a part’s presses', () => {
     state.views.set('press-0001', view(answered));
     await copy.refresh();
     expect(copy.presses(M, 'task')).toEqual([{ key: 'press-0001', record: 't1', recorded: AT, lines: [line('line-0001')], standing: answered }]);
+    copy.stop();
+  });
+
+  it('hold one another page makes meanwhile, with its lines, from the moment the feed tells of it', async () => {
+    const { state, copy, told } = stand();
+    copy.start();
+    await copy.refresh();
+    state.views.set('press-0013', view({ key: 'press-0013', state: 'waiting' }, [line('line-0013')]));
+    told('press-0013');
+    await expect.poll(() => copy.presses(M, 'task')).toMatchObject([{ key: 'press-0013', lines: [line('line-0013')], standing: { state: 'waiting' } }]);
+    copy.stop();
+  });
+
+  it('are read, and each answer told, whatever press of another kind is still being read', async () => {
+    const { state, copy } = stand();
+    let release!: () => void;
+    state.holdLines = new Promise<void>((resolve) => (release = resolve));
+    const answered: PressFate = { key: 'press-0014', state: 'answered', at: AT, receipt: { applied: true }, verdicts: {} };
+    state.presses = [summary('press-0014', 'answered', 'task', 1), summary('press-0015', 'waiting', 'question')];
+    state.views.set('press-0014', view(answered));
+    state.views.set('press-0015', { ...view({ key: 'press-0015', state: 'waiting' }), kind: 'question' });
+    const told: unknown[] = [];
+    copy.subscribe(() => told.push(copy.presses(M, 'task')[0]?.standing));
+    copy.start();
+    await expect.poll(() => told.at(-1)).toEqual(answered);
+    expect([copy.pressed(M, 'task'), copy.pressed(M, 'question')]).toEqual([true, false]);
+    release();
+    await expect.poll(() => copy.pressed(M, 'question')).toBe(true);
     copy.stop();
   });
 
@@ -171,6 +200,42 @@ describe('a part’s presses', () => {
     state.failLines.clear();
     await copy.refresh();
     expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
+    copy.stop();
+  });
+});
+
+describe('a deferred record', () => {
+  it('is not read until it is asked for, and is kept current from then on', async () => {
+    const digests = new Map([['head', 'a'], ['text', 'a'], ['other text', 'a']]);
+    const read: string[] = [];
+    const client = {
+      machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
+      index: async (): Promise<StoreIndex> => ({
+        v: 1,
+        machine: M,
+        heard: AT,
+        silent: false,
+        kinds: [{ kind: 'inbox', form: 'whole', records: [...digests].map(([id, digest]) => ({ id, digest })), listed: AT, status: { on: true, readOnly: false, set: null }, private: 0 }],
+        presses: [],
+      }),
+      records: async (_ref: string, kind: string, ids: string[]) => {
+        read.push(...ids);
+        const records = ids.map((id): StoreRead => ({ envelope: { v: 1, kind, id, whose: { of: 'machine' }, lapses: null, bytes: [] }, body: {}, digest: digests.get(id)! }));
+        return { v: 1, records, rest: [] };
+      },
+      feed: async (): Promise<FeedSocket> => ({ send: () => {}, close: () => {}, listen: () => {} }),
+    } as unknown as StoreClient;
+    const copy = new LiveCopy(client, { reReadMs: 3_600_000, log: () => {}, deferred: (_kind, id) => id.endsWith('text') });
+    copy.start();
+    await copy.refresh();
+    expect([copy.read(M, 'inbox'), read.splice(0)]).toEqual([true, ['head']]);
+    copy.ask(M, 'inbox', ['text']);
+    await expect.poll(() => copy.records(M, 'inbox').map((record) => record.envelope.id)).toEqual(['head', 'text']);
+    copy.ask(M, 'inbox', ['text']);
+    for (const id of digests.keys()) digests.set(id, 'b');
+    read.length = 0;
+    await copy.refresh();
+    expect(read).toEqual(['head', 'text']);
     copy.stop();
   });
 });

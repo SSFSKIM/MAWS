@@ -617,6 +617,22 @@ describe('a lane B subscription’s operations and panels (M8)', () => {
     expect(parts(a, 's1').map((p) => p.operation)).toEqual([opEvent('op-1'), opEvent('op-2', { command: 'session.generateTitle', outcome: { ok: true, value: { title: 't' } } }), opEvent('op-3', { late: true })]);
   });
 
+  it('delivers a completion behind a launch’s opening larger than all that may otherwise wait (RW5)', async () => {
+    const f = await lab();
+    f.services.engineHostLists = () => true;
+    const s = f.host.session('app-1');
+    const message = 'x'.repeat(64 * 1024);
+    s.rows.push(Array.from({ length: 48 }, (_, i) => f.host.event(s, 1, i, { kind: 'plugin.load_issue', plugin: 'p', message })));
+    const a = await openRemote(f, org.a1, org.A);
+    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 1, light: true });
+    await until(() => of(a, 's1').some((m) => m.t === 'snap'), 'the opening’s first page');
+    f.host.emit('session.operation', opEvent('op-1'));
+    await sleep(30);
+    await a.channel.send({ t: 'credit', sub: 's1', bytes: 4 * MiB });
+    await until(() => parts(a, 's1').length === 1, 'the completion');
+    expect(of(a, 's1').filter((m) => m.t === 'ended')).toEqual([]);
+  });
+
   it('delivers a completion that came during the opening after the opening’s state', async () => {
     const f = await lab();
     f.host.hold('session.queue.list');

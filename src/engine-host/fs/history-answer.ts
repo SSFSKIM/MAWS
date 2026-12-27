@@ -57,6 +57,9 @@ const ENVELOPE_RESERVE = 512;
 // The message uuid an event belongs to (`ofMessage`'s two fields), or null.
 export const messageOf = (event: PlacedEvent): MessageUuid | null => (event.kind === 'turn.started' ? (event.userMessageUuid ?? null) : (event.messageUuid ?? null));
 
+/** The message of the session's own an event belongs to, to place a page's seam by; a waiting prompt's too. */
+export const messageHeld = (event: SessionEvent): MessageUuid | null => (event.agentId !== null ? null : event.kind === 'command.lifecycle' ? event.commandUuid : messageOf(event));
+
 /** The events an answer is placed over, as of the moment its request was taken. */
 export interface HistoryView {
   readonly events: PlacementList;

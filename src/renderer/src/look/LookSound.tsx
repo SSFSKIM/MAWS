@@ -8,6 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { isWindowActive, onWindowActivity } from '../app/window-active';
 import { useDictationStore } from '../composer/dictation/store';
 import { ipc } from '../ipc/client';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { selectWaitingRequests, useAttention } from '../stores/attention';
 import { useSettings } from '../stores/settings';
 import { useLookChoices } from './choices';
@@ -72,7 +73,7 @@ function Heard({ worn: { session, look } }: { worn: Worn }) {
     const cues = sound?.cues;
     if (!player || !cues) return;
     const last = new Map<string, number>();
-    return ipc.onSessionEvents({ appSessionId: session, kinds: ['turn.ended', ...(Object.keys(CUES) as (keyof typeof CUES)[])] }, ({ events }) => {
+    return listenToLaunch(ipc, { appSessionId: session, kinds: ['turn.ended', ...(Object.keys(CUES) as (keyof typeof CUES)[])] }, { playsNew({ events }) {
       if (!isWindowActive()) return;
       for (const event of events) {
         const cue = cueOf(event);
@@ -80,7 +81,7 @@ function Heard({ worn: { session, look } }: { worn: Worn }) {
         last.set(cue, performance.now());
         player.cue(cues[cue]);
       }
-    });
+    } });
   }, [player, session, sound]);
   return null;
 }

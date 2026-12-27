@@ -5,7 +5,7 @@ import { event, replayed } from '../../../../../../test/support/agents-events';
 import { expectNoGrantSent } from '../../../../../../test/support/grant-readers'; // ticket 733a
 import { consentMessage, personsGrants } from '@shared/engine/arrival';
 import { asTyped, GRANT_BREAK, NAME_LEFT_OUT, quotesGrant } from '@shared/engine/grant';
-import { matchesReceipt, matchesSendMessage, relayText, type Relay } from './relay';
+import { matchesReceipt, matchesSendMessage, relayText, sendCarries, type Relay } from './relay';
 
 const events = replayed('pass3', 'relay-to-child');
 const LOOPER = 'a7aea42f9bed9b3ea' as AgentId; // the idle and busy cases' background child
@@ -48,6 +48,23 @@ describe('relay model', () => {
       expect(matchesReceipt(event('user.message', { agentId: null, content: text }, { seq: 902 }), r)).toBe(false);
       expect(matchesReceipt(event('user.message', { agentId: LOOPER, content: 'something else' }, { seq: 903 }), r)).toBe(false);
       expect(matchesReceipt(event('user.message', { agentId: WALKER, content: text }, { seq: 904 }), r)).toBe(false);
+    });
+
+    // RW5: what a lost link held back is told with its long texts cut
+    it('knows a cut message whose beginning and length are the text’s, and takes any other for no evidence', () => {
+      const long = 'Say PING in your next inbox line. '.repeat(20);
+      const cut = (e: SessionEvent, field: string, length: number) => ({ ...e, light: [[field, length]] }) as unknown as SessionEvent;
+      const child = (content: string, length: number) => cut(event('user.message', { agentId: LOOPER, content }, { seq: 905 }), 'content', length);
+      expect(matchesReceipt(child(long.slice(0, 256), long.length), relay(LOOPER, long))).toBe(true);
+      expect(matchesReceipt(child(`From the owner: ${long}`.slice(0, 256), long.length + 16), relay(LOOPER, long))).toBe(false);
+      expect(matchesReceipt(child('Something else. '.repeat(16), 4_000), relay(LOOPER, long))).toBe(false);
+      const peer = { kind: 'peer', address: 'repo-b', name: null, mode: 'message' } as const;
+      const sent = (message: string, length: number) => cut(event('tool.use', { toolName: 'SendMessage', input: { to: 'repo-b', message } }, { seq: 6 }), 'input.message', length);
+      expect(matchesSendMessage(sent(long.slice(0, 256), long.length), peer, long)).toBe(true);
+      const unknown = sent('A long preamble of its own. '.repeat(9), 4_000) as Extract<SessionEvent, { kind: 'tool.use' }>;
+      expect(matchesSendMessage(unknown, peer, long)).toBe(false);
+      expect(sendCarries(unknown, long)).toBe(null); // not other words either
+      expect(sendCarries(sent('Shorter, in other words. '.repeat(10), 300) as typeof unknown, long)).toBe(false);
     });
   });
 });

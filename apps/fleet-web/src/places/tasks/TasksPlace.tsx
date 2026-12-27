@@ -10,8 +10,8 @@ import { useShell } from '../../shell/context';
 import { SHELL } from '../../shell/copy';
 import { NoMacs } from '../NoMacs';
 import { Note } from '../Note';
-import { CutLine, Unsynced, useChannelCut } from '../cut';
-import { boardParts, cutBoardParts } from './parts';
+import { Unsynced } from '../Unsynced';
+import { boardParts } from './parts';
 
 const ALL: Route = { at: 'tasks', machine: null };
 const taskAddress = (task: TaskRef) => addressOf({ at: 'task', machine: task.machine, task: task.task });
@@ -28,10 +28,8 @@ export function TasksPlace({ route }: { route: Route }) {
     if (route.at === 'tasks') places.setTaskFilter(listed);
   }, [route.at, listed, places]);
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
-  const cut = useChannelCut(route.at === 'tasks' ? route.channel : null);
   if (!rostered) return null;
-  const whole = boardParts(copy, machines, places.boardHost);
-  const parts = cut === null ? whole : cutBoardParts(whole, cut.sessions);
+  const parts = boardParts(copy, machines, places.boardHost);
   // A Mac the roster does not name, or one that does not serve the store, has no board to draw a task or a list from
   const named = route.at === 'task' ? route.machine : listed;
   if (named !== null && !parts.some((part) => part.machine.ref === named)) return <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allTasks} />;
@@ -40,15 +38,14 @@ export function TasksPlace({ route }: { route: Route }) {
   const chosen: TaskRef | null = route.at === 'task' ? { machine: route.machine, task: route.task } : null;
   return (
     <div data-fleet-tasks="" className="flex h-full min-h-0 flex-col">
-      {cut !== null && <CutLine what="Tasks" name={cut.name} all={ALL} />}
       <TaskBoard
         parts={parts}
         chosen={chosen}
-        onChoose={(task) => go(task === null ? { at: 'tasks', machine: filter, channel: route.at === 'tasks' ? (route.channel ?? null) : null } : { at: 'task', machine: task.machine, task: task.task })}
+        onChoose={(task) => go(task === null ? { at: 'tasks', machine: filter } : { at: 'task', machine: task.machine, task: task.task })}
         machine={filter}
         onMachine={(machine) => {
           places.setTaskFilter(machine);
-          if (route.at === 'tasks') go({ at: 'tasks', machine, channel: route.channel ?? null }); // the cut stays
+          if (route.at === 'tasks') go({ at: 'tasks', machine });
         }}
         hrefOf={taskAddress}
         view={view}

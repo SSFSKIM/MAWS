@@ -9,6 +9,8 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { FilesChanged, FilesReadOutput } from '@shared/ipc/schema/files'; // E7
+import type { MachineRef } from '@shared/machine/ref';
+import type { Told } from '../../lane-b/open-launch'; // RW5
 import type { AgentWorkClient } from './client';
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
@@ -22,6 +24,7 @@ export interface FakeAgentWorkClient {
   fail(name: Answerable, message?: string): Promise<void>;
   pending(name: Answerable): number;
   batch(appSessionId: string, events: SessionEvent[]): void;
+  whole(appSessionId: string, launchId: string, events: SessionEvent[]): void; // RW5: the launch told from its start
   subagentsChanged(appSessionId: string, agents: SubagentEntry[]): void;
   workflowChanged(appSessionId: string, runId: string): void;
   listeners(): number; // the event-batch listeners
@@ -50,7 +53,7 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
   const calls: string[] = [];
   const waiting: Record<Answerable, Pending[]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [] };
   const inputs: Record<Answerable, unknown[][]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [] };
-  const batches = new Set<(batch: { appSessionId: AppSessionId; events: SessionEvent[] }) => void>();
+  const batches = new Set<(told: Told) => void>();
   const subagents = new Set<(payload: { appSessionId: AppSessionId; agents: SubagentEntry[] }) => void>();
   const workflowsChanged = new Set<(payload: { appSessionId: AppSessionId; runId: string }) => void>();
   // E7 start
@@ -85,7 +88,7 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     unfollowAgent: async (appSessionId, agentId) => void calls.push(`unfollow ${appSessionId} ${agentId}`),
     steer: (appSessionId, content, priority) => call('steer', `steer ${appSessionId}`, [appSessionId, content, priority]),
     stopTask: (appSessionId, taskId) => call('stopTask', `stopTask ${taskId}`, [appSessionId, taskId]),
-    onEventBatch: (appSessionId, listener) => listen(batches, 'eventBatch', (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && listener(batch))),
+    onSession: (appSessionId, reader) => listen(batches, 'eventBatch', (told) => void ((appSessionId === null || told.appSessionId === appSessionId) && reader.events(told, { machine: 'fake' as MachineRef }))),
     onSubagentsChanged: (listener) => listen(subagents, 'subagentsChanged', listener),
     onWorkflowChanged: (listener) => listen(workflowsChanged, 'workflowChanged', listener),
     onTasksChanged: () => () => {},
@@ -132,7 +135,8 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     answer: (name, value) => settle(name, (p) => p.resolve(value)),
     fail: (name, message = 'failed') => settle(name, (p) => p.reject(new Error(message))),
     pending: (name) => waiting[name].length,
-    batch: (appSessionId, events) => batches.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, events })),
+    batch: (appSessionId, events) => batches.forEach((l) => l({ how: 'live', appSessionId: appSessionId as AppSessionId, events })),
+    whole: (appSessionId, launchId, events) => batches.forEach((l) => l({ how: 'whole', appSessionId: appSessionId as AppSessionId, events, rows: [], opening: { launchId, events, light: [], lastSeq: events.at(-1)!.seq!, lightThrough: null } })),
     subagentsChanged: (appSessionId, agents) => subagents.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, agents })),
     workflowChanged: (appSessionId, runId) => workflowsChanged.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, runId })),
     listeners: () => batches.size,

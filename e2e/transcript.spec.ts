@@ -1944,14 +1944,14 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
 });
 
 // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): the one path no unit test walks, the page's own
-// open of a session whose host answers it light (MAWS_E2E_OPENING), with the content reads held, failed and let through
+// open of a session whose host answers it light, with the content reads held, failed and let through
 // where main takes them.
 test('a long session opens at its latest work: what is above says it is loading, or that it did not load, and takes its place without moving what is read; a result too large to come shows its beginning until it is opened', async () => {
   test.setTimeout(180_000);
   const TURNS = 14;
   const scratch = scratchProject({ titles: ['Release checks'], label: 'rw5-reader' });
   try {
-    const s = await launchScene(scratch, undefined, { MAWS_E2E_OPENING: '1' });
+    const s = await launchScene(scratch);
     try {
       const { page, pane, maws } = s;
       const id = s.ids[0]!;
@@ -1981,8 +1981,11 @@ test('a long session opens at its latest work: what is above says it is loading,
       const asked = () => maws.app.evaluate(() => (globalThis as unknown as { __contentReads: { asked: number } }).__contentReads.asked);
 
       await show(s, id);
-      await expect(pane.getByText(long.prompts.at(-1)!, { exact: true })).toBeVisible();
       await expect(pane.getByText('Everything passes.', { exact: false })).toBeVisible();
+      // what it holds is less than a pane, and stands where it will be once the rest is above it
+      const [scroller, line] = [pane.locator('[data-transcript-scroller]'), pane.getByTestId('earlier-work')];
+      await expect(line).toBeVisible();
+      await expect.poll(() => scroller.evaluate((el) => el.getBoundingClientRect().bottom - el.firstElementChild!.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
       const cell = pane.locator(`[data-row-id="cell:${long.largeCall}"]`);
       const toggle = cell.locator('[data-run-of-one] > .transcript-cell-line');
       const large = cell.getByTestId('large-result');
@@ -1990,17 +1993,29 @@ test('a long session opens at its latest work: what is above says it is loading,
       await toggle.click();
       await expect(large).toHaveAttribute('data-state', 'loading');
       await expect(large).toContainText('The beginning of 1.5 MB');
+      const heightOf = async () => { // once it stands: a detail opens over a few frames
+        let [last, now] = [-1, await cell.evaluate((el) => el.getBoundingClientRect().height)];
+        while (last !== now) {
+          await page.waitForTimeout(250);
+          [last, now] = [now, await cell.evaluate((el) => el.getBoundingClientRect().height)];
+        }
+        return now;
+      };
+      const loadingHeight = await heightOf();
       await content('fail');
       await expect(large).toContainText('Couldn’t load the full result');
 
       // up to the first row drawn: the page asks for what is above it, and that did not come
-      const scroller = pane.locator('[data-transcript-scroller]');
-      const line = pane.getByTestId('earlier-work');
       const up = async () => {
         await scroller.hover();
         await page.mouse.wheel(0, -20_000);
       };
       await up();
+      await expect(async () => { // a scroll at the top asks again, so it is let settle before the reads are held
+        const n = await asked();
+        await page.waitForTimeout(300);
+        expect(await asked()).toBe(n);
+      }).toPass();
       await expect(line).toHaveText(/Earlier work didn’t load/);
       await content('hold');
       const before = await asked();
@@ -2027,6 +2042,7 @@ test('a long session opens at its latest work: what is above says it is loading,
       await page.mouse.wheel(0, 200_000); // the row, still open, reads its result again as it comes back into view
       await expect(large).toHaveCount(0);
       await expect(cell).toContainText(long.largeEnd);
+      expect(Math.abs((await heightOf()) - loadingHeight), 'the finished card is as high as the one that said it was loading').toBeLessThanOrEqual(2);
     } catch (error) {
       await s.maws.cleanup();
       throw error;

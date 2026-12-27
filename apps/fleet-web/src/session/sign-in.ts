@@ -125,7 +125,7 @@ function refusal(error: unknown): SignInError | null {
   switch (error.detail) {
     case 'not-listed':
     case 'unknown-signer':
-      return new SignInError('not-listed', 'This browser’s passkey is not listed in the org. Pair this browser at a Mac.');
+      return new SignInError('not-listed', 'This browser’s passkey is not listed in the org. Pair this browser at a machine of the org.');
     case 'origin':
       return new SignInError('origin', 'The hub does not accept sign-ins from this site. Add this site’s host to the hub’s STORE_SITES, then deploy the hub again.');
     case 'expired':

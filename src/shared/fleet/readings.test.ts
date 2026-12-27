@@ -1,9 +1,9 @@
 // Fleet View's readings (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md, G5 to G10): the
 // fleet by channel from several parts, where an act and a reply stand in G10's and G9's order, the inbox's
-// conversations with what is unread and what asks, how far a mark may move (G6), and the lines the page signs.
+// conversations with what is unread and what asks, and the lines the page signs.
 import { describe, expect, it } from 'vitest';
-import { marksForAll, marksToWrite, readInbox } from './inbox';
-import { actLine, replyLine, replyTextRefusal, takesThreadActs } from './lines';
+import { readInbox } from './inbox';
+import { actLine, takesThreadActs } from './lines';
 import { actStanding, replyStanding } from './standing';
 import { answered, channelId, channelRecord, iso, messageRecord, NOW, press, replyRecord, sessionRecord, storePart, stubRecord, uuid } from './test-support/fixtures';
 import { readFleet } from './view';
@@ -137,29 +137,9 @@ describe('the inbox (G5, G8)', () => {
       [3, true, false, 'A long report'],
     ]);
   });
-
-  it('moves a mark only along the unbroken run of unread messages whose ends were seen, oldest first (G6)', () => {
-    const ux = readInbox([part]).find((c) => c.name === 'ux-wave')!;
-    const [, second, third] = ux.messages;
-    expect(marksToWrite(ux, new Set([third!.id]))).toEqual([]);
-    expect(marksToWrite(ux, new Set([second!.id]))).toEqual([{ project: 'MAWS', writer: W, seq: 2 }]);
-    expect(marksToWrite(ux, new Set([second!.id, third!.id]))).toEqual([{ project: 'MAWS', writer: W, seq: 3 }]);
-  });
-
-  it('marks every unread stream to its last for “Mark all read”', () => {
-    expect(marksForAll(readInbox([part]))).toEqual([{ machine: 'studioRef000000000', project: 'MAWS', writer: W, seq: 3 }]);
-  });
 });
 
 describe('the lines the page signs', () => {
-  it('refuses a reply’s text the words door would, before anything is signed', () => {
-    expect(replyTextRefusal('')).toBe('empty');
-    expect(replyTextRefusal('a'.repeat(20_001))).toBe('too-long');
-    expect(replyTextRefusal('😀'.repeat(20_000))).toBeNull();
-    expect(replyTextRefusal('half \ud83d')).toBe('surrogate');
-    expect(replyLine(uuid(1), S(1), 'Go on.')).toEqual({ v: 1, key: uuid(1), act: 'reply', session: S(1), text: 'Go on.' });
-  });
-
   it('writes an act through FV2’s guards, and takes one on a thread only at set 3 or above', () => {
     expect(actLine({ act: 'remove', channel: C, thread: T(1), session: S(1) }, uuid(2))).toEqual({ v: 1, key: uuid(2), act: 'remove', channel: C, thread: T(1), session: S(1) });
     expect(actLine({ act: 'remove', channel: C, thread: 'not-a-thread', session: S(1) }, uuid(2))).toBeNull();

@@ -11,6 +11,7 @@ import { placesRefused, SURFACE_SUPPORT } from '@shared/engine/surface';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { listenToLaunch } from '../lane-b/open-launch'; // RW5
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable';
 import { useSessions } from '../stores/sessions';
 import type { Mode } from './colours';
@@ -174,14 +175,17 @@ export function connectLooks(client: MawsBridge): () => void {
     drop(appSessionId as AppSessionId);
     put(appSessionId as AppSessionId, null);
   });
-  const offEvents = client.onSessionEvents({ kinds: ['plugin.invalidate'] }, ({ appSessionId, events }) => {
+  const offEvents = listenToLaunch(client, { kinds: ['plugin.invalidate'] }, { events({ how, appSessionId, events }) {
     const watch = watched.get(appSessionId as AppSessionId);
-    if (!watch) return;
+    if (!watch || how === 'whole') return; // a look is read as its session is first watched
     const stale = events.filter((event) => event.kind === 'plugin.invalidate');
     if (stale.some((event) => event.instances?.some(({ component }) => component === 'Theme'))) soon(appSessionId as AppSessionId, watch);
     // one that names no instance may be about the look, and is mostly about a drawing that moves
     else if (stale.some((event) => event.instances === undefined)) soon(appSessionId as AppSessionId, watch, UNNAMED_MS);
-  });
+  }, readAgain(appSessionId) {
+    const watch = watched.get(appSessionId);
+    if (watch) soon(appSessionId, watch);
+  } });
   return () => {
     for (const id of [...watched.keys()]) drop(id);
     offSessions();
