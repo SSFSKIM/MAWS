@@ -204,6 +204,7 @@ export type RemoteStanding = {
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
   owner: boolean | null; // MachineState.owner; null while not known
+  kept?: string; // RW5: why no Send or Stop goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
 };
 
 const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperCase()}${text.slice(1)}`);

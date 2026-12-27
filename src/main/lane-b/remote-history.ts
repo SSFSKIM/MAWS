@@ -84,6 +84,8 @@ export interface HistoryDeps {
   first?(): boolean;
   /** RW7: an older window than the newest: its pages are bulk, on screen or not. */
   older?: boolean;
+  /** RW5: told the bytes of each page that crossed. */
+  carried?(bytes: number): void;
   log(line: string): void;
   pageEvents?: number;
   pageBytes?: number;
@@ -100,11 +102,13 @@ const plus = (a: Omitted | undefined, b: Omitted | undefined): Omitted | undefin
 /** What one read carried, for its timing line: the path that answered, the pages that crossed and their bytes. */
 type Count = { path: HistoryPath; pages: number; bytes: number };
 /** One page over the link, counted once it crossed. */
-async function pageOver(link: RemoteLink, { first, older }: HistoryDeps, count: Count, fields: Record<string, unknown>, lacking?: { capability: string; input: unknown }) {
+async function pageOver(link: RemoteLink, { first, older, carried }: HistoryDeps, count: Count, fields: Record<string, unknown>, lacking?: { capability: string; input: unknown }) {
   const result = await dispatchOverLink(first === undefined ? link : inTurn(link, first, older === true ? 'bulk' : undefined), 'session.events', fields, undefined, lacking);
   if (result.ok) {
     count.pages += 1;
-    count.bytes += Buffer.byteLength(JSON.stringify(result.value));
+    const bytes = Buffer.byteLength(JSON.stringify(result.value));
+    count.bytes += bytes;
+    carried?.(bytes);
   }
   return result;
 }

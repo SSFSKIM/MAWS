@@ -20,7 +20,7 @@ import { BASH_RESULT, builder, request, tool, uuid } from '../model/test-events'
 import type { OlderPagesState, SeekResult, TranscriptSource } from '../source/types';
 import { createStore } from 'zustand/vanilla';
 import { Transcript } from './Transcript';
-import { markTranscriptCarry, recordTranscriptScroll, scrollSignature } from './scroll-carry'; // P4-B3
+import { recordTranscriptScroll } from './scroll-carry'; // P4-B3
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text'; // ticket 815
 
 // happy-dom has no layout: give the scroller a viewport and every row a height so the virtualiser mounts rows.
@@ -362,11 +362,9 @@ describe('follow mode across a change of the viewport’s height', () => {
   });
 });
 
-// P4-B3 (its Decision Log 14; Claude's rule): a session moved between a pane and a floating card is a remount, and a
-// transcript mounts at its end. Each mount records where the reader was as it goes; a card's float or dock marks the
-// next mount, which comes back there: at the end when the reader followed, else at the same row when the content is
-// unchanged, else at the end. An unmarked mount (an ordinary tab switch) opens at the end as before.
-describe('the scroll carried across a card’s float and dock', () => {
+// P4-B3 (its Decision Log 14), RW5: a card's float or dock, and a session left and come back to, are remounts. Each mount
+// records where the reader was as it goes, and the next comes back there.
+describe('the place a transcript was left at', () => {
   const turns = () => {
     const b = builder();
     for (let i = 0; i < 80; i++) {
@@ -403,28 +401,31 @@ describe('the scroll carried across a card’s float and dock', () => {
     return view;
   }
 
-  it('a marked mount goes to the end when the reader followed, or when the content changed; an unmarked one always does', async () => {
+  it('goes to the end when the reader followed, whatever came; else to the row they were at, as far into it, whatever came meanwhile; to the end where that row is gone', async () => {
     const metrics = scrollMetrics();
     const events = turns();
-    const ends = async (key: string) => {
+    const key = `transcript-test-${++keys}`;
+    (await mount(key, events.slice(0, events.length / 2))).unmount();
+    const ids = useTranscriptStore.getState().entries[key].rows.map((row) => row.id);
+    const mounted = async (check: () => void) => {
       metrics.scrolls.length = 0;
       const view = await mount(key, events);
-      expect(metrics.scrolls.at(-1), 'at the end').toBeGreaterThan(2_000);
-      expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+      await waitFor(check);
       view.unmount();
     };
-    const key = `transcript-test-${++keys}`;
-    (await mount(key, events)).unmount();
-    const ids = useTranscriptStore.getState().entries[key].rows.map((row) => row.id);
-    const same = scrollSignature(ids.map((id) => ({ id })));
-    recordTranscriptScroll(key, { following: true, offset: 18_000, signature: same, anchor: ids[3] });
-    markTranscriptCarry(key);
-    await ends(key);
-    recordTranscriptScroll(key, { following: false, offset: 120, signature: `${ids.length - 1}:${ids.at(-2)}`, anchor: ids[3] });
-    markTranscriptCarry(key);
-    await ends(key);
-    recordTranscriptScroll(key, { following: false, offset: 120, signature: same, anchor: ids[3] });
-    await ends(key); // not marked
+    const atEnd = () => {
+      expect(metrics.scrolls.at(-1), 'at the end').toBeGreaterThan(2_000);
+      expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+    };
+    recordTranscriptScroll(key, { following: true, anchor: ids[3], within: 0 });
+    await mounted(atEnd);
+    recordTranscriptScroll(key, { following: false, anchor: ids[6], within: 12 });
+    await mounted(() => {
+      expect(metrics.scrolls.at(-1)).toBe(startOf(rendered().find((row) => row.dataset.rowId === ids[6])!) + 12);
+      expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
+    });
+    recordTranscriptScroll(key, { following: false, anchor: 'gone', within: 12 });
+    await mounted(atEnd);
   });
 
   // M2 review (P2): a dock renders the pane's transcript in the same commit that removes the card's, so the new mount
@@ -452,12 +453,9 @@ describe('the scroll carried across a card’s float and dock', () => {
       await waitFor(() => expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live'));
       const ids = useTranscriptStore.getState().entries[key].rows.map((row) => row.id);
       // an older record of this session (the last float's), which the swap must not restore
-      recordTranscriptScroll(key, { following: false, offset: 120, signature: scrollSignature(ids.map((id) => ({ id }))), anchor: ids[3] });
+      recordTranscriptScroll(key, { following: false, anchor: ids[3], within: 0 });
       const swap = (at: 'pane' | 'card') =>
-        act(() => {
-          markTranscriptCarry(key);
-          view.rerender(<Swap source={source} at={at} />);
-        });
+        act(() => view.rerender(<Swap source={source} at={at} />));
       return { metrics, ids, swap, inCard: () => document.querySelector('[data-at="card"] [data-transcript-scroller]') !== null };
     }
 
@@ -467,18 +465,20 @@ describe('the scroll carried across a card’s float and dock', () => {
       act(() => { fireEvent.wheel(scroller(), { deltaY: -1 }); });
       metrics.scrollTo(410);
       const there = rowAt(scroller().scrollTop); // as the rows there measured
+      const into = scroller().scrollTop - shownAt(there);
       expect(there).not.toBe(ids[3]);
       swap('card');
       expect(inCard()).toBe(true);
       // the virtualiser re-aims at the row over the next frames, as the rows above it measure
-      await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(there)));
+      await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(there) + into));
       expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
       metrics.scrollTo(810);
       const back = rowAt(scroller().scrollTop);
+      const further = scroller().scrollTop - shownAt(back);
       expect(back).not.toBe(there);
       swap('pane');
       expect(inCard()).toBe(false);
-      await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(back)));
+      await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(back) + further));
       expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
     });
   });

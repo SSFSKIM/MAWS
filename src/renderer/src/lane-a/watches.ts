@@ -98,6 +98,9 @@ const watchable = (appSessionId: AppSessionId): boolean => {
   return bridge === 'live' || bridge === 'starting' || isRemoteLaneA(appSessionId);
 };
 
+/** RW5: the session as main kept it from before it was last let go, given before its machine is asked: rows to draw, and no word on what it does. */
+export const isKept = (message: SessionMessage | undefined): boolean => message?.kind === 'snapshot' && (message.body as { kept?: unknown }).kept === true;
+
 const tell = (entry: Entry, event: PlaneEvent) => {
   for (const watcher of [...entry.watchers]) watcher.listener(event);
 };
@@ -123,7 +126,7 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
   const session = entry.agentId === null; // the session's own watch: what it carries is the session's
   if ('messages' in payload) {
     const messages = payload.messages as unknown as SessionMessage[];
-    if (session) {
+    if (session && !isKept(messages[0])) {
       keepOps(appSessionId, messages);
       for (const message of messages) {
         const usage = message.kind === 'usage' ? message.body : message.kind === 'snapshot' ? (message.body as { usage?: unknown }).usage : null;

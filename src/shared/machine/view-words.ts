@@ -19,6 +19,16 @@ export const endedWords = (view: RemoteView, machine: string): string => (view.r
 /** Whether the view is on its way to being current: nothing went wrong, and not yet all of it came. */
 const isOnItsWay = (view: RemoteView): boolean => view.verifies && (view.state === 'catching-up' || (view.state !== 'current' && (view.reason === null || view.reason === 'route')));
 
+/**
+ * RW5: why nothing that acts on the session is offered from a view that was kept from before it was last let go, or null:
+ * what it shows of a turn, a request or an answer may be long over. Only a message acts on none of it, and one written
+ * while the machine can't be reached waits for it, as from any view.
+ */
+export function keptWords(view: RemoteView, machine: string, up: boolean, message: boolean): string | null {
+  if (view.kept !== true || (message && !up)) return null;
+  return up ? (viewLine(view, machine)?.words ?? catchingUpWords(machine)) : `Reconnecting to ${machine}…`;
+}
+
 /** How long a view may be on its way before its tab says so: most are through sooner, and a line that flashes tells nothing. */
 export const CATCHING_UP_SAID_MS = 1_000;
 /** How long a machine may refuse a session it never opened here before the tab says so: one just started there is refused until it is placed. */

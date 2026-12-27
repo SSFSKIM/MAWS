@@ -21,11 +21,10 @@ import { A, B, panelOf, probeTool, resetPanelStores, sessionTab } from '../test-
 import { showing } from '../test-support/spaces';
 import { ARTIFACTS_TOOL_ID, artifactsTool, type ArtifactsHandle } from '../tools/artifacts/ArtifactsTool';
 import { requestArtifactOpen, resetOpenRequests, useOpenRequest } from '../tools/artifacts/viewers/requests'; // P4-B4 renamed the version request the open request
-import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M5
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { SPACE_COPY } from './copy';
 import { SESSION_DRAG_TYPE } from '../sidebar/drop';
-import { coverState, dragAccepted, dropOn, moveFrontTab, moveTab, openHere, openRecordInTab, refusalOf, TAB_DRAG_TYPE, type Dragging, type RowPlace } from './transfer';
+import { coverState, dragAccepted, dropOn, moveFrontTab, moveTab, openRecordInTab, refusalOf, TAB_DRAG_TYPE, type Dragging, type RowPlace } from './transfer';
 
 const DOC = 'doc-1';
 const artifactTab = (artifactId: string): TabRef => ({ id: tabId({ kind: 'artifact', artifactId, machine: TEST_MACHINE }), kind: 'artifact', artifactId, machine: TEST_MACHINE, pinned: false });
@@ -270,24 +269,5 @@ describe('a drop puts what it carries where the line stood', () => {
     expect([layout().shown, paneIds()]).toEqual([A, [[CHAT, chatId(B), DOC_TAB.id]]]);
     drop(SESSION_DRAG_TYPE, A, { place: 'side' });
     expect([paneIds(), sideIds()], 'the shown session’s own row carries its chat').toEqual([[[chatId(B), DOC_TAB.id]], [CHAT]]);
-  });
-});
-
-// P4-B3 M5 (S6), as Binding 1 makes it: within its space a conversation is moved with its body, so nothing is handed to a
-// later mount (the scroll itself: `tab-bodies.test.tsx`); leaving the space takes the body down, and its place is carried.
-describe('a conversation’s place in its transcript', () => {
-  const place = { following: false, offset: 410, signature: '3:m2', anchor: 'm1' };
-  beforeEach(() => {
-    takeTranscriptCarry(A);
-    takeTranscriptCarry(B);
-  });
-
-  it('going to another session carries the place of each conversation that was in view, in either place', () => {
-    show([sessionTab(A)], [DOC_TAB]);
-    act(() => openHere(B, { place: 'side' }));
-    recordTranscriptScroll(A, place);
-    recordTranscriptScroll(B, { ...place, offset: 20 });
-    act(() => layout().goTo(null));
-    expect([takeTranscriptCarry(A), takeTranscriptCarry(B)]).toEqual([place, { ...place, offset: 20 }]);
   });
 });

@@ -33,7 +33,7 @@ import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTION
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
-import { recordRowSizes, recordTranscriptScroll, rowSizesOf, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
+import { recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
 import { useMoreAbove, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
@@ -146,7 +146,7 @@ export interface TranscriptListProps {
   handle?: Ref<TranscriptListHandle>;
   className?: string;
   id?: string; // the scroll container's element id
-  // P4-B3 (its Decision Log 14): where a card's float or dock left the reader, taken (once) as the list mounts
+  // P4-B3 (its Decision Log 14): where the last mount left the reader, read as the list mounts
   takeCarried?: () => TranscriptScroll | null;
   // where this list leaves the reader as it unmounts, and its rows' heights as it last measured them, by row id
   onLeave?: (scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void;
@@ -499,38 +499,40 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     };
   }, [pinEnd, readScroll, virtualizer]);
 
+  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
+  const padStart = () => {
+    const padding = topInset.current + startGap.current;
+    virtualizer.options.scrollPaddingStart = padding;
+    setPaddingStart(padding);
+  };
   // A transcript opens at its end, and a following reader stays there through every structural change, including a
-  // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a carried place
-  // opens with its first visible row at the top instead, out of follow mode. A row, not an offset: a mount knows no row's
-  // size until it measures it, and the virtualiser keeps re-aiming a scroll to a row as the rows measure, where an
-  // offset would stay fixed on estimates (the width differs between a pane and a card too).
-  // P4-B3: the carry is taken here, as the list mounts, not while it renders: a dock renders the pane's transcript in
+  // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a reader who had scrolled up when
+  // the last mount left comes back to that place instead, out of follow mode (scroll-carry.ts). The virtualiser keeps
+  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates.
+  // P4-B3: the place is read here, as the list mounts, not while it renders: a dock renders the pane's transcript in
   // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
-  // in that commit before any layout effect mounts (and after every render of it). A carried place restores only a
-  // reader who had scrolled away from the end, over the same content (Claude's rule); a follower, or content that
-  // changed, opens at the end as every mount does.
+  // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows.
   useLayoutEffect(() => {
-    const carried = takeCarried?.() ?? null;
-    if (carried === null || carried.following || carried.signature !== scrollSignature(rows)) return;
-    restoreAt.current = carried;
-    changeFollow(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts, over the rows it mounts with
+    restoreAt.current = takeCarried?.() ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
   }, []);
   const opened = useRef(false);
   useLayoutEffect(() => {
-    const at = restoreAt.current;
-    restoreAt.current = null;
-    if (at !== null) {
-      const index = at.anchor === null ? -1 : rows.findIndex((row) => row.id === at.anchor);
-      if (index === -1) virtualizer.scrollToOffset(at.offset, { behavior: 'instant' });
-      else virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
+    const at = rows.length === 0 ? null : restoreAt.current;
+    if (rows.length > 0) restoreAt.current = null;
+    const index = at === null || at.following ? -1 : rows.findIndex((row) => row.id === at.anchor);
+    if (at !== null && index >= 0) {
+      changeFollow(false);
+      startGap.current = -at.within;
+      padStart();
+      virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
     }
-    if (opened.current) return;
+    if (opened.current || rows.length === 0) return;
     opened.current = true;
-    if (at !== null && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
+    if (index >= 0 && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per row list, reading the follow mode of the moment
   }, [rows]);
 
@@ -569,7 +571,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const offset = element.scrollTop;
       const item = virtualizer.getVirtualItemForOffset(offset);
       const row = item === undefined ? undefined : rowsRef.current[item.index];
-      onLeave({ following: followingRef.current, offset, signature: scrollSignature(rowsRef.current), anchor: row?.id ?? null }, measured);
+      if (row !== undefined) onLeave({ following: followingRef.current, anchor: row.id, within: Math.max(0, offset - item!.start) }, measured);
     };
   }, [onLeave, virtualizer, measured]);
 
@@ -620,12 +622,6 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (to !== null) virtualizer.scrollToOffset(to, { behavior: 'instant' });
   }, [clearance, virtualizer]);
 
-  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
-  const padStart = () => {
-    const padding = topInset.current + startGap.current;
-    virtualizer.options.scrollPaddingStart = padding;
-    setPaddingStart(padding);
-  };
   useImperativeHandle(handle, () => ({
     scrollToIndex: (index, align, gap) => {
       dropAnchor();
@@ -1097,13 +1093,15 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     checkReveal();
   }, [checkReveal]);
   useLayoutEffect(checkReveal, [revealed, checkReveal]);
-  // P4-B3 (its Decision Log 14): the place a card's float or dock carries to this mount (once), and where it leaves
-  const takeCarried = useCallback(() => takeTranscriptCarry(storeKey), [storeKey]);
+  // P4-B3 (its Decision Log 14): where the last mount left the reader, and where this one does (RW5: a mount that shows
+  // part of the session, or another's in the Peers tool, has a place of its own, which is not kept)
+  const keepsPlace = startAt === undefined && withheld === undefined;
+  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(storeKey) : null), [storeKey, keepsPlace]);
   // Ticket 1046: and the heights its rows had, which the next mount places them at
   const leave = useCallback((scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => {
-    recordTranscriptScroll(storeKey, scroll);
+    if (keepsPlace) recordTranscriptScroll(storeKey, scroll);
     recordRowSizes(storeKey, sizes);
-  }, [storeKey]);
+  }, [storeKey, keepsPlace]);
 
   useEffect(() => {
     const store = useTranscriptStore.getState();

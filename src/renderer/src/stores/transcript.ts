@@ -535,7 +535,9 @@ export function createTranscriptStore() {
           // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
           // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
           const chosen = entry(key)?.state.ui;
-          const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
+          const drawn = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
+          const before = entry(key);
+          const state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
           staged = null; // later batches apply to the installed state
           attached.restartUi = null;
           attached.holdingSince = null;

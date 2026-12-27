@@ -4,7 +4,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
-import { scrollSignature, type TranscriptScroll } from './scroll-carry';
+import { type TranscriptScroll } from './scroll-carry';
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
@@ -812,7 +812,7 @@ describe('the rows a list mounts as it opens', () => {
   it('at a carried place: the rows there alone, the place kept', () => {
     layout();
     const changed = vi.fn();
-    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, offset: 0, signature: scrollSignature(rows), anchor: 'row-100' }) });
+    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, anchor: 'row-100', within: 0 }) });
     expect(mounted()).toContain(100);
     expect(Math.min(...drawn)).toBeGreaterThan(85);
     expect(Math.max(...drawn)).toBeLessThan(130);

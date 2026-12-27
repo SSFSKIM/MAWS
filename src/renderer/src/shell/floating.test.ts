@@ -18,7 +18,6 @@ import { cardHost, cardSession, closeCard, dockPanel, dockSplit, EXPAND_COPY, FL
 import { item, T0 } from '../../../../test/support/builders'; // P4-B3 M2
 import { useAttention } from '../stores/attention'; // P4-B3 M2
 import { activeTab } from '../stores/layout-model'; // P4-B3 M2
-import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M2
 import { showing as spaceShowing } from '../test-support/spaces';
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's ids are addresses
@@ -383,24 +382,5 @@ describe('the split’s card', () => {
         expect([name, splitFloat(layout().main), panel()]).toEqual([name, null, OPEN]);
       }
     });
-  });
-
-  // Decision Log 14: the card transitions (either card) mark the session's next transcript mount to carry its scroll
-  it('floating and docking mark the session’s transcript to carry its scroll; an ordinary tab switch does not', () => {
-    const scroll = { following: false, offset: 900, signature: '3:r3', anchor: 'r2' };
-    takeTranscriptCarry(A); // a mark an earlier test's transition left (no transcript mounts here to take it)
-    recordTranscriptScroll(A, scroll);
-    useLayout.getState().activateTab(DIAGNOSTICS.id);
-    expect(takeTranscriptCarry(A)).toBeNull();
-    floatSplit(S.id);
-    expect(takeTranscriptCarry(A)).toEqual(scroll);
-    expect(takeTranscriptCarry(A), 'one-shot').toBeNull();
-    dockSplit();
-    expect(takeTranscriptCarry(A)).toEqual(scroll);
-    useLayout.setState({ ...spaceShowing(mainShowing(A)) });
-    floatPanel();
-    expect(takeTranscriptCarry(A)).toEqual(scroll);
-    dockPanel();
-    expect(takeTranscriptCarry(A)).toEqual(scroll);
   });
 });

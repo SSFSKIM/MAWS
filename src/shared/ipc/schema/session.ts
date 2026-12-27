@@ -983,8 +983,10 @@ const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union
   // RW5: a launch as it stands at this place among the session's events: every event it tells came before, every later one
   // comes after. `rows`, the app's own (`session.appEvents`). A null opening: the stream lost its place or began another
-  // launch, so who draws the session asks again (`session.open`).
-  'session.opened': z.strictObject({ appSessionId: AppSessionIdSchema, opening: OpeningSchema.nullable(), rows: z.array(SessionEventSchema) }),
+  // launch, so who draws the session asks again (`session.open`). `lastKnown`: another machine's launch as it stood when
+  // the session was last let go here, told before that machine answered; what came since follows as for any other, or a
+  // null opening where it can't.
+  'session.opened': z.strictObject({ appSessionId: AppSessionIdSchema, opening: OpeningSchema.nullable(), rows: z.array(SessionEventSchema), lastKnown: z.literal(true).optional() }),
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §I): what the session's agent can do on its
 // machine, per tool name (./session-capabilities.ts): answered by `mawsd`'s front cold, by main's embedded root in process

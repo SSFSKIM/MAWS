@@ -73,9 +73,15 @@
 //   where they stand, one by one where that is short, else as an opening `after` that place; a launch whose beginning they
 //   have no way to know they missed nothing before is a null opening, on which they ask again. The app's own rows go
 //   among those events by their time. An event too large to carry comes back as its head, the stream opened again; one
-//   that doesn't read is a gap, told with every opening of the launch. Nothing of it is kept past the session's own run
-//   there (`not-running`, or its process over and the session another's: its transcript is read), access taken away, or
-//   the last tab.
+//   that doesn't read is a gap, told with every opening of the launch. Nothing of it is told past the session's own run
+//   there (`not-running`, or its process over and the session another's: its transcript is read) or access taken away.
+// - RW5 ("Coming back to a session"): what the last tab leaves is kept (`kept`; ../sessions/kept.ts holds it): the record,
+//   the launch with the app's own rows and the cursor, or, of a session its machine doesn't run, the transcript as the
+//   windows read it. A record of the session made again with it says the record and gives the launch at once, as last
+//   known, and subscribes from the cursor, so what came since follows as for a link that came back; until the machine's
+//   mark its view says `kept`, on which no control acts, and no status is told. Another launch, a lost cursor or an end
+//   is the null opening above: the windows start over. A window can draw from its own store what main keeps no more
+//   (`seen`), which is `kept` all the same.
 // - A replay (`replay`): the record, the last of each part and `remote.session` said again, for a page that has just
 //   subscribed (a reload, a second window); what it said before was said to no one listening.
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -90,7 +96,7 @@ import { OpeningSchema } from '@shared/ipc/schema/session';
 import { sanitiseListId } from '@shared/engine/task-list';
 import type { SessionRecord } from '@shared/graph/session';
 import { REGISTRY } from '@shared/ipc/registry';
-import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import type { RemoteAnswer, RemoteStreamState, RemoteView } from '@shared/ipc/schema/remote';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
@@ -169,6 +175,10 @@ export interface RemoteSessionDeps {
   nextAnswer?(): number;
   /** RW4: access to the session was taken away, and nothing of it is held here any more: what is held beside it goes too. */
   revoked?(): void;
+  /** RW5: what was kept of the session as it was last let go here (`RemoteSession.kept`). */
+  kept?: KeptApp | null;
+  /** RW5: it was followed here before, so a window may draw what it was given then. */
+  seen?: boolean;
   /** RW5: the newest of what an opening leaves light, asked of the machine: sent with the subscription that brings one, and read once a window wants it. */
   recentContent?(): () => Promise<CommandResult<CommandName>>;
   /** RW4: whether a window shows the session now: its subscription and its reads go before the others'. */
@@ -195,8 +205,27 @@ const OPS_KEPT = 256;
 /** RW5: how long a window that asked for the launch waits for the stream's first answer, before it reads the history. */
 const OPEN_WAIT_MS = 15_000;
 const LIGHT = 'rl2.light-opening';
+/** RW5: the newest of a transcript as windows were given it (`session.events`, `session.appEvents`), of a session its machine doesn't run. */
+export interface ReadHistory {
+  events: CommandOutput<'session.events'> | null;
+  app: CommandOutput<'session.appEvents'> | null;
+  /** What the machine sent of the first. */
+  bytes: number;
+}
+/**
+ * RW5: a session as it was last seen here, once nothing follows it: what a window drew it from, and where its stream
+ * stood. Plain data but for `launch`, which is made again from its `opening()`, its other fields and the cursor. It says nothing
+ * of what the session does (its status, what waits in it), which only its machine can.
+ */
+export interface KeptApp {
+  record: SessionRecord;
+  launch: HeldLaunch | null;
+  rows: SessionEvent[];
+  cursor: Cursor | null;
+  history: ReadHistory | null;
+}
 /** RW5: the launch as it is held here, with what its opening said of the transcript before it. */
-interface HeldLaunch {
+export interface HeldLaunch {
   launchId: string;
   launch: LightLaunch;
   before: { earlier?: EventId; olderMessage?: true };
@@ -279,6 +308,13 @@ export class RemoteSession {
   /** RW5: where the windows stand: given nothing; at `#held`'s place, or whole before a launch to come; or nobody knows. */
   #windows: 'nothing' | 'here' | 'unsure' = 'nothing';
   readonly #asks = new Set<(told: boolean) => void>();
+  /** RW5: the launch as it stood when its run there ended: only to be kept, since its transcript goes on from there. */
+  #ran: HeldLaunch | null = null;
+  #history: ReadHistory | null = null;
+  /** RW5: what is held here is what was kept, and the machine has not vouched for it yet. */
+  #returned = false;
+  /** RW5: the subscription out has gone on since it was answered, with no pause: a launch that starts now follows the last. */
+  #unbroken = false;
   /** RW5: what was asked with the opening, for the first window that wants it. */
   #recent: (() => Promise<CommandResult<CommandName>>) | null = null;
 
@@ -286,8 +322,34 @@ export class RemoteSession {
     this.#deps = deps;
     const first = () => deps.shown?.() === true;
     this.#retry = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
-    this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()) });
+    this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()), held: deps.kept != null || deps.seen === true });
     this.state = { machine: deps.machine, app: deps.app, status: null, record: null, stream: 'opening', launch: null, sends: 0, ended: null };
+    this.#returned = deps.seen === true;
+    if (deps.kept == null) return;
+    const { record, launch, rows, cursor, history } = deps.kept;
+    this.state.record = record;
+    this.state.launch = launch?.launchId ?? null;
+    [this.#held, this.#rows, this.#cursor, this.#history, this.#returned] = [launch, rows, cursor, history, true];
+  }
+
+  /** What is worth keeping of the session as it is let go, and about what it weighs; null where nothing of it was read here, or this person may see it no more. */
+  kept(): { value: KeptApp; bytes: number } | null {
+    this.#flush();
+    const { record, ended } = this.state;
+    if (record === null || ended !== null || this.#starting !== null) return null;
+    const launch = this.#held ?? ((this.#history?.events ?? null) === null ? this.#ran : null); // the transcript goes on from it
+    const history = launch === null ? this.#history : null;
+    if (launch === null && (history?.events ?? null) === null) return null;
+    const value: KeptApp = { record, launch, rows: launch === null ? [] : this.#rows, cursor: launch === null ? null : (this.#sub?.cursor() ?? this.#cursor), history };
+    return { value, bytes: (launch?.launch.weight ?? 0) + 2 * JSON.stringify([record, value.rows]).length + 2 * (history?.bytes ?? 0) };
+  }
+
+  /** The window read the session's transcript: what it was given, or what was kept of it, before the machine says how the session stands. */
+  read(part: Partial<ReadHistory>): void {
+    if (this.#held === null && !this.#returned) this.#history = { ...(this.#history ?? { events: null, app: null, bytes: 0 }), ...part };
+  }
+  get keptHistory(): ReadHistory | null {
+    return this.#returned ? this.#history : null;
   }
 
   get link(): RemoteLink {
@@ -301,7 +363,7 @@ export class RemoteSession {
 
   /** RW4: the view as it stands. A session its machine doesn't run is drawn whole from its record and transcript: nothing went. */
   view(): RemoteView {
-    const view = this.#view.state();
+    const view = this.#returned ? { ...this.#view.state(), kept: true as const } : this.#view.state();
     if (view.state === 'current') return this.#withFeed(view);
     return this.state.stream === 'idle' && view.reason === 'ended' ? { ...view, reason: 'not-running' } : view;
   }
@@ -331,9 +393,24 @@ export class RemoteSession {
     this.publish();
     this.#endedBefore = null;
     this.#unlit = false;
-    if (this.state.record !== null) return this.#subscribe();
+    if (this.state.record !== null) {
+      if (this.#returned) this.#sayKept();
+      return this.#subscribe();
+    }
     if (this.#mayOpen()) this.#subscribe(); // RW5: both in one exchange
     void this.#readRecord(0, this.#run);
+  }
+
+  /** RW5: the record as it was kept, told and asked for again: what it says of the session may have changed. */
+  #sayKept(): void {
+    this.#named();
+    this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record!, cause: 'live', revision: this.#deps.revision() });
+    const [run, records] = [this.#run, this.#records];
+    void this.link.call('session.get', { appSessionId: this.state.app }, { first: () => this.#deps.shown?.() === true }).then((answer) => {
+      if (this.#run !== run || !this.#running || this.#records !== records || !answer.ok) return; // refused: the stream says so
+      const read = link.readCommandOutput('session.get', answer.output);
+      if (read.ok && read.value !== null) this.recordChanged(read.value as SessionRecord);
+    });
   }
 
   /**
@@ -585,6 +662,7 @@ export class RemoteSession {
     this.#answered = false;
     this.#starting = null;
     this.#plain = false;
+    this.#unbroken = false;
     if (this.#held === null && !this.#unlit && peerLists(this.link, LIGHT)) this.#cursor = null; // RW5: with no launch held, all of it is asked for
     const mine = () => this.#token === token && this.#running;
     let first = true; // this subscription's first `subbed`
@@ -610,6 +688,8 @@ export class RemoteSession {
         this.#retry.reset();
         this.#refusedWhileOpening = 0;
         this.state.launch = at.epoch;
+        this.#ran = null;
+        if (this.#returned && mode === 'replay' && !this.#view.state().verifies) this.#returned = false;
         this.#tellPendingGap();
         this.#starting = null;
         if (mode === 'snapshot' && !this.#unlit && peerLists(this.link, LIGHT)) this.#starting = { gap }; // RW5: its state says how it starts
@@ -632,12 +712,14 @@ export class RemoteSession {
           this.#withoutOpening();
           starts('snapshot', starting.gap, at.epoch);
         }
+        if (!this.#view.state().verifies) this.#returned = false; // no mark will say so: what it sends stands, as ever
         this.#parts(at.epoch, value);
         if (opening !== null) {
           this.state.stream = 'live';
           this.#answeredWith(this.#take(opening) ? 'replay' : 'snapshot');
         }
         if (this.state.stream === 'gap' || this.state.stream === 'opening' || this.state.stream === 'idle') this.state.stream = 'live';
+        this.#unbroken = true;
         this.publish();
         for (const waiter of [...this.#waiters]) waiter();
       },
@@ -669,6 +751,7 @@ export class RemoteSession {
       paused: () => {
         if (!mine()) return;
         this.#flush();
+        this.#unbroken = false;
         this.state.stream = 'paused';
         this.publish();
       },
@@ -681,6 +764,9 @@ export class RemoteSession {
         if (!mine()) return;
         this.#flush();
         this.#sayRows();
+        this.#unbroken = true;
+        this.#returned = false;
+        this.#history = null;
         if (this.state.stream === 'paused') this.state.stream = 'live'; // its service answers again
         this.publish();
       },
@@ -710,6 +796,7 @@ export class RemoteSession {
   open(): Promise<boolean> {
     if (!this.#running) return Promise.resolve(false);
     if (this.#held !== null) return Promise.resolve(this.#tell());
+    if (this.keptHistory !== null) return Promise.resolve(this.#refuse()); // which the window reads next
     if (this.state.stream === 'idle' || this.state.stream === 'ended' || this.#plain || this.link.state() === 'down' || !this.#mayOpen()) return Promise.resolve(this.#refuse());
     if (this.#sub !== null && this.#answered && this.#starting === null) this.#reopen(); // its stream goes on from an older machine's days, with no launch held
     return new Promise((resolve) => {
@@ -764,7 +851,7 @@ export class RemoteSession {
     if (text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
     for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
-    this.#sayOpened(launchId, text, before, this.#rows);
+    this.#sayOpened(launchId, text, before, this.#rows, this.#returned);
     if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
     return true;
@@ -782,8 +869,8 @@ export class RemoteSession {
     for (const answer of [...this.#asks]) answer(told);
   }
 
-  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, ...told }: Opening | OpeningText, more: HeldLaunch['before'] & { after?: LaunchPlace }, rows: SessionEvent[]): void {
-    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...('text' in told ? { events: [], light: [], text: told.text } : marksApart(told.events)), lastSeq, lastIdx, lightThrough, ...more }, rows });
+  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, ...told }: Opening | OpeningText, more: HeldLaunch['before'] & { after?: LaunchPlace }, rows: SessionEvent[], lastKnown = false): void {
+    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...('text' in told ? { events: [], light: [], text: told.text } : marksApart(told.events)), lastSeq, lastIdx, lightThrough, ...more }, rows, ...(lastKnown && { lastKnown }) });
   }
 
   #sayAskAgain(): void {
@@ -804,7 +891,7 @@ export class RemoteSession {
     this.#plain = false;
     if (this.#yield(true)) return false;
     let follows = true;
-    if (this.#windows === 'here' && (since !== null || held === null || held.over)) {
+    if (this.#windows === 'here' && (since !== null || held === null || (held.over && this.#unbroken))) {
       if (unread !== null) this.#sayGap(launchId, unread);
       this.#tellSince(launch.opening(since), since);
     } else if (this.#windows !== 'nothing') {
@@ -933,6 +1020,8 @@ export class RemoteSession {
     this.#rows = [];
     this.#rowsOwed = [];
     this.#recent = null;
+    this.#ran = this.#history = null;
+    this.#returned = false;
     this.#starting = null;
     this.#windows = quiet && this.#windows !== 'nothing' ? 'unsure' : 'nothing';
     for (const answer of [...this.#asks]) answer(false);
@@ -974,7 +1063,9 @@ export class RemoteSession {
       return this.#later(() => this.#subscribe(), STOPPED_RETRY_MS);
     }
     this.state.status = null;
-    this.#held = this.#recent = null; // RW5: the launch is over with its run there; what follows it is its transcript's to say
+    this.#ran = this.#held; // RW5: the launch is over with its run there; what follows it is its transcript's to say
+    this.#held = this.#recent = null;
+    if (this.#returned && this.#windows !== 'nothing') this.#sayAskAgain(); // what was kept is not where that stands now
     if (reason !== 'unavailable') {
       this.state.stream = 'ended';
       this.state.ended = reason;
@@ -983,6 +1074,7 @@ export class RemoteSession {
       return this.#answerAsks(() => this.#refuse());
     }
     this.state.stream = 'idle';
+    this.#returned = false;
     this.#endAnswered('unavailable');
     this.publish();
     this.#answerAsks(() => this.#refuse());

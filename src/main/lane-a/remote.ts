@@ -18,6 +18,11 @@
 //   watch. While the machine doesn't vouch for that view though the link is up (its sminos restarting ends every
 //   subscription), the state's link reason says so at once and no control acts: what is drawn is not known to be current.
 //   So the backoff's bound is also how long a session that is back stays closed here, in every window that shows it.
+// - RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "Coming back to a session"): as a session's last
+//   main watch ends, the newest rows it drew are kept (./kept-view.ts, ../sessions/kept.ts). The next watch is given them
+//   at once as a snapshot whose body says `kept`, then `{reset: true}` and the machine's own. sminos has no cursor that
+//   outlives a subscription, so nothing goes on from the kept rows: the page merges the snapshot into them by row. Until
+//   the machine vouches for the view, `remote.view` says `kept` and the link reason closes every act.
 // - A subagent's own transcript (2026-11-06, the remote drill-in): a `laneA.watch` naming `agentId` is a watch of that
 //   transcript, its own subscription naming the agent (`rl2.agent-scope`; the endpoint holds an upstream of the agent's
 //   own in sminos), under the same view rules; it carries that transcript alone, so the session's state, its reads and
@@ -78,6 +83,8 @@ import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import type { StatedSessions } from '../sessions/stated';
+import type { KeptSessions } from '../sessions/kept';
+import { KeptView } from './kept-view';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
 
@@ -112,6 +119,7 @@ export interface RemoteLaneADeps {
   emit<N extends LaneAEvent | 'remote.view'>(machine: MachineRef, name: N, payload: EventPayload<N>): void; // emitFrom
   shown?(machine: MachineRef, session: string): boolean; // RW4: whether a window shows the session now: it goes first
   stated?: Pick<StatedSessions, 'streamed'>; // RW6: what the machine states of a session, held in one place
+  kept?: KeptSessions; // RW5: what is kept of the sessions no window watches any more
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
   log(line: string): void;
@@ -142,6 +150,9 @@ type Watch = {
   started: boolean; // a snapshot came: a later `snapshot` or `missing` start is a reset
   paused: string | null; // the pause last told, by its reason; null while not paused
   view: View; // RW4: whether what it drew is known to be the machine's now
+  drew: KeptView; // RW5: what of it is kept once it is the session's last to end
+  given: { message: string } | null; // RW5: what was kept of the session, as it was given it
+  returned: boolean; // RW5: the session was let go here before, and the machine hasn't vouched for what its window draws of it since
   retry: Retry;
   said: string; // the last `remote.view` sent of it
   offGone: () => void;
@@ -280,11 +291,18 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return mains.find((w) => w.started && !isStopped(w.view.state())) ?? mains[0] ?? null;
   };
 
+  /** RW5: the watch's view; `kept` until the machine vouches for it, or, where it never says so, has sent it. */
+  function viewOf(w: Watch): RemoteView {
+    const view = w.view.state();
+    if (view.state === 'current' || (w.started && !view.verifies)) w.returned = false;
+    return w.returned ? { ...view, kept: true } : view;
+  }
+
   function stateOf(s: Session): LaneAState | null {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, w.view.state()), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted: [...s.accepted] });
   }
 
   /**
@@ -294,7 +312,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function sayViews(s: Session): void {
     for (const w of s.watches.values()) {
       if (w.agentId !== null) continue;
-      const view = w.view.state();
+      const view = viewOf(w);
       const text = JSON.stringify(view);
       if (text === w.said) continue;
       w.said = text;
@@ -390,8 +408,15 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
     const owner = ownerOf(s.link);
     const first = () => deps.shown?.(s.machine, s.id) === true;
-    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s) }), retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
+    const returned = agentId === null && s.watches.size === 0 && deps.kept?.seen(s.link, s.id) === true; // RW5
+    const given = returned ? ((deps.kept?.take(s.link, s.id) ?? null) as Watch['given']) : null;
+    const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s), held: returned }), drew: new KeptView(), given, returned, retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
+    if (given !== null) {
+      // RW5: at once, as the view a reset broke off, which the machine's own snapshot goes on from
+      emitPlane(s, { watch: w.id, messages: [JSON.parse(given.message) as PlaneMessage] });
+      emitPlane(s, { watch: w.id, reset: true });
+    }
     if (agentId === null) seen(s);
     w.offGone = client.onGone(() => endWatch(s, w, null));
     subscribe(s, w);
@@ -422,6 +447,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           w.retry.reset();
           const message = value as PlaneMessage;
           if (w.agentId === null) w.fold.message(message);
+          if (w.agentId === null) w.drew.message(message); // RW5
           if (primary(s) === w) s.accepted.clear(); // UC-1: a reset; the requests restated after it wait again
           emitPlane(s, { watch: w.id, messages: [message] });
           if (w.paused !== null) {
@@ -436,6 +462,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           if (record(body)?.omitted !== undefined) return reopen(s, w); // a message too large to carry: the view is no longer whole
           const message = body as PlaneMessage;
           if (w.agentId === null) w.fold.message(message);
+          if (w.agentId === null) w.drew.message(message); // RW5
           emitPlane(s, { watch: w.id, messages: [message] });
           answered(w, message);
           if (primary(s) !== w) return;
@@ -488,6 +515,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function endWatch(s: Session, w: Watch, reason: string | null): void {
     if (w.ended) return;
     w.ended = true;
+    // RW5: let go by its window, the last of the session's
+    const kept = reason === null && w.agentId === null && ![...s.watches.values()].some((other) => other !== w && other.agentId === null) ? (w.drew.kept() ?? w.given) : null;
+    if (kept !== null) deps.kept?.put(s.link, s.id, kept, 2 * kept.message.length);
     w.token = {};
     w.view.close();
     w.sub?.close();

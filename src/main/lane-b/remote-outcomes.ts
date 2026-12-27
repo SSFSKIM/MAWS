@@ -27,7 +27,7 @@ import { codecOf } from '@shared/ipc/validate';
 import { LINK_REGISTRY } from '../machines/link-surface';
 import { refusalError } from '../machines/remote/dispatch';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
-import { answersClosed, cantOpenWords, endedWords, isStopped } from '@shared/machine/view-words';
+import { answersClosed, cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
 import type { RemoteSessionState } from './remote-session';
 
 const codec = codecOf(LINK_REGISTRY);
@@ -163,7 +163,8 @@ export function controlsOverlay(state: Pick<RemoteSessionState, 'record' | 'stre
   const answers = view === null ? null : answersClosed(view, machine);
   const controls = {} as Record<ControlKey, RemoteCapability>;
   for (const key of CONTROL_KEYS) {
-    const closed = reason ?? REMOTE_GAPS[key] ?? (ANSWERS.has(key) ? answers : null);
+    const kept = view === null ? null : keptWords(view, machine, link.state === 'up', key === 'send'); // RW5
+    const closed = reason ?? REMOTE_GAPS[key] ?? kept ?? (ANSWERS.has(key) ? answers : null);
     controls[key] = closed === null ? { available: true } : { available: false, reason: closed };
   }
   return controls;
