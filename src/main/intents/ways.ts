@@ -29,6 +29,9 @@ const ASK_AGAIN_MS = [250, 1_000, 2_000, 5_000, 15_000] as const;
 const CONTEXT_TRIES = 3;
 const CONTEXT_WAIT_MS = 100;
 
+/** A channel that ends for a better one is followed by it at once: not a loss. */
+const SWAP_MS = 100;
+
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 const horizonOf = (op: { opCreated: string }) => Date.parse(op.opCreated) + OP_HORIZON_S * 1000;
 const withdrawn = (): { result: CommandResult<CommandName>; fate: Fate } => {
@@ -93,7 +96,9 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
     if (now === link) return;
     off();
     link = now;
-    off = now === null ? () => {} : now.onState(() => changed());
+    if (now === null) return void (off = () => {});
+    const offs = [now.onState(() => changed()), now.onChannel((event) => void (event === 'current' ? changed() : setTimeout(changed, SWAP_MS).unref?.()))];
+    off = () => offs.forEach((each) => each());
   };
   look();
   const offRoster = deps.onRemote(() => {
@@ -111,7 +116,7 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
   const app = bareOf(to);
   const name = deps.remote(machine)?.name ?? deps.nameOf(machine);
   const plain = deps.remote(machine) === null && deps.linked(machine);
-  const reach: Reach = { up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
+  const reach: Reach = { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
 
   /** The machine's link, or null at `until` with none that is alive (not `spent`, a closed one) by then. */
   function linkBy(until: number, spent: RemoteLink | null): Promise<RemoteLink | null> {

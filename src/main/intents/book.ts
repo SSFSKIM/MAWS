@@ -33,6 +33,8 @@ export interface Attempt {
 
 /** Whether the machine can be reached now, and each change of that. */
 export interface Reach {
+  /** A channel is there; `up` for files still going over, whose own acts outlast a short loss. */
+  channel(): boolean;
   up(): boolean;
   onChange(listener: () => void): () => void;
 }
@@ -218,6 +220,10 @@ export class IntentBook {
   #attempt(rec: Rec, run: Run, way: Way): Attempt {
     const open = () => {
       if (run.over) return false;
+      if (this.#late(rec, way)) {
+        if (run.take()) this.#never(rec, noAnswerWords(way.machine ?? ''), 'offline');
+        return false;
+      }
       const now = rec.conversation === null ? null : way.conversation();
       if (now === null || now === rec.conversation) return true;
       if (run.take()) this.#never(rec, CLEARED_WORDS, 'cleared');
@@ -392,7 +398,7 @@ export class IntentBook {
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
     const look = () => {
-      if (rec.off !== off || this.deps.now() < rec.pressedAt + GRACE_MS || reach.up()) return;
+      if (rec.off !== off || !this.#late(rec, way)) return;
       if (rec.stands !== 'ready' && rec.stands !== 'out') return this.#unwatch(rec);
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
@@ -404,6 +410,10 @@ export class IntentBook {
       changed();
     };
     rec.off = off;
+  }
+
+  #late(rec: Rec, { reach }: Way): boolean {
+    return reach !== null && this.deps.now() >= rec.pressedAt + GRACE_MS && !(rec.run === null ? reach.up() : reach.channel());
   }
 
   /** One that may have left and whose answer this process does not wait for: its ledger is asked, to the horizon. */
