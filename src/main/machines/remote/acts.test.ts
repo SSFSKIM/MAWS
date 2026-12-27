@@ -718,6 +718,23 @@ describe('an act written down before it goes (RW6)', () => {
     expect(handle.opId).not.toBe(before);
   });
 
+  it('of a Stop goes on its own channel or not at all, and is asked about on the next one once a copy went', async () => {
+    const h = await harness();
+    const r = recorded();
+    const lost = h.table.act({ ...r.request, atOnce: true }, null);
+    h.drop();
+    expect(await settled(lost.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    h.reconnect();
+    r.writes[0].done();
+    await tick();
+    expect(h.acts()).toEqual([]);
+    const went = h.table.act({ ...SEND, atOnce: true }, null);
+    h.drop();
+    h.reconnect();
+    expect(await settled(went.outcome)).toBeNull();
+    expect(h.queries()).toMatchObject([{ opId: went.opId }]);
+  });
+
   it('waits for the next channel, written once, when its channel went during the write', async () => {
     const h = await harness();
     const r = recorded();

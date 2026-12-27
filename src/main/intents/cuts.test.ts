@@ -18,7 +18,7 @@ import { timingOf } from '../machines/remote/timing';
 import type { SignedIn } from '../org/session';
 import { IntentBook } from './book';
 import type { IntentStore, KeptIntent } from './store';
-import { recordActs, remoteWay } from './ways';
+import { fateOfAct, recordActs, remoteWay } from './ways';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const APP = 'app-1';
@@ -181,12 +181,16 @@ class App {
   /** A press of `text`, as the composer makes one; its id. */
   press(text = 'hello', { draft = null as string | null, id = undefined as string | undefined } = {}): string {
     const asked = id ?? `00000000-0000-4000-8000-${String(++this.#n).padStart(12, '0')}`;
-    const begun = this.book.begin({ id: asked, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft, stored: draft !== null, text, doc: { text } }, this.page);
+    const begun = this.book.begin({ id: asked, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft, stored: draft !== null, after: false, files: false, text, doc: { text } }, this.page);
     if (!begun.joined) this.go(begun.id, text);
     return begun.id;
   }
+  /** Send again, in the conversation the session is in. */
+  again(id: string): boolean {
+    return this.book.again(id, Date.now(), this.engineSession, this.page).won;
+  }
   go(id: string, text = 'hello'): void {
-    void this.book.send(id, 'session.send', { appSessionId: TO, content: text }, this.page);
+    void this.book.send(id, this.said.get(id)!.press, 'session.send', { appSessionId: TO, content: text }, this.page);
   }
   stands(id: string): string | undefined {
     const intent = this.said.get(id);
@@ -365,6 +369,51 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     expect(app.stands(id)).toBe('landed');
   });
 
+  it('the conversation is cleared while the record is written: nothing goes', async () => {
+    const { machine, disk, app } = await running();
+    let open!: () => void;
+    disk.gate = new Promise((done) => (open = done));
+    const id = app.press();
+    await pass(50);
+    app.engineSession = 'eng-2';
+    open();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe('Not sent: the conversation was cleared');
+  });
+
+  it('the copy that goes again by itself is written down past the 5 s: it doesn’t go', async () => {
+    const { machine, disk, app } = await running();
+    app.loses = 'going';
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    await pass(4_900);
+    let open!: () => void;
+    disk.gate = new Promise((done) => (open = done));
+    app.back();
+    await pass(30);
+    expect(app.stands(id)).toBe('out');
+    await pass(500);
+    open();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe(NO_ANSWER);
+  });
+
+  it('a press still in its window as the channel goes just before its 5 s: it doesn’t go on the next one', async () => {
+    const { machine, app } = await running();
+    const { id, press } = app.book.begin({ id: '00000000-0000-4000-8000-0000000000aa', to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft: null, stored: false, after: false, files: false, text: 'hello', doc: null }, app.page);
+    await pass(4_900);
+    app.cut(); // the link reads up for 2 s more
+    await pass(600);
+    app.back();
+    void app.book.send(id, press, 'session.send', { appSessionId: TO, content: 'hello' }, app.page);
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe(NO_ANSWER);
+  });
+
   it('the record can’t be written: nothing goes', async () => {
     const { machine, disk, app } = await running();
     disk.fails = true;
@@ -409,6 +458,18 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     expect(machine.ran).toEqual(['hello']);
     expect(app.book.list()).toMatchObject([{ id, stands: 'landed', text: 'hello' }]);
   });
+});
+
+it('a terminal’s command whose link closes for good is asked about on the next one, not given up', async () => {
+  const answered: { result: unknown }[] = [];
+  const handle = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), progress: () => 'unknown', onProgress: () => () => {}, outcome: Promise.resolve({ state: 'unknown', reason: 'closed' }) } as unknown as ActHandle;
+  const way = remoteWay({
+    remote: () => null, onRemote: () => () => {}, nameOf: () => 'mini', linked: () => false, now: () => Date.now(), outcome: async () => ({ ok: true, value: null }) as never, conversation: () => null, named: () => null,
+    route: async (_name, _input, ctx) => (ctx.attempt!.made(handle), { ok: true, value: { state: 'unknown', why: 'gone' } }) as never,
+  }, TO);
+  const attempt = { pressedAt: Date.now(), conversation: null, open: () => true, hooks: () => ({}) as never, made: () => {}, out: async () => true };
+  answered.push(await way.send('laneA.command', { name: 'compact', args: '' }, attempt, endableClientRef('page')));
+  expect(answered).toMatchObject([{ fate: { is: 'later' } }]);
 });
 
 describe('Cancel against going out (acceptance 2)', () => {
@@ -494,14 +555,14 @@ describe('Send again', () => {
     const id = app.press();
     await pass(100);
     app.cut();
-    expect(app.book.again(id, Date.now(), app.page)).toBe(true);
-    expect(app.book.again(id, Date.now(), app.page)).toBe(false); // the first press has it
+    expect(app.again(id)).toBe(true);
+    expect(app.again(id)).toBe(false); // the first press has it
     app.go(id);
     await pass(100);
     expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown', named: 'branch-1' }]); // a quit now forgets nothing
     expect(app.book.cancel(id)).toBe(true);
     expect(app.stands(id)).toBe(CANT_SAY);
-    expect(app.book.again(id, Date.now(), app.page)).toBe(true);
+    expect(app.again(id)).toBe(true);
     app.go(id);
     await pass(6_000);
     expect(app.stands(id)).toBe(CANT_SAY);
@@ -517,13 +578,23 @@ describe('Send again', () => {
     await pass(100);
     expect(machine.ran).toEqual([]);
     expect(app.stands(id)).toBe('Not sent: the conversation was cleared');
+    app.engineSession = 'eng-1';
+    app.cut();
+    app.link.set('up');
+    expect(app.again(id)).toBe(true);
+    app.go(id);
+    app.engineSession = 'eng-3';
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual([]); // nor does the next press, into another than it was made in
+    expect(app.stands(id)).toBe('Not sent: the conversation was cleared');
   });
 });
 
 describe('a Stop and an answer to another machine', () => {
   it('are kept until their end is known, and said by the next run', async () => {
     const { disk, app, machine, reopen } = await running();
-    const kept = app.book.act('stop', 'session.interrupt', TO, null, app.page);
+    const kept = app.book.act('session.interrupt', TO, null, app.page);
     const op = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const, ledger: 'L1' };
     await kept.hooks.leaving(op);
     expect(JSON.parse(disk.text)).toMatchObject([{ kind: 'stop', stands: 'out', attempt: { opId: op.opId } }]);
@@ -534,9 +605,19 @@ describe('a Stop and an answer to another machine', () => {
     expect([...next.said.values()]).toMatchObject([{ kind: 'stop', stands: 'not-sent', why: expect.stringContaining('Not stopped') as string }]);
   });
 
+  it.each([
+    ['session.interrupt', { state: 'failed', error: { code: 'internal', message: 'host words', issues: { refusal: 'stale-stop' } } }, 'Not stopped: mini couldn’t confirm the turn you stopped was still running; check the session’s queue for messages held back'],
+    ['session.interrupt', { state: 'refused', reason: 'context' }, 'Not stopped: mini couldn’t confirm the turn you stopped was still running'],
+    ['session.answer', { state: 'done', result: { outcome: 'write_failed' } }, 'Not answered: the session on mini couldn’t take it'],
+    ['laneA.answer', { state: 'failed', error: { code: 'not-pending' } }, 'Not answered: the request is no longer pending'],
+    ['session.answer', { state: 'done', result: { outcome: 'not_pending' } }, 'Not answered: mini was no longer waiting for it'],
+  ] as const)('%s, answered by its ledger to a later run, are said as they ended', (name, outcome, why) => {
+    expect(fateOfAct(name, outcome, 'mini')).toMatchObject({ is: 'not-sent', why });
+  });
+
   it('are let go at their end while their window lives, which says it itself', async () => {
     const { disk, app } = await running();
-    const kept = app.book.act('answer', 'session.answer', TO, 'req-1', app.page);
+    const kept = app.book.act('session.answer', TO, { request: 'req-1', appearance: 'L:7' }, app.page);
     await kept.hooks.leaving({ opId: 'B'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host', ledger: 'L1' });
     kept.ended({ is: 'not-sent', why: 'Not answered', code: null });
     await pass();

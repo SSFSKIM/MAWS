@@ -97,7 +97,7 @@ describe('attention startup', () => {
       expect(emit).not.toHaveBeenCalled(); // no subscriber yet in the new window
       const pending = vi.mocked(registerMainHandler).mock.calls.find(([name]) => name === 'attention.pendingNavigate')![1] as () => { navigate: unknown };
       expect(pending()).toEqual({ navigate: { appSessionId: id, attentionId: null, source: 'notification' } });
-      expect(emit).toHaveBeenCalledExactlyOnceWith('attention.notified', { appSessionId: id, attentionId: null, delivery: 'in-app', at: expect.any(String), error: 'Host unavailable', reply: 'Recover this exact reply' });
+      expect(emit).toHaveBeenCalledExactlyOnceWith('attention.notified', { appSessionId: id, attentionId: null, delivery: 'in-app', at: expect.any(String), error: 'Host unavailable' }); // RW6: its words stand in the session
       expect(pending()).toEqual({ navigate: null });
       expect(emit).toHaveBeenCalledOnce();
     } finally { stop(); }

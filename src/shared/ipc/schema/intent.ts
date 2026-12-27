@@ -15,7 +15,7 @@ export const INTENT_KINDS = ['message', 'stop', 'answer'] as const;
  * - `taken`: a terminal has it, and it is not in the conversation yet;
  * - `landed`: the session has it (its queue, its engine or its conversation);
  * - `not-sent`: nothing ran and nothing will;
- * - `unknown`: nobody can say. Final.
+ * - `unknown`: nobody can say. Its end, unless its terminal says later what became of it.
  */
 export const INTENT_STANDS = ['ready', 'out', 'taken', 'landed', 'not-sent', 'unknown'] as const;
 export type IntentStands = (typeof INTENT_STANDS)[number];

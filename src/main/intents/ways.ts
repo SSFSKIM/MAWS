@@ -10,37 +10,41 @@ import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@s
 import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { LaneADelivery } from '@shared/ipc/schema/lane-a';
 import { failureWords, unsureWords } from '@shared/ipc/remote-unavailable';
-import { noAnswerWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
+import { STALE_STOP } from '@shared/ipc/schema/session';
+import { TURN_ENDED } from '@shared/lane-a/presented';
+import { CLEARED_WORDS, noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
 import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { controlOf, sendFate } from '../lane-a/remote-outcomes';
-import { outcomeAsResult } from '../lane-b/remote-outcomes';
+import { outcomeAsResult, unconfirmedStop } from '../lane-b/remote-outcomes';
 import type { MainContext } from '../ipc/router';
+import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 import type { ActRecord, Attempt, IntentBook, Reach, Way } from './book';
 import { fateOf, fateOfDelivery, fateOfError, mayHaveRunHere, type Fate } from './fates';
-import type { KeptOp } from './store';
+import { isPlain, type KeptOp } from './store';
 
 /** How long between questions of a message a terminal has: its machine may say later that it entered. */
 const FOLLOW_EVERY_MS = [5_000, 15_000, 30_000, 60_000, 300_000] as const;
 /** Between questions of a ledger of this Mac that can't answer now. */
 const ASK_AGAIN_MS = [250, 1_000, 2_000, 5_000, 15_000] as const;
-/** A claim refused because the session's launch had moved on is made again on what the session says now. */
-const CONTEXT_TRIES = 3;
-const CONTEXT_WAIT_MS = 100;
+/** A claim refused because the session's launch had moved on is made again, after each of these, on what the session says then. */
+const CONTEXT_WAITS_MS = [100, 500, 1_500, 3_000] as const;
+const RESTARTING_WORDS = notSentWords('the session was restarting');
 
 /** A channel that ends for a better one is followed by it at once: not a loss. */
 const SWAP_MS = 100;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 const horizonOf = (op: { opCreated: string }) => Date.parse(op.opCreated) + OP_HORIZON_S * 1000;
-const withdrawn = (): { result: CommandResult<CommandName>; fate: Fate } => {
-  const why = UNRECORDED_WORDS;
-  return { result: { ok: false, error: ipcError('internal', why, { refusal: 'unrecorded' }) }, fate: { is: 'not-sent', why, code: 'unrecorded' } };
-};
+const notSent = (why: string, code: string): { result: CommandResult<CommandName>; fate: Fate } => ({ result: { ok: false, error: ipcError('internal', why, { refusal: code }) }, fate: { is: 'not-sent', why, code } });
+/** It was taken back, or could not be written down: the book said so already. */
+const withdrawn = () => notSent(UNRECORDED_WORDS, 'unrecorded');
 const isSend = (name: string): name is IntentSend => name === 'session.send' || name === 'session.steer' || name === 'laneA.send' || name === 'laneA.command';
 
 // ---- Another machine's ----------------------------------------------------------------------------------------------------
+
+const notAnswered = (why: string): string => `Not answered: ${why}`; // as a card's own refusals read (../lane-b/remote-outcomes.ts)
 
 /** What an act's outcome says became of what it carried, whatever that was: a message, a Stop or an answer. */
 export function fateOfAct(name: string, outcome: ActOutcome, machine: string): Fate {
@@ -51,23 +55,32 @@ export function fateOfAct(name: string, outcome: ActOutcome, machine: string): F
     const answer = name === 'laneA.answer';
     const control = controlOf(outcome, machine, answer ? 'answer' : 'interrupt');
     if (control.state === 'done') return { is: 'landed', messageUuid: null, queueId: null };
-    if (control.state === 'refused') return { is: 'not-sent', why: answer ? failureWords('session.answer', control.message) : control.message, code: control.code };
-    return { is: 'unknown', why: unsureWords(answer ? 'session.answer' : 'session.interrupt', machine, 'gone') };
+    if (control.state === 'refused') {
+      const ended = !answer && (control.code === 'context' || control.code === 'turn-ended'); // as its live caller says it (../lane-a/remote.ts, `interrupt`)
+      return { is: 'not-sent', why: answer ? notAnswered(control.message) : ended ? failureWords('session.interrupt', TURN_ENDED(machine)) : control.message, code: control.code };
+    }
+    return { is: 'unknown', why: answer ? `It’s unclear whether ${machine} received your answer. Check the session before acting again.` : unsureWords('session.interrupt', machine, 'gone') };
   }
   const result = outcomeAsResult(name as CommandName, machine, outcome);
   if (isSend(name)) return fateOf(name, result, machine);
-  if (result.ok) return { is: 'landed', messageUuid: null, queueId: null };
+  if (result.ok) {
+    const said = name === 'session.answer' ? (result.value as CommandOutput<'session.answer'>).outcome : 'delivered';
+    if (said === 'delivered') return { is: 'landed', messageUuid: null, queueId: null };
+    return { is: 'not-sent', why: notAnswered(said === 'not_pending' ? `${machine} was no longer waiting for it` : `the session on ${machine} couldn’t take it`), code: said };
+  }
   const { unknown, refusal } = (result.error.issues ?? {}) as { unknown?: unknown; refusal?: unknown };
+  // a bound Stop its engine host would not write: worded as its live caller hears it
+  if (name === 'session.interrupt' && (refusal === 'context' || refusal === STALE_STOP)) return { is: 'not-sent', why: unconfirmedStop(machine, refusal).error.message, code: STALE_STOP };
   if (unknown !== undefined || refusal === 'answer-unconfirmed') return { is: 'unknown', why: result.error.message };
   return { is: 'not-sent', why: result.error.message, code: typeof refusal === 'string' ? refusal : null };
 }
 
 /** The record of a Stop or an answer to another machine, for the adapter that makes its act. */
-export type RecordAct = (name: CommandName, machine: MachineRef, app: string, request: string | null, client: ClientRef | null) => { hooks: ActRecord['hooks']; ended(outcome: ActOutcome, machine: string): void };
+export type RecordAct = (name: CommandName, machine: MachineRef, app: string, answered: { request: string; appearance: string | null } | null, client: ClientRef | null) => { hooks: ActRecord['hooks']; ended(outcome: ActOutcome, machine: string): void };
 export const recordActs =
   (book: () => IntentBook): RecordAct =>
-  (name, machine, app, request, client) => {
-    const kept = book().act(request === null ? 'stop' : 'answer', name, addressOf(machine, app), request, client);
+  (name, machine, app, answered, client) => {
+    const kept = book().act(name, addressOf(machine, app), answered, client);
     return { hooks: kept.hooks, ended: (outcome, of) => kept.ended(fateOfAct(name, outcome, of)) };
   };
 
@@ -163,12 +176,17 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
     async send(command, input, attempt, client) {
       if (plain && !(await attempt.out({ plain: true, name: command }))) return withdrawn();
       const fields = { ...(input as Record<string, unknown>), appSessionId: app };
-      let result = await deps.route(command, fields, { client, target: machine, attempt });
+      const acts: ActHandle[] = [];
+      let result = await deps.route(command, fields, { client, target: machine, attempt: { ...attempt, made: (handle) => (acts.push(handle), attempt.made(handle)) } });
       const pending = result.ok ? undefined : (result.error.issues as { pending?: unknown } | undefined)?.pending;
       if (typeof pending === 'string') result = await deps.outcome(pending);
-      return { result, fate: fateOf(command, result, name) };
+      const fate = fateOf(command, result, name);
+      // a terminal's command says only that nobody can say: whether that is the machine's word or its link's end is the act's
+      const ended = fate.is === 'unknown' ? await acts.at(-1)?.outcome : undefined;
+      return { result, fate: ended?.state === 'unknown' && ended.reason === 'closed' ? { is: 'later' } : fate };
     },
     follow(op, heard) {
+      if (isPlain(op)) return () => {}; // no ledger of its machine's knows it
       let over = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const later = (tries: number) => {
@@ -274,11 +292,20 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
     named: () => null, // nothing states this Mac's
     ask,
     async send(name, input, attempt, client) {
-      const fields = { ...(input as Record<string, unknown>), appSessionId: app };
       const owner: Owner = name.startsWith('laneA.') ? 'machine' : 'engine-host';
-      for (let tries = 0; deps.claims() && tries < CONTEXT_TRIES && attempt.open(); tries += 1) {
+      // a terminal's: its driver takes it into that conversation alone, for main hears of a /clear there too late
+      const fields = { ...(input as Record<string, unknown>), appSessionId: app, ...(owner === 'machine' && attempt.conversation !== null && { conversation: attempt.conversation }) };
+      let refused: string | null = null; // the engine session of a claim its host refused, the launch it named gone
+      for (let tries = 0; deps.claims() && attempt.open(); tries += 1) {
         const context = deps.context(app);
-        if (owner === 'engine-host' && context === null) break; // no engine id yet: nothing to hold the claim to
+        if (owner === 'engine-host' && context === null) {
+          if (refused === null) break; // no engine id yet: nothing to hold the claim to
+          if (tries >= CONTEXT_WAITS_MS.length) return notSent(RESTARTING_WORDS, 'restarting');
+          await wait(CONTEXT_WAITS_MS[tries]!);
+          continue;
+        }
+        // where the press named no conversation, its first claim did
+        if (refused !== null && context !== null && context.engineSessionId !== refused) return notSent(CLEARED_WORDS, 'cleared');
         const op = { opId: base64urlEncode(randomBytes(16)), opCreated: new Date(deps.now()).toISOString(), executor: owner, ledger: ledgers.of(owner), name } satisfies KeptOp;
         if (!(await attempt.out(op))) return withdrawn();
         const claim = { member: 'local', device: 'app', fingerprint: op.opId };
@@ -286,21 +313,26 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
           ? deps.invoke('machine.op', { opId: op.opId, opCreated: op.opCreated, claim, name, input: fields }, { client })
           : deps.invoke('host.op', { opId: op.opId, opCreated: op.opCreated, ...claim, name, input: fields, context: context! }, { client }));
         const answer = claimed.ok ? (claimed.value as CommandOutput<'host.op'>) : null;
-        if (answer?.state === 'done') {
+        if (answer?.state === 'done' && answer.ledger === undefined) {
           const { result } = ranOf(answer.result);
           return { result, fate: fateOf(name, result, null) };
         }
         if (answer?.state === 'refused') {
-          if (answer.reason !== 'context') break; // its ledger is closed, or an older daemon's knows no such claim: nothing ran
-          await wait(CONTEXT_WAIT_MS);
-          continue;
+          // from here it goes under a claim or not at all: a plain send names no engine session, and may meet another
+          if (answer.reason === 'context' && tries < CONTEXT_WAITS_MS.length) {
+            refused ??= context?.engineSessionId ?? null;
+            await wait(CONTEXT_WAITS_MS[tries]!);
+            continue;
+          }
+          if (answer.reason === 'context' || refused !== null) return notSent(RESTARTING_WORDS, 'restarting');
+          break; // its ledger is closed, or an older daemon's knows no such claim: nothing ran
         }
         if (!claimed.ok && !mayHaveRunHere(claimed.error)) {
           if (claimed.error.code === 'unknown_command') break;
           return { result: claimed as CommandResult<CommandName>, fate: fateOfError(claimed.error, null) };
         }
         // it may have run: its ledger says, however long that takes
-        const ran = answer?.ledger !== undefined ? 'unknown' : await answerOf(op, () => {});
+        const ran = answer?.ledger !== undefined ? 'unknown' /* it ran, and what came of it could not be written down */ : await answerOf(op, () => {});
         if (typeof ran !== 'string') return { result: ran.result, fate: fateOf(name, ran.result, null) };
         const why = ran === 'never' ? noAnswerWords('the session’s host') : unknownWords(null);
         return { result: { ok: false, error: ipcError('timeout', why, ran === 'never' ? undefined : { unknown: 'lost' }) }, fate: ran === 'never' ? { is: 'not-sent', why, code: 'not-sent' } : lost() };
@@ -308,8 +340,7 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
       if (!attempt.open()) return withdrawn();
       return plainly(name, fields, attempt, client);
     },
-    follow(op, heard) {
-      const { key } = op;
+    follow({ key }, heard) {
       if (key === undefined) return () => {};
       let over = false;
       let asking = false;
@@ -325,7 +356,7 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
           const delivery = answer.value as LaneADelivery | null;
           const fate: Fate = delivery === null ? lost() : fateOfDelivery(delivery, null);
           heard(fate);
-          if (fate.is !== 'taken') return;
+          if (delivery === null || fate.is === 'landed' || fate.is === 'not-sent') return; // "nobody can say" may yet be answered by the terminal
         } while (again);
         asking = false;
       };

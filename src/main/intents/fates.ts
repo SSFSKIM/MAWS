@@ -12,7 +12,8 @@ export type Fate =
   /** A terminal has it. `key`: this Mac's, whose delivery is followed. */
   | { is: 'taken'; key?: DeliveryKey; hold?: LaneADelivery['hold'] }
   | { is: 'not-sent'; why: string; code: string | null }
-  | { is: 'unknown'; why: string }
+  /** Nobody can say now. `key`: a terminal's of this Mac, whose stream may yet name its end. */
+  | { is: 'unknown'; why: string; key?: DeliveryKey }
   /** Its link closed for good before the machine said: the next link to the machine is asked. */
   | { is: 'later' };
 
@@ -47,7 +48,7 @@ function fateOfDelivery(output: Pick<LaneADelivery, 'state' | 'uuid' | 'reason' 
       return machine !== null && output.code === 'offline' ? { is: 'not-sent', why: noAnswerWords(machine), code: 'offline' } : { is: 'not-sent', why: notSentWords(output.reason ?? 'the terminal refused it'), code: output.code ?? null };
     case 'unconfirmed':
       if (output.code === 'handed-over') return { is: 'taken', ...key };
-      return output.code === LINK_CLOSED ? { is: 'later' } : { is: 'unknown', why: unknownWords(machine) };
+      return output.code === LINK_CLOSED ? { is: 'later' } : { is: 'unknown', why: unknownWords(machine), ...key };
   }
 }
 export { fateOfDelivery };

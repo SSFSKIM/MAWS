@@ -20,7 +20,7 @@ const fail = (code: string, issues?: unknown) => ({ ok: false, error: { code, me
 beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-12-27T14:05:00.000Z') }));
 afterEach(() => void vi.useRealTimers());
 
-function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown>) => CommandResult<CommandName> | Promise<CommandResult<CommandName>>>>, options: { context?: null; disk?: KeptIntent[]; claims?: boolean } = {}) {
+function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown>) => CommandResult<CommandName> | Promise<CommandResult<CommandName>>>>, options: { context?: null | (() => { launchId: string; engineSessionId: string } | null); conversation?: () => string | null; saved?: () => Promise<void>; disk?: KeptIntent[]; claims?: boolean } = {}) {
   const asked: CommandName[] = [];
   const inputs: Record<string, unknown>[] = [];
   let disk = JSON.stringify(options.disk ?? []);
@@ -33,8 +33,8 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
       inputs.push(input);
       return answers[name]?.(input) ?? fail('unknown_command');
     }) as LocalWayDeps['invoke'],
-    context: () => (options.context === null ? null : { launchId: 'L', engineSessionId: 'eng-1' }),
-    conversation: () => null,
+    context: () => (options.context === null ? null : (options.context?.() ?? { launchId: 'L', engineSessionId: 'eng-1' })),
+    conversation: options.conversation ?? (() => null),
     onTerminals: (listener) => (terminals.add(listener), () => void terminals.delete(listener)),
     claims: () => options.claims ?? true,
     main: endableClientRef('main'),
@@ -42,7 +42,7 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
   };
   const said = new Map<string, Intent>();
   const book = new IntentBook({
-    store: { load: async () => JSON.parse(disk) as KeptIntent[], save: async (now) => void (disk = JSON.stringify(now())) },
+    store: { load: async () => JSON.parse(disk) as KeptIntent[], save: async (now) => (await options.saved?.(), void (disk = JSON.stringify(now()))) },
     way: (to) => localWay(deps, ledgers, to),
     changed: (intent) => void said.set(intent.id, intent),
     gone: (id) => void said.delete(id),
@@ -52,9 +52,9 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
   const ledgers = new LedgerNames(deps);
   ledgers.of('engine-host');
   ledgers.of('machine');
-  const begin = () => book.begin({ id: ID, to: APP, pressedAt: Date.now(), conversation: null, draft: null, stored: false, text: 'hello', doc: null }, page);
+  const begin = (draft: string | null = null, conversation: string | null = null) => book.begin({ id: ID, to: APP, pressedAt: Date.now(), conversation, draft, stored: draft !== null, after: false, files: false, text: 'hello', doc: null }, page);
   return {
-    book, asked, inputs, page, begin,
+    book, asked, inputs, page, begin, ledgers,
     kept: () => JSON.parse(disk) as KeptIntent[],
     stands: () => said.get(ID)?.why ?? said.get(ID)?.stands,
     said: () => said.get(ID),
@@ -62,7 +62,7 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
     async send(name: 'session.send' | 'laneA.send' = 'session.send', ms = 0) {
       await vi.advanceTimersByTimeAsync(0);
       begin();
-      const result = book.send(ID, name, name === 'session.send' ? { appSessionId: APP, content: 'hello' } : { appSessionId: APP, text: 'hello' }, page);
+      const result = book.send(ID, 1, name, name === 'session.send' ? { appSessionId: APP, content: 'hello' } : { appSessionId: APP, text: 'hello' }, page);
       await vi.advanceTimersByTimeAsync(ms);
       return { result };
     },
@@ -96,13 +96,38 @@ describe('a message to a session MAWS runs on this Mac', () => {
     expect(closed.stands()).toBe('landed');
   });
 
-  it('is claimed again when the session’s launch had moved on, at most three times', async () => {
+  it('is claimed again when the session’s launch had moved on, and never goes without a claim after that', async () => {
     let refusals = 2;
     const l = lab({ 'host.op': () => (refusals-- > 0 ? ok({ state: 'refused', reason: 'context' }) : ok({ state: 'done', result: { ok: true, value: SENT } })) });
-    await l.send('session.send', 500);
+    await l.send('session.send', 1_000);
     expect(l.asked).toEqual(['host.op', 'host.op', 'host.op']);
     expect(new Set(l.inputs.map((input) => input.opId)).size).toBe(3);
     expect(l.stands()).toBe('landed');
+    const never = lab({ 'host.op': () => ok({ state: 'refused', reason: 'context' }), 'session.send': () => ok(SENT) });
+    await never.send('session.send', 10_000);
+    expect(never.asked).not.toContain('session.send');
+    expect(never.stands()).toBe('Not sent: the session was restarting');
+    let now: { launchId: string; engineSessionId: string } | null = { launchId: 'L', engineSessionId: 'eng-1' };
+    const cleared = lab({ 'host.op': () => ((now = { launchId: 'M', engineSessionId: 'eng-2' }), ok({ state: 'refused', reason: 'context' })) }, { context: () => now });
+    await cleared.send('session.send', 10_000);
+    expect(cleared.asked).toEqual(['host.op']);
+    expect(cleared.stands()).toBe('Not sent: the conversation was cleared');
+  });
+
+  it('doesn’t go when the conversation is cleared, or it is taken back, while it is written down', async () => {
+    let conversation = 'eng-1';
+    const l = lab({ 'session.send': () => ok(SENT) }, { context: null, conversation: () => conversation, saved: async () => void (conversation = 'eng-2') });
+    l.begin(null, 'eng-1');
+    void l.book.send(ID, 1, 'session.send', { content: 'hello' }, l.page);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.asked).toEqual([]);
+    expect(l.stands()).toBe('Not sent: the conversation was cleared');
+  });
+
+  it('can’t be said when its host ran it and could not write down what came of it', async () => {
+    const l = lab({ 'host.op': () => ok({ state: 'done', result: { ok: true, value: SENT }, ledger: 'disk full' }) });
+    await l.send();
+    expect(l.stands()).toBe('MAWS can’t say whether this arrived');
   });
 
   it.each([
@@ -119,7 +144,7 @@ describe('a message to a session MAWS runs on this Mac', () => {
 
   it('is asked about by the next run of the app', async () => {
     const attempt = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const, ledger: 'L1', name: 'session.send' };
-    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, named: null, draft: 'v1', doubt: false, why: null, messageUuid: null, queueId: null, request: null };
+    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, named: null, draft: 'v1', doubt: false, hidden: false, after: false, why: null, messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
     const l = lab({ 'host.opQuery': () => ok({ state: 'done', outcome: { ok: true, value: SENT } }) }, { disk: [{ ...left, attempt }] });
     await l.book.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -131,6 +156,14 @@ describe('a message to a session MAWS runs on this Mac', () => {
     const plain = lab({}, { disk: [{ ...left, attempt: { plain: true, name: 'session.send' } }] });
     await plain.book.start();
     expect(plain.stands()).toBe('MAWS can’t say whether this arrived');
+  });
+
+  it('is not forgotten because another one’s end was written first as the app started', async () => {
+    const one = { kind: 'message' as const, to: APP, machine: null, pressedAt: 1, conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
+    const l = lab({}, { disk: [{ ...one, id: ID, stands: 'out', attempt: { plain: true, name: 'session.send' } }, { ...one, id: ID.replace(/1$/, '2'), stands: 'unknown', attempt: null }] });
+    await l.book.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.kept()).toHaveLength(2);
   });
 });
 
@@ -155,6 +188,43 @@ describe('a message to a terminal on this Mac', () => {
     expect(l.said()).toMatchObject({ stands: 'landed', messageUuid: 'row-1' });
   });
 
+  it('goes with the conversation it was pressed in, which its driver holds it to', async () => {
+    const l = lab({ 'machine.op': claimed({ key: null, state: 'refused', reason: 'the conversation was cleared', code: 'cleared' }) });
+    l.begin(null, 'eng-1');
+    void l.book.send(ID, 1, 'laneA.send', { text: 'hello' }, l.page);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.inputs[0]!.input).toMatchObject({ conversation: 'eng-1' });
+    expect(l.stands()).toBe('Not sent: the conversation was cleared');
+  });
+
+  it.each([
+    ['under a claim', { 'machine.op': claimed({ key: KEY, state: 'unconfirmed' }) }],
+    ['without one, its ledger closed', { 'machine.op': () => ok({ state: 'refused', reason: 'unavailable' }), 'laneA.send': () => ok({ key: KEY, state: 'unconfirmed' }) }],
+  ])('whose post went unanswered can’t be said, until the terminal names its end, in a later run too (%s)', async (_what, answers) => {
+    const at = '2026-12-27T14:05:00Z';
+    let fate: unknown = { key: KEY, at, state: 'unconfirmed' };
+    const asks = { ...answers, 'laneA.fate': () => ok(fate) };
+    const l = lab(asks);
+    await l.send('laneA.send');
+    expect(l.said()).toMatchObject({ stands: 'unknown' });
+    const next = lab(asks, { disk: l.kept() });
+    await next.book.start();
+    fate = { key: KEY, at, state: 'entered', uuid: 'row-1' };
+    for (const run of [l, next]) {
+      run.terminal();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run.said()).toMatchObject({ stands: 'landed', messageUuid: 'row-1' });
+    }
+  });
+
+  it('has words a quit would lose until it is in the conversation: the terminal may still refuse it', async () => {
+    const l = lab({ 'machine.op': claimed({ key: KEY, state: 'submitted' }), 'laneA.fate': () => ok({ key: KEY, at: '', state: 'submitted' }) });
+    await l.send('laneA.send');
+    expect(l.book.lost().messages).toBe(1);
+    l.book.words(ID, { draft: 'v1', stored: true });
+    expect(l.book.lost().messages).toBe(0);
+  });
+
   it('can’t be said once the daemon that knew has gone', async () => {
     const l = lab({ 'machine.op': claimed({ key: KEY, state: 'queued' }), 'laneA.fate': () => ok(null) });
     await l.send('laneA.send');
@@ -164,13 +234,13 @@ describe('a message to a terminal on this Mac', () => {
   it('whose files went first can no longer be taken back, and offers what is left when its text doesn’t follow', async () => {
     const l = lab({ 'machine.op': claimed({ key: null, state: 'refused', reason: 'the terminal closed', code: 'no-bridge' }) });
     l.begin();
-    expect(await l.book.depart(ID)).toBe(true);
+    expect(await l.book.depart(ID, 1, l.page)).toBe(true);
     expect(l.kept()).toMatchObject([{ stands: 'out', attempt: { plain: true } }]);
     expect(l.book.cancel(ID)).toBe(false);
-    void l.book.send(ID, 'laneA.send', { text: 'hello' }, l.page);
+    void l.book.send(ID, 1, 'laneA.send', { text: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.stands()).toBe('Not sent: the terminal closed');
-    l.book.end(ID, { why: 'Not sent: the files went, the text didn’t', text: 'hello', doc: { only: 'text' } });
+    l.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the files went, the text didn’t', text: 'hello', doc: { only: 'text' } }, l.page);
     expect(l.said()).toMatchObject({ stands: 'not-sent', why: 'Not sent: the files went, the text didn’t', doc: { only: 'text' } });
   });
 });
@@ -179,14 +249,14 @@ describe('a press its window ends', () => {
   it('before anything was handed over: taken back without a word, or said; with the window gone, not sent', async () => {
     const quiet = lab({});
     quiet.begin();
-    quiet.book.end(ID, { why: null });
+    quiet.book.end(ID, 1, { is: 'back' }, quiet.page);
     expect(quiet.said()).toBeUndefined();
     const loud = lab({});
     loud.begin();
-    loud.book.end(ID, { why: 'Not sent: the file is too large' });
+    loud.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the file is too large' }, loud.page);
     expect(loud.stands()).toBe('Not sent: the file is too large');
-    expect(loud.book.close(ID)).toBe(true);
-    expect(loud.book.close(ID)).toBe(false); // Edit won it: a second taker is told
+    expect(loud.book.close(ID, 'edit')).toBe(true);
+    expect(loud.book.close(ID, 'edit')).toBe(false); // Edit won it: a second taker is told
     const gone = lab({});
     gone.begin();
     gone.page.end();
@@ -195,10 +265,64 @@ describe('a press its window ends', () => {
   });
 });
 
+describe('a press', () => {
+  it('is handed over once: a second hand-over, and a late run of an earlier press, send nothing', async () => {
+    let answer!: (result: CommandResult<CommandName>) => void;
+    const l = lab({ 'host.op': () => new Promise((done) => (answer = done)) });
+    l.begin();
+    const go = (press: number) => l.book.send(ID, press, 'session.send', { content: 'hello' }, l.page);
+    void go(1);
+    expect(await go(1)).toMatchObject({ ok: false });
+    await vi.advanceTimersByTimeAsync(0);
+    answer(ok({ state: 'done', result: fail('internal') }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.said()).toMatchObject({ stands: 'not-sent', press: 1 });
+    expect(l.book.again(ID, Date.now(), null, l.page)).toEqual({ won: true, press: 2 });
+    expect(await go(1)).toMatchObject({ ok: false });
+    l.book.end(ID, 1, { is: 'back' }, l.page);
+    expect(l.said()).toMatchObject({ stands: 'ready' });
+    void go(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.asked).toEqual(['host.op', 'host.op']);
+  });
+
+  it('that can’t be written down leaves an earlier one of the same words as unsure as it was', async () => {
+    let fails = false;
+    const l = lab({ 'host.op': () => fail('timeout'), 'host.opQuery': () => ok({ state: 'expired' }) }, { saved: async () => { if (fails) throw new Error('disk full'); } });
+    await l.send('session.send', 100);
+    fails = true;
+    l.book.again(ID, Date.now(), null, l.page);
+    void l.book.send(ID, 2, 'session.send', { content: 'hello' }, l.page);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.stands()).toBe('MAWS can’t say whether this arrived');
+  });
+});
+
+describe('Dismiss', () => {
+  it('hides a message at once, and keeps its draft from being shown or sent until that draft is gone', async () => {
+    const l = lab({ 'host.op': () => fail('timeout'), 'host.opQuery': () => ok({ state: 'expired' }) });
+    await vi.advanceTimersByTimeAsync(0);
+    l.begin('v1');
+    void l.book.send(ID, 1, 'session.send', { content: 'hello' }, l.page);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(l.book.close(ID, 'dismiss')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.said()).toMatchObject({ hidden: true, draft: 'v1' });
+    const next = lab({}, { disk: l.kept() });
+    await next.book.start();
+    next.book.words(ID, { of: 'v0', draft: null }); // said of another version
+    expect(next.said()).toMatchObject({ hidden: true, draft: 'v1' });
+    next.book.words(ID, { of: 'v1', draft: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(next.said()).toBeUndefined();
+    expect(next.kept()).toEqual([]);
+  });
+});
+
 describe('the file', () => {
   beforeEach(() => void vi.useRealTimers());
   const dir = () => mkdtempSync(join(tmpdir(), 'maws-intents-'));
-  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, named: null, draft: null, doubt: false, why: 'x', messageUuid: null, queueId: null, request: null, attempt: null };
+  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null, attempt: null };
 
   it('says a write is done only once what was asked for is in it', async () => {
     const root = dir();

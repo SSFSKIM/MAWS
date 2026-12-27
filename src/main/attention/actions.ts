@@ -7,6 +7,8 @@ import type { SpineView } from '@shared/spine/view';
 import { outsideAnswers, shownCommand, type OutsideAnswers } from '@shared/attention/outside-answers';
 import { waits } from '@shared/attention/kinds';
 import { neutraliseGrant } from '@shared/engine/grant';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import type { IntentBook } from '../intents/book'; // RW6
 import { mainClient } from '../ipc/clients';
 import type { HostDispatch } from '../ipc/router';
@@ -28,6 +30,7 @@ const OFFERS_KEPT = 100; // the latest offers' events: one past it is answered i
 // replaced between the banner and the press is never answered from it. RW6: the answer names the event the banner was
 // offered on, to which the engine host holds it as it writes.
 export function notificationActions(deps: {
+  local: MachineRef;
   dispatch: HostDispatch;
   view: Pick<SpineView, 'acquire' | 'attention'>;
   intents: Pick<IntentBook, 'begin' | 'send' | 'end'>;
@@ -62,19 +65,19 @@ export function notificationActions(deps: {
     },
     allow: (item: AttentionItem): Promise<void> => answer(item, 'allowOnce', 'allowed'),
     deny: (item: AttentionItem): Promise<void> => answer(item, 'deny', 'denied'),
-    async reply(id: AppSessionId, text: string): Promise<void> {
-      if (!text.trim()) return;
-      // RW6: under its record from the press, so words that don't go stand in the session, to send again
+    /** One that fails says so in the session, where its words stand from the press on (RW6): a caller only leads there. */
+    async reply(id: AppSessionId, typed: string): Promise<void> {
+      if (!typed.trim()) return;
       const { intents } = deps;
-      const { id: intent } = intents.begin({ id: randomUUID(), to: id, pressedAt: Date.now(), conversation: null, draft: null, stored: false, text, doc: null }, mainClient);
-      const ready = await deps.view.acquire(id, 'send');
+      const text = neutraliseGrant(typed); // UX wave U1c: the one-writer rule (shared/engine/grant.ts), and what Send again sends
+      const { id: intent, press } = intents.begin({ id: randomUUID(), to: addressOf(deps.local, id), pressedAt: Date.now(), conversation: null, draft: null, stored: false, after: true, files: false, text, doc: null }, mainClient);
+      const ready = await deps.view.acquire(id, 'send').catch((error: Error) => ({ status: 'failed' as const, error }));
       if (ready.status !== 'ready') {
-        intents.end(intent, { why: 'Not sent: the session has to be opened first' });
+        intents.end(intent, press, { is: 'not-sent', why: 'Not sent: the session has to be opened first' }, mainClient);
         throw new Error('Open the session before sending this reply.');
       }
       // Same command as the hover card: the engine host owns the queue. Never steer.
-      // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-      const sent = await intents.send(intent, 'session.send', { appSessionId: id, content: neutraliseGrant(text) }, mainClient);
+      const sent = await intents.send(intent, press, 'session.send', { appSessionId: id, content: text }, mainClient);
       if (!sent.ok) throw new Error(sent.error.message);
     },
   };
