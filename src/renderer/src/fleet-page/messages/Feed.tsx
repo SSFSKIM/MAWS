@@ -51,21 +51,14 @@ export function Feed({ title, ids, unread, inside, members, onProjects, ...drawi
   const open = teams && opened;
   const drawn = { ...drawing, scroller };
 
-  // to the message an open led to, once it is drawn; one that is not among the others' is a member's
+  // the message an open led to that is not among the others' is a member's
   const { led } = drawing;
   const sought = useRef<string | null>(null);
-  const arrived = useRef<string | null>(null);
   useEffect(() => {
-    if (led === null || arrived.current === led) return;
-    const line = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-message]') ?? [])].find((each) => each.dataset.message === led);
-    if (line !== undefined) {
-      arrived.current = led;
-      line.scrollIntoView({ block: 'start' });
-    } else if (read !== null && teams && sought.current !== led) {
-      sought.current = led;
-      setOpened(true);
-    }
-  });
+    if (led === null || sought.current === led || read === null || !teams) return;
+    sought.current = led;
+    if (![...(first ?? []), ...read].some(({ id }) => id === led)) setOpened(true);
+  }, [led, first, read, teams]);
 
   return (
     <section aria-label={title} data-messages="" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -116,17 +109,25 @@ const Note = ({ children }: { children: ReactNode }) => <p className="m-0 py-3 t
 
 /** One list: the unread, `children` once all of them are here, and with `earlier` those read. */
 function Told({ list, earlier, children, ...drawn }: Drawing & { list: MessageList; earlier?: boolean; children?: ReactNode }) {
+  const { led, scroller } = drawn;
   const { unread, read, more, loading, trouble } = useStore(list);
   const covered = useLayout((s) => s.settings !== null);
   const shown = useShown();
   useEffect(() => (shown ? list.hold() : undefined), [shown, list]);
   const reads = earlier !== false;
   const all = useMemo(() => (unread === null ? null : [...unread, ...((reads && read) || [])]), [unread, read, reads]);
-  useSeen(drawn.scroller, all, list.seen, covered || !shown);
+  useSeen(scroller, all, list.seen, covered || !shown);
   const now = useNow();
+  // to the message an open led to, once: what is read later moves nothing
+  const arrived = useRef<string | null>(null);
+  useEffect(() => {
+    if (led === null || arrived.current === led || all?.some(({ id }) => id === led) !== true) return;
+    arrived.current = led;
+    [...(scroller.current?.querySelectorAll<HTMLElement>('[data-message]') ?? [])].find((line) => line.dataset.message === led)?.scrollIntoView({ block: 'start' });
+  }, [led, all, scroller]);
   const lines = (messages: readonly FiledMessage[], whole: boolean) =>
-    messages.length > 0 && <ol className="m-0 flex list-none flex-col p-0">{messages.map((message) => <Line key={message.id} message={message} whole={whole || message.id === drawn.led} now={now} {...drawn} />)}</ol>;
-  const older = (by: 'itself' | 'press') => <Older root={drawn.scroller} loading={loading} alone={by === 'itself' && !trouble} onOlder={list.older} />;
+    messages.length > 0 && <ol className="m-0 flex list-none flex-col p-0">{messages.map((message) => <Line key={message.id} message={message} whole={whole || message.id === led} now={now} {...drawn} />)}</ol>;
+  const older = (by: 'itself' | 'press') => <Older root={scroller} loading={loading} alone={by === 'itself' && !trouble} onOlder={list.older} />;
   if (unread === null) return children;
   return (
     <>

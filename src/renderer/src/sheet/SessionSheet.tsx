@@ -173,13 +173,13 @@ export function SessionSheet(props: SessionSheetProps) {
   }, [storeHeld, onMemory, presses, model]);
   // The call of the Send the memory holds, made once, by the first mount to show the hold.
   const heldAttempt = held?.state === 'sending' ? held.attempt : null;
-  const sentHere = useRef<string | null>(null); // the Send pressed here last, until its call is made
+  const lastSend = useRef<string | null>(null); // the Send pressed here last, until its call is made
   const onSent = round?.onSent;
   useEffect(() => {
     if (heldAttempt === null) return;
     launchHeld(heldAttempt);
-    if (sentHere.current !== heldAttempt) return;
-    sentHere.current = null;
+    if (lastSend.current !== heldAttempt) return;
+    lastSend.current = null;
     onSent?.(); // not before: the next sheet takes this one's place, and with it who makes the call
   }, [heldAttempt, onSent]);
   // A question an act of this surface is out on, which its card waits for: on a store's host only while the Send holds
@@ -230,10 +230,10 @@ export function SessionSheet(props: SessionSheetProps) {
   };
   const free = held === null;
   const send = () => {
-    if (free && plan.ids.length > 0) sentHere.current = run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
+    if (free && plan.ids.length > 0) lastSend.current = run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
   };
   const sendAgain = () => {
-    if (retries && held !== null) sentHere.current = run(held.lines, held.attempt);
+    if (retries && held !== null) lastSend.current = run(held.lines, held.attempt);
   };
   const keys = useSheetKeys(root, {
     round,
