@@ -4,6 +4,7 @@
 // side log read for one launch is never published under another. The parts themselves are proved end to end at the
 // endpoint (test/endpoint/subscriptions-b.test.ts).
 import { describe, expect, it, vi } from 'vitest';
+import { FakeEngineHost } from '../../../test/mawsd/fake-engine-host';
 import { BACKLOG_BYTES, SessionStreams, type StreamRead, type StreamSink } from './stream-catchup';
 
 const APP = 'app-1';
@@ -13,6 +14,9 @@ function scripted(options: { side?: 'held' } = {}) {
   let launch = 'launch-1';
   const snaps: Array<{ epoch: string; values: Record<string, unknown>; kind: string }> = [];
   const ends: string[] = [];
+  /** RW4: what the sink was told in order, each snapshot by its kind. */
+  const told: string[] = [];
+  const failing = new Set<string>();
   let backlog = 0;
   const sides: Array<(answer: { ok: true; value: unknown }) => void> = [];
   const held: Array<() => void> = [];
@@ -27,15 +31,19 @@ function scripted(options: { side?: 'held' } = {}) {
     subbed() {},
     snap(at, values, kind) {
       snaps.push({ epoch: at.epoch, values, kind });
+      told.push(kind);
     },
     ev() {},
     paused() {},
     resumed() {},
+    ready: (_at, unknown) => void told.push(['ready', ...unknown.map((part) => `-${part}`)].join(' ')),
+    stalled: () => void told.push('stalled'),
     end(reason) {
       ends.push(reason);
     },
   };
   const read: StreamRead = async (name) => {
+    if (failing.has(name)) return { ok: false };
     if (name === 'session.status') return { ok: true, value: { appSessionId: APP, launchId: launch, engineSessionId: 'eng-1', taskListId: 'eng-1' } };
     if (name === 'session.events') return { ok: true, value: { events: [], lastSeq: 0, complete: true } };
     if (name === 'side.question.list' && options.side === 'held') return new Promise((resolve) => sides.push(resolve));
@@ -47,11 +55,14 @@ function scripted(options: { side?: 'held' } = {}) {
     streams,
     snaps,
     ends,
+    told,
+    failing,
     sides,
     open: () => streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start' }, sink),
     backlog: (bytes: number) => void (backlog = bytes),
     launch: (id: string) => void (launch = id),
     holdQueue: () => void (holdQueue = true),
+    holding: () => held.length,
     releaseQueue: () => {
       holdQueue = false;
       for (const go of held.splice(0)) go();
@@ -97,5 +108,67 @@ describe('a panels stream’s side log read', () => {
     s.sides[0]({ ok: true, value: { exchanges: [{ id: 'old-exchange' }] } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(s.snaps.filter((x) => 'side' in x.values)).toEqual([]);
+  });
+});
+
+// One journal row yields several events, and a live batch may cut it.
+describe('a stream whose link drops between two events of one row', () => {
+  it('sends the row’s other events once the link is back, each event once', async () => {
+    const host = new FakeEngineHost();
+    host.add(APP);
+    const first = host.row(APP, 1); // read from the journal at the opening
+    const sent: string[] = [];
+    const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap() {}, ev: (_at, event) => void sent.push(event.id), paused() {}, resumed() {}, end() {} };
+    const streams = new SessionStreams({ available: true, log() {}, read: async (name, input) => host.answer(name, input) });
+    streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start' }, sink);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const cut = host.row(APP, 3, { live: false });
+    streams.liveEvent('session.eventBatch', { appSessionId: APP, events: cut.slice(0, 1) }); // the rest went with the link
+    streams.relinked();
+    const all = [...first, ...cut].map((event) => event.id);
+    await vi.waitFor(() => expect(sent).toHaveLength(all.length));
+    expect(sent).toEqual(all);
+  });
+});
+
+describe('a stream’s ready mark (RW4)', () => {
+  it('comes once at the end of an opening, after a part that changed during it, and once at the end of a catch-up that found nothing', async () => {
+    const s = scripted();
+    s.holdQueue();
+    s.open();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    s.streams.liveEvent('session.brokerItems', { appSessionId: APP, items: [{ id: 'waiting' }] });
+    expect(s.told).toEqual([]);
+    s.releaseQueue();
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'pendingItems', 'ready']));
+    // The link drops and streams again with nothing new: what vouched for the view is gone at once, and comes back.
+    s.streams.unlinked();
+    s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    expect(s.told.slice(3)).toEqual(['stalled', 'queue']);
+    s.streams.relinked();
+    await vi.waitFor(() => expect(s.told.slice(5)).toEqual(['state', 'ready']));
+  });
+
+  it('names a part of the state that can’t be read, and comes again without it once that part is known', async () => {
+    const s = scripted();
+    s.failing.add('session.queue.list');
+    s.open();
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -queue']));
+    s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    expect(s.told.slice(2)).toEqual(['queue', 'ready']);
+  });
+
+  it('drops what a later read of such a part brings when the session has said it meanwhile', async () => {
+    const s = scripted();
+    s.failing.add('session.queue.list');
+    s.open();
+    await vi.waitFor(() => expect(s.told).toEqual(['state', 'ready -queue']));
+    s.failing.clear();
+    s.holdQueue();
+    await vi.waitFor(() => expect(s.holding()).toBe(1), { timeout: 3000 });
+    s.streams.liveEvent('session.queue', { appSessionId: APP, entries: [] });
+    s.releaseQueue();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(s.told.slice(2)).toEqual(['queue', 'ready']);
   });
 });

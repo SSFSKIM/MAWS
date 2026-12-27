@@ -20,6 +20,7 @@ const SCRIPT = `#!/usr/bin/env node
 const fs = require('node:fs');
 const knobs = JSON.parse(fs.readFileSync(process.env.PEERS_KNOBS, 'utf8'));
 fs.appendFileSync(process.env.PEERS_HEARD, JSON.stringify({ argv: process.argv.slice(2), home: process.env.SMINOS_HOME, parent: process.env.CLAUDE_CODE_SESSION_ID ?? null }) + '\\n');
+if (knobs.delivers) fs.appendFileSync(knobs.delivers.path, knobs.delivers.line);
 if (knobs.stdout) process.stdout.write(knobs.stdout);
 if (knobs.sleepMs) { setTimeout(() => {}, knobs.sleepMs); return; }
 if (knobs.stderr) process.stderr.write(knobs.stderr);
@@ -203,6 +204,14 @@ describe('the receipt', () => {
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(false);
     writeRow({ type: 'attachment', uuid: 'n1', attachment: { type: 'plugin_note', plugin: 'sminos', sentAs: 'system', content: ['[sminos message from human id=ebd5fd84]\nare you there?'] } });
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(true);
+  });
+
+  it('is seen for a message that reached the transcript while the command still ran', async () => {
+    writeRow(woken('aaaabbbb')); // the conversation so far
+    knobs({ stdout: LIVE, delivers: { path: transcriptPath(), line: `${JSON.stringify(woken('c376b053'))}\n` } });
+    const sender = make();
+    expect(await sender.send(SESSION, 'are you there?')).toMatchObject({ outcome: 'pending', id: 'c376b053' });
+    expect(await sender.seen(SESSION, 'c376b053')).toBe(true);
   });
 
   it('reads the transcript’s end for an id it did not send (a daemon started since), and answers false where there is no transcript', async () => {

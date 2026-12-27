@@ -103,6 +103,23 @@ describe('the roster', () => {
     expect(heard).toBeGreaterThanOrEqual(2);
   });
 
+  // RW4: what was read as the former member goes with that member's links
+  it('is empty for a moment when another person signs in, so that no link of the one before is carried over', async () => {
+    const o = await org();
+    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
+    dirs.push(dir);
+    const held = await signedIn(o);
+    const session = heldOrgSession(held);
+    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: () => {}, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
+    closers.push(() => source.close());
+    await until(() => source.machines().length === 2);
+    const heard: number[] = [];
+    source.onChanged(() => void heard.push(source.machines().length));
+    session.set({ ...held, identity: { ...held.identity, device: 'a2' } });
+    await until(() => heard.length === 2);
+    expect(heard).toEqual([0, 2]);
+  });
+
   it('drops a delegated machine when its delegation expires, with no change to the session', async () => {
     const o = await org();
     const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));

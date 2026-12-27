@@ -52,7 +52,7 @@ import { MESSAGE_MAX_BYTES } from '../../../apps/org-protocol/src/index.ts';
 import type { CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import { peerLists } from '../machines/remote/capabilities';
-import { dispatchOverLink } from '../machines/remote/dispatch';
+import { dispatchOverLink, inTurn } from '../machines/remote/dispatch';
 import type { RemoteLink } from '../machines/remote/link';
 import { historyAskedLine, historyLine, type HistoryPath } from './remote-timing';
 
@@ -80,6 +80,8 @@ export interface HistoryDeps {
   tooLarge(window: 'newest' | 'older'): void;
   /** Whether the machine's endpoint listed `rl2.events-budget` (P5 O7 M4): every window is read within a byte budget. */
   budget?: boolean;
+  /** RW4: whether the session is on screen: its pages go in that turn at a channel. */
+  first?(): boolean;
   log(line: string): void;
   pageEvents?: number;
   pageBytes?: number;
@@ -96,8 +98,8 @@ const plus = (a: Omitted | undefined, b: Omitted | undefined): Omitted | undefin
 /** What one read carried, for its timing line: the path that answered, the pages that crossed and their bytes. */
 type Count = { path: HistoryPath; pages: number; bytes: number };
 /** One page over the link, counted once it crossed. */
-async function pageOver(link: RemoteLink, count: Count, fields: Record<string, unknown>, lacking?: { capability: string; input: unknown }) {
-  const result = await dispatchOverLink(link, 'session.events', fields, undefined, lacking);
+async function pageOver(link: RemoteLink, { first }: HistoryDeps, count: Count, fields: Record<string, unknown>, lacking?: { capability: string; input: unknown }) {
+  const result = await dispatchOverLink(first === undefined ? link : inTurn(link, first), 'session.events', fields, undefined, lacking);
   if (result.ok) {
     count.pages += 1;
     count.bytes += Buffer.byteLength(JSON.stringify(result.value));
@@ -129,7 +131,7 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
       deps.log(`${said}: the channel's peer no longer takes the byte budget; read again without it`);
       return DOWNGRADED;
     }
-    const result = await pageOver(link, count, { ...fields, maxBytes }, { capability: 'rl2.events-budget', input: fields });
+    const result = await pageOver(link, deps, count, { ...fields, maxBytes }, { capability: 'rl2.events-budget', input: fields });
     if (result.fellBack === true) {
       deps.log(`${said}: a page went to a peer that doesn't take the byte budget; read again without it`);
       return DOWNGRADED;
@@ -203,7 +205,7 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
 async function readWhole(link: RemoteLink, input: Record<string, unknown>, deps: HistoryDeps, count: Count): Promise<Result> {
   const app = String(input.appSessionId);
   count.path = 'whole';
-  const whole = await pageOver(link, count, input);
+  const whole = await pageOver(link, deps, count, input);
   if (!tooLarge(whole)) return whole;
   count.path = 'paged';
   const said = `lane B: session.events of ${link.name}/${app}`;
@@ -226,7 +228,7 @@ async function readWhole(link: RemoteLink, input: Record<string, unknown>, deps:
   let olderMessage: Events['olderMessage']; // and what it says of that history
   let leftOut: Array<[string, { seq: number }] | null> = []; // since the last page that crossed; null: no launch to name
   for (;;) {
-    const read = await pageOver(link, count, { appSessionId: app, afterSeq: cursor, limit: size, ...(agentId !== undefined && { agentId }) });
+    const read = await pageOver(link, deps, count, { appSessionId: app, afterSeq: cursor, limit: size, ...(agentId !== undefined && { agentId }) });
     if (tooLarge(read)) {
       if (size > 1) {
         size = Math.floor(size / 2);

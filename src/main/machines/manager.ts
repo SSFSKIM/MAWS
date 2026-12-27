@@ -71,13 +71,15 @@ export interface ConnectionManagerDeps {
 }
 
 /**
- * What a link of the second source says beyond its state (remote/link.ts): its carrier, its permanent refusal, and
+ * What a link of the second source says beyond its state (remote/link.ts): its carrier, its permanent refusal, whether its
+ * machine answers in a protocol this build doesn't speak, and
  * (2026-11-06) its member's machine rights there (`caps`) and what the machine's endpoint listed (`h2`), and (board ticket
  * 934) the build its handshake named.
  */
 type Described = MachineLink & {
   carrier?(): string | null;
   refusal?(): string | null;
+  incompatible?(): boolean; // RW4
   caps?(): { machine: { grades: readonly string[] } } | null;
   peerCapabilities?(): readonly string[] | null;
   peerBuild?(): string | null;
@@ -145,6 +147,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         generation: generations.get(entry.ref!) ?? 0,
         ...(carrier === undefined ? {} : { carrier: carrier as 'socket' | 'direct' | 'relay' }),
         ...(refusal === undefined ? {} : { refusal }),
+        ...(entry.link.incompatible?.() === true ? { incompatible: true } : {}), // RW4
         ...(grades === null ? {} : { rights: MACHINE_RIGHTS.filter((right) => grades.includes(right)) }),
         ...(capabilities === null ? {} : { capabilities: [...capabilities] }),
         ...(build === null ? {} : { build }),
@@ -254,7 +257,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
           log(`an RL2 link reached machine ${machine.ref}, which another link already reaches; closing the RL2 link`);
           return link.close();
         }
-        const now = `${link.carrier?.() ?? ''}|${link.refusal?.() ?? ''}|${(link.peerCapabilities?.() ?? []).join(',')}`;
+        const now = `${link.carrier?.() ?? ''}|${link.refusal?.() ?? ''}|${String(link.incompatible?.() === true)}|${(link.peerCapabilities?.() ?? []).join(',')}`;
         if (state === entry.state && now === described) return;
         described = now;
         if (state !== entry.state) {

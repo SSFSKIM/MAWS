@@ -1,9 +1,8 @@
 // The tab's hold on a remote lane B session's transcript (P5 O15 M2b, Decision Log 39; ./transcript-hold.ts): over the
 // real stores and a session source on a fake X2 client, the pane's own attach and detach played as its mount and its
 // unmount while its tab stays (the floating card taking the session; before the UX wave's U9 M3, the offline placeholder,
-// which no longer replaces a pane that has something to keep). The UX wave, U9 (M5, the ticket on history read after a link's return): a history read of the
-// machine's session waits, from the roster's `up`, for main's settled word of that generation or SETTLE_BACKSTOP_MS,
-// whichever is first (remote-session.test.ts's); a held key not whole at the return is decided there.
+// which no longer replaces a pane that has something to keep). A held key a loss kept from being read whole is read again
+// by its source at the machine's next `up` (`readAgainAtReturn`, ../transcript/source/ipc.ts).
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, EventName, EventPayload, EventSource, MawsBridge } from '@shared/ipc/schema';
@@ -18,7 +17,7 @@ import { useMachines } from '../stores/machines';
 import { useTranscriptStore } from '../stores/transcript';
 import { builder } from '../transcript/model/test-events';
 import { ipcSourceOver, UNATTACHED_SOURCE_MS } from '../transcript/source/ipc';
-import { applyRemoteSession, applyRemoteSettled, resetRemoteLaneBStore } from './remote-session';
+import { applyRemoteSession, resetRemoteLaneBStore } from './remote-session';
 import { remoteSessionState } from './test-support/remote-session';
 import type { RemoteAnswer, RemoteSession } from '@shared/ipc/schema/remote';
 import { useRemoteTranscriptHold } from './transcript-hold';
@@ -79,8 +78,6 @@ const lose = () => {
   stream('paused');
   roster('down');
 };
-// main's settled word for the roster's current generation (the UX wave, U9, M5), as `connectShell` applies it
-const settledWord = () => applyRemoteSettled({ machine: OTHER_MACHINE, generation });
 const reads = () => f.calls.filter((call) => call.name === 'session.events');
 const entry = () => useTranscriptStore.getState().entries[REMOTE];
 const attached = () => useTranscriptStore.getState().attached(REMOTE);
@@ -92,7 +89,7 @@ const history = (() => {
   return b.events.map((event, i): SessionEvent => ({ ...event, seq: 1 + i, id: `app-t:L1:${1 + i}:0` as EventId }));
 })();
 const answered = (index: number) => reads()[index]!.answer({ ok: true, value: { events: history, lastSeq: history.length, complete: true } } as never);
-const refused = (index: number) => reads()[index]!.answer({ ok: false, error: { code: 'offline', message: 'session.events: the channel to machine mini it was made on ended' } } as never);
+const refused = (index: number) => reads()[index]!.answer({ ok: false, error: { code: 'host_unavailable', message: 'session.events: machine mini is not reachable' } } as never);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // The pane: its transcript attaches the session's source while mounted.
@@ -120,7 +117,6 @@ afterEach(() => {
 // Hydrated with the link up, the tab mounted; then the machine goes offline and the pane unmounts while the tab stays.
 async function heldThroughALoss() {
   roster('up');
-  settledWord();
   const first = pane();
   const hold = tab();
   answered(0);
@@ -134,9 +130,8 @@ describe('the hold', () => {
   // M5's review, finding 1: main says the roster's `down` before the session's (machines/index.ts, manager.ts), and the
   // store publishes `hydrating` before it counts the pane's attachment, so a hold mounted first has acquired at neither
   // word of the loss; the pane stays mounted through the outage, and nothing subscribes or remounts at the return
-  it('in main’s order, the roster’s down before the session’s: a hold not yet acquired at the loss heals a hydration that failed in the outage at the next generation’s word', async () => {
+  it('in main’s order, the roster’s down before the session’s: a hydration that failed in the outage is read again at the next return', async () => {
     roster('up');
-    settledWord();
     const hold = tab();
     const first = pane();
     try {
@@ -146,9 +141,6 @@ describe('the hold', () => {
       await first.hydrated;
       expect(entry().phase).toBe('failed');
       roster('up');
-      await settle();
-      expect(reads(), 'decided at the settled word').toHaveLength(1);
-      settledWord();
       await vi.waitFor(() => expect(reads()).toHaveLength(2));
       answered(1);
       await vi.waitFor(() => expect(entry().phase).toBe('live'));
@@ -179,10 +171,9 @@ describe('the hold', () => {
     offline.unmount();
     expect(attached()).toBe(false);
     roster('up');
-    settledWord();
     const shown = pane();
     const hold = tab();
-    expect(reads()).toHaveLength(2); // the next mount hydrates, the machine settled
+    expect(reads()).toHaveLength(2); // the next mount hydrates
     shown.unmount();
     hold.unmount();
     expect(attached()).toBe(false);
@@ -201,7 +192,6 @@ describe('the hold', () => {
       useTranscriptStore.getState().setLive('another-session', true); // the store's other writes go on meanwhile
       useTranscriptStore.getState().setLive('another-session', null);
       roster('up');
-      settledWord();
       const paneSource = ipcSourceOver(f.client, REMOTE);
       shown = pane();
       reads()[0]!.answer({ ok: true, value: { events: history, lastSeq: history.length, complete: true, earlier: history[0]!.id } } as never);
@@ -228,21 +218,17 @@ describe('the hold', () => {
   });
 });
 
-// The coordinator's B: today's remount gives a pane that is not whole at the return a free retry; the hold keeps it, at
-// the stream's return (`remote.session` past `paused`), never before that stream's `subbed`.
 describe('a held key not whole at the return', () => {
   it('whose hydration was still out at the loss waits for it, and reads again only if it failed', async () => {
     for (const outcome of ['failed', 'answered'] as const) {
       f = fakeClient();
       useTranscriptStore.getState().drop(REMOTE);
       roster('up');
-      settledWord();
       const first = pane();
       const hold = tab();
       lose();
       first.unmount();
       roster('up');
-      settledWord();
       await settle();
       expect(reads(), outcome).toHaveLength(1);
       if (outcome === 'failed') refused(0);
@@ -257,30 +243,8 @@ describe('a held key not whole at the return', () => {
     const hold = await heldThroughALoss();
     roster('up');
     stream('live', 'replay');
-    settledWord();
     await settle();
     expect(reads()).toHaveLength(1);
     hold.unmount();
-  });
-});
-
-// The UX wave, U9 (M5, the first case of the ticket on history read after a link's return): a pane's first read with
-// nothing held is made once the machine settled, not beside the live sessions' resumes (the source's wait, ipc.ts)
-describe('a first read with nothing held', () => {
-  it('waits from the roster’s up for the settled word of its generation, and a pane mounted after it reads at once', async () => {
-    roster('up');
-    const first = pane();
-    await settle();
-    expect(reads(), 'up is not settled').toHaveLength(0);
-    settledWord();
-    await settle();
-    expect(reads()).toHaveLength(1);
-    answered(0);
-    await first.hydrated;
-    first.unmount();
-    useTranscriptStore.getState().drop(REMOTE);
-    const later = pane();
-    expect(reads(), 'mounted after the word: at once').toHaveLength(2);
-    later.unmount();
   });
 });

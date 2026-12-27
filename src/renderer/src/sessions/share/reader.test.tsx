@@ -2,7 +2,7 @@
 // when that is asked afresh; whom the words name; who wrote a prompt there.
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { OrgMember, RemoteRow } from '@shared/ipc/schema/org';
 import { addressOf } from '@shared/machine/address';
 import { READ_REFUSED } from '@shared/org/reader';
@@ -12,7 +12,9 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-s
 import { remoteSessionState } from '../../lane-b/test-support/remote-session';
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
+import { useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
+import { resetSheetStore, updateSheetMemory, useSheets } from '../../stores/sheet';
 import { rowId } from '../../transcript/model/keys';
 import { EMPTY_QUEUE, resetQueueStore, useQueueStore } from '../../stores/queue';
 import type { QueueEntry } from '@shared/engine/session-state-store';
@@ -68,6 +70,25 @@ describe('asked afresh', () => {
     learnReaderGrade(S, 'view');
     rows({ revision: 5, policyRev: 2 }, 'member-other');
     expect(readerGradeOf(S)).toBeNull();
+    off();
+  });
+
+  // RW4: what a member wrote for a session of another machine and never sent is theirs alone
+  it('keeps what a member wrote and did not send while they are signed out, and lets it go when another member signs in; this Mac’s own stays', () => {
+    const off = connectReaderGrades(() => {});
+    const HERE = 'eng-here';
+    updateSheetMemory(S, (memory) => ({ ...memory, drafts: new Map([['q1', { revision: 1, picks: [], text: 'mine', images: [] }]]) }));
+    updateSheetMemory(HERE, (memory) => ({ ...memory, drafts: new Map([['q1', { revision: 1, picks: [], text: 'mine', images: [] }]]) }));
+    const request = addressOf(OTHER_MACHINE, 'eng-s:req-1' as AttentionId);
+    useAttention.getState().setTextDraft(request, 'no, because');
+    const held = () => [useSheets.getState().memories.has(S), useSheets.getState().memories.has(HERE), useAttention.getState().textDrafts.has(request)];
+    rows({}, null);
+    rows({}, ME);
+    expect(held()).toEqual([true, true, true]);
+    rows({}, null);
+    rows({}, 'member-other');
+    expect(held()).toEqual([false, true, false]);
+    resetSheetStore();
     off();
   });
 

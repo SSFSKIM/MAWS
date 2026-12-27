@@ -103,6 +103,7 @@ import { adoptedSminosHome, type AdoptedEngine } from './adopted-home'; // MAWS 
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
+import { isLight, unmarked } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 
@@ -112,7 +113,7 @@ type C3Command = (typeof C3_SESSION_COMMANDS)[number] | (typeof C3_ENGINE_COMMAN
 // Interfaces "Deadlines and operations", command by command.
 export const DEADLINE_SHAPES: Record<C3Command, DeadlineShape> = {
   'engine.binaryInfo': 'immediate', 'engine.relayHealth': 'immediate', 'engine.sessions': 'immediate', 'engine.shutdown': 'bounded',
-  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
+  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.opening': 'immediate', 'session.content': 'immediate' /* RW5 */, 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
   'session.send': 'immediate', 'session.steer': 'immediate', 'session.queue.list': 'immediate', 'session.queue.edit': 'immediate', 'session.queue.remove': 'immediate',
   'session.queue.promote': 'immediate', 'session.queue.hold': 'bounded' /* W1 */, 'session.queue.setPaused': 'immediate', 'session.interrupt': 'bounded', 'session.answer': 'immediate', 'session.bash': 'immediate',
   'session.memoryAppend': 'bounded', 'session.setPermissionMode': 'bounded', 'session.setModel': 'bounded', 'session.setEffort': 'bounded', 'session.setThinking': 'bounded',
@@ -729,6 +730,29 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (agent !== null) return { ...page, events: agentSlice(page.events, agent, null) };
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
   };
+  // RW5: a live launch's opening, with the cursor of the transcript before it as `session.events` gives one. Null wherever
+  // `session.events` would answer from the transcript, or the light form is not whole
+  handle('session.opening', async ({ appSessionId }) => {
+    await adopted(appSessionId);
+    notHidden(appSessionId);
+    const id = appSessionId as AppSessionId;
+    const stream = streams.get(id);
+    const exited = table.get(id);
+    if (stream === undefined || (exited?.lifecycle === 'exited' && deps.heldElsewhere?.(id, exited.status().exit?.at ?? null) === true)) return { opening: null };
+    const opening = stream.opening();
+    if (opening === null) return { opening: null };
+    const transcript = deps.diskTranscript?.(id) ?? null;
+    const page = withOlderMessage(id, await withEarlier(id, { events: opening.events as SessionEvent[], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript), null);
+    const light = opening.events.flatMap((event, at) => (isLight(event) ? [{ at, cuts: event.light.map(([where, length]): [string, number] => [where, length]) }] : []));
+    const events = opening.events.map((event) => (isLight(event) ? unmarked(event) : event));
+    return { opening: { launchId: stream.launchId, events, light, lastSeq: opening.lastSeq, lightThrough: opening.lightThrough, ...(page.earlier !== undefined && { earlier: page.earlier }), ...(page.olderMessage === true && { olderMessage: true as const }) } };
+  });
+  handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes }) => {
+    await adopted(appSessionId);
+    notHidden(appSessionId);
+    const stream = streams.get(appSessionId as AppSessionId);
+    return { page: stream?.launchId === launchId ? await stream.content(after, through, maxBytes) : null };
+  });
   handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row

@@ -712,7 +712,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
   it('says a subagent’s own transcript there isn’t carried by an endpoint that can’t, naming the machine to update', () => {
     listed();
     roster(['rl2.feeds']);
-    onTestFinished(() => useMachines.getState().applyRoster([]));
+    onTestFinished(() => useMachines.setState({ machines: new Map(), left: new Map() }));
     render(<TranscriptSlot appSessionId={REMOTE} agentId={'a1' as AgentId} />);
     expect(screen.getByTestId('remote-subagent-gap').textContent).toBe('mini can’t send a subagent’s own transcript to this Mac yet; update MAWS on mini');
   });
@@ -720,7 +720,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
   it('draws a subagent’s own transcript there through a watch naming the agent, where its endpoint carries it', async () => {
     listed();
     roster(['rl2.feeds', 'rl2.agent-scope']);
-    onTestFinished(() => useMachines.getState().applyRoster([]));
+    onTestFinished(() => useMachines.setState({ machines: new Map(), left: new Map() }));
     const listeners = new Map<string, (payload: unknown, machine: string) => void>();
     const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'wa' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
     const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
@@ -747,7 +747,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
   it('says why a subagent’s own transcript there shows nothing: the machine’s pause, then a snapshot with no rows', async () => {
     listed();
     roster(['rl2.agent-scope']);
-    onTestFinished(() => useMachines.getState().applyRoster([]));
+    onTestFinished(() => useMachines.setState({ machines: new Map(), left: new Map() }));
     const listeners = new Map<string, (payload: unknown, machine: string) => void>();
     const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'wa' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
     const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));

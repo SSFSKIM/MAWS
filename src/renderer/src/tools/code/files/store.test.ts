@@ -51,6 +51,16 @@ describe('the Files store’s holds', () => {
     expect(held()).toBeUndefined();
   });
 
+  // RW4: access to the session was taken away
+  it('forgets a session’s listings, a listing on its way included, and asks again for a folder still held', async () => {
+    await watchedAndListed('files');
+    store.getState().applyChanged({ kind: 'changed', appSessionId: S, path: `${DIR}/b.ts` } as never);
+    store.getState().forget((id) => id === S);
+    expect(held()).toEqual({ status: 'loading' });
+    await fake.reply('files.list', listing(['a.ts', 'b.ts'])); // the one on its way
+    expect(held()).toEqual({ status: 'loading' });
+  });
+
   // review round 1 (finding 2): what a hidden surface kept is its own, whichever hold goes last
   it('keeps a hidden surface’s listing when another surface’s plain release is the last, in either order', async () => {
     for (const order of ['kept first', 'plain first'] as const) {

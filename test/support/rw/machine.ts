@@ -38,7 +38,7 @@ export function endpointReady(status: Service, target: Target, carrier: Carrier,
 export interface MachineHead {
   machines: (Target & { pub: string; owners: string[] })[];
   machineNames: Target[];
-  revoked: { keyId: string; holder: { machine?: string } }[];
+  revoked: { keyId: string; holder: { machine?: string; [field: string]: unknown } }[];
 }
 export function replacementListed(head: MachineHead, old: Target & { pub: string }, kid: string, member: string) {
   const same = (m: Target) => m.ref === old.ref && m.name === old.name;

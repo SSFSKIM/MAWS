@@ -59,15 +59,61 @@ function humanTurns() {
   const at = '2026-09-29T12:00:00.000Z';
   const push = (direction: Row['direction'], frame: Record<string, unknown>) => rows.push({ seq: ++seq, direction, at, frame });
   const uuidOf = (k: number) => `00000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
-  const turn = (k: number) => {
+  // `work`, the engine's own frames in the turn; `ends` false leaves it running
+  const turn = (k: number, { content = `turn ${k}`, work = [], ends = true }: { content?: string; work?: Record<string, unknown>[]; ends?: boolean } = {}) => {
     const uuid = uuidOf(k);
-    push('out', { type: 'user', uuid, message: { role: 'user', content: `turn ${k}` }, parent_tool_use_id: null, origin: { kind: 'human' } });
+    push('out', { type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } });
     push('in', { type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: `10000000-0000-4000-8000-${String(k).padStart(12, '0')}`, session_id: session });
     if (k === 1) push('in', init.frame);
+    for (const frame of work) push('in', { ...frame, session_id: session });
+    if (!ends) return;
     push('in', { ...result, session_id: session, uuid: `20000000-0000-4000-8000-${String(k).padStart(12, '0')}`, user_message_uuid: uuid, user_message_uuids: [uuid] });
     push('in', { type: 'command_lifecycle', command_uuid: uuid, state: 'completed', uuid: `30000000-0000-4000-8000-${String(k).padStart(12, '0')}`, session_id: session });
   };
   return { rows, push, turn, uuidOf };
+}
+
+// RW5: a launch with more behind it than an opening carries whole (src/engine-host/light-launch.ts): `turns` finished
+// turns, about 24 KB each, then one that runs, whose call answered with `largeBytes`, more than a page brings.
+export interface LongLaunch { path: string; prompts: string[]; largeCall: string; largeEnd: string }
+export function longLaunchJournal(dir: string, name: string, turns: number, largeBytes: number): LongLaunch {
+  const PARTS = ['the outbox', 'the retry queue', 'the session index', 'the attachment store', 'the sign-in page', 'the search box', 'the export', 'the sidebar', 'the updater', 'the crash reporter', 'the settings page', 'the notification list', 'the composer', 'the file tree', 'the command palette', 'the usage meter'];
+  const journal = humanTurns();
+  const text = rowsOf('spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl').find((r) => r.seq === 26)!.frame as { message: Record<string, unknown>; timestamp: string };
+  let minted = 0;
+  const uuid = () => `60000000-0000-4000-8000-${String(++minted).padStart(12, '0')}`;
+  const says = (block: Record<string, unknown>) => ({ ...text, uuid: uuid(), message: { ...text.message, id: `msg_e2elong${minted}`, content: [block] } });
+  const runs = (id: string, command: string, description: string, stdout: string) => [
+    says({ type: 'tool_use', id, name: 'Bash', input: { command, description }, caller: { type: 'direct' } }),
+    { type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: stdout, is_error: false }] }, parent_tool_use_id: null, uuid: uuid(), timestamp: text.timestamp, tool_use_result: { stdout, stderr: '', interrupted: false, isImage: false } },
+  ];
+  const log = (part: string, bytes: number, last = '') => {
+    let out = '';
+    for (let n = 1; out.length < bytes; n++) out += ` ✓ ${part.replace('the ', '').replaceAll(' ', '-')}.test.ts > case ${n} holds after a restart (${(n * 37) % 90} ms)\n`;
+    return out + last;
+  };
+  const prompts: string[] = [];
+  for (let k = 1; k <= turns; k++) {
+    const part = PARTS[(k - 1) % PARTS.length]!;
+    const content = `Check ${part} before the release${k > PARTS.length ? ` again, pass ${k}` : ''}.`;
+    prompts.push(content);
+    journal.turn(k, {
+      content,
+      work: [
+        says({ type: 'text', text: `I’ll read ${part} and run its tests.` }),
+        ...runs(`toolu_e2elong${k}`, `pnpm test ${part.split(' ').at(-1)}`, `Run the tests of ${part}`, log(part, 22_000)),
+        says({ type: 'text', text: `**${part[0]!.toUpperCase()}${part.slice(1)} is ready.**\n\nIts tests pass, and I found nothing that should hold the release:\n\n- a restart in the middle of a write leaves the last whole state;\n- a second window sees the change within a second;\n- an error from the disk is shown where it happened, with a way to try again.\n\nOne thing to know: the first start after the update reads the old format once and writes the new one, which takes about a second for a large profile.` }),
+      ],
+    });
+  }
+  const last = 'Now run everything once more and tell me what is left.';
+  prompts.push(last);
+  const largeEnd = 'All 14,208 checks passed.';
+  journal.turn(turns + 1, {
+    content: last, ends: false,
+    work: [says({ type: 'text', text: 'Running the whole suite, with every case in its output.' }), ...runs('toolu_e2elongall', 'pnpm test --reporter=verbose', 'Run every test', log('everything', largeBytes, `${largeEnd}\n`)), says({ type: 'text', text: 'Everything passes. I’m writing up what is left for the release.' })],
+  });
+  return { path: writeJournal(dir, name, journal.rows), prompts, largeCall: 'toolu_e2elongall', largeEnd };
 }
 
 function writeJournal(dir: string, name: string, rows: Row[]): string {

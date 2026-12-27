@@ -59,6 +59,19 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     expect(await answer).toMatchObject({ ok: true, value: { replayFrom: 0, nextOffset: 5 } });
   });
 
+  it('opens a stream refused for now again at once on the next channel, however far its backoff had gone', async () => {
+    const l = lab();
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    for (const wait of RETRY) {
+      l.last().sink.closed('unavailable');
+      await vi.advanceTimersByTimeAsync(wait);
+    }
+    const streams = l.link.streams.length;
+    l.last().sink.closed('unavailable');
+    l.link.relink();
+    expect(l.link.streams).toHaveLength(streams + 1);
+  });
+
   it('sends the latest geometry again on every stream, so a resize lost with its channel is not lost', async () => {
     const l = lab();
     await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
@@ -133,5 +146,19 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     expect(l.emitted.filter((e) => e.name === 'pty.exit')).toEqual([{ name: 'pty.exit', payload: { ptyId: 'pty-1', exitCode: null, signal: null } }]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(l.link.streams).toHaveLength(2); // no more opens
+  });
+
+  it('comes back after the machine’s service restarted: one fresh attach, and the stream opened under that attach’s act', async () => {
+    const l = lab();
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 });
+    l.last().sink.closed('carrier');
+    l.last().sink.closed('unknown'); // the restarted service knows no act from before
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((act) => act.request.action)).toEqual(['pty.spawn', 'pty.attach']);
+    expect(l.last().request.op).toBe(l.link.acts[1].opId);
+    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 });
+    l.last().sink.data(0, new TextEncoder().encode('back'));
+    expect(l.emitted.map((e) => e.name)).toEqual(['pty.data']);
   });
 });

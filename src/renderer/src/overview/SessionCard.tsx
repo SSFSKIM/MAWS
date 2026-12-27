@@ -21,7 +21,7 @@ import { BUDGET } from '../budget/copy';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { previewLine } from '@shared/owner/preview'; // P5 O7 M6
 import { isActionable } from '@shared/attention/kinds'; // P5 O7 M6
-import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
+import { useMachineMark } from '../app/machine-mark'; // P5 O7 M6
 import { machineOf } from '@shared/machine/address';
 import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { askedOnce } from '@shared/attention/waiting';
@@ -137,7 +137,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const place = project ?? (elsewhere === machine.name ? null : elsewhere);
   const tasks = pending.filter((item) => isBoardItem(item.id));
   const branch = record ? placeWords(record) : null;
-  const link = phaseWords(machine.phase, machine.name);
+  const link = machine.words;
   // Retire a departing prompt, never replace its buttons under the pointer or inherit the article's keyboard focus.
   const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);
   // Pin the storage record even after attention settles: a queued answer's Take back belongs there too.

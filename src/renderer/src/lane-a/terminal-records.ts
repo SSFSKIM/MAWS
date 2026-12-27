@@ -25,6 +25,11 @@ export function applyRemoteTerminal({ appSessionId, standing, record }: EventPay
   useTerminalRecords.setState((s) => ({ sessions: new Map(s.sessions).set(id, { standing, record: record as SessionRecord | null }) }));
 }
 
+/** RW4: access to these sessions was taken away (../lane-b/access.ts). */
+export function forgetTerminalRecords(of: (appSessionId: AppSessionId) => boolean): void {
+  useTerminalRecords.setState((s) => ({ sessions: new Map([...s.sessions].filter(([id]) => !of(id))) }));
+}
+
 export function resetTerminalRecords(): void {
   useTerminalRecords.setState({ sessions: new Map() });
 }

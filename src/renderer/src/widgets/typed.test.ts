@@ -109,6 +109,16 @@ describe('permissions', () => {
     expect(controls('session.setPermissionMode')).toEqual([]);
   });
 
+  it('auto, its model list answered after the editor stopped waiting and opened the widget, does not change the mode by itself', async () => {
+    setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, permissionMode: { requested: 'default', effective: 'default', refusal: null } });
+    const late = new AbortController();
+    const deciding = TYPED_APPLY.permissions!(READY, 'auto', late.signal);
+    late.abort(); // the list still out
+    expect(await deciding).toBe(false);
+    expect(controls('session.setPermissionMode')).toEqual([]);
+    expect(await TYPED_APPLY.permissions!(READY, 'auto')).toBe(true); // in time, it applies
+  });
+
   it('opens instead for bypassPermissions (it asks first) and for a word that is no mode', async () => {
     expect(await TYPED_APPLY.permissions!(READY, 'bypassPermissions')).toBe(false);
     expect(await TYPED_APPLY.permissions!(READY, 'yolo')).toBe(false);

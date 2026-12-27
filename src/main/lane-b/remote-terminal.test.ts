@@ -158,7 +158,7 @@ describe('a terminal session’s record from its machine', () => {
     expect(l.words().at(-1)).toMatchObject({ standing: 'held' });
   });
 
-  it('keeps the last record while the machine is away, by a drop or by a link made again', async () => {
+  it('keeps the last record while the machine is away, and none once it left the roster, until its answer over the next link (RW4)', async () => {
     const l = lab();
     await held(l);
     l.link.set('down');
@@ -168,9 +168,9 @@ describe('a terminal session’s record from its machine', () => {
     await settled();
     expect(l.words().at(-1)).toMatchObject({ standing: 'held' });
     l.unreach();
-    expect(l.words().at(-1)).toMatchObject({ standing: 'away', record: { directory: REPO } });
+    expect(l.words().at(-1)).toMatchObject({ standing: 'away', record: null });
     l.reach(new FakeLink());
-    expect(l.words().at(-1)).toMatchObject({ standing: 'away', record: { directory: REPO } });
+    expect(l.words().at(-1)).toMatchObject({ record: null });
     await settled();
     expect(l.words().at(-1)).toMatchObject({ standing: 'held' });
   });

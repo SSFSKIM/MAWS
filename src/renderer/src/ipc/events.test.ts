@@ -21,6 +21,7 @@ import { createMachinesStore, selectOffline } from '../stores/machines';
 import { createSessionsStore } from '../stores/sessions';
 import { ASK_AGAIN_MS, connectShell } from './events';
 import { queryClient } from './query';
+import { useTranscriptStore } from '../stores/transcript';
 import { prStateKey, refreshPrState, scmStatusKey } from '../tools/scm/queries';
 import { resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
@@ -506,6 +507,9 @@ describe('the shell per machine', () => {
     sets: { [NO_PROJECT]: { panes: [{ tabs: ids.map((id) => ({ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false })), activeTabId: `session:${ids[0]}` }], focusedPane: 0, splitRatio: 0.5 } },
     closedTabs: [],
   });
+  // The page's own transcripts of B's sessions
+  const fill = (key: string) => useTranscriptStore.setState((s) => ({ entries: { ...s.entries, [key]: {} as never } }));
+  const filled = () => Object.keys(useTranscriptStore.getState().entries).filter((key) => key.startsWith(OTHER_MACHINE)).sort();
   // B's snapshots, answered after this machine's (the fake answers the oldest invocation of each command first).
   async function answerOther(fake: FakeClient, sessions: ReturnType<typeof record>[], revision: number, items: ReturnType<typeof item>[] = []) {
     await fake.reply('session.list', { sessions, revision });
@@ -587,6 +591,34 @@ describe('the shell per machine', () => {
   // P5 O7 M2 (the overlay rule): a lane B session main holds on B keeps the status this page last heard through B's link
   // going down, so Stop and Esc still reach its turn under the link's hold (A4); main forgetting it (the stream idle or
   // ended) forgets it here too
+  // RW4: what was read of a session goes with the access to it, whichever tab shows it, and an answer still out is main's to refuse
+  it('lets go of what it read of a session whose access was taken away, and of every session of a machine that left the roster', async () => {
+    const { fake, stores } = setup(16, { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerSnapshots(fake);
+    const removed = { state: 'unknown', reason: 'removed', missing: [], verifies: true };
+    const read = (id: string) => queryClient.setQueryData(['maws', 'fs.read', { appSessionId: onB(id), path: 'a.ts' }], 'text');
+    const held = () => queryClient.getQueryCache().getAll().map((query) => (query.queryKey[2] as { appSessionId: string }).appSessionId).filter((id) => id.startsWith(OTHER_MACHINE));
+    for (const id of ['b1', 'b2', 'b3']) {
+      fill(onB(id));
+      read(id);
+    }
+    fake.event('remote.view', { appSessionId: 'b1', watch: 'w1', view: removed }, OTHER_MACHINE); // one window's watch alone
+    expect(filled(), 'a watch’s own word is not the session’s').toHaveLength(3);
+    fake.event('session.changed', { record: record('b1'), cause: 'live', revision: 9 }, OTHER_MACHINE); // in the window's batch still
+    fake.event('remote.view', { appSessionId: 'b1', view: removed }, OTHER_MACHINE);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stores.sessions.getState().records.has(onB('b1'))).toBe(false);
+    expect([filled(), held()]).toEqual([[onB('b2'), onB('b3')], [onB('b2'), onB('b3')]]);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('down', 1)] });
+    expect(filled(), 'a lost link keeps what is known').toHaveLength(2);
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY] });
+    expect([filled(), held()]).toEqual([[], []]);
+    expect(stores.machines.getState().left.get(OTHER_MACHINE)).toBe('Studio');
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('connecting', 0)] });
+    expect(stores.machines.getState().left.size).toBe(0);
+    resetRemoteLaneBStore();
+  });
+
   it('keeps the status of a lane B session main holds on a machine that went down, until main says its stream is idle', async () => {
     resetRemoteLaneBStore();
     const { fake, stores } = setup(0, { machines: [LOCAL_ENTRY, other('up', 1)] });

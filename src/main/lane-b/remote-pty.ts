@@ -8,11 +8,11 @@
 //   built from the command's input; step-up is the link's `if-asked`, so a non-owner with a `shell` grant confirms each.
 // - A spawn or an attach that ran opens the pty's stream under its opId. The stream lives across the link's channels: one
 //   lost with its channel is opened again on the next from its offsets, under the same act, asking nothing (so the link
-//   moves a quiet terminal between its routes: streams.ts' `busy`); one refused
-//   or closed `unavailable` or `busy` is opened again on a backoff; one the endpoint closed `behind` (this app took too
-//   little of its output) is opened again from its last offset once the renderer has taken what it was given; one whose
-//   act the machine no longer knows (`unknown`) runs a fresh `pty.attach` (a non-owner confirms again). `removed` (the
-//   grant withdrawn), `grade` and anything else end the terminal: the renderer hears `pty.exit` with no status (lost).
+//   moves a quiet terminal between its routes: streams.ts' `busy`); one refused or closed `unavailable` or `busy` is
+//   opened again on a backoff, or on the next channel; one the endpoint closed `behind` (this app took too little of
+//   its output) is opened again from its last offset once the renderer has taken what it was given; one whose act the
+//   machine no longer knows (`unknown`) runs a fresh `pty.attach` (a non-owner confirms again). `removed` (the grant
+//   withdrawn), `grade` and anything else end the terminal: the renderer hears `pty.exit` with no status (lost).
 // - Output offsets are the pty host's. Every byte past what was already said goes to the renderer as `pty.data` at its
 //   offset; a reopen whose ring had moved past that offset says its first bytes past a gap, which the renderer draws as
 //   lost output. The renderer's `pty.ack` is the stream's credit refund: the endpoint sends no more than the renderer has
@@ -40,6 +40,7 @@ import { PtyInfoSchema, PtyOpAttachSchema, type PtyCheckpoint, type PtyExit, typ
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActHandle, ActOutcome, RemoteLink, RemoteStream, StreamOpened } from '../machines/remote/link';
 import { refusalError } from '../machines/remote/dispatch';
+import { ownerOf, type Retry } from '../machines/remote/owner';
 import { outcomeAsResult, pendingResult } from './remote-outcomes';
 
 export interface RemotePtyTiming {
@@ -108,8 +109,8 @@ type Pty = {
   /** The latest geometry the renderer asked for: sent on every stream, since one in flight may die with its channel. */
   geometry: { cols: number; rows: number } | null;
   attach: Attach | null;
-  retries: number;
-  retryTimer: ReturnType<typeof setTimeout> | null;
+  /** Its next stream, after one refused or closed for now. */
+  again: Retry;
   exitSaid: boolean;
 };
 
@@ -155,18 +156,19 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   /** The pty's entry for a spawn or an attach that ran under `op`: made, or taken up again (its epoch's offsets kept). */
   function bind(link: RemoteLink, ptyId: string, op: string): Pty {
     const key = keyOf(link.machine, ptyId);
+    const again = ownerOf(link).retry({ backoffMs: deps.timing.streamRetryMs });
     let pty = ptys.get(key);
     if (pty === undefined) {
-      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, geometry: null, attach: null, retries: 0, retryTimer: null, exitSaid: false };
+      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, geometry: null, attach: null, again, exitSaid: false };
       ptys.set(key, pty);
     }
-    Object.assign(pty, { link, op, phase: 'streaming', exitSaid: false, retries: 0 });
+    pty.again.stop();
+    Object.assign(pty, { link, op, phase: 'streaming', exitSaid: false, again });
     return pty;
   }
 
   function open(pty: Pty, from: number): void {
-    if (pty.retryTimer !== null) clearTimeout(pty.retryTimer);
-    pty.retryTimer = null;
+    pty.again.stop();
     pty.stream?.close();
     const serial = ++pty.serial;
     pty.live = false;
@@ -229,7 +231,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     if (end <= pty.next) return;
     const start = Math.max(offset, pty.next);
     const cuts = boundary !== undefined && start < boundary && boundary < end ? [start, boundary, end] : [start, end];
-    pty.retries = 0; // progress: the backoff starts over (an open that only closes again keeps doubling)
+    pty.again.reset(); // progress: the backoff starts over (an open that only closes again keeps doubling)
     for (let i = 0; i + 1 < cuts.length; i++) deps.emit(pty.machine, 'pty.data', { ptyId: pty.ptyId as PtyId, offset: cuts[i], data: bytes.slice(cuts[i] - offset, cuts[i + 1] - offset) });
     pty.next = end;
   }
@@ -301,15 +303,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     }
   }
 
-  function later(pty: Pty): void {
-    const [first, most] = deps.timing.streamRetryMs;
-    const delay = Math.min(first * 2 ** pty.retries, most);
-    pty.retries += 1;
-    pty.retryTimer = setTimeout(() => {
-      pty.retryTimer = null;
-      if (pty.phase !== 'ended') reopen(pty);
-    }, delay);
-  }
+  const later = (pty: Pty) => pty.again.later(() => reopen(pty));
 
   function caughtUp(pty: Pty): void {
     if (pty.phase !== 'behind' || pty.rendered < pty.next) return;
@@ -339,8 +333,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   function end(pty: Pty, reason: string | null): void {
     if (pty.phase === 'ended') return;
     pty.phase = 'ended';
-    if (pty.retryTimer !== null) clearTimeout(pty.retryTimer);
-    pty.retryTimer = null;
+    pty.again.stop();
     pty.serial += 1;
     pty.stream?.close();
     pty.stream = null;

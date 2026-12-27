@@ -16,6 +16,7 @@ export const CARD_WORDS = {
   cannotAnswer: 'MAWS can’t answer this prompt; it will time out', // C114
   declined: (model: string, category: string | null) => `${model} declined to continue${category ? ` · ${category}` : ''}`, // C112: the declined card's one title
   // RW1: main could not tell whether a remote answer was applied; the card offers no Retry and no second answer
+  promptNotRead: 'Couldn’t load the prompt to edit. Try again.', // RW5: it stands before what is drawn, and its read failed
   unconfirmed: 'Couldn’t confirm the answer · it may have been applied',
   unconfirmedReview: 'Check the session before you answer again',
   unconfirmedOn: (machine: string) => `${machine} hasn’t said whether it received your answer`,
