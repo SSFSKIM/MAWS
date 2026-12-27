@@ -1,0 +1,536 @@
+// RW6, acceptance 1: a message to a session on another machine under a matrix of cuts, at the seam where main meets the
+// machine: the book, lane B's adapter and the link's own act table, over a channel and a machine this file plays. Of every
+// cut it holds two things: how often the message ran there, and what the person is told in the end.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DeviceMessage } from 'org-protocol';
+import { endableClientRef, type EndableClientRef } from '@shared/ipc/client';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { CommandName, CommandResult } from '@shared/ipc/schema';
+import type { Intent } from '@shared/ipc/schema/intent';
+import { NO_PROJECT } from '@shared/ipc/schema/layout';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
+import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
+import { record, status } from '../../../test/support/builders';
+import { createRemoteLaneB, routeLaneB } from '../lane-b/remote';
+import { ActTable, type ActHandle, type ActRequest } from '../machines/remote/acts';
+import { timingOf } from '../machines/remote/timing';
+import type { SignedIn } from '../org/session';
+import { IntentBook } from './book';
+import type { IntentStore, KeptIntent } from './store';
+import { recordActs, remoteWay } from './ways';
+
+const LOCAL = 'LocalMachineRef0000000' as MachineRef;
+const APP = 'app-1';
+const TO = addressOf(MINI, APP as AppSessionId);
+const HOUR = 3600_000;
+
+beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-12-27T14:05:00.000Z') }));
+afterEach(() => void vi.useRealTimers());
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+/** The machine: its engine host's ledger, and what it ran. */
+class Machine {
+  ran: string[] = [];
+  names = true;
+  ledger = 'L1';
+  /** How a claimed act ends: run and answered, run and its result not kept, or claimed and still at it. */
+  how: 'done' | 'unwritten' | 'working' = 'done';
+  ops = new Map<string, { state: 'done'; outcome: unknown } | { state: 'in-progress' } | { state: 'tombstone' }>();
+
+  /** Its answers to one message, in order. */
+  hear(message: DeviceMessage): Record<string, unknown>[] {
+    if (message.t === 'act') {
+      const { opId } = message.action;
+      if (this.ops.has(opId)) throw new Error('a second copy of an operation reached the machine');
+      this.ran.push(String((message.action.args as { content?: unknown }).content ?? message.action.action));
+      const outcome = this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
+      this.ops.set(opId, this.how === 'done' ? { state: 'done', outcome } : { state: 'in-progress' });
+      return [{ t: 'ack', opId, state: 'accepted' }, ...(this.how === 'working' ? [] : [{ t: 'done', opId, outcome }])];
+    }
+    if (message.t !== 'query') return [];
+    const { opId } = message;
+    const op = this.ops.get(opId);
+    if (op === undefined) this.ops.set(opId, { state: 'tombstone' });
+    if (op === undefined || op.state === 'tombstone') return [{ t: 'queried', opId, state: 'not-received', ...(this.names && { ledger: this.ledger }) }];
+    return [{ t: 'queried', opId, ...(op.state === 'done' ? { state: 'done', outcome: op.outcome } : { state: 'in-progress' }) }];
+  }
+}
+
+/** What is on this Mac's disk, across runs of the app. */
+class Disk implements IntentStore {
+  text = '[]';
+  fails = false;
+  /** Holds each write until it is let go, to cut within one. */
+  gate: Promise<void> | null = null;
+  load = async () => JSON.parse(this.text) as KeptIntent[];
+  save = async (now: () => KeptIntent[]) => {
+    const text = JSON.stringify(now());
+    if (this.gate !== null) await this.gate;
+    if (this.fails) throw new Error('disk full');
+    this.text = text;
+  };
+}
+
+/** The link of one run of the app: the fake's surface, its acts the real table's over the cut channel. */
+class CutLink extends FakeLink {
+  table!: ActTable;
+  override act = (request: ActRequest): ActHandle => this.table.act(request, this.ended());
+  override requery = (op: Parameters<ActTable['requery']>[0]): ActHandle => this.table.requery(op, this.ended());
+}
+
+class App {
+  readonly link = new CutLink();
+  readonly said = new Map<string, Intent>();
+  readonly heard: string[] = [];
+  readonly page: EndableClientRef = endableClientRef(`page-${Math.random()}`);
+  readonly book: IntentBook;
+  /** What the channel loses: nothing, what goes to the machine, or what comes from it. */
+  loses: 'nothing' | 'going' | 'coming' = 'nothing';
+  engineSession = 'eng-1';
+  readonly started: Promise<void>;
+  readonly #onRemote = new Set<() => void>();
+  #n = 0;
+
+  constructor(readonly machine: Machine, readonly disk: Disk, up = true) {
+    if (!up) this.link.set('down');
+    const channel = () => this.link.peerCapabilities() !== null;
+    this.link.table = new ActTable({
+      machine: MINI,
+      signedIn: () => ({ identity: { org: 'org-1', member: 'm1', device: 'd1' }, stepUp: {} }) as unknown as SignedIn,
+      send: (message) => {
+        if (!channel()) return false;
+        if (this.loses === 'going') return true;
+        for (const answer of this.machine.hear(message)) if (this.loses === 'nothing') setTimeout(() => channel() && this.link.table.receive(answer as never), 20);
+        return true;
+      },
+      current: channel,
+      peerCapabilities: () => this.link.peerCapabilities(),
+      timing: timingOf(),
+      now: () => Date.now(),
+      log: () => {},
+    });
+    const tabs = { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: { panes: [{ tabs: [{ id: `session:${TO}`, kind: 'session', appSessionId: TO, pinned: false }], activeTabId: `session:${TO}` }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] };
+    this.link.answers.set('session.get', () => ({ ok: true, output: record(APP) }));
+    const adapter = createRemoteLaneB({
+      local: LOCAL,
+      layout: { get: (key) => (key === 'main.tabs' ? tabs : null), onChange: () => () => {} },
+      remote: (ref) => (ref === MINI ? this.link : null),
+      onRemote: (listener) => (this.#onRemote.add(listener as () => void), () => void this.#onRemote.delete(listener as () => void)),
+      emit: () => {},
+      record: recordActs(() => this.book),
+      log: () => {},
+    });
+    const route = routeLaneB(async () => ({ ok: false, error: { code: 'internal', message: 'not lane B’s' } }) as CommandResult<CommandName>, () => this.link, adapter);
+    const way = {
+      remote: () => this.link, onRemote: () => () => {}, nameOf: () => 'mini', linked: () => false, now: () => Date.now(),
+      route: (name: CommandName, input: unknown, ctx: Parameters<typeof route>[3]) => route(MINI, name, input, ctx),
+      outcome: (act: string) => adapter.outcome(act),
+      conversation: () => this.engineSession,
+    };
+    this.book = new IntentBook({
+      store: disk,
+      way: (to) => remoteWay(way, to),
+      changed: (intent) => {
+        this.said.set(intent.id, intent);
+        this.heard.push(intent.asking ? 'asking' : intent.stands);
+      },
+      gone: (id) => (this.said.delete(id), this.heard.push('gone')),
+      now: () => Date.now(),
+      log: () => {},
+    });
+    this.started = this.book.start();
+  }
+
+  /** The session's stream is live, its machine's ledger told. */
+  async opened(): Promise<this> {
+    await pass();
+    for (const sub of this.link.open()) {
+      if (sub.request.session?.id !== APP) continue;
+      sub.sink.subbed('snapshot', { epoch: 'L', seq: 0 });
+      sub.sink.snapshot({ epoch: 'L', seq: 0 }, { status: { ...status(APP), launchId: 'L', engineSessionId: 'eng-1' } });
+    }
+    this.#told();
+    return this;
+  }
+  #told(): void {
+    if (this.machine.names && this.link.peerCapabilities() !== null) this.link.table.told({ 'engine-host': this.machine.ledger });
+  }
+
+  cut(): void {
+    this.link.set('down');
+    this.link.table.onLost();
+  }
+  back(): void {
+    this.loses = 'nothing';
+    this.link.set('up');
+    this.link.table.onCurrent();
+    this.#told();
+  }
+  quit(): void {
+    this.book.stop();
+    this.link.table.close('closed');
+  }
+
+  /** A press of `text`, as the composer makes one; its id. */
+  press(text = 'hello', { draft = null as string | null, id = undefined as string | undefined } = {}): string {
+    const asked = id ?? `00000000-0000-4000-8000-${String(++this.#n).padStart(12, '0')}`;
+    const begun = this.book.begin({ id: asked, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft, stored: draft !== null, text, doc: { text } }, this.page);
+    if (!begun.joined) this.go(begun.id, text);
+    return begun.id;
+  }
+  go(id: string, text = 'hello'): void {
+    void this.book.send(id, 'session.send', { appSessionId: TO, content: text }, this.page);
+  }
+  stands(id: string): string | undefined {
+    const intent = this.said.get(id);
+    return intent?.why ?? intent?.stands;
+  }
+}
+
+const running = async (up = true) => {
+  const machine = new Machine();
+  const disk = new Disk();
+  const app = await new App(machine, disk, up).opened();
+  return { machine, disk, app, reopen: async () => new App(machine, disk).opened() };
+};
+const NO_ANSWER = 'Not sent: mini doesn’t answer';
+const CANT_SAY = 'mini can’t say whether this arrived';
+
+describe('a message to another machine, cut at every point (acceptance 1)', () => {
+  it('on a healthy link: it runs once, and is never said to be checked', async () => {
+    const { machine, app } = await running();
+    const id = app.press();
+    await pass(100);
+    expect(machine.ran).toEqual(['hello']);
+    expect(app.stands(id)).toBe('landed');
+    expect(app.heard).not.toContain('asking');
+  });
+
+  it.each([
+    ['back 4 s after the press: it goes', 4_000, 1, 'landed'],
+    ['back 6 s after it: it was said not sent at 5 s, and never goes', 6_000, 0, NO_ANSWER],
+  ])('with no connection at the press, %s', async (_what, after, ran, end) => {
+    const { machine, app } = await running();
+    app.cut();
+    const id = app.press();
+    await pass(4_900 < after ? 4_900 : after);
+    expect(machine.ran).toEqual([]);
+    if (after > 5_000) await pass(200);
+    if (after > 5_000) expect(app.stands(id)).toBe(NO_ANSWER);
+    await pass(Math.max(0, after - 5_100));
+    app.back();
+    await pass(2 * 60_000);
+    expect(machine.ran).toHaveLength(ran);
+    expect(app.stands(id)).toBe(end);
+  });
+
+  it.each([
+    ['2 s: it goes again by itself', 2_000, 1, 'landed'],
+    ['8 s: it is said not sent, for the machine proves it never came', 8_000, 0, 'Not sent: mini never got it'],
+  ])('the copy lost on its way, the link back after %s', async (_what, after, ran, end) => {
+    const { machine, app } = await running();
+    app.loses = 'going';
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    await pass(after);
+    if (after > 5_000) expect(app.stands(id)).toBe('out'); // a copy left: no time makes it "not sent"
+    app.back();
+    await pass(100);
+    expect(machine.ran).toHaveLength(ran);
+    expect(app.stands(id)).toBe(end);
+  });
+
+  it('it ran and its answer was lost: it is checked, however long the machine is away, and never sent again', async () => {
+    const { machine, app } = await running();
+    app.loses = 'coming';
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    await pass(3 * HOUR);
+    expect(app.said.get(id)).toMatchObject({ stands: 'out', asking: true });
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual(['hello']);
+    expect(app.stands(id)).toBe('landed');
+  });
+
+  it.each([
+    ['it ran', 'coming' as const, 1, 'landed'],
+    ['it never came', 'going' as const, 0, 'Not sent: mini never got it'],
+  ])('the app quits before the answer, and %s: the next run says so', async (_what, loses, ran, end) => {
+    const { machine, disk, app, reopen } = await running();
+    app.loses = loses;
+    const id = app.press('secret words', { draft: 'v1' });
+    await pass(50);
+    app.quit();
+    await pass(HOUR);
+    expect(disk.text).not.toContain('secret');
+    const next = await reopen();
+    await pass(100);
+    expect(machine.ran).toHaveLength(ran);
+    expect(next.stands(id)).toBe(end);
+    expect(next.said.get(id)).toMatchObject({ draft: 'v1', text: null });
+  });
+
+  it('its ledger was lost there meanwhile: nobody can say', async () => {
+    const { machine, app } = await running();
+    app.loses = 'coming';
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    machine.ops.clear();
+    machine.ledger = 'L2';
+    app.back();
+    await pass(100);
+    expect(app.stands(id)).toBe(CANT_SAY);
+    expect(machine.ran).toHaveLength(1);
+  });
+
+  it('the machine ran it and could not write down what came of it: nobody can say', async () => {
+    const { machine, app } = await running();
+    machine.how = 'unwritten';
+    const id = app.press();
+    await pass(100);
+    expect(app.stands(id)).toBe(CANT_SAY);
+  });
+
+  it('the machine is still at it when the link is back: it is checked until it says', async () => {
+    const { machine, app } = await running();
+    machine.how = 'working';
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    app.back();
+    await pass(5_000);
+    expect(app.said.get(id)).toMatchObject({ stands: 'out', asking: true });
+    machine.ops.set([...machine.ops.keys()][0]!, { state: 'done', outcome: { state: 'done', result: { messageUuid: null, disposition: 'queued', queueId: 'q7' } } });
+    await pass(20_000);
+    expect(app.said.get(id)).toMatchObject({ stands: 'landed', queueId: 'q7' });
+  });
+
+  it('the machine never comes back: after 23 h nobody can say, in the run that sent it and in a later one', async () => {
+    for (const quits of [false, true]) {
+      const { app, disk, machine } = await running();
+      app.loses = 'going';
+      const id = app.press();
+      await pass(50);
+      app.cut();
+      let now = app;
+      if (quits) {
+        app.quit();
+        now = await new App(machine, disk, false).opened();
+      }
+      await pass(22 * HOUR);
+      expect(now.stands(id)).toBe('out');
+      await pass(2 * HOUR);
+      expect(now.stands(id)).toBe(CANT_SAY);
+    }
+  });
+
+  it('the channel changes while the record is written: one copy goes, on the channel current then', async () => {
+    const { machine, disk, app } = await running();
+    let open!: () => void;
+    disk.gate = new Promise((done) => (open = done));
+    const id = app.press();
+    await pass(50);
+    app.cut();
+    app.back();
+    await pass(50);
+    expect(machine.ran).toEqual([]);
+    open();
+    await pass(100);
+    expect(machine.ran).toEqual(['hello']);
+    expect(app.stands(id)).toBe('landed');
+  });
+
+  it('the record can’t be written: nothing goes', async () => {
+    const { machine, disk, app } = await running();
+    disk.fails = true;
+    const id = app.press();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe('Not sent: this Mac couldn’t save it before sending');
+  });
+
+  it('the app quits while it waits for the connection: nothing of it is kept, and nothing goes', async () => {
+    const { machine, disk, app, reopen } = await running();
+    app.cut();
+    app.press();
+    await pass(1_000);
+    app.quit();
+    expect(disk.text).toBe('[]');
+    const next = await reopen();
+    await pass(60_000);
+    expect(machine.ran).toEqual([]);
+    expect(next.said.size).toBe(0);
+  });
+
+  it('the window reloads as it waits: main sends it, and the next window reads it', async () => {
+    const { machine, app } = await running();
+    app.cut();
+    const id = app.press();
+    await pass(100);
+    app.page.end();
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual(['hello']);
+    expect(app.book.list()).toMatchObject([{ id, stands: 'landed', text: 'hello' }]);
+  });
+});
+
+describe('Cancel against going out (acceptance 2)', () => {
+  it('wins while it waits, and nothing goes when the link is back', async () => {
+    const { machine, app } = await running();
+    app.cut();
+    const id = app.press();
+    await pass(1_000);
+    expect(app.book.cancel(id)).toBe(true);
+    app.back();
+    await pass(60_000);
+    expect(machine.ran).toEqual([]);
+    expect(app.said.has(id)).toBe(false);
+  });
+
+  it('wins while its record is written, which then leaves no trace', async () => {
+    const { machine, disk, app } = await running();
+    let open!: () => void;
+    disk.gate = new Promise((done) => (open = done));
+    const id = app.press();
+    await pass(10);
+    expect(app.book.cancel(id)).toBe(true);
+    disk.gate = null;
+    open();
+    await pass(1_000);
+    expect(machine.ran).toEqual([]);
+    expect(disk.text).toBe('[]');
+  });
+
+  it('loses once a copy left, whatever became of it', async () => {
+    const { app } = await running();
+    app.loses = 'going';
+    const id = app.press();
+    await pass(50);
+    expect(app.book.cancel(id)).toBe(false);
+    app.cut();
+    await pass(HOUR);
+    expect(app.book.cancel(id)).toBe(false);
+    expect(app.stands(id)).toBe('out');
+  });
+
+  it('passes over one that waited its turn behind another', async () => {
+    const { machine, app } = await running();
+    machine.how = 'working';
+    app.press('first');
+    const second = app.press('second');
+    await pass(50);
+    expect(app.book.cancel(second)).toBe(true);
+    await pass(2 * 60_000);
+    expect(machine.ran).toEqual(['first']);
+  });
+});
+
+describe('pressed twice (acceptance 3)', () => {
+  it('on one stored draft, by another window: one message', async () => {
+    const { machine, app } = await running();
+    app.cut();
+    const first = app.press('hello', { draft: 'v1' });
+    const second = app.press('hello', { draft: 'v1' });
+    expect(second).toBe(first);
+    app.back();
+    await pass(1_000);
+    expect(machine.ran).toEqual(['hello']);
+    expect(app.press('hello', { draft: 'v1' })).toBe(first); // it landed, and its draft waits for its clear
+    app.book.words(first, { draft: null });
+    app.book.seen(first);
+    expect(app.said.size).toBe(0);
+  });
+
+  it('the same words written again: two', async () => {
+    const { machine, app } = await running();
+    app.press('yes');
+    app.press('yes');
+    await pass(1_000);
+    expect(machine.ran).toEqual(['yes', 'yes']);
+  });
+});
+
+describe('Send again', () => {
+  it('after "can’t say" keeps that doubt: cancelled, or not sent, it can’t be said again', async () => {
+    const { machine, disk, app } = await running();
+    machine.how = 'unwritten';
+    const id = app.press();
+    await pass(100);
+    app.cut();
+    expect(app.book.again(id, Date.now(), app.page)).toBe(true);
+    expect(app.book.again(id, Date.now(), app.page)).toBe(false); // the first press has it
+    app.go(id);
+    await pass(100);
+    expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown' }]); // a quit now forgets nothing
+    expect(app.book.cancel(id)).toBe(true);
+    expect(app.stands(id)).toBe(CANT_SAY);
+    expect(app.book.again(id, Date.now(), app.page)).toBe(true);
+    app.go(id);
+    await pass(6_000);
+    expect(app.stands(id)).toBe(CANT_SAY);
+    expect(machine.ran).toHaveLength(1);
+  });
+
+  it('goes only into the conversation the press was made in', async () => {
+    const { machine, app } = await running();
+    app.cut();
+    const id = app.press();
+    app.engineSession = 'eng-2'; // cleared there, by another device
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe('Not sent: the conversation was cleared');
+  });
+});
+
+describe('a Stop and an answer to another machine', () => {
+  it('are kept until their end is known, and said by the next run', async () => {
+    const { disk, app, machine, reopen } = await running();
+    const kept = app.book.act('stop', 'session.interrupt', TO, null, app.page);
+    const op = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const, ledger: 'L1' };
+    await kept.hooks.leaving(op);
+    expect(JSON.parse(disk.text)).toMatchObject([{ kind: 'stop', stands: 'out', attempt: { opId: op.opId } }]);
+    app.quit();
+    machine.ops.clear();
+    const next = await reopen();
+    await pass(100);
+    expect([...next.said.values()]).toMatchObject([{ kind: 'stop', stands: 'not-sent', why: expect.stringContaining('Not stopped') as string }]);
+  });
+
+  it('are let go at their end while their window lives, which says it itself', async () => {
+    const { disk, app } = await running();
+    const kept = app.book.act('answer', 'session.answer', TO, 'req-1', app.page);
+    await kept.hooks.leaving({ opId: 'B'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host', ledger: 'L1' });
+    kept.ended({ is: 'not-sent', why: 'Not answered', code: null });
+    await pass();
+    expect(app.said.size).toBe(0);
+    expect(disk.text).toBe('[]');
+  });
+});
+
+describe('what a quit would lose (acceptance 9)', () => {
+  it('counts words in memory alone, never stored ones or a message its session has', async () => {
+    const { app } = await running();
+    app.cut();
+    const kept = app.press('kept', { draft: 'v1' });
+    app.press('lost');
+    expect(app.book.lost()).toEqual({ messages: 1, drafts: 0 });
+    app.book.words(kept, { draft: null }); // something new was typed over it
+    expect(app.book.lost().messages).toBe(2);
+    app.book.unkept(app.page, TO, true);
+    expect(app.book.lost().drafts).toBe(1);
+    const calm = vi.fn();
+    void app.book.calm(1_000).then(calm);
+    app.back();
+    await pass(200);
+    expect(calm).toHaveBeenCalled(); // both landed: nothing to ask
+    app.page.end();
+    expect(app.book.lost()).toEqual({ messages: 0, drafts: 0 });
+  });
+});

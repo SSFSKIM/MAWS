@@ -216,16 +216,17 @@ export class IntentBook {
   }
 
   #attempt(rec: Rec, run: Run, way: Way): Attempt {
+    const open = () => {
+      if (run.over) return false;
+      const now = rec.conversation === null ? null : way.conversation();
+      if (now === null || now === rec.conversation) return true;
+      if (run.take()) this.#never(rec, CLEARED_WORDS, 'cleared');
+      return false;
+    };
     return {
       pressedAt: rec.pressedAt,
-      open: () => {
-        if (run.over) return false;
-        const now = rec.conversation === null ? null : way.conversation();
-        if (now === null || now === rec.conversation) return true;
-        if (run.take()) this.#end(rec, 'not-sent', CLEARED_WORDS, 'cleared');
-        return false;
-      },
-      hooks: (name) => this.#hooks(rec, name, () => run.over),
+      open,
+      hooks: (name) => this.#hooks(rec, name, open), // asked again before each copy: it may have waited for its channel
       made: (handle) => {
         run.handle = handle;
         handle.onProgress((progress) => this.#progress(rec, run, progress));
@@ -234,10 +235,10 @@ export class IntentBook {
     };
   }
 
-  #hooks(rec: Rec, name: string, over: () => boolean): ActRecord['hooks'] {
+  #hooks(rec: Rec, name: string, open: () => boolean): ActRecord['hooks'] {
     return {
       leaving: async (op) => {
-        if (over()) throw new Error('it was taken back');
+        if (!open()) throw new Error('it was taken back');
         rec.attempt = { opId: op.opId, opCreated: op.opCreated, executor: op.executor, ledger: op.ledger, name };
         rec.stands = 'out';
         rec.asking = false;
@@ -245,7 +246,7 @@ export class IntentBook {
         await this.#save(true);
       },
       noted: (op) => {
-        if (over() || rec.attempt === null || isPlain(rec.attempt) || rec.attempt.opId !== op.opId) return;
+        if (rec.stands !== 'out' || rec.attempt === null || isPlain(rec.attempt) || rec.attempt.opId !== op.opId) return;
         rec.attempt = { ...rec.attempt, ledger: op.ledger };
         this.#saveSoon(true);
       },
@@ -478,7 +479,7 @@ export class IntentBook {
       id: randomUUID(), kind, to, machine: this.deps.way(to).machine, pressedAt: this.deps.now(), stands: 'ready', asking: false, hold: null, why: null, code: null, doubt: false, text: null, doc: null,
       draft: null, stored: false, conversation: null, messageUuid: null, queueId: null, seen: false, request, attempt: null, holder: null, run: null, off: null,
     };
-    const { leaving, noted } = this.#hooks(rec, name, () => false);
+    const { leaving, noted } = this.#hooks(rec, name, () => true);
     let gone = client === null;
     const off = client?.onGone(() => (gone = true));
     return {
