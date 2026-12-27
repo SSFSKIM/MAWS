@@ -14,7 +14,7 @@ import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import type { SendUpload } from '@shared/ipc/schema/files';
 import { RESUME_REFUSED, type Resume } from '@shared/ipc/schema/session';
 import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
-import type { IpcError } from '@shared/ipc/errors';
+import { HOST_GONE, type IpcError } from '@shared/ipc/errors';
 import { ipc } from '../../ipc/client';
 import { untilKnown } from '../../lane-b/late-outcome';
 import { acquireSession, acquisitionWords, cardWords } from '../../sessions/acquire';
@@ -83,8 +83,12 @@ export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSession
 /** Peers M3: why a send that may not acquire was refused where it would have (`HumanPromptOptions.acquire`). */
 export const NOT_RUNNING = RESUME_REFUSED.notRunning;
 
-/** RW6: a send's error in words: a host of this Mac that didn't answer in time may have taken it, and can't be asked (main words another machine's). */
-export const sendErrorWords = (error: IpcError): string => (error.code === 'timeout' && (error.issues as { unknown?: unknown } | null | undefined)?.unknown === undefined ? `${error.message}. It may have arrived: check the conversation before sending it again.` : error.message);
+const mayHaveArrivedHere = (error: IpcError): boolean => {
+  const unknown = (error.issues as { unknown?: unknown } | null | undefined)?.unknown;
+  return unknown === HOST_GONE || (error.code === 'timeout' && unknown === undefined);
+};
+/** RW6: a send's error in words: a host of this Mac that didn't answer in time, or went before it did, may have taken it, and can't be asked (main words another machine's). */
+export const sendErrorWords = (error: IpcError): string => (mayHaveArrivedHere(error) ? `${error.message}. It may have arrived: check the conversation before sending it again.` : error.message);
 const hostError = (error: IpcError): Error => new Error(sendErrorWords(error), { cause: error });
 
 const notReady = (process: string | undefined): HumanPromptResult => ({ disposition: 'refused', started: false, reason: process === 'starting' || process === 'initializing' ? STARTING : ENDED });

@@ -116,6 +116,17 @@ describe('routeLaneB', () => {
     expect(await l.cmd('session.interrupt', bound, OTHER)).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: its machine isn’t connected', issues: { refusal: 'unreachable' } } });
     expect(l.base).toEqual([]);
   });
+
+  it('hands a Stop and an answer to a profile linked by its socket, their bindings with them', async () => {
+    const asked: unknown[] = [];
+    const l = lab();
+    const route = routeLaneB(async (_m, _name, input) => (asked.push(input), { ok: true, value: 'base' }) as unknown as CommandResult<CommandName>, () => null, l.adapter, (m) => m === OTHER);
+    const ctx: MainContext = { client: endableClientRef('page-1'), target: OTHER };
+    const bound = [{ appSessionId: APP, cancelEngineQueued: false, presented: { launchId: 'L1', turnId: null } }, { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' }, presentedEventId: `${APP}:L1:4:0` }];
+    await route(OTHER, 'session.interrupt', bound[0], ctx);
+    await route(OTHER, 'session.answer', bound[1], ctx);
+    expect(asked).toEqual(bound);
+  });
 });
 
 describe('acts', () => {
@@ -167,7 +178,7 @@ describe('acts', () => {
     expect(await sending).toEqual({ ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
     expect(l.link.acts.map((a) => a.request)).toEqual([
       { action: 'session.acquire', args: { appSessionId: APP, reason: 'send' }, executor: 'machine', sendBy: expect.any(Number) },
-      { action: 'session.send', session: APP, context: { lane: 'B', launchId: 'L2', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, content: 'wake up' }, executor: 'engine-host', sendBy: expect.any(Number) },
+      { action: 'session.send', session: APP, context: { lane: 'B', launchId: 'L2', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, content: 'wake up' }, executor: 'engine-host', sendBy: expect.any(Number), pressedAt: expect.any(Number) },
     ]);
   });
 

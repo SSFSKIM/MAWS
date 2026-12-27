@@ -27,7 +27,7 @@ import { attachmentsOf, type ComposerDoc } from './doc';
 import { liveDraftDoc, submitLiveDraft } from './drafts'; // RW6
 import { composeRemoteSend, forgetUploads, planRemoteSend, STALE_UPLOADS } from './remote-uploads'; // P5 O7 M4; M8: forgetUploads, STALE_UPLOADS
 import type { Serialized } from './serialize';
-import { beginUnsettled, sameWords } from './unsettled'; // RW6
+import { beginUnsettled, isUnsettled, sameWords } from './unsettled'; // RW6
 
 // A dispatch answers null when the host accepted the submission, else the error to show.
 export type Dispatch = () => Promise<string | null>;
@@ -121,10 +121,19 @@ interface RemoteExtras {
 
 // What a message whose end came late offers, and its words (above).
 function lateRetry(appSessionId: AppSessionId, remote: RemoteExtras, s: Serialized, when?: 'after'): { named: string; retry?: () => void } {
-  const box = liveDraftDoc(appSessionId);
-  if (box !== undefined && sameWords(remote.doc, box)) return { named: '', retry: () => submitLiveDraft(appSessionId, when) };
+  const holds = () => {
+    const box = liveDraftDoc(appSessionId);
+    return box === undefined ? 'none' : sameWords(remote.doc, box) ? 'these' : 'others';
+  };
+  const box = holds();
+  // read again at the press: the words may have left the box since, or come back to it, or be on their way already
+  const retry = () => {
+    if (holds() === 'these') submitLiveDraft(appSessionId, when);
+    else if (!isUnsettled(appSessionId, remote.doc)) remote.again();
+  };
+  if (box === 'these') return { named: '', retry };
   const said = s.display.trim();
-  return { named: ` Your message: “${said.length > 60 ? `${said.slice(0, 60)}…` : said}”`, ...(box !== undefined && { retry: remote.again }) };
+  return { named: ` Your message: “${said.length > 60 ? `${said.slice(0, 60)}…` : said}”`, ...(box === 'others' && { retry }) };
 }
 
 export async function submitHumanSerialized(controls: SessionControls, client: MawsBridge, appSessionId: AppSessionId, s: Serialized, retry?: () => void, remote?: RemoteExtras, when?: 'after'): Promise<boolean> {

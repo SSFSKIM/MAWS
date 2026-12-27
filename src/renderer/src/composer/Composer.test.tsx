@@ -1856,8 +1856,10 @@ describe('a lane B session on another machine', () => {
       await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: unknown, issues: { unknown: 'expired' } } }));
       await waitFor(() => expect(noticesOf()).toEqual([[unknown, ['Send again']]]));
       expect([line(), greyed(primary())]).toEqual([null, false]);
+      await type(' and more'); // the press sends the message the notice is about, not what the box holds by then
       act(() => useNotices.getState().notices[0].actions[0].run());
       await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+      expect(remote.invoked('session.send').at(-1)).toMatchObject({ content: 'over there' });
     });
   });
 

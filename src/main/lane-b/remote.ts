@@ -450,19 +450,20 @@ function withoutBarred(name: CommandName, answer: CommandResult<CommandName>, ba
   return answer;
 }
 
-export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) => RemoteLink | null, laneB: RemoteLaneB): RemoteDispatch {
+export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) => RemoteLink | null, laneB: RemoteLaneB, socket: (machine: MachineRef) => boolean = () => false): RemoteDispatch {
   const routed: RemoteDispatch = async (machine, name, input, ctx) => {
     const stood = machineStandIn?.(machine, name, input); // a harness build's fixture alone (above)
     if (stood !== undefined) return stood;
     const link = laneB.handles(name) ? remote(machine) : null;
     if (link !== null) return laneB.dispatch(link, name, input, ctx);
     // RW1's delayed controls: a Stop bound to what its window showed is checked by this adapter alone; a machine reached
-    // another way would run it unbound, or refuse the field, so it is not sent
-    if (name === 'session.interrupt' && Object.hasOwn((input ?? {}) as object, 'presented')) {
+    // another way would run it unbound, or refuse the field, so it is not sent. RW6: but for a profile linked by its socket
+    // (`socket`), whose engine host holds a Stop and an answer to their bindings itself, as this Mac's own does
+    if (name === 'session.interrupt' && !socket(machine) && Object.hasOwn((input ?? {}) as object, 'presented')) {
       return { ok: false, error: ipcError('host_unavailable', failureWords(name, 'its machine isn’t connected'), { refusal: 'unreachable' }) };
     }
     // A request observed over RL2 must not reach an adapter that cannot bind the answer.
-    if (name === 'session.answer' && Object.hasOwn((input ?? {}) as object, 'presentedEventId')) return failure('host_unavailable', 'Not answered: the machine isn’t connected', { refusal: 'unreachable' });
+    if (name === 'session.answer' && !socket(machine) && Object.hasOwn((input ?? {}) as object, 'presentedEventId')) return failure('host_unavailable', 'Not answered: the machine isn’t connected', { refusal: 'unreachable' });
     // Peers: a send's `resume` is this adapter's to judge; a machine reached another way decides no resume on a send, and
     // its host may be older than the field
     const result = await base(machine, name, SENDS.has(name) ? withoutResume(input) : input, ctx);
@@ -523,7 +524,7 @@ function chooserReadOf(name: CommandName, input: unknown): ChooserRead | null {
 }
 
 type Fields = Record<string, unknown>;
-type Send = { name: CommandName; fields: Fields; resolve(result: CommandResult<CommandName>): void };
+type Send = { name: CommandName; fields: Fields; pressedAt: number; resolve(result: CommandResult<CommandName>): void };
 /** One session's lane: its fold, whether a tab holds it, its sends, and the resume out for it. */
 type Lane = { session: RemoteSession; open: boolean; /** RW4: a window showed it when its tabs were last read. */ shown: boolean; sends: Send[]; sending: boolean; acquiring: Promise<CommandResult<CommandName>> | null };
 type Context = { launchId: string; engineSessionId: string };
@@ -1013,7 +1014,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, pending?: () => void): Promise<CommandResult<CommandName>> {
+  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, pending?: () => void, pressedAt?: number): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
@@ -1089,7 +1090,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const bound = name === 'session.interrupt' && presented !== undefined;
     const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: deadline, ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: deadline, ...(pressedAt !== undefined && { pressedAt }), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       const accepted = acceptance(handle);
       // RW1: an answer stays out to its outcome, however late the ledger gives it: the window bounds its own wait and shows
       // the answer unconfirmed (the renderer's stores/attention.ts), and only this result can settle what it shows
@@ -1187,8 +1188,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     try {
       for (let head = lane.sends[0]; head !== undefined; head = lane.sends[0]) {
         lane.session.state.sends = lane.sends.length - 1;
-        const { name, fields } = head;
-        head.resolve(await answered(link, name, (pending) => engineAct(link, lane, name, fields, now() + timing.sendPendingMs, pending)));
+        const { name, fields, pressedAt } = head;
+        head.resolve(await answered(link, name, (pending) => engineAct(link, lane, name, fields, now() + timing.sendPendingMs, pending, pressedAt)));
         lane.sends.shift();
       }
     } finally {
@@ -1201,7 +1202,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   function send(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields): Promise<CommandResult<CommandName>> {
     if (lane.sends.length - (lane.sending ? 1 : 0) >= timing.sendQueueMax) return Promise.resolve(failure('internal', `${name}: too many messages waiting for ${link.name}`, { refusal: 'busy' }));
     return new Promise((resolve) => {
-      lane.sends.push({ name, fields, resolve });
+      // RW6: one naming uploads was pressed before they went up, how long before not known here, so it never goes again by itself
+      lane.sends.push({ name, fields, pressedAt: fields.uploads === undefined ? now() : 0, resolve });
       void pump(link, lane);
     });
   }

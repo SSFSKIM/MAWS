@@ -327,10 +327,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   }
 
   /** The act, sealed by the link; a control's (`target`: what it names, if anything) is in the state until its outcome. */
-  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void } = {}): Promise<ActOutcome> {
+  function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number } = {}): Promise<ActOutcome> {
     const { s, launch } = live;
-    const { target, requestDigest } = options;
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }) });
+    const { target, requestDigest, pressedAt } = options;
+    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }) });
     if (rpc === 'send') {
       // a send's progress is its delivery
       const heard = options.progress === undefined ? () => {} : handle.onProgress(options.progress);
@@ -665,7 +665,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         } else {
           const { key } = head;
           const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
-          fate = sendFate(await act(live, 'send', { text: head.text }, { progress }), s.link.name);
+          fate = sendFate(await act(live, 'send', { text: head.text }, { progress, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) }), s.link.name);
         }
         setDelivery(s, head.key, { ...fate, code: fate.code });
         s.sends.shift();

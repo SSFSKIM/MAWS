@@ -61,6 +61,7 @@ const NONE: readonly PendingSend[] = [];
 const BUTTON = 'shrink-0 rounded-sm px-1.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
 const idOf = (send: PendingSend): string => `${send.key.writer}:${send.key.seq}`;
+const resendingNow = new Set<string>(); // the rows being sent again, whichever strip's button was pressed: a tab reopened draws the row anew
 
 async function sendAgain(appSessionId: AppSessionId, send: PendingSend, client: MawsBridge): Promise<void> {
   const controls = sessionControls(appSessionId, client);
@@ -85,9 +86,13 @@ export function PendingSends({ appSessionId, client = ipc, sendAgain: again }: {
   const [resending, setResending] = useState<ReadonlySet<string>>(new Set()); // a second press while one goes would be a second message
   if (sends.length === 0) return null;
   const resend = async (id: string, send: PendingSend) => {
-    if (resending.has(id)) return;
+    if (resendingNow.has(id)) return;
+    resendingNow.add(id);
     setResending((now) => new Set(now).add(id));
-    await (again ? again(send) : sendAgain(appSessionId, send, client)).finally(() => setResending((now) => new Set([...now].filter((one) => one !== id))));
+    await (again ? again(send) : sendAgain(appSessionId, send, client)).finally(() => {
+      resendingNow.delete(id);
+      setResending((now) => new Set([...now].filter((one) => one !== id)));
+    });
   };
   return (
     <ul aria-label={PENDING_SEND.label} className="m-0 flex list-none flex-col gap-1 p-0">

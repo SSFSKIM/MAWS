@@ -1111,7 +1111,7 @@ describe('the launch an operation was admitted under', () => {
     });
     const answer = h.driver.send(APP, 'words');
     await poll(() => h.state()?.launch).toBe('launch-2');
-    expect(await answer).toMatchObject({ key: { writer, seq: 1 }, state: 'refused', code: 'launch' });
+    expect(await answer).toMatchObject({ key: { writer, seq: 1 }, state: 'unconfirmed' }); // RW6: the first post may have entered
     expect(b.commands.filter((c) => c.op === 'deliver')).toHaveLength(1); // the retry was fenced before the mod
   });
 

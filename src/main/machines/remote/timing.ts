@@ -31,7 +31,7 @@ export interface RemoteTiming {
   CALL_TIMEOUT_MS: number;
   /** An act is sent only within this of its creation (`FRESH_MS`). */
   ACT_FRESH_MS: number;
-  /** RW6: within this of its making, an act its ledger proves it never got goes once more by itself (acts.ts); 0: never, it is said not sent. */
+  /** RW6: within this of its press, an act its ledger proves it never got goes once more by itself (acts.ts); 0: never, it is said not sent. */
   FOLLOW_MS: number;
   /** No `ack` within this on a live channel: the act is ambiguous, and asked after. */
   ACK_TIMEOUT_MS: number;

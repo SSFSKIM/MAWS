@@ -41,7 +41,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
-import { ipcError } from '@shared/ipc/errors';
+import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
@@ -164,7 +164,7 @@ const notInSminos = (state: LaneAState) => `Not in sminos ${state.sminos ?? 'on 
 
 const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
 // RW6: the services answering nothing in time is no refusal: it may have run
-const transport = (error: { code?: string; message: string }): ControlResult => (error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
+const transport = (error: Pick<IpcError, 'message'> & Partial<IpcError>): ControlResult => ((error.issues as { unknown?: unknown } | null | undefined)?.unknown === HOST_GONE ? { state: 'unknown', why: 'gone' } : error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
 
 // One `laneA.*` control's answer as a ControlResult: the transport's failure refused with its words.
 async function control(call: Promise<CommandResult<CommandName>>): Promise<ControlResult> {

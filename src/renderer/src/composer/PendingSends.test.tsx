@@ -39,6 +39,17 @@ describe('the pending-send strip', () => {
     expect(offered.map((row) => row.getAttribute('data-pending-send'))).toEqual(['refused', 'unconfirmed']);
   });
 
+  it('sends a row again once, however many strips draw it before the answer', () => {
+    send.mockClear().mockReturnValue(new Promise(() => {}));
+    useLaneA.setState({ pendingSends: new Map([[APP, [{ key: { writer: 'w1', seq: 9 }, text: 'once', state: 'refused', reason: null }]]]) });
+    for (let mounted = 0; mounted < 2; mounted++) {
+      const strip = render(<PendingSends appSessionId={APP} />);
+      fireEvent.click(screen.getByRole('button', { name: PENDING_SEND.again }));
+      strip.unmount();
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   // A send on its way says so; one the session's bridge took and the session holds until it can take it is queued. A
   // queued one has Dismiss and no Send again: its words may yet arrive, and the bridge names no entry for two held with
   // one text, so its row may never clear on its own

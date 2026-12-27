@@ -14,7 +14,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { IpcError } from '@shared/ipc/errors';
+import { HOST_GONE, type IpcError } from '@shared/ipc/errors';
 import type { CommandResult } from '@shared/ipc/schema';
 import { toast, useNotices } from '../stores/notices';
 import { isUnsure } from './late-outcome';
@@ -46,7 +46,8 @@ const say = (appSessionId: AppSessionId, text: string) => void toast({ id: notic
 
 /** The sentence of a Stop that isn't known to have stopped, on the session's route. */
 export function stopFailedWords(appSessionId: AppSessionId, error: Pick<IpcError, 'message'> & Partial<IpcError>): string {
-  if (isOverRl2(appSessionId) || (error.issues as { unknown?: unknown } | null | undefined)?.unknown !== undefined) return error.message;
+  const unknown = (error.issues as { unknown?: unknown } | null | undefined)?.unknown;
+  if (isOverRl2(appSessionId) || (unknown !== undefined && unknown !== HOST_GONE)) return error.message;
   return error.code !== undefined && isUnsure(error as IpcError) ? `Can’t say whether it stopped: ${error.message}` : `Not stopped: ${error.message}`;
 }
 

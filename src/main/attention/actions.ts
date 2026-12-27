@@ -17,7 +17,7 @@ const ANSWERS: Record<keyof OutsideAnswers, RequestAnswer> = {
   deny: { kind: 'permission', decision: 'deny' },
 };
 
-const OFFERS_KEPT = 100; // the latest offers' events: one unanswered past it is answered on the request read at the press
+const OFFERS_KEPT = 100; // the latest offers' events: one past it is answered in its session
 
 // P5 O3-C (reader R2): a reply acquires the session, and the request's answers read it still waiting, through the spine's
 // view. UX wave U1a §H: a permission's notification offers what the one rule admits for the request as the engine host
@@ -39,8 +39,9 @@ export function notificationActions(deps: {
   };
   const answer = async (item: AttentionItem, act: keyof OutsideAnswers, done: string) => {
     const read = await requestOf(item);
-    if (read === null || !outsideAnswers(read.event, 'notification')[act]) throw new Error(`This request can no longer be ${done} from its notification. Open the session to review it.`);
-    const result = await deps.dispatch('engine-host', 'session.answer', { appSessionId: item.appSessionId, requestId: read.requestId, answer: ANSWERS[act], presentedEventId: offered.get(item.id) ?? read.event!.id });
+    const presentedEventId = offered.get(item.id); // none: offered too long ago to know what its banner showed
+    if (read === null || presentedEventId === undefined || !outsideAnswers(read.event, 'notification')[act]) throw new Error(`This request can no longer be ${done} from its notification. Open the session to review it.`);
+    const result = await deps.dispatch('engine-host', 'session.answer', { appSessionId: item.appSessionId, requestId: read.requestId, answer: ANSWERS[act], presentedEventId });
     if (!result.ok) throw new Error(result.error.message);
     if ((result.value as { outcome: string }).outcome !== 'delivered') throw new Error('The answer was not delivered. Open the session to review it.');
   };

@@ -17,7 +17,7 @@
 //   `not-received` tombstones the op, and from the ledger noted it settles `not-sent`; from another, or one unnamed where
 //   one was noted (or the other way round), it settles `unknown other-ledger`, since the ledger that would know is gone.
 //   A machine that names none is taken at its word, as before.
-// - RW6: with that proof, and within FOLLOW_MS of its making, an act goes once more by itself, as a new operation (a new
+// - RW6: with that proof, and within FOLLOW_MS of its press, an act goes once more by itself, as a new operation (a new
 //   opId, so `ActHandle.opId` changes) under the same handle: a short drop that lost the copy loses nothing. Never a
 //   signed act (its signature covers the opId), one bound to a channel, or a Stop or an answer (NEVER_FOLLOWS), which
 //   the person makes again themselves.
@@ -70,6 +70,8 @@ export interface ActRequest {
   executor?: Executor;
   /** Epoch ms past which no copy goes out, inside ACT_FRESH_MS (P5 O7 M2: the caller's bound). */
   sendBy?: number;
+  /** RW6: epoch ms of the person's press, where the act was made later (it waited its turn); absent: as the act is made. */
+  pressedAt?: number;
   /** P5 O7 M5a: a capability the peer must list for the act to go (an artifact write's `rl2.artifacts`); `not-offered` else. */
   requires?: string;
   /**
@@ -142,6 +144,8 @@ type Entry = {
   signing: boolean;
   /** When its send window began: its creation, or its signature. */
   windowFrom: number;
+  /** RW6: the person's press (`ActRequest.pressedAt`), which FOLLOW_MS runs from. */
+  pressedAt: number;
   /** The caller's end of the window (`ActRequest.sendBy`), if any. */
   sendBy: number | null;
   /** A copy went out with no definitive answer since: it may run. */
@@ -170,15 +174,19 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
 const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY]);
-/** RW6: the acts bound to what was on screen, which go again only when a person makes them again. */
-const NEVER_FOLLOWS: ReadonlySet<string> = new Set(['session.interrupt', 'session.answer', 'sminos.interrupt', 'sminos.answer', 'sminos.decide']);
+/** RW6: every Stop and every answer, which go again only when a person makes them again. */
+const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
+  ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
+  ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide'],
+]);
 /**
  * RW6: whether a failure sminos reports may have run all the same: its own word for that (`unconfirmed`), a run its restart
- * cut (`interrupted`), and from one that names no ledger, `failed`, which it says of a refusal and of a lost answer alike.
+ * cut (`interrupted`), and from one that names no ledger, `failed` and `refused-delivery`, which it says of a refusal and of
+ * a lost answer or a broken delivery alike.
  */
 const mayHaveRun = (error: unknown, named: boolean): boolean => {
   const code = isObject(error) ? error.code : undefined;
-  return code === 'unconfirmed' || code === 'interrupted' || (code === 'failed' && !named);
+  return code === 'unconfirmed' || code === 'interrupted' || ((code === 'failed' || code === 'refused-delivery') && !named);
 };
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;
@@ -340,6 +348,7 @@ export class ActTable {
       signed: false,
       signing: false,
       windowFrom: createdAt,
+      pressedAt: request.pressedAt ?? createdAt,
       sendBy: request.sendBy ?? null,
       outstanding: false,
       ambiguous: false,
@@ -405,6 +414,7 @@ export class ActTable {
       signed: true,
       signing: false,
       windowFrom: this.#deps.now(),
+      pressedAt: 0,
       sendBy: null,
       outstanding: true,
       ambiguous: true,
@@ -602,7 +612,7 @@ export class ActTable {
 
   /** RW6: whether an act its named ledger never got goes once more by itself (the module's header). */
   #follows(entry: Entry): boolean {
-    return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.windowFrom + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
+    return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.pressedAt + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
   }
 
   /** The same act as a new operation, its window still the first one's. */
