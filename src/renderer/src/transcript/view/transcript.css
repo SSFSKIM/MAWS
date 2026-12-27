@@ -906,6 +906,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 /* RW5: a large result's beginning, each as high as what the whole one shows (LargeDetail.tsx) */
 .transcript-shell .transcript-output[data-beginning] { min-height: calc(11lh + 11px); overflow: hidden; }
 .transcript-shell > .transcript-spill { margin-bottom: 4px; padding: 3px 11px; }
+.transcript-shell > .transcript-spill button { margin-block: -4px; }
+.transcript-shell-room { visibility: hidden; }
+.transcript-shell-heading > .transcript-shell-room { display: flex; }
 .transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]):has(.transcript-output) { position: relative; }
 .transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]) .transcript-output { min-height: 144px; }
 .transcript-large:is([data-kind="read"], [data-kind="search"], [data-kind="web"]):has(.transcript-output) > .transcript-spill { position: absolute; inset: auto 1px 1px; padding: 4px 11px; border-radius: 0 0 var(--radius) var(--radius); background: var(--bg-raised); }

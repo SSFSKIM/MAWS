@@ -56,7 +56,7 @@ function tailOf(stdout: string, stderr: string): { stdout: string; stderr: strin
 }
 
 // `rest` (RW5): only the beginning of it is here, drawn in the place its last lines take, over what becomes of the rest;
-// nothing of it is copied.
+// nothing of it is copied, and the room the finished one's controls take is kept.
 export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell; rest?: ReactNode }) {
   const actions = useActions();
   const [fullCommand, toggleCommand] = useDisclosure(`command:${cell.id}`);
@@ -95,7 +95,7 @@ export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell;
       <div className="transcript-shell-heading">
         <code ref={command} className="transcript-shell-command" data-bounded={bounded ? '' : undefined}>$ {detail.command}</code>
         {(cell.status === 'error' || cell.status === 'done') && detail.exitCode !== null && detail.exitCode !== 0 && <span className="transcript-shell-exit">{DETAIL.exit(detail.exitCode)}</span>}
-        {rest === undefined && <CopyGlyph label={DETAIL.copyCommand} text={detail.command} onHover />}
+        {rest === undefined ? <CopyGlyph label={DETAIL.copyCommand} text={detail.command} onHover /> : <span className="transcript-shell-room" inert><CopyGlyph label={DETAIL.copyCommand} text="" /></span>}
       </div>
       {longCommand && <button type="button" aria-expanded={fullCommand} onClick={toggleCommand}>{fullCommand ? DETAIL.showLess : DETAIL.showMore}</button>}
       {where && (
@@ -133,13 +133,13 @@ export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell;
       {rest === undefined && detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
       <div className="transcript-shell-footer">
         <span>{foot}</span>
-        <span>
-          {rest === undefined && (detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
+        <span className={rest === undefined ? undefined : 'transcript-shell-room'} inert={rest !== undefined}>
+          {(rest !== undefined || detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
             <button type="button" onClick={() => actions.openFullLog(cell)}>
               {DETAIL.openFullLog}
             </button>
           )}
-          {rest === undefined && <CopyGlyph label={DETAIL.copyAll} text={all} />}
+          <CopyGlyph label={DETAIL.copyAll} text={all} />
         </span>
       </div>
     </div>
