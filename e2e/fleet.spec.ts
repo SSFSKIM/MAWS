@@ -15,7 +15,7 @@ const fleet = (page: Page) => page.locator('[data-fleet]').filter({ visible: tru
 const part = (page: Page, name: string) => page.locator('[data-fleet-bar]').filter({ visible: true }).getByRole('button', { name: new RegExp(`^${name}`) });
 const block = (page: Page, name: string) => fleet(page).getByRole('region', { name, exact: true });
 const list = (page: Page, project: string, name: string) => block(page, project).getByRole('grid', { name: new RegExp(`^${name},`) });
-const rows = (page: Page, title: string) => fleet(page).locator('[data-fleet-session]').filter({ hasText: title });
+const rows = (page: Page, title: string) => fleet(page).locator(`[data-fleet-session][aria-label^="${title},"]`);
 const team = (page: Page, lead: string) => fleet(page).locator('[data-fleet-team]').filter({ has: page.getByRole('row', { name: new RegExp(`^${lead},`) }) });
 const status = (page: Page) => page.locator('[data-fleet-status]').filter({ visible: true });
 const waiting = (page: Page) => rowOf(page).locator('[data-fleet-waiting]');
@@ -62,7 +62,11 @@ test('the Fleet page: teams hide nobody, a session moved by hand takes its chann
       await rows(page, LEAD).first().click();
       await expect(status(page)).toContainText('draws in half the time');
       await expect(status(page)).toContainText('Comparing two ways to draw the shore');
+      // written again on a press alone; the engine here is a stand-in that writes nothing, and the status says so
+      await status(page).getByRole('button', { name: 'Write again', exact: true }).click();
+      await expect(status(page).getByRole('alert')).toContainText('It could not be written', { timeout: 60_000 });
       const first = await status(page).getAttribute('data-fleet-status');
+      await rows(page, LEAD).first().focus();
       await page.keyboard.press('ArrowDown');
       await expect(status(page)).not.toHaveAttribute('data-fleet-status', first!);
       await page.keyboard.press('Escape');
