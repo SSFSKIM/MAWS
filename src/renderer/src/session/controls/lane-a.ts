@@ -469,7 +469,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         // RW6: from here something of it is in the session, so it can no longer be taken back
         if (options.press !== undefined && !(await options.press.start())) return { disposition: 'refused', started: false };
         const release = holdWatch(); // the upload's states are followed from its op messages
-        const uploaded = await control(client.invoke('laneA.media', { appSessionId, files })).finally(release);
+        const uploaded = await control(client.invoke('laneA.media', { appSessionId, files, ...(options.press?.conversation != null && { conversation: options.press.conversation }) })).finally(release);
         if (uploaded.state === 'refused') return refuse(sentence(uploaded.message));
         if (uploaded.state === 'unknown') return { ...refuse(LANE_A_WORDS.unknownMedia), unsure: true };
         const upload = (uploaded.result as { upload?: unknown } | null | undefined)?.upload;

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { draftKept, draftSaving, followIntents, holdsInPart, intentOf, intentsListed, linesOf, pressHere, recordOfDraft, resetIntents, standLine, useIntents } from './intents';
+import { draftDoubted, draftGone, draftStored, followIntents, holdsInPart, intentOf, intentsListed, linesOf, pressHere, recordOfDraft, resetIntents, standLine, useIntents } from './intents';
 
 const TO = 'm/s-1';
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -73,6 +73,21 @@ describe('which lines stand', () => {
     expect(useIntents.getState().intents.size).toBe(0);
   });
 
+  // the defect: a window that follows twice (a remount) has a message back that ended while only the second one listened
+  it('a list asked for by a follower that has stopped changes nothing', async () => {
+    add(1);
+    const late = { ...fake.intents.intents.get(id(1))! };
+    let answer!: (value: unknown) => void;
+    const slow = { ...fake.client, invoke: (name: string) => (name === 'intent.list' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve({ ok: true })) } as unknown as typeof fake.client;
+    followIntents(slow)();
+    off = followIntents(fake.client);
+    await settled();
+    fake.event('intent.gone', { id: id(1) });
+    answer({ ok: true, value: { intents: [late] } });
+    await settled();
+    expect(useIntents.getState().intents.size).toBe(0);
+  });
+
   // the defect: main leaves a document out of an event that did not change it, and Edit then gives back an empty box
   it('keeps a message’s document through events that leave it out, one heard of before the list included', async () => {
     const doc = { from: 'content', content: 'hello', options: { origin: 'typed' } };
@@ -93,34 +108,30 @@ describe('the stored draft a message’s words are', () => {
     await settled();
   });
 
-  // the defect: a draft typed over them is taken for the message's words, and is cleared when it lands
-  it('names none any more once another version is about to be stored over it', async () => {
+  // the defect: a save that never lands lets go of the version still on the disk, which a box then takes for a draft; and
+  // a late answer about one version lets go of the next
+  it('names its version until the store has answered that that very one is gone', async () => {
     add(1, { draft: 'v1' });
-    draftSaving(fake.client, TO, 'v1');
+    draftDoubted(fake.client, TO, 'v2');
+    draftGone(fake.client, TO, 'v0');
     expect(recordOfDraft(TO, 'v1')?.id).toBe(id(1));
-    draftSaving(fake.client, TO, 'v2');
-    expect(recordOfDraft(TO, 'v1')).toBeNull(); // at once: a load in the same tick must not hide the new draft
+    draftGone(fake.client, TO, 'v1');
+    expect(recordOfDraft(TO, 'v1')).toBeNull();
     await settled();
     expect(fake.intents.intents.get(id(1))!.draft).toBeNull();
+    expect(fake.invoked('intent.words')).toEqual([{ id: id(1), of: 'v1', stored: false }, { id: id(1), of: 'v1', draft: null }]);
   });
 
   // the defect: a quit does not ask although the store never kept the words, or not all of their files
   it('says it is stored only for the version the store answered, whole', () => {
     add(1, { draft: 'v1' });
-    draftKept(fake.client, TO, 'v0', true);
-    draftKept(fake.client, TO, 'v1', false);
+    draftStored(fake.client, TO, 'v0');
     expect(fake.invoked('intent.words')).toEqual([]);
-    draftKept(fake.client, TO, 'v1', true);
-    expect(fake.invoked('intent.words')).toEqual([{ id: id(1), stored: true }]);
+    draftStored(fake.client, TO, 'v1');
+    expect(fake.invoked('intent.words')).toEqual([{ id: id(1), of: 'v1', stored: true }]);
     add(2, { draft: 'v2' });
     holdsInPart('v2');
-    draftKept(fake.client, TO, 'v2', true);
+    draftStored(fake.client, TO, 'v2');
     expect(fake.invoked('intent.words')).toHaveLength(1);
-  });
-
-  it('names none once a clear was answered', () => {
-    add(1, { draft: 'v1', stands: 'landed' });
-    draftKept(fake.client, TO, null, true);
-    expect(fake.invoked('intent.words')).toEqual([{ id: id(1), draft: null }]);
   });
 });
