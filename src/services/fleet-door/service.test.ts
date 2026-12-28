@@ -56,6 +56,8 @@ describe('a line at the channel door', () => {
     expect(at.dirtied).toBe(1);
     at.lose = 2;
     expect((await door.press(press({ op: 'leave' }))).is).toBe('unknown');
+    at.rows = []; // it cannot be sent again: whether it was applied is still not known
+    expect((await door.press(press({ op: 'leave' }))).is).toBe('unknown');
   });
 
   it('sends none for what the listing has already, but one after its own act, which the listing may show or not yet, it does', async () => {

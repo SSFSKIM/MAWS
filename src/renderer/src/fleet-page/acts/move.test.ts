@@ -120,6 +120,20 @@ it('tells of one that was passed on and then refused, and changes no member for 
   expect(fake.invoked('fleet.fate')).toHaveLength(1);
 });
 
+it('has one request and one Undo for a change asked twice while sminos has it', async () => {
+  vi.useFakeTimers();
+  listed(session(WORKER, []));
+  ends = () => ({ is: 'passed', words: 'It asked the channel’s lead' });
+  await setChannel(WORKER, 'c-own', 'join');
+  await setChannel(WORKER, 'c-own', 'join');
+  expect(sent()).toEqual(['join c-own']);
+  fates = ends = () => ({ is: 'done', words: '' });
+  await vi.advanceTimersByTimeAsync(5_100);
+  undoLast();
+  await vi.waitFor(() => expect(sent()).toEqual(['join c-own', 'leave c-own']));
+  expect(undoLast()).toBe(false);
+});
+
 it('goes back to what was done before once a line passed on is refused, and tells an Undo what was already so', async () => {
   vi.useFakeTimers();
   listed(session(WORKER, ['c-own']));

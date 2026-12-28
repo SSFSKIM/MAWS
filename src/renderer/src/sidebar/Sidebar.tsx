@@ -339,15 +339,24 @@ function SidebarBody() {
     if (!searching) return null;
     const by = new Map<ProjectKey, AppSessionId[]>();
     const keys = new Map(entries.map((entry): [GroupKey, ProjectKey] => [entry.machine === local ? CHATS : entry.key, entry.key]));
+    const find = (group: GroupKey, id: AppSessionId) => {
+      const key = keys.get(group);
+      if (key !== undefined) by.set(key, [...(by.get(key) ?? []), id]);
+    };
+    // One moved by hand is found where it stands, though its own project may be out of the list
+    for (const { id, group, home, inProject } of arranged.values()) {
+      if (group === home || !inProject) continue;
+      const [record, listing] = [records.get(id), listedSessions.get(id)];
+      if (record !== undefined ? matches.record(record) : listing !== undefined && matches.listed(listing)) find(group, id);
+    }
     for (const entry of entries) {
       for (const id of [...entry.sessions.filter(matches.record).map((record) => record.appId), ...entry.listed.filter(matches.listed).map((session) => session.appId)]) {
         const at = arranged.get(id);
-        const key = (at === undefined || at.group === at.home ? undefined : keys.get(at.group)) ?? entry.key;
-        by.set(key, [...(by.get(key) ?? []), id]);
+        if (at === undefined || at.group === at.home || !at.inProject) by.set(entry.key, [...(by.get(entry.key) ?? []), id]);
       }
     }
     return by;
-  }, [searching, entries, local, matches, arranged]);
+  }, [searching, entries, local, matches, arranged, records, listedSessions]);
   const { listed, folded } = useMemo(() => {
     if (matched !== null) return { listed: filterProjectList(entries, query, projects, (entry) => matched.has(entry.key)), folded: false };
     if (projectFilter !== null) return { listed: listable.filter((entry) => entry.machine === null && projectFilter.has(entry.key)), folded: false };

@@ -38,16 +38,18 @@ const nameOf = (channel: string): string | null => useFleet.getState().channels.
 // ---- one line ---------------------------------------------------------------------------------------------------------
 
 const changeOf = (id: AppSessionId, channel: string): string => `${id}\n${channel}`;
-interface Pressed { op: Op; key: string; session: string; open: boolean; before: Pressed | undefined } // `open`: no certain answer came yet; `before`: what holds again where this one changed nothing
+interface Pressed { op: Op; key: string; session: string; open: boolean; before: Pressed | undefined; line: Line } // `open`: no certain answer came yet; `before`: what holds again where this one changed nothing
 const last = new Map<string, Pressed>(); // of each session and channel, the last line sent from this window that changed it, or may have
 
-/** The line for a press: the one before it again where that asked the same and no certain answer came. */
+/** The line for a press: the one before it again where that asked the same and no certain answer came, and the very one where sminos has it still. */
 function lineFor(id: AppSessionId, session: string, op: Op, channel: string): Line {
   const was = last.get(changeOf(id, channel));
   const again = was?.open === true && was.op === op && was.session === session;
-  const key = again ? was.key : crypto.randomUUID();
-  if (!again) last.set(changeOf(id, channel), { op, key, session, open: true, before: was && { ...was, before: undefined } });
-  return { op, channel, name: nameOf(channel), key, is: 'sending', words: '' };
+  if (again && was.line.is === 'passed') return was.line; // asked after already, by the press it is of
+  const line: Line = { op, channel, name: nameOf(channel), key: again ? was.key : crypto.randomUUID(), is: 'sending', words: '' };
+  if (again) was.line = line;
+  else last.set(changeOf(id, channel), { op, key: line.key, session, open: true, before: was && { ...was, before: undefined }, line });
+  return line;
 }
 
 // The listing says so within a minute or so; until then this window goes by what the door said
@@ -142,6 +144,7 @@ function inTurn(id: AppSessionId, run: () => Promise<void>): Promise<void> {
 }
 async function sendAll(press: Press, lines: readonly Line[]): Promise<void> {
   for (const line of lines) {
+    if (line.is === 'passed') continue; // of a press before this
     await send(press.id, press.session!, line);
     if (line.is === 'passed') follow(press, line);
   }
@@ -151,8 +154,9 @@ async function sendAll(press: Press, lines: readonly Line[]): Promise<void> {
 
 /** A change made from the menu can be taken back once it is known to be made, whichever answer said so; a move's Undo is its own. */
 function takeable(press: Press): void {
-  const { title, place, lines, undo, back } = press;
-  if (back === true || place !== null || undo !== null || !lines.some(({ is, already }) => is === 'done' && already !== true)) return;
+  const { id, title, place, lines, undo, back } = press;
+  const mine = (line: Line) => line.is === 'done' && line.already !== true && last.get(changeOf(id, line.channel))?.key === line.key; // and the last word on it still
+  if (back === true || place !== null || undo !== null || !lines.some(mine)) return;
   press.undo = undoable({ title, back: () => (void takeBack(press, null), Promise.resolve(true)) });
 }
 

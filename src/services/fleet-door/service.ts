@@ -59,6 +59,11 @@ export interface FleetDoor {
 export function createFleetDoor({ channels, peers, runs }: FleetDoorDeps): FleetDoor {
   const requests = new Map<string, string>(); // a line's key to the request sminos passed on for it
   const changed = new Set<string>(); // each session and channel a line was sent for: the listing may show that line's own act, or be from before it
+  const unanswered = new Set<string>(); // the keys whose lines may have been applied: one of them that cannot be sent again is not refused
+  const keep = (set: Set<string>, value: string) => {
+    set.add(value);
+    if (set.size > KEPT) set.delete(set.values().next().value!);
+  };
 
   function verdictOf(run: Extract<FleetActRun, { started: true }>, key: string): ActVerdict | null {
     try {
@@ -71,38 +76,40 @@ export function createFleetDoor({ channels, peers, runs }: FleetDoorDeps): Fleet
 
   async function press({ session, line }: Line): Promise<ChannelOutcome> {
     const act = line.op === 'join' ? 'add' : 'remove';
+    let lost = unanswered.has(line.key); // a run whose answer did not come: it may have been applied
+    const unsent = (words: string): ChannelOutcome => (lost ? { is: 'unknown', words: W.lost } : refused(words));
     const set = await channels.doorSet();
-    if (set.is === 'unknown') return refused(W.unread);
-    if (set.is === 'none' || set.set < THREAD_ACT_FLOOR || !set.acts.includes(act)) return refused(W.old);
+    if (set.is === 'unknown') return unsent(W.unread);
+    if (set.is === 'none' || set.set < THREAD_ACT_FLOOR || !set.acts.includes(act)) return unsent(W.old);
     const read = await peers.fresh();
-    if (!read.ok || set.token !== `sminos ${read.sminos}`) return refused(W.unread);
+    if (!read.ok || set.token !== `sminos ${read.sminos}`) return unsent(W.unread);
     const here = read.rows.filter((row) => row.local && !ENDED.has(row.state));
     const shown = here.filter((row) => row.session === session);
     const thread = shown.length === 1 ? shown[0]!.thread : null;
-    if (typeof thread !== 'string' || here.filter((row) => row.thread === thread).length !== 1) return refused(W.notThread);
+    if (typeof thread !== 'string' || here.filter((row) => row.thread === thread).length !== 1) return unsent(W.notThread);
     const sent = { v: 1, key: line.key, act, channel: line.channel, thread, session };
     if (!isActLine(sent)) return refused(W.refusedLine);
     const { channels: listed } = shown[0]!; // absent: in none, or not said
     const pair = `${session}\n${line.channel}`;
     if (!changed.has(pair) && Array.isArray(listed) && listed.includes(line.channel) === (line.op === 'join')) return { is: 'done', words: '', already: true };
-    changed.add(pair);
-    if (changed.size > KEPT) changed.delete(changed.values().next().value!);
     const text = JSON.stringify(sent);
     const stands = () => !runs(session);
-    let lost = false; // a run whose answer did not come: it may have been applied
     for (let tries = 0; tries < 2; tries += 1) {
-      if (!stands()) return lost ? { is: 'unknown', words: W.lost } : refused(W.maws);
+      if (!stands()) return unsent(W.maws);
       const run = await channels.act(text, set.token, stands);
       if (!run.started) {
         if (!lost) return stands() ? refused(W.notSent) : refused(W.maws);
         continue;
       }
+      keep(changed, pair);
       if (run.code === 2 || run.code === 3) return refused(W.refusedLine); // for no line, or a caller it does not take: nothing is applied
       const verdict = verdictOf(run, line.key);
       if (verdict === null) {
         lost = true;
+        keep(unanswered, line.key);
         continue;
       }
+      unanswered.delete(line.key);
       const words = verdict.words.slice(0, 1_000);
       if (verdict.verdict === 'refused') return refused(words);
       peers.dirty('asked'); // its row lists other channels now, or will once a request is carried

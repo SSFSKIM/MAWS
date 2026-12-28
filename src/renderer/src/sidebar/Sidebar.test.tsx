@@ -763,6 +763,8 @@ it('lists a session put under another project by hand there, opened or searched 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'north star' } });
   expect(projectRows()).toEqual(['harbour']);
   expect(sessionRows(projectsTree())).toEqual(['Workstation north star']);
+  act(() => useSessions.setState((s) => ({ projects: new Map([...s.projects].map(([id, p]) => [id, id === from.id ? { ...p, hidden: true } : p])) })));
+  expect(sessionRows(projectsTree()), 'its own project removed').toEqual(['Workstation north star']);
 });
 
 it('filters to the current session project, toggles back, and supports a chosen project set', async () => {
