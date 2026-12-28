@@ -2,6 +2,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { OpLedger } from '@shared/host/op-ledger';
+import { NotWritten } from './transport';
 import type { SessionId } from '@shared/graph/ids';
 import { PointFileSchema } from '@shared/sessions/point';
 import { scriptedSession } from './conformance/session-harness';
@@ -43,7 +45,18 @@ it('an ordinary shutdown detaches without an exit: a crash in an empty wake stil
   expect(kept()).toMatchObject({ open: false, left: 'rest' });
   const wake = await launch();
   expect(kept()).toMatchObject({ open: false, left: 'rest' });
+  const wait = message(wake);
   await wake.session.detach('exit');
+  const retry = await launch();
+  const pending = retry.session.sendWaited({ ...wait, by: Date.now() + 3000 });
+  await vi.waitFor(() => expect(retry.transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const lines = [wake, retry].flatMap((run) => run.transport.writes.filter((f) => f.type === 'user'));
+  expect(lines).toHaveLength(1);
+  const uuid = lines[0]!.uuid;
+  retry.transport.push({ type: 'result', subtype: 'success', session_id: sessionId, is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', result: 'done', origin: { kind: 'human' }, user_message_uuids: [uuid] });
+  expect(await pending).toEqual({ outcome: 'sent', messageUuid: uuid }); // no lifecycle came
+  retry.transport.exit(0);
+  await retry.session.exited;
 });
 
 it.each([
@@ -61,6 +74,7 @@ it('Stop, even followed by an empty Resume, invalidates the mark but keeps the n
   const { session, transport } = await launch();
   const name = session.status().conversation!.name;
   const stopped = session.stop();
+  appendFileSync(transcript, '{"type":"assistant","uuid":"flushed-at-exit"}\n');
   transport.exit(0);
   await stopped;
   expect(kept()).toMatchObject({ left: 'stopped', read: { name, cut: true } });
@@ -98,6 +112,7 @@ it('one immediate line, no words before the write or in the queue, busy and no s
   expect((await session.send('later')).disposition).toBe('queued');
   expect(transport.writes.filter((f) => f.type === 'user')).toHaveLength(1);
   transport.push({ type: 'command_lifecycle', command_uuid: user.uuid, state: 'queued', uuid: 'lc-1', session_id: sessionId });
+  transport.push({ type: 'command_lifecycle', command_uuid: user.uuid, state: 'started', uuid: 'lc-2', session_id: sessionId });
   expect(await pending).toEqual({ outcome: 'sent', messageUuid: user.uuid });
   transport.exit(0);
   await session.exited;
@@ -134,5 +149,49 @@ it('an exit after handoff without an engine word never answers not-sent', async 
   await vi.waitFor(() => expect(run.transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
   run.transport.exit(1);
   await expect(pending).rejects.toMatchObject({ ipcError: { code: 'internal' } });
+  await run.session.exited;
+});
+
+it('a claim with no result is unknown on restart, never a reason to hand the same words over again', () => {
+  const claim = { member: 'm', device: 'd', fingerprint: 'f', target: 'app-s', name: 'session.send.waited' };
+  const id = 'op-waited-000000001';
+  const now = new Date().toISOString();
+  expect(OpLedger.open(home, 'ops').begin(id, now, claim, () => null)).toEqual({ kind: 'claimed' });
+  const next = OpLedger.open(home, 'ops', { orphanAtOpen: true });
+  expect(next.query(id, now, true).state).toBe('expired');
+  expect(next.begin(id, now, claim, () => null).kind).toBe('answered');
+});
+
+it('a host that expressly took no line releases the queue and allows another try', async () => {
+  const run = await launch();
+  vi.spyOn(run.transport, 'write').mockRejectedValueOnce(new NotWritten('not written: the session host was busy'));
+  expect(await run.session.sendWaited(message(run))).toEqual({ outcome: 'not-sent', why: 'again' });
+  expect(run.session.status().busy).toBe(false);
+  run.transport.exit(0);
+  await run.session.exited;
+});
+
+it('silence for a minute is unknown and a later message still cannot step past it', async () => {
+  const run = await launch();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const pending = run.session.sendWaited(message(run));
+  await vi.waitFor(() => expect(run.transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const failed = expect(pending).rejects.toMatchObject({ ipcError: { code: 'internal' } });
+  await vi.advanceTimersByTimeAsync(60000);
+  await failed;
+  expect(run.session.status().busy).toBe(true);
+  vi.useRealTimers();
+  run.transport.exit(0);
+  await run.session.exited;
+});
+
+it('queued then cancelled before start is not an acknowledgement of delivery', async () => {
+  const run = await launch();
+  const pending = run.session.sendWaited(message(run));
+  await vi.waitFor(() => expect(run.transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const uuid = run.transport.writes.find((f) => f.type === 'user')!.uuid;
+  for (const state of ['queued', 'cancelled']) run.transport.push({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: 'lc-' + state, session_id: sessionId });
+  await expect(pending).rejects.toMatchObject({ ipcError: { code: 'internal' } });
+  run.transport.exit(0);
   await run.session.exited;
 });

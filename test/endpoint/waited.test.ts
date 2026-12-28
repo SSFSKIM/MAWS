@@ -90,8 +90,12 @@ it('a query through a slow wake writes no tombstone; the host gets one claim und
   await r.channel.send({ t: 'query', opId: a.opId, opCreated: a.opCreated, executor: 'engine-host' });
   const status = await waitFor(r, (m) => m.t === 'queried' && m.opId === a.opId, 'the answer during the wake');
   expect(status.state).toBe('in-progress');
+  const second = await openRemote(f, org.a1, org.A);
+  expect(await send(second, r.device.reseal(a))).toEqual({ state: 'in-progress' });
   release();
   expect(await result).toEqual({ state: 'done', result: { outcome: 'sent', messageUuid: 'reply' } });
+  f.host.sessions.clear();
+  expect(await send(second, r.device.reseal(a))).toEqual({ state: 'done', result: { outcome: 'sent', messageUuid: 'reply' } });
   expect(wake).toBe(1);
   expect(sent).toHaveLength(1);
   expect((sent[0] as { by: number }).by).toBeGreaterThan(47);

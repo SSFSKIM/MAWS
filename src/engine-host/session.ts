@@ -76,7 +76,7 @@ import { SessionMaws, type MawsListeners } from './session-maws';
 import type { SideQuestionRequest } from '@shared/wire/control';
 import { SideQuestionLog } from './side-questions';
 // E3 end
-import type { EngineTransport, TransportItem, TransportProblem } from './transport';
+import { NotWritten, type EngineTransport, type TransportItem, type TransportProblem } from './transport';
 // P2-A start (2026-10-09; X17)
 import type { ObservedFactsAnswer } from '@shared/engine/observed-facts';
 import type { ObservedFactsRecorder, ObservedFactsService } from './observed-facts';
@@ -651,7 +651,7 @@ export class EngineSession {
     if (this.processState !== 'ready' || !writer || this.frozen || this.stopReason !== null || this.unread() || this.transport?.writable?.() === false)
       return { outcome: 'not-sent', why: 'again' };
     this.noteConversation();
-    if (this.queue.isPaused || !this.point?.stands(input.point)) return { outcome: 'not-sent', why: 'moved' };
+    if (this.queue.isPaused || this.maws.pending > 0 || !this.point?.stands(input.point)) return { outcome: 'not-sent', why: 'moved' };
     const now = Date.now();
     if (input.until <= now || input.until > now + WAITS_MS + WAITS_SKEW_MS) return { outcome: 'not-sent', why: 'late' };
     if (input.by <= now || input.by > now + WAITED_LOOK_MS) return { outcome: 'not-sent', why: 'again' };
@@ -668,7 +668,14 @@ export class EngineSession {
       } };
       this.noteConversation(); // mark open before the write
       void writer.write({ type: 'user', uuid, message: { role: 'user', content: personContent(input.text) }, parent_tool_use_id: null, origin: { kind: 'human' } },
-        { immediate: true, flushed: () => this.opts.sheet?.personWrote(this.spec.appSessionId) }).catch(unknown);
+        { immediate: true, flushed: () => this.opts.sheet?.personWrote(this.spec.appSessionId) }).catch((error: unknown) => {
+          if (!(error instanceof NotWritten) || this.waited?.uuid !== uuid) return unknown();
+          clearTimeout(timer);
+          this.waited = null;
+          this.touch();
+          void this.queue.onSequenceEnded().catch((failure: unknown) => this.log(`queue release failed: ${messageOf(failure)}`));
+          resolve({ outcome: 'not-sent', why: 'again' });
+        });
       this.markUsed();
       this.touch();
     });
@@ -2640,7 +2647,12 @@ export class EngineSession {
         this.clearAndImplement.turnEnded(!event.isError && event.result === 'success');
         this.maws.turnEnded(); // P3-A (M6): the turn's artifact edits become `turn` versions
       } else if (event.kind === 'command.lifecycle') {
-        if (this.waited?.uuid === event.commandUuid) this.waited.finish(true);
+        // A queued line can still be cancelled before it starts (queue-and-interrupt, 150 and 191).
+        if (this.waited?.uuid === event.commandUuid && event.state !== 'queued') {
+          const admitted = event.state === 'started' || event.state === 'completed';
+          this.waited.finish(admitted);
+          if (!admitted) void this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`));
+        }
         this.queue.onLifecycle(event);
         this.ringer?.lifecycle(event.commandUuid, event.state); // the question sheet's C5, M4: the ring's start and its ends
         this.clearAndImplement.commandLifecycle(event.commandUuid, event.state);

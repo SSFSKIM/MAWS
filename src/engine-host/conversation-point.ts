@@ -45,6 +45,7 @@ export class ConversationKeeper {
   private reading: Promise<void> = Promise.resolve();
   private asked = 0; // moves with what makes a read under way answer for a moment that has passed
   private ended = false;
+  private leaving: 'stopped' | 'fault' | undefined; // the last read is still of the turn that ended
   private watcher: { path: string; on: FSWatcher } | null = null;
   private unkept = false; // the file couldn't be written, nor emptied
 
@@ -60,7 +61,8 @@ export class ConversationKeeper {
     await this.reading;
     if (this.ended || !this.rest) return;
     this.cancel();
-    await (this.reading = this.take(this.asked, READS_MS.length));
+    this.reading = this.take(this.asked, 0);
+    await this.reading;
   }
 
   stands(point: ConversationPoint): boolean {
@@ -118,7 +120,8 @@ export class ConversationKeeper {
 
   // Stop is a cut without a new branch. Even a host frozen for handover may take a session back to stop it.
   stopped(left: 'stopped' | 'fault'): void {
-    if (!this.kept) return;
+    if (!this.kept || (left === 'fault' && !this.rest)) return;
+    this.leaving = left;
     this.asked += 1;
     this.keep({ ...this.kept, left, read: { ...this.kept.read, cut: true } });
     this.say({ name: this.said.name, mark: null });
@@ -130,9 +133,16 @@ export class ConversationKeeper {
     this.ended = true;
     this.cancel();
     this.unwatch();
-    if (this.kept === null || !this.rest) return this.say(UNSAID);
+    if (this.kept === null || (!this.rest && !this.leaving)) return this.say(UNSAID);
     await this.reading;
     this.asked += 1;
+    if (this.leaving) {
+      // The process can flush rows as it exits. Cut after those too, without closing an unproven turn.
+      const kept = this.kept;
+      const got = await advancePoint(this.opts.transcript(kept.read.session), kept.read);
+      this.keep({ ...kept, left: this.leaving, read: { ...(got?.read ?? kept.read), cut: true } });
+      return;
+    }
     await this.take(this.asked, READS_MS.length);
   }
 
@@ -158,7 +168,7 @@ export class ConversationKeeper {
   /** Something entered the conversation, or may: the file says so before anything else does. */
   private opened(): void {
     const kept = this.kept!;
-    if (!kept.open || !kept.began) this.keep({ ...kept, open: true, began: true, left: undefined });
+    if (!kept.open || !kept.began) this.keep({ ...kept, open: true, began: true, left: this.leaving });
   }
 
   private load(): PointFile | 'unread' | null {
@@ -196,7 +206,8 @@ export class ConversationKeeper {
       return;
     }
     this.row = null;
-    const left = (kept.open && !kept.left) || got.read.last !== kept.read.last ? 'rest' : kept.left;
+    if (this.leaving) got.read = { ...got.read, cut: true };
+    const left = this.leaving ?? ((kept.open && !kept.left) || got.read.last !== kept.read.last ? 'rest' : kept.left);
     if (kept.open || got.read.name !== kept.read.name || left !== kept.left) this.keep({ ...kept, open: false, left, read: got.read });
     else this.kept = { ...kept, read: got.read }; // a reader of the closed file comes to the same, but for a file that was another meanwhile
     this.say(pointOf(got.read, true));
