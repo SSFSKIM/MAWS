@@ -87,7 +87,7 @@ async function signedOnce(snap: Snapshot<unknown>, pub: B64): Promise<Verdict> {
   return accept();
 }
 
-const entryByRef = (state: OrgState, ref: string) => state.machines.find((m) => m.ref === ref);
+const entryByRef = (state: Pick<OrgState, 'machines'>, ref: string) => state.machines.find((m) => m.ref === ref);
 /** The ref `machineNames` gave `name`, if any version did. */
 export const refOfName = (state: OrgState, name: string) => state.machineNames.find((p) => machineNameKey(p.name) === machineNameKey(name))?.ref;
 
@@ -228,13 +228,13 @@ export async function machineOfSigner(state: OrgState, name: string, kid: string
   return null;
 }
 
-const delegationOf = (state: OrgState, cert: MachineCert) => state.delegations.find((d) => d.id === cert.delegation);
+const delegationOf = (state: Pick<OrgState, 'delegations'>, cert: MachineCert) => state.delegations.find((d) => d.id === cert.delegation);
 
 /**
  * Whether a certificate is authentic (see the header): its delegation's, whatever its liveness and claims. An authentic
  * one answers the body it authenticated, a copy read once, which is what its caller reads after.
  */
-async function certAuthentic(state: OrgState, c: Signed<MachineCert>): Promise<{ verdict: Verdict; body?: MachineCert }> {
+async function certAuthentic(state: Pick<OrgState, 'org' | 'delegations'>, c: Signed<MachineCert>): Promise<{ verdict: Verdict; body?: MachineCert }> {
   if (!isSigned(c, isMachineCert)) return { verdict: refuse('malformed') };
   const snap = snapshot(SIGNING_DOMAINS.machineCert, c);
   const { body } = snap;
@@ -253,7 +253,7 @@ async function certAuthentic(state: OrgState, c: Signed<MachineCert>): Promise<{
 const REF_RANDOM_CHARS = 22;
 
 /** A live certificate's claim against the state's entries: a ref an entry holds is contested (see the header). */
-const claimAgainstState = (state: OrgState, cert: MachineCert): Verdict => (entryByRef(state, cert.machine) !== undefined ? refuse('contested') : accept());
+const claimAgainstState = (state: Pick<OrgState, 'machines'>, cert: MachineCert): Verdict => (entryByRef(state, cert.machine) !== undefined ? refuse('contested') : accept());
 
 /**
  * One machine certificate as a live claim: authentic, unexpired at `now`, its ref no entry's, and its key neither
@@ -297,39 +297,124 @@ type CertView = {
   contested: boolean;
 };
 
-async function certViews(state: OrgState, set: Certificates, now: Date): Promise<CertView[]> {
-  const revoked = new Set(state.revoked.map((r) => r.keyId));
-  const views: CertView[] = [];
-  for (const c of set.certs) {
+/** All a set's views rest on but the clock: the parts of the state they read, and the set. */
+type Judged = Pick<OrgState, 'org' | 'machines' | 'delegations' | 'retired' | 'revoked'> & Certificates;
+
+/** What `Judged` alone says of an authentic, unrevoked certificate; `certViews` adds the clock's part. */
+type Standing = {
+  body: MachineCert;
+  retired: boolean;
+  /** Its delegation's `expires`, in ms. */
+  expires: number;
+  notAfter: string;
+  /** A state entry holds its ref. */
+  claimed: boolean;
+  /** The certificates, by their place here, that contest it while both are live. */
+  rivals: number[];
+};
+
+/**
+ * The sets judged last, the newest first. A verifier judges one state and set at every event it checks, and only the
+ * clock moves between two of them. Each is held under a copy of all it rests on, and answers only for inputs that equal
+ * that copy whole (`same`), so neither an object changed in place nor a copy that differs in a field meets another's.
+ * As with `VERIFIED`, a signature that didn't verify is not held: a set with one is judged anew each time.
+ */
+const JUDGED: Array<{ judged: Judged; standings: Standing[] }> = [];
+const JUDGED_KEPT = 8;
+
+/** The deepest a state's or a set's plain data goes, with room; anything deeper is no part of one. */
+const COPY_DEPTH = 8;
+const NOT_PLAIN = Symbol('not plain data');
+
+/** A copy of plain JSON data that shares nothing with it, or `NOT_PLAIN` where `value` holds anything else. */
+function copyOf(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NOT_PLAIN;
+  if (typeof value !== 'object' || depth === COPY_DEPTH) return NOT_PLAIN;
+  if (Array.isArray(value)) {
+    const items = Array.from(value, (item) => copyOf(item, depth + 1));
+    return items.includes(NOT_PLAIN) ? NOT_PLAIN : items;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return NOT_PLAIN;
+  const entries = Object.entries(value).map(([key, item]) => [key, copyOf(item, depth + 1)] as const);
+  return entries.some(([, item]) => item === NOT_PLAIN) ? NOT_PLAIN : Object.fromEntries(entries);
+}
+
+/** Whether `value` is the plain data `held`, a `copyOf`, is: the same keys in the same order, the same values, no more. */
+function same(held: unknown, value: unknown): boolean {
+  if (typeof held !== 'object' || held === null) return held === value;
+  if (typeof value !== 'object' || value === null) return false;
+  if (Array.isArray(held)) return Array.isArray(value) && value.length === held.length && held.every((item, i) => same(item, value[i]));
+  if (Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const names = Object.keys(held);
+  const keys = Object.keys(value);
+  return keys.length === names.length && names.every((name, i) => keys[i] === name && same((held as Record<string, unknown>)[name], (value as Record<string, unknown>)[name]));
+}
+
+/** `set`'s certificates judged under `state`, whatever the time: held from an earlier call, or judged now (see `JUDGED`). */
+async function standingsOf(state: OrgState, set: Certificates): Promise<Standing[]> {
+  const { org, machines, delegations, retired, revoked } = state;
+  const { certs, retirements } = set;
+  const given: Judged = { org, machines, delegations, retired, revoked, certs, retirements };
+  const at = JUDGED.findIndex((held) => same(held.judged, given));
+  if (at >= 0) {
+    const [held] = JUDGED.splice(at, 1);
+    JUDGED.unshift(held);
+    return held.standings;
+  }
+  // The copy is what is judged, so the inputs changing during the awaits is no part of what is held.
+  const copy = copyOf(given);
+  const judged = copy === NOT_PLAIN ? given : (copy as Judged);
+  const { standings, settled } = await judge(judged);
+  if (judged !== given && settled && !JUDGED.some((held) => same(held.judged, judged))) {
+    JUDGED.unshift({ judged, standings });
+    JUDGED.length = Math.min(JUDGED.length, JUDGED_KEPT);
+  }
+  return standings;
+}
+
+/** The authentic, unrevoked certificates of `judged`; `settled` unless a signature failed to verify. */
+async function judge(judged: Judged): Promise<{ standings: Standing[]; settled: boolean }> {
+  const revoked = new Set(judged.revoked.map((r) => r.keyId));
+  const standings: Standing[] = [];
+  let settled = true;
+  const failed = (verdict: Verdict) => !verdict.ok && verdict.code === 'bad-signature';
+  for (const c of judged.certs) {
     // The body authenticated, a copy: what follows reads it alone.
-    const { body } = await certAuthentic(state, c);
+    const { verdict, body } = await certAuthentic(judged, c);
+    if (failed(verdict)) settled = false;
     if (body === undefined) continue;
     const kid = await keyId(body.pub);
     if (revoked.has(kid)) continue;
-    const delegation = delegationOf(state, body) as { pub: B64; expires: string };
+    const delegation = delegationOf(judged, body) as { pub: B64; expires: string };
     // Its retirement: the earliest `notAfter` of the state's entry for its key and its own delegation's records.
-    let retiredAt = state.retired.find((r) => r.keyId === kid)?.notAfter;
-    for (const r of set.retirements) {
+    let retiredAt = judged.retired.find((r) => r.keyId === kid)?.notAfter;
+    for (const r of judged.retirements) {
       // The key id first: a set's every retirement meets every certificate, and the shape check canonicalizes.
       if ((r as { body?: { keyId?: unknown } } | null)?.body?.keyId !== kid || !isSigned(r, isCertRetirement)) continue;
       const retirement = snapshot(SIGNING_DOMAINS.certRetire, r);
       const { notAfter } = retirement.body;
-      if (retirement.body.keyId !== kid || retirement.body.org !== state.org) continue;
+      if (retirement.body.keyId !== kid || retirement.body.org !== judged.org) continue;
       if (retiredAt !== undefined && notAfter >= retiredAt) continue;
-      if ((await signedOnce(retirement, delegation.pub)).ok) retiredAt = notAfter;
+      const signed = await signedOnce(retirement, delegation.pub);
+      if (signed.ok) retiredAt = notAfter;
+      else if (failed(signed)) settled = false;
     }
-    const live = retiredAt === undefined && now.getTime() < Date.parse(delegation.expires);
-    const claim = live ? claimAgainstState(state, body) : accept();
     const notAfter = retiredAt !== undefined && retiredAt < delegation.expires ? retiredAt : delegation.expires;
-    views.push({ body, live, notAfter, contested: !claim.ok });
+    standings.push({ body, retired: retiredAt !== undefined, expires: Date.parse(delegation.expires), notAfter, claimed: !claimAgainstState(judged, body).ok, rivals: [] });
   }
-  const live = views.filter((v) => v.live);
-  for (const v of live) {
-    v.contested ||= live.some(
-      (w) => (w.body.machine === v.body.machine && w.body.pub !== v.body.pub) || (machineNameKey(w.body.name) === machineNameKey(v.body.name) && w.body.machine !== v.body.machine),
-    );
+  for (const { body, rivals } of standings) {
+    standings.forEach(({ body: other }, at) => {
+      if (other.machine === body.machine ? other.pub !== body.pub : machineNameKey(other.name) === machineNameKey(body.name)) rivals.push(at);
+    });
   }
-  return views;
+  return { standings, settled };
+}
+
+async function certViews(state: OrgState, set: Certificates, now: Date): Promise<CertView[]> {
+  const standings = await standingsOf(state, set);
+  const live = standings.map((s) => !s.retired && now.getTime() < s.expires);
+  return standings.map(({ body, notAfter, claimed, rivals }, i) => ({ body, live: live[i], notAfter, contested: live[i] && (claimed || rivals.some((at) => live[at])) }));
 }
 
 const contestedIn = (views: CertView[]) => new Set(views.filter((v) => v.contested).map((v) => v.body.machine));

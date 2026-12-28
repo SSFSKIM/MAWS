@@ -29,6 +29,13 @@
 // unreadable file has none done, so every project sminos opens is read back once; a project done stays done, its later
 // snapshots arriving live. One read back from a sminos that sends no `moved` (or by a build that asked for none) is read
 // once more when one does: a session that moved meanwhile stands at the machine it left, or unbound, until then.
+//
+// The writes. The file is written whole, at once and before the change is told or signed by, for everything but one
+// thing: a snapshot that says what its machine's last one said, only signed later, and settles nothing anew. A log taken in brings one with nearly
+// every turn of a session, so these are gathered, written together within `GATHER_MS` or with the next change, and
+// `flush`ed at stop. A process that dies before that leaves the same policy, under the earlier `created`. No more than
+// that may wait: a done project is not read back and sminos has its events, so a policy, a machine or a move lost there
+// stays lost until its session's next snapshot, after sminos was told it and uploads were signed by it.
 import { join } from 'node:path';
 import { readPrivateText, writeAtomic } from '../state/files';
 
@@ -55,6 +62,8 @@ type Entry = { root: string | null; seen: Map<string, Policy>; read: Set<string>
 type StoredEntry = (CachedPolicy | { unbound: true }) & { root?: string | null; seen?: Record<string, Policy>; read?: string[]; moves?: MoveTold[] };
 
 const FILE = 'cache.json';
+/** The longest a gathered write waits (see the header). */
+export const GATHER_MS = 5_000;
 /** The local revisions kept per session, newest first; an `unlisted` notice needs only the one before its own. */
 export const HISTORY = 16;
 
@@ -69,6 +78,8 @@ const isText = (v: unknown): v is string => typeof v === 'string';
 const isPolicy = (v: unknown): v is Policy => isObject(v) && isAudienceValue(v.audience) && isRev(v.policyRev) && isText(v.created) && Array.isArray(v.owners) && v.owners.every(isText);
 const isMoveTold = (v: unknown): v is MoveTold => isObject(v) && isText(v.from) && isText(v.to) && isRev(v.home) && v.home > 0 && (v.project === undefined || isText(v.project));
 const isOffer = (v: unknown): v is Offer => isObject(v) && isText(v.session) && isMoveTold(v.move) && (v.policy === null || isPolicy(v.policy)) && isText(v.project) && isText(v.writer) && isRev(v.seq) && isText(v.hash);
+/** Whether `a` says what `b` says, whenever each was signed. */
+const samePolicy = (a: Policy, b: Policy) => a.policyRev === b.policyRev && JSON.stringify([a.audience, a.owners]) === JSON.stringify([b.audience, b.owners]);
 const policyOf = ({ audience, policyRev, created, owners }: Policy): Policy => ({ audience, policyRev, created, owners: [...owners] });
 
 /** An entry read from the file, or null for none; one that holds only its policy was told that machine's snapshot alone. */
@@ -149,6 +160,9 @@ export class PolicyCache {
   readonly #moved = new Set<string>();
   #offers: Offer[] = [];
   readonly #local = new Map<string, Map<number, Audience>>();
+  /** The gathered write to come, null for none; once `#stopped`, nothing is gathered. */
+  #gathered: ReturnType<typeof setTimeout> | null = null;
+  #stopped = false;
 
   /**
    * `dir` gives `policy/` (made private on first use); null holds the cache in memory only (a suite's). `own` gives this
@@ -193,6 +207,7 @@ export class PolicyCache {
       if (first) entry.root = machine;
       if (news) entry.seen.set(machine, policyOf(snapshot));
       if (reads) entry.read.add(machine);
+      if (news && held !== undefined && samePolicy(held, snapshot) && !reads && !first) return 'later';
       return news || reads || first;
     });
   }
@@ -270,20 +285,28 @@ export class PolicyCache {
     return owners.length === 0 || project === undefined ? null : { owners, project };
   }
 
-  /** Tells the session's entry something (`tell` answers whether it was news) and settles it; whether what it says changed. */
-  #tell(session: string, rebuild: boolean, tell: (entry: Entry) => boolean): boolean {
+  /**
+   * Tells the session's entry something and settles it; whether what it says changed. `tell` answers whether it was news,
+   * `later` for what may be gathered (see the header).
+   */
+  #tell(session: string, rebuild: boolean, tell: (entry: Entry) => boolean | 'later'): boolean {
     const entries = this.#load();
     const entry: Entry = entries.get(session) ?? { root: null, seen: new Map(), read: new Set(), moves: [], bound: null };
     if (entry.sealed && !rebuild) return false;
     const said = (e: Entry) => JSON.stringify(e.bound === null ? null : [e.bound.machine, e.bound.policy]);
     const before = said(entry);
-    const wasBound = entry.bound !== null;
-    if (!tell(entry)) return false;
+    const was = entry.bound;
+    const news = tell(entry);
+    if (news === false) return false;
     delete entry.sealed;
     settle(entry);
     entries.set(session, entry);
-    if (wasBound && entry.bound === null) this.#log(`endpoint: the log holds snapshots of session ${session.slice(0, 64)} from two machines: the policy cache leaves it unbound, and the hub decides`);
-    this.#save();
+    if (was !== null && entry.bound === null) this.#log(`endpoint: the log holds snapshots of session ${session.slice(0, 64)} from two machines: the policy cache leaves it unbound, and the hub decides`);
+    const now = entry.bound;
+    // The later word can settle a tie between two machines anew: then what the entry says has changed after all.
+    const stands = now === null ? was === null : was !== null && now.machine === was.machine && now.policy !== null && was.policy !== null && samePolicy(now.policy, was.policy);
+    if (news === 'later' && stands) this.#gather();
+    else this.#save();
     return said(entry) !== before;
   }
 
@@ -342,8 +365,20 @@ export class PolicyCache {
     if (this.#local.delete(session)) this.#save();
   }
 
+  /** Writes what is gathered now. */
+  flush(): void {
+    if (this.#gathered !== null) this.#save();
+  }
+
+  /** The endpoint stops: what is gathered is written, and nothing is gathered after. */
+  stop(): void {
+    this.#stopped = true;
+    this.flush();
+  }
+
   /** Drops what was read: the state directory's records were moved aside, and the file is read anew. */
   forget(): void {
+    this.flush(); // the file stays where it is, so it holds all that was known
     this.#loaded = false;
     this.#entries.clear();
     this.#done.clear();
@@ -390,7 +425,17 @@ export class PolicyCache {
     return this.#entries;
   }
 
+  /** The file written within `GATHER_MS`, with whatever else changed by then. */
+  #gather(): void {
+    if (this.#stopped) return this.#save();
+    if (this.#dir === null || this.#gathered !== null) return;
+    this.#gathered = setTimeout(() => this.#save(), GATHER_MS);
+    this.#gathered.unref();
+  }
+
   #save(): void {
+    if (this.#gathered !== null) clearTimeout(this.#gathered);
+    this.#gathered = null;
     if (this.#dir === null) return;
     const file: Stored = {
       v: 1,
@@ -403,7 +448,7 @@ export class PolicyCache {
     try {
       writeAtomic(this.#dir(), FILE, JSON.stringify(file));
     } catch (error) {
-      // Held in memory meanwhile; a lost write only means a rebuild after the next start.
+      // Held in memory meanwhile, and written whole with the next change.
       this.#log(`endpoint: the policy cache could not be written: ${(error as Error).message}`);
     }
   }

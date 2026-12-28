@@ -1364,6 +1364,7 @@ export class Endpoint implements EndpointModule {
     this.rl10.members.stop();
     await this.rl10.unserve();
     await this.hub.stop();
+    this.rl10.cache.stop();
     await this.store?.stop();
     this.#fleet?.stop();
     this.#tasks?.stop();
