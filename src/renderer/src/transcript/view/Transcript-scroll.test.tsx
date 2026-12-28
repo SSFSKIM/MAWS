@@ -896,6 +896,40 @@ describe('the rows a list mounts as it opens', () => {
     expect(returning.mock.lastCall).toEqual([false]);
   });
 
+  // the frames in between are what each of these is about: a hold of before, a place of before, a time that ran out
+  it('goes back to the row through a moment without rows and after a quiet while, and never past the reader’s next move', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    const frame = () => act(() => { for (const step of frames.splice(0)) step(); });
+    layout();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return new DOMRect(0, row === null ? 0 : Number.parseFloat(row.style.top) - document.querySelector('[data-transcript-scroller]')!.scrollTop, 0, 0);
+    });
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    const handle = createRef<TranscriptListHandle>();
+    const { draw } = open(rows, { handle, estimate: () => ROW, takeCarried: () => ({ following: false, anchor: 'row-100', within: 30 }) });
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    fireEvent.scroll(scroller);
+    const there = 100 * ROW + 30;
+    draw([]);
+    expect(handle.current!.returning).toBe(true);
+    draw(rows);
+    expect(scroller.scrollTop).toBe(there);
+    fireEvent.scroll(scroller);
+    now.mockReturnValue(1_000 + 2 * RETURN_MS); // read in quiet
+    draw(rows.slice(180));
+    draw(rows);
+    expect(scroller.scrollTop).toBe(there);
+    act(() => handle.current!.scrollToEnd());
+    const end = scroller.scrollTop;
+    draw(rows.slice(180));
+    draw(rows);
+    for (let i = 0; i < 3; i += 1) frame();
+    expect(scroller.scrollTop).toBe(end);
+    expect(handle.current!.following).toBe(true);
+  });
+
   it('leaves with a row that a session read anew has under the same id, where one is in view', () => {
     layout();
     const leave = vi.fn();

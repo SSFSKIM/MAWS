@@ -124,6 +124,7 @@ export interface TranscriptListHandle {
   scrollToIndex(index: number, align: 'start' | 'center' | 'end', gap?: number): void;
   scrollToEnd(): void;
   readonly following: boolean;
+  readonly returning?: boolean; // RW5: the reader's row is waited for, so where the list stands meanwhile is not their place
   readonly scrollElement: HTMLDivElement | null;
   // board ticket 789: keep a row where it is on screen for the given time while rows above it open or close; mounted or
   // not, it is placed by the list's own offset for it (keep-in-place.ts)
@@ -205,6 +206,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // P4-B3: the carried place, and whether the list is there. RW5: it is given up at the reader's first move, at any
   // command, and `RETURN_MS` after the first rows; until then its row is gone to when it comes, or comes back
   const goal = useRef<{ at: TranscriptScroll; there: boolean; until: number | null } | null>(null);
+  const lastSeen = useRef<TranscriptScroll | null>(null); // where the reader was at the list's last scroll, until it is moved
   const returning = useRef(onReturning);
   useLayoutEffect(() => {
     returning.current = onReturning;
@@ -216,6 +218,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, []);
   const dropAnchor = useCallback(() => {
     giveUp();
+    lastSeen.current = null;
     endOpening();
     anchor.current?.();
     anchor.current = null;
@@ -233,6 +236,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   });
   const moved = useCallback(() => {
     giveUp();
+    lastSeen.current = null;
     movedBy.current?.();
   }, [giveUp]);
   // A command of the handle that moves the list (a jump, a find reveal) tells its scroller, so what holds the reader's
@@ -529,6 +533,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
     const element = scrollRef.current;
     if (element === null || scrollbarPointer.current !== null) return;
+    dropHold();
     const stop = keepInPlace(element, ms, {
       place: topInset.current + gap,
       element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
@@ -575,11 +580,15 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, []);
   const opened = useRef(false);
   const rowsRef = useRef(rows); // as last committed, until the last of the rows' layout effects
-  const lastSeen = useRef<TranscriptScroll | null>(null); // where the reader was at the list's last scroll
   useLayoutEffect(() => {
     // RW5: the reader's row can go with all above it for a while: what a session missed hides them until its content is
     // read, and a session read again starts from its newest rows. One that went from among those that stay, as by a fold,
-    // is not waited for
+    // is not waited for. A session that starts over is without rows for a moment
+    if (goal.current?.there === true && performance.now() >= (goal.current.until ?? Infinity)) goal.current = null;
+    if (rows.length === 0) {
+      const at = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
+      if (at !== null) goal.current = { at, there: false, until: null };
+    }
     const seen = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
     const before = seen === null ? -1 : rowsRef.current.findIndex((row) => row.id === seen.anchor);
     if (before >= 0 && rows.length > 0 && !rows.some((row) => row.id === seen!.anchor)) {
@@ -723,6 +732,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     },
     get following() {
       return followingRef.current;
+    },
+    get returning() {
+      return goal.current?.there === false;
     },
     get scrollElement() {
       return scrollRef.current;

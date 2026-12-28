@@ -48,7 +48,7 @@ export function useSessionStand(session: AppSessionId): SessionStand {
     {
       offline: !machine.local && machine.offline,
       // only a live bridge knows the turn and mirrors what waits in it; without one the engine's record or the listing says
-      turn: bridge === 'live' ? (controls?.turn() ?? null) : null,
+      turn: kept === null && bridge === 'live' ? (controls?.turn() ?? null) : null,
       digest,
       held: kept === null ? (record?.held ?? null) : null,
       listed: kept !== null ? null : record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),

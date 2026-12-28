@@ -121,7 +121,7 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     if (landed.current) {
       // These are the page's rows. A reader the list holds at the end, or one with no row in view, is the list's.
       landed.current = false;
-      const index = kept === null || handle.following ? -1 : indexOf(kept.id);
+      const index = kept === null || handle.following || handle.returning === true ? -1 : indexOf(kept.id);
       if (kept !== null && index >= 0) {
         // Drawn or not, the page's rows go on being measured over the next frames (the list draws them at its guesses,
         // then at their size), each measurement above the reader moving them: the place is held until it holds.
