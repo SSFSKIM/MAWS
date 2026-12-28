@@ -1,15 +1,15 @@
 // mawsd's side of the board's kind (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T2, T6; M2's "What it
 // proves"): the calls the engine makes while nothing moves load no spine and run no command, the stamp moves with the
 // store's file, the date and the wake switch, the calls that run a command load the spine as an event and answer a
-// failure, never a throw, and the switch is off for good in a profile where it was once on.
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+// failure, never a throw, and the switch, on unless it is `0`.
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SpineRoot } from '../services/spine-root';
 import type { TaskBoardFiles, TaskBoardStore } from '../services/task-board/service';
 import { boardStamp } from '../services/task-board/stamp';
-import { STORE_TASKS_MARKER, taskExtras, taskSource, type TaskSeamOwn } from './task-store-seam';
+import { taskExtras, taskSource, type TaskSeamOwn } from './task-store-seam';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -41,7 +41,7 @@ function homeWithStore(text = '{"v":1}'): string {
   return home;
 }
 function own(home: string | null, overrides: Partial<TaskSeamOwn> = {}): TaskSeamOwn {
-  return { home: async () => home, boardOn: async () => true, wakeOn: async () => true, profile: tempDir(), today: () => '2026-12-05', ...overrides };
+  return { home: async () => home, boardOn: async () => true, wakeOn: async () => true, today: () => '2026-12-05', ...overrides };
 }
 
 describe('taskSource, what it makes without the spine', () => {
@@ -188,16 +188,9 @@ describe('taskSource, what it asks of the board’s service', () => {
 
 // T2: the switch, read once where the daemon builds the endpoint's extras.
 describe('taskExtras', () => {
-  const marker = (profile: string) => join(profile, STORE_TASKS_MARKER);
-
-  it('on `0`, or unset where the marker stands, hands the source over, off, and writes no marker', () => {
-    const fresh = own(null);
-    expect(taskExtras(spineOf({}), fresh, { MAWS_STORE_TASKS: '0' }, vi.fn()).tasks).toMatchObject({ on: false });
-    expect(existsSync(marker(fresh.profile))).toBe(false);
-    const once = own(null);
-    taskExtras(spineOf({}), once, { MAWS_STORE_TASKS: '1' }, vi.fn());
-    expect(taskExtras(spineOf({}), once, {}, vi.fn()).tasks).toMatchObject({ on: false });
-    expect(taskExtras(spineOf({}), once, { MAWS_STORE_TASKS: '0' }, vi.fn()).tasks).toMatchObject({ on: false });
-    expect(taskExtras(spineOf({}), once, { MAWS_STORE_TASKS: '1' }, vi.fn()).tasks).toMatchObject({ on: true });
+  it('hands the source over on, and off only on `0`', () => {
+    const given = (env: Record<string, string>) => taskExtras(spineOf({}), own(null), env, vi.fn()).tasks;
+    expect(given({})).toMatchObject({ on: true });
+    expect(given({ MAWS_STORE_TASKS: '0' })).toMatchObject({ on: false });
   });
 });
