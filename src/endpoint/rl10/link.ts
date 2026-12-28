@@ -496,6 +496,7 @@ export class Rl10 {
         else {
           await this.#server.close();
           this.#closed();
+          this.cache.flush();
         }
       } catch (error) {
         this.#ctx.log(`endpoint: RL10 could not be ${this.#wanted ? 'served' : 'closed'}: ${(error as Error).message}`);

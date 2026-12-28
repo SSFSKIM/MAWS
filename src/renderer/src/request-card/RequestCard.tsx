@@ -454,7 +454,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
           <span className="flex-1">
             <Tip content={failed.detail} description={failed.detail}>
               <span className="rounded-sm outline-accent focus-visible:outline-2" tabIndex={failed.detail ? 0 : undefined}>
-                {failed.retry === null ? CARD_WORDS.changed : failed.unsure ? CARD_WORDS.unconfirmed : "Couldn't deliver the answer"}
+                {failed.changed ? CARD_WORDS.changed : failed.unsure ? CARD_WORDS.unconfirmed : "Couldn't deliver the answer"}
               </span>
             </Tip>
           </span>

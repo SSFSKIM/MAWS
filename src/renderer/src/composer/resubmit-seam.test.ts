@@ -6,7 +6,7 @@ import { anchoredMessage, anchorLead, anchorTag, commentsMessage, promotionMessa
 import { PASTED_BLOCK } from '@shared/composer/pasted-content';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import { record as sessionRecord, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { expectNoGrantSent, grantsReadFrom, TYPED_CONSENT } from '../../../../test/support/grant-readers';
@@ -81,6 +81,11 @@ beforeEach(() => {
         const answer = (accepted: boolean): SendResult => (accepted ? { ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q' } } : { ok: false, error: { code: 'internal', message: 'write failed' } });
         if (holdSends) return new Promise<SendResult>((resolve) => held.push((accepted) => resolve(answer(accepted))));
         return Promise.resolve(answer(!sendFails));
+      }
+      // RW6: a message goes as its record's, whose answer is its command's own
+      if (name === 'intent.send') {
+        const message = input as { name: CommandName; input: unknown };
+        return (client.invoke as unknown as (...a: unknown[]) => Promise<unknown>)(message.name, message.input).then((value) => ({ ok: true, value }) as never);
       }
       if (name !== 'session.rewind') return (fake.client.invoke as unknown as (...a: unknown[]) => Promise<never>)(name, input, ...rest);
       return new Promise<RewindResult>((resolve) => rewinds.push({ input, answer: resolve }));

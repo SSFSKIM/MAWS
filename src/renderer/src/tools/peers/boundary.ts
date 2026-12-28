@@ -1,6 +1,6 @@
 // The one boundary everything sent to a peer from the Peers tool goes through (docs/doperpowers/specs/2026-12-04-peer-
-// sessions-design.md §8, §10; M3): the input's Send, the Send again of a message whose fate came late, and whatever
-// Peers adds later. Nothing else in this folder calls a port or the wake (a test reads the folder for a second caller).
+// sessions-design.md §8, §10; M3): the input's Send, a Send again its route has changed for, and whatever Peers adds later
+// (a message's line sends it again by its record, as it went; RW6, ../../intents/). Nothing else in this folder calls a port or the wake (a test reads the folder for a second caller).
 //
 // 1. The text passes through `neutraliseGrant`, as every other place that takes a person's words outside the composer,
 //    so nothing typed in the panel reads as a consent sentence; a command too.
@@ -25,7 +25,7 @@
 // composer sends it, for the engine to read.
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
-import type { ControlResult, DeliveryKey } from '@shared/ipc/schema/lane-a';
+import type { ControlResult } from '@shared/ipc/schema/lane-a';
 import { PEER_TEXT_MAX_BYTES } from '@shared/ipc/schema/peers';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer } from '@shared/peers/model';
@@ -38,7 +38,7 @@ import { followStop } from '../../lane-b/stop-act';
 import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
 import { compactSession, sendToSession, sessionControls } from '../../session/controls/controls-for';
 import { closedWords, readerGradeOf, whomToAsk } from '../../sessions/share/reader';
-import { dismissPendingSend, useLaneA, type PendingSend } from '../../stores/lane-a';
+import { useLaneA } from '../../stores/lane-a';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
 import { useSessions } from '../../stores/sessions';
@@ -55,10 +55,10 @@ export type PeerRoute =
 /** A message sminos recorded for the wake, by the id it gave it (M4): pending until its receipt is seen. */
 export type MessageKey = { message: string };
 
-/** What became of a send (§8): sent, pending its fate (a delivery key, or the wake's message id), held, refused or unknown. */
+/** What became of a send (§8): sent, pending its fate (in its line, or by the wake's message id), held, refused or unknown. */
 export type PeerSend =
   | { state: 'sent' }
-  | { state: 'pending'; key: DeliveryKey | MessageKey | null }
+  | { state: 'pending'; key: MessageKey | null }
   | { state: 'held'; words: string; reason?: string } // `reason`: sminos's, for the wake's hold
   | { state: 'refused'; words: string; chooser?: true } // `chooser`: a command whose control is a chooser, said with Go to session
   | { state: 'unknown'; words: string };
@@ -88,16 +88,8 @@ export const stoppedOn = (machine: MachineRef): string => PEERS_COPY.stoppedOn(m
 const isCommand = (text: string) => text.trimStart().startsWith('/');
 const refused = (words: string, extra: { chooser?: true } = {}): PeerSend => ({ state: 'refused', words, ...extra });
 
-/**
- * The one way the panel sends to a peer. `retryOf`: the pending line whose Send again this is; it leaves once the new
- * send was not refused (its words went, or wait under a new key). `client`: the window's, unless a test gives another.
- */
-export async function sendToPeer(peer: Peer, text: string, retryOf?: PendingSend, client: MawsBridge = ipc): Promise<PeerSend> {
-  const words = neutraliseGrant(text);
-  const sent = await byRoute(peer, routeOf(peer), words, client);
-  if (retryOf !== undefined && sent.state !== 'refused') dismissPendingSend(peer.target, retryOf.key);
-  return sent;
-}
+/** The one way the panel sends to a peer. `client`: the window's, unless a test gives another. */
+export const sendToPeer = (peer: Peer, text: string, client: MawsBridge = ipc): Promise<PeerSend> => byRoute(peer, routeOf(peer), neutraliseGrant(text), client);
 
 async function byRoute(peer: Peer, route: PeerRoute, words: string, client: MawsBridge): Promise<PeerSend> {
   switch (route.kind) {
@@ -196,7 +188,7 @@ function answerOf(result: HumanPromptResult): PeerSend {
     case 'queued':
       return { state: 'sent' };
     case 'unconfirmed':
-      return { state: 'pending', key: result.pendingKey ?? null };
+      return { state: 'pending', key: null };
     case 'held':
       return { state: 'held', words: PEERS_COPY.held };
     case 'refused':

@@ -13,7 +13,6 @@ import { commentsMessage, promotionMessage, quotedComment /* UX wave U5b */ } fr
 import { pastedTagId } from '@shared/composer/pasted-framing'; // ticket 733a
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
-import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
 import { SIDE_QUESTION_CAP } from '@shared/ipc/schema/side'; // UX wave U5b: a comment's text cap
 import type { FirstMessage } from '@shared/sessions/intent';
 import { ipc } from '../ipc/client';
@@ -89,11 +88,11 @@ export interface CommentInput {
   screenshot: AnchorScreenshot | null;
 }
 
-// How a send ended (§D). To main, `unconfirmed` is a terminal session's hand-off whose fate is not known yet: the words
-// are the pending send's under `pending` from then on (decision 8).
+// How a send ended (§D). To main, `unconfirmed`: its end is not known yet, and the message's
+// line in that session has the words (RW6, ../intents/), `intent` its record.
 export type SendOutcome =
   | { ok: true; to: 'main'; disposition: 'sent' | 'steered' | 'queued' }
-  | { ok: true; to: 'main'; disposition: 'unconfirmed'; pending: DeliveryKey }
+  | { ok: true; to: 'main'; disposition: 'unconfirmed'; intent: string }
   | { ok: true; to: 'thread'; child: AppSessionId }
   | { ok: false; error: string };
 
@@ -161,7 +160,7 @@ async function sendToMain(parent: AppSessionId, comments: CommentInput[], client
       case 'queued':
         return { ok: true, to: 'main', disposition: result.disposition };
       case 'unconfirmed':
-        return result.pendingKey ? { ok: true, to: 'main', disposition: 'unconfirmed', pending: result.pendingKey } : { ok: false, error: COPY.notConfirmed };
+        return { ok: true, to: 'main', disposition: 'unconfirmed', intent: result.intent! };
       case 'held': // not given to a comment (only the composer's message waits on a card); refused, as anything else
       case 'refused':
         return { ok: false, error: (result.disposition === 'refused' && result.reason) || COPY.notSent };
@@ -179,16 +178,16 @@ export function receivingTitle(s: Pick<SessionsState, 'records' | 'listed'>, app
   return listed ? listedTitle(listed) : displayTitle(record);
 }
 
-// Where a send to main went, told once it went: the place's line of `place` (a pass's key; decision 8: a hand-off that
-// is not confirmed follows its pending send), in the margin entry of the document thread it was on, if any; the sheet,
-// with no place, says what a place would beyond a plain delivery as a toast, a hand-off's following its pending send as
-// the line would (Decision Log 27).
+// Where a send to main went, told once it went: the place's line of `place` (a pass's key; decision 8: one
+// whose end is not known yet follows its message), in the margin entry of the document thread it was on, if any; the sheet,
+// with no place, says what a place would beyond a plain delivery as a toast, one's whose end is not known yet following its message
+// as the line would (Decision Log 27).
 export function tellWhere(place: string | undefined, thread: string | undefined, parent: AppSessionId, outcome: Extract<SendOutcome, { to: 'main' }>): void {
   const title = receivingTitle(useSessions.getState(), parent);
   const on = thread !== undefined ? { thread } : {};
   if (outcome.disposition === 'unconfirmed') {
-    if (place !== undefined) notePlace(place, { kind: 'pending', appSessionId: parent, key: outcome.pending, title, ...on });
-    else toastPending(parent, outcome.pending, title);
+    if (place !== undefined) notePlace(place, { kind: 'pending', appSessionId: parent, intent: outcome.intent, title, ...on });
+    else toastPending(parent, outcome.intent, title);
     return;
   }
   const PLACE = SIDE_COPY.place;

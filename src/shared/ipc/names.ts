@@ -70,6 +70,7 @@ import * as machineSettings from './names/machine-settings'; // P5 O3-D
 import * as clientPort from './names/client-port'; // P5 O3-D
 import * as render from './names/render'; // P5 O5 M3
 import * as remote from './names/remote'; // P5 O7 M2
+import * as intent from './names/intent'; // RW6
 import * as browserEngine from './names/browser-engine'; // P5 O17
 import * as channel from './names/channel'; // P5 O8 M7b
 import * as endpoint from './names/endpoint'; // P5 O8 M6b
@@ -120,6 +121,7 @@ export const NAMESPACES = [
   'machineSettings', 'clientPort', // P5 O3-D
   'render', // P5 O5 M3
   'remote', // P5 O7 M2
+  'intent', // RW6
   'browserEngine', // P5 O17
   'channel', // P5 O8 M7b
   'endpoint', // P5 O8 M6b
@@ -163,6 +165,7 @@ export const NAMES = {
   machineSettings, clientPort, // P5 O3-D
   render, // P5 O5 M3
   remote, // P5 O7 M2
+  intent, // RW6
   browserEngine, // P5 O17
   channel, // P5 O8 M7b
   endpoint, // P5 O8 M6b

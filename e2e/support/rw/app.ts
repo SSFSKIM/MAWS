@@ -349,7 +349,7 @@ async function withheld(n:Native,s:Subject,lost:boolean) {
   try {
     await press(page,'send');
     await until(async()=>(await gate.read()).seen);
-    const progress = main(page).locator('[aria-label="Sending"]:visible,[data-pending-send]:visible').first();
+    const progress = main(page).locator('[data-intent]:visible').first();
     // Observe the old generation concurrently: never spend the outage
     // polling the old UI while a timer is about to restore its connection.
     const feedbackSeen = (async()=>{
@@ -371,7 +371,7 @@ async function withheld(n:Native,s:Subject,lost:boolean) {
       const next = await n.restart();
       if (claim) await next.app.evaluate(observeResolution,claim);
       if (!n.scene) exited = old.exitCode!==null || old.signalCode!==null;
-      const response = main(next.page).getByText(/checking delivery|recovering|delivery unknown|not confirmed/i).first();
+      const response = main(next.page).getByText(/checking whether|can’t say whether/i).first();
       if (await feedbackSeen) await until(async()=>await response.isVisible() || await visibleReply(next.page,'RW entered').isVisible());
       if (o.nextMark==='recovering' && await response.isVisible()) {
         await painted(response);
@@ -403,7 +403,9 @@ async function withheld(n:Native,s:Subject,lost:boolean) {
     } else await n.restart();
     const restored = message(n.app.page);
     await painted(restored);
-    const kept = (await restored.textContent())?.includes(marker(n).trim())===true;
+    // the words are the box's or their line's, never nowhere
+    const line = main(n.app.page).locator('[data-intent]').filter({hasText:marker(n).trim()});
+    const kept = (await restored.textContent())?.includes(marker(n).trim())===true || await line.count()===1;
     if (!kept) o.violate('lost-draft');
     if (!await feedbackSeen && !n.scene && kept) o.mark('feedback');
     if (kept && o.nextMark==='draft') complete(n,'draft');

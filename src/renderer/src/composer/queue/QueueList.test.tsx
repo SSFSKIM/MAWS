@@ -17,6 +17,7 @@ import { connectKeys } from '../../keymap/dispatcher';
 import { resetRemoteLaneBStore } from '../../lane-b/remote-session';
 import { resetComposerStore } from '../../stores/composer';
 import { useHosts } from '../../stores/hosts';
+import { applyIntent, forgetIntent, resetIntents, standLine } from '../../stores/intents';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import type { SessionQueue } from '../../stores/queue';
@@ -58,6 +59,7 @@ let disconnect: () => void;
 beforeEach(() => {
   useNotices.setState({ notices: [] });
   resetComposerStore();
+  resetIntents();
   useHosts.setState({ supervisor: hostStatus() });
   useTranscriptStore.setState({ entries: {} });
   disconnect = connectKeys();
@@ -278,6 +280,26 @@ describe('the stack’s text, fold and pause', () => {
     await act(async () => void vi.advanceTimersByTime(299));
     expect(container.innerHTML).toBe('');
     await act(async () => void vi.advanceTimersByTime(1));
+    expect(stack().textContent).toContain('Sending…');
+  });
+
+  // RW6: the words would stand twice, in the message's line and here
+  it('leaves a fresh submission to its message’s line while one is on its way, and draws it once no line is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const now = new Date('2026-09-29T10:00:00.000Z');
+    vi.setSystemTime(now);
+    const line = { id: 'i-1', kind: 'message' as const, to: APP, machine: null, pressedAt: now.getTime(), stands: 'out' as const, asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'message q-s', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null };
+    applyIntent(line);
+    standLine(line.id);
+    const submitting = (id: string, content: string) => entry(id, { content, state: 'submitting', submittedAt: now.toISOString() });
+    const { container, rerender } = render(<QueueList appSessionId={APP} busy={false} queue={queue([submitting('q-s', line.text)])} client={bridge().client} />);
+    await act(async () => void vi.advanceTimersByTime(400));
+    expect(container.innerHTML).toBe('');
+    // the defect: another device's message, out as long, is drawn nowhere while this one still uploads its files
+    rerender(<QueueList appSessionId={APP} busy={false} queue={queue([submitting('q-s', line.text), submitting('q-t', 'from the phone')])} client={bridge().client} />);
+    await act(async () => void vi.advanceTimersByTime(400));
+    expect(within(stack()).getAllByRole('listitem').map((row) => row.textContent)).toEqual([expect.stringContaining('from the phone')]);
+    act(() => forgetIntent(line.id));
     expect(stack().textContent).toContain('Sending…');
   });
 });

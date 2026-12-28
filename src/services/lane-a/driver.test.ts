@@ -1192,6 +1192,22 @@ describe('across the move', () => {
     for (const b of bridges.splice(0)) await b.close();
   };
 
+  it('takes a message pressed before the move, and none pressed before a /clear', async () => {
+    const { h } = await liveOld();
+    const next = await successor();
+    repoint(h);
+    await poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+    void h.driver.send(APP, 'still this one', ENGINE);
+    await poll(() => delivers(next), { timeout: 3000 }).toHaveLength(1);
+    const CLEARED = 'e5b1c0de-0000-4000-8000-000000000003';
+    const other = await bridge({ session: CLEARED, launch: 'launch-z' });
+    h.driver.observe({ appId: APP, engineSessionId: CLEARED, holder: terminal });
+    await poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+    expect(await h.driver.send(APP, 'not here', ENGINE)).toMatchObject({ state: 'refused', code: 'cleared' });
+    expect(await h.driver.command(APP, 'compact', '', ENGINE)).toMatchObject({ state: 'refused', code: 'cleared' });
+    expect(other.commands.filter((c) => c.op !== 'read')).toEqual([]);
+  });
+
   // The ticket's test: the old bridge takes a send at the move and settles it refused as the move (M0's `race` set).
   it('sends a message the old bridge refused as the move to the successor under a new key, where it enters, its entry following', async () => {
     const { old, h } = await liveOld();
@@ -1216,6 +1232,9 @@ describe('across the move', () => {
     expect(h.state()).toMatchObject({ engineSessionId: SUCCESSOR, bridge: 'live', reason: null });
     expect(h.state()).not.toHaveProperty('moving');
     expect(delivers(old)).toHaveLength(1); // the old bridge heard nothing after the re-point
+    // RW6: main asks by the key it was given, whichever session the message is in by now
+    expect(h.driver.fate(key(1))).toMatchObject({ state: 'entered', uuid: 'row-2' });
+    expect(h.driver.fate(key(9))).toBeNull();
   });
 
   describe('places, in order of posts and of keys', () => {

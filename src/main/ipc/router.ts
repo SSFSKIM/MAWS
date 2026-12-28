@@ -49,6 +49,7 @@ import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { AppSessionIdSchema, type AppSessionId } from '@shared/graph/ids';
 import * as z from 'zod';
 import { atAppOrigin } from './app-origin'; // UX wave U6e: the origin test, shared with the guard's predicate
+import type { Attempt } from '../intents/book';
 import { clientOf } from './clients';
 
 export { emit } from './events';
@@ -60,7 +61,8 @@ export { emit } from './events';
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §J, §O): `session` is the session a
 // path-class command was made from (a panel tool's), from the preload envelope's `{machine, session}` form: the bare id of
 // a session on the target machine, which an RL2 link sends as the call's `session` for the machine's `checkout` rule.
-export type MainContext = HandlerContext & { readonly target: MachineRef; readonly session?: AppSessionId };
+// RW6: `attempt`, a person's message under its record (src/main/intents/), which the adapter that carries it asks and tells
+export type MainContext = HandlerContext & { readonly target: MachineRef; readonly session?: AppSessionId; readonly attempt?: Attempt };
 export type MainHandler<N extends CommandName> = (input: CommandInput<N>, context: MainContext) => CommandOutput<N> | Promise<CommandOutput<N>>;
 export type MachineHandler<N extends CommandName> = (input: CommandInput<N>, context: HandlerContext) => CommandOutput<N> | Promise<CommandOutput<N>>;
 // The supervisor interface M4 implements (`HostSupervisor.dispatch`): forward to the owning host, answer its result.

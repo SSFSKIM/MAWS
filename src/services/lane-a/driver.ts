@@ -62,7 +62,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
-import type { ControlResult, LaneAAnswerOutput, LaneACatalog, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { ControlResult, DeliveryKey, LaneAAnswerOutput, LaneACatalog, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
 import { holderOrigin } from '@shared/lane-a/agents';
 import { reportsMode } from '@shared/lane-a/mode';
 import { presentedAnswerOf, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
@@ -71,7 +71,7 @@ import { createGitRunner, type GitRun } from '../git/runner';
 import { BridgeAgents } from './agents';
 import { BridgeUnreachable, call, subscribe, type BridgeAnswer, type EventStream } from './bridge-client';
 import { decisionFor } from './decisions';
-import { DeliveryLane, fileSeqStore, LANE_TIMING, MOVED_UNKNOWN_REASON, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
+import { DeliveryFates, DeliveryLane, fileSeqStore, LANE_TIMING, MOVED_UNKNOWN_REASON, type LaneTiming, type PostResult, type SeqStore } from './deliveries';
 import { bridgeSocket, watchBridgeDir, type BridgeDirWatch } from './discovery';
 import { SessionFollow } from './follow';
 import { sendMedia, uploadRecords } from './media';
@@ -192,6 +192,7 @@ interface Watch {
 interface Session {
   appId: AppSessionId;
   engine: string;
+  continues: readonly string[]; // the engine sessions whose conversation this one provably continues (board 940)
   idle: boolean; // the engine's record of the holder says that nothing runs in the session
   idleAt: string | null; // since when it says so, or last did
   holder: string; // the holder, as an origin (`holderOrigin`): a new process holding the same session is probed again
@@ -256,21 +257,24 @@ export interface LaneADriver {
   watch(appId: AppSessionId, client: ClientRef): { watch: string };
   unwatch(appId: AppSessionId, watch: string): void;
   read(appId: AppSessionId, kind: ReadKind, args?: Record<string, unknown>): Promise<ReadOutput>;
-  send(appId: AppSessionId, text: string): Promise<LaneASendOutput>;
+  /** RW6: `conversation`, here and below: the engine session it was pressed in (`strays`). */
+  send(appId: AppSessionId, text: string, conversation?: string): Promise<LaneASendOutput>;
   interrupt(appId: AppSessionId, presented?: LaneAPresentedStop): Promise<ControlResult>;
   answer(appId: AppSessionId, request: string, answer: RequestAnswer, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput>;
   model(appId: AppSessionId, change: { model?: string | null; effort?: string | null }): Promise<ControlResult>;
-  command(appId: AppSessionId, name: string, args: string): Promise<ControlResult>;
+  command(appId: AppSessionId, name: string, args: string, conversation?: string): Promise<ControlResult>;
   btw(appId: AppSessionId, prompt: string): Promise<ControlResult>;
   compact(appId: AppSessionId, instructions?: string): Promise<ControlResult>;
   stopAgent(appId: AppSessionId, agentId: string): Promise<ControlResult>;
   tell(appId: AppSessionId, agentId: string, text: string): Promise<ControlResult>;
   stopTask(appId: AppSessionId, taskId: string): Promise<ControlResult>;
-  media(appId: AppSessionId, files: readonly { name: string; mediaType: string; data: string }[]): Promise<ControlResult>;
+  media(appId: AppSessionId, files: readonly { name: string; mediaType: string; data: string }[], conversation?: string): Promise<ControlResult>;
   onChange(listener: LaneAListener): () => void; // M6: each session's view as it changes, from now on
   /** UC-1: this machine's endpoint heard sminos take an answer to `request` of the engine session `engineSessionId`. A
    * session the driver does not drive (or whose bridge is not live) changes nothing. */
   accepted(engineSessionId: string, request: string): void;
+  /** RW6: what became of a send of this driver's, whichever session it is in by now (`DeliveryFates`). */
+  fate(key: DeliveryKey): LaneADelivery | null;
   onAccepted(listener: LaneAAcceptedListener): () => void; // UC-1: each answer the bridge took, from now on
   readonly probes: Settling; // P5 O3-D M2 (Interfaces §A, D27): the probes in flight, which a release waits for
   stop(): void;
@@ -295,6 +299,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     for (const listener of acceptedListeners) listener(appId, request);
   };
   const probing = new Work(); // P5 O3-D M2
+  const fates = new DeliveryFates(); // RW6
   const uploads = uploadRecords(join(deps.userData, 'lane-a', 'uploads.json'), { log });
   let git: GitRun | null = deps.git ?? null;
   const sweep = () => {
@@ -847,6 +852,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const s: Session = {
       appId: hold.appId,
       engine: hold.engineSessionId,
+      continues: hold.continuedFrom ?? [],
       idle: hold.held?.state === 'idle',
       idleAt: idleSince(hold, null),
       holder,
@@ -893,7 +899,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const engine = s.engine; // its posts go to this engine session's bridge only
     return new DeliveryLane({
       writer, session: engine, seqs: (seqs ??= fileSeqStore(join(deps.userData, 'lane-a', 'deliveries.json'), log)), launch: () => launchOf(s), post: (body, launch) => post(s, body, launch, engine),
-      changed: () => changed(s), timing: timing.lane, moveWindowMs: timing.moveWindowMs, gated,
+      changed: () => changed(s), timing: timing.lane, moveWindowMs: timing.moveWindowMs, gated, settled: (delivery) => fates.keep(delivery),
     });
   }
 
@@ -961,6 +967,10 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (!strings(capabilities?.ops).includes(op)) return refused('unsupported', `not in this session’s sminos${typeof capabilities?.sminos === 'string' ? ` (${capabilities.sminos})` : ''}`);
     return s;
   }
+
+  /** RW6: what was pressed in a conversation the session has left since (a /clear, another resumed in it) goes into no other. */
+  const strays = (s: Session, conversation: string | undefined): boolean => conversation !== undefined && conversation !== s.engine && !s.continues.includes(conversation);
+  const CLEARED = ['cleared', 'the conversation was cleared'] as const;
 
   function resultOf(posted: PostResult): ControlResult {
     if (posted.kind === 'lost') return { state: 'unknown', why: posted.why ?? 'gone' };
@@ -1139,6 +1149,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         s.follow?.heldChanged();
       }
       if (s && s.engine === hold.engineSessionId) {
+        s.continues = hold.continuedFrom ?? s.continues;
         if (holder !== s.holder) {
           s.holder = holder; // another process holds it now: its bridge is another child
           void probe(s);
@@ -1146,6 +1157,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         return;
       }
       if (s && hold.continuedFrom?.includes(s.engine) === true) {
+        s.continues = hold.continuedFrom;
         repoint(s, hold.engineSessionId!, holder); // board 940: the same conversation, continued under a new id
         return;
       }
@@ -1186,24 +1198,29 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       if (s && w) endWatch(s, w, null);
     },
     read,
-    async send(appId, text) {
+    async send(appId, text, conversation) {
       if (text.startsWith('/')) return { key: null, state: 'refused', reason: 'a slash command goes as a command, not as words', code: 'bad-args' };
       const s = liveFor(appId, 'deliver');
       if (!('appId' in s)) return { key: null, state: 'refused', reason: s.state === 'refused' ? s.message : NO_BRIDGE, code: s.state === 'refused' ? s.code : 'no-bridge' };
+      if (strays(s, conversation)) return { key: null, state: 'refused', reason: CLEARED[1], code: CLEARED[0] };
       return s.lane.send(text);
     },
     interrupt,
     answer,
     model,
-    command: (appId, name, args) => control(appId, 'command', { name, args }),
+    async command(appId, name, args, conversation) {
+      const s = sessions.get(appId);
+      return s !== undefined && strays(s, conversation) ? refused(...CLEARED) : control(appId, 'command', { name, args });
+    },
     btw: (appId, prompt) => control(appId, 'btw', { prompt }),
     compact: (appId, instructions) => control(appId, 'compact', instructions === undefined ? {} : { instructions }),
     stopAgent: (appId, agentId) => control(appId, 'stop-agent', { agentId }),
     tell: (appId, agentId, text) => control(appId, 'tell', { agentId, text }),
     stopTask,
-    async media(appId, files) {
+    async media(appId, files, conversation) {
       const s = liveFor(appId, 'media');
       if (!('appId' in s)) return s;
+      if (strays(s, conversation)) return refused(...CLEARED);
       const given = record(record(record(s.status?.capabilities)?.controls)?.media);
       if (given?.available !== true) return refused('unsupported', typeof given?.reason === 'string' ? given.reason : 'this session’s bridge takes no images or PDFs');
       git ??= createGitRunner();
@@ -1214,6 +1231,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    fate: (key) => fates.of(key, [...sessions.values()].flatMap((s) => [...(s.previous?.entries() ?? []), ...s.lane.entries()])),
     accepted(engineSessionId, request) {
       for (const s of sessions.values()) if (s.engine === engineSessionId && !s.gone && s.bridge?.bridge === 'live') tellAccepted(s.appId, request);
     },
@@ -1252,17 +1270,18 @@ export function registerLaneA(driver: LaneADriver, register: Register): void {
   register('laneA.unwatch', ({ appSessionId, watch }) => driver.unwatch(id(appSessionId), watch));
   register('laneA.catalog', ({ appSessionId }) => driver.catalog(id(appSessionId)));
   register('laneA.read', ({ appSessionId, kind, args }) => driver.read(id(appSessionId), kind, args));
-  register('laneA.send', ({ appSessionId, text }) => driver.send(id(appSessionId), text));
+  register('laneA.send', ({ appSessionId, text, conversation }) => driver.send(id(appSessionId), text, conversation));
   register('laneA.interrupt', ({ appSessionId, presented }) => driver.interrupt(id(appSessionId), presented));
   register('laneA.answer', ({ appSessionId, request, answer, presented }) => driver.answer(id(appSessionId), request, answer as RequestAnswer, presented)); // validated: the schema's output;
   register('laneA.model', ({ appSessionId, model, effort }) => driver.model(id(appSessionId), { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }));
-  register('laneA.command', ({ appSessionId, name, args }) => driver.command(id(appSessionId), name, args));
+  register('laneA.command', ({ appSessionId, name, args, conversation }) => driver.command(id(appSessionId), name, args, conversation));
   register('laneA.btw', ({ appSessionId, prompt }) => driver.btw(id(appSessionId), prompt));
   register('laneA.compact', ({ appSessionId, instructions }) => driver.compact(id(appSessionId), instructions));
   register('laneA.stopAgent', ({ appSessionId, agentId }) => driver.stopAgent(id(appSessionId), agentId));
   register('laneA.tell', ({ appSessionId, agentId, text }) => driver.tell(id(appSessionId), agentId, text));
   register('laneA.stopTask', ({ appSessionId, taskId }) => driver.stopTask(id(appSessionId), taskId));
-  register('laneA.media', ({ appSessionId, files }) => driver.media(id(appSessionId), files));
+  register('laneA.media', ({ appSessionId, files, conversation }) => driver.media(id(appSessionId), files, conversation));
+  register('laneA.fate', ({ key }) => driver.fate(key)); // RW6: main's question of its own message
   register('laneA.accepted', ({ session, request }) => driver.accepted(session, request)); // UC-1: this machine's endpoint's word
 }
 

@@ -3,7 +3,7 @@
 // (M5), none otherwise, which stays read-only.
 import { act, render, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { item, record, remoteRow, T0 } from '../../../../../test/support/builders';
@@ -217,6 +217,7 @@ describe('a session the member can read but not talk to', () => {
     const refused = fakeClient();
     const sent = sendToSession(LANE_B, 'hi', { origin: 'reply' }, refused.client);
     const settled = expect(sent).rejects.toThrow('nope');
+    await vi.waitFor(() => expect(refused.pending('session.send')).toBe(1));
     await refused.fail('session.send', 'nope');
     await settled;
     expect(useReader.getState().sent.size + useReader.getState().queued.size).toBe(0);
@@ -261,7 +262,8 @@ describe('a caller outside the pane', () => {
     const fake = fakeClient();
     expect(sessionControls(APP, fake.client)).toBeNull();
     expect(await sendToSession(APP, 'hi', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: 'Held by terminal · 4242' });
-    expect(fake.calls).toEqual([]);
+    expect(fake.calls.filter((call) => !call.startsWith('invoke intent.'))).toEqual([]);
+    expect(fake.intents.intents.size, 'no line of it').toBe(0); // RW6
   });
 
   it('answers, asks, compacts and stops through the port, each refused in the holder’s words when a job holds the session', async () => {

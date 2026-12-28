@@ -399,7 +399,7 @@ describe('a Stop bound to what the window showed', () => {
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     l.link.onAct = settleWith(STOPPED);
     expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), requires: BOUND }]);
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), atOnce: true, requires: BOUND }]);
   });
 
   it('refuses, nothing sent, a Stop pressed while no turn was open: no turn to bind it to, and never "whatever runs now"', async () => {
@@ -420,12 +420,22 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('refuses a Stop and an answer at once while no channel is there, so the button is there to press again', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.lose();
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('says the same of one that waited for a channel whose endpoint, once reconnected, does not take it: one act, no unbound retry', async () => {
     const l = boundLab();
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
-    l.link.lose(); // no channel current: the act waits under the link's hold, its `requires` judged where it goes
     l.link.onAct = (act) => {
+      l.link.lose(); // its channel drops as it is pressed: the act waits under the link's hold, its `requires` judged where it goes
       l.link.relink(['rl2.executor.machine']); // the next channel's endpoint is older (a rollback)
       act.settle(act.request.requires !== undefined && !l.link.peers.includes(act.request.requires) ? { state: 'refused', reason: 'not-offered' } : STOPPED); // as the act table judges it
     };
@@ -845,14 +855,6 @@ describe('the checkout and the spawn (M4)', () => {
     expect(Buffer.concat(args.map((a) => Buffer.from(a.files[0].bytes, 'base64'))).equals(bytes)).toBe(true);
     expect(args.map((a) => Buffer.from(a.files[0].bytes, 'base64').length)).toEqual([2 * MiB, 2 * MiB, MiB]);
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
-    // RW6: a message sent as its files land was pressed before they went, so no copy of it follows by itself; a later one is its own press
-    await live(l);
-    l.link.onAct = settleWith({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
-    await l.cmd('session.send', { appSessionId: APP, content: '@spec.pdf' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBe(0);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await l.cmd('session.send', { appSessionId: APP, content: 'and this' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBeGreaterThan(0);
   });
 
   it('ends an upload at a part the machine refused, sending no part after it, and runs one upload at a time per session', async () => {
@@ -1830,6 +1832,17 @@ describe('a remote answer to the presented request', () => {
       return { ok: true, output: { event: permission } };
     });
     expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('refuses the answer at once when its channel goes while the request is read, and makes no act on the next one', async () => {
+    const l = await open();
+    l.link.answers.set('session.pendingRequest', () => {
+      l.link.lose();
+      l.link.relink();
+      return { ok: true, output: { event: permission } }; // asked again on the next channel, as the link does
+    });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
     expect(l.link.acts).toEqual([]);
   });
 

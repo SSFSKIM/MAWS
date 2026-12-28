@@ -29,6 +29,7 @@ import { app, type MessageBoxOptions } from 'electron';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import type { SpineView } from '@shared/spine/view';
+import type { Unkept } from '../intents/book'; // RW6
 
 // C12 start
 export type QuitAnswer = 'quit' | 'cancel' | 'save_all' /* E5 */;
@@ -171,6 +172,29 @@ export interface QuitGuardDeps {
   // answers gave by path for the files not saved
   saveAll(): Promise<ReadonlyMap<string, string>>;
   // E5 end
+  /** RW6: what a quit now would lose of the person's words; none asked about without it. */
+  words?(): Promise<Unkept>;
+  /** Whether the person lets them go. */
+  askWords?(lost: Unkept): Promise<boolean>;
+}
+
+/** RW6: how long a quit waits for messages just pressed to end: most are a moment from it, and then nothing is asked. */
+export const WORDS_CALM_MS = 1_000;
+
+/** RW6: the question before a quit that would lose words, for they are in this process's or a window's memory alone. */
+export async function askToLoseWords(lost: Unkept, deps: { env: Record<string, string | undefined>; show(options: MessageBoxOptions): Promise<{ response: number }> }): Promise<boolean> {
+  const { messages, drafts } = lost;
+  const said = [
+    messages > 0 ? `${plural(messages, 'message isn’t', 'messages aren’t')} in ${messages === 1 ? 'its' : 'their'} conversation yet, and the words are saved nowhere else.` : null,
+    drafts > 0 ? `${plural(drafts, 'draft was', 'drafts were')} also changed on another device, and what you typed here is saved nowhere else.` : null,
+  ].filter((line): line is string => line !== null);
+  if (deps.env.MAWS_E2E === '1') {
+    const quits = deps.env.MAWS_E2E_QUIT_ANSWER !== 'cancel';
+    console.error(`quit-guard: ${messages} messages and ${drafts} drafts would lose their words, auto-answered ${quits ? 'quit' : 'cancel'}`);
+    return quits;
+  }
+  const { response } = await deps.show({ type: 'warning', buttons: ['Quit anyway', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Quitting now loses words you wrote', detail: said.join('\n') });
+  return response === 0;
 }
 
 // The banner's surface (`layout.quitWait`, `layout.quitWaitAnswer`). P5 O15 M2: no quit waits any more, so there is
@@ -192,6 +216,14 @@ export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engine
     quitting = true;
     app.quit();
   };
+  // RW6: the files are settled: the words a quit would lose are asked about last
+  const leave = async () => {
+    const lost = await deps.words?.().catch((error: unknown) => {
+      console.error('[quit-guard] what a quit would lose could not be read', error);
+      return undefined;
+    });
+    if (lost === undefined || lost.messages + lost.drafts === 0 || (await deps.askWords?.(lost).catch(() => false))) quit();
+  };
 
   app.on('before-quit', (event) => {
     if (quitting) return;
@@ -211,13 +243,13 @@ export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engine
         let reasons: ReadonlyMap<string, string> = new Map();
         for (let files = first.unsavedFiles, round = 0; ; files = (await report()).unsavedFiles, round += 1) {
           if (quitting) return;
-          if (files.length === 0) return quit();
+          if (files.length === 0) return leave();
           const answer = await deps.ask(files, { round, reasons }).catch((error: unknown) => {
             console.error('[quit-guard] the quit question failed; treating it as Cancel', error);
             return 'cancel' as const;
           });
           if (quitting) return; // the banner's Quit now answered first
-          if (answer === 'quit') return quit();
+          if (answer === 'quit') return leave();
           if (answer !== 'save_all') return; // Cancel keeps the app
           // E5: a Save all that fails ends the flight as Cancel does, as a failed question does
           const saved = await deps.saveAll().catch((error: unknown) => {

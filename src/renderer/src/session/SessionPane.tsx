@@ -42,6 +42,7 @@ import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { useSetup } from '../sessions/store';
 import { QuietSpinner } from '../ui/spinner';
 import { LOADING_SESSION } from './copy';
+import { IntentLines } from '../intents/IntentLines';
 import { HolderNotice } from './HolderNotice';
 import { useSessionControls } from './controls/controls-for'; // P5 O9 M4
 import { SessionTabNotes } from '../sessions/SessionDialogs'; // C10
@@ -204,12 +205,16 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
             // as it stands above the composer's prompt, since nothing mounted in the composer is drawn here
             <>
               <ViewSwitch appSessionId={id} />
+              <IntentLines appSessionId={id} boxless /* RW6: as above the composer */ />
               <HolderNotice appSessionId={id} holder={holder} reason={bridgeReason} />
             </>
           ) : thread === 'ended' ? (
-            <p role="status" data-thread-standing="ended" className="m-0 py-2 text-center text-ui text-fg-muted">
-              {STANDING_COPY.ended}
-            </p>
+            <>
+              <IntentLines appSessionId={id} boxless resend={null} />
+              <p role="status" data-thread-standing="ended" className="m-0 py-2 text-center text-ui text-fg-muted">
+                {STANDING_COPY.ended}
+              </p>
+            </>
           ) : (
             <>
               {thread === 'stopped' && (

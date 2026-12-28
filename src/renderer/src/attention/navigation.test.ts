@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId, RequestId } from '@shared/graph/ids';
@@ -16,7 +16,7 @@ import { useLayout } from '../stores/layout';
 import { surfaceTabs } from '../panel/surface-model';
 import { activeTab } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
-import { registerFocusTarget, resetComposerStore, useComposerStore } from '../stores/composer';
+import { resetComposerStore } from '../stores/composer';
 import { hideSideChild, showSideChild } from '../side/store';
 import { hideCardThread, showCardThread, showPeerThread } from '../side/card/store'; // P2-E1; Peers M3
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
@@ -172,27 +172,6 @@ describe('a navigation queued while no page could hear it (attention.pendingNavi
     const appSessionId = idOf('Quota reset recovery');
     await late.reply('attention.pendingNavigate', { navigate: { appSessionId, attentionId: at('att-q'), source: 'notification' } });
     expect(active()).toBe(`session:${appSessionId}`);
-  });
-});
-
-describe('failed notification actions', () => {
-  it('retains an unsent reply after dismissing its error and adds it to the restored draft without replacing it', async () => {
-    const appSessionId = idOf('Charter + research');
-    fake.event('attention.notified', { appSessionId, attentionId: null, delivery: 'in-app', at: '2026-10-23T00:00:00Z', error: 'Session unavailable', reply: 'Continue with the next task' });
-    const [notice] = useNotices.getState().notices;
-    expect(notice).toMatchObject({ level: 'danger', text: expect.stringContaining('Session unavailable') });
-    useNotices.getState().dismiss(notice.id);
-    expect(useComposerStore.getState().attachmentQueue.get(appSessionId)).toEqual([{ files: [], text: 'Continue with the next task' }]);
-    let draft = 'Existing draft';
-    const off = registerFocusTarget(appSessionId, {
-      focusEditor() {}, focusFrame() {}, attachFiles: async () => true,
-      insertText: (text, options) => { draft += `${options?.separated ? ' ' : ''}${text}`; },
-    });
-    try {
-      await vi.waitFor(() => expect(draft).toBe('Existing draft Continue with the next task'));
-      expect(useComposerStore.getState().attachmentQueue.has(appSessionId)).toBe(false);
-      expect(useComposerStore.getState().prefills.has(appSessionId)).toBe(false);
-    } finally { off(); }
   });
 });
 

@@ -249,7 +249,9 @@ export const commands = {
     output: LaneAReadOutputSchema,
     owner: 'machine',
   },
-  'laneA.send': { input: input({ text: z.string().min(1) }), output: LaneASendOutputSchema, owner: 'machine' }, // a `/` text is refused: commands go as laneA.command
+  // RW6: `conversation`, for these a person's message goes as: the engine session they were pressed in. The driver takes them
+  // into that conversation and what provably continues it alone, else refuses them `cleared`.
+  'laneA.send': { input: input({ text: z.string().min(1), conversation: z.string().optional() }), output: LaneASendOutputSchema, owner: 'machine' }, // a `/` text is refused: commands go as laneA.command
   // RW6: `presented`, for this and an answer: absent from an older window, whose act is checked by its launch and request alone
   'laneA.interrupt': { input: input({ presented: LaneAPresentedStopSchema.optional() }), output: ControlResultSchema, owner: 'machine' },
   'laneA.answer': { input: input({ request: z.string().min(1), answer: RequestAnswerSchema, presented: LaneAPresentedAnswerSchema.optional() }), output: LaneAAnswerOutputSchema, owner: 'machine' },
@@ -258,7 +260,7 @@ export const commands = {
     output: ControlResultSchema,
     owner: 'machine',
   },
-  'laneA.command': { input: input({ name: z.string().min(1), args: z.string() }), output: ControlResultSchema, owner: 'machine' },
+  'laneA.command': { input: input({ name: z.string().min(1), args: z.string(), conversation: z.string().optional() }), output: ControlResultSchema, owner: 'machine' },
   'laneA.btw': { input: input({ prompt: z.string().min(1) }), output: ControlResultSchema, owner: 'machine' },
   'laneA.compact': { input: input({ instructions: z.string().optional() }), output: ControlResultSchema, owner: 'machine' },
   'laneA.stopAgent': { input: input({ agentId: z.string().min(1) }), output: ControlResultSchema, owner: 'machine' },
@@ -266,12 +268,15 @@ export const commands = {
   'laneA.stopTask': { input: input({ taskId: z.string().min(1) }), output: ControlResultSchema, owner: 'machine' },
   // M7: 1 to 4 images or PDFs, saved by main and handed to the bridge's `media` op; `result.upload` names the `op` messages
   // that follow each file's state (`op: 'media'`, `id` the upload).
-  'laneA.media': { input: input({ files: z.array(LaneAMediaFileSchema).min(1).max(4) }), output: ControlResultSchema, owner: 'machine' },
+  'laneA.media': { input: input({ files: z.array(LaneAMediaFileSchema).min(1).max(4), conversation: z.string().optional() }), output: ControlResultSchema, owner: 'machine' },
   // UX wave U1a (UC-1, Interfaces §B): this machine's endpoint telling its own spine that sminos took an answer to
   // `request` (a `sminos.answer` or `sminos.decide` it handed down, whose result said `done`), so the lane A list hides
   // it before the bridge's settlement. `session`: the engine's session id, bare, as the act's digest names it; no app
   // session address, since the command crosses no link (a row of no offer: a caller on another machine cannot send it).
   'laneA.accepted': { input: z.strictObject({ session: z.string().min(1), request: z.string().min(1) }), output: z.void(), owner: 'machine' },
+  // RW6: what this machine's driver knows of a send of its own by its key, followed to the key it was sent again under
+  // (`resentAs`), for a day after its end; null: nothing (this daemon started since, or it was longer ago). Main-only
+  'laneA.fate': { input: z.strictObject({ key: DeliveryKeySchema }), output: LaneADeliverySchema.nullable(), owner: 'machine' },
 } as const satisfies Record<`laneA.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 const watchEvent = <S extends z.ZodRawShape>(shape: S) => z.strictObject({ ...session, watch: z.string(), ...shape });

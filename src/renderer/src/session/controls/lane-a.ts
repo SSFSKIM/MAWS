@@ -8,7 +8,7 @@
 //
 // - Send is the bridge's `deliver` in either turn state (main's delivery lane); a `/` text goes by its slash route, run
 //   through `laneA.command` when the bridge's catalog says it runs, refused with the route's reason otherwise. A send
-//   whose fate `laneA.send` could not name yet is handed to the pending-send strip by its key (`unconfirmed`).
+//   whose fate `laneA.send` could not name is `unconfirmed`: its line says where it is (RW6, `../../intents/`).
 // - M7: a send's image and document blocks go first, as `laneA.media`'s files under the composer's names (main saves them
 //   and hands them to the bridge's `media` op), its text after them as the words; the upload's states are followed into
 //   the composer's upload strip (`lane-a/uploads.ts`). Nothing goes unless all of it can: the count, a `/` text, media's
@@ -52,7 +52,8 @@ import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortA
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
-import { mayHaveArrivedHere, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { mayHaveArrivedHere, postMessage, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import type { Press } from '../../intents/press'; // RW6
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
 import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
@@ -62,7 +63,7 @@ import { watchLaneA } from '../../lane-a/watches';
 import { branchLabel } from '../../sessions/branch-label';
 import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
-import { holdPendingSend, laneAModelsOf, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
+import { laneAModelsOf, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader';
 import { pastWindow, RACE } from '../../lane-a/race';
@@ -370,7 +371,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
   }
 
   // A `/` text by its slash route: run when the bridge's catalog says it runs, its outcome announced from its op.
-  async function slashSend(text: string): Promise<HumanPromptResult> {
+  async function slashSend(text: string, press?: Press): Promise<HumanPromptResult> {
     if (moving && live !== null) return { disposition: 'refused', started: false, reason: live }; // board 940: a command waits for the successor's bridge
     const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
     if (!typed) return { disposition: 'refused', started: false, reason: LANE_A_WORDS.widget };
@@ -379,7 +380,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     if (route.kind === 'unavailable') return { disposition: 'refused', started: false, reason: route.reason };
     if (route.kind === 'widget') return { disposition: 'refused', started: false, reason: `Use the ${route.name} control` };
     const release = holdWatch();
-    const result = await control(client.invoke('laneA.command', { appSessionId, name, args: args.trim() })).finally(release);
+    const result = await control(postMessage(client, press, 'laneA.command', { appSessionId, name, args: args.trim() })).finally(release);
     if (result.state === 'refused') return { disposition: 'refused', started: false, reason: result.message };
     if (result.state === 'unknown') return { disposition: 'refused', started: false, reason: LANE_A_WORDS.unknownCommand };
     const id = (result.result as { id?: unknown } | null | undefined)?.id;
@@ -465,18 +466,21 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         if (text.trimStart().startsWith('/')) return refuse(LANE_A_WORDS.commandWithFiles);
         const media = capability('media');
         if (!media.available) return refuse(media.reason);
+        // RW6: from here something of it is in the session, so it can no longer be taken back
+        if (options.press !== undefined && !(await options.press.start())) return { disposition: 'refused', started: false };
         const release = holdWatch(); // the upload's states are followed from its op messages
-        const uploaded = await control(client.invoke('laneA.media', { appSessionId, files })).finally(release);
+        const uploaded = await control(client.invoke('laneA.media', { appSessionId, files, ...(options.press?.conversation != null && { conversation: options.press.conversation }) })).finally(release);
         if (uploaded.state === 'refused') return refuse(sentence(uploaded.message));
-        if (uploaded.state === 'unknown') return refuse(LANE_A_WORDS.unknownMedia);
+        if (uploaded.state === 'unknown') return { ...refuse(LANE_A_WORDS.unknownMedia), unsure: true };
         const upload = (uploaded.result as { upload?: unknown } | null | undefined)?.upload;
         if (typeof upload === 'string') followUpload(appSessionId, upload, files.map((f) => f.name), client);
         if (!words) return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false };
+        options.press?.left(text);
       }
-      if (text.trimStart().startsWith('/')) return slashSend(text);
-      const result = await client.invoke('laneA.send', { appSessionId, text });
+      if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
+      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text });
       if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
-      if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error }); // the composer shows the error with its Retry, as lane B's host error
+      if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error });
       const out = result.value;
       if (out.state === 'entered') return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false, ...(out.uuid !== undefined && { messageUuid: out.uuid as MessageUuid }) };
       if (out.state === 'refused') {
@@ -485,9 +489,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         const reason = out.reason ?? 'The session did not take the message';
         return refuse(files.length > 0 ? LANE_A_WORDS.wordsAfterFiles(reason) : reason);
       }
-      if (out.key === null) return { disposition: 'unconfirmed', started: false };
-      holdPendingSend(appSessionId, out.key, text); // its fate arrives in the state's deliveries
-      return { disposition: 'unconfirmed', started: false, pendingKey: out.key }; // UX wave U5a: the pending send's key
+      return { disposition: 'unconfirmed', started: false }; // its line says where it is
     },
     // The bridge holds no MAWS queue, so Stop and Esc both interrupt.
     async interrupt() {

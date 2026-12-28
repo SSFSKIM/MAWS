@@ -76,7 +76,7 @@ Thirty sessions seen cost main 20 MB. The numbers come from what sessions weigh 
 
 ## How it works
 
-- **`session.opened` has `lastKnown`** (wire 3.113). Main answers a window's `session.open` from what it kept at once and says so; what came since follows as a *missed* telling, by delivery 3's rule, and the cursor is the stream's own.
+- **`session.opened` has `lastKnown`** (wire 3.114). Main answers a window's `session.open` from what it kept at once and says so; what came since follows as a *missed* telling, by delivery 3's rule, and the cursor is the stream's own.
 - **The view says `kept`** (RW4's record of a remote view) from the return until the ready mark. One reason closes everything that acts on the session, in main and in the window: `keptWords` in `src/shared/machine/view-words.ts`, read by both lanes.
 - **Status, queue, requests and activity are not kept.** Only the machine can say them. The window draws a kept transcript at rest.
 - **A terminal session** has no cursor that outlives a subscription: sminos gives a snapshot again. The kept rows are given as a snapshot that says `kept`, then the machine's own is merged into them by row. Nothing changed in sminos.

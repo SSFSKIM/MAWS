@@ -32,7 +32,7 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: electron.app, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle: vi.fn() } })); // C12: the sessions feed's imports
 
 const { fakeSpineView } = await import('../../../test/support/fake-spine-view');
-const { askToQuit, busyReport, installQuitGuard, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
+const { askToLoseWords, askToQuit, busyReport, installQuitGuard, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const FIRST = { round: 0, reasons: new Map() }; // E5: a flight's first question, no Save all before it
@@ -334,3 +334,33 @@ describe('the unsaved files each window pushes', () => {
   });
 });
 // E5 end
+
+// RW6: words the app alone holds go with it, so a quit asks; Cancel keeps the app and them
+describe('words a quit would lose', () => {
+  const none = { messages: 0, drafts: 0 };
+
+  it('are asked about last, once the files are settled, and not at all when there are none', async () => {
+    let lost = { messages: 1, drafts: 0 };
+    const order: string[] = [];
+    const askWords = vi.fn(async () => (order.push('words'), false));
+    guard(modelWith([]), { unsavedFiles: () => ['/r/a.ts'], ask: async () => (order.push('files'), 'quit' as const), words: async () => lost, askWords });
+    electron.app.attempt();
+    await settle();
+    expect(order).toEqual(['files', 'words']);
+    expect(electron.app.quits, 'Cancel').toBe(0);
+    lost = none;
+    electron.app.attempt();
+    await settle();
+    expect(askWords).toHaveBeenCalledTimes(1);
+    expect(electron.app.quits).toBe(1);
+  });
+
+  it('are named by what they are, Cancel the button a stray Return presses', async () => {
+    const show = vi.fn<(options: unknown) => Promise<{ response: number }>>(async () => ({ response: 0 }));
+    expect(await askToLoseWords({ messages: 1, drafts: 2 }, { env: {}, show })).toBe(true);
+    expect(show.mock.calls[0]![0]).toMatchObject({
+      buttons: ['Quit anyway', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Quitting now loses words you wrote',
+      detail: '1 message isn’t in its conversation yet, and the words are saved nowhere else.\n2 drafts were also changed on another device, and what you typed here is saved nowhere else.',
+    });
+  });
+});

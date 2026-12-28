@@ -122,9 +122,10 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
 // RW1: a failure keeps, beside its answer, the event the answer was given on (`presented`), so a Retry sends the two as they
 // were: an item's id names its request alone, and a replacement under the same request id must never take the old answer.
 // RW6: `unsure`, nobody could say whether it arrived; its Retry stands, a request being answered once whoever asks.
+// `recovered`: an answer this page does not hold, so there is none to retry; the person answers again.
 export type Delivery =
   | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
-  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; unsure?: true }
+  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; unsure?: true; recovered?: true }
   | { phase: 'unconfirmed'; detail: string };
 export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
 /** RW1: main's refusal for a bound remote answer whose result it could not resolve: it may or may not have been applied. */
