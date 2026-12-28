@@ -76,6 +76,11 @@ async function keepArrivals(page: Page, machine: MachineRef, app: string): Promi
     window.maws.on('session.eventBatch', (batch, from) => {
       if (from === on && (batch as { appSessionId?: string }).appSessionId === id) kept.push(performance.timeOrigin + performance.now());
     });
+    // RW5: a launch, and what came of it while the link was down, is told in one rather than event by event
+    window.maws.on('session.opened', (told, from) => {
+      const { appSessionId, opening } = told as { appSessionId?: string; opening?: unknown };
+      if (from === on && appSessionId === id && opening != null) kept.push(performance.timeOrigin + performance.now());
+    });
   }, [machine, app] as const);
 }
 const arrivals = (page: Page) => page.evaluate(() => (window as unknown as { __arrivals: number[] }).__arrivals);
@@ -391,6 +396,11 @@ async function keepLastEvents(page: Page, machine: MachineRef): Promise<void> {
       const { appSessionId, events } = batch as { appSessionId?: string; events?: { id?: unknown }[] };
       if (from !== on || typeof appSessionId !== 'string') return;
       for (const { id } of events ?? []) if (typeof id === 'string' && id.startsWith(`${appSessionId}:`) && /:\d+:\d+$/.test(id)) last[appSessionId] = id;
+    });
+    // RW5: a launch told in one says where it ends
+    window.maws.on('session.opened', (told, from) => {
+      const { appSessionId, opening } = told as { appSessionId?: string; opening?: { launchId: string; lastSeq: number; lastIdx?: number } | null };
+      if (from === on && typeof appSessionId === 'string' && opening != null) last[appSessionId] = `${appSessionId}:${opening.launchId}:${opening.lastSeq}:${opening.lastIdx}`;
     });
   }, machine);
 }
