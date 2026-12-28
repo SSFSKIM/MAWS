@@ -22,7 +22,7 @@ On disk these records are apart from delivery 3's in the same file (`waiting`), 
 - the last word X gave on the session's standing, in this run of the app, was "yours alone", with a mark, and that a message may wait for it (`waits`, below). A null X itself said takes the offer away; X going out of reach doesn't;
 - the Keychain works (asked once, in the background, when such a line first stands).
 
-Send in the composer was closed once X had been out of reach for a minute. It is open now for a message: the line is where the person decides.
+Send in the composer was closed once X had been out of reach for a minute. It is open now for a message that can wait: the line is where the person decides. For anything else (a command, a file) it stays closed, and Enter says why. A terminal session's Send opens so from the moment the link is lost, since nothing else takes its words.
 
 ### Going, for an app session
 
@@ -116,6 +116,8 @@ Nothing goes away by age: a message that came back is kept until the person deci
 | words not readable | A message from Oct 6, 2:05 PM | Cancel, or Dismiss |
 
 A surface with no box has Dismiss for Edit, as before.
+
+**From outside.** A session with a message that came back and isn't decided carries the mark that a session needing the person has, wherever its row, its tab, its hover card or Open conversation draws one, with the words "Message not sent". It goes when the person sends, edits or dismisses the message. A request or an error of the session itself is shown first. It is this Mac's knowledge alone: the session doesn't move to Needs attention, no count changes, and no other machine hears of it.
 
 ### What it can't do
 
