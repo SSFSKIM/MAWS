@@ -1387,8 +1387,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** RW5: the newest of what an opening leaves light: a window's step of it, unless it asks for less. */
-  const recentContent = (link: RemoteLink, app: string, maxBytes = CONTENT_STEP): (() => Promise<CommandResult<CommandName>>) =>
-    askOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
+  function recentContent(link: RemoteLink, app: string, maxBytes = CONTENT_STEP): () => Promise<CommandResult<CommandName>> { // hoisted: a session shown as this adapter is made opens before this line
+    return askOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
+  }
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below

@@ -460,7 +460,7 @@ describe('a stored draft that is a message’s words', () => {
   it('is no draft again when a save over it fails', async () => {
     kept = draft('sent already');
     fake.intents.add({ id: ONE, to: REMOTE, stands: 'unknown', text: 'sent already', draft: kept.updatedAt });
-    const port = portOf(fake);
+    const port: DraftPort = portOf(fake);
     port.took?.((await port.load()) as Draft | null);
     void port.save(draft('typed since'));
     await flush();

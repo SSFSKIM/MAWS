@@ -84,7 +84,7 @@ describe('renderer ipc client', () => {
     // main lowers the session itself, the guard may hold it back, a refusal is heard as the command's own
     it('sends a message by its record as the command it names: guarded, its refusal heard, its answer checked and lifted as that command’s', async () => {
       const ID = '00000000-0000-4000-8000-000000000001';
-      const asked = { id: ID, name: 'session.send' as const, input: { appSessionId: B, content: 'hi' } };
+      const asked = { id: ID, press: 1, name: 'session.send' as const, input: { appSessionId: B, content: 'hi' } };
       const sent = { messageUuid: null, disposition: 'sent', queueId: 'q-1' };
       const { bridge } = fakeBridge({ ok: true, value: { ok: true, value: sent } });
       expect(await createClient(() => bridge).invoke('intent.send', asked)).toEqual({ ok: true, value: { ok: true, value: sent } });
