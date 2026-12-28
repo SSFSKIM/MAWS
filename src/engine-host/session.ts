@@ -321,6 +321,7 @@ export class EngineSession {
   private hooksBeforeAnswer: Set<string> | null = null; // null until the first hook frame
   private hookBoundMs = SESSION_START_HOOK_MS; // debt wave 6: the launch's configured bound once read
   private initFailed = false;
+  private lostHost = false; // host_lost ends with a synthetic SIGKILL, not an observed fault
   private exitCause: ExitCause | null = null; // P5 O16 M3b (D58a): the adopted re-initialize's failure, carried by the end
   // P5 O16 M3c fix wave 1: the originating request events the adoption's fold read, by request id (it tells none), so a
   // restored broker item's request is still known to `session.pendingRequest` (lane B's digest check, its presentation)
@@ -949,6 +950,7 @@ export class EngineSession {
       }
     } else if (this.stopReason === null || this.stopReason === 'budget' || this.stopReason === 'idle') {
       this.stopReason = reason;
+      if (reason === 'stop') this.point?.stopped('stopped');
       this.release = null;
     }
     if (!this.transport) {
@@ -2410,6 +2412,7 @@ export class EngineSession {
         return;
       // P5 O16 M2: the session host died with the process's pipes; the transport has ended the stream and the process
       case 'host_lost':
+        this.lostHost = true;
         this.record('meta', { event: 'transport_error', message: problem.message, code: 'host_lost' });
         return;
       // D45: a reconnect to a live host, or an adoption (M3), found output gone from its ring: the gap is journaled, the
@@ -2780,6 +2783,9 @@ export class EngineSession {
     if (this.processState === 'exited') return;
     if (this.frozen) return; // P5 O16 M3b: an exit after the freeze is the successor's to read and journal
     this.heard(); // C3 corrective: the bound ends with the process
+    // A machine shutting down can signal the engine before either host. Only a fault we witnessed rules out a wake.
+    if (this.stopReason === null && !this.lostHost && (exit.signal !== null ? !['SIGHUP', 'SIGINT', 'SIGTERM'].includes(exit.signal)
+      : exit.code !== null && ![0, 129, 130, 143].includes(exit.code))) this.point?.stopped('fault');
     if (this.point !== null) this.storeWrite(this.point.end(), 'where the conversation stands'); // RW6: as the process left it, before the exit row closes its turn
     // P5 O16 M3: an adopted process answered its first initialize long ago; an exit before the re-initialize is no init failure
     if (!this.handshakeDone && !this.initFailed && this.stopReason === null && !this.opts.adopted) this.writeInitFailed('the process exited before answering initialize', 'exited');

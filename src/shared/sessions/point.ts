@@ -16,6 +16,7 @@
 //   shows it may not have seen the change.
 // sminos reads a terminal's by the same rules (`sminos_point.py`); the two are never compared with each other.
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import * as z from 'zod';
 
@@ -55,6 +56,8 @@ export const PointFileSchema = z.object({
   version: z.literal(1),
   launch: z.string(),
   open: z.boolean(),
+  // A closed file survives a host handover or shutdown without an exit. Only an observed fault or Stop takes rest back.
+  left: z.enum(['rest', 'stopped', 'fault']).optional(),
   began: z.boolean(),
   read: z.object({ session: z.string(), name: z.string(), file: z.string(), offset: z.number().int().nonnegative(), tail: z.string(), last: z.string(), cut: z.boolean(), moved: z.string() }),
 });
@@ -201,6 +204,16 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
     return null;
   } finally {
     await handle.close().catch(() => {});
+  }
+}
+
+// A last look, without yielding, before a launch or write. A partial line is not a read to the end.
+export function stillAtEnd(path: string, read: PointRead): boolean {
+  try {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat === undefined ? read.file === '' : read.file === `${stat.dev}:${stat.ino}` && read.offset === stat.size;
+  } catch {
+    return false;
   }
 }
 
