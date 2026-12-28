@@ -15,7 +15,7 @@ export const runFile = z.strictObject({
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
-  rehearsal: z.literal(true).optional(), // both halves on one hosted Mac, for the harness alone: no load rule, a few cells, one round
+  rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of the cells this names
 });
 export type RunFile = z.infer<typeof runFile>;
 

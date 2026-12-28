@@ -181,8 +181,10 @@ export async function commandGate(n: Native, s: Subject, command: string, mode: 
       const answer = await handler(event, input, ...args);
       if (mode === 'lose') await ready;
       gate.returned = true;
-      gate.admitted = answer.ok && (command === 'answer' ? answer.value?.outcome === 'delivered' :
-        command === 'send' ? answer.value?.disposition === 'sent' : true);
+      // main's record answers with the command's own result inside its own
+      const result = message && answer.ok ? answer.value as unknown as Response : answer;
+      gate.admitted = result.ok && (command === 'answer' ? result.value?.outcome === 'delivered' :
+        command === 'send' ? result.value?.disposition === 'sent' : true);
       return answer;
     });
   }, { command, id: s.id, address:s.address, mode });

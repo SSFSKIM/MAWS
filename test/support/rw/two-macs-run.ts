@@ -48,7 +48,8 @@ async function run(dir: string, minutes: number, keys: boolean): Promise<number>
   for (const logs of ['logs', ...(rehearsal ? ['alone/logs'] : [])]) mkdirSync(join(out, logs), { recursive: true, mode: 0o700 });
   const ledger = join(realpathSync(dir), 'running'), until = performance.now() + minutes * 60_000;
   for (let turn = 0; turn < (rehearsal ? 1 : MOST); turn++) {
-    const work = turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
+    const all = turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
+    const work = rehearsal ? all.filter(({ key }) => new RegExp(rehearsal).test(key)) : all;
     if (work.length === 0) break;
     const left = (until - performance.now()) / 60_000;
     if (left < slotMinutes) { console.log(`time ran out with ${work.length} attempts owed`); return 4; }

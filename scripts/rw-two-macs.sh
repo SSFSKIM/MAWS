@@ -301,7 +301,7 @@ run() {
   mkdir "$root/far"
   for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
     printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
-      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${RW_REHEARSAL:+,\"rehearsal\":true}" >"${it%% *}"
+      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
   done
 
   say "the terminal producer and a one-commit copy of the checkout"
