@@ -117,7 +117,7 @@ describe('the grants the record holds unread outside the transcript (Design 5)',
   it('a message on its way to the session, until it did not go, its row is there, or the person let it go', () => {
     const id = at('waiting-intent') as AppSessionId;
     const content = grant(BUILD);
-    const intent = (over: Partial<Intent>): Intent => ({ id: 'i-1', kind: 'message', to: id, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, ...contentWords(content, { origin: 'answer' }), draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null, ...over });
+    const intent = (over: Partial<Intent>): Intent => ({ id: 'i-1', kind: 'message', to: id, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, ...contentWords(content, { origin: 'answer' }), draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null, ...over });
     for (const stands of ['ready', 'out', 'taken', 'landed', 'unknown'] as const) {
       applyIntent(intent({ stands }));
       standLine('i-1');

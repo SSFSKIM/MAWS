@@ -94,7 +94,7 @@ describe('a message’s words on their way to the store', () => {
   it('are no draft to put the block into', async () => {
     const store = draftStore(S);
     const version = new Date().toISOString();
-    applyIntent({ id: 'i-1', kind: 'message', to: S, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'being sent', doc: null, draft: version, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null });
+    applyIntent({ id: 'i-1', kind: 'message', to: S, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'being sent', doc: null, draft: version, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null });
     store.hold(SET);
     void ipcDrafts(store.client, S).save({ doc: docOf([paragraph(textNode('being sent'))]), attachments: [], updatedAt: version });
     const save = await heldWrite(store);

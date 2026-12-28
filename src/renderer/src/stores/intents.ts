@@ -163,9 +163,9 @@ export async function tellWords(client: MawsBridge, id: string, words: { of?: st
   if (!result.ok) console.warn('[intents] a message’s words could not be told', result.error.message);
 }
 
-/** The session's messages that may arrive yet, or have, as the person sees them, and those a terminal has whose line was let go. */
+/** The session's messages that may arrive yet without another press, or have, as the person sees them, and those a terminal has whose line was let go. */
 export const arriving = (s: IntentsStore, to: string): readonly Intent[] => [
-  ...linesOf(s, to).filter((intent) => intent.stands !== 'not-sent'),
+  ...linesOf(s, to).filter((intent) => intent.stands !== 'not-sent' && intent.stands !== 'asks'),
   ...[...s.intents.values()].filter((intent) => intent.to === to && intent.hidden && intent.stands === 'taken'),
 ];
 

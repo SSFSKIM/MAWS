@@ -237,17 +237,20 @@ const boxes = new Map<AppSessionId, EditorController>();
 /**
  * The words of a message the person took back (Cancel, Edit), or that a card holds, into the session's box, before what
  * was typed since. With no box open they are its stored draft: where `draft`, the version they went by, is kept there
- * still, nothing changes.
+ * still, nothing changes. Settles once a box or the stored draft has them.
  */
-export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null, less = false): void {
+export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null, less = false): Promise<void> {
   // `less`: that draft holds the message's files too, which are in the session, so it is not what comes back
   const cleared = less && draft !== null ? clearLineDraft(client, appSessionId, draft) : null;
-  const returned = { doc, draft: cleared === null ? draft : null };
+  let taken!: () => void;
+  const kept = new Promise<void>((resolve) => (taken = resolve));
+  const returned: Returned = { doc, draft: cleared === null ? draft : null, taken };
   const box = boxes.get(appSessionId);
-  if (box !== undefined) return box.putBack(returned.doc, returned.draft);
+  if (box !== undefined) return (box.putBack(returned), kept);
   const leave = () => leaveReturned(appSessionId, sessionDrafts(client, appSessionId), returned);
   if (cleared === null) leave();
   else void cleared.then(leave); // no box shows them: they are saved before whatever draft is read, which must not be that one
+  return kept;
 }
 /**
  * The words of a message a card held, out of the box they came back to, now that they have gone: `theirs` says whether a
@@ -256,7 +259,7 @@ export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, do
 export const takeOutReturned = (appSessionId: AppSessionId, theirs: (doc: ComposerDoc) => boolean): boolean => boxes.get(appSessionId)?.takeOut(theirs) ?? false;
 /** RW6: the session's box as a message of its goes (../../intents/press.ts). */
 export const boxOf = (client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): PressedBox => ({
-  back: () => giveBackWords(client, appSessionId, doc, draft),
+  back: () => void giveBackWords(client, appSessionId, doc, draft),
 });
 /**
  * UX wave U6b-5a (S1; Interfaces §C): the session's send in flight, whether or not a composer is still mounted for it;
@@ -415,9 +418,9 @@ export class EditorController {
   }
 
   /** RW6: words given back to the box, before what was typed since; later, where it can't take them now. */
-  putBack(doc: ComposerDoc, draft: string | null): void {
-    this.returning.push({ doc, draft });
-    if (!this.takenIn && draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
+  putBack(returned: Returned): void {
+    this.returning.push(returned);
+    if (!this.takenIn && returned.draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
     this.takeReturned();
   }
   private takeReturned(): void {
@@ -436,6 +439,7 @@ export class EditorController {
     this.revision += 1;
     this.publishHistory();
     this.change(editor.getJSON());
+    for (const { taken } of ready) taken?.();
   }
   /** RW6: the last words that came back, removed where they stand first and unchanged. */
   takeOut(theirs: (doc: ComposerDoc) => boolean): boolean {

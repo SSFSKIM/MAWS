@@ -28,6 +28,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { terminalRows } from '../intents/rows'; // RW6
 import { ipc } from '../ipc/client';
 import { noteServed } from '../sessions/share/served-for'; // Peers, scalpel-1#1
 import { useTranscriptStore } from '../stores/transcript';
@@ -117,18 +118,27 @@ export function remoteTranscriptOf(appSessionId: AppSessionId, client: MawsBridg
   return transcript;
 }
 
+/** RW6: the uuids of the rows it was sent; null while it has none and can't say that there are none. */
+function rowsOf(transcript: PlaneTranscript): readonly string[] | null {
+  const rows = transcript.heldRows();
+  return rows.length === 0 && transcript.state.getState().phase !== 'live' ? null : rows.map((row) => row.uuid);
+}
+
 /** Holds the transcript open until the returned release; the last release closes it. */
 export function holdRemoteTranscript(appSessionId: AppSessionId, transcript: PlaneTranscript): () => void {
   let entry = held.get(appSessionId);
   if (entry?.transcript !== transcript) held.set(appSessionId, (entry = { transcript, holders: 0 }));
   entry.holders += 1;
   if (entry.holders === 1) transcript.open();
+  terminalRows.set(appSessionId, () => rowsOf(transcript));
   const holding = entry;
   return () => {
     holding.holders -= 1;
     if (holding.holders > 0) return;
     transcript.close();
-    if (held.get(appSessionId) === holding) held.delete(appSessionId);
+    if (held.get(appSessionId) !== holding) return;
+    held.delete(appSessionId);
+    terminalRows.delete(appSessionId);
   };
 }
 
@@ -187,6 +197,7 @@ export function useRemoteAgentTranscript(appSessionId: AppSessionId, agentId: st
 export function resetRemoteTranscripts(): void {
   for (const { transcript } of held.values()) transcript.close();
   held.clear();
+  terminalRows.clear();
   for (const { transcript } of agentsHeld.values()) transcript.close();
   agentsHeld.clear();
 }

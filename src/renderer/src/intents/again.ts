@@ -10,16 +10,17 @@ import { heldWords, portSends, sessionControls } from '../session/controls/contr
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { applyIntent, cancelLost, forgetIntent, intentOf } from '../stores/intents';
 import { pressAgain, type Go } from './press';
-import { boxDocOf, plainText, wordsIn, type IntentDoc } from './words';
+import { rowsGiven } from './rows';
+import { boxDocOf, plainText, waitedText, wordsIn, type IntentDoc } from './words';
 
-/** The words back where they are typed: into the session's box, or by `give` into the plain field of the surface that sent them, which takes only what it could have sent. */
+/** The words back where they are typed: into the session's box, or by `give` into the plain field of the surface that sent them, which takes only what it could have sent. Settles once they are there. */
 export type Give = (text: string) => void;
-function giveBack(client: MawsBridge, intent: Intent, give?: Give): void {
+async function giveBack(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
   const words = wordsIn(intent);
   if (words === null) return;
   const plain = give === undefined ? null : plainText(words);
   if (plain !== null) return give!(plain);
-  giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft, intent.less);
+  await giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft, intent.less);
 }
 
 const won = async (asked: Promise<{ ok: true; value: { won: boolean } } | { ok: false }>): Promise<boolean> => {
@@ -27,28 +28,44 @@ const won = async (asked: Promise<{ ok: true; value: { won: boolean } } | { ok: 
   return answer.ok && answer.value.won;
 };
 
+/** Main had it otherwise first. It had gone out, unless this window has heard of another end since. */
+function lost({ id }: Intent): void {
+  const stands = intentOf(id)?.stands;
+  if (stands === 'ready' || stands === 'waits' || stands === 'out') cancelLost(id);
+}
+
 export async function cancelMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (!(await won(client.invoke('intent.cancel', { id: intent.id, press: intent.press })))) return cancelLost(intent.id);
+  if (!(await won(client.invoke('intent.cancel', { id: intent.id, press: intent.press })))) return lost(intent);
+  if (intent.stands === 'waits') return; // the choice is undone, and the line keeps the words
   if (intent.doubt) return; // its first attempt may have arrived: the line goes on saying so, and keeps the words
   forgetIntent(intent.id);
-  giveBack(client, intent, give);
+  void giveBack(client, intent, give);
 }
 
 /** Its words are the caller's from here; false: somebody else let the message go first. */
 export async function takeWords(client: MawsBridge, intent: Intent): Promise<boolean> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'edit' })))) return false;
+  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'edit' })))) return lost(intent), false;
   forgetIntent(intent.id);
   return true;
 }
+/** Its words are where the person has them: main lets go of what it kept of one that waited. */
+export const boxed = (client: MawsBridge, { id }: Intent): void => void client.invoke('intent.boxed', { id });
+
 export async function editMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (await takeWords(client, intent)) giveBack(client, intent, give);
+  if (await takeWords(client, intent)) void giveBack(client, intent, give).then(() => boxed(client, intent));
 }
 
 /** The line goes; main keeps the record while a terminal may still take the message in, and until its stored draft is cleared (./connect.ts). */
 export async function dismissMessage(client: MawsBridge, intent: Intent): Promise<void> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'dismiss' })))) return;
+  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'dismiss' })))) return lost(intent);
   const held = intentOf(intent.id);
   if (held !== undefined) applyIntent({ ...held, hidden: true });
+}
+
+/** "Send when X is back": how it stands from there is main's to say, as it is where nothing could be kept. */
+export async function waitForMachine(client: MawsBridge, intent: Intent): Promise<void> {
+  const goes = waitedText(intent);
+  if (goes !== null) await client.invoke('intent.wait', { id: intent.id, press: intent.press, goes });
 }
 
 /** Settles once the message is this window's to send, or another's: how it goes from there is its line's to say. */
@@ -58,13 +75,13 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const to = intent.to as AppSessionId;
   const pressedAt = Date.now();
   const conversation = conversationOf(to);
-  const answer = await client.invoke('intent.again', { id: intent.id, press: intent.press, pressedAt, conversation });
+  const answer = await client.invoke('intent.again', { id: intent.id, press: intent.press, pressedAt, conversation, rows: rowsGiven(to) });
   if (!answer.ok || !answer.value.won) return;
   const { press } = answer.value;
-  const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt };
+  const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt, waitable: false, until: null, back: false };
   // unless main's word of the new press came first, which can already be its end
   if (intentOf(intent.id)?.press !== press) applyIntent(again);
-  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), { back: () => giveBack(client, intent) });
+  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), { back: () => void giveBack(client, intent) });
 }
 
 function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean): Go {

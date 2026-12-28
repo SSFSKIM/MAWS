@@ -17,10 +17,15 @@ interface Port { load(): Promise<Draft | null | Unread>; save(draft: Draft | nul
 export interface WaitingBox { arrive(loaded: Draft | null | Unread): boolean }
 interface Reader { port: Port; boxes: Set<WaitingBox>; left: ComposerDoc | null; back: Returned[]; newest: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null }
 
-/** RW6: a message's words given back, `draft` the stored version that may hold them still: found there, they are its. */
-export interface Returned { doc: ComposerDoc; draft: string | null }
+/** RW6: a message's words given back, `draft` the stored version that may hold them still: found there, they are its. `taken`: a box or the stored draft has them. */
+export interface Returned { doc: ComposerDoc; draft: string | null; taken?(): void }
 /** Those among them that the stored draft, now read, is not. */
-export const notStored = (back: readonly Returned[], loaded: Draft | null): Returned[] => back.filter(({ draft }) => draft === null || draft !== loaded?.updatedAt);
+export const notStored = (back: readonly Returned[], loaded: Draft | null): Returned[] =>
+  back.filter((returned) => {
+    if (returned.draft === null || returned.draft !== loaded?.updatedAt) return true;
+    returned.taken?.();
+    return false;
+  });
 
 const readers = new Map<AppSessionId, Reader>();
 /** A page reload (tests). */
@@ -58,13 +63,15 @@ function read(id: AppSessionId, reader: Reader): Promise<void> {
 function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unread): void {
   for (const box of [...reader.boxes]) if (box.arrive(loaded)) reader.boxes.delete(box);
   if ((reader.left !== null || reader.back.length > 0) && loaded !== UNREAD && !isStage(loaded)) {
-    const back = notStored(reader.back.splice(0), loaded).map(({ doc }) => doc);
+    const returned = notStored(reader.back.splice(0), loaded);
+    const back = returned.map(({ doc }) => doc);
     const { left } = reader;
     reader.left = null;
     if (back.length > 0 || left !== null) {
       const all = [...back, docOfDraft(loaded), left].filter((doc) => doc !== null);
       reader.port.took?.(loaded);
-      void reader.port.save(draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString()));
+      const saved = reader.port.save(draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString()));
+      void saved.then((kept) => kept && returned.forEach(({ taken }) => taken?.()));
     }
   }
   later(id, reader);

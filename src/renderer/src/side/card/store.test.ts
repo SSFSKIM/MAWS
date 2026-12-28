@@ -76,7 +76,7 @@ describe('an unhosted card', () => {
 // in its card's place after a send to the main conversation, by the place it belongs to
 describe('the place’s note', () => {
   const ID = '00000000-0000-4000-8000-000000000004';
-  const message = (id: string, over: Partial<Intent> = {}) => applyIntent({ id, kind: 'message', to: PARENT, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'the words', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null, ...over });
+  const message = (id: string, over: Partial<Intent> = {}) => applyIntent({ id, kind: 'message', to: PARENT, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'the words', doc: null, draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null, ...over });
   const note = (place: string) => useCommentCard.getState().notes.get(place) ?? null;
   const pending = { kind: 'pending', appSessionId: PARENT, intent: ID, title: 'Q3 plan' } as const;
 
