@@ -3,9 +3,9 @@
 // tab here holds its address and kept after (main lets the session go quietly), has none; the listing the sessions
 // store holds at its address still says its state (sminos's word, re-issued at each change of it), as it did for the
 // listed row the record took the place of. Every reader of a record's state asks here: the glyph (`attention/glyph.ts`),
-// the sidebar's working tier, rollups and age, and the Overview card's activity line. The UX wave, U9 (S-05): while the
+// the sidebar's working tier, rollups and age. The UX wave, U9 (S-05): while the
 // window holds the session's live status, its listing carries the turn (../lane-b/live-word.ts), read here first.
-import type { ListDigest } from '../overview/derive'; // perf-under-load M7: what of a digest a ranking reads
+import type { ListDigest } from './activity'; // perf-under-load M7: what of a digest a ranking reads
 import type { ListedSession } from '../stores/sessions';
 
 /**

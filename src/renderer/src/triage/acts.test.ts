@@ -1,17 +1,18 @@
 // The acts on a session and taking them back (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored
 // state"), against an index that answers as src/services/triage/store.ts does.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { addressOf, bareOf } from '@shared/machine/address';
-import { digest, item, record, remoteRow } from '../../../../test/support/builders';
+import { digest, item, project, record, remoteRow } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
+import { useFleet } from '../fleet-page/store';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { runEdit } from '../keymap/edit-claimants';
-import { archive, complete, completeOrArchive, connectTriageUndo, moveToWorking, snooze, takeBackToAttention, undoLast } from './acts';
+import { archive, complete, completeOrArchive, completeTeam, connectTriageUndo, moveToWorking, snooze, takeBackToAttention, undoLast } from './acts';
 import { TOLD } from './copy';
 import { placesStore } from './places';
 import { useTriage } from './store';
@@ -205,5 +206,55 @@ describe('completing twice', () => {
     useAttention.setState({ bySession: new Map([[ID, [item(ID, 'question', new Date().toISOString())]]]) });
     expect(await Promise.all([first, second])).toEqual([true, false]);
     expect(archived()).toEqual([]);
+  });
+});
+
+describe('a whole team', () => {
+  const ATLAS = at('atlas' as ProjectId);
+  const ids = ['lead', 'works', 'asks', 'done'].map((name) => at(name as AppSessionId)) as [AppSessionId, AppSessionId, AppSessionId, AppSessionId];
+  const [LEAD, WORKS, ASKS, DONE] = ids;
+  const placeOf = (id: AppSessionId) => placesStore.getState().of.get(id)?.placed.place;
+  let index: Map<string, { revision: number; state: string }>;
+  const entryOf = (session: string) => ({ session, until: null, covers: { waits: [], addressedAt: null, errorAt: null }, at: new Date().toISOString(), undoable: true, ...index.get(session)! });
+  beforeEach(() => {
+    const now = new Date().toISOString();
+    index = new Map();
+    useSessions.setState({
+      loaded: true,
+      projects: new Map([[ATLAS, project(ATLAS, 0, { name: 'atlas', directory: '/Users/me/code/atlas' })]]),
+      records: new Map(ids.map((id) => [id, record(id, { projectId: ATLAS, title: { text: bareOf(id), source: 'user' } })])),
+      digests: new Map(ids.map((id) => [id, digest(id, { lastTurnEndedAt: now })])),
+    });
+    useFleet.setState({ known: true, sessions: new Map(ids.map((id) => [id, { session: id, spawner: id === LEAD ? null : LEAD, former: [], channels: [], joins: 'yes', words: null }])) });
+    useAttention.setState({ bySession: new Map([[ASKS, [item(ASKS, 'question', now)]]]) });
+    const write = (session: string, state: string) => index.set(session, { state, revision: (index.get(session)?.revision ?? 0) + 1 });
+    const answered = invoke.getMockImplementation()!;
+    invoke.mockImplementation((name: string, input: { sessions: { session: string }[]; acts: { session: string; revision: number }[] }) => {
+      if (name === 'triage.completeAll') {
+        for (const { session } of input.sessions) write(session, 'completed');
+        return ok({ entries: input.sessions.map(({ session }) => entryOf(session)) });
+      }
+      if (name !== 'triage.undoAll') return answered(name, input);
+      const undone = input.acts.every(({ session, revision }) => index.get(session)!.revision === revision);
+      if (undone) for (const { session } of input.acts) write(session, 'none');
+      return ok({ entries: input.acts.map(({ session }) => entryOf(session)), undone });
+    });
+  });
+
+  it('is completed at one press but for the one that waits, and taken back whole', async () => {
+    await completeTeam(LEAD);
+    expect(invoke.mock.calls.filter(([name]) => name === 'triage.completeAll')).toHaveLength(1);
+    expect(ids.map(placeOf)).toEqual(['completed', 'completed', 'attention', 'completed']);
+    undoLast();
+    await vi.waitFor(() => expect([LEAD, WORKS, DONE].map(placeOf)).toEqual(['working', 'working', 'working']));
+  });
+
+  it('stays completed when one of them was acted on since, and says so', async () => {
+    await completeTeam(LEAD);
+    index.set(bareOf(WORKS), { state: 'open', revision: 7 });
+    undoLast();
+    await vi.waitFor(() => expect(toastNow()).toBe(TOLD.teamChanged('lead')));
+    expect([placeOf(LEAD), placeOf(DONE)]).toEqual(['completed', 'completed']);
+    expect(placeOf(WORKS)).toBe('working');
   });
 });

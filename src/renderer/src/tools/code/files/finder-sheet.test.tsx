@@ -16,7 +16,6 @@ import { connectPanelHost, registerPanelTool } from '../../../panel/host';
 import { PanelHost } from '../../../panel/PanelHost';
 import { resetMarkup, startMarkup, useMarkup } from '../../../markup/session';
 import { registerMarkupSurface } from '../../../markup/surface';
-import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { fail, installFakeMain, ok } from '../../../test-support/code';
 import { A, resetPanelStores } from '../../../test-support/panel';
@@ -73,7 +72,6 @@ beforeEach(() => {
   resetTreeState();
   useFiles.getState().reset();
   useViewer.getState().reset();
-  useLayout.setState({ overviewOpen: false });
   installResizeObserver();
   openMain();
   offs.push(connectCodeEvents(), connectPanelHost(), registerPanelTool(filesTool), connectGoToFile());

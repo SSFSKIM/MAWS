@@ -161,20 +161,13 @@ async function firstInstance(maws: MawsLaunch): Promise<Saved> {
     await expect.poll(() => rowGlyphs(page.getByTestId('sidebar-tree'))).toEqual([[FIX, 'Needs approval'], [SIP, 'Question'], [QUOTA, 'Plan review']]);
   });
 
-  await test.step('dark switches the whole shell, the Overview with it', async () => {
-    const overview = main.getByRole('dialog', { name: 'Overview' });
-    const overviewButton = page.getByRole('banner').getByRole('button', { name: /^Overview/ });
-    await expect(overviewButton).toHaveAccessibleName('Overview, 3 waiting');
-    await overviewButton.click();
-    await expect(overview.getByRole('article', { name: FIX }).getByTestId('request-input')).toHaveText('git log --oneline');
+  await test.step('dark switches the whole shell', async () => {
     await menu(app, 'theme.dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect.poll(() => regionBackground(page)).toBe(tokens.dark['--rail']);
     await expect.poll(() => noLeftovers(page, tokens.light), { message: 'no light colour in the dark theme (regions, rows, cards)' }).toEqual([]);
     await menu(app, 'theme.light');
     await expect.poll(() => regionBackground(page)).toBe(tokens.light['--rail']);
-    await overviewButton.click();
-    await expect(overview).toHaveCount(0);
   });
 
   await test.step('a read-only request arrives while the window is unfocused', async () => {

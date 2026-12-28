@@ -1,7 +1,7 @@
 // One app session's sheet as a MAWS window draws it (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md
 // §H): the record its summary joins (`selectSheetSession`), its model read while something draws it (`watchSheet`), the
 // window's memory of it with the update the components hand (`updateSheetMemory`), the app's host, and why Send is
-// replaced, when the door is known not to run, and whether a process holds the session, from its summary. The side sheet, the Overview's card and the channel's waiting card read
+// replaced, when the door is known not to run, and whether a process holds the session, from its summary. The side sheet, a session's status and the channel's waiting card read
 // it alike, so a draft typed in one is the draft in the others.
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q5, Z13, Z15): a
 // session of another machine finds its sheet by Z13, with what the sessions' store says of it (`useSheetKey`), and draws

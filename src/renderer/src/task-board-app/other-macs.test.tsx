@@ -17,7 +17,7 @@ import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../test/support/machine';
-import { InboxRow } from '../inbox/InboxRow';
+import { FleetRow } from '../fleet-page/FleetRow';
 import { connectInboxWaiting } from '../inbox/waiting';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
@@ -101,7 +101,7 @@ function Page() {
   const destination = useLayout((s) => s.destination);
   return (
     <>
-      <InboxRow />
+      <FleetRow />
       {destination?.kind === 'taskBoard' ? <TaskBoardPage task={destination.task} machine={destination.machine} /> : null}
     </>
   );
@@ -126,11 +126,20 @@ beforeEach(() => void (n = 1));
 
 const rows = () => [...document.querySelectorAll('[data-task-row]')].map((row) => `${row.getAttribute('data-task-machine') === MINI ? 'mini' : row.getAttribute('data-task-machine') === TEST_MACHINE ? 'macbook' : '-'}/${row.getAttribute('data-task-row')}`);
 const row = (id: string, machine = MINI) => document.querySelector(`[data-task-row="${id}"][data-task-machine="${machine}"]`) as HTMLElement;
+/** The Mac named beside the session a row stands under. */
+const macOf = (of: HTMLElement) => of.closest('ul')!.parentElement!.querySelector('[data-task-mac]')?.textContent;
+const standing = (of: HTMLElement) => of.querySelector('[data-task-status]')?.textContent;
+const shownCount = () => [...document.querySelectorAll('[data-task-project] h2 > :last-child')].reduce((n, count) => n + Number(count.textContent), 0);
+/** The menu of filters, opened. */
+const views = () => {
+  fireEvent.keyDown(document.querySelector('[data-task-views]')!, { key: 'Enter' });
+  return screen.getByRole('menu');
+};
 const press = (name: string) => within(card()!).getByRole('button', { name }) as HTMLButtonElement;
 const has = (name: string) => within(card()!).queryByRole('button', { name }) !== null;
 const card = () => document.querySelector('[data-task-card]') as HTMLElement | null;
 const field = () => within(card()!).getByRole('textbox') as HTMLTextAreaElement;
-const counted = (n: string, why?: string) => waitFor(() => expect(document.querySelector('[data-inbox-waiting]')?.textContent, why).toBe(n));
+const counted = (n: string, why?: string) => waitFor(() => expect(document.querySelector('[data-fleet-waiting]')?.textContent, why).toBe(n));
 const headLines = () => [...document.querySelectorAll('[data-task-hub], [data-task-part]')].map((line) => line.textContent);
 const told = () => fake.invoked('org.store.told');
 const toasts = () => useNotices.getState().notices.map((notice) => notice.text);
@@ -156,12 +165,13 @@ const untoldOf = (more: Partial<StoreUntold> = {}): StoreUntold => ({ press: PRE
 const both = (kind: Kind = {}, more: Partial<StoreHeld> = {}) => heldOf([mini(kind)], { [MINI]: [readOf(APPROVE), readOf(RENEW)] }, more);
 
 describe('one list of every Mac’s tasks (section 3)', () => {
-  it('draws the other Mac’s tasks beside this Mac’s, each row named, counts both in the row, and keeps equal ids apart', async () => {
+  it('draws the other Mac’s tasks beside this Mac’s, under their Mac’s name, counts both in the row, and keeps equal ids apart', async () => {
     await opened(both());
     expect(rows()).toEqual(expect.arrayContaining(['macbook/t7', 'mini/t7', 'mini/t5']));
-    expect(row('t7').querySelector('[data-task-mac]')!.textContent).toContain('mini');
-    expect(row('t7', TEST_MACHINE).querySelector('[data-task-mac]')!.textContent).toContain('macbook');
+    expect(macOf(row('t7'))).toBe('mini');
+    expect(macOf(row('t7', TEST_MACHINE)), 'this Mac’s needs no name').toBeUndefined();
     await counted('3', 'this Mac’s one and the mini’s two');
+    expect(shownCount(), 'what the columns say they hold').toBe(3);
     act(() => fireEvent.click(row('t7').querySelector('button')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7', machine: MINI });
     expect(card()!.textContent).toContain('Approve version 2.4');
@@ -170,15 +180,15 @@ describe('one list of every Mac’s tasks (section 3)', () => {
     expect(card()!.textContent).toContain('Try the new markers');
   });
 
-  it('with one Mac chosen drops its name from the rows, and says a waiting press in full', async () => {
+  it('with one Mac chosen drops its name, and says a waiting press in full', async () => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }));
-    expect(row('t7').querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
-    fireEvent.keyDown(document.querySelector('[data-task-view="machine"]')!, { key: 'Enter' });
+    expect(standing(row('t7'))).toBe('Sent · waiting');
+    fireEvent.keyDown(views().querySelector('[data-task-view="machine"]')!, { key: 'Enter' });
     act(() => fireEvent.click(screen.getByRole('menuitemradio', { name: 'mini' })));
     expect(rows()).toEqual(expect.arrayContaining(['mini/t7', 'mini/t5']));
     expect(rows()).not.toContain('macbook/t7');
-    expect(document.querySelector('[data-task-row] [data-task-mac]')).toBeNull();
-    expect(row('t7').querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting for mini');
+    expect(document.querySelector('[data-task-columns] [data-task-mac]')).toBeNull();
+    expect(standing(row('t7'))).toBe('Sent · waiting for mini');
   });
 
   it('7: says a Mac’s tasks are loading while its records are not all read, and leaves them out of the row’s count', async () => {
@@ -195,8 +205,8 @@ describe('one list of every Mac’s tasks (section 3)', () => {
   it('counts a stub with a notice where this Mac’s own board is off', async () => {
     await opened(heldOf([mini()], { [MINI]: [readOf(RENEW), stubOf('t8', 'A long one', true)] }), { state: { on: false } });
     await counted('2');
-    expect(rows(), 'the one part’s rows, with no Mac to tell apart').toEqual(['mini/t5']);
-    expect(document.querySelector('[data-task-row] [data-task-mac]')).toBeNull();
+    expect(rows(), 'the one part’s rows, with no Mac to tell apart').toEqual(['mini/t8', 'mini/t5']);
+    expect(document.querySelector('[data-task-columns] [data-task-mac]')).toBeNull();
     expect(screen.queryByText(TASKS.off)).toBeNull();
   });
 
@@ -231,27 +241,30 @@ describe('8: with nothing of another Mac’s, the page and the row are as before
     await opened(held);
     expect(headLines()).toEqual([]);
     expect(rows()).toEqual(['-/t7']);
-    expect(document.querySelector('[data-task-view="machine"]')).toBeNull();
-    expect(document.querySelector('[data-task-row] [data-task-mac]')).toBeNull();
+    expect(views().querySelector('[data-task-view="machine"]')).toBeNull();
+    expect(document.querySelector('[data-task-columns] [data-task-mac]')).toBeNull();
     await counted('1');
   });
 });
 
 describe('6: how a press reads, and what it counts (section 4)', () => {
-  it('Done is pressed through main, named by the task and its revision; its note leaves the field; it waits with Take back, out of the counts', async () => {
+  it('Done is pressed through main, named by the task and its revision, and its card is put away; opened again, its note has left the field and it waits with Take back, out of the counts', async () => {
     await opened(both(), { at: { task: 't7', machine: MINI } });
     act(() => void fireEvent.change(field(), { target: { value: 'Reads well.' } }));
     act(() => fireEvent.click(press('Done')));
     const [sent] = fake.invoked('org.store.press') as { lines: Record<string, unknown>[] }[];
     expect(sent).toMatchObject({ machine: MINI, kind: 'task', record: 't7', bound: null, bytes: [], lines: [{ act: 'done', task: 't7', revision: 2, text: 'Reads well.' }] });
     await answer('org.store.press', { sent: 'recorded', press: PRESS });
+    expect(card()).toBeNull();
+    chooseMini();
     await changed({ machines: [mini({ presses: [pressAt({ state: 'waiting' })] })] });
     expect(field().value).toBe('');
     expect(card()!.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · waiting for mini');
     const acts = card()!.querySelector('[data-task-acts]')!;
     expect([...acts.querySelectorAll('[data-task-press], textarea')].map((part) => part.tagName), 'what was sent stands above the field').toEqual(['DIV', 'TEXTAREA']);
-    expect(row('t7').querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
+    expect(standing(row('t7'))).toBe('Sent · waiting');
     await counted('2');
+    expect(shownCount()).toBe(2);
     act(() => fireEvent.click(press('Take back')));
     expect(fake.invoked('org.store.cancel')).toEqual([{ machine: MINI, press: PRESS }]);
   });
@@ -280,8 +293,7 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied: the task changed before your Done arrived.');
     expect(field().value).toBe('Reads well.');
-    expect(row('t7').querySelector('[data-task-flag]')!.textContent).toBe('Not applied');
-    expect(row('t7').textContent, 'a row that says so claims nothing of its session').not.toContain('running');
+    expect(row('t7').querySelector('[data-task-status="flag"]')!.textContent).toBe('Not applied');
     await counted('3');
     expect(told()).toEqual([{ press: PRESS }]);
     expect(toasts()).toEqual([]);
@@ -405,15 +417,12 @@ describe('a refusal is told once (section 4)', () => {
     expect(seconds()).toEqual([]);
   });
 
-  it.each<[string, () => void, () => void]>([
-    ['Settings', () => useLayout.getState().openSettings(), () => useLayout.getState().closeSettings()],
-    ['the Overview', () => useLayout.getState().setOverviewOpen(true), () => useLayout.getState().setOverviewOpen(false)],
-  ])('told by a notice over %s, which goes as that closes over the card', async (_what, cover, uncover) => {
+  it('told by a notice over Settings, which goes as that closes over the card', async () => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
-    act(cover);
+    act(() => useLayout.getState().openSettings());
     await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
     expect(toasts()).toHaveLength(1);
-    act(uncover);
+    act(() => useLayout.getState().closeSettings());
     expect(toasts()).toEqual([]);
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
   });
@@ -430,7 +439,6 @@ describe('a refusal is told once (section 4)', () => {
     ['another page', () => useLayout.getState().openDestination({ kind: 'library' })],
     ['the Tasks page at a task of this Mac', () => openTaskBoard('t7')],
     ['the card itself under Settings', () => useLayout.getState().openSettings()],
-    ['the card itself under the Overview', () => useLayout.getState().setOverviewOpen(true)],
   ])('from %s: a notice, whose Open shows the card; the sidebar’s row goes to the list from there too', async (_from, go) => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
     act(go);
@@ -438,10 +446,10 @@ describe('a refusal is told once (section 4)', () => {
     expect(toasts()).toHaveLength(1);
     expect(told()).toEqual([{ press: PRESS }]);
     act(() => useNotices.getState().notices[0]!.actions[0]!.run());
-    expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null, overviewOpen: false });
+    expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null });
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
     act(go);
-    act(() => fireEvent.click(document.querySelector('[data-inbox-row]')!));
+    act(() => fireEvent.click(document.querySelector('[data-fleet-row]')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
     expect(rows()).toContain('mini/t7');
   });
@@ -461,13 +469,13 @@ describe('a refusal is told once (section 4)', () => {
     chooseMini();
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied: it never reached mini.');
     expect(field().value).toBe('Reads well.');
-    expect(row('t7').querySelector('[data-task-flag]')!.textContent).toBe('Not applied');
+    expect(row('t7').querySelector('[data-task-status="flag"]')!.textContent).toBe('Not applied');
   });
 
   it('one told in an earlier run is not drawn again', async () => {
     await opened(both({ presses: [pressAt(STALE, null)] }), { at: { task: 't7', machine: MINI } });
     expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
-    expect(row('t7').querySelector('[data-task-flag]')).toBeNull();
+    expect(row('t7').querySelector('[data-task-status="flag"]')).toBeNull();
     expect(toasts()).toEqual([]);
   });
 
@@ -524,7 +532,7 @@ describe('a refusal is told once (section 4)', () => {
   it('an act told by another window before this one opened leaves nothing here, whatever its receipt reads as', async () => {
     await opened(both({ presses: [pressAt(CANCELLED, null), { ...pressAt(STALE, null), key: 'press-0000000000000002' }] }), { at: { task: 't7', machine: MINI } });
     expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
-    expect(row('t7').querySelector('[data-task-flag]')).toBeNull();
+    expect(row('t7').querySelector('[data-task-status="flag"]')).toBeNull();
     expect(field().value).toBe('');
     expect(toasts()).toEqual([]);
   });
@@ -629,6 +637,7 @@ describe('an act taken back (section 4)', () => {
     expect(told()).toEqual([]);
     await answer('org.store.press', { sent: 'recorded', press: PRESS });
     expect(told()).toEqual([{ press: PRESS }]);
+    chooseMini();
     expect(field().value).toBe('Reads well.');
   });
 });
@@ -648,12 +657,10 @@ describe('a sign-out while a press is on its way', () => {
 });
 
 describe('asleep, hub down, old (section 5)', () => {
-  it('a Mac whose link dropped: offline since then, on the list and the card, its rows with no word of a running session; acts work', async () => {
+  it('a Mac whose link dropped: offline since then, on the list and the card; acts work', async () => {
     await opened(both(), { machines: roster({ state: 'down', since: ago(2 * 60 * MIN) }), at: { task: 't7', machine: MINI } });
     expect(headLines()).toEqual(['mini is offline · its tasks as of 2h ago']);
     expect(card()!.querySelector('[data-task-behind]')!.textContent).toBe('mini is offline · as of 2h ago');
-    expect(row('t5').querySelector('[data-task-state]')).toBeNull();
-    expect(row('t7', TEST_MACHINE).querySelector('[data-task-state]')).not.toBeNull();
     expect(press('Done').disabled).toBe(false);
     await counted('3', 'its tasks count while it is asleep');
   });
@@ -672,7 +679,6 @@ describe('asleep, hub down, old (section 5)', () => {
     expect(headLines()).toEqual([words]);
     expect(card()!.querySelector('[data-task-behind]')!.textContent).toBe(words);
     expect(card()!.textContent).not.toContain('is running');
-    expect(row('t5').querySelector('[data-task-state]')).toBeNull();
     expect(press('Done').disabled).toBe(false);
     await changed({ machines: [mini({ ...unread, presses: [pressAt({ state: 'waiting' })] })] });
     expect(card()!.textContent).toContain('waiting for mini');
@@ -703,7 +709,6 @@ describe('asleep, hub down, old (section 5)', () => {
     expect(card()!.querySelector('[data-task-paused]')!.textContent).toBe('Nothing can be sent until the hub is back.');
     expect(field().value).toBe('soon');
     expect(field().disabled).toBe(false);
-    expect(row('t5').querySelector('[data-task-state]')).toBeNull();
     await counted('2', 'the copy still counts, less what waits');
     chooseMini();
     expect(press('Take back').disabled).toBe(true);
@@ -728,7 +733,7 @@ describe('asleep, hub down, old (section 5)', () => {
     await opened(heldOf([], {}, { connection: DOWN(null, ['task']) }), { at: { task: 't7' } });
     expect(headLines()).toEqual(['The hub can’t be reached, so tasks on your other Macs aren’t shown.']);
     expect(rows()).toEqual([`macbook/t7`]);
-    expect(document.querySelector('[data-task-view="machine"]')).toBeNull();
+    expect(views().querySelector('[data-task-view="machine"]')).toBeNull();
     expect(press('Done').disabled).toBe(false);
   });
 

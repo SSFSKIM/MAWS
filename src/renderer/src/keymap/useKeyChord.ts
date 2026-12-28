@@ -2,7 +2,7 @@
 // A component registers a handler for a renderer-sink action with the element it answers for (`within`); the key
 // dispatcher (`dispatcher.ts`) runs it only when that element contains both the key's target and the element that
 // holds focus, the innermost such binding winning. So a docked card answers only from its own pane, and of two
-// Overview cards only the focused one can answer; a remembered pane index plays no part. UX wave U1b (§F; an insertion in
+// cards only the focused one can answer; a remembered pane index plays no part. UX wave U1b (§F; an insertion in
 // U6's file): a binding with `claims` says itself, at the press, whether the key is its own, and `within` is not read.
 import { useEffectEvent, useLayoutEffect, type RefObject } from 'react';
 import type { ActionId } from '@shared/keymap/actions';

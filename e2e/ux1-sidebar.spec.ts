@@ -121,7 +121,7 @@ test('UX1: ordering resumes after Escape removes a hovered portal and after the 
     await sidebarRow(page, 'first'); // alpha open, and the folded list that holds it
     const sidebar = sidebarOf(page);
     const projects = sidebar.locator('[data-kind="project"]');
-    await page.locator('[data-region="main"]').getByRole('button', { name: /Overview/ }).focus();
+    await page.locator('[data-region="main"]').getByRole('button', { name: 'Fleet', exact: true }).focus();
     await sidebar.getByRole('treeitem', { name: 'first', exact: true }).hover();
     const card = page.getByRole('dialog', { name: 'first', exact: true });
     await expect(card).toBeVisible();
@@ -145,7 +145,7 @@ test('UX1: ordering resumes after Escape removes a hovered portal and after the 
     // The keyboard goes to what stood beside the row that went, and holds the order there until it leaves
     await expect(sidebar.locator('[data-tree-id="fold:snoozed"]')).toBeFocused();
     await expect(projects.first()).toHaveAttribute('aria-label', 'alpha');
-    await page.locator('[data-region="main"]').getByRole('button', { name: /Overview/ }).focus();
+    await page.locator('[data-region="main"]').getByRole('button', { name: 'Fleet', exact: true }).focus();
     await expect(projects.first()).toHaveAttribute('aria-label', 'beta');
 
     await advance(maws, 4000);

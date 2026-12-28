@@ -147,13 +147,6 @@ describe('layout store actions', () => {
     });
   });
 
-  it('opening the Overview docks a floating panel', () => {
-    const store = createLayoutStore();
-    store.getState().setPanel({ floating: true, width: 500 });
-    store.getState().setOverviewOpen(true);
-    expect(store.getState().regions.panel).toEqual({ ...LAYOUT_DEFAULTS.regions.panel, width: 500 });
-  });
-
   // §D1.5: the card's size is kept per panel tab; entries of tabs in no panel list go at the next write, at most 64 stay.
   it('writes the floating card’s size per panel tab, dropping tabs in no list and the oldest past 64', () => {
     const store = createLayoutStore();
@@ -308,46 +301,6 @@ describe('the page and the Settings dialog', () => {
     const strip = s().main;
     expect(s().closeFront()).toBe(false);
     expect(s().main).toBe(strip);
-  });
-
-  // The architect's ruling on M5: while the Overview is over the main region the side column is docked; over a page it
-  // docks nothing until the page closes under it.
-  describe('the Overview over a page, with the side column maximized', () => {
-    function maximized() {
-      const store = createLayoutStore();
-      const s = () => store.getState();
-      s().setPanel({ maximized: true, collapsed: false });
-      s().openDestination(PAGE);
-      return s;
-    }
-
-    it('opened, closed, then Back: the column is maximized as it was, its regions the same object', () => {
-      const s = maximized();
-      const regions = s().regions;
-      s().setOverviewOpen(true);
-      expect(s().regions).toBe(regions);
-      s().setOverviewOpen(false);
-      s().closeDestination();
-      expect(s().regions).toBe(regions);
-      expect(s().regions.panel.maximized).toBe(true);
-    });
-
-    it('the page left with the Overview still open: the column is docked in the write that closes the page', () => {
-      const s = maximized();
-      const strip = s().main;
-      s().setOverviewOpen(true);
-      s().closeDestination();
-      expect([s().destination, s().overviewOpen]).toEqual([null, true]);
-      expect(s().regions.panel).toMatchObject({ maximized: false, floating: false, collapsed: false });
-      expect(s().main).toEqual(strip);
-    });
-
-    it('with no page, opening the Overview docks the column at once, as before', () => {
-      const store = createLayoutStore();
-      store.getState().setPanel({ maximized: true, collapsed: false });
-      store.getState().setOverviewOpen(true);
-      expect(store.getState().regions.panel.maximized).toBe(false);
-    });
   });
 
   it('inside quietly an activating openTab closes neither; outside it, the same call does', () => {

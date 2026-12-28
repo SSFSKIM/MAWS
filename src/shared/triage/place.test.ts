@@ -228,6 +228,27 @@ describe('the input of a session’s readers', () => {
     expect(placeOf(placeInputOf(sources({ person: person({ addressed: answered.answer! }) }, { triage: completed })), NOW).place).toBe('completed');
   });
 
+  // docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "One rule still decides the place"
+  it('raises a member of a team for what waits and for an answer to the person, and for no other word of its own', () => {
+    const answered = { uuid: 'a' as never, at: t(-2) };
+    const at = (over: Partial<PersonFacts>, more: Partial<PlaceSources> = {}, record: Partial<PlaceSources['record']> = {}) =>
+      placeOf({ ...placeInputOf(sources({ person: person({ promptAt: t(-4), answered: null, ...over }), lastSeen: { at: t(-4) }, ...record }, more)), member: true }, NOW).place;
+    const message = { uuid: 'm' as never, at: t(-1) };
+    expect(at({ addressed: message })).toBe('working');
+    expect(at({ addressed: message }, { triage: triage('completed', { at: t(-1.5) }) })).toBe('working'); // reopened, and counted with its team
+    expect(at({ addressed: message }, { items: [item({ id: 'q' as never })] })).toBe('attention');
+    // its answer brings it up, with a message of its own after it too, until that answer is read
+    expect(at({ addressed: message, answered })).toBe('attention');
+    expect(at({ addressed: message, answered }, {}, { lastSeen: { at: t(-1.5) } })).toBe('working');
+    expect(at({ addressed: message, answered, words: [{ id: 'a', at: t(-2) }, { id: 'm', at: t(-1) }] }, {}, { readAhead: ['a'] })).toBe('working');
+    // one its turn may go on from is said once the turn is over
+    const going = { answer: { uuid: 'b' as never, at: new Date(NOW - 1000).toISOString() } };
+    expect(at(going, { running: true })).toBe('working');
+    expect(at(going, { running: false })).toBe('attention');
+    // facts that do not say it, an older machine's, raise it as they did
+    expect(at({ addressed: message, answered: undefined })).toBe('attention');
+  });
+
   it('reads what it does not know as something to look at', () => {
     expect(listed(sources({ person: undefined, unread: true })).place).toBe('attention');
     expect(listed(sources({ person: undefined })).place).toBe('working');

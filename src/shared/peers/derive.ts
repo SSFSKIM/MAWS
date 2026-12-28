@@ -23,6 +23,7 @@ interface Index {
   byMachine: Map<string, SminosRow[]>;
   spawnerOf: Map<SminosRow, SminosRow | 'withheld' | null>;
   children: Map<SminosRow, SminosRow[]>;
+  gone: Map<SminosRow, string>; // a row whose spawner reads withheld, to the id it names where no row of the listing holds it
   localMachine: string | null;
 }
 
@@ -51,6 +52,7 @@ function indexOf(rows: readonly SminosRow[]): Index {
   const onTwo = (id: string) => new Set((holders.get(id) ?? []).map((row) => machineKey(row.machine))).size > 1;
   const spawnerOf = new Map<SminosRow, SminosRow | 'withheld' | null>();
   const children = new Map<SminosRow, SminosRow[]>();
+  const gone = new Map<SminosRow, string>();
   for (const row of rows) {
     const origin = row.origin;
     if (origin === null || origin.spawnerSession === undefined) {
@@ -68,15 +70,23 @@ function indexOf(rows: readonly SminosRow[]): Index {
     // the row that is the id, else the one row that took it over by a hand-off; several that took it over name no one
     const found = exact.length === 1 ? exact[0]! : exact.length === 0 && handed.length === 1 ? handed[0]! : null;
     if (found === null || found === row) {
+      if (on.length === 0) gone.set(row, id);
       spawnerOf.set(row, 'withheld');
       continue;
     }
     spawnerOf.set(row, found);
     children.set(found, [...(children.get(found) ?? []), row]);
   }
-  const index = { byMachine, spawnerOf, children, localMachine };
+  const index = { byMachine, spawnerOf, children, gone, localMachine };
   indexes.set(rows, index);
   return index;
+}
+
+/** One row's spawner; `gone`, the id it names where no row of the listing holds that session (it has ended). */
+export function spawnerIn(rows: readonly SminosRow[], row: SminosRow): SminosRow | { gone: string } | 'withheld' | null {
+  const { spawnerOf, gone } = indexOf(rows);
+  const id = gone.get(row);
+  return id !== undefined ? { gone: id } : (spawnerOf.get(row) ?? null);
 }
 
 const timeOf = (row: SminosRow): number | null => {

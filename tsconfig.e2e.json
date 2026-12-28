@@ -94,6 +94,7 @@
     "src/services/index/anchor.ts",
     "src/services/index/folder-checks.ts",
     "src/services/index/statements.ts",
+    "src/services/teams/store.ts", // index.ts imports it
     "src/services/library/store.ts",
     "src/services/channel/journal.ts", // P5 O8 M7b: the index constructs the project channel's journal
     "src/services/messages/replies.ts", // and the store of the person's replies to messages

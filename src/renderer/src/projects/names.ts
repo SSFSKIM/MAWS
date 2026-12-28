@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 import { machineOf } from '@shared/machine/address';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
-import { primaryCheckout, type OrgIndex } from '../stores/org-projects';
+import { machineOfRow, primaryCheckout, type OrgIndex, type RowKey } from '../stores/org-projects';
 import type { ProjectRecord } from '@shared/ipc/schema';
-import type { GroupKey } from '../triage/places';
+import type { Filing, GroupKey } from '../triage/places';
 import { useFiling } from '../triage/use-places';
 import { isProject } from './grid';
 
@@ -17,6 +17,14 @@ export function shortPath(path: string, home: string | undefined): string {
 
 /** The folder a project goes by: this Mac's, else the first machine's that has it. */
 export const folderOf = (index: OrgIndex, key: GroupKey): ProjectRecord | null => (isProject(key) ? primaryCheckout(index, key, ipc.localMachine) : null);
+
+/** What a group's card or block is to the context menu (`data-menu`): its folder's project, its machine, or a project known by its sessions alone. */
+export function menuOf(filing: Filing, key: GroupKey): string | undefined {
+  const folder = folderOf(filing.index, key);
+  const machine = machineOfRow(key);
+  const registry = filing.index.orgs.get(key as RowKey)?.registry;
+  return folder !== null ? `project:${folder.id}` : machine !== null ? `machine:${machine}` : registry !== undefined ? `registry:${registry.id}` : undefined;
+}
 
 export function useShortPath(): (project: Pick<ProjectRecord, 'id' | 'directory'>) => string {
   const machines = useMachines((s) => s.machines);

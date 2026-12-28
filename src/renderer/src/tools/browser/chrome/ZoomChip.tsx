@@ -1,6 +1,6 @@
 // E4a (Task 3.3): the page's zoom (Design §4 "Zoom banner"; Codex's `browserSidebar.zoomBanner`). Main steps the factor
 // through Chrome's presets and reads a pinch or ⌘-wheel in the page back into the tab, so the level follows either way.
-// ⌘0 stays the Overview's (Design §4 "Keyboard"), so Reset is how zoom returns to 100%. The word cut (T444, T452): no
+// ⌘0 is Fleet's (Design §4 "Keyboard"), so Reset is how zoom returns to 100%. The word cut (T444, T452): no
 // banner row under the navigation row; while the page is not at 100% a chip in the navigation row shows the level and
 // opens − Reset +, and Browser options' zoom is one row of the same steps, its level the reset. A step keeps its menu
 // open, so the level can be stepped. In a chrome whose pane does not hold the view the level still shows and the steps

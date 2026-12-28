@@ -1,6 +1,8 @@
 // The window's messages: what stays where it is while it is read, and what becomes of a mark that did not arrive.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FiledMessage, MessageReply, MessagesList, InboxPlace, MessagesMark } from '@shared/messages/model';
+import type { FiledMessage, MessageReply, MessagesList, InboxOverview, MessagesMark, MessagesWithin } from '@shared/messages/model';
+import type { AppSessionId } from '@shared/graph/ids';
+import { at as addressed } from '../../../../test/support/machine';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { connectInboxMessages, EVERY_MS, inboxReplies, MARK_AFTER_MS, openMessages, readAllMessages, SOON_MS, unreadIn, useInboxMessages, type MessageList } from './messages-store';
 
@@ -8,7 +10,7 @@ const at = (n: number) => new Date(Date.parse('2026-12-25T10:00:00.000Z') + n * 
 const PAGE = 3; // the messages one answer holds here
 
 /** The service, as the store meets it: what was told, which of it is read, and whether it answers. */
-let told: { id: number; project: string; unread: boolean }[];
+let told: { id: number; project: string; unread: boolean; by?: string }[];
 let away: boolean;
 let marks: MessagesMark[];
 let fake: FakeClient;
@@ -16,8 +18,10 @@ let off: () => void;
 let list: MessageList;
 let release: () => void;
 
-const message = ({ id, project, unread }: (typeof told)[number]): FiledMessage => ({ id: String(id), project, unread, kind: 'message', session: { id: `s${id}`, app: null, title: `Session ${id}` }, at: at(id), text: `Message ${id}`, choices: [], answer: null, open: null });
-const overview = (): { projects: InboxPlace[] } => ({
+const isIn = (within: MessagesWithin | undefined, by: string | undefined) => within === undefined || (by !== undefined && within.sessions.includes(by)) === within.listed;
+const message = ({ id, project, unread, by }: (typeof told)[number]): FiledMessage => ({ id: String(id), project, unread, kind: 'message', session: { id: `s${id}`, app: by ?? null, title: `Session ${id}` }, at: at(id), text: `Message ${id}`, choices: [], answer: null, open: null });
+const overview = (): InboxOverview => ({
+  sessions: [],
   projects: [...new Set(told.map(({ project }) => project))].map((id) => {
     const own = told.filter(({ project }) => project === id);
     return { id, name: id, folder: null, unread: own.filter(({ unread }) => unread).length, lastAt: at(Math.max(...own.map((one) => one.id))), stamp: JSON.stringify(own) };
@@ -37,14 +41,14 @@ beforeEach(async () => {
   marks = [];
   fake = fakeClient({
     'messages.overview': overview,
-    'messages.list': ({ projects, of, before }: { projects: string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList => {
-      const all = told.filter((one) => (projects === null || projects.includes(one.project)) && one.unread === (of === 'unread') && (before === null || one.id < Number(before))).sort((a, b) => b.id - a.id);
+    'messages.list': ({ projects, of, before, within }: { projects: string[] | null; of: 'unread' | 'read'; before: string | null; within?: MessagesWithin }): MessagesList => {
+      const all = told.filter((one) => (projects === null || projects.includes(one.project)) && one.unread === (of === 'unread') && isIn(within, one.by) && (before === null || one.id < Number(before))).sort((a, b) => b.id - a.id);
       return { messages: all.slice(0, PAGE).map(message), more: all.length > PAGE };
     },
     'messages.reply': ({ key, text }: MessageReply) => ({ ok: true, reply: { key, text, at: at(9), state: 'sent', why: null } }),
     'messages.read': (mark: MessagesMark) => {
       marks.push(mark);
-      for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : mark.projects.some(({ id, through }) => id === one.project && at(one.id) <= through)) one.unread = false;
+      for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : mark.projects.some(({ id, through }) => id === one.project && at(one.id) <= through) && isIn(mark.within, one.by)) one.unread = false;
       return overview();
     },
   });
@@ -157,6 +161,59 @@ describe('the list', () => {
     list.older();
     await pass(0);
     expect(drawn()[0]).toEqual(['14*', '13*', '12*', '11*', '10*']);
+  });
+});
+
+describe('a list of a part', () => {
+  const MEMBER = addressed('member' as AppSessionId);
+  const JOINS = addressed('joins' as AppSessionId);
+  const ids = (each: MessageList) => {
+    const { unread, read } = each.getState();
+    return [...(unread ?? []), ...(read ?? [])].map(({ id }) => Number(id));
+  };
+
+  it('has a lead’s one old message before any of the members’, and marks that one alone', async () => {
+    told = Array.from({ length: 9 }, (_, i) => ({ id: i + 1, project: 'a', unread: true, by: i === 0 ? 'lead' : 'member' }));
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    const others = openMessages(null, { sessions: [MEMBER], listed: false });
+    const stop = others.hold();
+    await pass(0);
+    expect(ids(others)).toEqual([1]);
+    readAllMessages(null, { sessions: [MEMBER], listed: false });
+    await pass(0);
+    expect(told.filter(({ unread }) => !unread).map(({ id }) => id)).toEqual([1]);
+    expect(list.getState().unread!.every(({ unread }) => unread), 'the members’, shown elsewhere, stay unread').toBe(true);
+    stop();
+  });
+
+  it('neither loses nor doubles a message as its session joins a team and leaves it, however far down it stands', async () => {
+    told = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, project: 'a', unread: i >= 8, by: i % 4 === 0 ? 'joins' : i % 2 === 0 ? 'member' : 'lead' }));
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    const others = openMessages(null, { sessions: [MEMBER], listed: false });
+    const members = openMessages(null, { sessions: [MEMBER], listed: true });
+    const stops = [others.hold(), members.hold()];
+    const whole = async () => {
+      await pass(0);
+      for (const each of [others, members])
+        for (let n = 0; n < 9 && each.getState().more; n += 1) {
+          each.older();
+          await pass(0);
+        }
+    };
+    const both = () => [...ids(others), ...ids(members)].sort((a, b) => a - b);
+    await whole();
+    const every = told.map(({ id }) => id);
+    expect(both()).toEqual(every);
+    for (const teams of [[JOINS, MEMBER], [], [MEMBER]]) {
+      others.among({ sessions: teams, listed: false });
+      members.among({ sessions: teams, listed: true });
+      await whole();
+      expect(both()).toEqual(every);
+      expect(ids(members)).toHaveLength(teams.length * 5);
+    }
+    for (const stop of stops) stop();
   });
 });
 

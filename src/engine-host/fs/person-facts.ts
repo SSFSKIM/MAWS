@@ -32,7 +32,7 @@ type Moment = { uuid: MessageUuid; at: string };
 type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
 interface Read { readTo: string | null; presentAt: string | null; words: readonly Word[] }
 interface Standing {
-  promptAt: string | null; promptUuid: string | null; replied: boolean; readTo: string | null; prior: Read; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
+  promptAt: string | null; promptUuid: string | null; replied: boolean; readTo: string | null; prior: Read; addressed: Moment | null; answeredBy: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
 }
 
@@ -65,6 +65,7 @@ export class FactFold {
   private prior: Read = { readTo: null, presentAt: null, words: [] };
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
+  private answeredBy: Moment | null = null; // the newest answer that ended a turn of theirs, whatever addressed them after it
   private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
   private words: readonly Word[] = []; // each thing that addressed them since that prompt, or since the one before the replies
   private error: Moment | null = null; // of a turn that is over: a prompt of the person's ends it, and so does any later answer
@@ -134,10 +135,13 @@ export class FactFold {
     const answer = this.turn === 'person' && !script ? this.answer : null;
     const unseenEnd = this.turn === 'unseen' && this.answer !== null ? this.answer.at : this.unseenEnd;
     const words = [...(script ? this.words.filter(({ told }) => told) : this.words), ...(this.stopped && answer !== null ? [{ id: answer.uuid, at: answer.at }] : [])].slice(-WORDS_MAX);
+    const unsure = this.promptAt !== null ? null : (unseenEnd ?? before);
     return PersonFactsSchema.parse({
       v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, error: this.failure ?? this.error,
       addressed: script ? this.told : this.stopped && answer !== null ? answer : this.addressed,
-      unsure: this.promptAt !== null ? null : (unseenEnd ?? before), script,
+      unsure, script,
+      // what a file that is only long may hold further up is left out here as `addressed` leaves it
+      ...((unsure === null || before !== null) && { answered: script ? null : this.stopped && answer !== null ? answer : this.answeredBy }),
       ...(this.replied && { repliedAfter: this.readTo }),
       ...(words.length > 0 && { words: words.map(({ id, at }) => ({ id, at })) }),
       ...(answer !== null && !this.stopped && { answer }),
@@ -148,7 +152,7 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, replied: this.replied, readTo: this.readTo, prior: this.prior, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, replied: this.replied, readTo: this.readTo, prior: this.prior, addressed: this.addressed, answeredBy: this.answeredBy, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
         this.calls = new Set();
         this.answerStands();
         this.failureStands();
@@ -228,7 +232,7 @@ export class FactFold {
     this.promptAt = at;
     this.promptUuid = uuid;
     this.presentAt = null;
-    this.addressed = this.told = this.error = this.failure = null;
+    this.addressed = this.answeredBy = this.told = this.error = this.failure = null;
     this.words = this.replied ? this.prior.words : [];
     this.wentOn();
     this.turn = 'person';
@@ -260,7 +264,9 @@ export class FactFold {
 
   private ended(end: Moment): void {
     if (this.turn === 'unseen') this.unseenEnd = end.at;
-    if (this.turn !== 'person' || end.at === this.addressed?.at) return;
+    if (this.turn !== 'person') return;
+    this.answeredBy = end;
+    if (end.at === this.addressed?.at) return;
     this.addressed = end;
     this.words = [...this.words, { id: end.uuid, at: end.at, told: false }].slice(-WORDS_MAX);
   }

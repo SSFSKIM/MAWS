@@ -48,7 +48,7 @@ const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resol
 beforeEach(() => {
   resetBrowser();
   resetCovering();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main) });
   suggest = () => ok({ suggestions: [] });
   copyScreenshot = () => ok({ copied: true });
   setViewport = () => ok();

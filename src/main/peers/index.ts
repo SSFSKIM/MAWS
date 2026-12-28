@@ -42,7 +42,7 @@ import { type PeersRead, type SminosRow, type WireListingRead } from '@shared/pe
 import type { SpineView } from '@shared/spine/view';
 import type { OrgSession } from '../org/session';
 import { namesOf, NO_NAMES, type RefOf } from './names';
-import { joinsOf, project, shownOf, targetOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
+import { joinsOf, type Joins, project, shownOf, targetOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
 
 type MachineCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty' | 'peers.send' | 'peers.seen';
 type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch' | 'peers.standing' | 'peers.wake' | 'peers.receipt';
@@ -78,7 +78,21 @@ export interface Peers {
   standing(machine: MachineRef, bare: string): Promise<Standing>;
   revision(): number;
   holding(): boolean;
+  /** What the Fleet page's projection reads through (../fleet/index.ts), so one listing and one hold serve both. */
+  shared: SharedListing;
   stop(): void;
+}
+
+export interface SharedListing {
+  /** Holds the listing for a window that shows sessions, by its client, or lets it go. */
+  watch(client: ClientRef, on: boolean): void;
+  /** The kept listing, read first where it is stale; null where `mawsd` did not answer or does not stream. */
+  listing(): Promise<WireListingRead | null>;
+  /** What a projection joins rows with now, but for the names of the org's machines (`refOf`), which are read once a change. */
+  joins(refOf: RefOf): Joins;
+  refOf(): Promise<RefOf>;
+  /** What the listing says may have moved: `rows`, the listing itself (or `mawsd` streams again), else what it is joined with. */
+  onRaised(listener: (moved: { rows: boolean; reader: boolean }) => void): () => void;
 }
 
 const joinKey = (record: { appId: string; engineSessionId: string | null; continuedFrom?: readonly string[] }) => `${record.engineSessionId ?? ''}\0${(record.continuedFrom ?? []).join(',')}`;
@@ -88,10 +102,12 @@ export function startPeers(deps: PeersDeps): Peers {
   const offs: (() => void)[] = [];
   let stopped = false;
   let revision = 0;
-  const raise = (reader: boolean) => {
+  const raisedListeners = new Set<(moved: { rows: boolean; reader: boolean }) => void>();
+  const raise = (reader: boolean, rows = false) => {
     if (stopped) return;
     revision += 1;
     deps.emit({ revision, reader });
+    for (const listener of [...raisedListeners]) listener({ rows, reader });
   };
 
   // ---- what the kept listing holds, for the arrival signal ----
@@ -118,6 +134,7 @@ export function startPeers(deps: PeersDeps): Peers {
   // ---- the hold ----
 
   const watches = new Map<string, { sessions: Set<string>; unfollow(): void }>(); // by window client
+  const showing = new Map<string, () => void>(); // window clients that show sessions, to what stops following each
   let held = false;
   const hold = (on: boolean) => {
     void deps.invoke('peers.hold', { on }).then((answer) => {
@@ -125,7 +142,7 @@ export function startPeers(deps: PeersDeps): Peers {
     });
   };
   const holdChanged = () => {
-    const want = !stopped && [...watches.values()].some((watch) => watch.sessions.size > 0);
+    const want = !stopped && (showing.size > 0 || [...watches.values()].some((watch) => watch.sessions.size > 0));
     if (want === held) return;
     held = want;
     hold(want);
@@ -143,11 +160,11 @@ export function startPeers(deps: PeersDeps): Peers {
   const streamed = () => {
     for (const answer of [...unstreamed]) answer();
   };
-  offs.push(deps.onListingChanged(() => raise(false)));
+  offs.push(deps.onListingChanged(() => raise(false, true)));
   offs.push(
     deps.onStreaming(() => {
       if (held) hold(true); // a `mawsd` that streams again holds nothing of main's until asked
-      raise(false);
+      raise(false, true);
       streamed();
     }),
   );
@@ -395,7 +412,39 @@ export function startPeers(deps: PeersDeps): Peers {
   deps.register('peers.wake', ({ appSessionId, session, text }, { target }) => wake(target, appSessionId, session, text));
   deps.register('peers.receipt', async ({ appSessionId, id }, { target }) => ({ seen: await receipt(target, appSessionId, id) }));
 
+  const inputs = (resolve: RefOf) => joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
+  const shared: SharedListing = {
+    watch(client, on) {
+      if (!on) {
+        const unfollow = showing.get(client.id);
+        showing.delete(client.id);
+        unfollow?.();
+      } else if (!showing.has(client.id)) {
+        showing.set(client.id, () => {});
+        const unfollow = client.onGone(() => {
+          if (showing.delete(client.id)) holdChanged();
+        });
+        if (showing.has(client.id)) showing.set(client.id, unfollow); // a client already gone shows nothing
+      }
+      holdChanged();
+    },
+    async listing() {
+      if (!deps.streaming()) return null; // the link would keep the read for the next (`list`)
+      const answer = await deps.invoke('peers.listing', undefined);
+      if (!answer.ok) {
+        deps.log(`peers: the listing was not answered: ${answer.error.code}`);
+        return null;
+      }
+      heard(answer.value);
+      return answer.value;
+    },
+    joins: inputs,
+    refOf,
+    onRaised: (listener) => (raisedListeners.add(listener), () => void raisedListeners.delete(listener)),
+  };
+
   return {
+    shared,
     list,
     standing,
     revision: () => revision,
@@ -405,6 +454,9 @@ export function startPeers(deps: PeersDeps): Peers {
       for (const off of offs) off();
       for (const watch of watches.values()) watch.unfollow();
       watches.clear();
+      for (const unfollow of showing.values()) unfollow();
+      showing.clear();
+      raisedListeners.clear();
       if (held) hold(false);
       held = false;
       stopped = true;

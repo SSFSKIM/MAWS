@@ -79,7 +79,7 @@ export class TasksHandle {
   };
 
   // The session the body shows, on every render. Another session than the state's: that session's list, with the
-  // selection, fold and scroll reset, unless the last target was carried to it. No session shown (the Overview)
+  // selection, fold and scroll reset, unless the last target was carried to it. No session shown
   // changes nothing.
   follow = (appSessionId: AppSessionId | null) => {
     if (appSessionId === null) return;

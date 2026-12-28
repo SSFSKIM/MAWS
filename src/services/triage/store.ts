@@ -122,6 +122,26 @@ export class TriageStore {
     });
   }
 
+  /** Several sessions' acts as one: each is made or none is. Answers those that were not standing already. */
+  actAll(acts: readonly TriageAct[], at: string, holdsOf: (session: string) => (entry: TriageEntry) => boolean): TriageEntry[] {
+    const each = new Map(acts.map((act) => [act.session, act])); // one act a session, however often it is named
+    return this.db.transaction(() => [...each.values()].flatMap((act) => {
+      const { entry, changed } = this.act(act, at, holdsOf(act.session));
+      return changed ? [entry] : [];
+    }));
+  }
+
+  /** Takes them back together, only while each is its session's last act. */
+  undoAll(acts: readonly { session: string; revision: number }[], now: string): { entries: TriageEntry[]; undone: boolean } {
+    return this.db.transaction(() => {
+      const undone = acts.every(({ session, revision }) => {
+        const row = this.row(session);
+        return row !== null && row.revision === revision && row.previous !== null;
+      });
+      return { entries: acts.flatMap(({ session, revision }) => (undone ? this.undo(session, revision, now).entry : this.get(session)) ?? []), undone };
+    });
+  }
+
   // An act a terminal handed over as the file `id`: made once whatever becomes of the file, and not over a later one.
   hand(id: string, act: (TriageAct & { at: string }) | null, holds: (entry: TriageEntry) => boolean): void {
     this.db.transaction(() => {

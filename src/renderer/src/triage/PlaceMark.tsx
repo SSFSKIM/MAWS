@@ -78,12 +78,13 @@ export function usePlaceWord(listing: Listing): string {
   return 'glyph' in shown ? shown.glyph.label : shown.label;
 }
 
-export function PlaceMark({ listing, className = '' }: { listing: Listing; className?: string }) {
+/** `quiet`: what runs has the faint ink, where so many rows run that the accent would be the first thing seen. */
+export function PlaceMark({ listing, quiet = false, className = '' }: { listing: Listing; quiet?: boolean; className?: string }) {
   const shown = useDrawn(listing);
   if ('glyph' in shown) return <GlyphMark glyph={{ ...shown.glyph, pulse: false }} className={`w-4 shrink-0 ${className}`} />;
   const { label, tone, art, spin } = shown;
   return (
-    <span role="img" aria-label={label} className={`inline-grid w-4 shrink-0 place-items-center ${tone} ${className}`}>
+    <span role="img" aria-label={label} className={`inline-grid w-4 shrink-0 place-items-center ${quiet && tone === 'text-accent' ? 'text-fg-faint' : tone} ${className}`}>
       {spin === true ? <Turning className="size-3.5"><Mark className="size-3.5">{art}</Mark></Turning> : <Mark className="size-3.5">{art}</Mark>}
     </span>
   );

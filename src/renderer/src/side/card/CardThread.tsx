@@ -35,7 +35,7 @@ import { SIDE_COPY } from '../copy';
 import { hostedInSidePane, useSidePane } from '../store';
 import type { CardFrame } from './CardHost';
 import { useDeliveredReplies } from './delivered'; // P2-F L121
-import { cardGone, closeCard, hideCardThread, showCardThread, type CardHostMode, type OpenCard } from './store';
+import { cardGone, closeCard, hideCardThread, showCardThread, type OpenCard } from './store';
 import { needsYouOf, replyOutcomeOf, threadStartOf } from './thread';
 import './card.css';
 
@@ -47,7 +47,6 @@ interface Props {
   echo: string | null;
   frame: CardFrame;
   visible: boolean;
-  mode: CardHostMode; // its host's placement, published with the thread
 }
 
 // The thread drawn somewhere else, or the card's own buttons sending it there: the card closes, the thread goes on.
@@ -60,7 +59,7 @@ const openThreadInSidePane = (serial: number, parent: AppSessionId, child: AppSe
   closeCard(serial);
 };
 
-export function CardThread({ card, child, echo, frame, visible, mode }: Props) {
+export function CardThread({ card, child, echo, frame, visible }: Props) {
   const { serial, parent } = card;
   const record = useSessions((s) => s.records.get(child) ?? null);
   const lineage = record?.lineage ?? null;
@@ -81,9 +80,9 @@ export function CardThread({ card, child, echo, frame, visible, mode }: Props) {
 
   useEffect(() => {
     if (!visible) return;
-    showCardThread(parent, child, mode);
+    showCardThread(parent, child);
     return () => hideCardThread(child);
-  }, [visible, parent, child, mode]);
+  }, [visible, parent, child]);
 
   const replies = useDeliveredReplies(child); // P2-F L121
   const actions = useCardActions(card, child, frame, replies.delivered);

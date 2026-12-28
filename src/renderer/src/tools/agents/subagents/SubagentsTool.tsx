@@ -134,7 +134,7 @@ export class SubagentsHandle {
   };
 
   // A pinned tab's session changed under it: that session's lists, with this tab's view, scroll, draft and folds reset
-  // (the rows opened under a parent are that session's own, `useOpenAgents`). No session shown (the Overview) changes nothing: returning to the same session finds the tab as it was.
+  // (the rows opened under a parent are that session's own, `useOpenAgents`). No session shown changes nothing: returning to the same session finds the tab as it was.
   follow = (appSessionId: AppSessionId | null) => {
     if (appSessionId === null || appSessionId === this.state.appSessionId) return;
     this.watch(appSessionId);

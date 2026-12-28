@@ -5,6 +5,9 @@
 //
 // Each session is placed again only when something it is placed by has changed, and a place that comes out the same is
 // the same object, so a row draws again only for its own.
+//
+// Two steps (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "One rule still decides the place"): each session by
+// its own facts, both ways, alone and as a member; then who leads whom, which reads the first and picks one of the two.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -16,14 +19,16 @@ import { isTemporaryFolder } from '@shared/machine/temporary-folder';
 import { coversOf, isScript, placeInputOf, placeOf, type Placed, type PlaceInput } from '@shared/triage/place';
 import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
+import { kinOf, useFleet, type FleetState } from '../fleet-page/store';
 import { ipc } from '../ipc/client';
-import { issuedAt, lastActivity, seenAt } from '../overview/derive';
+import { issuedAt, lastActivity, seenAt } from '../sessions/activity';
 import { isInBackground, listedStateOf } from '../sessions/listed-state';
 import { useAttention } from '../stores/attention';
 import { isCheckout, machineOfRow, rowOfListed, rowOfRecord, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../stores/sessions';
 import { heldAs, useShownHolds, type ShownState } from './shown';
 import { triageOf, useTriage, type TriageState } from './store';
+import { teamsOf, type Standing, type Teamed } from './teams';
 
 /** A project as the lists treat it: `scratch`, one nobody added whose folder is gone or a temporary one; `removed`, taken out of MAWS. */
 export type ProjectClass = 'listed' | 'scratch' | 'removed';
@@ -41,7 +46,9 @@ export interface Listing {
   running: boolean; // known to run a turn or background work
   activeAt: number;
   askedAt: number; // the person's newest prompt in it, 0 where none is known: what orders sessions at work
-  group: GroupKey;
+  group: GroupKey; // the project it is listed under: its own, or where the person put it
+  home: GroupKey; // its own
+  lead: AppSessionId | null; // whose team it is in; null, none's
   inAttention: boolean; // the Attention view lists it
   inProject: boolean; // its project's list does; false too for a session whose group is no project's list
   mine: boolean; // false: another person's, listed under a project whose People toggle is on
@@ -57,6 +64,7 @@ interface Stores {
   attention: { bySession: ReadonlyMap<AppSessionId, AttentionItem[]> };
   triage: TriageState;
   shown: ShownState;
+  fleet: FleetState;
 }
 
 // ---- projects ---------------------------------------------------------------------------------------------------------
@@ -66,6 +74,9 @@ export interface Filing {
   all: ReadonlySet<RowKey>; // every project's key that is not removed, the ones nobody added included
   classOf(key: RowKey): ProjectClass;
 }
+
+/** Whether a session can be put under it: a removed project's sessions stand under its name, but none is moved there. */
+export const canStandIn = (filing: Filing, key: GroupKey): boolean => key === CHATS || isFolderGroup(key) || machineOfRow(key) !== null || filing.all.has(key);
 
 const isScratch = (project: ProjectRecord, gone: ReadonlySet<ProjectId>): boolean => !isCheckout(project) && (gone.has(project.id) || isTemporaryFolder(project.directory));
 
@@ -167,7 +178,7 @@ function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: S
 }
 
 // Another machine's session that is only listed here: its machine's attention feed, else the listing's own word
-function inputOfListing({ attention, triage }: Stores, listed: ListedSession): PlaceInput {
+function inputOfListing({ attention, triage }: Pick<Stores, 'attention' | 'triage'>, listed: ListedSession): PlaceInput {
   const input = placeInputOf({
     record: { archived: false, pinned: false, unread: false, lastSeen: { at: null } },
     items: attention.bySession.get(listed.appId) ?? NO_ITEMS,
@@ -180,7 +191,7 @@ function inputOfListing({ attention, triage }: Stores, listed: ListedSession): P
 }
 const finite = (at: number): number | null => (Number.isFinite(at) ? at : null);
 
-const stores = (): Stores => ({ sessions: useSessions.getState(), attention: useAttention.getState(), triage: useTriage.getState(), shown: useShownHolds.getState() });
+const stores = (): Stores => ({ sessions: useSessions.getState(), attention: useAttention.getState(), triage: useTriage.getState(), shown: useShownHolds.getState(), fleet: useFleet.getState() });
 
 /** The facts a session is placed by now; null for one this window does not know. */
 export function inputOf(id: AppSessionId): PlaceInput | null {
@@ -203,12 +214,13 @@ const puts = (triage: Triage | null, { place, quiet }: Placed): boolean => !quie
 /** Whether the session waits for the person, whatever its project: it is in the Attention view then. */
 const waitsForThem = ({ place, why }: Placed): boolean => place === 'attention' && why !== 'addressed';
 
-function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }: { group: GroupKey; kind: ProjectClass | 'unknown'; script: boolean; mine: boolean }): Listing {
+interface Filed { group: GroupKey; kind: ProjectClass | 'unknown'; script: boolean; mine: boolean }
+function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }: Filed): Listing {
   const placed = placeOf(input, now);
   const put = puts(input.triage, placed);
   const known = placed.place !== 'none';
   return {
-    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, mine,
+    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, home: group, lead: null, mine,
     // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
     // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
     inAttention: known && mine && (put || (script ? scriptWaits(placed) : waitsForThem(placed) || kind !== 'removed')),
@@ -219,11 +231,12 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
 // ---- every session ----------------------------------------------------------------------------------------------------
 
 type Inputs = readonly unknown[];
-interface Kept { from: Inputs; listing: Listing }
+// `alone` and `member`: the two ways its own facts place it; `listing`, the one its team makes of them
+interface Kept { from: Inputs; alone: Listing; member: Listing; standing: Standing; listing: Listing; changesAt: number | null }
 const unchanged = (a: Inputs, b: Inputs): boolean => a.length === b.length && a.every((value, at) => value === b[at]);
 /** Whether they say the same of a session. */
 export const samePlace = (a: Listing, b: Listing): boolean =>
-  a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
+  a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.home === b.home && a.lead === b.lead && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
   (Object.keys(a.placed) as (keyof Placed)[]).every((key) => a.placed[key] === b.placed[key]);
 
 /** The maps that a session's facts are read from, each by session. */
@@ -231,52 +244,82 @@ type Facts = readonly ReadonlyMap<AppSessionId, unknown>[];
 const factsOf = ({ sessions, attention, triage, shown }: Stores): Facts => [sessions.records, sessions.digests, sessions.listed, sessions.engine, sessions.turnsSeen, attention.bySession, triage.entries, triage.acting, shown.holds, shown.left];
 
 const kept = new Map<AppSessionId, Kept>(); // every session of `memo`'s places, with what each was placed by
-let memo: { filing: Filing; facts: Facts; now: number; places: Places } | null = null;
+let teams: { of: ReadonlyMap<AppSessionId, Teamed>; from: Inputs } = { of: new Map(), from: [] };
+let memo: { filing: Filing; facts: Facts; kin: Inputs; now: number; places: Places } | null = null;
 let clock = Date.now(); // moved by the timer, so a read between two changes answers the same
 
 // Terminals write several times a second, each time about one session: the others are passed over by a look into the maps
 // that were written
-function derive(at: Stores, filing: Filing, facts: Facts, now: number): Places {
+const sooner = (a: number | null, b: number | null): number | null => (a === null ? b : b === null ? a : Math.min(a, b));
+const sameStanding = (a: Standing, b: Standing): boolean => a.group === b.group && a.leads === b.leads && a.joins === b.joins;
+
+/** Its place in its team, or where the person put it; the same object while it says the same. */
+function settled(entry: Pick<Kept, 'alone' | 'member'>, teamed: Teamed | undefined, was: Listing | undefined): Listing {
+  const { alone, member } = entry;
+  const next = teamed === undefined ? alone : { ...(teamed.lead === null ? alone : member), lead: teamed.lead, group: teamed.block, inProject: alone.inProject || (teamed.block !== alone.home && alone.placed.place !== 'none') };
+  return was !== undefined && samePlace(was, next) ? was : next;
+}
+
+const kinFrom = ({ fleet }: Stores): Inputs => [fleet.known, fleet.sessions, fleet.heirs, fleet.stands];
+
+function derive(at: Stores, filing: Filing, facts: Facts, kin: Inputs, now: number): Places {
   const { sessions, attention, triage, shown } = at;
   const written = memo === null || memo.filing !== filing ? null : facts.flatMap((map, n) => (map === memo!.facts[n] ? [] : [[memo!.facts[n]!, map] as const]));
   const stands = (id: AppSessionId): boolean => written !== null && written.every(([was, is]) => was.get(id) === is.get(id));
+  const was: ReadonlyMap<AppSessionId, Listing> = memo?.places.of ?? new Map();
   let count = 0;
   let changed = memo === null;
   let changesAt: number | null = null;
-  const put = (id: AppSessionId, from: () => Inputs, make: () => Listing) => {
+  let restood = memo === null || memo.filing !== filing || !unchanged(teams.from, kin); // who leads whom may differ
+  const moved = new Set<AppSessionId>();
+  const put = (id: AppSessionId, from: () => Inputs, make: () => [PlaceInput, Filed]) => {
     count += 1;
     let entry = kept.get(id);
-    const due = entry?.listing.placed.changesAt ?? null;
+    const due = entry?.changesAt ?? null;
     const overdue = due !== null && due <= now;
     if (entry === undefined || overdue || !stands(id)) {
       const inputs = from();
       if (entry === undefined || overdue || !unchanged(entry.from, inputs)) {
-        const listing = { ...make(), id };
-        const same = entry !== undefined && samePlace(entry.listing, listing);
-        changed ||= !same;
-        entry = { from: inputs, listing: same ? entry!.listing : listing };
+        const [input, filed] = make();
+        const alone = { ...listingOf(input, now, filed), id };
+        const member = { ...listingOf({ ...input, member: true }, now, filed), id };
+        const drawn = alone.mine && alone.inAttention && alone.inProject && !filed.script;
+        const { place } = alone.placed;
+        // One of a loose folder joins too: put in a team by hand, it is in it
+        const standing: Standing = { group: alone.home, joins: alone.mine && place !== 'none' && filed.kind !== 'removed' && !filed.script, leads: drawn && (place === 'attention' || place === 'working') };
+        restood ||= entry === undefined || !sameStanding(entry.standing, standing);
+        entry = { from: inputs, alone, member, standing, listing: entry?.listing ?? alone, changesAt: sooner(alone.placed.changesAt, member.placed.changesAt) };
         kept.set(id, entry);
+        moved.add(id);
       }
     }
-    const changes = entry.listing.placed.changesAt;
-    if (changes !== null && (changesAt === null || changes < changesAt)) changesAt = changes;
+    changesAt = sooner(changesAt, entry.changesAt);
   };
   const about = (id: AppSessionId): Inputs => [filing, attention.bySession.get(id), triage.acting.get(id), triage.entries.get(id), sessions.listed.get(id)];
   for (const [id, record] of sessions.records) {
     if (record.archived) continue;
     put(id, () => [...about(id), record, sessions.digests.get(id), sessions.engine.get(id)?.backgroundTasks, shown.holds.get(id), shown.left.get(id), sessions.turnsSeen.get(id)], () =>
-      listingOf(inputOfRecord(at, record), now, { ...groupOfRecord(filing, sessions, record), script: isScript(record), mine: sessions.listed.get(id)?.mine !== false }));
+      [inputOfRecord(at, record), { ...groupOfRecord(filing, sessions, record), script: isScript(record), mine: sessions.listed.get(id)?.mine !== false }]);
   }
   for (const [id, listed] of sessions.listed) {
     if (sessions.records.has(id)) continue; // the record is listed in its place
-    put(id, () => about(id), () => listingOf(inputOfListing(at, listed), now, { ...groupOfListing(filing, listed), script: false, mine: listed.mine }));
+    put(id, () => about(id), () => [inputOfListing(at, listed), { ...groupOfListing(filing, listed), script: false, mine: listed.mine }]);
   }
   if (kept.size > count) {
-    changed = true;
+    changed = restood = true;
     for (const id of [...kept.keys()]) {
       const record = sessions.records.get(id);
       if (record === undefined ? !sessions.listed.has(id) : record.archived) kept.delete(id);
     }
+  }
+  if (restood) {
+    teams = { from: kin, of: teamsOf(new Map([...kept].map(([id, { standing }]) => [id, standing])), { ...kinOf(at.fleet), isBlock: (key) => canStandIn(filing, key) }) };
+  }
+  for (const id of restood ? kept.keys() : moved) {
+    const entry = kept.get(id)!;
+    const listing = settled(entry, teams.of.get(id), was.get(id));
+    changed ||= listing !== was.get(id);
+    entry.listing = listing;
   }
   if (!changed) return memo!.places.changesAt === changesAt ? memo!.places : { of: memo!.places.of, changesAt };
   return { of: new Map([...kept].map(([id, { listing }]) => [id, listing])), changesAt };
@@ -286,10 +329,11 @@ function read(): Places {
   const at = stores();
   const filing = selectFiling(at.sessions, at.triage.gone);
   const facts = factsOf(at);
-  const same = memo !== null && memo.filing === filing && unchanged(memo.facts, facts);
+  const kin = kinFrom(at);
+  const same = memo !== null && memo.filing === filing && unchanged(memo.facts, facts) && unchanged(memo.kin, kin);
   if (same && memo!.now === clock) return memo!.places;
   if (!same) clock = Date.now();
-  memo = { filing, facts, now: clock, places: derive(at, filing, facts, clock) };
+  memo = { filing, facts, kin, now: clock, places: derive(at, filing, facts, kin, clock) };
   return memo.places;
 }
 
@@ -334,7 +378,7 @@ export const placesStore: ReadableStore<Places> = {
         last = places;
         told();
       };
-      offs = [useSessions.subscribe(heard), useAttention.subscribe(heard), useTriage.subscribe(heard), useShownHolds.subscribe(heard)];
+      offs = [useSessions.subscribe(heard), useAttention.subscribe(heard), useTriage.subscribe(heard), useShownHolds.subscribe(heard), useFleet.subscribe(heard)];
       document.addEventListener('visibilitychange', woke);
       window.addEventListener('focus', woke);
       offs.push(() => document.removeEventListener('visibilitychange', woke), () => window.removeEventListener('focus', woke));
@@ -355,6 +399,7 @@ export const placesStore: ReadableStore<Places> = {
 export function resetPlaces(): void {
   kept.clear();
   memo = null;
+  teams = { of: new Map(), from: [] };
   waitingSince.clear();
   clock = Date.now();
 }

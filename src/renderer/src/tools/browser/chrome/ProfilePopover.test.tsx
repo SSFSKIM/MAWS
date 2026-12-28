@@ -35,7 +35,7 @@ let main: ReturnType<typeof installFakeMain>;
 beforeEach(() => {
   resetCovering();
   resetBrowserImport();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false, destination: null, settings: null });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   main = installFakeMain((name) => {
     switch (name) {
       case 'browser.profiles.list':

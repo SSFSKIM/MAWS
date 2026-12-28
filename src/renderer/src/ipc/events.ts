@@ -86,7 +86,6 @@ type Queued = { m: MachineRef } & (
   | { t: 'removed'; e: EventPayload<'session.removed'> }
   | { t: 'projects'; e: EventPayload<'session.projects.changed'> }
   | { t: 'digest'; d: SessionDigest }
-  | { t: 'progress'; e: EventPayload<'fs.scanProgress'> }
 );
 
 // P5 O6 M4 (docs/doperpowers/plans/2026-10-27-p5-o6-machine-dimension.md, "`connectShell` per machine"): what the shell
@@ -188,8 +187,7 @@ export function connectShell(
         const { appSessionId: id } = item.e;
         const applied = sessions().applyRemoved(item.e, m);
         if ((applied || !(sessions().records.has(id) || sessions().listed.has(id))) && !currentTabRetention()?.retains(id)) stores.layout.getState().dropSession(id);
-      } else if (item.t === 'projects') sessions().applyProjects(item.e, m);
-      else sessions().applyScanProgress(item.e);
+      } else sessions().applyProjects(item.e, m);
       i++;
     }
   };
@@ -216,7 +214,6 @@ export function connectShell(
     on('session.removed', (e, { machine: m }) => enqueue({ t: 'removed', e, m })),
     on('session.projects.changed', (e, { machine: m }) => enqueue({ t: 'projects', e, m })),
     on('session.digest', (d, { machine: m }) => enqueue({ t: 'digest', d, m })),
-    on('fs.scanProgress', (e, { machine: m }) => enqueue({ t: 'progress', e, m })),
     on('session.status', (e, { machine }) => sessions().applyStatus(e, machine)),
     // P5 O7 M10 (A): the turns another machine's session streams here, which no digest says (this machine's do)
     listenToLaunch(client, { kinds: ['turn.started', 'turn.ended'] }, {

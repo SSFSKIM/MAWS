@@ -125,6 +125,7 @@ export interface TaskCardProps {
   onTag(tag: string): void;
   onAttach?(file: Blob, name: string | null): void; // B7: a file chosen for the next act, with its own name or none (a paste)
   onDetach?(ref: string): void; // B7: a file taken out of the draft
+  popup?: boolean; // drawn in a dialog that is its frame (../fleet-page/tasks/TaskPopup.tsx): its head and its acts stay, what is between them scrolls
   // H7: a card of a machine's part. `mac`: its name, which the press's words say; none on a board of one
   mac?: string | null;
   behind?: { text: string; exact?: string } | null; // KS3: the part's line where its copy is behind
@@ -382,10 +383,10 @@ function PressNote({ press, memory, fielded, onNote, onClose }: { press: Extract
 }
 
 /** H7's KS8: a record too large to send, a card of its title and one sentence, which offers no act. */
-export function StubCard({ stub, mac, behind = null, label = null }: { stub: BoardStub; mac: string | null; behind?: { text: string; exact?: string } | null; label?: string | null }) {
+export function StubCard({ stub, mac, behind = null, label = null, popup = false }: { stub: BoardStub; mac: string | null; behind?: { text: string; exact?: string } | null; label?: string | null; popup?: boolean }) {
   return (
-    <article data-task-card={stub.id} data-task-stub-card="" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
-      <div className="flex min-w-0 flex-col gap-1">
+    <article data-task-card={stub.id} data-task-stub-card="" className={popup ? 'flex min-w-0 flex-col gap-3 px-6 pt-5 pb-6 text-ui text-fg' : 'flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg'}>
+      <div className={`flex min-w-0 flex-col gap-1 ${popup ? 'pr-8' : ''}`}>
         <div className="flex min-h-5 min-w-0 items-baseline gap-1.5 text-ui-sm text-fg-muted">
           <CardMac label={label} />
           <span className="flex-none text-fg-faint tabular-nums">{stub.id}</span>
@@ -819,7 +820,7 @@ export function TaskCard(props: TaskCardProps) {
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], paused = null, markOf, onCancelPress, onAgainPress, onClosePress } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], paused = null, popup = false, markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
   const each = mac === null ? [] : presses.map((press) => ({ press, drawn: drawnPress(press, mac, markOf?.(press.key), task, now) }));
   const drawn = each.flatMap((entry) => entry.drawn ?? []);
@@ -848,55 +849,61 @@ function Card(props: TaskCardProps) {
   const fielded = mac === null || (unknown.length === 0 && props.cannot === null);
   const tells = mac === null || (behind === null && opens.length === 0 && unknown.length === 0);
   return (
-    <article data-task-card={task.id} className="@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
-      <div className="flex min-w-0 flex-col gap-1">
+    <article data-task-card={task.id} className={popup ? '@container flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg' : '@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg'}>
+      <div className={`flex min-w-0 flex-col gap-1 ${popup ? 'flex-none pt-5 pr-14 pb-3 pl-6' : ''}`}>
         <Head task={task} updated={updated} now={now} label={label} />
-        <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+        <h2 className={`m-0 leading-[1.35] font-semibold [overflow-wrap:anywhere] ${popup ? 'text-[17px]' : 'text-[15px]'}`}>{task.title}</h2>
         <Who task={task} onTag={onTag} />
         <Times task={task} set={set} />
         <Behind behind={behind} />
       </div>
-      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current && paused === null} canDefer={canDefer && !held} now={now} onAct={props.onAct} />}
-      {refused && (
-        <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
-          {refusal}
-        </p>
-      )}
-      {notes.map((press) => (
-        <PressNote key={press.key} press={press} memory={memory} fielded={fielded} onNote={props.onNote} onClose={onClosePress} />
-      ))}
-      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
-      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} paused={paused !== null} onCancelPress={onCancelPress} />
-      {task.state === 'open' ? (
-        <Acts {...props} canDefer={canDefer} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
-      ) : (
-        <>
-          <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
-          {/* a closing pressed here may reach the copy before its receipt does: it stands until the press is answered */}
-          {holding.map((press) => (
-            <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onCancel={onCancelPress} />
-          ))}
-          {unknown.map((press) => (
-            <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onAgain={onAgainPress} />
-          ))}
-          {reopenable && <Reopen {...props} />}
-          {/* KS10: a machine's part that takes no act says why on its closed cards as on its open ones */}
-          {mac !== null && !reopenable && pending === null && props.cannot !== null && (
-            <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
-              {props.cannot}
-            </p>
-          )}
-          {pending?.state === 'held' && <Waiting />}
-          {pending?.state === 'not-sent' && (
-            <NotSent
-              // a Reopen's says whether the door answered at all, as an open card's act does; any other act on a card
-              // that reads closed may be the act that closed it, its answer lost
-              lead={pending.line.act !== 'reopen' || (props.unanswered !== false && props.cannot === null) ? W.answerLost : W.notSent}
-              why={props.cannot ?? props.trouble}
-              onAgain={props.onAgain}
-            />
-          )}
-        </>
+      {/* out of a popup neither this box nor the acts' has one of its own: their parts stand in the card */}
+      <div data-task-scroll="" className={popup ? 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pb-4 outline-none *:shrink-0' : 'contents'} tabIndex={popup ? -1 : undefined}>
+        {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current && paused === null} canDefer={canDefer && !held} now={now} onAct={props.onAct} />}
+        {refused && (
+          <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
+            {refusal}
+          </p>
+        )}
+        {notes.map((press) => (
+          <PressNote key={press.key} press={press} memory={memory} fielded={fielded} onNote={props.onNote} onClose={onClosePress} />
+        ))}
+        <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
+        <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} paused={paused !== null} onCancelPress={onCancelPress} />
+        {task.state !== 'open' && (
+          <>
+            <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
+            {/* a closing pressed here may reach the copy before its receipt does: it stands until the press is answered */}
+            {holding.map((press) => (
+              <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onCancel={onCancelPress} />
+            ))}
+            {unknown.map((press) => (
+              <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onAgain={onAgainPress} />
+            ))}
+            {reopenable && <Reopen {...props} />}
+            {/* KS10: a machine's part that takes no act says why on its closed cards as on its open ones */}
+            {mac !== null && !reopenable && pending === null && props.cannot !== null && (
+              <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
+                {props.cannot}
+              </p>
+            )}
+            {pending?.state === 'held' && <Waiting />}
+            {pending?.state === 'not-sent' && (
+              <NotSent
+                // a Reopen's says whether the door answered at all, as an open card's act does; any other act on a card
+                // that reads closed may be the act that closed it, its answer lost
+                lead={pending.line.act !== 'reopen' || (props.unanswered !== false && props.cannot === null) ? W.answerLost : W.notSent}
+                why={props.cannot ?? props.trouble}
+                onAgain={props.onAgain}
+              />
+            )}
+          </>
+        )}
+      </div>
+      {task.state === 'open' && (
+        <div className={popup ? 'max-h-[50vh] flex-none overflow-y-auto px-6 pb-4' : 'contents'}>
+          <Acts {...props} canDefer={canDefer} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
+        </div>
       )}
     </article>
   );

@@ -12,7 +12,7 @@ export const TASKS = {
   openLineName: (task: string) => `Open ${task} on the task board`,
   // A session's open tasks on its cards (its heading as the "Waiting for you" card's), and a task's number in its messages
   sessionCard: 'Tasks for you',
-  moreName: (n: number) => `${n} more, in the Inbox`,
+  moreName: (n: number) => `${n} more, under Tasks`,
   mentionName: (task: string, title: string) => `Open ${task}: ${title}`,
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4): the notice that an act on
   // another Mac's task was not applied, told away from its card. `when`: of one pressed before MAWS last opened.

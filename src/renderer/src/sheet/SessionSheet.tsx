@@ -16,6 +16,8 @@
 // The question sheet's C11: at full density, on a host that has the record's history, the session's previous questions
 // stand folded under everything else (./PreviousQuestions.tsx); nothing else of the sheet counts or lists them.
 //
+// At full density the sheet is worked through by keys too, drawn at its foot (./keys.tsx).
+//
 // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS6, KS10 to
 // KS12; Z7, S14): a sheet drawn from a machine's copy is given a store's host (`'press' in host`), its machine, the
 // presses the host holds, what the part's copy says of itself, what the sheet drew (`shown`) and the questions whose
@@ -50,6 +52,7 @@ import type { SheetHost, SheetSendResult, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
 import { attach, carryHold, closeNote, closeStoreNote, editDraft, letGoLost, putOfPressed, reconcileLink, reconcileStore, settle, startSend, triedLines, type SentAct, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
+import { SheetKeysHint, useSheetKeys, type SheetRound } from './keys';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
 import { useMinute } from './minute';
@@ -72,6 +75,7 @@ interface SheetProps {
   elsewhere?: ReadonlySet<string>; // H8: the questions the Mac's other road lists, whose drafts are kept though this model does not
   aged?: boolean; // H8: false where what is around a sheet says itself how old its Mac's copy is, and the sheet does not; absent: it does
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
+  round?: SheetRound | null; // full: the sheet is one of several gone through in turn (./keys.tsx); absent or null: it is not
   lead?: ReactNode; // what stands above the sheet's own cards, in their column: the session's questions no sheet holds
 }
 
@@ -107,7 +111,7 @@ const NONE_SETTLING: ReadonlyMap<string, 'applied' | 'other'> = new Map();
 const S = SHEET_WORDS.store;
 
 export function SessionSheet(props: SessionSheetProps) {
-  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true, aside, lead = null } = props;
+  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true, aside, round = null, lead = null } = props;
   const stored = isStoreSheet(props) ? props : null;
   const machine = stored?.machine;
   const presses = stored?.presses ?? NO_PRESSES;
@@ -169,9 +173,15 @@ export function SessionSheet(props: SessionSheetProps) {
   }, [storeHeld, onMemory, presses, model]);
   // The call of the Send the memory holds, made once, by the first mount to show the hold.
   const heldAttempt = held?.state === 'sending' ? held.attempt : null;
+  const lastSend = useRef<string | null>(null); // the Send pressed here last, until its call is made
+  const onSent = round?.onSent;
   useEffect(() => {
-    if (heldAttempt !== null) launchHeld(heldAttempt);
-  }, [heldAttempt]);
+    if (heldAttempt === null) return;
+    launchHeld(heldAttempt);
+    if (lastSend.current !== heldAttempt) return;
+    lastSend.current = null;
+    onSent?.(); // not before: the next sheet takes this one's place, and with it who makes the call
+  }, [heldAttempt, onSent]);
   // A question an act of this surface is out on, which its card waits for: on a store's host only while the Send holds
   // the slot, or (on a door's too, H8) its host answered with a press the presses do not show yet, since its press then
   // stands over the card, which offers its own acts
@@ -205,8 +215,8 @@ export function SessionSheet(props: SessionSheetProps) {
   };
   // the Sends of one session's sheet on one machine: two machines' sheets of one session id are two (clause 11)
   const scope = machine === undefined ? model.session : `${machine.ref}/${model.session}`; // a door's: its session
-  const run = (lines: readonly SheetLine[], over: string | null = null) => {
-    if (!takes.takes) return;
+  const run = (lines: readonly SheetLine[], over: string | null = null): string | null => {
+    if (!takes.takes) return null;
     const attempt = newAttempt();
     const land = onMemory; // this session's memory, wherever the answer finds this mount
     const drafts = memory.drafts; // the drafts these lines were built from: what each act records as sent
@@ -216,10 +226,23 @@ export function SessionSheet(props: SessionSheetProps) {
     const tried = over !== null && door === null;
     prepare(attempt, scope, () => put([...lines], carried, tried), (result) => land((current) => settle(current, attempt, result, carried.press ?? result.press ?? null)));
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets, tried })));
+    return attempt;
   };
   const free = held === null;
-  const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
-  const sendAgain = () => retries && held !== null && run(held.lines, held.attempt);
+  const send = () => {
+    if (free && plan.ids.length > 0) lastSend.current = run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
+  };
+  const sendAgain = () => {
+    if (retries && held !== null) lastSend.current = run(held.lines, held.attempt);
+  };
+  const keys = useSheetKeys(root, {
+    round,
+    onSend: () => {
+      const can = unavailable === null && takes.takes && (retries || (free && plan.ids.length > 0)); // as the foot offers it
+      if (can) (retries ? sendAgain : send)();
+      return can;
+    },
+  });
   const dismiss = (question: SheetQuestion) => free && run([{ v: 1, key: host.newKey(), kind: 'dismiss', id: question.id, by: host.by }]);
   const retract = (target: string) => free && run([{ v: 1, key: host.newKey(), kind: 'retract', target, by: host.by }]);
   // Take back on a card: on a store's host, an answer in a press that still waits is taken back by cancelling the press
@@ -293,6 +316,7 @@ export function SessionSheet(props: SessionSheetProps) {
     }
     return (
       <>
+        {density === 'full' && waits === null && plan.left === 0 && <SheetKeysHint />}
         {waits !== null && (
           <p className="m-0 min-w-0 flex-1 text-ui-sm text-fg-muted" data-sheet-parked="">
             {waits.unsure === true && waits.note ? S.unsureWaits(waits.note) : SHEET_WORDS.notSent}
@@ -434,13 +458,13 @@ export function SessionSheet(props: SessionSheetProps) {
     );
   }
   return (
-    <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="full" className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
+    <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="full" {...keys} className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg outline-none">
       {pinned && notices && (
         <div ref={noticeList} className="max-h-1/3 shrink-0 overflow-y-auto [overflow-wrap:anywhere]">{notices}</div>
       )}
       <div data-sheet-scroll="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
       {(!nothing || !takes.takes) && (
-        <div data-sheet-foot={idle ? 'idle' : ''} className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
+        <div data-sheet-foot={idle ? 'idle' : ''} className="@container/foot flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
           {foot}
         </div>
       )}

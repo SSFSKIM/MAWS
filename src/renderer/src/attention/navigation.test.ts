@@ -338,7 +338,7 @@ describe('the fallback toast', () => {
     const notify = () => fake.event('attention.notified', { appSessionId: child, attentionId: item.id, delivery: 'fallback', at: item.createdAt });
     const toasted = () => useNotices.getState().notices.map((n) => n.id);
     useLayout.getState().setPanel({ collapsed: true });
-    showCardThread(parent, child, 'panel');
+    showCardThread(parent, child);
     try {
       notify();
       expect(toasted()).toEqual([]);

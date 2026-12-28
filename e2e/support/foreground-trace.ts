@@ -41,7 +41,7 @@ export async function traceForeground(app: ElectronApplication, page: Page, opti
     const describe = (node: unknown): string | null => {
       const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
       if (!el) return node === window ? 'window' : node === document ? 'document' : node ? String(node) : null;
-      const attrs = ['id', 'role', 'aria-label', 'data-owner-card', 'data-overview-panel', 'data-pane', 'data-tab-id', 'data-thread', 'data-slide-thumb', 'contenteditable', 'tabindex']
+      const attrs = ['id', 'role', 'aria-label', 'data-owner-card', 'data-pane', 'data-tab-id', 'data-thread', 'data-slide-thumb', 'contenteditable', 'tabindex']
         .filter((a) => el.hasAttribute(a))
         .map((a) => `${a}=${(el.getAttribute(a) ?? '').slice(0, 40)}`);
       return `${el.tagName.toLowerCase()}[${attrs.join(',')}]`;

@@ -14,7 +14,7 @@ import { openSessions } from './spaces-stored';
 
 export const LAYOUT_WRITE_DELAY_MS = 250;
 
-// What of the state is stored; anything else (a drag, the Overview, the dialog) schedules nothing.
+// What of the state is stored; anything else (a drag, the dialog) schedules nothing.
 const STORED: readonly (keyof LayoutState)[] = [
   'regions', 'shown', 'main', 'spaces', 'recent', 'mainPins', 'panelPinned', 'panelBySession', 'panelHome', 'panelActiveNoSession', 'panelParams', 'panelSurfaces', 'panelGroups', 'panelWidths', 'cardsOpen', 'destination',
 ];

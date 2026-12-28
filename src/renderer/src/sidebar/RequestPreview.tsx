@@ -5,7 +5,7 @@
 // `READ_ONLY_TOOLS`), it also offers Approve and Deny by explicit click; they answer allow-once or a plain deny through
 // C3's `session.answer` and never offer another scope (scopes are the docked card's, X4). "Explicit click" is literal:
 // the buttons stay focusable and labelled, but a click a key synthesised (Enter or Space on a focused button) answers
-// nothing, because keyboard approval belongs to the focused session pane or Overview card alone (§5.1, binding).
+// nothing, because keyboard approval belongs to the focused session pane or a session's status alone (§5.1, binding).
 import { useRef, type MouseEvent, type PointerEvent } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
 import { headingOf, type AttentionTone } from '@shared/attention/headings';

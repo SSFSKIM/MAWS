@@ -83,7 +83,7 @@ function initial(): { pane: WidgetsPane; widget: { name: string; args: string } 
 
 // The layout store's first pane shows the session's tab, so the app-level keys and the usage store find it.
 function mirrorLayout(pane: WidgetsPane) {
-  const noSession = { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' }; // W5: the Overview is no tab
+  const noSession = { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' };
   const tabs = pane
     ? { tabs: [{ id: `session:${pane.appSessionId}`, kind: 'session' as const, appSessionId: pane.appSessionId as AppSessionId, pinned: false }], activeTabId: `session:${pane.appSessionId}` }
     : noSession;

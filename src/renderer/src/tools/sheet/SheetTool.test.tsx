@@ -279,7 +279,7 @@ describe('the side sheet after a fallback (C8)', () => {
       }
     });
 
-    // MAWS issue 1123: the sheet in place (the Overview's card, the channel's) stops its preview as the side sheet does
+    // MAWS issue 1123: the sheet in place (a session's status, the channel's) stops its preview as the side sheet does
     it('unmounts an in-place card’s preview while a host covers it, and mints it anew when it is shown again', async () => {
       await listed(summaryOf(MINE, facts));
       await readElsewhere(MINE);

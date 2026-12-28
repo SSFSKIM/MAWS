@@ -10,7 +10,7 @@ const read = (path: string) => readFileSync(join(__dirname, path), 'utf8');
 const DIFF_SHEETS = [read('../../../../node_modules/@git-diff-view/react/styles/diff-view.css'), read('../tools/code/code.css').replace(/@import[^;]+;/g, '')];
 
 // The ground under 13px text isn't always the page. Resolve theme aliases before
-// compositing row tints, as in Overview, the sidebar, the source editor and Review's gutter and comments.
+// compositing row tints, as in the sidebar, the source editor and Review's gutter and comments.
 it.each(['light', 'dark'])('keeps secondary text readable over its working surfaces in %s', async (theme) => {
   const sheet = document.createElement('style');
   sheet.textContent = [read('tokens.css'), ...DIFF_SHEETS].join('\n');

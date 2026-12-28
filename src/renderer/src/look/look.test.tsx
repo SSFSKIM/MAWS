@@ -107,7 +107,7 @@ describe('the window in a look', () => {
     expect(screen.getByText('Look by night')).toBeTruthy();
     expect(screen.queryByText('Look by paper')).toBeNull();
     off();
-    act(() => useLayout.setState({ overviewOpen: true }));
+    act(() => useLayout.getState().openDestination({ kind: 'library' }));
     expect(root.style.length).toBe(0);
     expect(root.dataset.theme).toBe('light');
   });

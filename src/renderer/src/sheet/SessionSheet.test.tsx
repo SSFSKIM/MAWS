@@ -170,7 +170,7 @@ function heldHost() {
 }
 const OK: SheetPutResult = { ok: true, results: [] };
 
-// One memory shown by two mounts at once, as the side sheet and an Overview card show one session's.
+// One memory shown by two mounts at once, as the side sheet and a session's status show one session's.
 function Two({ model, host, both }: { model: SheetModel; host: RecordingHost; both: boolean }) {
   const [memory, setMemory] = useState(EMPTY_MEMORY);
   useEffect(() => {

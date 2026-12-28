@@ -9,7 +9,7 @@ import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { heldLine, waitingItem } from '../attention/derive';
 import { MESSAGE_BACK } from '../attention/glyph';
-import { agentsOf } from '../overview/derive';
+import { agentsOf } from '../sessions/activity';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents';
@@ -42,7 +42,7 @@ export function useLine({ id, placed, running }: Listing): string | null {
     if (placed.why === 'blocked') return heldWords(record?.held?.what);
     const last = digest?.lastAssistantLine ?? null;
     if (!running) return last;
-    // as the Overview says it; of a session a terminal runs, with no bridge, only where it runs is known
+    // of a session a terminal runs, with no bridge, only where it runs is known
     return digest?.activity ?? last ?? (record === undefined ? null : heldLine(record)) ?? WORKING;
   });
   const back = useMessageBack(id);

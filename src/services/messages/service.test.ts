@@ -214,6 +214,25 @@ it('lists every project’s unread messages as one, then those read, and marks a
   expect(service.list({ projects: null, of: 'unread', before: left[0]!.id }).messages.map((message) => message.id)).toEqual(left.slice(1).map((message) => message.id));
 });
 
+it('parts the messages of teams’ members before a page is cut, so that none stands before a lead’s, and marks one part alone', () => {
+  const [lead, member] = [session(1), session(2)];
+  const older = said(1, -115);
+  for (let n = 0; n < 51; n += 1) said(2, -100 + n);
+  const members = { sessions: [member], listed: true };
+  const others = { sessions: [member], listed: false };
+  expect(service.list({ projects: null, of: 'unread', before: null, within: others })).toMatchObject({ messages: [{ id: older }], more: false });
+  const first = service.list({ projects: null, of: 'unread', before: null, within: members });
+  const second = service.list({ projects: null, of: 'unread', before: first.messages.at(-1)!.id, within: members });
+  expect([first.more, first.messages.length + second.messages.length, second.more]).toEqual([true, 51, false]);
+  expect(service.filed()).toMatchObject({ projects: [{ unread: 52 }], sessions: [{ app: lead, unread: 1, through: at(-115) }, { app: member, unread: 51, through: at(-50) }] });
+
+  service.read({ projects: service.filed().projects.map(({ id, lastAt }) => ({ id, through: lastAt })), within: others });
+  expect(service.filed().sessions).toEqual([expect.objectContaining({ app: member, unread: 51 })]);
+  // what no session here said is with the others, and in the count of no session
+  index.channel.record({ project: P, appSessionId: null, engineSessionId: sessionIdFor(9), lane: 'A', kind: 'message', text: 'from elsewhere', at: at(-1), src: `${P}/w/99` }, NOW);
+  expect(service.list({ projects: null, of: 'read', before: null, within: others }).messages.map(({ text }) => text)).toContain('from elsewhere');
+});
+
 it('files for the Inbox the messages of folders sminos has one project for by each session’s own folder', () => {
   const folders = ['one', 'two'].map((name) => {
     const directory = join(dir.path, name);

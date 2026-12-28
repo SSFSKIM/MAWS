@@ -33,6 +33,8 @@ import { clearPreviewCache } from '../resume/preview'; // P2-D
 import { revealProject } from './reveal';
 import { SEARCH_IN_CONVERSATIONS } from './copy';
 import { Sidebar } from './Sidebar';
+import { useFleet } from '../fleet-page/store';
+import { selectOrgIndex } from '../stores/org-projects';
 import { togglePalette, usePalette } from '../palette/CommandPalette';
 
 // Session tabs, 2026-12-22: the menu of another machine's session, listed here alone, starts with the way to its space and
@@ -576,7 +578,7 @@ describe('a press on a session’s row', () => {
   it('a session row carries its id for a drag to a tab strip or a heading', () => {
     const setData = vi.fn();
     fireEvent.dragStart(row('Charter + research'), { dataTransfer: { setData, effectAllowed: 'none' } });
-    expect(setData.mock.calls).toEqual([['application/x-maws-session', idOf('Charter + research')]]);
+    expect(setData.mock.calls).toContainEqual(['application/x-maws-session', idOf('Charter + research')]);
   });
 
   // Binding 5: a visit for something in particular uncovers it where the chat stands
@@ -746,6 +748,25 @@ it('lists a project nobody added as any other, one in a temporary folder or with
   expect(row('Fix sidebar drag'), 'what waits is in sight whatever its project').toBeTruthy();
 });
 
+it('lists a session put under another project by hand there, opened or searched for, though that project has none of its own', () => {
+  fillStores(nine);
+  const moved = idOf('Workstation north star');
+  const { projects, records } = useSessions.getState();
+  const from = projects.get(records.get(moved)!.projectId!)!;
+  const empty = { ...from, id: at('harbour' as ProjectId), name: 'harbour', directory: '/Users/me/code/harbour', org: undefined, discovered: true } as ProjectRecord;
+  act(() => useSessions.setState({ projects: new Map(projects).set(empty.id, empty) }));
+  render(<Sidebar />);
+  expect(projectRows()).not.toContain('harbour');
+  const key = selectOrgIndex(useSessions.getState(), TEST_MACHINE).keyOf(empty);
+  act(() => useFleet.setState({ stands: new Map([[moved, { lead: null, block: key, revision: 1 }]]) }));
+  expect(projectRows()).toContain('harbour');
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'north star' } });
+  expect(projectRows()).toEqual(['harbour']);
+  expect(sessionRows(projectsTree())).toEqual(['Workstation north star']);
+  act(() => useSessions.setState((s) => ({ projects: new Map([...s.projects].map(([id, p]) => [id, id === from.id ? { ...p, hidden: true } : p])) })));
+  expect(sessionRows(projectsTree()), 'its own project removed').toEqual(['Workstation north star']);
+});
+
 it('filters to the current session project, toggles back, and supports a chosen project set', async () => {
   fillStores(nine);
   useLayout.getState().openSession(idOf('Charter + research'));
@@ -878,6 +899,7 @@ describe('listed rows from another machine', () => {
         ['Snooze…', false, ''],
         ['Complete', false, ''],
         ['Archive', true, 'Can’t archive on Studio yet. Update MAWS on Studio and try again.'],
+        ['Move to a project', false, ''],
         ['Rename…', true, 'Can’t rename on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork', true, 'Can’t fork on Studio yet. Update MAWS on Studio and try again.'],
       ]);

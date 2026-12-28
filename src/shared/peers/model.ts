@@ -26,6 +26,13 @@ export interface SminosRow {
   charge: string; // what it works on
   first_joined?: string; // S1
   seat: { created?: string } | null;
+  // What the Fleet page reads beside them (docs/doperpowers/specs/2026-12-27-fleet-page-design.md). Each `_session` is the
+  // session that wrote the word, a seat's predecessor among them: it is shown only where that one may be seen.
+  channels?: string[]; // the channels it is in, by id; absent, in none or not said
+  summary?: { doing: string; made: string; next: string };
+  summary_at?: string; // when it was said, reckoned from its age as the listing was read, so it moves a little with each
+  summary_session?: string;
+  charge_session?: string;
 }
 
 export type PeerState = 'working' | 'idle' | 'waiting' | 'stopped' | 'ended';
@@ -74,6 +81,11 @@ export const SminosRowSchema = z.strictObject({
   charge: z.string(),
   first_joined: z.string().optional(),
   seat: z.strictObject({ created: z.string().optional() }).nullable(),
+  channels: z.array(z.string()).optional(),
+  summary: z.strictObject({ doing: z.string(), made: z.string(), next: z.string() }).optional(),
+  summary_at: z.string().optional(),
+  summary_session: z.string().optional(),
+  charge_session: z.string().optional(),
 }) satisfies z.ZodType<SminosRow>;
 
 export const PEERS_WHY = ['not-installed', 'too-old', 'failed', 'timeout', 'unreadable'] as const satisfies readonly PeersWhy[];
@@ -122,7 +134,8 @@ const strOrNull = (value: unknown): value is string | null | undefined => value 
 
 /**
  * A row sminos printed, cut to `SminosRow`; null when it is no peer's (no `session`: a vacant seat) or a field Peers
- * reads is not of its type. `charge` and `alias` read as empty where sminos printed none; `seat` keeps `created` alone.
+ * reads is not of its type. `charge` and `alias` read as empty where sminos printed none; `seat` keeps `created` alone. A
+ * field only the Fleet page reads is left out where it is not of its type.
  */
 export function cutRow(raw: unknown): SminosRow | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
@@ -160,7 +173,29 @@ export function cutRow(raw: unknown): SminosRow | null {
     charge: (r.charge as string | null | undefined) ?? '',
     ...(str(r.first_joined) ? { first_joined: r.first_joined } : {}),
     seat,
+    ...fleetFields(r),
   };
+}
+
+/** The same, with the time its words were said, which sminos tells as an age: `readAt`, when the row was printed. */
+export function cutRowAt(raw: unknown, readAt: string): SminosRow | null {
+  const row = cutRow(raw);
+  const age = (raw as { summary_age?: unknown } | null)?.summary_age;
+  const at = typeof age === 'number' ? Date.parse(readAt) - age * 1_000 : Number.NaN;
+  return row?.summary === undefined || !Number.isFinite(at) ? row : { ...row, summary_at: new Date(at).toISOString() };
+}
+
+function fleetFields(r: Record<string, unknown>): Pick<SminosRow, 'channels' | 'summary' | 'summary_session' | 'charge_session'> {
+  const out: ReturnType<typeof fleetFields> = {};
+  if (Array.isArray(r.channels) && r.channels.every(str) && r.channels.length > 0) out.channels = r.channels;
+  if (str(r.charge_session) && r.charge_session !== '') out.charge_session = r.charge_session;
+  const said = typeof r.summary === 'object' && r.summary !== null ? (r.summary as Record<string, unknown>) : {};
+  const word = (key: string) => (str(said[key]) ? said[key] : '');
+  const summary = { doing: word('doing'), made: word('made'), next: word('next') };
+  if (Object.values(summary).every((text) => text === '')) return out;
+  out.summary = summary;
+  if (str(r.summary_session) && r.summary_session !== '') out.summary_session = r.summary_session;
+  return out;
 }
 
 /** sminos's state word as a peer's. An ended session is retired or gone; a word Peers does not know reads idle. */

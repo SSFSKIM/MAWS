@@ -77,6 +77,7 @@ import { registerTaskBoard } from './task-board/register'; // the Task Board's B
 import { createPeersListingService, type PeersListingService } from './peers/service'; // the Peers spec's M1
 import { registerPeers } from './peers/register'; // the Peers spec's M1
 import { createPeersSender, type PeersSender } from './peers/send'; // the Peers spec's M4
+import { createFleetDoor, registerFleetDoor } from './fleet-door/service'; // the Fleet page
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
 import { createWordsService, type WordsService } from './words/service'; // the hosted store's H5 M4
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
@@ -93,6 +94,7 @@ import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
 import { startMessages } from './messages/register';
 import type { MessagesService } from './messages/service';
+import { startTeams } from './teams/service'; // the Fleet page
 import { startTriage } from './triage/service'; // the attention sidebar
 import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
@@ -582,6 +584,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     });
     parts.push(['channels', () => service.stop()]);
     channels = service;
+    // The Fleet page's own lines at that door, for this Mac's threads, each proved again over a new listing
+    if (peers !== undefined) registerFleetDoor(createFleetDoor({ channels: service, peers, runs: (session) => spineView.view.records().some((record) => record.engineSessionId === session && record.holder.kind === 'self') }), bus.register);
   }
 
   // The hosted store's H5 M4: the words service, from the same inputs. Making it starts nothing: it runs a command only
@@ -885,6 +889,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       },
     });
     parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['triage', () => triage.stop()]); // stopped before the index it writes closes
+    const teams = startTeams({ index, register: bus.register, emit: bus.emit });
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['teams', () => teams.stop()]);
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),

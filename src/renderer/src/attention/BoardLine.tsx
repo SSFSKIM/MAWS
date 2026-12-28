@@ -1,6 +1,6 @@
 // A task's line on a session's surfaces (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12; frame 6):
 // one bordered row a board item, the task's id faint, its title, and "Open" at the line's end, which shows this
-// machine's board at that task. Nothing is closed from it. The Overview's session card and the project channel's
+// machine's board at that task. Nothing is closed from it. A session's status in Fleet and the project channel's
 // "Waiting on you" draw it.
 //
 // Open is offered only where there is a board of this machine to open: the item is this machine's (`localTaskOf`; another

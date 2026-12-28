@@ -42,8 +42,8 @@ function wearOnce(session: AppSessionId, look: Look, resolved: Mode, loaded: Rea
   return last.worn;
 }
 
-/** The session whose look the window may wear: the focused pane's, else the other's; none under a page or the Overview. */
-export const useFrontSession = (): AppSessionId | null => useLayout((s) => (pageOpen(s) || s.overviewOpen ? null : (sessionsInView(s.main)[0] ?? null)));
+/** The session whose look the window may wear: the focused pane's, else the other's; none under a page. */
+export const useFrontSession = (): AppSessionId | null => useLayout((s) => (pageOpen(s) ? null : (sessionsInView(s.main)[0] ?? null)));
 
 /** The look the window wears, a refused one included; null for MAWS's own. */
 export function useWorn(): Worn | null {

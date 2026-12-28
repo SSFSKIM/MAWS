@@ -208,17 +208,6 @@ test('ux upgrade: an existing build’s workspace and draft survive the renewal 
       const add = viewer.locator('[data-source-to-chat]');
       const chips = editor.locator('[data-pasted]');
 
-      // Files is still interactive beside Overview. Its shortcut must not put Enter in the covered draft.
-      await menu(app, 'tab.overview');
-      const overview = page.locator('[data-overview-panel]');
-      await expect(overview).toBeVisible();
-      await add.click();
-      await expect(editor).not.toBeFocused();
-      await expect(chips).toHaveCount(0);
-      await expect(page.getByText(/^Reference not added/).first()).toBeVisible();
-      await overview.getByRole('button', { name: 'Close Overview' }).click();
-      await expect(overview).toBeHidden();
-      await clearToasts(page);
       await add.click();
       await expect(chips).toHaveCount(1);
       await expect(chips.first()).toContainText('store.ts:1');
@@ -285,11 +274,8 @@ test('ux upgrade: a pending approval stays on the same session through inspectio
     const next = await open(candidate);
     await stillPending(next.page);
     await clearToasts(next.page);
-    await menu(next.maws.app, 'tab.overview');
-    const overview = next.page.locator('[data-overview-panel]');
-    const key = await addressed(next.page, id);
-    await overview.locator(`[data-overview-row="${key}"]`).click();
-    await expect(overview.locator(`[data-card="${key}"]`).getByRole('button', { name: 'Allow once', exact: true })).toBeEnabled();
+    await (await waitingRowInEither(next.page, await addressed(next.page, id))).click();
+    await expect(next.page.getByRole('button', { name: 'Allow once', exact: true }).first()).toBeEnabled();
     await stillPending(next.page);
     await s.quit(next);
 

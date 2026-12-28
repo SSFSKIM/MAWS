@@ -7,7 +7,7 @@ import { localTaskOf } from '@shared/attention/board-item';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useHoldsWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
-import { useInboxLeft } from '../../inbox/left';
+import { openFleet } from '../../fleet-page/open';
 import { openTaskBoard } from '../../main/task-board';
 import { openPageTab } from '../../pages/open';
 import { selectWaitingRequests, useAttention } from '../../stores/attention';
@@ -30,8 +30,7 @@ function openTask(task: string): void {
 }
 
 function openAll(): void {
-  useInboxLeft.setState({ project: null, kind: 'tasks' });
-  openTaskBoard();
+  openFleet({ part: 'tasks', project: null });
 }
 
 export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId }) {

@@ -127,9 +127,9 @@ function useRootRing(onRootFocus?: () => void) {
 }
 
 export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', aside, foot, queuedHere = false, live = null, tooLarge = false, inView = true, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
-  // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): the Overview's card
-  // moves to another group once its last question no longer waits, and its sheet mounts again there with the person's
-  // answer and Take back in view. Every other card is folded to its line until chosen.
+  // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): a session's
+  // row can move to another place once its last question no longer waits, and its sheet mounts again there with the
+  // person's answer and Take back in view. Every other card is folded to its line until chosen.
   const [folded, setFolded] = useState(() => !queuedHere);
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null); // H7: the press key whose Take back takes back a whole Send, being confirmed
@@ -412,7 +412,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   }
   return scoped(
     <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING}`}>
-      <div className={CARD}>
+      <div className={`${CARD} focus-within:border-border-strong`}>
         <CardTitle head={head} question={question.question} />
         {body}
       </div>

@@ -2322,8 +2322,8 @@ describe('dictation into the focused pane’s composer', () => {
 // E9 end
 
 // Add to chat (tools/code/add-line-to-chat.ts) puts a source quote at the end of the owning session's draft and gives it
-// the keyboard, so it reaches only a box the person can see and edit: never one under the open Overview (whose Enter
-// would send and Escape interrupt unseen), while a side conversation beside it stays in reach; and a New chat's box
+// the keyboard, so it reaches only a box the person can see and edit: never one the side column stands over (whose Enter
+// would send and Escape interrupt unseen), while the conversation in that column stays in reach; and a New chat's box
 // before its first send, which the first send then carries.
 describe('Add to chat into the owning composer', () => {
   const addTo = (id: AppSessionId, text = 'File "/repo/a.ts" line 1\nconst a = 1') => {
@@ -2333,18 +2333,16 @@ describe('Add to chat into the owning composer', () => {
   };
   const chipIn = (index: 0 | 1) => within(composerOf(index)).queryByRole('button', { name: 'a.ts:1' });
 
-  it('adds nothing to, and never focuses, a main composer the open Overview covers; a side conversation in view takes it', async () => {
+  it('adds nothing to, and never focuses, a main composer under a maximized side column; the conversation in the column takes it', async () => {
     live(A);
     live(B);
     render(
       <QueryClientProvider client={queryClient}>
+        <button type="button">Elsewhere</button>
         <section data-region="main" aria-label="Main">
           <Pane index={0}>
             <Composer appSessionId={A} paneIndex={0} />
           </Pane>
-          <div data-overview-host>
-            <button type="button">Overview board</button>
-          </div>
         </section>
         <section data-region="panel" aria-label="Side column">
           <Pane index={1}>
@@ -2354,17 +2352,18 @@ describe('Add to chat into the owning composer', () => {
       </QueryClientProvider>,
     );
     await type('draft in main', 0);
-    act(() => useLayout.setState({ overviewOpen: true }));
-    const board = screen.getByRole('button', { name: 'Overview board' });
+    const main = document.querySelector<HTMLElement>('[data-region="main"]')!;
+    main.inert = true; // as the shell makes it there
+    const board = screen.getByRole('button', { name: 'Elsewhere' });
     act(() => board.focus());
-    await waitFor(() => expect(addTo(B)).toBe(true)); // the side conversation, beside the Overview, takes it
+    await waitFor(() => expect(addTo(B)).toBe(true));
     expect(chipIn(1)).not.toBeNull();
     act(() => board.focus());
     expect(addTo(A)).toBe(false);
     expect(chipIn(0)).toBeNull();
     expect(editorOf(0).editor.getText()).toBe('draft in main');
-    expect(document.activeElement).toBe(board); // the keyboard stays on the Overview
-    act(() => useLayout.setState({ overviewOpen: false }));
+    expect(document.activeElement).toBe(board); // the keyboard stays where it was
+    main.inert = false;
     expect(addTo(A)).toBe(true); // in view again, the same box takes it at once
     await waitFor(() => expect(chipIn(0)).not.toBeNull()); // its chip's view renders after the transaction
     expect(composerOf(0).contains(document.activeElement)).toBe(true);

@@ -21,7 +21,7 @@
 // a host that draws the form in a transcript hands `header`, and the form's header is two lines above its step, built
 // in `FormHeader` alone: the kind line carrying the count ("? Question waiting · 2 questions"), naming who asks only when
 // an agent other than the session itself asked, and the terminal note for a terminal session. The keys of an inline
-// form are owned by its transcript row (the nearest ancestor that takes focus), as an Overview card's by its article.
+// form are owned by its transcript row (the nearest ancestor that takes focus), as a session's status owns its card's.
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -147,7 +147,7 @@ function MultiSelect({ question, draft, disabled, onToggle, onOther, onEnter }: 
   );
 }
 
-// The element that owns the card's keys for the placement (RequestCard's rule): C5's article around an Overview card, or
+// The element that owns the card's keys for the placement (RequestCard's rule): the region around a session's status, or
 // (U1b) the transcript row an inline form stands in. Hover and a docked notice own none.
 function keyOwner(body: HTMLElement, placement: VariantProps<'question.requested'>['placement']): HTMLElement | null {
   if (placement === 'card' || placement === 'inline') return body.closest<HTMLElement>('[data-request-card]')?.parentElement?.closest<HTMLElement>('[tabindex]') ?? null;

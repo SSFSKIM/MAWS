@@ -475,4 +475,20 @@ CREATE TABLE IF NOT EXISTS message_replies (key TEXT PRIMARY KEY, message TEXT N
   state TEXT NOT NULL, why TEXT, read_to INTEGER NOT NULL);
 `,
   },
+  // The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md; src/services/teams/store.ts). `session_stands`:
+  // where the person put a session by hand (`stand`, JSON; null once it was given up, its revision kept so that an older
+  // Undo matches nothing), by this machine's bare app id or another machine's address. `session_written`: the last account
+  // of a session's work they had written.
+  {
+    table: 'session_stands',
+    sql: `
+CREATE TABLE IF NOT EXISTS session_stands (session TEXT PRIMARY KEY, stand TEXT, revision INTEGER NOT NULL);
+`,
+  },
+  {
+    table: 'session_written',
+    sql: `
+CREATE TABLE IF NOT EXISTS session_written (session TEXT PRIMARY KEY, text TEXT NOT NULL, at TEXT NOT NULL);
+`,
+  },
 ];

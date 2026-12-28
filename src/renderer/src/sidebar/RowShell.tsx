@@ -16,15 +16,19 @@ import { useListing } from '../triage/use-places';
 import type { RowAt } from './arrange';
 import { formatAge } from './derive';
 import { beginDrag } from '../shell/transfer';
-import { SESSION_DRAG_TYPE } from './drop';
+import { carryEngine, SESSION_DRAG_TYPE } from './drop';
 import { focusVisible } from './HoverCard';
-import { sessionNodeId, useTree, useTreeMark } from './tree';
+import { LeadName, RowUnread, TeamFold } from './TeamFold';
+import { memberNodeId, sessionNodeId, useTree, useTreeMark } from './tree';
 
 export interface RowProps {
   id: AppSessionId;
   level: number;
   nested: boolean; // drawn under its lineage parent, at its real depth in `level`
   within: string; // the ids of its list's and its project's names, which describe it
+  inTeam?: AppSessionId; // drawn in the opened team of this lead
+  teamSize?: number; // it leads one of so many
+  teamOpen?: boolean;
 }
 
 interface RowShellProps extends RowProps {
@@ -47,9 +51,9 @@ function timeOf(listing: Listing | undefined, now: number, age: (now: number) =>
   return place === 'attention' && since !== null ? formatAge(Math.max(0, now - since)) : age(now);
 }
 
-export function RowShell({ id, kind, level, nested, within, title, offline, drag, age, onOpen, card, mark, acts, children }: RowShellProps) {
+export function RowShell({ id, kind, level, nested, within, inTeam, teamSize, teamOpen, title, offline, drag, age, onOpen, card, mark, acts, children }: RowShellProps) {
   const tree = useTree();
-  const nodeId = sessionNodeId(id);
+  const nodeId = inTeam === undefined ? sessionNodeId(id) : memberNodeId(inTeam, id);
   const tabStop = useTreeMark((marks) => marks.tabStop === nodeId);
   const selected = useTreeMark((marks) => marks.selected === id);
   const menu = useTreeMark((marks) => marks.menuFor === id);
@@ -59,12 +63,13 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false); // by the keyboard, or on one of its buttons
   const acting = (listing !== undefined || acts !== undefined) && (pointed || focused || menu || snoozing);
-  const markId = `row-mark-${id}`;
+  const markId = `row-mark-${nodeId}`;
   return card(
     <div
       role="treeitem"
       aria-level={level}
       aria-selected={selected}
+      aria-expanded={teamSize === undefined ? undefined : teamOpen}
       aria-label={offline === null ? title : `${title}, ${offline}`}
       aria-describedby={`${markId} ${within}`}
       aria-keyshortcuts={acts === undefined ? 'Control+S Control+X' : undefined}
@@ -78,6 +83,7 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
       onDragStart={(event) => {
         if (drag.type === SESSION_DRAG_TYPE) beginDrag(event, { source: 'session', appSessionId: id }); // either area takes it as a tab
         else event.dataTransfer.setData(drag.type, id);
+        carryEngine(event, id);
         event.dataTransfer.effectAllowed = drag.effect;
         tree.onDrag(id);
       }}
@@ -100,12 +106,15 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
       // a click goes to the session; ⌘-click and a middle click open its conversation as a tab of the one shown
       onClick={(event) => onOpen({ here: event.metaKey })}
       onAuxClick={(event) => event.button === 1 && onOpen({ here: true })}
-      className={`group/session relative flex h-(--row-h) cursor-default items-center gap-1.5 rounded-sm pr-2 outline-focus select-none [contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto] focus-visible:outline-2 focus-visible:-outline-offset-2 ${nested ? 'pl-7' : 'pl-2'} ${selected ? 'bg-bg-active' : menu || snoozing ? 'bg-bg-hover' : 'hover:bg-bg-hover'}`}
+      className={`group/session relative flex h-(--row-h) cursor-default items-center gap-1.5 rounded-sm pr-2 outline-focus select-none [contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto] focus-visible:outline-2 focus-visible:-outline-offset-2 ${nested ? 'pl-7' : 'pl-2'} ${inTeam === undefined && listing?.lead != null ? '[&_[data-session-title]]:flex-[0_1_auto]' : ''} ${selected ? 'bg-bg-active' : menu || snoozing ? 'bg-bg-hover' : 'hover:bg-bg-hover'}`}
     >
       <span id={markId} className="mr-0.5 inline-flex w-4 shrink-0 justify-center">
         {listing !== undefined ? <PlaceMark listing={listing} /> : mark}
       </span>
       {children}
+      {inTeam === undefined && listing?.lead != null && <LeadName lead={listing.lead} />}
+      {inTeam !== undefined && <RowUnread id={id} />}
+      {teamSize !== undefined && <TeamFold lead={id} size={teamSize} open={teamOpen === true} />}
       {acting ? (
         (acts ?? <RowActs listing={listing!} className="-mr-1 shrink-0" />)
       ) : (

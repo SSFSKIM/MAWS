@@ -353,7 +353,6 @@ describe('shell event subscription', () => {
       const writes = vi.fn();
       stores.sessions.subscribe(writes);
 
-      fake.event('fs.scanProgress', { scanned: 0, total: 300 });
       for (let i = 0; i < 200; i++) fake.event('session.changed', { record: record(`s${i}`), cause: 'discovered', revision: 10 + i });
       for (let i = 0; i < 200; i++) fake.event('session.digest', digest(`s${i}`, { phase: 'exited', revision: 1 }));
       fake.event('session.removed', { appSessionId: 's7', revision: 500 });
@@ -366,12 +365,7 @@ describe('shell event subscription', () => {
       expect(state.records.size).toBe(1 + 200 - 1); // `a`, the 200, less the removed s7
       expect(state.records.has(at('s7' as AppSessionId))).toBe(false);
       expect(state.digests.get(at('s199' as AppSessionId))?.phase).toBe('exited');
-      expect(state.indexing).toEqual({ scanned: 0, total: 300 });
-      expect(writes.mock.calls.length).toBeLessThanOrEqual(5); // progress, changes, digests, the removal (the stale change writes nothing)
-
-      fake.event('fs.scanProgress', { scanned: 300, total: 300 });
-      vi.advanceTimersByTime(16);
-      expect(stores.sessions.getState().indexing).toBeNull();
+      expect(writes.mock.calls.length).toBeLessThanOrEqual(4); // changes, digests, the removal (the stale change writes nothing)
     });
 
     // The layout's reads held open, so events can land while hydration waits for them.

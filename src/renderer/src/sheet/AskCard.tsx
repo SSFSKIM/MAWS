@@ -88,7 +88,7 @@ export function AskCard({ ask, draft, standing, host, density = 'full', inlineNo
                   {SHEET_WORDS.dismiss}
                 </CardButton>
               ))}
-            <CardButton tone="primary" disabled={busy || !written} onClick={onSend}>
+            <CardButton data-ask-send="" tone="primary" disabled={busy || !written} onClick={onSend}>
               {W.send}
             </CardButton>
           </div>
@@ -124,7 +124,7 @@ function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, head
       </RadioGroup.Root>
     );
   return scoped(
-    <div data-ask-question={at + 1} className={`flex min-w-0 flex-col gap-3 ${at > 0 ? 'border-t border-border pt-3' : ''}`}>
+    <div data-ask-question={at + 1} tabIndex={-1} className={`flex min-w-0 flex-col gap-3 rounded-sm outline-accent focus-visible:outline-2 focus-visible:outline-offset-4 ${at > 0 ? 'border-t border-border pt-3' : ''}`}>
       {head ?? (
         <div className="flex min-w-0 flex-col gap-1">
           {question.header && <span className="min-w-0 truncate text-ui-sm text-fg-muted">{question.header}</span>}

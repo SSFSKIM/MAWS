@@ -7,6 +7,8 @@ export const grades = {
   'triage.list': { floor: 'view', byEffect: true },
   'triage.act': { floor: 'approve', byEffect: true },
   'triage.undo': { floor: 'approve', byEffect: true },
+  'triage.completeAll': { floor: 'approve', byEffect: true },
+  'triage.undoAll': { floor: 'approve', byEffect: true },
   'triage.takeHidden': { floor: 'approve', byEffect: true },
   'triage.folders': { floor: 'view', byEffect: true },
   'triage.terminalMod': { floor: 'view', byEffect: true },

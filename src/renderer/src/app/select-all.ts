@@ -16,8 +16,8 @@ const usable = (element: Element | null | undefined): element is Element => elem
 
 /** What Select All takes now: the surface that holds the keyboard, else the selection, else the focused pane's conversation, or its body where it shows none; null where nothing but the app's own controls would be. */
 export function selectAllScope(): Element | null {
-  const { destination, settings, overviewOpen, main } = useLayout.getState();
-  if (settings !== null || overviewOpen || document.querySelector('[aria-modal="true"], [data-scrim]') !== null) return null;
+  const { destination, settings, main } = useLayout.getState();
+  if (settings !== null || document.querySelector('[aria-modal="true"], [data-scrim]') !== null) return null;
   const focused = document.activeElement === document.body ? null : document.activeElement;
   const held = [focused, elementOf(document.getSelection()?.anchorNode ?? null)].map((element) => element?.closest(SURFACE)).find(usable);
   if (held) return held;

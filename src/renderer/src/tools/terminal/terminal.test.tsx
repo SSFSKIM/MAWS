@@ -747,7 +747,6 @@ it('lets only the terminal menu consume its Escape before the sheet, in a narrow
   resetPanelStores();
   const off = registerPanelTool(terminalTool);
   registerSlot('panelHost', PanelHost);
-  useLayout.getState().setOverviewOpen(true);
   try {
     render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
     act(() => {
@@ -763,10 +762,8 @@ it('lets only the terminal menu consume its Escape before the sheet, in a narrow
     expect(screen.queryByRole('menu', { name: 'terminal' })).toBeNull();
     expect(escape.defaultPrevented).toBe(true);
     expect(useLayout.getState().regions.panel.collapsed).toBe(false);
-    expect(useLayout.getState().overviewOpen).toBe(true);
     fireEvent.keyDown(surface, { key: 'Escape' });
     expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    expect(useLayout.getState().overviewOpen).toBe(true);
   } finally {
     cleanup();
     off();

@@ -1,6 +1,6 @@
 // Go to file's action and the request for the keyboard (UX wave U6b-3b, docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md,
 // M1; decisions 10 and 11, R5, sequence S2): `files.goToFile` is registered exactly while it can end with the keyboard in
-// the field (a session for the side column, no Settings dialog, no Overview); its handler leaves an open page, shows
+// the field (a session for the side column, no Settings dialog); its handler leaves an open page, shows
 // Files, marks the tab it lands in as finding and asks for the keyboard for that tab's field; the request is one at most,
 // taken once by the taker it names (the next key or pointer press anywhere drops it: FinderView.test.tsx).
 // M2 (decisions 1 to 5 and 8, S1, S4, S5; B2, B6, B7): the query read from the field's text, and the search one hook owns:
@@ -79,10 +79,6 @@ describe('files.goToFile (connectGoToFile)', () => {
     act(() => useLayout.getState().openSettings());
     expect(isActionEnabled('files.goToFile')).toBe(false);
     act(() => useLayout.getState().closeSettings());
-    expect(isActionEnabled('files.goToFile')).toBe(true);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    expect(isActionEnabled('files.goToFile')).toBe(false);
-    act(() => useLayout.getState().setOverviewOpen(false));
     expect(isActionEnabled('files.goToFile')).toBe(true);
     act(() => useLayout.getState().openDestination({ kind: 'projects' }));
     expect(isActionEnabled('files.goToFile')).toBe(true); // a page open: the handler leaves it

@@ -28,7 +28,7 @@ import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Boa
 export interface ActionIdSchemaType extends z.ZodType<ActionId, ActionId> {}
 const ActionIdSchema: ActionIdSchemaType = z.enum(ACTION_IDS);
 
-// W5 (§5.2 as amended 2026-10-01): the Overview is no longer a tab; it floats over the main area (`regions.overview`).
+// W5 (§5.2 as amended 2026-10-01): the Overview is no longer a tab.
 // A stored `main.tabs` that still holds its tab is read through `StoredMainSchema`, which drops it. W6 (E1): the
 // Accounts tab retired the same way; its content is the top bar's usage popover. P3-G (§D5): that reader drops a tab of
 // any kind this union does not name, so a kind is added without bumping `main.tabs`'s version.
@@ -127,9 +127,9 @@ export type PanelTabRef = StoredPanelTabRef & { tab?: MainTabRef };
 // once its machine's projects are known (`layout-model.ts`'s `rekeySets`). No version: every one is a string as before.
 export const ProjectKeySchema = z.union([z.literal('other'), OrgKeySchema, ProjectIdSchema]);
 export type ProjectKey = z.infer<typeof ProjectKeySchema>;
-// The floating Overview's rect, in px from the top left of the main area under the top bar (null: the default place).
-export const OverviewRectSchema = z.strictObject({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() });
-export type OverviewRect = z.infer<typeof OverviewRectSchema>;
+// Where the floating Overview stood, which Fleet replaced (2026-12-28). No surface reads it: it stays in every version of
+// `regions`, and what is stored is written back, since an older build's strict reader refuses the value without it.
+const OverviewRectSchema = z.strictObject({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() });
 // P3-G (X30; the P3-G execution document, §D1.1): version 4 adds the panel's fourth state, `floating` (the panel takes
 // the main column's place as maximized does and the floating card draws the shown session), and the card's size per
 // panel tab it sits over (`floatingCard`: keyed by the panel tab's id, or 'summary' for the resting summary). Every
@@ -668,6 +668,7 @@ export const LayoutKeySchema = z.union([
   z.literal('sidebar.people'), // P5 O8 M5: SidebarPeopleSchema
   z.literal('sidebar.hidden'), // UX wave U7 (O-16): SidebarHiddenSchema
   z.literal('sidebar.view'), // the attention sidebar: SidebarViewSchema
+  z.literal('fleet.view'), // the Fleet page: FleetViewSchema
   z.literal('cards.open'), z.literal('panelTools.widths'), z.literal('panelTools.groups'), // UX wave U8b: the three above
   z.literal('library.exportFolder'), // UX wave U5: ExportFolderSchema, main's own key
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
@@ -710,6 +711,20 @@ export const SidebarViewSchema = z.strictObject({
 });   // key `sidebar.view`
 export type SidebarView = z.infer<typeof SidebarViewSchema>;
 export const SIDEBAR_VIEW_DEFAULT: SidebarView = { version: 1, view: 'attention', open: ['attention'], project: null, inProject: [] };
+// The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "The page"). `columns`: the blocks as they stand,
+// a list of columns for each number of columns the page was as wide as, so a window made narrow and wide again finds its
+// own; `folded`, the blocks folded to their heads; `open`, a block's lists that are open besides the two that always are;
+// the teams open in the sidebar and on the page, by their leads. Written by `fleet-page/view.ts`.
+export const FleetViewSchema = z.strictObject({
+  version: z.literal(1),
+  columns: z.record(z.string(), z.array(z.array(z.string()))),
+  folded: z.array(z.string()),
+  open: z.record(z.string(), z.array(z.enum(['snoozed', 'quiet', 'completed', 'resting']))), // `resting`: what is in Working and does not run
+  sidebarTeams: z.array(z.string()),
+  pageTeams: z.array(z.string()),
+});   // key `fleet.view`
+export type FleetView = z.infer<typeof FleetViewSchema>;
+export const FLEET_VIEW_DEFAULT: FleetView = { version: 1, columns: {}, folded: [], open: {}, sidebarTeams: [], pageTeams: [] };
 // The sessions an earlier build hid from its sidebar until their next turn: session address → when, and since when its
 // entry was armed. This build writes no entry and leaves the key as it is for that build; it reads it once a start and
 // hands it over as snoozed sessions (`sidebar/take-hidden.ts`).

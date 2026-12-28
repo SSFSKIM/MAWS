@@ -92,6 +92,16 @@ describe('who a turn addresses', () => {
     expect(facts.answer).toBeUndefined();
   });
 
+  it('keeps the newest answer to the person apart from the messages said beside and after it, until their next prompt', async () => {
+    const send = (id: string) => [calls('mcp__to-human__message', { text: id }, id), result(id)];
+    const answer = said('<need-input>Which one?</need-input>'); // a message and the turn's end in one row
+    const rows = [typed('Deploy'), answer, ended(), peer('Report ready'), ...send('m1'), said('Noted.'), ended()];
+    expect((await read(rows)).answered).toEqual({ uuid: answer.uuid, at: answer.timestamp });
+    expect((await read([...rows, ...command('/model')])).answered?.at).toBe(answer.timestamp); // a local command takes nothing back
+    expect((await read([...rows, typed('The first')])).answered).toBeNull();
+    expect((await read([peer('Go'), ...send('m2'), said('Done.'), ended()])).answered).toBeNull();
+  });
+
   it('counts no end while a tool is still to run', async () => {
     expect((await read([typed('Fix the build'), calls('Bash', { command: 'make' }, 't1'), result('t1')])).addressed).toBeNull();
   });

@@ -48,7 +48,7 @@ const stop = async () => {
   await service?.stop();
   service = null;
 };
-const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as N extends 'triage.takeHidden' ? Promise<CommandOutput<N>> : CommandOutput<N>;
+const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.completeAll' | 'triage.undoAll' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as N extends 'triage.takeHidden' ? Promise<CommandOutput<N>> : CommandOutput<N>;
 const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, standing: null, ...over });
 const session = (person: PersonFacts = facts(), n = 1) => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person })).record.appId;
 const stored = (id: string) => call('triage.list').entries.find((entry) => entry.session === id) ?? null;
@@ -102,6 +102,29 @@ describe('acts of a window', () => {
     expect(act(id, 'completed')).toMatchObject({ changed: false, entry: { revision: 1, at: t(0) } });
     expect(changes).toHaveLength(1);
     expect(act(id, 'snoozed')).toMatchObject({ changed: true, entry: { revision: 2 } });
+  });
+
+  it('complete a whole team as one, and take it back only while each of them stands as that left it', () => {
+    const [lead, member, done] = [session(facts(), 1), session(facts(), 2), session(facts(), 3)];
+    act(done, 'completed');
+    changes = [];
+    const team = [lead, member, done].map((id) => ({ session: id, covers: COVERS_NOTHING, standing: null }));
+    const { entries } = call('triage.completeAll', { sessions: team });
+    expect(entries.map((entry) => entry.session)).toEqual([lead, member]); // the one completed already is no part of its Undo
+    expect(changes).toEqual(entries);
+    const acts = entries.map(({ session, revision }) => ({ session, revision }));
+    now += HOUR;
+    const newer = act(member, 'snoozed').entry;
+    expect(call('triage.undoAll', { acts })).toEqual({ entries: [entries[0], newer], undone: false });
+    expect(stored(lead)!.state).toBe('completed');
+    // nothing newer: both go back
+    const others = [session(facts(), 4), session(facts(), 5)].map((id) => ({ session: id, covers: COVERS_NOTHING, standing: null }));
+    const made = call('triage.completeAll', { sessions: others }).entries.map(({ session, revision }) => ({ session, revision }));
+    expect(call('triage.undoAll', { acts: made })).toMatchObject({ entries: [{ state: 'none' }, { state: 'none' }], undone: true });
+    // one that cannot be written leaves all as they were
+    changes = [];
+    expect(() => call('triage.completeAll', { sessions: [others[0]!, { ...others[1]!, covers: { ...COVERS_NOTHING, waits: [1n] as never } }] })).toThrow();
+    expect([stored(others[0]!.session)!.state, changes]).toEqual(['none', []]);
   });
 
   it('are made again once the session came back', () => {

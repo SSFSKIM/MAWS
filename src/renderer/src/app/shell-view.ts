@@ -11,13 +11,18 @@ import { useWindowWidth } from './regions';
 // What the shell shows for now, none of it kept. The cards: `cardsOverlay`, opened over the main area in too little room;
 // `cardsFolded`, put away beside a tab, so the line over it stands for them; `cardsOver`, the session whose cards are open
 // over the tab in view.
-export interface ShellView { sidebarOverlay: boolean; cardsOverlay: boolean; cardsFolded: boolean; cardsOver: AppSessionId | null }
-export const useShellView = create<ShellView>(() => ({ sidebarOverlay: false, cardsOverlay: false, cardsFolded: false, cardsOver: null }));
+export interface ShellView { sidebarOverlay: boolean; cardsOverlay: boolean; cardsFolded: boolean; cardsOver: AppSessionId | null; fleetSidebar: boolean }
+export const useShellView = create<ShellView>(() => ({ sidebarOverlay: false, cardsOverlay: false, cardsFolded: false, cardsOver: null, fleetSidebar: false }));
+// The Fleet page folds the sidebar away while it is open beside it (docs/doperpowers/specs/2026-12-27-fleet-page-design.md,
+// "The page"), whatever the person has stored, which stands again when they leave; `fleetSidebar`, that they had it shown there.
+const onFleet = (state: Pick<LayoutState, 'destination'>): boolean => state.destination?.kind === 'taskBoard';
+useLayout.subscribe((state, before) => onFleet(state) !== onFleet(before) && useShellView.getState().fleetSidebar && useShellView.setState({ fleetSidebar: false }));
 export { WIDE_SURFACES } from './shell-geometry';
 // A column is wide while a tool of `WIDE_SURFACES` is among the tabs in view; its width is the one remembered for that class.
-export function shellGeometryOf(state: LayoutState, width: number) {
+export function shellGeometryOf(state: LayoutState, width: number, fleetSidebar = useShellView.getState().fleetSidebar) {
   const tabs = surfaceTabs(state, surfaceSession(state));
-  return shellGeometry(state.regions, width, tabs.length > 0, isWideColumn(tabs), state.panelWidths, narrowAutomatic(tabs));
+  const regions = onFleet(state) ? { ...state.regions, sidebar: { ...state.regions.sidebar, collapsed: !fleetSidebar } } : state.regions;
+  return shellGeometry(regions, width, tabs.length > 0, isWideColumn(tabs), state.panelWidths, narrowAutomatic(tabs));
 }
 
 // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Decision Log 35): whether the main area is
@@ -31,7 +36,8 @@ export const mainAreaOnScreen = (state: LayoutState, width: number): boolean => 
 export function useShellGeometry() {
   const width = useWindowWidth();
   const state = useLayout();
-  return shellGeometryOf(state, width);
+  const fleetSidebar = useShellView((s) => s.fleetSidebar);
+  return shellGeometryOf(state, width, fleetSidebar);
 }
 
 // UX wave U8b (UC-9, §C.2): the cards now, from the one place their rule's inputs are gathered. The shell's column, the
@@ -85,12 +91,14 @@ export function useCardColumn(): CardColumn {
 }
 
 export function showSidebar() {
-  useLayout.getState().setSidebar({ collapsed: false });
-  useShellView.setState({ sidebarOverlay: true });
+  const fleetSidebar = onFleet(useLayout.getState());
+  if (!fleetSidebar) useLayout.getState().setSidebar({ collapsed: false });
+  useShellView.setState({ sidebarOverlay: true, fleetSidebar });
 }
 export function toggleSidebar() {
   const state = useLayout.getState();
   const geometry = shellGeometryOf(state, window.innerWidth);
   if (geometry.sidebarAside) useShellView.setState((s) => ({ sidebarOverlay: !s.sidebarOverlay }));
+  else if (onFleet(state)) useShellView.setState((s) => ({ fleetSidebar: !s.fleetSidebar }));
   else state.setSidebar({ collapsed: !state.regions.sidebar.collapsed });
 }

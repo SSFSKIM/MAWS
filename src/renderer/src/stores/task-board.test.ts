@@ -216,7 +216,7 @@ describe('the page’s reads', () => {
     await fake.reply('taskBoard.task', taskRead(T1, 3));
     expect(chosenOf(s(), 't1')).toEqual({ task: T1, seq: 3 });
     expect(taskBoard.current('t1'), 'read in this generation: it offers its acts').toBe(true);
-    taskBoard.show({ task: 't2' }); // chosen from Needs you, the Overview or a saved page
+    taskBoard.show({ task: 't2' }); // chosen from Needs you or a saved page
     expect(asked()).toEqual(['t1', 't2']);
     await fake.reply('taskBoard.task', taskRead(T2, 3));
     expect(chosenOf(s(), 't2')).toEqual({ task: T2, seq: 3 });

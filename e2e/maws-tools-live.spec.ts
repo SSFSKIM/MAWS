@@ -307,18 +307,11 @@ test('the live sitting: a blocking ask, the engine’s question under Question D
       await expect(capsule).toBeVisible();
       await shoot(s, 'capsule-pending');
 
-      // the attention item: under Needs attention and on the Overview card
+      // the attention item, under Needs attention
       await showView(page, 'Attention');
       const questionRow = waitingRow(page, await addressed(page, session.id), 'Question');
       await expect(questionRow).toHaveCount(1);
-      await maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
-      const overview = page.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' });
-      const card = overview.getByRole('article').filter({ has: page.getByRole('button', { name: 'Answer…', exact: true }) }); // the word cut (C108)
-      await expect(card).toHaveCount(1);
-      await expect(card).toContainText(`${opened!.questions.length} questions`);
       await shoot(s, 'attention');
-      await page.keyboard.press('Escape');
-      await expect(overview).toHaveCount(0);
 
       // M2's answers, given in the row's form: Blue; Mon and Wed with Other "Fri"; the text skipped; the assets folder through
       // the native pick; the repository delegated

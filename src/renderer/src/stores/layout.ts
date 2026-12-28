@@ -84,12 +84,9 @@ export interface LayoutState {
   // The tab being dragged (P4-B3, X38; its Decision Log 16), from either place, or a session's row. Transient; the drop
   // targets decide acceptance from it (`shell/transfer.ts`).
   dragging: { source: space.PlaceName; tabId: string } | { source: 'session'; appSessionId: AppSessionId } | null;
-  // W5: whether the floating Overview is open (transient: the app opens to the last active tab, §5.2 as amended); its
-  // rect persists in `regions.overview`.
-  overviewOpen: boolean;
   // UX wave U7b (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §F; the wave's
   // UC-12): the page open beside the sidebar in place of the tabs (stored under `destination`), and the Settings dialog
-  // (never stored, as the Overview is not). Each is apart from the strip: opening or closing either leaves `main` as it
+  // (never stored). Each is apart from the strip: opening or closing either leaves `main` as it
   // is, and every act that brings a tab to the front (`commitShown`) closes both in the write that lands it.
   destination: Destination | null;
   settings: { section: SettingsSection | null } | null;
@@ -175,8 +172,6 @@ export interface LayoutState {
   // main tab (`mainCardKey`); entries of tabs no longer open in a panel list or in main are dropped and at most
   // FLOATING_CARD_SIZES_MAX kept, the oldest first out.
   setFloatingCardSize(key: string, size: FloatingCardSize): void;
-  setOverviewOpen(open: boolean): void;
-  setOverviewRect(rect: LayoutRegions['overview']): void;
   // A tool of a space shown in every session, in the place it stands, or in that space alone again (D-10).
   setPanelTabPinned(appSessionId: AppSessionId | null, tabId: string, pinned: boolean): void;
   // The panel host's `onChange` (PanelHostProps): pinned refs go to `panelPinned` (D-10), the rest to the space's own list.
@@ -337,17 +332,13 @@ export function createLayoutStore() {
       const main = model.titleTabs(state.main, titleOf);
       return main === state.main ? state : { ...state, main };
     };
-    type Also = Partial<Pick<LayoutState, 'destination' | 'settings' | 'overviewOpen' | 'focusedPlace'>>;
-    // Every act on the spaces lands here, in one write with what it closes (`also`). U7b (the architect's ruling on M5):
-    // while the Overview is over the main region, the side column is docked. The Overview opened over a page docks
-    // nothing, so a write that closes the page under it docks the column then.
+    type Also = Partial<Pick<LayoutState, 'destination' | 'settings' | 'focusedPlace'>>;
+    // Every act on the spaces lands here, in one write with what it closes (`also`).
     // `tab`: the tab the act is on, whose group is the one used from now on when it is in the right sidebar.
     const act = (change: (state: space.Held) => space.Held, also?: Also, tab?: string) => {
       const state = get();
-      const docks = also?.destination === null && state.destination !== null && state.overviewOpen;
-      const whole = docks ? (s: space.Held) => withRegions(change(s), docked) : change;
-      if (!state.hydrated) early.push(whole);
-      const next = titled(whole(state));
+      if (!state.hydrated) early.push(change);
+      const next = titled(change(state));
       const focusedGroup = (tab === undefined ? null : groupOf(sideGroups(next, next.shown), tab)) ?? state.focusedGroup;
       const patch = { ...patchOf(state, next), ...(focusedGroup === state.focusedGroup ? null : { focusedGroup }) };
       if (also !== undefined || Object.keys(patch).length > 0) set({ ...patch, ...also });
@@ -416,7 +407,6 @@ export function createLayoutStore() {
       hydrated: false,
       unstored: null,
       dragging: null,
-      overviewOpen: false,
       destination: null,
       settings: null,
 
@@ -555,17 +545,6 @@ export function createLayoutStore() {
           return { ...r, floatingCard: Object.fromEntries([...kept, [key, size]].slice(-FLOATING_CARD_SIZES_MAX)) };
         }));
       },
-      setOverviewOpen(overviewOpen) {
-        // Overview lives over main, so opening it restores main, including when regions are still hydrating. UX wave
-        // U7b: it opens over a page, which stays, and closes the Settings dialog; over a page it docks nothing until the
-        // page closes under it (`act`).
-        // The docking and the flag land in one write, so no subscriber sees main uncovered between them (a conversation
-        // hidden under a maximized or floating column would be reported read).
-        const also = { overviewOpen, ...(overviewOpen && get().settings !== null ? { settings: null } : {}) };
-        if (!(overviewOpen && get().destination === null)) return set(also);
-        act((s) => withRegions(s, docked), also);
-      },
-      setOverviewRect: (overview) => act((s) => withRegions(s, (r) => ({ ...r, overview }))),
       setPanelTabPinned: (session, id, pinned) =>
         act((state) => (pinned && model.paramsHoldFile(state.panelParams[id]) ? state : space.shownEverywhere(state, space.spaceKeyOf(session), id, pinned))), // UX wave U6b-1 (Decision 16): a file's tab is never pinned
       setPanelTabs(appSessionId, next, opts) {
@@ -618,8 +597,7 @@ export function createLayoutStore() {
       closeDestination() {
         if (get().destination === null) return;
         if (!get().hydrated) pageEarly = true;
-        if (get().overviewOpen) act((s) => s, { destination: null }); // the column docks under the Overview
-        else set({ destination: null });
+        set({ destination: null });
       },
       openSettings(section) {
         // Each request for a section is a new value, so the view lands on it even when it is the section already asked

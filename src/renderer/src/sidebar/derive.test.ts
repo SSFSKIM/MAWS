@@ -14,7 +14,8 @@ import { loadScenario } from '../../../../test/support/scenario';
 import type { ListedSession } from '../stores/sessions';
 import type { RowKey } from '../stores/org-projects';
 import { EMPTY_REGISTRY, registryRecords, type OrgProjectLocation, type OrgProjects } from '../stores/registry';
-import { lastActivity, orderProjects, seenActivity } from '../overview/derive';
+import { lastActivity, seenActivity } from '../sessions/activity';
+import { orderProjects } from '../stores/org-projects';
 import { pageScenario } from '../test-support/shell-stores';
 import {
   filterProjectList,
