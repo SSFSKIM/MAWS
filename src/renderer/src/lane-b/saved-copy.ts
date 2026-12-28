@@ -76,14 +76,14 @@ const viewOf = (views: RemoteLaneBStore, appSessionId: AppSessionId) => views.vi
 export const terminalOlder = new Map<AppSessionId, () => boolean>();
 const hasOlder = (appSessionId: AppSessionId): boolean => terminalOlder.get(appSessionId)?.() ?? ipcSource(appSessionId).older?.state.getState().more ?? false;
 
-/** Whether the session's own transcript, read whole, is its machine's word that nothing was said. A read that failed is not, nor one that something is missing from. */
-function saysNothing(entry: TranscriptStore['entries'][string], views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
-  return !hasConversation(entry.rows) && entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
+/** Whether the session's own transcript is all there is of it, as its machine vouches. A read that failed is not, nor one that something is missing from. */
+function isWhole(entry: TranscriptStore['entries'][string], views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
+  return entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
 }
 /** Whether it has something to say: something of the conversation, or that there is none. */
 function isIn(transcripts: Pick<TranscriptStore, 'entries'>, views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
   const entry = transcripts.entries[appSessionId];
-  return entry !== undefined && (hasConversation(entry.rows) || saysNothing(entry, views, appSessionId));
+  return entry !== undefined && (hasConversation(entry.rows) || isWhole(entry, views, appSessionId));
 }
 const isInNow = (appSessionId: AppSessionId): boolean => isIn(useTranscriptStore.getState(), useRemoteLaneB.getState(), appSessionId);
 
@@ -252,8 +252,8 @@ export function startSavedCopies(client: MawsBridge = ipc): () => void {
     if (state === null || !one.current || one.read === null || one.read !== one.now || (!anew && isHanded(one, state, place))) return;
     [one.handed, one.at] = [{ state, place }, Date.now()];
     const text = savedText(state);
-    // with no words, only where its machine says that there are none: main then keeps nothing of it
-    if (text !== '[]' || saysNothing(useTranscriptStore.getState().entries[id]!, useRemoteLaneB.getState(), id)) void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
+    // with no words in the newest, only where the machine says that there are none at all: main then keeps nothing of it
+    if (text !== '[]' || (![...newestFirst(state)].some(isWords) && isWhole(useTranscriptStore.getState().entries[id]!, useRemoteLaneB.getState(), id))) void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
   }
 
   function ask(id: AppSessionId, one: Followed): void {

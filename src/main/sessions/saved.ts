@@ -255,15 +255,15 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
   }
 
   async function refresh(): Promise<void> {
-    const [lists, at] = [deps.lists(), now()];
+    const lists = deps.lists();
     for (const [of, one] of heard) {
       const was = one.barred;
       one.barred = barred(elsewhere(of)!, lists);
       if (one.barred && !was) takeAway(of);
     }
     tell();
-    // by these lists, whatever they are once the store gets to it: what was there under them goes
-    await store.drop((header) => mine(header) && header.at <= at && barred(header, lists));
+    // by these lists, whatever they are once the store gets to it, which is before anything written from now on
+    await store.drop((header) => mine(header) && barred(header, lists));
   }
 
   const offs = [

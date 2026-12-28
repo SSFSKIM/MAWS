@@ -281,6 +281,20 @@ describe('handed to main', () => {
     stop();
   });
 
+  it('that there is nothing any more once all of it was rewound', async () => {
+    view('current');
+    const b = builder();
+    b.turn('u1', 'Try it this way');
+    b.text('m1', 0, 'Done');
+    b.end(['u1']);
+    b.emit('boundary.rewind', { targetMessageUuid: 'u1' as never, precedingAssistantUuid: null, prefillText: null });
+    const { stop } = await open(REMOTE, b.events);
+    expect(useTranscriptStore.getState().rows(REMOTE).map((row) => row.kind)).toEqual(['time', 'boundary']);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(texts()).toEqual(['[]']);
+    stop();
+  });
+
   it('nothing where the newest has no words but the conversation has: what was saved stays', async () => {
     view('current');
     const b = builder();
