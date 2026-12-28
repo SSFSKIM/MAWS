@@ -229,7 +229,7 @@ function questionsOf(questions: readonly unknown[]): Question[] {
 /** What the person answered, by the question's words. */
 const answersOf = (answers: unknown): Record<string, string> => (isRecord(answers) ? Object.fromEntries(Object.entries(answers).flatMap(([question, answer]) => (typeof answer === 'string' ? [[words(question), words(answer)]] : []))) : {});
 /** That the call only started an agent, which works on; nothing of what it said. */
-function launchIn({ structured, content }: EventPayload<'tool.result'>): { status: 'async_launched' } | null {
+function launchIn({ structured, content }: Extract<SessionEvent, { kind: 'tool.result' }>): { status: 'async_launched' } | null {
   const said = isRecord(structured) && (structured.isAsync === true || structured.status === 'async_launched');
   const [first] = typeof content === 'string' ? [content] : content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
   return said || /^(?:Async agent|Workflow) launched/i.test((first ?? '').trimStart()) ? { status: 'async_launched' } : null;

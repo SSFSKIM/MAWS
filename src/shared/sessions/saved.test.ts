@@ -245,7 +245,7 @@ it('the answers in a result are those of its question’s call, whatever else ha
 });
 
 it('a conversation read from a transcript, as a terminal session’s is, is kept as one from its stream', () => {
-  const ctx = createBackfillContext({ sessionId: 's1' as never, agentId: null });
+  const ctx = createBackfillContext({ sessionId: 's1' as never, agent: null });
   const row = (uuid: string, type: string, message: object) => ({ type, uuid, parentUuid: null, isSidechain: false, sessionId: 's1', cwd: '/w', timestamp: base.at, message });
   const events = [row('u1', 'user', { role: 'user', content: 'Fix the login' }), row('a1', 'assistant', { id: 'm1', role: 'assistant', model: 'x', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: SECRET, description: 'Run it' } }], usage: {} })].flatMap((record) => recordToEvents(record as never, ctx));
   expect(events.some(({ id }) => id.includes('#'))).toBe(true);
