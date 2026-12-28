@@ -231,8 +231,8 @@ const answersOf = (answers: unknown): Record<string, string> => (isRecord(answer
 /** That the call only started an agent, which works on; nothing of what it said. */
 function launchIn({ structured, content }: Extract<SessionEvent, { kind: 'tool.result' }>): { status: 'async_launched' } | null {
   const said = isRecord(structured) && (structured.isAsync === true || structured.status === 'async_launched');
-  const [first] = typeof content === 'string' ? [content] : content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
-  return said || /^(?:Async agent|Workflow) launched/i.test((first ?? '').trimStart()) ? { status: 'async_launched' } : null;
+  const text = typeof content === 'string' ? content : content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))[0];
+  return said || /^(?:Async agent|Workflow) launched/i.test((text ?? '').trimStart()) ? { status: 'async_launched' } : null;
 }
 /** What a question's result says, as a transcript has it: the answers to what it names as asked, and nothing else of that shape. */
 function answeredIn(structured: unknown): Record<string, unknown> | null {
