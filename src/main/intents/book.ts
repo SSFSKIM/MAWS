@@ -458,7 +458,6 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.press !== press || rec.hidden || rec.boxing !== null || rec.choosing) return false;
     const { stands } = rec;
-    const waitedYet = waited(rec);
     if (stands !== 'not-sent' && stands !== 'unknown' && !waited(rec) && !(stands === 'taken' && as === 'dismiss')) return false;
     if (waited(rec)) {
       const won = await this.#disarm(rec, rec.why ?? NO_LONGER_WORDS(rec.machine ?? ''));
@@ -466,7 +465,7 @@ export class IntentBook {
       if (this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.boxing !== null) return false;
     }
     if (as === 'edit' && hasEnded(client)) return false; // no window has the words, so the line keeps them
-    if (as === 'edit' && (rec.wait !== null || waitedYet)) {
+    if (as === 'edit' && (rec.wait !== null || rec.whose !== null)) {
       rec.boxing = client;
       this.#watch(client);
       this.deps.gone(rec.id);
@@ -630,7 +629,10 @@ export class IntentBook {
       if (this.#recs.get(id) !== rec) return false;
       // refused, and there all the same, words and all: so it waits
       if (!over && rec.wait !== null) return this.#stand(rec, { stands: 'waits', wait, why: null, code: null }), true;
-      if (held === null && rec.wait !== null) this.#forget(rec); // those of one that waited before were safe, and stay so
+      if (held === null && rec.wait !== null) {
+        this.#forget(rec); // those of one that waited before were safe, and stay so
+        this.#saveSoon(true); // of this one the disk has nothing, as before
+      }
       this.#stand(rec, {});
       return false;
     }

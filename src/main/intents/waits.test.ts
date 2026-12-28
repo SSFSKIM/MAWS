@@ -97,12 +97,17 @@ class Disk implements IntentStore {
   load = async () => (this.partial ? [] : (JSON.parse(this.text) as KeptIntent[]));
   /** The next write takes its place, and is said to have failed. */
   lies = false;
+  /** `fails` of the next write alone. */
+  once = false;
   onSaved: (() => void) | null = null;
   waits = (id: string) => (JSON.parse(this.text) as KeptIntent[]).some((one) => one.id === id && 'wait' in one && (one.stands === 'waits' || one.stands === 'out'));
   save = async (now: () => KeptIntent[]) => {
     const text = JSON.stringify(now());
     if (this.gate !== null) await this.gate;
-    if (this.fails) throw new Error('disk full');
+    if (this.fails) {
+      this.fails = !this.once;
+      throw new Error('disk full');
+    }
     this.text = text;
     this.onSaved?.();
     if (!this.lies) return;
@@ -622,9 +627,23 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     expect(machine.entered).toEqual([]);
   });
 
-  it('Edit whose write is refused, so its words are in memory alone: they come back if its window ends before they are in its box', async () => {
+  it('chosen for the first time, and one write is refused: the disk has nothing of it, as before', async () => {
+    const { app, disk } = await running();
+    app.down();
+    const id = app.press();
+    await pass();
+    disk.fails = true;
+    disk.once = true;
+    expect(await app.wait(id)).toBe(false);
+    await pass(100);
+    expect([disk.text, disk.words]).toEqual(['[]', []]);
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
+  });
+
+  it.each(['at once', 'after a Cancel'])('Edit %s whose write is refused, so its words are in memory alone: they come back if its window ends before they are in its box', async (when) => {
     const { app, disk, id } = await waiting();
     disk.fails = true;
+    if (when !== 'at once') expect(await app.cancel(id)).toBe(true);
     expect(await app.edit(id)).toBe(true);
     expect(app.said.get(id)).toBeUndefined();
     app.page.end();
