@@ -450,6 +450,8 @@ export class IntentBook {
   async close(id: string, press: number, as: 'edit' | 'dismiss', client: ClientRef): Promise<Won> {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.press !== press || rec.hidden || rec.boxing !== null || rec.choosing) return false;
+    let ended = false;
+    client.onGone(() => void (ended = true));
     const { stands } = rec;
     if (stands !== 'not-sent' && stands !== 'unknown' && !waited(rec) && !(stands === 'taken' && as === 'dismiss')) return false;
     if (waited(rec)) {
@@ -457,6 +459,7 @@ export class IntentBook {
       if (won !== true) return won;
       if (this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.boxing !== null) return false;
     }
+    if (as === 'edit' && ended) return false; // no window has the words, so the line keeps them
     if (as === 'edit' && rec.wait !== null) {
       rec.boxing = client;
       this.#watch(client);
@@ -611,13 +614,16 @@ export class IntentBook {
       await this.#save(true); // said only once it is there
     } catch (error) {
       this.deps.log(`a message to ${rec.to} could not be written down, so it does not wait: ${(error as Error).message}`);
-      rec.choosing -= 1;
-      if (rec.wait === wait) {
-        // of one that waited before, the disk still has the record, so its words stay with it
-        if (held === null) this.#forget(rec);
-        else rec.wait = { ...wait!, until: held.until, point: null };
-        this.#stand(rec, before);
+      if (rec.wait !== wait) {
+        rec.choosing -= 1;
+        return false;
       }
+      // of one that waited before, the words were safe, and stay so where the disk has it as one that waits no more
+      Object.assign(rec, { ...before, wait: { ...wait!, until: held?.until ?? until, point: null } } satisfies Partial<Rec>);
+      if (held === null) this.#forget(rec);
+      await this.#unarmed(rec);
+      rec.choosing -= 1;
+      if (this.#recs.get(id) === rec) this.#stand(rec, {});
       return false;
     }
     rec.choosing -= 1;
@@ -645,7 +651,7 @@ export class IntentBook {
     return 'unsaved';
   }
 
-  /** True once no later run can send it by itself. Where that can't be written, its words go off the disk instead, if they are here. */
+  /** True once no later run can send it by itself. Where that can't be written, and one could, its words go off the disk instead, if they are here. */
   async #unarmed(rec: Rec): Promise<boolean> {
     try {
       await this.#save(true);
@@ -653,7 +659,7 @@ export class IntentBook {
     } catch (error) {
       this.deps.log(`that a message to ${rec.to} waits no more could not be written down: ${(error as Error).message}`);
       this.#writeAgain();
-      if (rec.wait === null) return true;
+      if (rec.wait === null || !this.deps.store.armed(rec.id)) return true;
       if (rec.goes === null || !(await this.#off(rec.id))) return false;
       rec.wait = null; // a quit asks about it
       return true;

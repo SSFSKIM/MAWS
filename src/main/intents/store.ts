@@ -82,7 +82,11 @@ export interface IntentStore {
   readonly partial?: boolean;
   /** What `now` says as the write begins; rejected where it could not be written. */
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
+  /** Whether what a next run would read may still send that message by itself: a write that was refused says nothing of what is there. */
+  armed(id: string): boolean;
 }
+
+const goesByItself = (one: KeptIntent): boolean => waits(one) && one.stands === 'waits' && one.wait.point !== null;
 
 /** Such a record without its `wait`, as an older version reads it. */
 const PlainSchema = z.object(KeptIntentSchema.shape);
@@ -106,13 +110,15 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   let latest: (() => KeptIntent[]) | null = null;
   let writing = false;
   let partial = false;
+  /** The ids of those that go by themselves in a file that a next run may read: the last one that is surely there, or any that took its place since. */
+  let there = new Set<string>();
   const aside = async () => {
     partial = true;
     log(`${path} does not read as a file of this app's: set aside`);
     await rename(path, `${path}.unread`).catch(() => {});
   };
 
-  async function write(text: string, sync: boolean): Promise<void> {
+  async function write(text: string, sync: boolean, armed: Set<string>): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const beside = `${path}.new`;
     const file = await open(beside, 'w', 0o600);
@@ -123,6 +129,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       await file.close();
     }
     await rename(beside, path);
+    for (const id of armed) there.add(id);
     if (!sync) return;
     const directory = await open(dirname(path), 'r');
     try {
@@ -130,6 +137,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
     } finally {
       await directory.close();
     }
+    there = armed;
   }
 
   async function drain(): Promise<void> {
@@ -141,7 +149,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       try {
         const intents = latest!();
         const { waiting: kept, ...file } = written(intents);
-        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null));
+        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(goesByItself).map(({ id }) => id)));
         for (const one of asked) one.done();
       } catch (error) {
         for (const one of asked) one.failed(error);
@@ -178,12 +186,14 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
             }
           }
         }
+        there = new Set([...kept.values()].filter(goesByItself).map(({ id }) => id));
         return [...kept.values()];
       } catch {
         await aside();
         return [];
       }
     },
+    armed: (id) => there.has(id),
     save: (now, sync) =>
       new Promise<void>((done, failed) => {
         latest = now;

@@ -95,11 +95,18 @@ class Disk implements IntentStore {
   partial = false;
   readonly kept: KeptDisk = keptDisk();
   load = async () => (this.partial ? [] : (JSON.parse(this.text) as KeptIntent[]));
+  /** The next write takes its place, and is said to have failed. */
+  lies = false;
+  armed = (id: string) => (JSON.parse(this.text) as KeptIntent[]).some((one) => one.id === id && 'wait' in one && one.stands === 'waits' && one.wait.point !== null);
   save = async (now: () => KeptIntent[]) => {
     const text = JSON.stringify(now());
     if (this.gate !== null) await this.gate;
     if (this.fails) throw new Error('disk full');
     this.text = text;
+    if (!this.lies) return;
+    this.lies = false;
+    this.fails = true;
+    throw new Error('not synced');
   };
   get words(): string[] {
     return [...this.kept.files.values()].map(({ value }) => (JSON.parse(value.toString()) as { goes: string }).goes);
@@ -568,6 +575,33 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     const next = reopen(); // the first run died
     await pass(1_000);
     expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
+  });
+
+  it('chosen again, and what was refused is on the disk all the same: no later run sends it', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    expect(await app.cancel(id)).toBe(true);
+    disk.lies = true;
+    expect(await app.wait(id)).toBe(false);
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
+    expect(app.book.lost().messages).toBe(1); // in memory alone: a quit asks
+    disk.fails = false;
+    reopen(true); // the first run died
+    await pass(5 * 60_000);
+    expect(machine.entered).toEqual([]);
+  });
+
+  it('Edit, and its window ends before that was written: the line and its words stay', async () => {
+    const { app, disk, id } = await waiting();
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    const won = app.edit(id);
+    app.page.end();
+    disk.gate = null;
+    disk.fails = true;
+    free();
+    await pass(100);
+    expect(await won).toBe(false);
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
   });
 
   it('a person’s word on what main just said waits until that is written', async () => {
