@@ -16,6 +16,9 @@ export type Blocks = ReadonlyMap<GroupKey, Rows>;
 export const isListed = (listing: Listing, people: ReadonlySet<string>, alone: GroupKey | null): boolean =>
   listing.inAttention || (listing.inProject && (listing.mine ? listing.group === alone : people.has(listing.group)));
 
+/** Whether the session keeps its block on the page: it needs the person, or it runs. */
+export const isAtWork = ({ placed, running }: Listing): boolean => placed.place === 'attention' || (running && placed.place === 'working');
+
 /** Every block's sessions, each block the same map until one of its own would move in it or be counted otherwise. */
 export function blockRows(): (of: Rows, people: ReadonlySet<string>, alone: GroupKey | null) => Blocks {
   let last: { from: readonly unknown[]; blocks: Blocks } | null = null;

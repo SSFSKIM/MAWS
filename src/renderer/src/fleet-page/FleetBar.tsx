@@ -42,7 +42,7 @@ export function FleetBar({ at, headingId }: { at: Destination; headingId?: strin
         <NamedGlyph label={FLEET.allBlocks} shortcut="Esc" onClick={() => store.setState({ block: null, status: null })}><ChevronLeftIcon /></NamedGlyph>
       )}
       <div role="group" aria-label={FLEET.partsName} className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-        {PARTS.filter((each) => each !== 'tasks' || boards || others || part === 'tasks').map((each) => (
+        {PARTS.filter((each) => each !== 'tasks' || boards || others || tasks > 0 || part === 'tasks').map((each) => (
           <button
             key={each}
             type="button"

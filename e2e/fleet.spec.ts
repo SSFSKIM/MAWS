@@ -149,6 +149,12 @@ test('Messages, Questions and Tasks: what is settled or read in them is so every
       await part(page, 'Questions').click();
       const asked = page.locator('[data-asked]');
       const to = (title: string) => fleet(page).locator('[data-asking]').filter({ hasText: title }).getByRole('button');
+      // a question longer than the window opens at its start, and the arrows go to its choices
+      await to(ASKING).click();
+      await expect(asked.getByText('Should the northern sheets keep their old numbers?')).toBeInViewport();
+      await expect(asked.getByRole('radio', { name: 'Keep them' })).not.toBeInViewport();
+      await page.keyboard.press('ArrowDown');
+      await expect(asked.getByRole('radio', { name: 'Keep them' })).toBeInViewport();
       await to(ASKS).click();
       await expect(asked).toContainText('Which view should open first');
       await page.keyboard.press('Enter');

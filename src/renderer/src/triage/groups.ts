@@ -71,9 +71,12 @@ export const countsOf = (at: Placement): Counts => ({ attention: at.attention.le
 export const nextWake = (at: Placement): number | null => at.snoozed[0]?.placed.wakesAt ?? null;
 
 /** A group's name, given the projects' labels (`projectLabels`' rule) and the machines' names. */
+/** What a loose folder is called: its last part, and the root by its sign. */
+export const folderName = (key: GroupKey): string => key.slice(key.indexOf('/')).split('/').filter(Boolean).at(-1) ?? '/';
+
 export function groupName(key: GroupKey, { projectName, machineName }: { projectName(key: GroupKey): string | null; machineName(machine: MachineRef): string }): string {
   if (key === CHATS) return NO_PROJECT_WORDS;
-  if (isFolderGroup(key)) return key.split('/').filter(Boolean).at(-1) ?? key;
+  if (isFolderGroup(key)) return folderName(key);
   const machine = machineOfRow(key);
   return machine !== null ? machineName(machine) : (projectName(key) ?? NO_PROJECT_WORDS);
 }

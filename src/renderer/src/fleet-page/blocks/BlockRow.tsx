@@ -114,10 +114,10 @@ function Row({ id, listing, size, open = false, inTeam = null, via = null }: Blo
             <PlaceMark quiet listing={listing.placed.why === 'addressed' && unread > 0 ? asOpen(listing) : listing} />
           </span>
           <span role="gridcell" className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className={`truncate text-fg ${needs ? 'font-medium' : ''}`}>{title}</span>
+            <span className={`min-w-0 truncate text-fg ${needs ? 'font-medium' : ''}`}>{title}</span>
             {leads && <span className="shrink-0 text-ui-sm text-fg-faint tabular-nums">{size}</span>}
             {via !== null && <span title={BLOCKS.teamIn(titleOf(via))} className="max-w-[38%] min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{BLOCKS.inTeam(leadTitle)}</span>}
-            <MachineChip address={id} />
+            <MachineChip address={id} className="min-w-0 shrink-[999]!" />
           </span>
           <span role="gridcell" className="flex shrink-0 items-center gap-2">
             <RowNumbers questions={questions} unread={unread} team={leads ? team : 0} agents={agents} />

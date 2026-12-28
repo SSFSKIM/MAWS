@@ -68,6 +68,15 @@ describe('what waits', () => {
     expect(waiting()).toEqual([]);
   });
 
+  it('has a task on a Mac whose tasks are not here among the tasks, by the mark on its session, and never as a question', () => {
+    const there = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
+    useSessions.setState({ listed: new Map([[there, { ...remoteRow(OTHER_MACHINE, 'far'), appId: there } as never]]) });
+    const marks = [...boardItemsOf({ v: 1, seq: 1, tasks: [task('t7', { class: 'blocking' })] }, () => there).values()].flat().map((one) => ({ ...one, id: addressOf(OTHER_MACHINE, one.id) }));
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [...marks, { ...item(there, 'permission', T), id: addressOf(OTHER_MACHINE, 'one' as AttentionId) }], greyed: false } as never);
+    expect(waiting().sort()).toEqual(['stopped far', 'task t7']);
+    expect(useInboxWaiting.getState().items.find((one) => one.kind === 'stopped')).toMatchObject({ more: 0 });
+  });
+
   it('says how many wait on a Mac that is offline, and counts none of them', () => {
     const there = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
     useSessions.setState({ listed: new Map([[there, { ...remoteRow(OTHER_MACHINE, 'far'), appId: there } as never]]) });

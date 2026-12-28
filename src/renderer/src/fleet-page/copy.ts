@@ -9,6 +9,8 @@ export const FLEET = {
   partsName: 'Show',
   find: 'Find a session',
   allBlocks: 'All projects',
+  tasksOn: (mac: string) => `Tasks on ${mac}`,
+  tasksNotHere: (mac: string) => `The tasks on ${mac} are not here yet. These hold a session up there:`,
   waiting: (n: number) => `${n} waiting for you`,
   unread: (n: number) => `${n} unread ${counted(n, 'message', 'messages')}`,
 } as const;

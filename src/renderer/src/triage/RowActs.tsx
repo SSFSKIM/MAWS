@@ -45,11 +45,13 @@ export function RowActs({ listing, className = '' }: { listing: Listing; classNa
   );
   return (
     <span className={`inline-flex items-center gap-px ${className}`} data-row-acts="">
-      {place === 'snoozed' || place === 'completed'
-        ? button(place === 'snoozed' ? ACT_WORDS.wake : ACT_WORDS.reopen, null, <BackIcon />, () => void wake(id))
-        : button(ACT_WORDS.snooze, ACT_KEYS.snooze, <ClockIcon />, (event) => openSnoozeMenu(id, event.currentTarget))}
+      {place === 'snoozed'
+        ? button(ACT_WORDS.wake, null, <BackIcon />, () => void wake(id))
+        : place === 'completed'
+          ? button(ACT_WORDS.archive, ACT_KEYS.archive, <ArchiveIcon className="size-4" />, () => void completeOrArchive(id))
+          : button(ACT_WORDS.snooze, ACT_KEYS.snooze, <ClockIcon />, (event) => openSnoozeMenu(id, event.currentTarget))}
       {place === 'completed'
-        ? button(ACT_WORDS.archive, ACT_KEYS.archive, <ArchiveIcon className="size-4" />, () => void completeOrArchive(id))
+        ? button(ACT_WORDS.reopen, null, <BackIcon />, () => void wake(id)) // where Complete was: a second press takes it back
         : button(ACT_WORDS.complete, ACT_KEYS.complete, <CheckIcon className="size-4" />, () => void complete(id))}
     </span>
   );

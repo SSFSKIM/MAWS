@@ -27,6 +27,7 @@ import { channelOf, listsOf, type RowIn, type Rows } from './rows';
 export interface BlockProps {
   block: GroupKey;
   name: string;
+  apart: string | null; // the folder it is in, where another block has its name
   also: string; // the other projects its sessions come from, by name
   column: number;
   rows: Rows; // as they are listed: one acted on by key as it was (`BoardState.kept`)
@@ -44,7 +45,7 @@ const HEAD = 'flex h-[26px] items-center gap-[7px] rounded-sm px-2.5 text-ui-sm 
 const COUNT = 'font-normal text-fg-faint tabular-nums';
 const LINE = 'ml-[34px] cursor-default rounded-sm py-0.5 text-ui-sm text-fg-faint outline-focus hover:text-fg focus-visible:outline-2';
 
-export const Block = memo(function Block({ block, name, also, column, rows, live, found, alone, people }: BlockProps) {
+export const Block = memo(function Block({ block, name, apart, also, column, rows, live, found, alone, people }: BlockProps) {
   const board = useBoard();
   const pointer = useBoardStore((s) => s.drag !== null || s.pointer === column);
   const keyboard = useBoardStore((s) => s.keyboard === column);
@@ -135,12 +136,12 @@ export const Block = memo(function Block({ block, name, also, column, rows, live
 
   return (
     <section
-      aria-label={name}
+      aria-label={apart === null ? name : `${name} · ${apart}`}
       data-block={block}
       {...whole}
       className={`min-w-0 rounded-lg border bg-bg-raised p-1.5 ${over === '' ? 'border-accent outline outline-accent' : 'border-border'}`}
     >
-      <Head block={block} name={name} also={also} live={live} need={counts.attention} running={running} folded={folded} onFold={alone ? null : fold} menu={menuOf(filing, block)} people={people} />
+      <Head block={block} name={name} apart={apart} also={also} live={live} need={counts.attention} running={running} folded={folded} onFold={alone ? null : fold} menu={menuOf(filing, block)} people={people} />
       {found !== null ? (
         (['attention', 'working', 'snoozed', 'quiet', 'completed'] as const).map((part) => lists[part].length > 0 && (
           <div key={part}>
@@ -195,9 +196,9 @@ export const Block = memo(function Block({ block, name, also, column, rows, live
   );
 });
 
-interface HeadProps { block: GroupKey; name: string; also: string; live: Rows; need: number; running: number; folded: boolean; onFold: (() => void) | null; menu: string | undefined; people: boolean }
+interface HeadProps { block: GroupKey; name: string; apart: string | null; also: string; live: Rows; need: number; running: number; folded: boolean; onFold: (() => void) | null; menu: string | undefined; people: boolean }
 /** Its name, the channel most of it is in, and its two counts, which tell while it is folded that something waits. A press folds it, and it is dragged by it. */
-function Head({ block, name, also, live, need, running, folded, onFold, menu, people }: HeadProps) {
+function Head({ block, name, apart, also, live, need, running, folded, onFold, menu, people }: HeadProps) {
   const board = useBoard();
   const channel = useFleet((s) => {
     const id = channelOf(live.values(), s.sessions);
@@ -205,9 +206,11 @@ function Head({ block, name, also, live, need, running, folded, onFold, menu, pe
   });
   const words = (
     <>
+      {/* its name is whole while anything beside it can give way */}
       <span className="min-w-0 truncate text-[14px] font-semibold text-fg">{name}</span>
-      {also !== '' && <span title={BLOCKS.withOthers([also])} className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-muted">{BLOCKS.withOthers([also])}</span>}
-      {channel !== null && <span title={channel} className="min-w-0 shrink-[3] truncate text-ui-sm text-fg-muted"># {channel}</span>}
+      {apart !== null && <span title={apart} className="min-w-0 shrink-[99] truncate text-ui-sm text-fg-faint">{apart}</span>}
+      {also !== '' && <span title={BLOCKS.withOthers([also])} className="min-w-0 shrink-[999] truncate text-ui-sm text-fg-muted">{BLOCKS.withOthers([also])}</span>}
+      {channel !== null && <span title={channel} className="min-w-0 shrink-[9999] truncate text-ui-sm text-fg-muted"># {channel}</span>}
       <span className="ml-auto flex shrink-0 items-center gap-3 text-ui-sm tabular-nums">
         {need > 0 && <span className="font-medium text-warning">{BLOCKS.needs(need)}</span>}
         {running > 0 && <span className="text-fg-muted">{BLOCKS.running(running)}</span>}

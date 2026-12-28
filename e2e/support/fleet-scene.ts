@@ -90,8 +90,10 @@ const WORKS: Record<string, { charge: string; doing: string; made: string; next:
 };
 
 const question = (id: string, ago: number, over: Record<string, unknown>) => ({ askedAt: new Date(Date.now() - ago).toISOString(), asker: 'main', callId: `toolu_01Inbox${id}`, header: 'Preview', id, multiSelect: false, options: [], references: [], revision: 1, ...over });
+// More than a window holds: the question is read from its start
+const LONG = Array.from({ length: 24 }, (_, i) => `Sheet ${i + 41} is numbered in the old survey and again in the new one, and the index names both.`).join('\n\n');
 const SHEETS: Record<string, Record<string, unknown>[]> = {
-  [ASKING]: [question('q1', 6 * MIN, { header: 'North', question: 'Should the northern sheets keep their old numbers?', options: [{ label: 'Keep them', description: 'Two numbers are then used twice' }, { label: 'Number them again', description: 'The printed index no longer fits' }] })],
+  [ASKING]: [question('q1', 6 * MIN, { header: 'North', question: 'Should the northern sheets keep their old numbers?', context: LONG, options: [{ label: 'Keep them', description: 'Two numbers are then used twice' }, { label: 'Number them again', description: 'The printed index no longer fits' }] })],
   [ASKS]: [question('q1', 2 * HOUR, { question: 'Which view should open first when a sheet is edited?', options: [{ label: 'The changed corner', description: 'Opens at the point you edited' }, { label: 'The whole sheet', description: 'Opens as it is printed' }] })],
   [ASKS_TWO]: [
     question('q1', 5 * HOUR, { header: 'Order', question: 'Which rows should be picked first?', context: 'The south side ripens a week earlier. The old trees bruise when they are left.', options: [{ label: 'The south side', recommended: true, preview: 'South → north\n\n  day 1-3   rows 1 to 12\n  day 4-6   rows 13 to 30' }, { label: 'The old trees', preview: 'Old trees first\n\n  day 1-2   rows 7, 9 and 22\n  day 3-6   the rest' }] }),

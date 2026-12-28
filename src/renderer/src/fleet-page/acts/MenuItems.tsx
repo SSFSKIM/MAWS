@@ -12,6 +12,7 @@ import { useFiling, useGroupNames, useListing } from '../../triage/use-places';
 import { wouldCircle } from '../../triage/teams';
 import { ChevronDownIcon } from '../../ui/icons';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
+import { isAtWork } from '../blocks/rows';
 import { membersOf, rosterOf } from '../roster';
 import { kinOf, useFleet } from '../store';
 import { ACTS } from './copy';
@@ -39,19 +40,21 @@ export function TeamMenuItems({ id }: { id: AppSessionId }) {
   const filing = useFiling();
   const nameOf = useGroupNames();
   const [session] = useState(() => shownSession(id));
-  const [{ teams, leads }] = useState(() => { // as they were when the menu opened: nothing moves under the pointer
+  const [{ teams, leads, blocks }] = useState(() => { // as they were when the menu opened: nothing moves under the pointer
     const { of } = placesStore.getState();
     const kin = kinOf(useFleet.getState());
     const teams = [...rosterOf(of).keys()].flatMap((lead) => {
       const at = of.get(lead);
       return at === undefined || lead === id || lead === of.get(id)?.lead || wouldCircle(id, lead, kin) ? [] : [{ lead, title: titleOf(lead), block: at.group }];
     });
-    return { teams: teams.sort((a, b) => a.title.localeCompare(b.title)), leads: membersOf(of, id).length > 0 };
+    // the blocks that stand on the page, and every project the person added; not each folder a session once ran in
+    const blocks = [...new Set<GroupKey>([...[...of.values()].flatMap((row) => (row.inAttention && isAtWork(row) ? [row.group] : [])), ...filing.index.listed])];
+    return { teams: teams.sort((a, b) => a.title.localeCompare(b.title)), leads: membersOf(of, id).length > 0, blocks };
   });
   if (listing === undefined || !listing.mine) return null;
   const { lead, group } = listing;
-  const blocks = [...filing.all].filter((key) => filing.classOf(key) === 'listed' || key === group).map((key): { key: GroupKey; name: string } => ({ key, name: nameOf(key) }));
-  const projects = [...blocks.sort((a, b) => a.name.localeCompare(b.name)), { key: CHATS as GroupKey, name: nameOf(CHATS) }].filter(({ key }) => key !== group);
+  const named = blocks.filter((key) => key !== CHATS).map((key) => ({ key, name: nameOf(key) })).sort((a, b) => a.name.localeCompare(b.name));
+  const projects = [...named, { key: CHATS as GroupKey, name: nameOf(CHATS) }].filter(({ key }) => key !== group);
   return (
     <>
       {leads && <ContextMenu.Item onSelect={() => void completeTeam(id)} className={ITEM}>{ACTS.completeTeam}</ContextMenu.Item>}

@@ -67,13 +67,13 @@ function SnoozeMenu({ open }: { open: Open }) {
             event.preventDefault();
             if (open.from?.isConnected) open.from.focus();
           }}
-          className="z-50 w-56 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-(--shadow-float)"
+          className="z-50 w-60 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-(--shadow-float)"
         >
           <div role="group" aria-label="Until">
             {snoozeChoices(now).map(({ label, until, hint }) => (
               <button key={label} type="button" data-snooze-stop="" onClick={() => pick(until)} className={ITEM}>
-                <span className="flex-1">{label}</span>
-                <span className="text-ui-sm text-fg-faint tabular-nums">{hint}</span>
+                <span className="flex-1 whitespace-nowrap">{label}</span>
+                <span className="text-ui-sm whitespace-nowrap text-fg-faint tabular-nums">{hint}</span>
               </button>
             ))}
             <div className="mx-1 my-1 h-px bg-border" />

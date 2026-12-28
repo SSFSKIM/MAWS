@@ -7,10 +7,10 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge, ProjectRecord } from '@shared/ipc/schema';
 import { FLEET_VIEW_DEFAULT } from '@shared/ipc/schema/layout';
-import { bareOf } from '@shared/machine/address';
-import { digest, item, project, record } from '../../../../../test/support/builders';
+import { addressOf, bareOf } from '@shared/machine/address';
+import { digest, item, project, record, remoteRow } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { at } from '../../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useInboxMessages } from '../../inbox/messages-store';
 import { clearReplies } from '../../projects/reply';
 import { clearUnread } from '../../projects/unread';
@@ -236,4 +236,16 @@ it('goes back to every project when the one it shows alone is taken out of MAWS'
   expect(block('orchard')).toBeTruthy();
   act(() => useSessions.setState((s) => ({ projects: new Map([...s.projects].map(([id, p]) => [id, { ...p, hidden: true }])) })));
   await waitFor(() => expect(useFleetLeft.getState().block).toBeNull());
+});
+
+it('watches another Mac’s terminal session while its status is open, so it can be replied to there, and lets it go', async () => {
+  const far = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
+  hold(ORCHARD, [{ name: 'runs' }]);
+  act(() => useSessions.setState({ listed: new Map([[far, { ...remoteRow(OTHER_MACHINE, 'far', { state: 'busy', lane: 'A' }), appId: far, issued: ago(0), mine: true } as never]]) }));
+  await draw();
+  fireEvent.click(document.querySelector(`[data-fleet-session="${far}"]`)!);
+  await waitFor(() => expect(fake.invoked('laneA.watch')).toEqual([{ appSessionId: far }]));
+  await act(() => fake.reply('laneA.watch', { watch: 'w' }));
+  fireEvent.click(within(status()!).getByRole('button', { name: /^Close/ }));
+  await waitFor(() => expect(fake.invoked('laneA.unwatch')).toHaveLength(1));
 });

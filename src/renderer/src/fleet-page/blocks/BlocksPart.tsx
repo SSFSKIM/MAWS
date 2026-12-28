@@ -12,7 +12,7 @@ import { successorOf, type RowKey } from '../../stores/org-projects';
 import { usePeople } from '../../stores/people';
 import { useSessions } from '../../stores/sessions';
 import type { GroupKey } from '../../triage/places';
-import { useFiling, useGroupNames, usePlaces } from '../../triage/use-places';
+import { useFiling, useGroupLabels, useGroupNames, usePlaces } from '../../triage/use-places';
 import { useFleetLeft, useFleetLeftHere } from '../left';
 import { useFleetView } from '../view';
 import { SessionStatus } from '../status/SessionStatus';
@@ -22,7 +22,7 @@ import { Column, TabStop, useDragEnds } from './Column';
 import { columnsIn, moved, withBlocks, type Columns } from './columns';
 import { BLOCKS } from './copy';
 import { useFound } from './found';
-import { blockRows, type Rows } from './rows';
+import { blockRows, isAtWork, type Rows } from './rows';
 
 const sessionsStore = readable(useSessions);
 const EMPTY: Rows = new Map();
@@ -64,6 +64,7 @@ function Page({ board }: { board: Board }) {
   const people = usePeople((s) => s.on);
   const filing = useFiling();
   const nameOf = useGroupNames();
+  const labelOf = useGroupLabels();
   const loaded = useWhileShown(sessionsStore, (s) => s.loaded);
   const [select] = useState(blockRows);
   const [selectListed] = useState(blockRows);
@@ -80,7 +81,7 @@ function Page({ board }: { board: Board }) {
     void useFleetView.getState().load().then(() => here && setReady(true));
     return () => void (here = false);
   }, []);
-  const atWork = [...live].flatMap(([key, rows]) => ([...rows.values()].some((row) => row.placed.place === 'attention' || (row.running && row.placed.place === 'working')) ? [key] : []));
+  const atWork = [...live].flatMap(([key, rows]) => ([...rows.values()].some(isAtWork) ? [key] : []));
   const [visited, setVisited] = useKept<ReadonlySet<GroupKey>>('blocks', new Set());
   if (loaded && atWork.some((key) => !visited.has(key))) setVisited(new Set([...visited, ...atWork]));
   const has = (key: GroupKey) => found === null || [...(live.get(key)?.keys() ?? [])].some((id) => found.has(id));
@@ -147,7 +148,7 @@ function Page({ board }: { board: Board }) {
     const rows = live.get(key) ?? EMPTY;
     const others = new Set([...rows.values()].flatMap(({ placed, home }) => (home !== key && (placed.place === 'attention' || placed.place === 'working') ? [home] : [])));
     return (
-      <Block key={key} block={key} name={nameOf(key)} also={[...others].map(nameOf).join(', ')} column={column} rows={listed.get(key) ?? EMPTY} live={rows} found={found} alone={alone !== null}
+      <Block key={key} block={key} {...labelOf(key)} also={[...others].map(nameOf).join(', ')} column={column} rows={listed.get(key) ?? EMPTY} live={rows} found={found} alone={alone !== null}
         people={withOthers.has(key)} />
     );
   };

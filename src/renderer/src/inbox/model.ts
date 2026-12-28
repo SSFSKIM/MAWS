@@ -40,8 +40,8 @@ export interface StoppedItem extends Item { kind: 'stopped'; session: AppSession
  * the line of a stopped session. */
 export interface AskItem extends Omit<StoppedItem, 'kind'> { kind: 'ask'; asked: AttentionItem; asks: QuestionsAsked | null }
 export type QuestionsAsked = Extract<SessionEvent, { kind: 'question.requested' }>;
-/** `session`: the one that asked, where the app has it. */
-export interface TaskItem extends Item { kind: 'task'; session: AppSessionId | null; task: BoardTask | null; stub: BoardStub | null; key: string; title: string; asker: string | null; blocking: boolean }
+/** `session`: the one that asked, where the app has it. `mark`: all there is of a task on a Mac whose tasks are not here, what it marks the session it stops with. */
+export interface TaskItem extends Item { kind: 'task'; session: AppSessionId | null; task: BoardTask | null; stub: BoardStub | null; mark: AttentionItem | null; key: string; title: string; asker: string | null; blocking: boolean }
 export type WaitingItem = QuestionsItem | StoppedItem | AskItem | TaskItem;
 
 /** A session stopped at a request asks the person something, so it stands with the questions. */

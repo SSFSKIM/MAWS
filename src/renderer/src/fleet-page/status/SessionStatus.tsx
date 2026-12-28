@@ -2,9 +2,12 @@
 // session's status, at the side"): what it said since the person looked, what it waits for, where its work stands, and
 // what they can do about it without opening it. Looking is not reading: nothing here shows the session or marks it read
 // but a message whose end was before them (./Said.tsx); Open does. What is long scrolls, and the reply stays in sight.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
+import { useHoldsWhileShown } from '../../app/shown';
+import { useRemoteLaneA } from '../../lane-a/remote-session';
+import { watchLaneA } from '../../lane-a/watches';
 import { STATUS } from '../../projects/copy';
 import { openSessionTab } from '../../projects/open';
 import { ReplyField } from '../../projects/ReplyField';
@@ -36,6 +39,7 @@ export function SessionStatus({ id }: { id: AppSessionId }) {
 
 function Status({ listing }: { listing: Listing }) {
   const { id, placed, group } = listing;
+  useReached(id);
   const left = useFleetLeftHere();
   const scroller = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<string | null>(null); // whose question sheet is: its questions are answered there, wherever it runs
@@ -78,6 +82,18 @@ function Status({ listing }: { listing: Listing }) {
   );
 }
 
+const SETTLE_MS = 150; // going down the rows by the arrows asks another Mac for none of those passed over
+/** Another Mac's terminal session says how it is, and so what can be sent to it, only to a window that watches it: this one does while its status is on screen. */
+function useReached(id: AppSessionId): void {
+  const elsewhere = useRemoteLaneA(id);
+  const [stays, setStays] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setStays(true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  useHoldsWhileShown(elsewhere && stays ? [id] : [], (key) => watchLaneA(key as AppSessionId, () => {}));
+}
+
 /** What is so of it now, in one line that wraps. */
 function Facts({ listing }: { listing: Listing }) {
   const { id } = listing;
@@ -98,17 +114,20 @@ function Facts({ listing }: { listing: Listing }) {
   );
 }
 
+/** Where Complete was, a completed session has Reopen: a second press there takes the first back, and archives nothing. */
 function Acts({ listing: { id, placed: { place } } }: { listing: Listing }) {
   return (
     <div className="flex flex-wrap gap-2">
       <button type="button" onClick={(event) => openSessionTab(id, event.metaKey)} className={PRIMARY}>{STATUS.open}</button>
-      {place === 'snoozed' || place === 'completed' ? (
-        <button type="button" onClick={() => void wake(id)} className={SECONDARY}>{place === 'snoozed' ? ACT_WORDS.wake : ACT_WORDS.reopen}</button>
+      {place === 'snoozed' ? (
+        <button type="button" onClick={() => void wake(id)} className={SECONDARY}>{ACT_WORDS.wake}</button>
+      ) : place === 'completed' ? (
+        <button type="button" onClick={() => void archive(id)} className={SECONDARY}>{ACT_WORDS.archive}</button>
       ) : (
         <button type="button" aria-haspopup="menu" aria-keyshortcuts="Control+S" title={ACT_KEYS.snooze} onClick={(event) => openSnoozeMenu(id, event.currentTarget)} className={SECONDARY}>{ACT_WORDS.snooze}</button>
       )}
       {place === 'completed' ? (
-        <button type="button" onClick={() => void archive(id)} className={SECONDARY}>{ACT_WORDS.archive}</button>
+        <button type="button" onClick={() => void wake(id)} className={SECONDARY}>{ACT_WORDS.reopen}</button>
       ) : (
         <button type="button" aria-keyshortcuts="Control+X" title={ACT_KEYS.complete} onClick={() => void complete(id)} className={SECONDARY}>{ACT_WORDS.complete}</button>
       )}

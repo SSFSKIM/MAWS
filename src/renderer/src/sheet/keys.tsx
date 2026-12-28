@@ -30,10 +30,18 @@ const entryOf = (step: HTMLElement): HTMLElement => {
   const choices = allIn(step, CHOICES);
   return choices.find((choice) => choice.dataset.state === 'checked') ?? choices[0] ?? step.querySelector<HTMLElement>('[data-sheet-entry]') ?? step;
 };
-function bring(step: HTMLElement, to = entryOf(step)): void {
+function bring(step: HTMLElement, to: HTMLElement): void {
   to.focus({ preventScroll: true });
   step.scrollIntoView?.({ block: 'nearest' });
   if (to !== step) to.scrollIntoView?.({ block: 'nearest' });
+}
+/** Another question comes: at its start, however long it is, so it is read before it is answered. Where its choices are out of sight then, the keyboard is on the question, and ↓ or ↩ goes to them. */
+function goTo(step: HTMLElement): void {
+  const room = (step.closest('[data-sheet-scroll]') ?? document.documentElement).getBoundingClientRect();
+  step.scrollIntoView?.({ block: step.getBoundingClientRect().height > room.height ? 'start' : 'nearest' });
+  const entry = entryOf(step);
+  const { top, bottom } = entry.getBoundingClientRect();
+  (top >= room.top && bottom <= room.bottom ? entry : step).focus({ preventScroll: true });
 }
 
 /** What the region's element is given. `onSend`: the sheet's Send, which says whether it sent anything; null, a region of cards that each send their own. */
@@ -48,7 +56,7 @@ export function useSheetKeys(root: RefObject<HTMLElement | null>, { onSend, roun
     if (round !== null && round.enter !== null) {
       const step = allIn(here, STEPS).at(round.enter === 'first' ? 0 : -1);
       if (step === undefined) here.focus({ preventScroll: true });
-      else bring(step);
+      else goTo(step);
       round.onEntered();
       return;
     }
@@ -103,7 +111,7 @@ export function useSheetKeys(root: RefObject<HTMLElement | null>, { onSend, roun
       const at = step ?? was;
       const next = at === null ? steps.at(by === 1 ? 0 : -1) : steps[steps.indexOf(at) + by];
       take();
-      if (next !== undefined) bring(next);
+      if (next !== undefined) goTo(next);
       else round?.onPast(by);
     } else if (key === 'Enter') {
       const choice = target.closest<HTMLElement>(CHOICES);

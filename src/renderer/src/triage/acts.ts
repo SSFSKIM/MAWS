@@ -237,7 +237,7 @@ export async function archive(id: AppSessionId): Promise<boolean> {
   return true;
 }
 
-/** `⌃X`, and the row's second button: complete, and once completed, archive. */
+/** `⌃X`: complete, and once completed, archive. */
 export const completeOrArchive = (id: AppSessionId): Promise<boolean> => (isCompleted(id) ? archive(id) : complete(id));
 
 const TEXT = 'input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"])';

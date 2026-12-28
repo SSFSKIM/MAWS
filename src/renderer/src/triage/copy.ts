@@ -38,7 +38,7 @@ export function snoozeChoices(now: number): SnoozeChoice[] {
   return [
     choice('In 1 hour', now + hour),
     choice('In 3 hours', now + 3 * hour),
-    choice('This evening', evening(now)),
+    ...(dayOf(evening(now)) === dayOf(now) ? [choice('This evening', evening(now))] : []), // past it, the next one is tomorrow's
     choice('Tomorrow', tomorrowMorning(now), formatClock(tomorrowMorning(now))),
     choice('Next week', nextWeek(now), formatWeekdayClock(nextWeek(now))),
   ];
