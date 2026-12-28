@@ -1,10 +1,10 @@
 # Hosted Messages: execution report
 
-Spec: [2026-12-27-hosted-messages-design.md](2026-12-27-hosted-messages-design.md). Scope: acceptance 1 to 11. Staging (12) is below; production (13) and turning the kind on by default are the design session's.
+Spec: [2026-12-27-hosted-messages-design.md](2026-12-27-hosted-messages-design.md). Acceptance 1 to 11 were the execution's; staging (12) and production (13) follow below.
 
 ## What was built
 
-**The machine's half**, PR #1311, on master as d8daad2a04, off by default.
+**The machine's half**, PR #1311, on master as d8daad2a04, off by default then; on since #1343.
 
 - `src/shared/inbox-store/`: the record shapes and the press lines, the one seam between the machine and the page.
 - `src/services/messages/inbox.ts` makes the records from what the Messages service counted; the service gained `inbox` (what is shown now, the records, a read by name, a door's reply).
@@ -72,6 +72,22 @@ The deployed hub and site behind the real sign-in; one enrolled Mac with its own
 It showed two faults, both mended in #1328: a session the app had never seen had no title, no project and no unread mark; and every row of Questions read "Session ‹id›".
 
 A stopped session is only started for a reply if sminos is installed as a plugin in that machine's settings. One given on a command line alone is started without it, does not hear the reply, and the site still says "You replied".
+
+## Production (acceptance 13, 2026-12-28)
+
+Both of the owner's Macs send their messages, questions and tasks. The kinds were switched on by hand, the first Mac in the morning and the second at 17:41 KST, the same day on the owner's word; #1343 (e0263d7ed9) turns them on in the build.
+
+| What | Seen |
+|---|---|
+| Messages, by project and day, each Mac's journal against the list the hub took | 48 of 48, and 193 of 193 |
+| Tasks, each Mac's own board against that list | every open one there (3 and 19), none more than the board has (4 and 200 with the closed) |
+| Open questions, each Mac's sheets against that list | none on one Mac; 2 on one sheet on the other, there |
+| The owner on their phone, 18:00 to 20:17 | 46 reads, 4 replies and 7 answers, each applied by its Mac; the Macs' own unread counts fell with the reads |
+| A subagent's message in a terminal session (#1312) | in the Mac's journal 1 s after it was sent, listed once and unread, its list sent to the hub 11 s later |
+
+What was compared is which records there are, not their words, whose digests the hub checks. The unread counts on the page itself were not read beside the Macs' own: the one paired browser is the owner's phone.
+
+**A switch in the service's file does not hold.** A packaged app's launch writes that file whole, so opening MAWS on the first Mac dropped the three variables, the kinds said they were off, and its lists were gone from the page for half an hour. Until a build holds the default, the variables stand in the login session's launchd domain, which a launch leaves alone and a reboot clears.
 
 ## Not verified
 

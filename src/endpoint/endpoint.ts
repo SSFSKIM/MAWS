@@ -208,14 +208,14 @@ export type EndpointOptions = {
   fleet?: FleetOptions;
   /**
    * The hosted store's `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS2, QS3): `mawsd`
-   * gives the source only where `MAWS_QUESTION_STORE` asks for it (question-seam.ts). Given, the kind is built and joins
-   * the others; `on` false, it says it is off. None, and it does not exist, and no `notify` carries a cause.
+   * gives the source (question-seam.ts). Given, the kind is built and joins the others; `on` false
+   * (`MAWS_QUESTION_STORE=0`), it says it is off. None, and it does not exist, and no `notify` carries a cause.
    */
   question?: QuestionOptions;
   /**
    * The board's `task` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T1, T2): `mawsd` gives the source
-   * only where `MAWS_STORE_TASKS` asks for it, or asked for it here once (task-store-seam.ts). Given, the kind is built
-   * and joins `store`'s and Fleet View's; `on` false, it says it is off. None, and it does not exist.
+   * (task-store-seam.ts). Given, the kind is built and joins `store`'s and Fleet View's; `on` false (`MAWS_STORE_TASKS=0`),
+   * it says it is off. None, and it does not exist.
    */
   tasks?: TaskStoreOptions;
   /**
@@ -226,8 +226,8 @@ export type EndpointOptions = {
    */
   message?: MessageOptions;
   /**
-   * The hosted store's `inbox` kind (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md): `mawsd` gives it only
-   * where `MAWS_INBOX_STORE` asks for it, or asked for it here once (inbox-seam.ts). `on` false, it says it is off.
+   * The hosted store's `inbox` kind (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md): `mawsd` gives it
+   * (inbox-seam.ts). `on` false (`MAWS_INBOX_STORE=0`), it says it is off.
    */
   inbox?: InboxOptions;
 };

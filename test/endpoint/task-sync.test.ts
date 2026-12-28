@@ -160,7 +160,7 @@ describe('a delivery that writes nothing of the board', () => {
       },
     };
     const spine = { ensure: async () => ({ taskBoard, taskBoardHome: async () => home }) as unknown as SpineRoot };
-    const source = taskSource(spine, { home: async () => home, boardOn: async () => true, wakeOn: async () => false, profile: home, today: () => '2026-12-05' });
+    const source = taskSource(spine, { home: async () => home, boardOn: async () => true, wakeOn: async () => false, today: () => '2026-12-05' });
     const states = () => held(m.hub).map((r) => ((r.body as TaskBody).task as { outcomes: Array<{ delivery: { state: string } }> }).outcomes[0]!.delivery.state);
     const { d } = m.start({ source, pollMs: 50 });
     m.records.link();

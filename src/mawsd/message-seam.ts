@@ -5,8 +5,7 @@
 // wakes no engine host), as fleet-seam.ts' do, and answers a failure, never a throw, while the spine cannot be loaded or
 // its service fails. Only a press makes one.
 //
-// MS2's switch is read here, once, where the daemon builds the endpoint's extras, by H3's rule to the letter
-// (`taskExtras`, task-store-seam.ts; H3's T2): an empty file in the daemon's profile directory says the kind was on here
+// MS2's switch is read here, once, where the daemon builds the endpoint's extras, off unless asked for: an empty file in the daemon's profile directory says the kind was on here
 // once, written before the kind is first given as on, so a switch unset after it was on gives the kind off and the hub
 // drops what it held, where giving nothing would leave the hub serving it.
 //

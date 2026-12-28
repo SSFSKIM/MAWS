@@ -16,7 +16,7 @@
 // Types alone from the endpoint module and the protocol package: an unenrolled daemon loads none of that chunk
 // (endpoint-seam.ts's header). The sminos home is the one the daemon finds once for the sheet's watch.
 import { createHash } from 'node:crypto';
-import { constants, existsSync, writeFileSync } from 'node:fs';
+import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STORE_FILE_MAX_BYTES } from 'org-protocol';
@@ -197,40 +197,11 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
 }
 
 /**
- * QS2: what `MAWS_QUESTION_STORE` decides where it is not set. False at landing: the hub's deploys of the guard that takes
- * a question's id come first (QS1), and nothing reads the copy until Fleet Web mounts the sheet. It turns true in the
- * change that follows Fleet Web's M7 sitting.
+ * QS2's switch, from the daemon's own environment: `0`, the kind is built and off, so the hub drops what it held and a
+ * press is `switched-off`; `1`, unset, or any other value (said once), it is on.
  */
-export const QUESTION_STORE_DEFAULT_ON = false;
-
-/** H8: the empty file, in the daemon's own profile directory, that says the question kind was on here once (H3's `STORE_TASKS_MARKER`). */
-export const QUESTION_STORE_MARKER = 'store-questions-was-on';
-
-/**
- * QS2's switch, from the daemon's own environment: `1`, the kind is on, its marker written before the source is handed
- * over; `0`, it is built and off, so the hub drops what it held and a press is `switched-off`; unset (or any other value,
- * said once), `QUESTION_STORE_DEFAULT_ON` decides, and while it is false the kind is off where the marker says it was on
- * here once, and nothing is handed to the endpoint where it was never on. `profile`: the daemon's profile directory.
- */
-export function questionExtras(spine: Pick<LazySpine, 'ensure'>, own: { home(): Promise<string | null>; profile: string }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { question?: QuestionOptions } {
+export function questionExtras(spine: Pick<LazySpine, 'ensure'>, own: { home(): Promise<string | null> }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { question: QuestionOptions } {
   const value = env.MAWS_QUESTION_STORE;
-  const said = value === '1' || value === '0';
-  if (value !== undefined && !said) log('MAWS_QUESTION_STORE is neither 1 nor 0; taken as unset');
-  const marker = join(own.profile, QUESTION_STORE_MARKER);
-  let on: boolean;
-  if (said) on = value === '1';
-  else if (QUESTION_STORE_DEFAULT_ON) on = true;
-  else if (existsSync(marker)) on = false;
-  else return {};
-  if (on) {
-    // Fail closed, as the board's kind does: one that synced with no marker would be handed nothing at a later start with
-    // the variable unset, and the hub would keep this machine's last questions, deaf to every removal
-    try {
-      writeFileSync(marker, '', { mode: 0o600 });
-    } catch (error) {
-      log(`the question kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); the kind is off`);
-      on = false;
-    }
-  }
-  return { question: { source: questionSource(spine, () => own.home()), on } };
+  if (value !== undefined && value !== '1' && value !== '0') log('MAWS_QUESTION_STORE is neither 1 nor 0; taken as unset');
+  return { question: { source: questionSource(spine, () => own.home()), on: value !== '0' } };
 }

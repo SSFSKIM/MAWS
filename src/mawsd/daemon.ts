@@ -157,9 +157,9 @@ import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
-import { questionExtras } from './question-seam'; // the hosted store's H4: the question kind, behind MAWS_QUESTION_STORE
-import { taskExtras } from './task-store-seam'; // the hosted store's H3: the board's kind, behind MAWS_STORE_TASKS
-import { inboxSeam } from './inbox-seam'; // the hosted Messages page: the inbox kind, behind MAWS_INBOX_STORE
+import { questionExtras } from './question-seam'; // the hosted store's H4: the question kind, off at MAWS_QUESTION_STORE=0
+import { taskExtras } from './task-store-seam'; // the hosted store's H3: the board's kind, off at MAWS_STORE_TASKS=0
+import { inboxSeam } from './inbox-seam'; // the hosted Messages page: the inbox kind, off at MAWS_INBOX_STORE=0
 import { messageExtras } from './message-seam'; // the hosted store's H5: the message kind, behind MAWS_MESSAGE_STORE
 import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
@@ -440,9 +440,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const store = storeExtras({ ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, [], log);
   // Fleet View (fleet-seam.ts, F2): its two kinds, only where `MAWS_FLEET_STORE` asks for them (off at landing)
   const fleet = fleetExtras({ ensure: (reason) => spine.ensure(reason) }, env, log);
-  // The board's kind (task-store-seam.ts, T2): only where `MAWS_STORE_TASKS` asks for it, or asked for it in this profile
-  // once (off at landing). Its switches are read as the page server and the spine read them, from the daemon's own
-  // environment and else the login shell's; the waker's module, with what it imports, loads only when the switch is asked
+  // The board's kind (task-store-seam.ts, T2), off only at `MAWS_STORE_TASKS=0`. The board's own switches are read as the
+  // page server and the spine read them, from the daemon's own environment and else the login shell's; the waker's module,
+  // with what it imports, loads only when the switch is asked
   const tasks = taskExtras(
     { ensure: (reason) => spine.ensure(reason) },
     {
@@ -453,19 +453,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           (waker) => waker.wakeOn(env, () => shell.lasting()),
           () => false,
         ),
-      profile: profileDir,
     },
     env,
     (line) => log(`[task store] ${line}`),
   );
-  // The hosted store's H4 (question-seam.ts, QS2): the question kind, over the sheet watch's sminos home, only where
-  // `MAWS_QUESTION_STORE` asks for it, or asked for it in this profile once (off at landing)
-  const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, { home: sheetHome, profile: profileDir }, env, (line) => log(`[question store] ${line}`));
+  // The hosted store's H4 (question-seam.ts, QS2): the question kind, over the sheet watch's sminos home, off
+  // only at `MAWS_QUESTION_STORE=0`
+  const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, { home: sheetHome }, env, (line) => log(`[question store] ${line}`));
   // The hosted store's H5 (message-seam.ts, MS2): the message kind, only where `MAWS_MESSAGE_STORE` asks for it, or asked
   // for it in this profile once (off at landing)
   const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));
-  // The hosted Messages page (inbox-seam.ts): the inbox kind, only where `MAWS_INBOX_STORE` asks for it, or asked for it in
-  // this profile once (off at landing)
+  // The hosted Messages page (inbox-seam.ts): the inbox kind, off only at `MAWS_INBOX_STORE=0`
   const inbox = inboxSeam({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, discover: () => void wakeForDiscovery('session.list', false, Date.now()) }, env, (line) => log(`[inbox store] ${line}`));
   const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message, ...inbox.extras };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;

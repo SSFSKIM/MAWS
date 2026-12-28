@@ -211,6 +211,10 @@ export class FleetMachine {
       MAWS_USER_DATA: profile,
       MAWS_SMINOS_CLI: command,
       MAWS_FLEET_STORE: '1',
+      // on where nothing is said: a scene that wants one lays it over these
+      MAWS_STORE_TASKS: '0',
+      MAWS_QUESTION_STORE: '0',
+      MAWS_INBOX_STORE: '0',
     };
     for (const [key, value] of Object.entries(options.env ?? {})) {
       if (value === undefined) delete env[key];
