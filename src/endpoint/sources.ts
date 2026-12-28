@@ -39,6 +39,11 @@ export interface SessionRecord {
 export interface RecordSource {
   /** During a restatement the records left by the last link do not establish current ownership. */
   linked?(): boolean;
+  /**
+   * RW8: sminos has not said yet whose the sessions are, and is about to: this process just started, or their link was
+   * just lost. Nobody's standing on a session can be told, their own included. Over at SETTLING_MS, sminos there or not.
+   */
+  settling?(): boolean;
   /** The session's record, or null when this machine holds none for it (then nobody holds a rank on it). */
   record(target: SessionTarget): SessionRecord | null;
   /** A record changed or left (M8 re-evaluates subscriptions on it). */

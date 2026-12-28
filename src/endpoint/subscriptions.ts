@@ -512,14 +512,15 @@ export class Subscriptions {
   /**
    * The gate refused it: it ends with the reason. A `sub` already replaced by a newer one of its id, or unsubscribed,
    * is answered nothing: an `ended` under its id would end the newer one at the device. RW4: `unavailable` here is the
-   * machine's own service, which couldn't be asked who may read the session.
+   * machine's own service, which couldn't be asked who may read the session; not while the machine is only finding out
+   * whose its sessions are (RW8), which is no trouble to tell of.
    */
   refused(channel: RemoteChannel, m: SubMessage, reason: string): void {
     const sub = this.#channels.get(channel)?.get(m.sub);
     if (sub === undefined || sub.message !== m) return;
     this.#channels.get(channel)?.delete(m.sub);
     sub.close();
-    if (!channel.closed) channel.send({ t: 'ended', sub: m.sub, reason, ...(sub.marked && reason === 'unavailable' ? { why: 'service' as const } : {}) });
+    if (!channel.closed) channel.send({ t: 'ended', sub: m.sub, reason, ...(sub.marked && reason === 'unavailable' && this.#ctx.records.settling?.() !== true ? { why: 'service' as const } : {}) });
   }
 
   /** The channel's subscription `sub`, or null. */
