@@ -50,6 +50,8 @@ export interface AttentionState {
   greyed: ReadonlySet<AppSessionId>;
   // H8: the machines main holds so, whether or not anything of theirs waits: its word that they are offline.
   offline: ReadonlySet<MachineRef>;
+  // RW8: the machines whose attention is their own word now, as main says it (`reported`) or by an answered `attention.list`.
+  reported: ReadonlySet<MachineRef>;
   // H8: of the greyed sessions' items, those that can be answered all the same; and the question records whose sheet the
   // store draws now, by `storedKey`.
   answerable: ReadonlySet<AttentionId>;
@@ -433,6 +435,11 @@ export function createAttentionStore() {
       for (const id of reads.keys()) if (!(settled.requests ?? requests).has(id)) reads.delete(id);
       return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession, closed), ...forgetClosedDeliveries(deliveries, bySession) };
     };
+    const reporting = (machine: MachineRef, says: boolean): Partial<AttentionState> => {
+      const { reported } = get();
+      if (reported.has(machine) === says) return {};
+      return { reported: new Set(says ? [...reported, machine] : [...reported].filter((ref) => ref !== machine)) };
+    };
     // The machine's snapshot over its own sessions: `items` null keeps what it holds; its buffer replays over it.
     const settle = (machine: MachineRef, items: AttentionItem[] | null) => {
       const p = partition(machine);
@@ -442,7 +449,7 @@ export function createAttentionStore() {
       if (items !== null) replace(p, bySession, items);
       for (const [appSessionId, replacement] of p.buffer ?? []) writeFeed(p, bySession, appSessionId, replacement);
       p.buffer = null;
-      set({ bySession, version: get().version + 1, loaded: true, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetting(bySession) });
+      set({ bySession, version: get().version + 1, loaded: true, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...reporting(machine, items !== null), ...forgetting(bySession) });
     };
     return {
       loaded: false,
@@ -457,6 +464,7 @@ export function createAttentionStore() {
       elicitationDrafts: new Map(),
       greyed: new Set(),
       offline: new Set(),
+      reported: new Set(),
       answerable: NONE_ANSWERABLE,
       stored: new Map(),
       receipts: new Map(),
@@ -497,7 +505,7 @@ export function createAttentionStore() {
       // Main's word, newer than anything an `attention.list` of the machine still outstanding could say (an RL2 machine's
       // roster can come up before its rows say it is listed): from here the feed alone speaks for the partition (`fed`),
       // so that list's buffered changes are dropped and its answer will write nothing.
-      applyRemote({ machine, items, greyed: grey, answerable, stored }) {
+      applyRemote({ machine, items, greyed: grey, reported, answerable, stored }) {
         const p = partition(machine);
         const before = [...p.sessions];
         const bySession = new Map(get().bySession);
@@ -514,6 +522,7 @@ export function createAttentionStore() {
           bySession,
           version: get().version + 1,
           pendingReplacements: buffered(), greyed: greyedAfter(p, before),
+          ...reporting(machine, reported === true),
           ...(get().offline.has(machine) === grey ? {} : { offline: new Set([...get().offline].filter((ref) => ref !== machine).concat(grey ? [machine] : [])) }),
           ...forgetting(bySession),
         });

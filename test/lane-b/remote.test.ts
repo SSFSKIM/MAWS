@@ -1115,7 +1115,7 @@ describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 },
     const seen = notifierOf(l.a);
     l.a.roster();
     await until(() => attentionSaid(l.a).length === 1, 'the feed’s first snapshot');
-    expect(attentionSaid(l.a)).toEqual([{ machine: l.f.ref, items: [], greyed: false }]);
+    expect(attentionSaid(l.a)).toEqual([{ machine: l.f.ref, items: [], greyed: false, reported: true }]);
 
     service.raise('app-1', 'question', 'req-q');
     await until(() => itemsOf(l.a, 'app-1')?.length === 1, 'the request on a device with no tab');

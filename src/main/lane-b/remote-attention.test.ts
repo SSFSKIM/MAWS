@@ -89,7 +89,7 @@ describe('the attention feed', () => {
     const a = permission('app-1');
     const b = question('app-2');
     l.snapshot([a, b]);
-    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a, b], greyed: false }]);
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a, b], greyed: false, reported: true }]);
     expect(l.attention.machine(MINI)).toMatchObject({ machine: MINI, name: 'mini', greyed: false });
     expect([...l.attention.machine(MINI)!.sessions]).toEqual([['app-1', [a]], ['app-2', [b]]]);
 
@@ -163,7 +163,7 @@ describe('the attention feed', () => {
     expect(l.attention.machine(MINI)!.greyed).toBe(true);
     const b = question('app-2');
     l.snapshot([a, b]);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a, b], greyed: false });
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a, b], greyed: false, reported: true });
     expect(l.attention.machine(MINI)!.greyed).toBe(false);
   });
 
@@ -176,18 +176,22 @@ describe('the attention feed', () => {
     vi.advanceTimersByTime(0);
     expect(l.feeds()).toHaveLength(2);
     l.snapshot([]);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false });
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true });
 
     l.feed().sink.ended('unavailable');
     vi.advanceTimersByTime(999);
     expect(l.feeds()).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(3);
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true }); // one failure is asked again before anything is said of it
     l.feed().sink.ended('unavailable');
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false }); // RW8: what it said last is no word of now
     vi.advanceTimersByTime(1999);
     expect(l.feeds()).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(4);
+    l.snapshot([]);
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true });
   });
 
   it('opens a feed that waits out its backoff at once on the next channel, also one within the grace that the link’s state never said', () => {
@@ -214,7 +218,7 @@ describe('the attention feed', () => {
     l.rosterIs(MINI);
     expect(old.closed).toBe(true);
     expect(l.feeds(next)).toHaveLength(1);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: false }); // the new link is up
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: false, reported: true }); // the new link is up
     expect(l.attention.machine(MINI)!.greyed).toBe(false);
     next.set('down', null);
     vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS);
@@ -228,7 +232,7 @@ describe('the attention feed', () => {
     expect(l.feeds(l.mini)).toHaveLength(1);
     expect(l.attention.machine(MINI)!.greyed).toBe(true);
     l.snapshot([], l.feed(next));
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false });
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true });
   });
 
   it('closes the feed of a machine the roster dropped and says its items gone', () => {
@@ -248,7 +252,7 @@ describe('the attention feed', () => {
     l.rosterIs(MINI);
     const a = permission('app-1');
     l.snapshot([a, { ...question('app-2'), kind: 'unknown-kind' } as unknown as AttentionItem]);
-    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a], greyed: false }]);
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a], greyed: false, reported: true }]);
     l.change('app-1', [{ nope: true } as unknown as AttentionItem]);
     l.feed().sink.event({ epoch: EPOCH, seq: 50 }, 'not an object');
     expect(l.said('attention.changed')).toEqual([]);
@@ -372,7 +376,7 @@ describe('the listed shape', () => {
     const q2 = sheet('app-2', TERMINAL.replace('a1', 'c1'), 'q1');
     const a = permission('app-1');
     l.listed([a, q1, q2], [q1.id, q2.id]);
-    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a, q1, q2], greyed: false }]);
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a, q1, q2], greyed: false, reported: true }]);
     expect([...l.attention.machine(MINI)!.silent]).toEqual([q1.id, q2.id]);
     const q3 = sheet('app-1', RUN, 'q2');
     l.listedChange('app-1', [a, q1, q3], [q1.id]);
@@ -408,7 +412,7 @@ describe('the listed shape', () => {
     l.listed([terminal, run, spawned, unknown], [unknown.id]);
     expect(sessions(l)).toEqual([[TERMINAL, [rewritten(terminal, TERMINAL)]], ['app-r', [run]], ['app-s', [spawned]]]);
     expect(l.attention.machine(MINI)!.unplaced).toEqual([unknown]);
-    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [rewritten(terminal, TERMINAL), run, spawned], greyed: false }]); // a held item is said nowhere
+    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [rewritten(terminal, TERMINAL), run, spawned], greyed: false, reported: true }]); // a held item is said nowhere
 
     // the rows change: the held item is said once, under its row, with its silence
     l.rows.set(`${MINI}/app-u`, 'B');
