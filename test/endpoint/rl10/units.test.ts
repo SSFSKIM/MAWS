@@ -1,17 +1,19 @@
 // RL10's parts the conversation replay (conversation.local.test.ts) can't reach on one run (O10 M6): the upload form and
 // its derived `created`, the signature ledger and the inbound index across a restart (a torn last line, the 30-day
-// window), the head's revocation set and the directory's retired machines, and the socket itself (its token, its modes,
-// its long-path fallback).
+// window), the head's revocation set and the directory's retired machines, the hello the relay gives the hub link, and
+// the socket itself (its token, its modes, its long-path fallback).
 import * as fs from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { HubLink } from '../../../src/endpoint/hub-link';
 import { orgDirectory, revocationSet, type OrgDirectory } from '../../../src/endpoint/rl10/org-directory';
 import { InboundIndex, INBOUND_KEPT_MS } from '../../../src/endpoint/rl10/inbound-index';
 import { HOLD_MAX, HOLD_MS, LogRelay, type RelayContext } from '../../../src/endpoint/rl10/log-relay';
 import { Rl10Server, socketPath, type Frame } from '../../../src/endpoint/rl10/server';
 import { createdOf, SignatureLedger, uploadForm } from '../../../src/endpoint/rl10/signature-ledger';
+import { FakeHub, until } from '../fake-hub';
 import { mintRef } from '../fake-services';
 import { genesis, memberId, newDevice, revokedDevice, successor } from '../org-fixtures';
 import { base64urlEncode, generateSigningKey, keyId, signRecord, SIGNING_DOMAINS, type Certificates, type SigningKey } from 'org-protocol';
@@ -246,6 +248,45 @@ describe('the hold', () => {
     expect(r.holding).toBe(HOLD_MAX);
     r.closeAll();
     expect(r.holding).toBe(0);
+  });
+});
+
+describe('the project’s hello on the hub link', () => {
+  const P = '7d2b9c40-1f3e-4a6b-8c5d-9e0f1a2b3c4d';
+  const closers: Array<() => Promise<void> | void> = [];
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) await close();
+  });
+
+  it('is sminos’s latest, on the connection it comes on and on the next: never the `have` and `follow` before it', async () => {
+    const hub = await new FakeHub().start();
+    closers.push(() => hub.close());
+    hub.heartbeatMs = 60_000;
+    const link = new HubLink({
+      target: () => ({ hub: hub.url, credentials: { clientId: 'id', clientSecret: 'secret' }, ref: mintRef() }),
+      build: 'units',
+      log: () => {},
+      random: () => 0,
+    });
+    closers.push(() => link.stop());
+    link.start();
+    await until(() => link.connected, 'the welcome');
+    const relay = new LogRelay({ hub: link, opened: () => {}, now: Date.now, log: () => {} } as unknown as RelayContext);
+    const hellos = () => hub.frames('hello').filter((r) => r.frame.project === P).map((r) => ({ conn: r.conn, ...r.frame }));
+
+    relay.hello({ t: 'hello', project: P, name: 'maws', have: {}, follow: true });
+    relay.hello({ t: 'hello', project: P, name: 'maws', have: { 'mini/s1': 7 } });
+    relay.hello({ t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true });
+    await until(() => hellos().length === 3, 'the three hellos');
+    expect(hellos()).toEqual([
+      { conn: 0, t: 'hello', project: P, name: 'maws', have: {}, follow: true },
+      { conn: 0, t: 'hello', project: P, name: 'maws', have: { 'mini/s1': 7 } },
+      { conn: 0, t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true },
+    ]);
+
+    hub.current.close(1011, 'failed');
+    await until(() => hellos().length === 4, 'the hello on the next connection');
+    expect(hellos()[3]).toEqual({ conn: 1, t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true });
   });
 });
 
