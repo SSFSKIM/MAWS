@@ -265,6 +265,8 @@ export class RemoteSession {
   #started = false;
   /** The subscriptions refused `grade` in a row with the record had, each subscribed again (`#ended`). */
   #refusedWhileOpening = 0;
+  /** RW4: the machine had given the session's checkout feed, and then refused it: its stream's refusals, should they stand, take away what was seen. */
+  #feedRefused = false;
   /** The subscription out has had its `subbed`. */
   #answered = false;
   #batch: SessionEvent[] = [];
@@ -394,6 +396,7 @@ export class RemoteSession {
     this.#halt();
     this.#running = true;
     this.#refusedWhileOpening = 0;
+    this.#feedRefused = false;
     this.state.stream = 'opening';
     this.state.ended = null;
     if (this.#offs.length === 0) this.#offs = [this.link.onState(() => this.#linkMoved()), this.link.onCaps(() => this.publish())];
@@ -485,6 +488,7 @@ export class RemoteSession {
    * it again by itself, and that says it: `#retry` holds one wait, so a read of the record here would end that one.
    */
   async doubt(attempt = 0): Promise<void> {
+    this.#feedRefused = true;
     if (!this.#running || this.#sub !== null || this.state.stream !== 'idle') return;
     const token = this.#token;
     const answer = await this.link.call('session.get', { appSessionId: this.state.app });
@@ -1060,7 +1064,7 @@ export class RemoteSession {
     // record read's steps, quietly; once they are spent, or where one had been granted, the person's access is gone.
     const { recordRetryMs } = this.#deps.timing;
     if (reason === 'grade') {
-      if (this.#view.state().reason === 'removed' || this.state.record === null || this.#refusedWhileOpening >= recordRetryMs.length) return this.stop(reason);
+      if (this.#view.state().reason === 'removed' || this.state.record === null || this.#refusedWhileOpening >= recordRetryMs.length) return this.stop(reason, this.#feedRefused);
       const delay = recordRetryMs[this.#refusedWhileOpening];
       this.#refusedWhileOpening += 1;
       this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: its subscription refused grade with its record had; subscribed again in ${delay} ms`);
