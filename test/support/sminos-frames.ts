@@ -24,5 +24,5 @@ export const projectFrames = (project: string, machine: string, checkouts: reado
   { t: 'hello', project, name: machine, have: {} },
 ];
 
-export const memberFrame = (project: string, m: LaneBMember) => ({ t: 'member', session: m.engine, alias: m.alias, project, lane: 'B', state: m.state ?? 'idle', title: m.title, cwd: m.cwd, owners: m.owners, ownersProof: [], origin: { kind: 'maws' }, access: 'listed' });
+export const memberFrame = (project: string, m: LaneBMember) => ({ t: 'member', session: m.engine, alias: m.alias, project, lane: 'B', state: m.state ?? 'idle', title: m.title, cwd: m.cwd, owners: m.owners, ownersProof: [], origin: { kind: 'maws' }, access: 'listed', shares: [], policyRev: 1 });
 export const goneFrame = (engine: string) => ({ t: 'member', session: engine, gone: true });

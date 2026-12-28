@@ -69,7 +69,7 @@ import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
 import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
-import { seedTranscript, SideJournal, slugOf } from './support/side-replay';
+import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { listHeading, newChatIn, openFolds, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
@@ -1550,7 +1550,7 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
 });
 
 /** What a scene's helper has started, held as each is acquired: the caller's `finally` stops them, A first, whatever failed. */
-type Held = { scene: RemoteScene | null; a: MawsLaunch | null };
+type Held = { scene: RemoteScene | null; a: MawsLaunch | null; transcript?: () => void };
 
 // 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md): the right sidebar of a session a
 // terminal holds on B. B's index keeps a record of it, which A asks for by its engine session id behind
@@ -1655,6 +1655,8 @@ const longReply = (turn: number) => Array.from({ length: 12 }, (_, k) => `B’s 
 const WHILE_DOWN_REPLY = 'B answered this while A was cut off.';
 const PLACE_DRAFT = 'a draft kept while B reconnects';
 const SENT_AGAIN_REPLY = 'B has it now, once.'; // RW6
+const WAITED_TEXT = 'Go on once you are back.';
+const WAITED_REPLY = 'B went on by itself.';
 const STOP_DELTAS = ['Counting ', 'on B: 1, 2, '];
 const RECONNECTING = `Reconnecting to ${B_NAME}…`;
 
@@ -1695,20 +1697,27 @@ async function keepAlerts(page: Page): Promise<void> {
   });
 }
 const alertsSeen = (page: Page) => page.evaluate(() => (window as unknown as { __alerts: string[] }).__alerts);
+/** RW6: B says where its conversation stands, and A has had time to hear it: a message pressed before that can only ask. */
+async function pointSaid(b: RemoteScene['b'], app: string, page: Page): Promise<void> {
+  const mark = async () => (await b.request<{ conversation?: { mark: string | null } }>('session.status', { appSessionId: app })).conversation?.mark ?? null;
+  await expect.poll(mark, { timeout: 30_000, message: 'B says where the conversation stands' }).not.toBeNull();
+  await page.waitForTimeout(1_000);
+}
 const linkLine = (page: Page) => main(page).locator('[data-link-words="line"]');
 const primaryOf = (page: Page) => main(page).locator('[data-submit-state]');
 const toastsOf = (page: Page) => page.locator('[data-toast-viewport]');
 
 /**
  * B's lane B session on `journal`, its first turn over and listed; A launched over the relay, the session open in A (with
- * `open: false`, left as A's listed row, no tab of it opened: the UX wave, U9, M4's acts scene).
+ * `open: false`, left as A's listed row, no tab of it opened: the UX wave, U9, M4's acts scene). With `transcript`, B's
+ * transcript has every message, as an engine's has (RW6).
  *
  * The checkout is a plain folder (no git, no `.smns`), so sminos lists the session under B's own project, its
  * `machine_project_id` (src/shared/machine/project-ids.ts), which is also the project B's registry gives the folder. A
  * machine's own project takes no row key on A, so the session's row stays under B's machine row however its listing,
  * its record and B's registry entry reach A, and in whichever order they arrive (ticket 644's filing).
  */
-async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string> }, held: Held) {
+async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true }, held: Held) {
   const checkout = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
   for (const dir of [checkout, journals]) mkdirSync(dir);
@@ -1731,6 +1740,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
   const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
   await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
+  if (opts.transcript) held.transcript = goOnWithTranscript({ userData: b.userData, configHome: b.claudeConfigDir, directory: checkout, app, sessionId: opts.journal.sessionId });
   type Status = { process: string; turn: unknown; engineSessionId: string | null };
   const status = () => b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
   const turnOver = async () => {
@@ -1760,7 +1770,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject };
 }
 
-test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes only when sent again; then a Stop pressed in A ends B’s turn', async () => {
+test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes when sent again, or once by itself where the person chose that; then a Stop pressed in A ends B’s turn', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-place-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-place-'));
   const held: Held = { scene: null, a: null };
@@ -1769,8 +1779,9 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
     for (let turn = 1; turn <= PLACE_TURNS; turn += 1) journal.turn(longReply(turn));
     journal.turn(WHILE_DOWN_REPLY);
     journal.turn(SENT_AGAIN_REPLY);
+    journal.turn(WAITED_REPLY);
     journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
-    const { scene, b, page, app, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session' }, held);
+    const { scene, b, page, app, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session', transcript: true }, held);
     // B's history, written on B before A reads it again
     for (let turn = 2; turn <= PLACE_TURNS; turn += 1) {
       await sendOnB(`Write long reply ${turn}.`);
@@ -1830,6 +1841,25 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
     });
 
+    await test.step('RW6: “Send when B is back”, pressed with the link down: the message waits on A, and with the link back it is in B’s conversation once, with nobody pressing anything', async () => {
+      await pointSaid(b, app, page);
+      scene.aHub.cut();
+      await quoting(expect(linkLine(page)).toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
+      const line = main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
+      await composerOf(page).click();
+      await page.keyboard.type(WAITED_TEXT);
+      await page.keyboard.press('Enter');
+      const wait = line.getByRole('button', { name: `Send when ${B_NAME} is back` });
+      await quoting(expect(wait, 'the session is A’s person’s alone, and B takes one').toBeVisible({ timeout: 30_000 }), () => mainSaid(page));
+      await wait.click();
+      await expect(line.getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
+      scene.aHub.restore();
+      await quoting(expect(chatText(page, WAITED_REPLY).first(), 'B’s answer to it').toBeVisible({ timeout: 120_000 }), () => mainSaid(page));
+      await expect(line).toHaveCount(0, { timeout: 10_000 });
+      await expect(chatText(page, WAITED_TEXT), 'there once').toHaveCount(1);
+      await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+    });
+
     await test.step('a Stop pressed in A on B’s running turn: B’s engine is interrupted and A reads the turn’s end (A11)', async () => {
       await sendOnB('Count slowly.');
       await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first(), 'the running turn’s text in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
@@ -1848,6 +1878,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       expect(await invoke(page, 'session.get', { appSessionId: app }, b.ref).then(() => 'answered', () => 'refused'), 'nor does main give any of it out').toBe('refused');
     });
   } finally {
+    held.transcript?.();
     await held.a?.cleanup();
     await held.scene?.stop();
     rmSync(aUserData, { recursive: true, force: true });

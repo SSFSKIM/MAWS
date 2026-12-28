@@ -47,6 +47,7 @@ vi.mock('electron', () => {
     screen: { getAllDisplays: () => [display], getPrimaryDisplay: () => display },
     powerMonitor: { on: vi.fn(), off: vi.fn() }, // P5 O8 M1: the Registry feed's wake and unlock probes; P5 O15 M2b: the wake source's, off at shutdown
     systemPreferences: { promptTouchID: vi.fn() }, // P5 O7 M2: the step-up sheet's Touch ID, behind the confirm every signer takes
+    safeStorage: {}, // RW6: the store of what waits, which nothing here asks
   };
 });
 const daemonWatch = { status: () => null, refresh: () => {}, onStatus: () => () => {} };

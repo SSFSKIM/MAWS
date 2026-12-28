@@ -21,6 +21,11 @@ const glyph = (char: string, tone: Glyph['tone'], label: string, pulse = false):
 /** A session whose turn is over while commands or agents of its own go on, as its mark and its lines say it. */
 export const IN_BACKGROUND = 'Working in the background';
 
+/** RW6: a session one of whose messages came back unsent and waits for the person (`useMessageBack`), its mark in the look of what needs them. */
+export const MESSAGE_BACK: Glyph = glyph('◐', 'warning', 'Message not sent');
+/** The mark, unless it says already that something in the session waits or went wrong. */
+export const withBack = (shown: Glyph, back: boolean): Glyph => (back && ['●', '○', '✓', '⌁'].includes(shown.char) ? MESSAGE_BACK : shown);
+
 const TROUBLE: Partial<Record<AttentionItem['kind'], string>> = {
   error: 'Needs you: error',
   interrupted: 'Needs you: interrupted',

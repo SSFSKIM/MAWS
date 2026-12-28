@@ -288,7 +288,7 @@ describe('the stack’s text, fold and pause', () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const now = new Date('2026-09-29T10:00:00.000Z');
     vi.setSystemTime(now);
-    const line = { id: 'i-1', kind: 'message' as const, to: APP, machine: null, pressedAt: now.getTime(), stands: 'out' as const, asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'message q-s', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null };
+    const line = { id: 'i-1', kind: 'message' as const, to: APP, machine: null, pressedAt: now.getTime(), stands: 'out' as const, asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'message q-s', doc: null, draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null };
     applyIntent(line);
     standLine(line.id);
     const submitting = (id: string, content: string) => entry(id, { content, state: 'submitting', submittedAt: now.toISOString() });

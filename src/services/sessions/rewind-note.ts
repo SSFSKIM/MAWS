@@ -21,7 +21,8 @@
 //
 // A note names the launch it was sent to (the live row's at the rewind; the resume's own once a re-send landed), so only
 // that launch's end can clear it: a resume that fails after its launch stops a process the rewind never reached.
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
+import { basename } from 'node:path';
 import * as z from 'zod';
 import { AppSessionIdSchema, MessageUuidSchema, type AppSessionId, type MessageUuid } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -50,13 +51,13 @@ export type RewindNote = z.infer<typeof RewindNoteSchema>;
 // send started); nor is `session.queue.setPaused`, which writes only when entries wait. Main's own sends straight to the
 // engine host (a notification's reply, Send to main) are not seen: the note they leave is re-sent with its old
 // last-seen cursor, which the engine's guard against discarding an unseen turn refuses.
-export const CONVERSATION_ACTS = ['session.send', 'session.steer', 'session.queue.promote', 'session.bash'] as const;
+export const CONVERSATION_ACTS = ['session.send', 'session.send.waited', 'session.steer', 'session.queue.promote', 'session.bash'] as const;
 export type ConversationAct = (typeof CONVERSATION_ACTS)[number];
 const isAct = (name: string): name is ConversationAct => (CONVERSATION_ACTS as readonly string[]).includes(name);
 // Whether an act's accepted answer wrote the engine's conversation. Each does once answered (a steer, a promotion and a
 // `!` command are written at once, or refused) except a send the app only queued (`disposition: 'queued'`: the app's
 // queue persisted, paused or behind a turn, or a submission that never reached the pipe), which writes nothing.
-const wroteConversation = (name: ConversationAct, value: unknown): boolean => name !== 'session.send' || (value as CommandOutput<'session.send'>).disposition === 'sent';
+const wroteConversation = (name: ConversationAct, value: unknown): boolean => name === 'session.send.waited' ? (value as CommandOutput<'session.send.waited'>).outcome === 'sent' : name !== 'session.send' || (value as CommandOutput<'session.send'>).disposition === 'sent';
 type Op = CommandOutput<'host.op'>;
 
 // The engine host's refusals before it writes the request to the engine (src/engine-host/ipc.ts `sessionOf`, rewind.ts
@@ -245,6 +246,17 @@ export class RewindNotes {
   // A session deleted: no conversation is left to repair. (The resume's own message goes through `act`.)
   clear(appSessionId: AppSessionId): Promise<void> {
     return this.quietly(appSessionId, (note) => (note === null ? undefined : null));
+  }
+
+  // A wake needs proof of absence, not the repair loader's best effort. Look afresh each time:
+  // even an unreadable note counts, and a change made here meanwhile is in notes or tails.
+  async pending(id: AppSessionId): Promise<() => boolean> {
+    try {
+      if ((await readdir(this.dir)).includes(basename(fileOf(this.dir, id)))) return () => true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return () => true;
+    }
+    return () => this.notes.has(id) || this.tails.has(id);
   }
 
   // The resume's repair, between its launch's ready and its first input: a note found is re-sent once with its own

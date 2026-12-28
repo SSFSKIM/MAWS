@@ -158,6 +158,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
       journal = readJournal(fixture); // throws on a missing or malformed fixture: the command fails `internal`
       prelude ??= readJournal(resolve(deps.cwd, REPLAY_PRELUDE));
       engine = { bin: fixture, engineVersion: TESTED_ENGINE_VERSION };
+      if (deps.replayTranscripts != null) captured = { CLAUDE_CONFIG_DIR: dirname(deps.replayTranscripts) }; // RW6: its transcript is read where it is written
     } else {
       const [binary, relay, env, localKey] = await Promise.all([
         // P5 O7 M9: `route` before the legacy field; the machine route's relay check is the start guards' advisory one

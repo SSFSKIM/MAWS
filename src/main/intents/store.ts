@@ -6,7 +6,11 @@
 //
 // A file that doesn't read is set aside and said in the log: its messages can't be asked about any more, and the app
 // goes on sending.
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+//
+// `waiting`: the records of messages that wait, or waited and still have their words on this Mac's disk (./waits.ts), whole.
+// One of them that may have left is in `intents` too, as it was always written there: a version put back that doesn't know
+// `waiting` passes it by, and still knows what may have left.
+import { access, mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
 
@@ -52,23 +56,69 @@ export const KeptIntentSchema = z.strictObject({
   lane: z.enum(['A', 'B']).nullable(),
   attempt: KeptAttemptSchema.nullable(),
 });
-export type KeptIntent = z.infer<typeof KeptIntentSchema>;
+type Written = z.infer<typeof KeptIntentSchema>;
+
+const WaitSchema = z.object({
+  /** When its wait ends. */
+  until: z.number(),
+  /** Whose session it is: a terminal's (A) or an app's. */
+  lane: z.enum(['A', 'B']),
+  /** What its words are kept under: the standing's mark, and whom and what it is bound to (../keep/). */
+  mark: z.string(),
+  binding: z.string(),
+  /** Where the conversation stood in the view it was written in; null: it can only ask. */
+  point: z.object({ name: z.string(), mark: z.string() }).nullable(),
+  back: z.boolean(),
+});
+export type KeptWait = z.infer<typeof WaitSchema>;
+const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks', 'not-sent']), wait: WaitSchema });
+/** A record as it is written down; `wait` of one whose words are on the disk. */
+export type KeptIntent = Written | z.infer<typeof KeptWaitingSchema>;
+const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wait' in one;
 
 export interface IntentStore {
   load(): Promise<KeptIntent[]>;
+  /** Whether `load` found that records are missing: the file, or one of a message that waits, didn't read. */
+  readonly partial?: boolean;
   /** What `now` says as the write begins; rejected where it could not be written. */
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
+  /** Whether a next run may read that message as one that waits, or was on its way from there: a write that was refused says nothing of what is on the disk. */
+  waits(id: string): boolean;
 }
 
-const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()) });
+const mayGo = (one: KeptIntent): boolean => waits(one) && (one.stands === 'waits' || one.stands === 'out');
+
+/** Such a record without its `wait`, as an older version reads it. */
+const PlainSchema = z.object(KeptIntentSchema.shape);
+
+const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]) });
+
+/** The two lists of the file. */
+function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: KeptIntent[] } {
+  const waiting = all.filter(waits);
+  const intents = all.flatMap((one) => {
+    if (!waits(one)) return [one];
+    const plain = PlainSchema.safeParse(one);
+    return plain.success ? [plain.data] : [];
+  });
+  return { intents, waiting };
+}
 
 export function intentStore(path: string, log: (line: string) => void): IntentStore {
   type Waiter = { sync: boolean; done(): void; failed(error: unknown): void };
   let waiting: Waiter[] = [];
   let latest: (() => KeptIntent[]) | null = null;
   let writing = false;
+  let partial = false;
+  /** The ids of those that wait in a file that a next run may read: the last one that is surely there, or any that took its place since. */
+  let there = new Set<string>();
+  const aside = async () => {
+    partial = true;
+    log(`${path} does not read as a file of this app's: set aside`);
+    await rename(path, `${path}.unread`).catch(() => {});
+  };
 
-  async function write(text: string, sync: boolean): Promise<void> {
+  async function write(text: string, sync: boolean, waiting: Set<string>): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const beside = `${path}.new`;
     const file = await open(beside, 'w', 0o600);
@@ -79,6 +129,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       await file.close();
     }
     await rename(beside, path);
+    for (const id of waiting) there.add(id);
     if (!sync) return;
     const directory = await open(dirname(path), 'r');
     try {
@@ -86,6 +137,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
     } finally {
       await directory.close();
     }
+    there = waiting;
   }
 
   async function drain(): Promise<void> {
@@ -96,7 +148,8 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       waiting = [];
       try {
         const intents = latest!();
-        await write(JSON.stringify({ version: 1, intents }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null));
+        const { waiting: kept, ...file } = written(intents);
+        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
         for (const one of asked) one.done();
       } catch (error) {
         for (const one of asked) one.failed(error);
@@ -106,28 +159,41 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   }
 
   return {
+    get partial() {
+      return partial;
+    },
     async load() {
       let text: string;
       try {
         text = await readFile(path, 'utf8');
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${path} does not read: ${(error as Error).message}`);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          log(`${path} does not read: ${(error as Error).message}`);
+          await aside();
+        } else if (await access(`${path}.unread`).then(() => true, () => false)) partial = true; // set aside, and the run that did ended before it wrote another
         return [];
       }
       try {
-        const kept: KeptIntent[] = [];
-        for (const one of FileSchema.parse(JSON.parse(text)).intents) {
-          const read = KeptIntentSchema.safeParse(one);
-          if (read.success) kept.push(read.data);
-          else log('a record of a message does not read, and is let go');
+        const kept = new Map<string, KeptIntent>();
+        const file = FileSchema.parse(JSON.parse(text));
+        for (const [schema, list] of [[KeptIntentSchema, file.intents], [KeptWaitingSchema, file.waiting]] as const) {
+          for (const one of list) {
+            const read = schema.safeParse(one);
+            if (read.success) kept.set(read.data.id, read.data);
+            else {
+              log('a record of a message does not read, and is let go');
+              partial ||= list === file.waiting;
+            }
+          }
         }
-        return kept;
+        there = new Set([...kept.values()].filter(mayGo).map(({ id }) => id));
+        return [...kept.values()];
       } catch {
-        log(`${path} is no file of this app's: set aside`);
-        await rename(path, `${path}.unread`).catch(() => {});
+        await aside();
         return [];
       }
     },
+    waits: (id) => there.has(id),
     save: (now, sync) =>
       new Promise<void>((done, failed) => {
         latest = now;

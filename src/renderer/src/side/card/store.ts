@@ -634,7 +634,7 @@ function settleToasts(): boolean {
       if (text === followed.text) continue;
       followed.text = text;
       const { appSessionId } = followed;
-      toast({ id, level: held.stands === 'not-sent' ? 'warning' : 'info', text, actions: [{ label: SIDE_COPY.place.show, run: () => useLayout.getState().openSession(appSessionId) }], dismissible: true, durationMs: Infinity });
+      toast({ id, level: held.stands === 'not-sent' || held.stands === 'asks' ? 'warning' : 'info', text, actions: [{ label: SIDE_COPY.place.show, run: () => useLayout.getState().openSession(appSessionId) }], dismissible: true, durationMs: Infinity });
       continue;
     }
     handOffToasts.delete(id);

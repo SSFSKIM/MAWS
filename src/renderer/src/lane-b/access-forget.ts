@@ -4,6 +4,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { forgetGivenBack } from '../composer/editor/controller';
 import { resetRemoteDrafts } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
 import { queryClient } from '../ipc/query';
@@ -80,6 +81,7 @@ export function forgetMoved(before: ReadonlyMap<AppSessionId, ListedSession>, af
 export function forgetUnsent(): void {
   resetRemoteDrafts();
   const elsewhere = (id: string) => isAddress(id) && machineOf(id) !== ipc.localMachine;
+  forgetGivenBack(elsewhere);
   const here = <K extends string, T>(map: ReadonlyMap<K, T>, idOf: (key: K) => string = (key) => key): Map<K, T> => new Map([...map].filter(([key]) => !elsewhere(idOf(key))));
   useAttention.setState((s) => ({ textDrafts: here(s.textDrafts), elicitationDrafts: here(s.elicitationDrafts), questions: here(s.questions, (incarnation) => (JSON.parse(incarnation) as string[])[0]!) }));
   useSheets.setState((s) => ({ memories: here(s.memories) }));

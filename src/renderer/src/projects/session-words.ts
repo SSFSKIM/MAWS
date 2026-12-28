@@ -8,9 +8,11 @@ import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { heldLine, waitingItem } from '../attention/derive';
+import { MESSAGE_BACK } from '../attention/glyph';
 import { agentsOf } from '../sessions/activity';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
+import { useMessageBack } from '../stores/intents';
 import { useSessions } from '../stores/sessions';
 import { heldWords, requestWords, rowWake } from '../triage/copy';
 import type { Listing } from '../triage/places';
@@ -43,7 +45,9 @@ export function useLine({ id, placed, running }: Listing): string | null {
     // of a session a terminal runs, with no bridge, only where it runs is known
     return digest?.activity ?? last ?? (record === undefined ? null : heldLine(record)) ?? WORKING;
   });
+  const back = useMessageBack(id);
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
+  if (back && !waits) return MESSAGE_BACK.label; // RW6
   const line = (waits ? asked : null) ?? said;
   if (line !== null) return plainLine(previewLine(line, LINE_MAX) ?? line);
   return waits ? (placed.why === 'error' ? 'Stopped on an error' : 'Waits for your answer') : null;

@@ -91,6 +91,7 @@ export type QueriesContext = {
    * C8 (the branch review): whether `member`'s put `opId` is still running here (`Actions.retrying`), so a second send
    * after its `moved` may still come. Absent, none is.
    */
+  waking?(member: string, opId: string): boolean;
   putRunning?(member: string, opId: string): boolean;
 };
 
@@ -138,6 +139,8 @@ export class Queries {
     // P5 O7 M2: `machine` (the services' ledger) is RL2's since 1.1, behind `rl2.executor.machine`; M3: `pty-host` (the pty
     // host's, `pty.opQuery`) since 1.3, behind `rl2.executor.pty-host`
     const { executor } = m;
+    // The claim follows the wake. Tombstoning it here would refuse the very operation we are waiting for.
+    if (executor === 'engine-host' && this.ctx.waking?.(who.member, opId)) return queried({ state: 'in-progress' });
     const answer =
       executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, who)
       : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, who)
@@ -165,7 +168,7 @@ export class Queries {
     } finally {
       outcome = told(); // taken whatever the decision, or its failure
     }
-    if (!decision.ok) return artifact !== undefined && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
+    if (!decision.ok) return (artifact !== undefined || answer.binding.name === 'session.send.waited') && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
     const { sheet, kept } = answer.binding;
     // C8 (the branch review): a put whose second send's fate cannot be known now is `unavailable`, told only to whom the
     // hand-over's check admits (its re-review): a keeper the caller does not stand on is refused as any reply is
@@ -327,7 +330,7 @@ export class Queries {
       const terminal = records !== undefined && TERMINAL_ROWS.has(value.name) ? { terminal: (session: string) => Promise.resolve(records.record({ lane: 'A', session }) !== null) } : {};
       const resolved = isText(value.target) ? await resolveTarget('appSessionId', { appSessionId: value.target }, undefined, { dispatch, log: (line) => this.ctx.log(line), ...terminal }) : null;
       if ((resolved?.kind === 'refused' && resolved.reason === 'unavailable') || (resolved?.kind === 'session' && resolved.unavailable === true)) return { state: value.state as string, binding: 'unplaceable' };
-      if (resolved?.kind !== 'session') return { state: value.state as string, binding: null };
+      if (resolved?.kind !== 'session') return { state: value.state as string, binding: value.name === 'session.send.waited' ? 'unplaceable' : null };
       target = resolved.target;
       launchedBy = resolved.launchedBy;
     }

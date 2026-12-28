@@ -32,6 +32,7 @@ export function writeFailedMeta(frame: StdinFrame, message: string): Record<stri
 }
 
 export interface WriteOptions {
+  immediate?: boolean; // a waited message goes next, never on a later connection
   signal?: AbortSignal;
   preface?: Record<string, unknown>[];
   flushed?: () => void;
@@ -105,7 +106,7 @@ export class OutboundWriter {
   // journal itself fails while live, the write rejects with that error after a `transport_error { journal_failed }`.
   write(frame: StdinFrame, opts: WriteOptions = {}): Promise<void> {
     const requestId = frame.type === 'control_request' ? (frame as { request_id?: unknown }).request_id : undefined;
-    const immediate = typeof requestId === 'string' && this.immediateIds.delete(requestId); // RW6
+    const immediate = opts.immediate === true || (typeof requestId === 'string' && this.immediateIds.delete(requestId)); // RW6
     if (this.only && !this.only.allow(frame)) return Promise.reject(new TransportClosed(this.only.why)); // P5 O16 M3b
     return new Promise<void>((resolve, reject) => {
       const controller = new AbortController();

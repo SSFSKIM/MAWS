@@ -59,6 +59,7 @@ class Machine {
 
 /** What is on this Mac's disk, across runs of the app. */
 class Disk implements IntentStore {
+  waits = () => false;
   text = '[]';
   fails = false;
   /** Holds each write until it is let go, to cut within one. */
@@ -478,7 +479,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.cut();
     const id = app.press();
     await pass(1_000);
-    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
+    expect(await app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     app.back();
     await pass(60_000);
     expect(machine.ran).toEqual([]);
@@ -491,7 +492,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     disk.gate = new Promise((done) => (open = done));
     const id = app.press();
     await pass(10);
-    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
+    expect(await app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     disk.gate = null;
     open();
     await pass(1_000);
@@ -504,10 +505,10 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.loses = 'going';
     const id = app.press();
     await pass(50);
-    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
+    expect(await app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
     app.cut();
     await pass(HOUR);
-    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
+    expect(await app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
     expect(app.stands(id)).toBe('out');
   });
 
@@ -517,7 +518,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.press('first');
     const second = app.press('second');
     await pass(50);
-    expect(app.book.cancel(second, app.said.get(second)?.press ?? 0)).toBe(true);
+    expect(await app.book.cancel(second, app.said.get(second)?.press ?? 0)).toBe(true);
     await pass(2 * 60_000);
     expect(machine.ran).toEqual(['first']);
   });
@@ -560,7 +561,7 @@ describe('Send again', () => {
     app.go(id);
     await pass(100);
     expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown', named: 'branch-1' }]); // a quit now forgets nothing
-    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
+    expect(await app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     expect(app.stands(id)).toBe(CANT_SAY);
     expect(app.again(id)).toBe(true);
     app.go(id);

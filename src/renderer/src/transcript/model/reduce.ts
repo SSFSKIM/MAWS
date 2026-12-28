@@ -213,8 +213,9 @@ export interface TranscriptState {
   // handover round): the uuids of the arrivals placed that tell a task's end (taskEndArrived). `answers` (UX wave U1b,
   // Interfaces §B): the delivered answer of each asynchronous question the sminos ask asked, by its call, the latest
   // delivery standing, whatever turn it reached the agent in and whether or not the call is loaded yet. `sheet` (the
-  // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome
-  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; ends: Map<string, TaskEnd>; reports: Map<string, AgentReport>; sheet: SheetIndex };
+  // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome. `given`
+  // (RW6): every row of the transcript's own that an event named, kept or not, with its newest event's time
+  index: { given: Map<MessageUuid, string>; toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; ends: Map<string, TaskEnd>; reports: Map<string, AgentReport>; sheet: SheetIndex };
   memo: Map<TurnId, MemoEntry>;
   lineage: { latest: TranscriptState | null };
   // E3 start: where each side thread's row lives (Design §5): the turn its first event landed in, or, for one that
@@ -247,7 +248,7 @@ export function createState(sessionId: SessionId | null, agentId: AgentId | null
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
-    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), ends: new Map(), reports: new Map(), sheet: emptySheetIndex() },
+    index: { given: new Map(), toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), ends: new Map(), reports: new Map(), sheet: emptySheetIndex() },
     memo: new Map(),
     lineage: { latest: null },
     cut: null,
@@ -590,6 +591,7 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
   for (const event of events) {
     if (state.seen.has(event.id)) continue;
     state.seen.add(event.id);
+    if ('messageUuid' in event && event.messageUuid !== null && (event.parentToolUseId === null || state.agentId !== null)) state.index.given.set(event.messageUuid, event.at);
     if (isUnread(event) || isHead(event)) light.push(event);
     const appends = batch.textAppends;
     if (event.parentToolUseId !== null && state.agentId === null) applyChild(batch, event);

@@ -140,7 +140,15 @@ describe('a session’s checkout feed', () => {
     const last = () => names(a, 'f1').filter(([name]) => name === 'session.stated').at(-1)?.[1] as Stated | undefined;
     const said = async (is: (stated: Stated) => boolean, what: string) => until(() => (last() !== undefined && is(last()!) ? last()! : null), what);
     const first = await said((s) => s.standing?.yours === true && s.conversation.name !== null, 'the statement at the opening');
-    expect(first).toEqual({ appSessionId: 'app-1', standing: { yours: true, mark: expect.any(String) }, conversation: point });
+    expect(first).toEqual({ appSessionId: 'app-1', waits: true, standing: { yours: true, mark: expect.any(String) }, conversation: point });
+
+    const lists = f.services.engineHostLists;
+    f.services.engineHostLists = () => false;
+    f.host.upstream(true);
+    await said((s) => !('waits' in s), 'the older host');
+    f.services.engineHostLists = lists;
+    f.host.upstream(false);
+    await said((s) => 'waits' in s, 'a cold host starts as this build');
 
     point = { name: 'n-1', mark: 'row-2' };
     f.host.emitMachine('session.changed', { record, cause: 'update', revision: 2 });

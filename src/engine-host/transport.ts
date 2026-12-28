@@ -48,7 +48,7 @@ export interface EngineTransport {
   // RW6 (experimental): `immediate`, a write handed on now or rejected, never held for a connection nor resent after a
   // reconnect (the session host's transport; the direct one writes every frame at once in order)
   write(frame: StdinFrame, signal?: AbortSignal, opts?: { immediate?: boolean }): Promise<void>; // resolves when the bytes reached the OS pipe; rejects on EPIPE/closed
-  // RW6 (experimental; holder/transport.ts, absent elsewhere): whether an `immediate` write asked now would be handed on
+  // RW6 (the direct and hosted transports): whether an `immediate` write asked now would be handed on
   // rather than refused, so a caller can refuse before anything it does in the same stretch
   writable?(): boolean;
   endInput(): void; // stdin.end()
@@ -77,6 +77,9 @@ export class TransportClosed extends Error {
     this.name = 'TransportClosed';
   }
 }
+
+// A transport's positive refusal. An ordinary closed pipe cannot say whether the line got there.
+export class NotWritten extends TransportClosed {}
 
 export class LineBudgetExceeded extends Error {
   // `lines`: the complete lines the same chunk closed before the remainder passed the budget; they are valid and
@@ -369,6 +372,7 @@ export function spawnEngine(plan: LaunchPlan, opts: { maxLineChars: number }): E
     },
     frames,
     stderr,
+    writable: stdinOpen,
     write(frame, signal) {
       const data = JSON.stringify(frame) + '\n';
       return new Promise<void>((resolve, reject) => {

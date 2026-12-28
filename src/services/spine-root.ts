@@ -256,6 +256,7 @@ export interface SpineRoot {
   // P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the project channel's journal, to
   // which the endpoint's seam hands lane A's host messages (`EndpointServices.channel`); absent in a run refused the spine.
   channel?: ChannelRecorder;
+  wakeWaited?: import('@shared/host/op-waited').WakeWaited;
   // the project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §H): what the machine's
   // endpoint reads of the index (its declared rows and stored statements), which mawsd hands on while the spine is loaded;
   // asked only by mawsd's wiring (src/mawsd/projects-seam.ts), so building a root reads nothing of it
@@ -1122,6 +1123,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const root = allSettling(settling);
   return {
     view: spineView.view,
+    ...(sessionService && { wakeWaited: sessionService.wakeWaited }),
     settled: () => root.settled(),
     busy: () => root.busy(),
     stop: () => stopParts('spine', parts),

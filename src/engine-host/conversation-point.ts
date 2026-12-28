@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { dirname } from 'node:path';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { advancePoint, beginPoint, heldBefore, PointFileSchema, pointOf, UNSAID, type ConversationPoint, type PointFile, type PointRead } from '@shared/sessions/point';
+import { advancePoint, beginPoint, heldBefore, PointFileSchema, pointOf, stillAtEnd, UNSAID, type ConversationPoint, type PointFile, type PointRead } from '@shared/sessions/point';
 
 /** The engine writes its transcript a moment after its frames; how long each read waits for what was seen of the turn. */
 const READS_MS = [250, 500, 1000, 2000, 4000, 8000] as const;
@@ -45,6 +45,7 @@ export class ConversationKeeper {
   private reading: Promise<void> = Promise.resolve();
   private asked = 0; // moves with what makes a read under way answer for a moment that has passed
   private ended = false;
+  private leaving: 'stopped' | 'fault' | undefined; // the last read is still of the turn that ended
   private watcher: { path: string; on: FSWatcher } | null = null;
   private unkept = false; // the file couldn't be written, nor emptied
 
@@ -52,6 +53,22 @@ export class ConversationKeeper {
 
   get point(): ConversationPoint {
     return this.said;
+  }
+
+  /** Read on now rather than depend on the file watch. The caller checks the end again at the write. */
+  async catchUp(): Promise<void> {
+    if (this.ended || !this.rest) return;
+    await this.reading;
+    if (this.ended || !this.rest) return;
+    this.cancel();
+    this.reading = this.take(this.asked, 0);
+    await this.reading;
+  }
+
+  stands(point: ConversationPoint): boolean {
+    const read = this.kept?.read;
+    return read !== undefined && this.rest && !this.ended && !this.kept?.open && this.said.mark !== null
+      && this.said.mark === point.mark && this.said.name === point.name && stillAtEnd(this.opts.transcript(read.session), read);
   }
 
   /** A message of the conversation went by on the stream. */
@@ -101,19 +118,40 @@ export class ConversationKeeper {
     this.say({ name: this.said.name, mark: null });
   }
 
+  // Stop is a cut without a new branch. Even a host frozen for handover may take a session back to stop it.
+  stopped(left: 'stopped' | 'fault'): void {
+    // Before a resume is ready, no status has asked for the file yet.
+    if (this.kept === null && left === 'stopped' && this.opts.resumed) {
+      const file = this.load();
+      if (file !== 'unread') this.kept = file;
+    }
+    if (!this.kept || (left === 'fault' && !this.rest)) return;
+    this.leaving = left;
+    this.asked += 1;
+    this.keep({ ...this.kept, left, read: { ...this.kept.read, cut: true } });
+    this.say({ name: this.said.name, mark: null });
+  }
+
   /** The process ended: a conversation it left at rest is read a last time, one it left at work stays open. */
   async end(): Promise<void> {
     if (this.ended) return;
     this.ended = true;
     this.cancel();
     this.unwatch();
-    if (this.kept === null || !this.rest) return this.say(UNSAID);
+    if (this.kept === null || (!this.rest && !this.leaving)) return this.say(UNSAID);
     await this.reading;
     this.asked += 1;
+    if (this.leaving) {
+      // The process can flush rows as it exits. Cut after those too, without closing an unproven turn.
+      const kept = this.kept;
+      const got = await advancePoint(this.opts.transcript(kept.read.session), kept.read);
+      this.keep({ ...kept, left: this.leaving, read: { ...(got?.read ?? kept.read), cut: true } });
+      return;
+    }
     await this.take(this.asked, READS_MS.length);
   }
 
-  // The file as it was left, taken over: open until this process has read the transcript to its end.
+  // An empty wake changes nothing: keep a closed proof until something enters.
   private begin(session: string): void {
     const found = this.kept ?? this.load();
     const kept = found === 'unread' ? null : found;
@@ -127,14 +165,15 @@ export class ConversationKeeper {
     if (this.kept !== null || !this.opts.adopted || !same || this.row === kept.read.last) this.row = null;
     this.inherited = this.row !== null;
     this.asked += 1;
-    this.keep({ version: 1, launch: this.opts.launchId, open: true, began: found === null ? this.opts.resumed : !same || kept.began, read: proven ? read : { ...read, name: fresh() } });
+    if (same && !kept.open && !this.inherited) this.kept = { ...kept, launch: this.opts.launchId };
+    else this.keep({ version: 1, launch: this.opts.launchId, open: true, began: found === null ? this.opts.resumed : !same || kept.began, read: proven ? read : { ...read, name: fresh() } });
     this.say(UNSAID);
   }
 
   /** Something entered the conversation, or may: the file says so before anything else does. */
   private opened(): void {
     const kept = this.kept!;
-    if (!kept.open || !kept.began) this.keep({ ...kept, open: true, began: true });
+    if (!kept.open || !kept.began) this.keep({ ...kept, open: true, began: true, left: this.leaving });
   }
 
   private load(): PointFile | 'unread' | null {
@@ -172,7 +211,9 @@ export class ConversationKeeper {
       return;
     }
     this.row = null;
-    if (kept.open || got.read.name !== kept.read.name) this.keep({ ...kept, open: false, read: got.read });
+    if (this.leaving) got.read = { ...got.read, cut: true };
+    const left = this.leaving ?? ((kept.open && !kept.left) || got.read.last !== kept.read.last ? 'rest' : kept.left);
+    if (kept.open || got.read.name !== kept.read.name || left !== kept.left) this.keep({ ...kept, open: false, left, read: got.read });
     else this.kept = { ...kept, read: got.read }; // a reader of the closed file comes to the same, but for a file that was another meanwhile
     this.say(pointOf(got.read, true));
     if (this.ended) return;

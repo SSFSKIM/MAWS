@@ -9,14 +9,15 @@
 // - the link's ledger names.
 //
 // Anything not shown is null, "not stated": an older machine, a field that is missing or doesn't read, a feed that ended,
-// a lost connection. It is not a "no": a `standing` of null says nothing about what was so before. Nothing is kept of the
-// last statement once it no longer stands; who needs the last one that did keeps it.
+// a lost connection. It is not a "no": a `standing` of null says nothing about what was so before. `last` keeps what the
+// machine said last in this run, whatever stands now, for what this Mac may keep of the session while it can't be reached
+// (../keep/): there a null is the machine's own.
 //
 // A statement can run ahead of what a window drew, so where the conversation stands *for a view* is `at`'s to say: only
 // where the view was given the row the mark names. The statement is what this Mac saw, never the check itself: the machine
 // compares it as it commits (the spec, "What is checked last, and by whom").
 import { ConversationPointSchema } from '@shared/sessions/point';
-import { SessionStatedSchema, type Standing } from '@shared/sessions/stated';
+import { SessionStatedSchema, type SessionStated, type Standing } from '@shared/sessions/stated';
 import type { MachineRef } from '@shared/machine/ref';
 import { STATED_CAPABILITY } from '../machines/remote/capabilities';
 import type { RemoteLink } from '../machines/remote/link';
@@ -39,6 +40,9 @@ export type Stated = {
   standing: Standing | null;
 };
 
+/** What the machine last said of a session. `waits`: a message may wait for it. `conversation`: null, nothing said of it. */
+export type LastStated = { lane: 'A' | 'B'; standing: Standing | null; waits: boolean; conversation: StatedConversation | null };
+
 /** What a stream says of a session. `conversation` as it came. */
 export type Streamed = { lane: 'A' | 'B'; conversation: unknown; launch: string | null; current: boolean };
 
@@ -51,6 +55,14 @@ export interface StatedSessions {
    * reached.
    */
   at(machine: MachineRef, session: string, given: (row: string | null) => boolean): { name: string; mark: string } | null;
+  /** What it last said, in this run, whatever stands now; null: it has not said whose the session is. */
+  last(machine: MachineRef, session: string): LastStated | null;
+  /** Where the conversation stands for a view, as `at`, by what was said last. */
+  atLast(machine: MachineRef, session: string, given: (row: string | null) => boolean): { name: string; mark: string } | null;
+  /** The machine's answer about a session nobody follows here (`endpoint.stated`): of `last` alone. */
+  answered(machine: MachineRef, session: string, lane: 'A' | 'B', said: SessionStated): void;
+  /** Told of each session of which the machine said something, the same or not. */
+  onSaid(listener: (machine: MachineRef, session: string) => void): () => void;
   /** Told of each session whose `of` changed. */
   onChange(listener: (machine: MachineRef, session: string) => void): () => void;
   /** Its stream's word; null once it is let go. */
@@ -71,6 +83,18 @@ function conversationOf(value: unknown): StatedConversation | null {
 export function createStatedSessions(deps: { remote(machine: MachineRef): RemoteLink | null; log(line: string): void }): StatedSessions {
   const machines = new Map<MachineRef, { link: RemoteLink; sessions: Map<string, Held>; off(): void }>();
   const listeners = new Set<(machine: MachineRef, session: string) => void>();
+  const saidListeners = new Set<(machine: MachineRef, session: string) => void>();
+  const lasts = new Map<string, LastStated>(); // by machine and session
+  const conversations = new Map<string, StatedConversation>(); // the last that stood
+  const nameOf = (machine: MachineRef, session: string) => `${machine} ${session}`;
+
+  function say(machine: MachineRef, session: string, lane: 'A' | 'B', said: SessionStated): void {
+    lasts.set(nameOf(machine, session), { lane, standing: said.standing, waits: said.waits === true, conversation: null });
+    const conversation = conversationOf(said.conversation);
+    const name = nameOf(machine, session);
+    if (conversation !== null && (machines.get(machine)?.sessions.get(session)?.stream ?? null) === null) conversations.set(name, conversation);
+    for (const listener of [...saidListeners]) listener(machine, session);
+  }
 
   function machineOf(link: RemoteLink): Map<string, Held> {
     const held = machines.get(link.machine);
@@ -109,7 +133,9 @@ export function createStatedSessions(deps: { remote(machine: MachineRef): Remote
   function tell(machine: MachineRef, session: string): void {
     const entry = machines.get(machine)?.sessions.get(session);
     if (entry === undefined) return;
-    const said = JSON.stringify(of(machine, session));
+    const now = of(machine, session);
+    if (now.conversation !== null) conversations.set(nameOf(machine, session), now.conversation);
+    const said = JSON.stringify(now);
     if (entry.stream === null && entry.feed === null) machines.get(machine)!.sessions.delete(session);
     if (said === entry.said) return;
     entry.said = said;
@@ -129,12 +155,24 @@ export function createStatedSessions(deps: { remote(machine: MachineRef): Remote
     tell(machine, session);
   }
 
+  const pointFor = (conversation: StatedConversation | null, given: (row: string | null) => boolean) => {
+    if (conversation === null || conversation.mark === null) return null;
+    return given(conversation.mark === EMPTY ? null : conversation.mark) ? { name: conversation.name, mark: conversation.mark } : null;
+  };
+  const last = (machine: MachineRef, session: string): LastStated | null => {
+    const said = lasts.get(nameOf(machine, session));
+    return said === undefined ? null : { ...said, conversation: conversations.get(nameOf(machine, session)) ?? null };
+  };
+
   return {
     of,
-    at(machine, session, given) {
-      const { conversation } = of(machine, session);
-      if (conversation === null || conversation.mark === null) return null;
-      return given(conversation.mark === EMPTY ? null : conversation.mark) ? { name: conversation.name, mark: conversation.mark } : null;
+    at: (machine, session, given) => pointFor(of(machine, session).conversation, given),
+    last,
+    atLast: (machine, session, given) => pointFor(conversations.get(nameOf(machine, session)) ?? null, given),
+    answered: say,
+    onSaid(listener) {
+      saidListeners.add(listener);
+      return () => void saidListeners.delete(listener);
     },
     onChange(listener) {
       listeners.add(listener);
@@ -146,11 +184,13 @@ export function createStatedSessions(deps: { remote(machine: MachineRef): Remote
       const read = SessionStatedSchema.safeParse(payload);
       if (!read.success) deps.log(`stated: ${machine}/${session}: what its machine stated doesn't read; taken as not stated`);
       put(machine, session, { feed: read.success ? { lane, standing: read.data.standing, conversation: read.data.conversation } : null }, !read.success);
+      if (read.success) say(machine, session, lane, read.data);
     },
     stop() {
       for (const { off } of machines.values()) off();
       machines.clear();
       listeners.clear();
+      saidListeners.clear();
     },
   };
 }

@@ -4,9 +4,10 @@
 // the dot for both), a hollow one while it is open and nothing runs, a clock and a tick for what was put away.
 import type { ReactNode } from 'react';
 import { readable, useWhileShown } from '../app/shown';
-import { glyphFor, listedGlyph, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, MESSAGE_BACK, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { selectPendingOf, useAttention } from '../stores/attention';
+import { useMessageBack } from '../stores/intents'; // RW6
 import { useSessions } from '../stores/sessions';
 import { Mark } from '../ui/Mark';
 import { Turning } from '../ui/Turning';
@@ -62,10 +63,12 @@ function useDrawn(listing: Listing): { glyph: Glyph } | Drawn {
   const record = useWhileShown(sessionsStore, (s) => s.records.get(id));
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
   const word = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.state);
+  const back = useMessageBack(id);
   if (placed.why === 'blocked' && pending.length > 0) {
     const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph(word ?? 'waiting', pending);
     if (glyph.tone !== 'faint' && glyph.char !== '⌁') return { glyph };
   }
+  if (back && placed.why !== 'blocked' && placed.why !== 'error') return { label: MESSAGE_BACK.label, tone: 'text-warning', art: SHIELD }; // RW6
   return drawn(listing, record?.held?.state === 'unknown');
 }
 

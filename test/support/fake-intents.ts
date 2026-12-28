@@ -2,21 +2,24 @@
 // answers `intent.*` with it unless a test answers them itself. A message goes on as the command it names, asked of the
 // same fake, so a test stages `session.send`'s answer as it stages any other; the record follows that answer.
 import type { Intent } from '../../src/shared/ipc/schema/intent';
-import { unknownWords, notSentWords } from '../../src/shared/intent/words';
+import { NO_LONGER_WORDS, notSentWords, unknownWords } from '../../src/shared/intent/words';
 
 type Answer = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string; issues?: unknown } };
-export type FakeIntents = { answer(name: string, input: unknown, opts?: unknown): Promise<Answer> | undefined; intents: Map<string, Intent>; set(id: string, change: Partial<Intent>): void; add(intent: Partial<Intent> & Pick<Intent, 'id' | 'to'>): void };
+export type FakeIntents = { answer(name: string, input: unknown, opts?: unknown): Promise<Answer> | undefined; intents: Map<string, Intent>; boxing: ReadonlyMap<string, Intent> /* those edited whose words main keeps until a box has them */; set(id: string, change: Partial<Intent>): void; add(intent: Partial<Intent> & Pick<Intent, 'id' | 'to'>): void };
 
 const done = (value?: unknown): Promise<Answer> => Promise.resolve({ ok: true, value });
 const gone = (): Promise<Answer> => Promise.resolve({ ok: false, error: { code: 'internal', message: 'no such message' } });
 
 export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknown) => Promise<Answer>, emit: (name: string, payload: unknown) => void): FakeIntents {
   const intents = new Map<string, Intent>();
-  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null } as const;
+  const boxing = new Map<string, Intent>();
+  const onDisk = new Set<string>(); // those that wait, or did: main keeps their words
+  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null } as const;
   const set = (id: string, change: Partial<Intent>) => {
     const held = intents.get(id);
     if (held === undefined) return;
     const next = { ...held, ...change };
+    if (next.stands === 'waits' || next.stands === 'asks') onDisk.add(id);
     intents.set(id, next);
     const sameDoc = next.doc === held.doc; // as main leaves it out
     emit('intent.changed', { intent: sameDoc ? { ...next, doc: null } : next, sameDoc });
@@ -42,9 +45,11 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
   };
   return {
     intents,
+    boxing,
     set,
     add: (intent) => {
       intents.set(intent.id, { ...blank, ...intent });
+      if (intent.stands === 'waits' || intent.stands === 'asks') onDisk.add(intent.id);
       emit('intent.changed', { intent: intents.get(intent.id), sameDoc: false });
     },
     answer(name, asked, opts) {
@@ -71,23 +76,35 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           });
         case 'intent.cancel':
         case 'intent.close': {
-          const won = held !== undefined && held.press === input.press && (name === 'intent.cancel' ? held.stands === 'ready' : ['not-sent', 'unknown', ...(input.as === 'dismiss' ? ['taken'] : [])].includes(held.stands));
+          const won = held !== undefined && held.press === input.press && (name === 'intent.cancel' ? ['ready', 'waits'] : ['not-sent', 'unknown', 'waits', 'asks', ...(input.as === 'dismiss' ? ['taken'] : [])]).includes(held.stands);
           // what is not known of an earlier attempt is not forgotten because a later one was taken back
-          if (won && name === 'intent.cancel' && held.doubt) set(input.id, { stands: 'unknown', why: unknownWords(null), doubt: false });
+          if (won && name === 'intent.cancel' && held.stands === 'waits') set(input.id, { stands: 'not-sent', why: NO_LONGER_WORDS(held.machine ?? ''), until: null });
+          else if (won && name === 'intent.cancel' && held.doubt) set(input.id, { stands: 'unknown', why: unknownWords(null), doubt: false });
           else if (won && input.as === 'dismiss') {
             set(input.id, { hidden: true });
             settle(input.id);
-          } else if (won) drop(input.id);
+          } else if (won) {
+            if (name === 'intent.close' && onDisk.has(input.id)) boxing.set(input.id, held);
+            drop(input.id);
+          }
           return done({ won });
         }
+        case 'intent.wait': {
+          const won = held !== undefined && held.press === input.press && held.waitable;
+          if (won) set(input.id, { stands: 'waits', why: null, code: null, waitable: false, until: Date.now() + 86_400_000 });
+          return done({ won });
+        }
+        case 'intent.boxed':
+          boxing.delete(input.id);
+          return done();
         case 'intent.end':
           if (held?.press !== input.press) return done();
           if (input.is === 'back') drop(input.id);
           else set(input.id, { stands: input.is as Intent['stands'], why: input.why ?? null });
           return done();
         case 'intent.again': {
-          const won = held !== undefined && held.press === input.press && (held.stands === 'not-sent' || held.stands === 'unknown');
-          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, press: held.press + 1, doubt: held.stands === 'unknown' });
+          const won = held !== undefined && held.press === input.press && ['not-sent', 'unknown', 'asks'].includes(held.stands);
+          if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, press: held.press + 1, doubt: held.stands === 'unknown', waitable: false, back: false });
           return done({ won, press: held === undefined ? 0 : held.press + (won ? 1 : 0) });
         }
         case 'intent.seen':

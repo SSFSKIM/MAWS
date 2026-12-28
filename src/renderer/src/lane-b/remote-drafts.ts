@@ -90,6 +90,20 @@ const clearedThere = new Set<AppSessionId>();
 const APART = 'maws.draft.apart:';
 /** RW6: the kept version a load answered none for, a message's words: what the box that took none in started from. */
 const underLine = new Map<AppSessionId, string>();
+/** RW6: the version of the session that somebody waits to hear its store has. */
+const hearing = new Map<AppSessionId, { version: string; heard(): void }>();
+/** `heard` once the session's store has answered that it has that version, now or later; never, where it doesn't come to. */
+export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void): void {
+  hearing.set(appSessionId, { version, heard });
+  hearKept(appSessionId);
+}
+function hearKept(appSessionId: AppSessionId): void {
+  const kept = there.get(appSessionId);
+  const waiting = hearing.get(appSessionId);
+  if (waiting === undefined || kept === undefined || kept.none || kept.revision !== waiting.version) return;
+  hearing.delete(appSessionId);
+  waiting.heard();
+}
 /** RW6: the sessions main was told hold words kept in this window alone, so a quit asks first. */
 const unkept = new Set<AppSessionId>();
 function tellUnkept(client: MawsBridge, appSessionId: AppSessionId, held: boolean): void {
@@ -143,6 +157,7 @@ export function resetRemoteDraftSaves(): void {
   apartSaid.clear();
   clearedThere.clear();
   underLine.clear();
+  hearing.clear();
   unkept.clear();
   try {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith(APART)) sessionStorage.removeItem(key);
@@ -322,6 +337,7 @@ function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | n
   if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt });
   else if (overLink(client, appSessionId)) there.delete(appSessionId); // the machine stamped the clear: read before the next save
   else there.set(appSessionId, { none: true, revision: DRAFT_CLAIM });
+  hearKept(appSessionId);
   if (whole) wholeHere.delete(appSessionId);
   else wholeHere.set(appSessionId, draft!); // the rest stays in this run
   if (clearedThere.delete(appSessionId) && draft !== null) toast({ level: 'warning', text: REMOTE_DRAFT_WORDS.clearedThere, actions: [], dismissible: true });
@@ -360,6 +376,7 @@ async function readKept(client: MawsBridge, appSessionId: AppSessionId): Promise
     unreadSaid.delete(appSessionId);
     // this Mac's own read answers a cleared draft as none, so only the claim names one
     there.set(appSessionId, { none: result.value === null || result.value.doc === null, revision: result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM) });
+    hearKept(appSessionId);
     const { withheld } = result.value === null ? { withheld: [] } : takeWithheld(result.value);
     if (withheld.length > 0) leftThere.set(appSessionId, withheld);
     else leftThere.delete(appSessionId);

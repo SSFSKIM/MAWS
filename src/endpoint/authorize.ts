@@ -255,7 +255,7 @@ const decided = (decision: Decision): Standing => ({ decision });
 /** The part of a record a decision rests on. */
 /** UX wave U9 (M2): the rows that fork their target session, which the caller must also view (step 4). */
 const FORKS: ReadonlySet<string> = new Set(['session.fork']);
-const standingOf = (record: SessionRecord | null) => (record === null ? null : JSON.stringify([record.owners, record.access ?? 'listed', record.shares ?? []]));
+const standingOf = (record: SessionRecord | null) => (record === null ? null : JSON.stringify([record.owners, record.access ?? 'listed', record.shares ?? [], record.policyRev]));
 // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
 const peekRecord = (records: RecordSource, target: SessionTarget): SessionRecord | null => (records.peek !== undefined ? records.peek(target) : records.record(target));
 /**
@@ -546,7 +546,7 @@ export class Authorizer {
     // 4. The caller's standing at the floor, before anything of the session is read.
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
     // UX wave U9 (M1): a completion's act (a pane's answer) is placed by its record, with no status read (targets.ts)
-    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && DRAIN_REPLIES.has(name)), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
+    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited')), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;
@@ -565,6 +565,8 @@ export class Authorizer {
       reads.record({ lane: 'A', session: (input as { session: string }).session });
       await reads.owners();
     }
+    // A missing record at startup is not a withdrawal: the asking Mac would delete what it kept.
+    if (name === 'session.send.waited' && (resolved.kind !== 'session' || peekRecord(this.ctx.records, resolved.target) === null)) return no('unavailable');
     if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : 'grade');
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
@@ -778,12 +780,16 @@ export class Authorizer {
       const holds = artifactId === null ? (await reads.owners()).includes(who.member) : await reads.holdsArtifactId(artifactId, 'view');
       return holds ? { ok: true, artifact: binding.artifact } : refuse('grade');
     }
-    const record = binding.target === null ? null : reads.record(binding.target, binding.launchedBy);
+    // Like admission, a waited query needs the actual ownership record, not a provisional spawner.
+    const waited = request.name === 'session.send.waited';
+    const record = binding.target === null ? null : reads.record(binding.target, waited ? undefined : binding.launchedBy);
     // A web-cards device hears only what its class may do: an answer or approval on a session its member owns.
     const queryable = this.ctx.sheetCards === true ? QUERYABLE_BY_WEB_CARDS_SHEET : QUERYABLE_BY_WEB_CARDS;
     if (who.clientClass === 'web-cards' && !(queryable.has(request.name) && owns(record, who.member, await reads.owners()))) return refuse('class');
+    if (waited && record === null) return refuse('unavailable');
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
+      if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
       return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse('grade');
     }
     // The machine's own target: a spawn's (or another machine-graded operation's) right, still held.

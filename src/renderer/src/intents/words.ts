@@ -5,8 +5,9 @@ import type { ContentBlock } from '@shared/graph/events';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { messageText } from '@shared/engine/peer-envelope';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { serializeDraft } from '../composer/editor/serialize';
+import { plainWaitedText } from '@shared/sessions/waited';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { CONSENT } from '../transcript/model/copy';
 import { entryDisplay, entryDoc } from '../composer/queue/entry-text';
@@ -54,14 +55,30 @@ export function plainText(words: IntentDoc): string | null {
   return squeezed(entryDisplay(words.content)) === squeezed(words.content) ? words.content.trim() : null;
 }
 
+/** What a Send would put into the session. */
+function sentContent(to: string, words: IntentDoc): SendContent {
+  const session = to as AppSessionId;
+  return words.from === 'content' ? words.content : serializeDraft(words.doc, { sessionId: conversationOf(session), cwd: runsWhere(session), literal: true }).content;
+}
+
+/**
+ * That, where it is a plain message, which can go later as it is; null for any other: files, a command, shell input, a
+ * grant or one of MAWS's forms, one that may start no engine, and one of which something may be in the session already.
+ */
+export function waitedText(intent: Pick<Intent, 'to' | 'text' | 'doc' | 'doubt' | 'less'>): string | null {
+  const words = wordsIn(intent);
+  if (words === null || intent.doubt || intent.less) return null;
+  if (words.from === 'box' ? attachmentsOf(words.doc).length > 0 : plainText(words) === null || words.options.acquire === 'never') return null;
+  const content = sentContent(intent.to, words);
+  return typeof content === 'string' && plainWaitedText(content) ? content : null;
+}
+
 /** Whether what the queue submits is this message: main names its row only once it has landed. A file that went up first is named in its text. */
 export function sentAs(intent: Pick<Intent, 'to' | 'text' | 'doc'>, content: SendContent): boolean {
   const words = wordsIn(intent);
   if (words === null) return false;
-  const to = intent.to as AppSessionId;
-  const sent = words.from === 'content' ? words.content : serializeDraft(words.doc, { sessionId: conversationOf(to), cwd: runsWhere(to), literal: true }).content;
   const textIn = (one: SendContent) => messageText(one as string | ContentBlock[]).trim();
-  const mine = textIn(sent);
+  const mine = textIn(sentContent(intent.to, words));
   return mine === '' ? typeof content !== 'string' : textIn(content).startsWith(mine);
 }
 

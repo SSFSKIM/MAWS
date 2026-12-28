@@ -8,16 +8,18 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { CANCEL_LOST_WORDS, lineButtons, lineWords, wordlessLabel, type LineButton } from '@shared/intent/words';
+import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
 import { useComposerStore } from '../stores/composer';
 import { linesOf, useIntents } from '../stores/intents';
 import { useQueueStore } from '../stores/queue';
 import { useTranscriptStore } from '../stores/transcript';
-import { cancelMessage, dismissMessage, editMessage, sendMessageAgain, takeWords, type Give } from './again';
+import { boxed, cancelMessage, dismissMessage, editMessage, sendMessageAgain, takeWords, waitForMachine, type Give } from './again';
 import { rowShown } from './shown';
-import { plainText, wordsIn } from './words';
+import { plainText, waitedText, wordsIn } from './words';
 
-const LABELS: Record<LineButton, string> = { cancel: 'Cancel', again: 'Send again', edit: 'Edit', dismiss: 'Dismiss' };
+const LABELS: Record<Exclude<LineButton, 'wait'>, string> = { cancel: 'Cancel', again: 'Send again', send: 'Send', edit: 'Edit', dismiss: 'Dismiss' };
+const labelOf = (button: LineButton, machine: string | null): string => (button === 'wait' ? `Send when ${machine} is back` : LABELS[button]);
 const BUTTON = 'shrink-0 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint';
 
 /** The session's lines as they stand, those whose message has its own row left out. */
@@ -62,7 +64,8 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   const row = useRef<HTMLLIElement>(null);
   const mounted = useRef(true);
   const tooLate = useIntents((s) => s.tooLate.has(line.id));
-  const said = tooLate ? CANCEL_LOST_WORDS : lineWords(line);
+  const now = useNow();
+  const said = tooLate ? CANCEL_LOST_WORDS : lineWords(line, now);
   const words = wordsIn(line);
   const plain = words === null ? null : plainText(words);
   const text = line.text === null ? wordlessLabel(line.pressedAt) : line.text;
@@ -79,24 +82,34 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     };
   }, [line.to]);
 
+  const again = async () => {
+    if (typeof resend !== 'function') return sendMessageAgain(client, line);
+    resend(async () => {
+      if (!(await takeWords(client, line))) return null;
+      boxed(client, line);
+      return plain;
+    });
+  };
   const acts: Record<LineButton, () => Promise<void>> = {
     cancel: () => cancelMessage(client, line, give),
     edit: () => editMessage(client, line, give),
     dismiss: () => dismissMessage(client, line),
-    again: async () => {
-      if (typeof resend !== 'function') return sendMessageAgain(client, line);
-      resend(async () => ((await takeWords(client, line)) ? plain : null));
-    },
+    again,
+    send: again,
+    wait: () => waitForMachine(client, line),
   };
   const run = (act: () => Promise<void>) => {
     setActing(true);
     void act().finally(() => mounted.current && setActing(false));
   };
-  const buttons = lineButtons(line)
+  // what this surface can send from here, now or later
+  const sends = resend === undefined || (resend !== null && plain !== null);
+  const buttons = lineButtons(line, line.waitable && sends && waitedText(line) !== null)
     .map((button) => (button === 'edit' && boxless ? 'dismiss' : button))
-    .filter((button) => button !== 'again' || resend === undefined || (resend !== null && plain !== null))
+    .filter((button) => (button !== 'again' && button !== 'send') || sends)
     .filter((button) => button !== 'cancel' || !tooLate);
-  const failed = line.stands === 'not-sent' || line.stands === 'unknown';
+  const failed = line.stands === 'not-sent' || line.stands === 'unknown' || line.stands === 'asks';
+  const rests = line.stands === 'taken' || line.stands === 'waits';
   const drawn = (
     <span data-row-text title={text} onClick={toggle} className={`min-w-0 cursor-default ${failed ? '' : 'grow-[1000] basis-64'} ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words' /* as the queue's row */}`}>
       {text}
@@ -104,7 +117,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   );
   const controls = buttons.map((button) => (
     <button key={button} type="button" className={BUTTON} disabled={acting} onClick={() => run(acts[button])}>
-      {LABELS[button]}
+      {labelOf(button, line.machine)}
     </button>
   ));
   return (
@@ -121,7 +134,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
       }}
       className={`flex min-w-0 px-2.5 py-1.5 outline-accent focus-visible:outline-2 ${failed ? 'border-l-2 border-warning bg-bg-hover' : 'items-start gap-2'}`}
     >
-      {!failed && <span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border border-border-strong ${line.stands === 'taken' ? '' : 'animate-spin border-t-accent'}`} />}
+      {!failed && <span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border border-border-strong ${rests ? '' : 'animate-spin border-t-accent'}`} />}
       {/* what is said stands at the end of the words' own line; under them where it did not go, or is too long for that */}
       <div className={`flex min-w-0 flex-1 ${failed ? 'flex-col gap-1' : 'flex-wrap items-start gap-x-2 gap-y-0.5'}`}>
         {drawn}
@@ -140,8 +153,9 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
 /** What a surface with no lines of its own says of a message its line has: that line's sentence; how it left, once it has. */
 export function useSaidOf(id: string | null): { said: string } | 'landed' | 'gone' {
   const intent = useIntents((s) => (id === null ? undefined : s.intents.get(id)));
+  const now = useNow();
   const [landed, setLanded] = useState<string | null>(null);
   if (intent?.stands === 'landed' && landed !== intent.id) setLanded(intent.id);
   if (intent === undefined || intent.hidden) return id !== null && landed === id ? 'landed' : 'gone';
-  return intent.stands === 'landed' ? 'landed' : { said: lineWords(intent) };
+  return intent.stands === 'landed' ? 'landed' : { said: lineWords(intent, now) };
 }

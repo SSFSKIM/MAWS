@@ -9,6 +9,8 @@
 // process lives in SessionStatusTracker (session-status.ts); the queue in MessageQueue (queue.ts); the plan outcome
 // "clear context and implement" in ClearAndImplementSequence (session-clear.ts); the `maws` tool server, its bridges and
 // the asks in SessionMaws (session-maws.ts).
+import { randomUUID } from 'node:crypto';
+import { plainWaitedText, WAITS_MS, WAITS_SKEW_MS, WAITED_LOOK_MS, type Waited, type WaitedOutcome } from '@shared/sessions/waited';
 import { readFileSync, realpathSync, statSync } from 'node:fs'; // P5 O16 M3; perf-under-load M0: statSync
 import { dirname, join } from 'node:path'; // P5 O16 M3
 import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
@@ -74,7 +76,7 @@ import { SessionMaws, type MawsListeners } from './session-maws';
 import type { SideQuestionRequest } from '@shared/wire/control';
 import { SideQuestionLog } from './side-questions';
 // E3 end
-import type { EngineTransport, TransportItem, TransportProblem } from './transport';
+import { NotWritten, type EngineTransport, type TransportItem, type TransportProblem } from './transport';
 // P2-A start (2026-10-09; X17)
 import type { ObservedFactsAnswer } from '@shared/engine/observed-facts';
 import type { ObservedFactsRecorder, ObservedFactsService } from './observed-facts';
@@ -321,6 +323,8 @@ export class EngineSession {
   private hooksBeforeAnswer: Set<string> | null = null; // null until the first hook frame
   private hookBoundMs = SESSION_START_HOOK_MS; // debt wave 6: the launch's configured bound once read
   private initFailed = false;
+  private waited: { uuid: MessageUuid; finish(known: boolean): void } | null = null;
+  private lostHost = false; // host_lost ends with a synthetic SIGKILL, not an observed fault
   private exitCause: ExitCause | null = null; // P5 O16 M3b (D58a): the adopted re-initialize's failure, carried by the end
   // P5 O16 M3c fix wave 1: the originating request events the adoption's fold read, by request id (it tells none), so a
   // restored broker item's request is still known to `session.pendingRequest` (lane B's digest check, its presentation)
@@ -548,7 +552,7 @@ export class EngineSession {
       meta: (frame) => this.record('meta', frame),
       // a host sequence that writes its own prompts (clear and implement) holds the queue like an open turn, and so does a
       // prompt written but not yet started (a `now` steer preempts the running turn and runs next: M6 live 3.7)
-      turnOpen: () => this.processState !== 'exited' && (this.normalizer.state.currentTurn !== null || this.normalizer.state.unstartedPrompts.size > 0 || this.clearAndImplement.holding),
+      turnOpen: () => this.processState !== 'exited' && (this.waited !== null || this.normalizer.state.currentTurn !== null || this.normalizer.state.unstartedPrompts.size > 0 || this.clearAndImplement.holding),
       canWrite: () => this.processState === 'ready',
       cancel: async (messageUuid) => (await cancelAsyncMessage(this.readyClient(), { message_uuid: messageUuid })).cancelled === true, // W1
       sendNow: async (messageUuid) => (await interrupt(this.readyClient(), { send_now: true, message_uuid: messageUuid })).send_now, // UX wave U4a (decision 3)
@@ -638,7 +642,57 @@ export class EngineSession {
     return this.starting;
   }
 
-  // Every send is a queue entry: submitted now when the session is not busy, queued otherwise (M4).
+  // One line straight to the engine. Until it names the row we hold the queue, but never put the words in it:
+  // a later launch must have nothing it could submit in our place.
+  async sendWaited(input: Waited & { by?: number }): Promise<WaitedOutcome> {
+    if (!plainWaitedText(input.text) || input.by === undefined) throw new HostCommandError({ code: 'invalid_input', message: 'Only a plain message checked by the endpoint can wait.' });
+    await this.point?.catchUp();
+    const writer = this.writer;
+    if (this.processState !== 'ready' || !writer || this.frozen || this.stopReason !== null || this.unread() || this.transport?.writable?.() === false)
+      return { outcome: 'not-sent', why: 'again' };
+    this.noteConversation();
+    if (this.queue.isPaused || !this.point?.stands(input.point)) return { outcome: 'not-sent', why: 'moved' };
+    const { until, by } = input;
+    const expired = () => {
+      const now = Date.now();
+      if (until <= now || until > now + WAITS_MS + WAITS_SKEW_MS) return 'late';
+      return by <= now || by > now + WAITED_LOOK_MS ? 'again' : null;
+    };
+    const why = expired();
+    if (why) return { outcome: 'not-sent', why };
+
+    const uuid = randomUUID() as MessageUuid;
+    return new Promise<WaitedOutcome>((resolve, reject) => {
+      const unknown = () => reject(new HostCommandError({ code: 'internal', message: 'The engine did not confirm the message.' }));
+      const timer = setTimeout(unknown, 60_000);
+      this.waited = { uuid, finish: (known) => {
+        clearTimeout(timer);
+        this.waited = null;
+        if (known) resolve({ outcome: 'sent', messageUuid: uuid });
+        else unknown();
+      } };
+      const refused = (why: 'late' | 'again') => {
+        clearTimeout(timer);
+        this.waited = null;
+        this.touch();
+        void this.queue.onSequenceEnded().catch((failure: unknown) => this.log(`queue release failed: ${messageOf(failure)}`));
+        resolve({ outcome: 'not-sent', why });
+      };
+      const content = personContent(input.text);
+      this.noteConversation(); // marking open syncs a file: either deadline can pass in that write
+      const lapsed = expired();
+      if (lapsed) return refused(lapsed);
+      void writer.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } },
+        { immediate: true, flushed: () => this.opts.sheet?.personWrote(this.spec.appSessionId) }).catch((error: unknown) => {
+          if (error instanceof NotWritten && this.waited?.uuid === uuid) refused('again');
+          else unknown();
+        });
+      this.markUsed();
+      this.touch();
+    });
+  }
+
+  // An ordinary send is a queue entry: submitted now when the session is not busy, queued otherwise (M4).
   async send(content: SendContent): Promise<SendResult> {
     if (this.processState !== 'ready') throw new Error(`session ${this.spec.appSessionId} is not ready (${this.processState})`);
     this.markUsed(); // C12
@@ -949,6 +1003,7 @@ export class EngineSession {
       }
     } else if (this.stopReason === null || this.stopReason === 'budget' || this.stopReason === 'idle') {
       this.stopReason = reason;
+      if (reason === 'stop') this.point?.stopped('stopped');
       this.release = null;
     }
     if (!this.transport) {
@@ -1713,6 +1768,7 @@ export class EngineSession {
       return;
     }
     this.frozen = true;
+    this.waited?.finish(false);
     this.point?.leave(); // RW6: the successor keeps it from here
     this.held.length = 0;
     this.broker.seal(); // board ticket 1120: no quiet item is listed from this host; the successor's fold lists them
@@ -2410,6 +2466,7 @@ export class EngineSession {
         return;
       // P5 O16 M2: the session host died with the process's pipes; the transport has ended the stream and the process
       case 'host_lost':
+        this.lostHost = true;
         this.record('meta', { event: 'transport_error', message: problem.message, code: 'host_lost' });
         return;
       // D45: a reconnect to a live host, or an adoption (M3), found output gone from its ring: the gap is journaled, the
@@ -2583,6 +2640,7 @@ export class EngineSession {
         this.tracker.turnStarted(event.id, event.at);
         if (event.reseeded !== true) this.turnUnsure = false; // RW6: a turn the engine started after the gap
       } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
+        if (this.waited && event.userMessageUuids.includes(this.waited.uuid)) this.waited.finish(true);
         this.tracker.turnEnded(); // P5 O2 M2: the work state's turn edge
         this.lastUsedAt = new Date().toISOString(); // C12: a turn's end is use, on the host's clock like every other (the status goes out with the frame's touch)
         // The question sheet's C5, M4 (§V): an end aborted that no Stop of the host's accounts for (read before the queue
@@ -2600,6 +2658,12 @@ export class EngineSession {
         this.clearAndImplement.turnEnded(!event.isError && event.result === 'success');
         this.maws.turnEnded(); // P3-A (M6): the turn's artifact edits become `turn` versions
       } else if (event.kind === 'command.lifecycle') {
+        // A queued line can still be cancelled before it starts (queue-and-interrupt, 150 and 191).
+        if (this.waited?.uuid === event.commandUuid && event.state !== 'queued') {
+          const admitted = event.state === 'started' || event.state === 'completed';
+          this.waited.finish(admitted);
+          if (event.state !== 'started') void this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`));
+        }
         this.queue.onLifecycle(event);
         this.ringer?.lifecycle(event.commandUuid, event.state); // the question sheet's C5, M4: the ring's start and its ends
         this.clearAndImplement.commandLifecycle(event.commandUuid, event.state);
@@ -2780,7 +2844,11 @@ export class EngineSession {
     if (this.processState === 'exited') return;
     if (this.frozen) return; // P5 O16 M3b: an exit after the freeze is the successor's to read and journal
     this.heard(); // C3 corrective: the bound ends with the process
+    // A machine shutting down can signal the engine before either host. Only a fault we witnessed rules out a wake.
+    if (this.stopReason === null && !this.lostHost && (exit.signal !== null ? !['SIGHUP', 'SIGINT', 'SIGTERM'].includes(exit.signal)
+      : exit.code !== null && ![0, 129, 130, 143].includes(exit.code))) this.point?.stopped('fault');
     if (this.point !== null) this.storeWrite(this.point.end(), 'where the conversation stands'); // RW6: as the process left it, before the exit row closes its turn
+    this.waited?.finish(false);
     // P5 O16 M3: an adopted process answered its first initialize long ago; an exit before the re-initialize is no init failure
     if (!this.handshakeDone && !this.initFailed && this.stopReason === null && !this.opts.adopted) this.writeInitFailed('the process exited before answering initialize', 'exited');
     // fix wave 1 (D58): an adopted engine gone with its re-initialize unanswered is that re-initialize's failure
@@ -2869,7 +2937,9 @@ export class EngineSession {
   private noteConversation(): void {
     if (this.point === null || this.hidden || !this.handshakeDone) return;
     const { engineState, activity } = this.tracker;
-    const rest = !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
+    // The journal fold restores unanswered controls too. A rewind changes the branch only at its answer.
+    const rest = this.maws.pending === 0 && ![...this.normalizer.state.outbound.values()].some((request) => request.subtype === 'rewind_conversation')
+      && !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
       && this.tracker.heldPeerMessages.length === 0 && activity === null && engineState !== 'running' && engineState !== 'requires_action';
     this.point.note(this.normalizer.state.sessionId ?? this.plan.sessionId, rest);
   }

@@ -144,6 +144,7 @@ export const grades = {
   'session.reloadSkills': 'manage',
   'session.steer.cancel': 'converse',
   'session.steer.sendNow': 'converse', // UX wave U4a (decision 4): carries no content; ends the running turn, as session.interrupt may
+  'session.send.waited': 'converse', // RW6: text alone, no command and no shell input (the endpoint and the engine host refuse them)
   'session.tellAgent': 'converse', // the direct tell: the person's words to an agent of the session, as the relay's steer is
   'session.promptHistory': 'view',
   'session.observedFacts': 'view',

@@ -1,6 +1,6 @@
 // RW6: what a message's line says, and the sentences of its ends. One module, so the app, main and what comes to draw a
 // line elsewhere say the same. `machine` is another machine's name, null for a session of this Mac's.
-import { formatDayTime } from '../app/date-format';
+import { formatClock, formatDayTime } from '../app/date-format';
 import type { Intent } from '../ipc/schema/intent';
 
 /** How long a message may wait for its machine, from the press (acts.ts's FOLLOW_MS is the same 5 s, for a copy that was lost). */
@@ -18,6 +18,25 @@ export const CLEARED_WORDS = notSentWords('the conversation was cleared');
 export const UNRECORDED_WORDS = notSentWords('this Mac couldn’t save it before sending');
 export const WINDOW_GONE_WORDS = notSentWords('the window closed first');
 export const CANCEL_LOST_WORDS = 'It had already gone out';
+// A message that waits, and what it says when it comes back (2026-12-28-rw6-wait-report.md)
+export const BACK_WORDS = (machine: string): string => `${machine} is back. Send this now?`;
+export const MOVED_WORDS = 'The conversation may have moved on since you wrote this';
+export const STOPPED_WORDS = (machine: string): string => `The session was stopped on ${machine}. Send this now?`;
+export const NOT_STARTED_WORDS = (machine: string): string => `${machine} couldn’t start the session. Send this now?`;
+export const LATE_WORDS = (machine: string): string => notSentWords(`${machine} wasn’t back within 24 hours`);
+export const STANDING_WORDS = notSentWords('who can use this session has changed');
+export const NO_LONGER_WORDS = (machine: string): string => notSentWords(`it no longer waits for ${machine}`);
+export const UNREADABLE_WORDS = notSentWords('its words can’t be read any more');
+export const QUIT_WORDS = notSentWords('MAWS quit before it went');
+export const STILL_WAITS_WORDS = 'This Mac couldn’t save that, so the message still waits';
+export const UNKEPT_WORDS = notSentWords('this Mac couldn’t keep it');
+/** `at`, a time of today or tomorrow, as `now` calls it. */
+const soonWords = (at: number, now: number): string => {
+  const dayOf = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  if (dayOf(at) === dayOf(now)) return formatClock(at);
+  return dayOf(at) === dayOf(dayOf(now) + 26 * 3_600_000) ? `tomorrow, ${formatClock(at)}` : formatDayTime(at);
+};
+export const waitsWords = (machine: string | null, until: number, now: number): string => `Waits for ${machine} until ${soonWords(until, now)}`;
 /** The line of a message whose words nobody holds any more. */
 export const wordlessLabel = (pressedAt: number): string => `A message from ${formatDayTime(pressedAt)}`;
 
@@ -25,7 +44,7 @@ export const wordlessLabel = (pressedAt: number): string => `A message from ${fo
 const HOLDS = { panel: 'Close the panel open in the terminal (Esc) to send it.', stalled: 'Waiting for the terminal. A panel open there holds it; Esc closes it.' } as const;
 
 /** The line's own sentence, beside the words. */
-export function lineWords(intent: Pick<Intent, 'stands' | 'asking' | 'machine' | 'why' | 'hold'>): string {
+export function lineWords(intent: Pick<Intent, 'stands' | 'asking' | 'machine' | 'why' | 'hold' | 'until'>, now = Date.now()): string {
   switch (intent.stands) {
     case 'ready':
     case 'landed':
@@ -38,21 +57,29 @@ export function lineWords(intent: Pick<Intent, 'stands' | 'asking' | 'machine' |
       return intent.why ?? notSentWords('it didn’t go');
     case 'unknown':
       return intent.why ?? unknownWords(intent.machine);
+    case 'waits':
+      return waitsWords(intent.machine, intent.until ?? now, now);
+    case 'asks':
+      return intent.why ?? MOVED_WORDS;
   }
 }
 
-export type LineButton = 'cancel' | 'again' | 'edit' | 'dismiss';
-/** What a person can do with it, in order. One whose words are lost can only be let go. */
-export function lineButtons(intent: Pick<Intent, 'stands' | 'text'>): readonly LineButton[] {
+export type LineButton = 'cancel' | 'again' | 'send' | 'wait' | 'edit' | 'dismiss';
+/** What a person can do with it, in order. One whose words are lost can only be let go. `mayWait`: its words are text alone, which can be sent later as they are. */
+export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'>, mayWait: boolean): readonly LineButton[] {
   switch (intent.stands) {
     case 'ready':
       return ['cancel'];
     case 'taken':
       return ['dismiss'];
     case 'not-sent':
-      return intent.text === null ? ['dismiss'] : ['again', 'edit'];
+      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : ['again', 'edit'];
     case 'unknown':
       return intent.text === null ? ['dismiss'] : ['again', 'dismiss'];
+    case 'waits':
+      return intent.text === null ? ['cancel'] : ['cancel', 'edit'];
+    case 'asks':
+      return intent.text === null ? ['dismiss'] : ['send', 'edit'];
     default:
       return [];
   }

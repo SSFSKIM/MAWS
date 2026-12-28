@@ -2,10 +2,13 @@
 // its ways, and the `intent.*` commands the windows ask it by.
 import { join } from 'node:path';
 import type { MachineRef } from '@shared/machine/ref';
+import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { MainHandler } from '../ipc/router';
-import { IntentBook } from './book';
+import { STILL_WAITS_WORDS } from '@shared/intent/words';
+import { hasEnded, IntentBook, type Won } from './book';
 import { intentStore } from './store';
+import { messagesKept, type WaitsDeps } from './waits';
 import { LedgerNames, wayTo, type LocalWayDeps, type RemoteWayDeps } from './ways';
 
 export { IntentBook } from './book';
@@ -16,6 +19,8 @@ export interface IntentsDeps {
   local: MachineRef;
   remote: Omit<RemoteWayDeps, 'now'>;
   here: Omit<LocalWayDeps, 'now'>;
+  /** What a message that waits for another machine needs; absent, none may. */
+  waits?: Pick<WaitsDeps, 'kept' | 'stated'>;
   register<N extends Extract<CommandName, `intent.${string}`>>(name: N, handler: MainHandler<N>): void;
   emit<N extends 'intent.changed' | 'intent.gone'>(name: N, payload: EventPayload<N>): void;
   log(line: string): void;
@@ -28,6 +33,7 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   const book = new IntentBook({
     store: intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log),
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
+    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local, now }) }),
     changed: (intent) => {
       const { id, doc } = intent;
       const sameDoc = docs.has(id) && docs.get(id) === doc;
@@ -44,13 +50,21 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   // a press waits for what the last run left: a draft it names may be one of those messages'
   const ready = book.start().catch((error: Error) => deps.log(`the last run's messages could not be read: ${error.message}`));
   const { register } = deps;
+  /** Once what main itself did with the message is written, if the window that asks is still there. */
+  const settled = async (id: string, client: ClientRef) => {
+    await book.written(id);
+    return !hasEnded(client);
+  };
+  const told = (won: Won) => (won === 'unsaved' ? { won: false, why: STILL_WAITS_WORDS } : { won });
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
-  register('intent.cancel', ({ id, press }) => ({ won: book.cancel(id, press) }));
+  register('intent.cancel', async ({ id, press }) => (await book.written(id), told(await book.cancel(id, press))));
   register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
-  register('intent.again', ({ id, press, pressedAt, conversation }, { client }) => book.again(id, press, pressedAt, conversation, client));
-  register('intent.close', ({ id, press, as }) => ({ won: book.close(id, press, as) }));
+  register('intent.again', async ({ id, press, pressedAt, conversation, rows }, { client }) => ((await settled(id, client)) ? book.again(id, press, pressedAt, conversation, client, rows) : { won: false, press }));
+  register('intent.wait', async ({ id, press, goes }) => (await book.written(id), { won: await book.wait(id, press, goes) }));
+  register('intent.close', async ({ id, press, as }, { client }) => (await book.written(id), told(await book.close(id, press, as, client))));
+  register('intent.boxed', ({ id }) => book.boxed(id));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));
   register('intent.list', async () => (await ready, { intents: book.list() }));

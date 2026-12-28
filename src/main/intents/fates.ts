@@ -3,6 +3,7 @@
 import { HOST_GONE, type IpcError } from '@shared/ipc/errors';
 import type { CommandResult, CommandName } from '@shared/ipc/schema';
 import type { IntentSend } from '@shared/ipc/schema/intent';
+import type { WaitedWhy } from '@shared/sessions/waited';
 import type { ControlResult, DeliveryKey, LaneADelivery, LaneASendOutput } from '@shared/ipc/schema/lane-a';
 import { noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
 
@@ -14,6 +15,8 @@ export type Fate =
   | { is: 'not-sent'; why: string; code: string | null }
   /** Nobody can say now. `key`: a terminal's of this Mac, whose stream may yet name its end. */
   | { is: 'unknown'; why: string; key?: DeliveryKey }
+  /** One that waited: nothing of it went, and why (`back`: its machine can't take one that goes by itself). */
+  | { is: 'waited'; why: WaitedWhy | 'back' }
   /** Its link closed for good before the machine said: the next link to the machine is asked. */
   | { is: 'later' };
 

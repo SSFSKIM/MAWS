@@ -110,8 +110,19 @@ Sminos changes come before the MAWS part that relies on them, behind a capabilit
 - 2026-12-27: delivery 1 built, in sminos 1.146.0 and in MAWS ([report](2026-12-27-rw6-true-report.md)). Two of its suspected faults turned out not to exist: a second answer to a request, and two windows of one Mac on one draft.
 - 2026-12-28: delivery 2 built, in sminos 1.150.0 and in MAWS ([report](2026-12-27-rw6-states-report.md)). Nothing reads it yet.
 - 2026-12-28: delivery 3 built, in sminos 1.149.0 and in MAWS ([report](2026-12-27-rw6-intent-report.md)): one record for each message, for this Mac's sessions too, and one line on screen. The short grace covers a press while the link still reads up, about 2 s after a loss; under "Reconnecting to X…" a Send comes back at once.
+- 2026-12-29: delivery 4 built, in MAWS alone ([report](2026-12-28-rw6-wait-report.md)): "Send when X is back", for app sessions as one operation of X's engine host, for terminals as a question; and the encrypted store that RW5's saved conversation uses next.
 
 ## Open questions
 
 - Answered (2026-12-28, [delivery 2](2026-12-27-rw6-states-report.md)): the bridge sees a hand-off to another session within about a second, not at the instant of a submit. So a conversation that may have moved counts as moved, and a terminal's waiting message asks.
 - Whether starting a session on another machine should use the same record. Its path works and keeps its own intent today.
+
+## Outcomes
+
+**Delivery 4** (2026-12-29). Built as designed. What came out differently, or was decided on the way:
+
+- "Someone stopped it" and "it was only resting" have to be told apart after X was away, so the engine host's point file now says how a session was left. A machine that shut down normally, or lost its power while nothing ran, left it at rest; a crash that was seen, or a turn cut short, asks.
+- The Send button stays open for a plain message once X is out of reach, because the line above the box is where the choice is offered.
+- A message that came back marks its session's row, tab and hover card with the mark for "needs you", and nothing else: no count, no notification, no word to other devices.
+- Cancel and Edit answer only after the disk has them. Where neither the record nor the words can be changed on the disk, the message waits on and the person is told so.
+- The panel found 32 things, most of them in two places: what has to be on the disk before something is said, and whose a kept thing is while keys and accounts change. Both were settled by one rule each: nothing is said before it is written or its words are gone, and what a machine says counts for the person and key there were as it said it.
