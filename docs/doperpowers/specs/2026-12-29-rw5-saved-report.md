@@ -118,3 +118,20 @@ X that states nothing gives no `under`: no copy. An app put back to RW6's versio
 - It has no rows for what isn't in the table: notices, hooks, errors' words, thinking, side threads, messages an agent got from others.
 - A subagent's own transcript, the diff, files, tasks and usage are not there while X is away.
 - A disconnected Mac can't learn that access ended until it is connected again (the parent says so).
+
+## Decisions, and why
+
+- **The copy is a transcript of its own**, not rows put into the session's. RW4's delivery and RW5's return found most of their faults where something reads a kept view as the present. Here there is nothing to read: the key is another one and names no session.
+- **What a copy was kept under is named before the content is read** (`remote.keeps`, `remote.kept`, `remote.save`). An earlier draft judged a hand-over by the mark at the time it arrived, so a window could hand over words read while the session was shared.
+- **The table is over kinds and fields, and applied three times.** A test puts marked content into every excluded place of an app session, a terminal session, an agent's transcript and an unknown tool, and reads the decrypted bytes.
+- **Files quoted in a message** were in the first draft. The owner keeps "project files, diffs, command output" off the disk, and most of what a reply quotes in a fence is one of these.
+- **Numbers.** 5 s and 10 s for a hand-over, a minute for a write, 256 KB for a session, 30 sessions and 4 MB together. A copy is what a person reads first after a start: 256 KB is several screens above the end even of a session of long replies. A minute is what a crash may cost, and what keeps a session at work all day from being written thousands of times.
+- **No hub, wire or RL2 change.** What X says of whose a session is came with RW6.
+
+## Reviews
+
+The page had one adversarial read before the build. The whole branch went through the panel (`xhigh`), which returned 35 findings; the fixes through two reviews at `high`, each on its own range. What they found came from three places:
+
+- **What may be kept, seen from one side only.** The mark says whose a session is, and the machines' lists say it too, with others on it. Both are asked now, and the lists' "no" is acted on as they were when they said it.
+- **The moment of the change.** The first build didn't carry the place at all, because views that withhold acts keep none; nor did it load the view that takes over before letting go of the one there. An end-to-end scene now looks at every frame.
+- **Words that are not the person's.** Approvals quote the call they allow, relays and hand-backs carry another session's text, and a message can hold a tag inside another. The person's own part is taken out by the readers that draw those rows, not by a second set of rules.
