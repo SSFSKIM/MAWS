@@ -47,7 +47,7 @@ A record with `doubt` stays on disk as `unknown` until its new attempt goes out,
 
 ### Where the words are
 
-- To 300 ms after the press they stay in the box, which takes no typing, as today. An ordinary send is in the conversation by then: the box empties and no line is ever drawn.
+- To 300 ms after the press they stay in the box, which takes no typing, as today. An ordinary send is in the conversation by then: the box empties and no line is ever drawn. So on a healthy link nothing flashes: a line appears 300 ms after the press at the earliest, for a message the conversation doesn't show by then.
 - After that they stand in the line above the composer, and the box is free. The box and the line change in one step. The line goes in the step in which the transcript has the message's row, or the queue above the box lists it. A message of which the machine knows but the view does not yet (the view is behind or cut off) keeps its line; when the view is current and has shown no row for 10 s (a command that leaves none), the line goes.
 - The stored draft is not marked, so no other device sees a change. At the press the record names the version the box's words are stored under. If they are not stored yet, the window makes up the version, tells the record first and stores them under it, so whichever of the two lands, the next box knows whose words they are.
 - **A version a record names is not a draft.** Every reader of drafts asks for the record of the version it read: unsettled, the words go into the line and the box stays empty; `landed`, the box stays empty and the draft is cleared. The record goes only when that exact version's clear was answered, or another version is kept there.
@@ -68,6 +68,7 @@ A record with `doubt` stays on disk as `unknown` until its new attempt goes out,
 - *Composer*: nothing of its own. A press that was refused before anything was tried (too long, a card has to be answered first) leaves the words in the box with a notice, without Retry. Everything else is the line's.
 - *Queue above the box*: its own "Sending…" row is not drawn while a line of this session stands for that message.
 - *Quick reply, comment card, notification reply and the like* hand their words to the line after 300 ms, or show a refusal that came sooner themselves.
+- Long words are cut to two lines, their line breaks read as spaces; a click on them, or Enter on the line, opens the whole, before a Dismiss too.
 - Edit and Cancel put the words into the box, before anything typed since.
 - After a quit without a stored draft the words are lost (the person was asked): "A message from 14:05", with Dismiss alone.
 

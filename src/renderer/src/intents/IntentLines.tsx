@@ -98,7 +98,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     .filter((button) => button !== 'cancel' || !tooLate);
   const failed = line.stands === 'not-sent' || line.stands === 'unknown';
   const drawn = (
-    <span data-row-text title={text} onClick={toggle} className={`min-w-0 cursor-default ${failed ? '' : 'grow-[1000] basis-64'} ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
+    <span data-row-text title={text} onClick={toggle} className={`min-w-0 cursor-default ${failed ? '' : 'grow-[1000] basis-64'} ${line.text === null ? 'text-fg-muted' : 'text-fg'} ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words' /* as the queue's row */}`}>
       {text}
     </span>
   );

@@ -209,7 +209,7 @@ function StackRowView({ row, busy, acts, refusals, sending, inFlight, nextKeys, 
     toggle();
   };
   const body = (
-    <span data-row-text title={text} onClick={toggle} className={`min-w-0 flex-1 cursor-default text-fg ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
+    <span data-row-text title={text} onClick={toggle} className={`min-w-0 flex-1 cursor-default text-fg ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words' /* its breaks as spaces: cut at a paragraph's end, the ellipsis would follow its full stop */}`}>
       {text}
     </span>
   );
