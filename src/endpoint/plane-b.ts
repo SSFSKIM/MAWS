@@ -93,6 +93,7 @@ export class PlaneB implements Plane<SessionSubscription> {
       backlogBytes: ctx.backlogBytes,
       available: false, // none is when the endpoint starts; `onAttachment` says each change
       opens: () => ctx.engineHostLists?.(ENGINE_OPENING_CAPABILITY) === true, // RW5
+      inOneBytes: 32 * 1024, // RW5: a third of what a channel starts with on its way (RW7); unpacked, a long return takes a round trip for each such window
       panels: true, // P5 O7 M8: the session's operations and panels' changes, as parts of their own
     });
   }

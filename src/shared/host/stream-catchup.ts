@@ -174,6 +174,8 @@ export interface SessionStreamsOptions {
   panels?: boolean;
   /** RW5: whether the engine host answers `session.opening` now (`engine.opening`); absent, never. */
   opens?(): boolean;
+  /** RW5: above how many bytes what came since a reader's place goes in one, which its sink packs, not event by event; absent, by its number alone. */
+  inOneBytes?: number;
 }
 
 export interface OpenStream {
@@ -200,8 +202,6 @@ const START: At = { seq: 0, idx: -1 };
 /** A `session.events` answer: whole rows; `historyUnavailable` when part of the range asked for is gone. */
 type Page = { events: SessionEvent[]; complete: boolean; historyUnavailable?: true };
 const endOf = (opening: OpeningAnswer): At => ({ seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
-/** RW5: whether what came since the reader's place goes event by event, as live ones do. */
-const isShort = (opening: OpeningAnswer): boolean => opening.after !== undefined && opening.light.length === 0 && opening.events.length <= PAGE_EVENTS;
 
 type Card = { item: unknown; request: SessionEvent; context: { launchId: string; engineSessionId: string | null }; requestDigest: unknown };
 
@@ -540,12 +540,20 @@ export class SessionStreams {
     return response.ok ? ((response.value as { opening?: OpeningAnswer | null }).opening ?? null) : null;
   }
 
+  /** Whether what came since the reader's place goes event by event, as live ones do. */
+  #isShort({ after, light, events }: OpeningAnswer): boolean {
+    if (after === undefined || light.length > 0 || events.length > PAGE_EVENTS) return false;
+    const most = this.#options.inOneBytes;
+    return most === undefined || Buffer.byteLength(JSON.stringify(events)) <= most;
+  }
+
   async #openLight(stream: Stream, gen: number, { status, parts, asked, opening, quiet }: { status: Record<string, unknown>; parts: Promise<Partial<Record<StreamPart, unknown>>>; asked: readonly StreamPart[]; opening: OpeningAnswer; quiet: boolean }): Promise<void> {
     const state = { status, ...(await parts) };
     if (gen !== stream.gen) return;
     stream.epoch = opening.launchId;
     stream.moved = 0;
-    if (isShort(opening)) {
+    const short = this.#isShort(opening);
+    if (short) {
       stream.queued = opening.after!;
       if (!quiet) {
         stream.sink.subbed('replay', this.#at(stream));
@@ -553,7 +561,7 @@ export class SessionStreams {
       }
       stream.sink.snap(this.#at(stream), state, 'state');
     }
-    this.#told(stream, opening, state);
+    this.#told(stream, opening, state, short);
     stream.lost = false;
     for (const part of asked) if (state[part] === undefined) this.#unread(stream, part);
     if (!(await this.#settle(stream, gen))) return;
@@ -565,12 +573,12 @@ export class SessionStreams {
   }
 
   /** The events of an opening go, and the stream stands at its end: one by one from its place, or in one with `state`. */
-  #told(stream: Stream, opening: OpeningAnswer, state: Partial<Record<StreamPart, unknown>>): void {
-    if (isShort(opening)) for (const event of opening.events) this.#send(stream, event);
+  #told(stream: Stream, opening: OpeningAnswer, state: Partial<Record<StreamPart, unknown>>, short: boolean): void {
+    if (short) for (const event of opening.events) this.#send(stream, event);
     const end = endOf(opening);
     // The last events may be such as an opening leaves out
-    if (!isShort(opening) || after(end, stream.queued)) stream.queued = end;
-    if (!isShort(opening)) {
+    if (!short || after(end, stream.queued)) stream.queued = end;
+    if (!short) {
       stream.sink.subbed('snapshot', this.#at(stream));
       stream.answered = true;
       stream.owes = true;
@@ -1036,7 +1044,7 @@ export class SessionStreams {
       }
       if (opening !== null) {
         stream.reading = false;
-        this.#told(stream, opening, {});
+        this.#told(stream, opening, {}, this.#isShort(opening));
         this.#release(stream);
         this.#ready(stream);
         return void this.#pump(stream);

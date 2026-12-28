@@ -148,6 +148,31 @@ describe('a launch told as one opening (RW5)', () => {
     expect(openings).toEqual([]);
   });
 
+  // Alone here: a return from a cursor went event by event however large, a round trip for each window of a paced channel
+  it('goes on from a cursor event by event while that is little, in one once it is much', async () => {
+    const host = new FakeEngineHost();
+    host.add(APP);
+    const row = (text: string) => {
+      const s = host.session(APP);
+      const event = { ...host.event(s, s.rows.length + 1, 0), kind: 'notice.posted', level: 'info', key: 'k', text } as unknown as SessionEvent;
+      s.rows.push([event]);
+      return event.id;
+    };
+    row('before');
+    const { launchId } = host.status(host.session(APP)) as { launchId: string };
+    const back = async () => {
+      const told: string[] = [];
+      const sink: StreamSink = { ended: false, backlog: 0, subbed: (mode) => void told.push(mode), snap() {}, opening: (_at, _state, { events }) => void told.push(`in one: ${events.map(({ id }) => id).join()}`), ev: (_at, event) => void told.push(event.id), ready: () => void told.push('ready'), paused() {}, resumed() {}, end() {} };
+      new SessionStreams({ available: true, log() {}, read: async (name, input) => host.answer(name, input), opens: () => true, inOneBytes: 2_000 }).openStream({ app: APP, cursor: { epoch: launchId, seq: 1, idx: 0 }, view: 'full', from: 'start', light: true }, sink);
+      await vi.waitFor(() => expect(told).toContain('ready'));
+      return told;
+    };
+    const first = row('a little');
+    expect(await back()).toEqual(['replay', first, 'ready']);
+    const more = row('x'.repeat(2_000));
+    expect(await back()).toEqual(['snapshot', `in one: ${first},${more}`, 'ready']);
+  });
+
   it('lets what came while it was read for a window go in its order, the last of the old launch before a new one', async () => {
     const host = new FakeEngineHost();
     host.add(APP);
