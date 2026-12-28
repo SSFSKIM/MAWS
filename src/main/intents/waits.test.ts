@@ -54,6 +54,8 @@ class Machine {
   /** The operations that come here are lost on the way, or its answers are. */
   loses: 'nothing' | 'going' | 'coming' = 'nothing';
   waits = true;
+  /** Each operation ends with nobody knowing whether it ran. */
+  fails = false;
   ledger = 'L1';
   ops = new Map<string, unknown>();
   asked: Waited[] = [];
@@ -67,6 +69,7 @@ class Machine {
       if (action !== 'session.send.waited') throw new Error(`${action} came to the machine`);
       const waited = args as Waited;
       this.asked.push(waited);
+      if (this.fails) return [{ t: 'ack', opId, state: 'accepted' }, { t: 'done', opId, outcome: { state: 'failed', error: { code: 'internal', message: '' } } }];
       const moved = waited.point.name !== this.point.name || waited.point.mark !== this.point.mark;
       const said: WaitedOutcome =
         this.says ?? (this.standing?.yours !== true || this.standing.mark !== waited.standing ? { outcome: 'not-sent', why: 'standing' } : moved ? { outcome: 'not-sent', why: 'moved' } : { outcome: 'sent', messageUuid: ROW });
@@ -88,8 +91,10 @@ class Disk implements IntentStore {
   text = '[]';
   fails = false;
   gate: Promise<void> | null = null;
+  /** The file of the records doesn't read. */
+  partial = false;
   readonly kept: KeptDisk = keptDisk();
-  load = async () => JSON.parse(this.text) as KeptIntent[];
+  load = async () => (this.partial ? [] : (JSON.parse(this.text) as KeptIntent[]));
   save = async (now: () => KeptIntent[]) => {
     const text = JSON.stringify(now());
     if (this.gate !== null) await this.gate;
@@ -114,14 +119,15 @@ class App {
   readonly link = new CutLink();
   readonly said = new Map<string, Intent>();
   readonly page = endableClientRef(`page-${Math.random()}`);
-  readonly session = heldOrgSession(signedInAs('m1'));
+  readonly session: ReturnType<typeof heldOrgSession>;
   readonly stated: StatedSessions;
   readonly kept: Kept;
   readonly book: IntentBook;
   account: Account = 'in';
   #n = 0;
 
-  constructor(readonly machine: Machine, readonly disk: Disk, up = true) {
+  constructor(readonly machine: Machine, readonly disk: Disk, up = true, member = 'm1') {
+    this.session = heldOrgSession(signedInAs(member));
     this.link.peers = [...PEERS];
     if (!up) this.link.set('down');
     const channel = () => this.link.peerCapabilities() !== null;
@@ -207,7 +213,7 @@ async function running({ lane = 'B' as 'A' | 'B' } = {}) {
   machine.lane = lane;
   const disk = new Disk();
   const app = await new App(machine, disk).opened();
-  return { machine, disk, app, reopen: (up = false) => new App(machine, disk, up) };
+  return { machine, disk, app, reopen: (up = false, member?: string) => new App(machine, disk, up, member) };
 }
 /** One message waiting for X, which is away. */
 async function waiting(options: { lane?: 'A' | 'B'; rows?: string[] | null } = {}) {
@@ -361,6 +367,37 @@ describe('X is back (acceptance 4)', () => {
     expect(ids.map((id) => app.stands(id))).toEqual(['landed', MOVED, MOVED]);
   });
 
+  it('three, and nobody can say what became of the first: the others ask all the same, though nothing moved there', async () => {
+    const { app, machine } = await running();
+    app.down();
+    const ids = ['one', 'two', 'three'].map((text) => app.press(text));
+    await pass();
+    for (const [i, id] of ids.entries()) expect(await app.wait(id, ['one', 'two', 'three'][i]!)).toBe(true);
+    machine.fails = true;
+    app.back();
+    await pass(5 * 60_000);
+    expect(machine.asked.map(({ text }) => text)).toEqual(['one']);
+    expect(ids.map((id) => app.said.get(id)?.stands)).toEqual(['unknown', 'asks', 'asks']);
+  });
+
+  it('the connection is another by the time the words were read: nothing goes before X has spoken on that one', async () => {
+    const { app, machine, disk, reopen } = await waiting();
+    app.quit();
+    disk.kept.keychain = 'locked';
+    const next = reopen(true);
+    await pass(10_000);
+    disk.kept.keychain = 'open';
+    let free!: () => void;
+    disk.kept.gate = new Promise((resolve) => (free = resolve));
+    await pass(60_000); // it is being read now, to go
+    next.down();
+    next.link.answers.set('endpoint.stated', () => ({ ok: false, error: { code: 'unavailable' } }));
+    next.back();
+    free();
+    await pass(10_000);
+    expect(machine.asked).toEqual([]);
+  });
+
   it('nothing goes before X has said whose the session is, and what its ledger is called', async () => {
     const { app, machine, id } = await waiting();
     app.link.answers.set('endpoint.stated', () => ({ ok: false, error: { code: 'unavailable' } }));
@@ -483,6 +520,100 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', text: null });
   });
 
+  it('Cancel that neither the record nor the words can take: it says so, and the message waits as before', async () => {
+    const { app, disk, id } = await waiting();
+    disk.fails = disk.kept.stuck = true;
+    expect(await app.cancel(id)).toBe('unsaved');
+    expect(app.said.get(id)).toMatchObject({ stands: 'waits', why: null });
+    disk.fails = disk.kept.stuck = false;
+    expect(await app.cancel(id)).toBe(true);
+    expect(app.stands(id)).toBe(NO_LONGER);
+  });
+
+  it('Cancel that the disk refuses, of words that can’t be read now: they are not deleted unseen', async () => {
+    const { app, disk, reopen, id } = await waiting();
+    app.quit();
+    disk.kept.keychain = 'locked';
+    const next = reopen();
+    await pass(1_000);
+    disk.fails = true;
+    expect(await next.cancel(id)).toBe('unsaved');
+    expect(disk.words).toEqual(['hello']);
+    expect(next.said.get(id)?.stands).toBe('waits');
+  });
+
+  it('it asks, and the disk refused that: no later run sends it by itself', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    machine.says = { outcome: 'not-sent', why: 'moved' };
+    app.back();
+    disk.fails = false;
+    await pass(10);
+    disk.fails = true;
+    await pass(1_000);
+    expect(app.stands(id)).toBe(MOVED);
+    expect(app.book.lost().messages).toBe(1);
+    machine.says = null;
+    disk.fails = false;
+    reopen(true); // the first run died
+    await pass(5 * 60_000);
+    expect(machine.entered).toEqual([]);
+  });
+
+  it('a record the disk refused is written once it takes it', async () => {
+    const { app, disk, id } = await waiting();
+    disk.fails = true;
+    await app.cancel(id);
+    disk.fails = false;
+    await pass(10_000);
+    expect((JSON.parse(disk.text) as KeptIntent[]).find((one) => one.id === id)).toBeUndefined();
+  });
+
+  it('Edit pressed as its record is being written to go: Edit wins, and nothing left', async () => {
+    const { app, machine, disk, id } = await waiting();
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    app.back();
+    await pass(10);
+    expect(app.said.get(id)?.stands).toBe('out');
+    const won = app.edit(id);
+    free();
+    disk.gate = null;
+    await pass(60_000);
+    expect(await won).toBe(true);
+    expect(machine.asked).toEqual([]);
+  });
+
+  it('a quit while the choice is still being written: the words are nowhere yet, so it asks', async () => {
+    const { app, disk } = await running();
+    app.down();
+    const id = app.press();
+    await pass();
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    const won = app.wait(id);
+    await pass(10);
+    expect(app.book.lost().messages).toBe(1);
+    free();
+    expect(await won).toBe(true);
+    expect(app.book.lost().messages).toBe(0);
+  });
+
+  it('one that nobody could speak for, pressed again as the app quits: the next run still says that it may be there', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    machine.fails = true;
+    app.back();
+    await pass(1_000);
+    expect(app.stands(id)).toBe(CANT_SAY);
+    app.book.again(id, app.said.get(id)!.press, Date.now(), null, app.page);
+    app.book.words(id, { draft: 'v1' }); // a write of the whole book
+    await pass(10);
+    app.quit();
+    const next = reopen();
+    await pass(10);
+    expect(next.said.get(id)).toMatchObject({ stands: 'unknown', why: CANT_SAY });
+    expect(disk.words).toEqual(['hello']);
+  });
+
   it('Edit: the words stay on the disk until the box has them, and come back if the window dies first', async () => {
     const { app, machine, disk, reopen, id } = await waiting();
     expect(await app.edit(id)).toBe(true);
@@ -535,6 +666,72 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     expect(JSON.parse(disk.text)).toEqual([]);
     app.back();
     await pass(60_000);
+    expect(machine.asked).toEqual([]);
+  });
+
+  it('another person signs in after its words were deleted: what may have left is known still, and says nothing', async () => {
+    const { app, machine, disk, id } = await waiting();
+    machine.loses = 'coming';
+    app.back();
+    await pass(1_000);
+    app.down();
+    machine.standing = { yours: false, mark: null };
+    app.back();
+    await pass(100);
+    expect(disk.words).toEqual([]);
+    app.session.set(signedInAs('m2'));
+    await pass(10);
+    expect(app.said.get(id)).toMatchObject({ stands: 'out', text: null, doc: null });
+  });
+
+  it('another person is signed in at the start: nothing of it is shown to them, and it is gone', async () => {
+    const { app, disk, reopen, id } = await waiting();
+    app.quit();
+    const next = reopen(false, 'm2');
+    const shown: unknown[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      shown.push(next.said.get(id)?.text ?? null);
+      await pass(1);
+    }
+    expect(new Set(shown)).toEqual(new Set([null]));
+    expect(disk.words).toEqual([]);
+    expect(next.said.has(id)).toBe(false);
+  });
+
+  it('nobody can keep a message on what X said to somebody else', async () => {
+    const { app } = await running();
+    app.down();
+    app.session.set(signedInAs('m2'));
+    const id = app.press();
+    await pass(10);
+    expect(app.said.get(id)?.waitable).toBe(false);
+  });
+
+  it('X ended this Mac’s access to it altogether: the words are off the disk', async () => {
+    const { app, disk, id } = await waiting();
+    app.link.end('removed');
+    await pass(10);
+    expect(disk.words).toEqual([]);
+    expect(app.stands(id)).toBe(STANDING);
+  });
+
+  it('its time ran out while the app was closed: the next run says so, with its words', async () => {
+    const { app, reopen, id } = await waiting();
+    app.quit();
+    await pass(25 * HOUR);
+    const next = reopen();
+    await pass(1_000);
+    expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', why: LATE, text: 'hello' });
+  });
+
+  it('the file of the records doesn’t read: the words are kept, and it is said that nobody knows', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    app.quit();
+    disk.partial = true;
+    const next = reopen(true);
+    await pass(5 * 60_000);
+    expect(next.said.get(id)).toMatchObject({ stands: 'unknown', why: CANT_SAY, text: 'hello', to: TO });
+    expect(disk.words).toEqual(['hello']);
     expect(machine.asked).toEqual([]);
   });
 

@@ -2,13 +2,14 @@
 // no Keychain: its rules of who may have something kept, for suites that run on a fake clock. `disk` outlives a run.
 import type { KeptHeader, KeptStore, KeptStoreDeps } from '../../src/main/keep/sealed-store';
 
-export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean };
-export const keptDisk = (): KeptDisk => ({ files: new Map(), keychain: 'open', refuses: false });
+export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean; /** Nothing can be deleted. */ stuck: boolean; gate: Promise<void> | null };
+export const keptDisk = (): KeptDisk => ({ files: new Map(), keychain: 'open', refuses: false, stuck: false, gate: null });
 
 export const memoryStore =
   (disk: KeptDisk) =>
   (deps: KeptStoreDeps): KeptStore => {
     const remove = (which: (header: KeptHeader) => boolean, told: boolean) => {
+      if (disk.stuck) return false;
       for (const [name, { header }] of [...disk.files]) {
         if (!which(header)) continue;
         disk.files.delete(name);
@@ -27,6 +28,7 @@ export const memoryStore =
         return true;
       },
       async read(address) {
+        if (disk.keychain === 'open') await disk.gate;
         look();
         const file = disk.files.get(nameOf(address));
         return file === undefined ? { is: 'gone' } : disk.keychain !== 'open' ? { is: 'locked' } : { is: 'held', ...file };

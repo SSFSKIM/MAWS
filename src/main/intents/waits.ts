@@ -2,7 +2,7 @@
 // record's own: where its words are kept (../keep/), whether one may wait for a session, and what the machine's answer to
 // one says. The book (./book.ts) decides.
 import { unknownWords } from '@shared/intent/words';
-import { bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { WAITED_SENDS_CAPABILITY, WaitedOutcomeSchema, type WaitedWhy } from '@shared/sessions/waited';
 import type { Kept, KeptHeader } from '../keep';
@@ -42,6 +42,10 @@ export interface Waits {
   /** Forgets those no record names. */
   sweep(ids: ReadonlySet<string>): Promise<void>;
   stands(to: string, under: WaitsUnder): Stands;
+  /** Whether what waits under `binding` is of who is signed in here; null while that isn't known. */
+  mine(binding: string): boolean | null;
+  /** The words that are on the disk, by whose session they are for: what a lost file of the records can be told from. */
+  held(): Promise<{ id: string; to: string; lane: 'A' | 'B'; mark: string; binding: string; at: number }[]>;
   /** Asks its machine about the session on each channel from now on. */
   follow(to: string, lane: 'A' | 'B'): () => void;
   takes(to: string, lane: 'A' | 'B'): Takes;
@@ -65,7 +69,7 @@ export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): W
   let usable = false;
   let askAt = 0;
   kept.onChange(tell);
-  const addressOf = (to: string, id: string, lane: 'A' | 'B') => ({ kind: KIND, ...elsewhere(to)!, lane, id });
+  const keptAt = (to: string, id: string, lane: 'A' | 'B') => ({ kind: KIND, ...elsewhere(to)!, lane, id });
   const mine = (header: KeptHeader) => header.kind === KIND;
   return {
     under(to) {
@@ -92,9 +96,9 @@ export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): W
       if (at === null || rows === null) return null;
       return stated.atLast(at.machine, at.session, (row) => (row === null ? rows.length === 0 : rows.includes(row)));
     },
-    keep: (to, id, { lane, mark, binding }, words) => kept.store.put(addressOf(to, id, lane), { mark, binding }, new TextEncoder().encode(JSON.stringify(words))),
+    keep: (to, id, { lane, mark, binding }, words) => kept.store.put(keptAt(to, id, lane), { mark, binding }, new TextEncoder().encode(JSON.stringify(words))),
     async read(to, id, lane) {
-      const read = await kept.store.read(addressOf(to, id, lane));
+      const read = await kept.store.read(keptAt(to, id, lane));
       if (read.is !== 'held') return read;
       try {
         return { is: 'held', words: JSON.parse(read.value.toString('utf8')) as WaitingWords };
@@ -108,6 +112,8 @@ export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): W
       const at = elsewhere(to);
       return at === null ? 'no' : kept.stands({ ...at, mark, binding });
     },
+    mine: kept.mine,
+    held: async () => (await kept.store.headers()).filter(mine).map(({ id, machine, session, lane, mark, binding, at }) => ({ id, to: addressOf(machine, session), lane, mark, binding, at })),
     follow(to, lane) {
       const at = elsewhere(to);
       return at === null ? () => {} : kept.follow({ ...at, lane });

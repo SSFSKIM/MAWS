@@ -120,11 +120,16 @@ type Rec = {
   point: Point | null;
   /** What its words are kept under; null: they are on no disk. */
   wait: Omit<KeptWait, 'back'> | null;
+  /** What its words were kept under last: whose they are, whatever became of the file. */
+  whose: string | null;
   /** The text that goes, of one with a `wait`; null while its words couldn't be read. */
   goes: string | null;
   waitable: boolean;
-  /** Its words are being kept. */
+  /** What was done with it is being written: a wait that begins, or one that is over. */
   choosing: boolean;
+  /** No sooner are its words asked for again. */
+  readAt: number;
+  reading: boolean;
   /** The window that has its words from Edit, until they are in its box: drawn nowhere meanwhile. */
   boxing: ClientRef | null;
   tries: number;
@@ -158,10 +163,13 @@ const TAKEN_BACK = () => refusal('The message was taken back before it went', 'w
 const LANDED_KEPT = 200;
 /** Between tries of a message whose machine is there and couldn't decide. */
 const TRY_AGAIN_MS = [0, 1_000, 5_000, 15_000, 60_000] as const;
+const WRITE_AGAIN_MS = 5_000;
 /** A `not-sent` one that waited, by its code. */
 const WAITED = 'waited';
-const FRESH = { back: false, point: null, wait: null, goes: null, waitable: false, choosing: false, boxing: null, tries: 0, nextAt: 0, holder: null, run: null, off: null } as const;
+const FRESH = { back: false, point: null, wait: null, whose: null, goes: null, waitable: false, choosing: false, readAt: 0, reading: false, boxing: null, tries: 0, nextAt: 0, holder: null, run: null, off: null } as const;
 
+/** What became of a person's word about a message: `unsaved`, it couldn't be written down, and all is as it was. */
+export type Won = boolean | 'unsaved';
 export type Begun = { id: string; joined: boolean; press: number };
 export type BeginInput = Pick<Rec, 'id' | 'to' | 'pressedAt' | 'conversation' | 'draft' | 'stored' | 'after' | 'files' | 'text' | 'doc'> & { rows?: readonly string[] | null };
 /** What a quit would lose: how many messages, and for how many sessions a window holds words kept nowhere else. */
@@ -180,6 +188,9 @@ export class IntentBook {
   readonly #watched = new Set<string>();
   readonly #settles = new Set<() => void>();
   #stopped = false;
+  /** What the book says now isn't on the disk: the last write failed. */
+  #unsaved = false;
+  #again: ReturnType<typeof setTimeout> | null = null;
   /** By session: what is followed while a message to it may wait, or does. */
   readonly #tended = new Map<string, { asked: boolean; off(): void }>();
   readonly #turning = new Map<string, boolean>();
@@ -187,7 +198,10 @@ export class IntentBook {
 
   constructor(private readonly deps: BookDeps) {
     const { waits } = deps;
-    waits?.onChange(() => [...this.#tended.keys()].forEach((to) => this.#turn(to)));
+    waits?.onChange(() => {
+      for (const rec of [...this.#recs.values()]) if (rec.wait !== null) void this.#read(rec);
+      [...this.#tended.keys()].forEach((to) => this.#turn(to));
+    });
     waits?.onLost((id) => this.#lostWords(id));
     waits?.onCleared(() => this.#othersNow());
   }
@@ -196,7 +210,7 @@ export class IntentBook {
   async start(): Promise<void> {
     const left = (await this.deps.store.load()).map((kept): Rec => {
       const { back = false, ...wait } = 'wait' in kept ? kept.wait : { back: false };
-      return { ...kept, press: 1, files: false, asking: false, hold: null, code: kept.stands === 'not-sent' ? WAITED : null, text: null, doc: null, stored: kept.draft !== null, seen: false, ...FRESH, back, wait: 'until' in wait ? wait : null };
+      return { ...kept, press: 1, files: false, asking: false, hold: null, code: kept.stands === 'not-sent' ? WAITED : null, text: null, doc: null, stored: kept.draft !== null, seen: false, ...FRESH, back, ...('until' in wait && { wait, whose: wait.binding }) };
     });
     for (const rec of left) this.#recs.set(rec.id, rec); // all of them, before the first end of one is written: a write is of the whole book
     for (const rec of left) {
@@ -206,15 +220,35 @@ export class IntentBook {
     }
     const { waits } = this.deps;
     if (waits === undefined) return;
-    void waits.sweep(new Set(this.#recs.keys())).catch((error: Error) => this.deps.log(`words no message has any more could not be deleted: ${error.message}`));
+    if (this.deps.store.partial === true) await this.#found(waits);
+    else void waits.sweep(new Set(this.#recs.keys())).catch((error: Error) => this.deps.log(`words no message has any more could not be deleted: ${error.message}`));
+    left.splice(0, left.length, ...this.#recs.values());
     for (const rec of left) if (rec.wait !== null) void this.#read(rec);
     for (const to of new Set(left.map((rec) => rec.to))) this.#tend(to);
+  }
+
+  /** Their records were lost, and the words are here: whether any of them left, nobody can say. */
+  async #found(waits: Waits): Promise<void> {
+    const held = await waits.held().catch(() => []);
+    for (const { id, to, lane, at, ...under } of held) {
+      if (this.#recs.has(id)) continue;
+      const { machine } = this.deps.way(to);
+      const rec: Rec = {
+        id, to, kind: 'message', machine, pressedAt: at, stands: 'unknown', asking: false, hold: null, why: unknownWords(machine), code: null, press: 1, hidden: false, after: false, less: false, files: false, doubt: true,
+        text: null, doc: null, draft: null, stored: false, conversation: null, named: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null, attempt: null,
+        ...FRESH, wait: { until: at, lane, ...under, point: null }, whose: under.binding,
+      };
+      this.#recs.set(id, rec);
+      this.#say(rec);
+    }
+    if (held.length > 0) this.#saveSoon(true);
   }
 
   /** This process ends: nothing it is told from here (each link's close) is a message's fate. */
   stop(): void {
     this.#stopped = true;
     if (this.#clock !== null) clearTimeout(this.#clock);
+    if (this.#again !== null) clearTimeout(this.#again);
     for (const { off } of this.#tended.values()) off();
     this.#tended.clear();
     for (const rec of this.#recs.values()) this.#unwatch(rec);
@@ -248,7 +282,7 @@ export class IntentBook {
   /** `Send again`, in `conversation`: a new press of the record, this window's to send. `press` is the one its line shows: another window's may have come since. The same press again (a lost answer's) is told so. */
   again(id: string, press: number, pressedAt: number, conversation: string | null, client: ClientRef, rows: readonly string[] | null = null): { won: boolean; press: number } {
     const rec = this.#recs.get(id);
-    if (rec === undefined || rec.press !== press || (rec.stands !== 'not-sent' && rec.stands !== 'unknown' && rec.stands !== 'asks') || rec.text === null || rec.hidden || rec.boxing !== null) return { won: false, press: rec?.press ?? 0 };
+    if (rec === undefined || rec.press !== press || (rec.stands !== 'not-sent' && rec.stands !== 'unknown' && rec.stands !== 'asks') || rec.text === null || rec.hidden || rec.boxing !== null || rec.choosing) return { won: false, press: rec?.press ?? 0 };
     rec.doubt ||= rec.stands === 'unknown';
     Object.assign(rec, { stands: 'ready', press: rec.press + 1, pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation, named: this.deps.way(rec.to).named(), back: false, waitable: false, point: this.deps.waits?.point(rec.to, rows) ?? null } satisfies Partial<Rec>);
     this.#held(rec, client);
@@ -372,10 +406,10 @@ export class IntentBook {
 
   // ---- What ends it ------------------------------------------------------------------------------------------------------
 
-  async cancel(id: string, press: number): Promise<boolean> {
+  async cancel(id: string, press: number): Promise<Won> {
     const rec = this.#recs.get(id);
-    if (rec === undefined || rec.press !== press || rec.boxing !== null) return false;
-    if (waited(rec)) return rec.stands !== 'asks' && this.#disarm(rec, NO_LONGER_WORDS(rec.machine ?? ''), false);
+    if (rec === undefined || rec.press !== press || rec.boxing !== null || rec.choosing) return false;
+    if (waited(rec)) return rec.stands !== 'asks' && this.#disarm(rec, NO_LONGER_WORDS(rec.machine ?? ''));
     if (rec.stands !== 'ready' && rec.stands !== 'out') return false;
     if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return false;
     this.#never(rec, null, null);
@@ -407,14 +441,15 @@ export class IntentBook {
    * Edit: its words are a window's to change, and it ends. Dismiss: it is drawn no more, and ends once its terminal has said
    * what became of it and the draft that holds its words is gone: until then that draft is no one's to show or send.
    */
-  async close(id: string, press: number, as: 'edit' | 'dismiss', client: ClientRef): Promise<boolean> {
+  async close(id: string, press: number, as: 'edit' | 'dismiss', client: ClientRef): Promise<Won> {
     const rec = this.#recs.get(id);
-    if (rec === undefined || rec.press !== press || rec.hidden || rec.boxing !== null) return false;
+    if (rec === undefined || rec.press !== press || rec.hidden || rec.boxing !== null || rec.choosing) return false;
     const { stands } = rec;
-    if (stands !== 'not-sent' && stands !== 'unknown' && stands !== 'waits' && stands !== 'asks' && !(stands === 'taken' && as === 'dismiss')) return false;
+    if (stands !== 'not-sent' && stands !== 'unknown' && !waited(rec) && !(stands === 'taken' && as === 'dismiss')) return false;
     if (waited(rec)) {
-      const was = this.#disarm(rec, rec.why ?? NO_LONGER_WORDS(rec.machine ?? ''), false);
-      if (!(await was) || this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.boxing !== null) return false;
+      const won = await this.#disarm(rec, rec.why ?? NO_LONGER_WORDS(rec.machine ?? ''));
+      if (won !== true) return won;
+      if (this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.boxing !== null) return false;
     }
     if (as === 'edit' && rec.wait !== null) {
       rec.boxing = client;
@@ -480,12 +515,12 @@ export class IntentBook {
     switch (fate.is) {
       case 'landed':
         if (rec.kind !== 'message') return this.#drop(rec);
+        this.#wentBefore(rec);
         this.#stand(rec, { stands: 'landed', messageUuid: fate.messageUuid, queueId: fate.queueId, asking: false, hold: null, why: null, code: null, doubt: false });
         // a waited send says so only of one that is in the conversation
         if (attemptedWaiting(rec)) this.#forget(rec);
         this.#saveSoon(false);
-        this.#thin();
-        return this.#wentBefore(rec);
+        return this.#thin();
       case 'taken':
         if (fate.key !== undefined && rec.attempt !== null) rec.attempt = { ...rec.attempt, key: fate.key };
         this.#stand(rec, { stands: 'taken', asking: false, hold: fate.hold ?? null, why: null });
@@ -495,8 +530,8 @@ export class IntentBook {
         return this.#never(rec, fate.why, fate.code);
       case 'unknown':
         if (fate.key !== undefined && rec.attempt !== null) rec.attempt = { ...rec.attempt, key: fate.key };
-        this.#end(rec, 'unknown', fate.why, null);
         this.#wentBefore(rec);
+        this.#end(rec, 'unknown', fate.why, null);
         return this.#follow(rec);
       case 'waited':
         return this.#cameBack(rec, fate.why);
@@ -549,47 +584,69 @@ export class IntentBook {
     if (waits === undefined || rec === undefined || rec.press !== press || rec.choosing || !this.#mayWait(rec) || !plainWaitedText(goes)) return false;
     const under = waits.under(rec.to)!;
     const until = this.deps.now() + WAITS_MS;
-    rec.choosing = true;
+    Object.assign(rec, { choosing: true, whose: under.binding });
     const kept = await waits.keep(rec.to, id, under, { text: rec.text!, doc: rec.doc ?? null, goes }).catch(() => false);
-    rec.choosing = false;
     if (this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.hidden || rec.boxing !== null) {
+      rec.choosing = false;
       if (rec.wait === null) void this.#off(id); // something else was done with it meanwhile
       return false;
     }
     const before = { stands: rec.stands, code: rec.code, back: false, why: UNKEPT_WORDS };
-    if (!kept) return (this.#stand(rec, before), false);
+    if (!kept || waits.stands(rec.to, under) === 'no') {
+      rec.choosing = false;
+      if (rec.wait === null) void this.#off(id);
+      return (this.#stand(rec, before), false);
+    }
     Object.assign(rec, { wait: { until, ...under, point: rec.point }, goes, stands: 'waits', why: null, code: null, back: false, waitable: false, attempt: null, run: null, tries: 0, nextAt: 0 } satisfies Partial<Rec>);
     const { wait } = rec;
     try {
       await this.#save(true); // said only once it is there
     } catch (error) {
       this.deps.log(`a message to ${rec.to} could not be written down, so it does not wait: ${(error as Error).message}`);
+      rec.choosing = false;
       if (rec.wait === wait) {
         this.#forget(rec);
         this.#stand(rec, before);
       }
       return false;
     }
+    rec.choosing = false;
     if (rec.wait !== wait || !waited(rec)) return false;
     this.#stand(rec, {});
     return true;
   }
 
-  /** It waits no more, by a person's word: false where it had gone out. True once that is on the disk, so that no later run sends it. */
-  async #disarm(rec: Rec, why: string, back: boolean): Promise<boolean> {
+  /**
+   * It waits no more, by a person's word: said once no later run can send it, for that is on the disk, or its words are off
+   * it. Meanwhile nothing sends it. False where it had gone out.
+   */
+  async #disarm(rec: Rec, why: string): Promise<Won> {
     if (rec.run !== null && !rec.run.take()) return false;
     if (rec.run === null && rec.stands === 'out') return false; // of an earlier run: it is being asked about
-    if (rec.wait !== null) rec.wait = { ...rec.wait, point: null };
-    this.#stand(rec, { stands: 'not-sent', why, code: WAITED, back, attempt: null, run: null, asking: false });
+    const { wait } = rec;
+    const was = { stands: rec.stands === 'out' ? 'waits' : rec.stands, why: rec.why, code: rec.code, back: rec.back, wait, attempt: null, run: null, asking: false } satisfies Partial<Rec>;
+    Object.assign(rec, { ...was, stands: 'not-sent', why, code: WAITED, back: false, wait: wait && { ...wait, point: null }, choosing: true } satisfies Partial<Rec>);
+    const written = await this.#unarmed(rec);
+    rec.choosing = false;
+    if (this.#recs.get(rec.id) !== rec) return written;
+    if (written || rec.wait === null) return this.#stand(rec, {}), true;
+    this.#stand(rec, was);
+    return 'unsaved';
+  }
+
+  /** True once no later run can send it by itself. Where that can't be written, its words go off the disk instead, if they are here. */
+  async #unarmed(rec: Rec): Promise<boolean> {
     try {
       await this.#save(true);
+      return true;
     } catch (error) {
       this.deps.log(`that a message to ${rec.to} waits no more could not be written down: ${(error as Error).message}`);
-      // without its words nothing of it can go; they are here, and a quit asks about them
-      rec.wait = null;
-      await this.#off(rec.id);
+      this.#writeAgain();
+      if (rec.wait === null) return true;
+      if (rec.goes === null || !(await this.#off(rec.id))) return false;
+      rec.wait = null; // a quit asks about it
+      return true;
     }
-    return true;
   }
 
   /** What its machine said to a message that waited. */
@@ -616,16 +673,16 @@ export class IntentBook {
   #asks(rec: Rec, why: string): void {
     if (rec.wait !== null) rec.wait = { ...rec.wait, point: null };
     this.#stand(rec, { stands: 'asks', why, back: true, attempt: null, run: null, asking: false });
-    this.#saveSoon(true);
+    void this.#unarmed(rec);
   }
 
   #tooLate(rec: Rec): void {
     if (rec.wait !== null) rec.wait = { ...rec.wait, point: null };
     this.#stand(rec, { stands: 'not-sent', why: LATE_WORDS(rec.machine ?? ''), code: WAITED, back: true, attempt: null, run: null, asking: false });
-    this.#saveSoon(true);
+    void this.#unarmed(rec);
   }
 
-  /** A message that waited has gone, or may have: the conversation has moved on for those behind it. */
+  /** A message that waited has gone, or may have: the conversation has moved on for those behind it. Before it is over itself, or the next would go. */
   #wentBefore(rec: Rec): void {
     if (!attemptedWaiting(rec)) return;
     for (const other of [...this.#recs.values()]) if (other !== rec && other.to === rec.to && other.stands === 'waits' && (other.run === null || other.run.take())) this.#asks(other, MOVED_WORDS);
@@ -696,8 +753,8 @@ export class IntentBook {
     if (next === undefined) return;
     const takes = waits.takes(to, next.wait!.lane);
     if (takes === 'not-yet') return;
-    const first = all.find((rec) => waited(rec) || rec.back)!; // the oldest that isn't decided
-    if (first.stands === 'out' || first.run !== null) return;
+    const first = all.find((rec) => waited(rec) || rec.back || (rec.choosing && rec.wait !== null))!; // the oldest that isn't decided
+    if (first.stands === 'out' || first.run !== null || first.choosing) return;
     if (takes === 'asks' || first !== next || next.wait!.point === null) {
       for (const rec of waiting) this.#asks(rec, BACK_WORDS(rec.machine ?? ''));
       return;
@@ -714,11 +771,12 @@ export class IntentBook {
     const point = wait!.point;
     // nothing awaited between the look and the act: from there `take` decides
     if (run.over || rec.wait !== wait || rec.run !== run) return;
-    if (goes === null || point === null || way.sendWaited === undefined) {
+    const takes = () => this.deps.waits!.takes(rec.to, wait!.lane) === 'sends'; // of the channel there is by now
+    if (goes === null || point === null || way.sendWaited === undefined || !takes()) {
       Object.assign(rec, { run: null, nextAt: this.deps.now() + TRY_AGAIN_MS.at(-1)! });
       return this.#arm();
     }
-    const open = () => !run.over && rec.wait === wait && this.deps.now() < wait!.until && this.deps.waits!.stands(rec.to, wait!) === 'yes';
+    const open = () => !run.over && rec.wait === wait && this.deps.now() < wait!.until && this.deps.waits!.stands(rec.to, wait!) === 'yes' && takes();
     let fate: Fate;
     try {
       fate = await way.sendWaited(
@@ -740,11 +798,16 @@ export class IntentBook {
     this.#fate(rec, fate);
   }
 
-  /** Its words, off the disk. */
+  /** Its words, off the disk: once they are known to be the person's who is signed in here. */
   async #read(rec: Rec): Promise<void> {
     const { wait } = rec;
-    const read = await this.deps.waits!.read(rec.to, rec.id, wait!.lane).catch(() => ({ is: 'locked' }) as const);
-    if (this.#recs.get(rec.id) !== rec || rec.wait !== wait || rec.goes !== null || read.is === 'locked') return;
+    if (wait === null || rec.goes !== null || rec.reading || this.deps.now() < rec.readAt || this.deps.waits!.mine(wait.binding) !== true) return;
+    rec.reading = true;
+    const read = await this.deps.waits!.read(rec.to, rec.id, wait.lane).catch(() => ({ is: 'locked' }) as const);
+    rec.reading = false;
+    // whatever was decided of it meanwhile, these are its words while they are kept under the same
+    if (this.#recs.get(rec.id) !== rec || rec.wait === null || rec.wait.binding !== wait.binding || rec.wait.mark !== wait.mark || rec.goes !== null) return;
+    if (read.is === 'locked') return void (rec.readAt = this.deps.now() + TRY_AGAIN_MS.at(-1)!);
     if (read.is === 'gone') return this.#lostWords(rec.id);
     const { text, doc, goes } = read.words;
     Object.assign(rec, { goes, text: rec.text ?? text, doc: rec.doc ?? doc });
@@ -755,6 +818,7 @@ export class IntentBook {
   #lostWords(id: string): void {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.wait === null) return;
+    if (this.deps.waits!.mine(rec.wait.binding) === false) return this.#notTheirs(rec);
     const why = rec.text === null || this.deps.waits!.stands(rec.to, rec.wait) !== 'no' ? UNREADABLE_WORDS : STANDING_WORDS;
     const waiting = rec.stands === 'waits' || rec.stands === 'asks';
     if (waiting && rec.run !== null && !rec.run.take()) return; // it stands `out` in a moment
@@ -763,17 +827,19 @@ export class IntentBook {
     this.#saveSoon(true);
   }
 
-  /** Somebody else is signed in here, or nobody: nothing a waiting message said is theirs. What may have left is known still, without its words. */
+  /** Somebody else is signed in here, or nobody: nothing a message that waited says is theirs, wherever its words are by now. */
   #othersNow(): void {
-    for (const rec of [...this.#recs.values()]) {
-      if (rec.wait === null && !rec.back) continue;
-      rec.wait = null;
-      const taken = rec.run?.take() ?? false;
-      if (taken || rec.stands === 'waits' || rec.stands === 'asks' || rec.stands === 'not-sent' || rec.stands === 'ready') this.#drop(rec);
-      else {
-        Object.assign(rec, { text: null, doc: null, goes: null, back: false });
-        this.#say(rec);
-      }
+    for (const rec of [...this.#recs.values()]) if (rec.whose !== null) this.#notTheirs(rec);
+  }
+
+  /** What may have left is known still, without its words. */
+  #notTheirs(rec: Rec): void {
+    Object.assign(rec, { wait: null, whose: null });
+    const taken = rec.run?.take() ?? false;
+    if (taken || rec.stands === 'waits' || rec.stands === 'asks' || rec.stands === 'not-sent' || rec.stands === 'ready') this.#drop(rec);
+    else {
+      Object.assign(rec, { text: null, doc: null, goes: null, back: false });
+      this.#say(rec);
     }
     this.#saveSoon(true);
   }
@@ -783,8 +849,10 @@ export class IntentBook {
     rec.wait = null;
     void this.#off(rec.id);
   }
-  async #off(id: string): Promise<void> {
-    if (!(await this.deps.waits?.forget(id).catch(() => false))) this.deps.log('the words of a message could not be deleted'); // the next start's sweep does
+  async #off(id: string): Promise<boolean> {
+    const gone = (await this.deps.waits?.forget(id).catch(() => false)) ?? false;
+    if (!gone) this.deps.log('the words of a message could not be deleted'); // the next start's sweep does
+    return gone;
   }
 
   /** Wakes at the next end of a wait, or the next try. */
@@ -949,7 +1017,7 @@ export class IntentBook {
 
   /** What a quit now would lose of a person's words: each message its session is not known to have, and no stored draft holds. A terminal that has one may still refuse it. */
   lost(): Unkept {
-    const messages = [...this.#recs.values()].filter((rec) => rec.kind === 'message' && rec.text !== null && !rec.stored && !rec.hidden && rec.stands !== 'landed' && rec.wait === null).length;
+    const messages = [...this.#recs.values()].filter((rec) => rec.kind === 'message' && rec.text !== null && !rec.stored && !rec.hidden && rec.stands !== 'landed' && (rec.wait === null || rec.choosing || this.#unsaved)).length;
     return { messages, drafts: new Set([...this.#unkept.values()].flatMap((held) => [...held])).size };
   }
 
@@ -977,10 +1045,27 @@ export class IntentBook {
   }
 
   #save(sync: boolean): Promise<void> {
-    return this.deps.store.save(() => [...this.#recs.values()].filter(onDisk).map(kept), sync);
+    return this.deps.store
+      .save(() => [...this.#recs.values()].filter(onDisk).map(kept), sync)
+      .then(() => void (this.#unsaved = false), (error: unknown) => {
+        this.#unsaved = true;
+        throw error;
+      });
   }
   #saveSoon(sync: boolean): void {
-    void this.#save(sync).catch((error: Error) => this.deps.log(`the record of a message could not be written: ${error.message}`));
+    void this.#save(sync).catch((error: Error) => {
+      this.deps.log(`the record of a message could not be written: ${error.message}`);
+      this.#writeAgain();
+    });
+  }
+  /** Until the disk has what the book says. */
+  #writeAgain(): void {
+    if (this.#again !== null || this.#stopped) return;
+    this.#again = setTimeout(() => {
+      this.#again = null;
+      if (this.#unsaved) this.#saveSoon(true);
+    }, WRITE_AGAIN_MS);
+    this.#again.unref?.();
   }
 
   /** `landed` ones no window looks for (a reply to a session never opened) are let go, oldest first. */
@@ -1005,8 +1090,8 @@ function kept(rec: Rec): KeptIntent {
   const { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, less, why, messageUuid, queueId, request, appearance, lane, attempt, wait } = rec;
   if (wait !== null) {
     // a press of this run's that didn't leave is over with it
-    const press = rec.stands === 'ready' ? ({ stands: 'not-sent', why: QUIT_WORDS } as const) : { stands: rec.stands, why };
-    return { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, less, messageUuid, queueId, request, appearance, lane, attempt, ...press, wait: { ...wait, back: rec.back || rec.stands === 'ready' } };
+    const press = rec.stands !== 'ready' ? { stands: rec.stands, why } : rec.doubt ? ({ stands: 'unknown', why: unknownWords(machine) } as const) : ({ stands: 'not-sent', why: QUIT_WORDS } as const);
+    return { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, less, messageUuid, queueId, request, appearance, lane, attempt, ...press, wait: { ...wait, back: rec.back || (rec.stands === 'ready' && !rec.doubt) } };
   }
   const stands = rec.stands === 'ready' || rec.stands === 'not-sent' || rec.stands === 'waits' || rec.stands === 'asks' ? 'unknown' : rec.stands;
   return { id, kind, to, machine, pressedAt, stands, conversation, named, draft, doubt, hidden, after, less, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, appearance, lane, attempt };

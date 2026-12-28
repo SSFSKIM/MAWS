@@ -78,6 +78,8 @@ const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wa
 
 export interface IntentStore {
   load(): Promise<KeptIntent[]>;
+  /** Whether `load` found that records are missing: the file, or one of a message that waits, didn't read. */
+  readonly partial?: boolean;
   /** What `now` says as the write begins; rejected where it could not be written. */
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
 }
@@ -103,6 +105,12 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   let waiting: Waiter[] = [];
   let latest: (() => KeptIntent[]) | null = null;
   let writing = false;
+  let partial = false;
+  const aside = async () => {
+    partial = true;
+    log(`${path} does not read as a file of this app's: set aside`);
+    await rename(path, `${path}.unread`).catch(() => {});
+  };
 
   async function write(text: string, sync: boolean): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -143,12 +151,18 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   }
 
   return {
+    get partial() {
+      return partial;
+    },
     async load() {
       let text: string;
       try {
         text = await readFile(path, 'utf8');
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${path} does not read: ${(error as Error).message}`);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          log(`${path} does not read: ${(error as Error).message}`);
+          await aside();
+        }
         return [];
       }
       try {
@@ -158,13 +172,15 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
           for (const one of list) {
             const read = schema.safeParse(one);
             if (read.success) kept.set(read.data.id, read.data);
-            else log('a record of a message does not read, and is let go');
+            else {
+              log('a record of a message does not read, and is let go');
+              partial ||= list === file.waiting;
+            }
           }
         }
         return [...kept.values()];
       } catch {
-        log(`${path} is no file of this app's: set aside`);
-        await rename(path, `${path}.unread`).catch(() => {});
+        await aside();
         return [];
       }
     },

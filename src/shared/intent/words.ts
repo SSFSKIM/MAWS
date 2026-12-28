@@ -28,6 +28,7 @@ export const STANDING_WORDS = notSentWords('who can use this session has changed
 export const NO_LONGER_WORDS = (machine: string): string => notSentWords(`it no longer waits for ${machine}`);
 export const UNREADABLE_WORDS = notSentWords('its words can’t be read any more');
 export const QUIT_WORDS = notSentWords('MAWS quit before it went');
+export const STILL_WAITS_WORDS = 'This Mac couldn’t save that, so the message still waits';
 export const UNKEPT_WORDS = notSentWords('this Mac couldn’t keep it');
 /** `at`, a time of today or tomorrow, as `now` calls it. */
 const soonWords = (at: number, now: number): string => {

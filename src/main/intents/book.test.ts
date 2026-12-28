@@ -372,9 +372,14 @@ describe('the file', () => {
     const root = dir();
     const path = join(root, 'intents.json');
     writeFileSync(path, JSON.stringify({ version: 1, intents: [{ id: 'old' }, one] }));
-    expect(await intentStore(path, () => {}).load()).toEqual([one]);
+    const whole = intentStore(path, () => {});
+    expect([await whole.load(), whole.partial]).toEqual([[one], false]);
+    writeFileSync(path, JSON.stringify({ version: 1, intents: [one], waiting: [{ id: 'a wait of another shape' }] }));
+    const other = intentStore(path, () => {});
+    expect([await other.load(), other.partial], 'whose words are still in the store').toEqual([[one], true]);
     writeFileSync(path, '{"version":1,"int');
-    expect(await intentStore(path, () => {}).load()).toEqual([]);
+    const none = intentStore(path, () => {});
+    expect([await none.load(), none.partial]).toEqual([[], true]);
     expect(readFileSync(`${path}.unread`, 'utf8')).toContain('"int');
     rmSync(root, { recursive: true });
   });

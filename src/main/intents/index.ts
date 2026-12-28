@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { MachineRef } from '@shared/machine/ref';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { MainHandler } from '../ipc/router';
-import { IntentBook } from './book';
+import { STILL_WAITS_WORDS } from '@shared/intent/words';
+import { IntentBook, type Won } from './book';
 import { intentStore } from './store';
 import { messagesKept, type WaitsDeps } from './waits';
 import { LedgerNames, wayTo, type LocalWayDeps, type RemoteWayDeps } from './ways';
@@ -48,14 +49,15 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   // a press waits for what the last run left: a draft it names may be one of those messages'
   const ready = book.start().catch((error: Error) => deps.log(`the last run's messages could not be read: ${error.message}`));
   const { register } = deps;
+  const told = (won: Won) => (won === 'unsaved' ? { won: false, why: STILL_WAITS_WORDS } : { won });
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
-  register('intent.cancel', async ({ id, press }) => ({ won: await book.cancel(id, press) }));
+  register('intent.cancel', async ({ id, press }) => told(await book.cancel(id, press)));
   register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
   register('intent.again', ({ id, press, pressedAt, conversation, rows }, { client }) => book.again(id, press, pressedAt, conversation, client, rows));
   register('intent.wait', async ({ id, press, goes }) => ({ won: await book.wait(id, press, goes) }));
-  register('intent.close', async ({ id, press, as }, { client }) => ({ won: await book.close(id, press, as, client) }));
+  register('intent.close', async ({ id, press, as }, { client }) => told(await book.close(id, press, as, client)));
   register('intent.boxed', ({ id }) => book.boxed(id));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));

@@ -84,8 +84,9 @@ export const commands = {
   'intent.start': { input: z.strictObject(given), output: z.strictObject({ started: z.boolean() }), owner: 'main' },
   // The message, as the command it is; answers that command's own result at its end, however late. The record says the rest.
   'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown() }), output: CommandResultEnvelopeSchema, owner: 'main' },
-  // False: it had already gone out. One that `waits` is not taken back but stays, `not-sent`, with its words.
-  'intent.cancel': { input: z.strictObject(given), output: z.strictObject({ won: z.boolean() }), owner: 'main' },
+  // False: it had already gone out; or, with `why`, this Mac couldn't write that down, and the message goes on waiting. One
+  // that `waits` is not taken back but stays, `not-sent`, with its words.
+  'intent.cancel': { input: z.strictObject(given), output: z.strictObject({ won: z.boolean(), why: z.string().optional() }), owner: 'main' },
   // The window ends one it did not hand over: `back`, its words are where they were pressed and nothing is left to say;
   // `landed`, all of it was files, which are in; `not-sent` and `unknown` with `why`, the whole sentence. A
   // `not-sent` one takes another sentence this way too.
@@ -96,8 +97,8 @@ export const commands = {
   'intent.wait': { input: z.strictObject({ ...given, goes: z.string().min(1) }), output: z.strictObject({ won: z.boolean() }), owner: 'main' },
   // Edit and Dismiss, of a `not-sent`, `unknown`, `waits` or `asks` one, and Dismiss of a `taken` one; the first taker's. Edit ends it. Dismiss hides it
   // (`hidden`), and it ends once nothing is left to hear of it and its draft is cleared. One whose words are on this Mac's
-  // disk stays there, drawn nowhere, until the window that won its Edit has them in its box (`intent.boxed`).
-  'intent.close': { input: z.strictObject({ ...given, as: z.enum(['edit', 'dismiss']) }), output: z.strictObject({ won: z.boolean() }), owner: 'main' },
+  // disk stays there, drawn nowhere, until the window that won its Edit has them in its box (`intent.boxed`). `why` as Cancel's.
+  'intent.close': { input: z.strictObject({ ...given, as: z.enum(['edit', 'dismiss']) }), output: z.strictObject({ won: z.boolean(), why: z.string().optional() }), owner: 'main' },
   'intent.boxed': { input: one, output: z.void(), owner: 'main' },
   // A window has a `landed` one in the conversation or the queue, or its current view says there is no row to come.
   'intent.seen': { input: one, output: z.void(), owner: 'main' },
