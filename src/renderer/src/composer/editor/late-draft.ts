@@ -69,7 +69,7 @@ export function forgetWords(which: (id: AppSessionId) => boolean): void {
 }
 
 /** A stored draft that is a take-back's stage: the take-back's to settle, never a draft to load. */
-export const isStage = (draft: Draft | null): draft is Draft => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
+export const isStage = (draft: Draft | null): boolean => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
 
 function readerOf(id: AppSessionId, port: Port): Reader {
   const reader = readers.get(id) ?? { port, boxes: new Set(), left: null, back: [], newest: null, timer: null };
