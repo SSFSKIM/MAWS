@@ -82,7 +82,7 @@ It waits, and as a channel to X stands it `asks`: "X is back. Send this now?". S
 
 `<userData>/kept/`: one file for each kept thing, and `key`. Each file: a plain header (kind, machine, session, the standing's mark, the binding below, size, time) and AES-256-GCM over the words with a random key of the store's; the header is authenticated with it. `key` is that random key, sealed by Electron's `safeStorage`, whose own key is in the login Keychain. The directory is kept out of Time Machine.
 
-The *binding* is two digests: of the person (the org, the member, this Mac's device), and of X with its keys now, as the org's state names them, or as the certificates in force do for a machine the state doesn't name. What X stated counts only under the binding it was said under: the same name with another key starts from nothing.
+The *binding* is two digests: of the person (the org, the member, this Mac's device), and of X with its keys now, as the org's state names them, or as the certificates in force do for a machine the state doesn't name. What X stated counts only under the binding there was as it said it: another person, or the same name with another key, starts from nothing. Where certificates have a say in X's key it is checked first, and checked again as the next delegation ends.
 
 | Change | What happens |
 |---|---|
