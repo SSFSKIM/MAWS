@@ -45,7 +45,7 @@ import { CHANNEL_HEADER_BYTES, RL1_MESSAGE_LIMIT } from './relay.ts';
 import { SIGNING_DOMAINS, type DeviceClass, type RootTransition, type Signed, type SignedOrgState } from './types.ts';
 
 /** Each landing that adds a capability moves the minor (P5 O7, Constraints); a peer checks the capability, never the minor. */
-export const RL2_PROTOCOL = { major: 1, minor: 26 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW6's `rl2.ledger-names`; 24: RW7's `rl2.paced`; 25: RW5's `rl2.light-opening`; 26: RW6's `rl2.stated`
+export const RL2_PROTOCOL = { major: 1, minor: 27 } as const; // 16: the UX wave's U4b, `rl2.send-now`; 17: the UX wave's U5b-2, `rl2.git-reads`; 18: the UX wave's U6f, `rl2.outside-files` (a stand-in one above the tree's); 19: the question sheet's C6.1, `rl2.sheet`; 20: its C6.3, `rl2.sheet-cards`; 21: the hosted store's H8, `rl2.store-task` and `rl2.store-question`; 22: RW4's `rl2.ready-mark`; 23: RW6's `rl2.ledger-names`; 24: RW7's `rl2.paced`; 25: RW5's `rl2.light-opening`; 26: RW6's `rl2.stated`; 27: RW6's `rl2.waited-sends`
 /** The most an `h2` or `h3` message is, on both carriers: an RL1 message less the multiplex header. */
 export const HANDSHAKE_PAGE_BYTES = RL1_MESSAGE_LIMIT - CHANNEL_HEADER_BYTES;
 /** The most an `h1` is. */

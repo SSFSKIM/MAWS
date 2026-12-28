@@ -78,6 +78,7 @@ export interface EndpointServices {
    * P5 O7 M8: whether the engine host's welcome on `mawsd`'s link lists `capability` now; false while no link is up.
    * The endpoint sends a remote device a command whose meaning a newer host changed only to a host that lists it.
    */
+  wakeWaited?: import('@shared/host/op-waited').WakeWaited;
   engineHostLists(capability: string): boolean;
   /**
    * P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the project channel's journal in

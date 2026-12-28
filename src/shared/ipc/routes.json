@@ -366,6 +366,7 @@
   "session.rewind",
   "session.rewindFiles",
   "session.send",
+  "session.send.waited",
   "session.setCwd",
   "session.setEffort",
   "session.setKeep",

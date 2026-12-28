@@ -167,6 +167,7 @@ export async function launchOnHost(s: Setup, phase: SetupPhase, input: Omit<Comm
   const sent = await hostLaunchOf(s, input.spec);
   if ('refused' in sent) throw new SetupFailure(phase, sent.refused);
   const adoption = adopt && sent.key !== null && (await s.hostLists(ENGINE_PRESTART_CAPABILITY)) ? { adopt: { key: sent.key } } : {};
+  if (s.beforeWake) (await s.beforeWake())();
   const answer = await hostCall(s.dispatch, 'session.launch', { ...input, spec: sent.spec, ...adoption });
   if (answer.status === 'launching') s.sessions.setRoute(input.spec.appSessionId, readRoute(input.spec));
   return answer;

@@ -121,7 +121,7 @@ export async function runResume(
     }
     if (end.kind === 'timeout') throw new WatchdogFailure();
     if (end.kind === 'exited') throw exitFailure(end.errors);
-    await s.rewinds.replay(appSessionId, previousLaunchId!); // P5 O3-D M4 (D18): a rewind the last launch may have lost, before any input
+    if (!s.beforeWake) await s.rewinds.replay(appSessionId, previousLaunchId!); // P5 O3-D M4 (D18): a rewind the last launch may have lost, before any input
     let firstTurn: 'sent' | 'queued' | 'none' = 'none';
     if (input.message !== null) {
       // P5 O3-D M4: a later act, through the note's act, so a queued answer or a rewind forwarded meanwhile keeps the note

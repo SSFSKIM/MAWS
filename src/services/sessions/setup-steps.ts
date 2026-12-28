@@ -26,6 +26,7 @@ import type { SheetRecordRead } from '@shared/sheet/model'; // the question shee
 
 // The service's dependencies, resolved (the engine's environment in hand).
 export interface Setup {
+  beforeWake?: () => Promise<() => void>; // only a waited message: the last check in each launch step
   sessions: SessionStore;
   sideThreads: SideThreadStore | null; // E3: the side-thread rows (null where the service runs without them)
   dispatch: HostDispatch;

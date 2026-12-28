@@ -286,6 +286,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
     case 'endpoint.listings':
     case 'record.policy':
       return {};
+    case 'endpoint.stated':
+      return { sessions: [{ lane: 'B', id: appId }] };
     case 'endpoint.grants':
       return null;
     case 'session.answer':

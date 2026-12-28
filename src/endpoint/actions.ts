@@ -95,9 +95,14 @@
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
 import { createHash } from 'node:crypto';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { WaitedLook, WakeWaited } from '@shared/host/op-waited';
+import type { CommandInput } from '@shared/ipc/schema';
+import { WAITED_LOOK_MS, WAITS_MS, WAITS_SKEW_MS, plainWaitedText, type WaitedWhy } from '@shared/sessions/waited';
+import { standingOf, type StandingContext } from './standing';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
-import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
+import { ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
@@ -134,6 +139,8 @@ const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 
 export const ARTIFACT_OP = { name: 'host.artifactOp', predates: 'unknown_command' } as const;
 
 export type ActionsContext = {
+  standings?(): StandingContext;
+  wakeWaited?: WakeWaited;
   freshness: Freshness;
   own: EndpointActions;
   rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
@@ -232,6 +239,17 @@ export class Actions {
    * shares its original's member and op id, and the original may still be running when the reseal ends.
    */
   readonly #running = new Map<string, number>();
+  // From receipt, before even the fingerprint, until the engine host has answered. A reseal never wakes twice.
+  readonly #waking = new Map<string, ActMessage>();
+
+  waking(member: string, opId: string): boolean {
+    return this.#waking.has(`${member}\n${opId}`);
+  }
+
+  #finishWake(channel: RemoteChannel, m: ActMessage): void {
+    const key = `${channel.member}\n${m.action.opId}`;
+    if (this.#waking.get(key) === m) this.#waking.delete(key);
+  }
 
   /**
    * C8 (the branch review): whether `member`'s put `opId` is still running here, so a second send after a `moved` may
@@ -267,9 +285,19 @@ export class Actions {
       if (!this.ctx.leases.pendRun(channel, runId, artifactId)) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: 'busy' });
       this.#pending.add(m);
     }
+    if (m.action.action === 'session.send.waited') {
+      const key = `${channel.member}\n${m.action.opId}`;
+      if (this.#waking.has(key)) {
+        channel.send({ t: 'ack', opId: m.action.opId, state: 'accepted' });
+        channel.send(doneMessage(channel, m.action.opId, { state: 'in-progress' }));
+        return;
+      }
+      if (!this.ctx.standings?.().linked()) return this.refused(channel, m, 'unavailable');
+      this.#waking.set(key, m);
+    }
     const fingerprinted = actionFingerprint(m.action).then(
       (fingerprint) => {
-        if (channel.closed) return;
+        if (channel.closed) return this.#finishWake(channel, m);
         if (this.#stopping) return this.refused(channel, m, 'restart');
         this.#fingerprints.set(m, fingerprint);
         this.#decideAgain.set(m, () => authorized(channel, m));
@@ -277,6 +305,7 @@ export class Actions {
       },
       (error: unknown) => {
         this.ctx.log(`endpoint: an action on channel ${channel.key} could not be fingerprinted: ${(error as Error).message}`);
+        this.#finishWake(channel, m);
         if (!channel.closed) this.refused(channel, m, 'unavailable');
       },
     );
@@ -288,6 +317,8 @@ export class Actions {
    * still pending settled, its waiting cancel refused with it (P5 O7 M5c review 1).
    */
   refused(channel: RemoteChannel, m: ActMessage, reason: string): void {
+    this.#finishWake(channel, m);
+    if (m.action.action === 'session.send.waited' && reason === 'grade' && !this.ctx.standings?.().linked()) reason = 'unavailable';
     channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason });
     if (this.#pending.delete(m)) this.ctx.leases?.sendRefused(channel, runIdOf(m.action.args)!);
   }
@@ -337,6 +368,66 @@ export class Actions {
     this.#track(run);
   }
 
+  // The device named a point, not a launch: only after the wake do we have the context the host will claim.
+  async #waited(channel: RemoteChannel, { action }: ActMessage, decision: Granted, fingerprint: string, dispatch: EndpointServices['dispatch']): Promise<unknown> {
+    const input = action.args as CommandInput<'session.send.waited'>;
+    const { appSessionId, text, point, standing, until } = input;
+    const { opId, opCreated } = action;
+    const notSent = (why: WaitedWhy) => ({ state: 'done', result: { outcome: 'not-sent', why } });
+    const unavailable = { state: 'refused', reason: 'unavailable' };
+    if (!plainWaitedText(text)) return { state: 'failed', error: { code: 'invalid_input', message: 'Only a plain text message can wait.' } };
+    const target = decision.target;
+    const ctx = this.ctx.standings?.();
+    if (!ctx || target?.lane !== 'B' || target.appSessionId !== appSessionId) return unavailable;
+    const look: WaitedLook = async () => {
+      const record = this.ctx.records.record(target);
+      const held = await standingOf(ctx, record, channel.member);
+      return () => {
+        if (channel.closed || this.#stopping || !ctx.linked() || held === null || !decision.stands?.()) return 'again';
+        if (record?.policyRev !== this.ctx.records.record(target)?.policyRev) return 'again';
+        if (!held.yours || held.mark !== standing) return 'standing';
+        const now = this.ctx.now();
+        return until <= now || until > now + WAITS_MS + WAITS_SKEW_MS ? 'late' : null;
+      };
+    };
+    // A duplicate after the first attempt ended gets its own result, even if that message moved the conversation.
+    const known = await dispatch('engine-host', 'host.opQuery', { opId, opCreated, tombstoneIfAbsent: false });
+    if (!known.ok || !isObject(known.value)) return unavailable;
+    const entry = known.value;
+    if (entry.state === 'expired') return { state: 'unknown', reason: 'expired' };
+    if (entry.state === 'done' || entry.state === 'in-progress') {
+      if (entry.member !== channel.member || entry.fingerprint !== fingerprint) return { state: 'refused', reason: 'op-conflict' };
+      return entry.state === 'done' ? outcomeOf(entry.outcome) : { state: 'in-progress' };
+    }
+    if (entry.state !== 'not-received' || !this.ctx.engineHostLists?.(ENGINE_WAITED_SENDS_CAPABILITY)) return unavailable;
+    const initial = (await look())();
+    if (initial) return notSent(initial);
+    let status = await dispatch('engine-host', 'session.status', { appSessionId });
+    if (!status.ok && !status.error.message.startsWith('unknown session ')) return notSent('again');
+    if (!status.ok || (isObject(status.value) && status.value.process === 'exited')) {
+      if (!this.ctx.wakeWaited) return unavailable;
+      const why = await this.ctx.wakeWaited(appSessionId as AppSessionId, target.session, { point, until }, look);
+      if (why) return notSent(why);
+      status = await dispatch('engine-host', 'session.status', { appSessionId });
+    }
+    if (!status.ok || !isObject(status.value) || status.value.process !== 'ready') return notSent('again');
+    const { launchId, engineSessionId } = status.value;
+    if (engineSessionId !== target.session || typeof launchId !== 'string') return notSent('moved');
+    const record = await dispatch('machine', 'session.get', { appSessionId });
+    if (!record.ok || !isObject(record.value)) return unavailable;
+    if (record.value.archived === true || record.value.engineSessionId !== engineSessionId) return notSent('moved');
+    const last = (await look())();
+    if (last) return notSent(last);
+    if (!this.ctx.engineHostLists?.(ENGINE_WAITED_SENDS_CAPABILITY)) return unavailable;
+    const answer = await dispatch('engine-host', 'host.op', {
+      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: action.action,
+      context: { launchId, engineSessionId }, input: { ...input, by: this.ctx.now() + WAITED_LOOK_MS },
+    });
+    if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
+    this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+    return answered(answer.value);
+  }
+
   /** sminos's result of a lane A action (lane-a.ts). */
   result(result: RpcResult): void {
     this.#laneA.result(result);
@@ -383,6 +474,18 @@ export class Actions {
     // it is asked whether it still stands before any branch, and taken again once when it moved
     // (P5 O7 M5a's milestone review). Nothing is awaited from here to a branch's `accept()` but its own work, after
     // which the lane B and artifact branches ask again.
+    if (action.action === 'session.send.waited') {
+      accept();
+      const release = this.#hold();
+      try {
+        const outcome = await this.#waited(channel, m, decision, fingerprint, dispatch);
+        if (!channel.closed) channel.send(doneMessage(channel, action.opId, outcome));
+      } finally {
+        this.#finishWake(channel, m);
+        release();
+      }
+      return;
+    }
     if (decision.stands?.() === false) return this.#again(m, refuse);
 
     if (row.executor === 'sminos') {

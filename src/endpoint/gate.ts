@@ -95,13 +95,16 @@ export class Gate {
     this.ctx
       .authorize(request, who, askedAt)
       .then((decision) => {
-        if (channel.closed) return;
+        if (channel.closed) {
+          if (request.name === 'session.send.waited') answer.refused('unavailable'); // retire its pending wake
+          return;
+        }
         if (decision.ok) answer.granted({ ...(decision.target === undefined ? {} : { target: decision.target }), ...(decision.artifact === undefined ? {} : { artifact: decision.artifact }), ...(decision.setup === undefined ? {} : { setup: decision.setup }), ...(decision.opened === undefined ? {} : { opened: decision.opened }), ...(decision.missing === undefined ? {} : { missing: decision.missing }), ...(decision.reader === undefined ? {} : { reader: decision.reader }), ...(decision.stands === undefined ? {} : { stands: decision.stands }), askedAt });
         else answer.refused(decision.reason, decision.pastFloor);
       })
       .catch((error: unknown) => {
         this.ctx.log(`endpoint: a \`${request.kind}\` on channel ${channel.key} could not be decided or handed on: ${(error as Error).message}`);
-        if (!channel.closed) answer.refused('unavailable');
+        if (!channel.closed || request.name === 'session.send.waited') answer.refused('unavailable');
       });
   }
 }

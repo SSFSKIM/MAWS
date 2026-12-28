@@ -806,6 +806,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const { messageUuid, disposition, queueId } = await sessionOf(appSessionId).send(content);
     return { messageUuid, disposition, queueId };
   });
+  on('session.send.waited', async (input) => sessionOf(input.appSessionId).sendWaited(input));
   handle('session.steer', async ({ appSessionId, content, priority }) => sessionOf(appSessionId).steer(content, { priority: priority ?? 'now' }));
   handle('session.queue.list', async ({ appSessionId }) => {
     assertSafeAppSessionId(appSessionId); // it may read a state file named after it
@@ -816,8 +817,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // no queue loaded in this host (no reservation, or a launch that never became ready): the store's, verbatim, with
     // no recovery transition (C10's restart reconciliation)
     if (await store.exists(appSessionId as AppSessionId)) {
-      const { entries, paused, pauseReason } = await store.loadQueue(appSessionId as AppSessionId); // C7: pauseReason
-      return pauseReason === undefined ? { entries, paused } : { entries, paused, pauseReason }; // C7: absent in a state file older than the field
+      const { corrupt, ...queue } = await store.loadQueue(appSessionId as AppSessionId);
+      if (corrupt !== null) throw new QueueEntryError(`The saved queue could not be read; kept at ${corrupt}`);
+      return queue;
     }
     if (session) return session.queue.state;
     throw unknownSession(appSessionId);
