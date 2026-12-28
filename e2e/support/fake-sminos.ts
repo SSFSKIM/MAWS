@@ -139,7 +139,7 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     laneA(project, spec) {
       const held = { project, spec, presence: { record: { status: 'busy' }, bridge: true, launch: spec.launch } as Record<string, unknown> };
       sessions.set(spec.engine, held);
-      s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed' });
+      s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
       return {
         presence(record) {
           held.presence = record === null ? { record: null, bridge: false } : { record, bridge: true, launch: spec.launch };

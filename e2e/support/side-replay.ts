@@ -7,7 +7,7 @@
 // `pass3/p1-side-question-session` copied whole. The replay matches a `user` write by type and a control request by
 // its request, so what MAWS writes as a prompt is its own, and `rename_session` is recorded exactly as `finishBinding`
 // writes it. `seedTranscript` writes what the engine itself would leave in its store.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { REPO_ROOT } from './launch';
@@ -325,6 +325,36 @@ export function seedTranscript(configHome: string, directory: string, sessionId:
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, records.map((record) => JSON.stringify(record)).join('\n') + '\n');
   return path;
+}
+
+/**
+ * RW6: goes on with the transcript of a replayed session as the engine would. The replay writes its first prompt alone, so
+ * what its engine host states of the conversation (its last row in the transcript) would never be said. From here each
+ * message the host's journal holds is added, a moment after it. Answers what ends it.
+ */
+export function goOnWithTranscript(at: { userData: string; configHome: string; directory: string; app: string; sessionId: string }): () => void {
+  const path = join(at.configHome, 'projects', slugOf(at.directory), `${at.sessionId}.jsonl`);
+  const journals = join(at.userData, 'engine-host', 'journal', at.app);
+  const add = () => {
+    if (!existsSync(path) || !existsSync(journals)) return; // the replay writes the first prompt
+    const written = readFileSync(path, 'utf8').trim().split('\n').map((line) => String((JSON.parse(line) as Frame).uuid));
+    const held = new Set(written);
+    let parent = written.at(-1) ?? null;
+    for (const name of readdirSync(journals)) {
+      if (!name.endsWith('.jsonl')) continue;
+      // a line still being written ends without its newline
+      for (const line of readFileSync(join(journals, name), 'utf8').split('\n').slice(0, -1)) {
+        const { frame, at: timestamp } = JSON.parse(line) as Row;
+        const { type, uuid, message } = frame ?? {};
+        if ((type !== 'user' && type !== 'assistant') || typeof uuid !== 'string' || held.has(uuid) || (frame.parent_tool_use_id ?? null) !== null) continue;
+        held.add(uuid);
+        appendFileSync(path, `${JSON.stringify({ parentUuid: parent, isSidechain: false, type, message, uuid, timestamp, userType: 'external', entrypoint: 'sdk-cli', cwd: at.directory, sessionId: at.sessionId, version: '2.1.291' })}\n`);
+        parent = uuid;
+      }
+    }
+  };
+  const adding = setInterval(add, 100);
+  return () => clearInterval(adding);
 }
 
 // A transcript's records in the engine's shape, chained by `parentUuid`, under `sessionId` in `cwd`; `at(k)` stamps the
