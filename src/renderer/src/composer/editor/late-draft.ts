@@ -5,6 +5,7 @@
 // not a box's, so that however boxes close, open and send meanwhile, one of them or the reader keeps what was typed.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Draft } from '@shared/ipc/schema/session';
+import { whenKept } from '../../lane-b/remote-drafts';
 import { attachmentsOf, docOf, type ComposerDoc } from './doc';
 import { docOfDraft, draftOf } from './drafts';
 import { UNREAD, type Unread } from './unread';
@@ -17,21 +18,40 @@ interface Port { load(): Promise<Draft | null | Unread>; save(draft: Draft | nul
 export interface WaitingBox { arrive(loaded: Draft | null | Unread): boolean }
 interface Reader { port: Port; boxes: Set<WaitingBox>; left: ComposerDoc | null; back: Returned[]; newest: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null }
 
-/** RW6: a message's words given back, `draft` the stored version that may hold them still: found there, they are its. `taken`: a box or the stored draft has them. */
+/** RW6: a message's words given back, `draft` the stored version that may hold them still: found there, they are its. `taken`: a box has them, or their session's store has answered that it does. */
 export interface Returned { doc: ComposerDoc; draft: string | null; taken?(): void }
-/** Those among them that the stored draft, now read, is not. */
-export const notStored = (back: readonly Returned[], loaded: Draft | null): Returned[] =>
-  back.filter((returned) => {
-    if (returned.draft === null || returned.draft !== loaded?.updatedAt) return true;
-    returned.taken?.();
-    return false;
-  });
+/** Whether the draft, now read, is their words. */
+const isTheirs = (loaded: Draft | null) => ({ draft }: Returned): boolean => draft !== null && draft === loaded?.updatedAt;
+
+/**
+ * Words given back that a version of the draft holds which only this page may have: a save on its way or failed, or this
+ * run's memory. They are told as taken once the store has that version, or a box took it in.
+ */
+const unproven = new Map<AppSessionId, { version: string; held: Returned[] }>();
+function untilKept(id: AppSessionId, version: string, held: Returned[]): void {
+  if (held.length === 0) return;
+  unproven.set(id, { version, held });
+  whenKept(id, version, () => proven(id, version));
+}
+function proven(id: AppSessionId, version: string | undefined): void {
+  const waiting = unproven.get(id);
+  if (waiting === undefined || waiting.version !== version) return;
+  unproven.delete(id);
+  waiting.held.forEach(({ taken }) => taken?.());
+}
+/** A box took the draft in, with the words given back that it holds. Those of `back` that it doesn't. */
+export function boxTook(id: AppSessionId, back: readonly Returned[], loaded: Draft | null): Returned[] {
+  proven(id, loaded?.updatedAt);
+  back.filter(isTheirs(loaded)).forEach(({ taken }) => taken?.());
+  return back.filter((returned) => !isTheirs(loaded)(returned));
+}
 
 const readers = new Map<AppSessionId, Reader>();
 /** A page reload (tests). */
 export function forgetReaders(): void {
   for (const { timer } of readers.values()) if (timer !== null) clearTimeout(timer);
   readers.clear();
+  unproven.clear();
 }
 
 /** A stored draft that is a take-back's stage: the take-back's to settle, never a draft to load. */
@@ -63,16 +83,20 @@ function read(id: AppSessionId, reader: Reader): Promise<void> {
 function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unread): void {
   for (const box of [...reader.boxes]) if (box.arrive(loaded)) reader.boxes.delete(box);
   if ((reader.left !== null || reader.back.length > 0) && loaded !== UNREAD && !isStage(loaded)) {
-    const returned = notStored(reader.back.splice(0), loaded);
-    const back = returned.map(({ doc }) => doc);
+    const returned = reader.back.splice(0);
+    const back = returned.filter((one) => !isTheirs(loaded)(one)).map(({ doc }) => doc);
+    const waiting = unproven.get(id);
+    // whichever version holds the loaded draft from here on holds these too
+    const held = [...(waiting !== undefined && waiting.version === loaded?.updatedAt ? waiting.held : []), ...returned];
     const { left } = reader;
     reader.left = null;
     if (back.length > 0 || left !== null) {
       const all = [...back, docOfDraft(loaded), left].filter((doc) => doc !== null);
       reader.port.took?.(loaded);
-      const saved = reader.port.save(draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString()));
-      void saved.then((kept) => kept && returned.forEach(({ taken }) => taken?.()));
-    }
+      const draft = draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString());
+      void reader.port.save(draft);
+      if (draft !== null) untilKept(id, draft.updatedAt, held); // the port's own answer may say only that it took the save in hand
+    } else if (loaded !== null) untilKept(id, loaded.updatedAt, held);
   }
   later(id, reader);
 }

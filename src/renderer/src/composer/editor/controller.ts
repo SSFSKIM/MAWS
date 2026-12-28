@@ -32,7 +32,7 @@ import { clearLineDraft } from './line-draft'; // RW6
 import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
-import { awaitStored, forgetReaders, isAwaited, isStage, leaveReturned, leaveWords, notStored, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
+import { awaitStored, boxTook, forgetReaders, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
 import { findMatch, historyNavigation, matchPlace, recallDoc, recallEntries, recallLine, recallText, searchKeyOf, searchLine, type HistoryNav, type Recall } from './history';
 import { flatten, offsetAt, posAt } from '../live-edit/flat'; // mod client repair, U4
 import { LiveEdits } from '../live-edit/live-edit';
@@ -179,7 +179,7 @@ export type Submitted = boolean | 'line';
 export type SentDraft = { version: string; stored: boolean };
 
 const HISTORY_LIMIT = 200;
-const warn = (text: string) => void toast({ level: 'warning', text, actions: [], dismissible: true });
+export const warn = (text: string): void => void toast({ level: 'warning', text, actions: [], dismissible: true });
 
 // E3 start: the composer's refusals of a `/btw` draft it will not ask (submit below)
 const BTW_UNAVAILABLE = 'Side questions are not available here';
@@ -237,7 +237,7 @@ const boxes = new Map<AppSessionId, EditorController>();
 /**
  * The words of a message the person took back (Cancel, Edit), or that a card holds, into the session's box, before what
  * was typed since. With no box open they are its stored draft: where `draft`, the version they went by, is kept there
- * still, nothing changes. Settles once a box or the stored draft has them.
+ * still, nothing changes. Settles once a box has them, or the session's store has answered that it does; it may never.
  */
 export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null, less = false): Promise<void> {
   // `less`: that draft holds the message's files too, which are in the session, so it is not what comes back
@@ -412,7 +412,7 @@ export class EditorController {
     const alone = isEmptyDoc(this.editor.getJSON());
     this.takeIn(this.editor, docOfDraft(loaded));
     if (alone) this.noteStored(loaded, this.editor.state.doc);
-    this.returning = notStored(this.returning, loaded);
+    this.returning = boxTook(this.inputs.appSessionId, this.returning, loaded);
     this.takeReturned();
     return true;
   }
