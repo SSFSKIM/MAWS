@@ -26,36 +26,38 @@ export function endOf(record: PairAttempt | null) {
   return { end, fault, refused: false, load: busy, cleanup: /cleanup/.test(record.error ?? '') };
 }
 
-function attempt(dir: string, ledger: string, { key, ordinal }: Work) {
-  const out = join(dir, 'evidence'), file = attemptFile(out, key, ordinal);
+function attempt(dir: string, ledger: string, { key, ordinal }: Work, alone = false) {
+  const out = join(dir, 'evidence', alone ? 'alone' : ''), file = attemptFile(out, key, ordinal);
   begin(ledger, strangers());
   const log = openSync(join(out, 'logs', key.replace(/[/:]/g, '-') + '-' + ordinal + '.log'), 'w', 0o600);
   const start = performance.now();
   try {
     spawnSync(join(tree, 'node_modules/.bin/playwright'), ['test', '-c', 'e2e/rw.config.ts', '-g', 'two-Mac attempt'], {
       cwd: tree, stdio: ['ignore', log, log], timeout: (slotMinutes - 1) * 60_000, killSignal: 'SIGKILL',
-      env: { ...process.env, RW_LEDGER: ledger, RW_PAIR: join(dir, 'run.json'), RW_OUTPUT: out, RW_KEY: key, RW_ORDINAL: String(ordinal) },
+      env: { ...process.env, RW_LEDGER: ledger, RW_PAIR: join(dir, 'run.json'), RW_OUTPUT: out, RW_KEY: key, RW_ORDINAL: String(ordinal), ...(alone && { RW_PAIR_ALONE: '1' }) },
     });
   } finally { closeSync(log); }
   const record = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as PairAttempt : null;
   const { end, ...rest } = endOf(record);
-  return { ...rest, line: `${key}#${ordinal} ${end}: ${((performance.now() - start) / 1000).toFixed(0)} s, round trip ${record?.attempt?.rtt ?? '–'} ms` };
+  return { ...rest, line: `${alone ? 'one-Mac rig, ' : ''}${key}#${ordinal} ${end}: ${((performance.now() - start) / 1000).toFixed(0)} s, round trip ${record?.attempt?.rtt ?? '–'} ms` };
 }
 
 async function run(dir: string, minutes: number, keys: boolean): Promise<number> {
   const { rehearsal } = runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
   const out = join(dir, 'evidence');
-  mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 });
+  for (const logs of ['logs', ...(rehearsal ? ['alone/logs'] : [])]) mkdirSync(join(out, logs), { recursive: true, mode: 0o700 });
   const ledger = join(realpathSync(dir), 'running'), until = performance.now() + minutes * 60_000;
   for (let turn = 0; turn < (rehearsal ? 1 : MOST); turn++) {
     const work = rehearsal ? round(turn, keys).filter((w) => rehearsed(w.key)) : turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
     if (work.length === 0) break;
     const left = (until - performance.now()) / 60_000;
     if (left < slotMinutes) { console.log(`time ran out with ${work.length} attempts owed`); return 4; }
-    // Two faults in a row end a call: the owner's run stops there, and a rehearsal wants to see every cell's.
+    // A rehearsal takes each cell on the one-Mac rig too: what fails there as well is not this check's. And it goes on
+    // past faults, where the owner's run stops at two in a row.
+    const calls = rehearsal ? work.flatMap((item) => [false, true].map((alone) => ({ items: [item], alone }))) : [{ items: work, alone: false }];
     let exit = 0;
-    for (const items of rehearsal ? work.map((item) => [item]) : [work]) ({ exit } = await runSlots(items, {
-      minutes: (until - performance.now()) / 60_000, run: async (item) => attempt(dir, ledger, item), clear: () => clear(ledger),
+    for (const { items, alone } of calls) ({ exit } = await runSlots(items, {
+      minutes: (until - performance.now()) / 60_000, run: async (item) => attempt(dir, ledger, item, alone), clear: () => clear(ledger),
       now: () => performance.now(), sleep: async (ms) => { await wait(ms); }, load: () => rehearsal ? 0 : +loadavg()[0]!.toFixed(2),
       say: (line) => console.log(new Date().toISOString().slice(11, 19) + 'Z ' + line),
     }));

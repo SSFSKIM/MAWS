@@ -24,7 +24,8 @@ test('two-Mac attempt', async () => {
   const write = () => writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
   write(); // an attempt whose process dies still says it was made
   const slot = { key: cell.key, ordinal, collection: run.collection };
-  const other = otherMac(run, slot);
+  const alone = process.env.RW_PAIR_ALONE === '1'; // a rehearsal's control: the same cell on the one-Mac rig, its network simulated
+  const other = alone ? undefined : otherMac(run, slot);
   const timing = phases();
   let window: (() => { valid: boolean }) | undefined;
   const ended = () => { record.load ??= window?.() ?? null; };
@@ -37,7 +38,7 @@ test('two-Mac attempt', async () => {
         record.quiet = false;
         window = run.rehearsal ? () => ({ valid: true }) : await beginLoad();
         record.quiet = true;
-        record.hostLoad.push(await other.load());
+        if (other) record.hostLoad.push(await other.load());
       },
       endLoad: ended,
       started() { record.started = true; write(); },
@@ -47,7 +48,14 @@ test('two-Mac attempt', async () => {
         record.attempt = { outcome, elapsed, host, rtt, violations };
         write();
       },
-    }, journeys);
+    }, { ...journeys, async run(n) {
+      try { return await journeys.run(n); } catch (error) {
+        // A route that failed too becomes the attempt's outcome, and the driver's own words would be lost with it.
+        record.error = error instanceof Error ? error.message.slice(0, 600) : 'unknown';
+        await n.app.page.screenshot({ path: file.replace(/json$/, 'png') }).catch(() => undefined); // synthetic text alone
+        throw error;
+      }
+    } });
   } catch (error) {
     record.error = error instanceof Error ? error.message.split('\n')[0]!.slice(0, 300) : 'unknown';
     if (!(error instanceof NotQuiet) && !record.attempt) throw error; // the runner reads a fault from it

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rehearses scripts/rw-two-macs.sh on one hosted Mac that plays both, to find the harness's faults before the owner's
-# hour: `run` for send and short drop, both kinds of session, direct and relayed, once each; then a run killed outright
+# hour: `run` for send and short drop, both kinds of session, direct and relayed, once each, and each once on the
+# one-Mac rig, so that what fails there too is not laid to this check; then a run killed outright
 # in the middle of an attempt, and `undo` alone. It says nothing about time: one machine, and no load rule.
 #
 # What stands in for the second Mac:
@@ -44,6 +45,7 @@ if [[ ! -x $framework/python3 ]]; then
     [[ ! -x $bin/python3 ]] || { sudo mkdir -p "$framework" && sudo ln -s "$bin/python3" "$framework/python3"; break; }
   done
 fi
+ln -s "$framework/python3" "$far_node/python3" # for the one-Mac rig, which every cell is also taken on, as the control
 
 ssh-keygen -q -t ed25519 -N '' -f "$far/ssh/host"
 ssh-keygen -q -t ed25519 -N '' -f "$far/ssh/user"
