@@ -99,11 +99,13 @@ it('lists each project’s sessions by place, with what does not run, is put awa
 });
 
 it('lists what waits wherever it is filed: under a removed project, and in a folder that is no project', async () => {
-  hold([place('orchard'), place('old', { hidden: true })], [{ name: 'runs' }, { name: 'of-a-removed-one', in: 'old', runs: false }, { name: 'of-a-folder', runs: false, over: { projectId: null, directory: '/Users/me/loose' } }]);
+  hold([place('orchard'), place('old', { hidden: true })], [{ name: 'runs' }, { name: 'of-a-removed-one', in: 'old', runs: false }, { name: 'of-a-folder', runs: false, over: { projectId: null, directory: '/Users/me/north/loose' } }, { name: 'of-another', runs: false, over: { projectId: null, directory: '/Users/me/south/loose' } }]);
   asks('of-a-removed-one');
   asks('of-a-folder');
+  asks('of-another');
   await draw();
   expect(rows()).toEqual(expect.arrayContaining(['of-a-removed-one', 'of-a-folder']));
+  expect(rows(block('loose · north'))).toEqual(['of-a-folder']); // told from the other of its name
 });
 
 it('folds a team under its lead, stands a member that waits on its own besides, counts it once, and finds one inside', async () => {

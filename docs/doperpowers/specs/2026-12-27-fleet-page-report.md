@@ -1,6 +1,6 @@
 # The Fleet page: report
 
-Executes `2026-12-27-fleet-page-design.md` (approved at `fe3991cc3d`, its architectural review folded in at `6dbffde19d`). Wire minor 113.
+Executes `2026-12-27-fleet-page-design.md` (approved at `fe3991cc3d`, its architectural review folded in at `6dbffde19d`). Wire minor 115.
 
 ## Acceptance
 
@@ -32,6 +32,23 @@ Executes `2026-12-27-fleet-page-design.md` (approved at `fe3991cc3d`, its archit
 ## Review
 
 One whole-branch review at high, at `08f62d1bc6`, walking every way a waiting session could be out of sight and every channel line sent: fifteen findings. Fourteen fixed. Of the fifteenth (what a withdrawn share leaves on screen) the channel names were fixed; the edge that stands for the milliseconds until the next read was left, since a failed read clears it too. A confirming review of the fixes at medium found four more, all in what an Undo or a retried channel line claims and in the sidebar's search for a moved session; fixed. The spec's changes since its approval are those of its architectural review; nothing of the acceptance was taken away.
+
+## The first live try
+
+2026-12-28, a staging build on one Mac, over the sessions of two. Places, teams (against sminos's own listing), counts, the panel, Snooze, Complete, a move and their Undos were right. Changed after it:
+
+- A status open on another Mac's terminal session watches it while it is on screen, so its reply field comes (`status/SessionStatus.tsx`, `useReached`). The watch marks nothing read; it is the one an open chat holds.
+- A task that stops a session on a Mac whose tasks are not here is counted and listed under Tasks, by its title, and never under Questions (`inbox/waiting.ts`, `tasks/Elsewhere.tsx`).
+- A question opens at its start. Where its choices are out of sight then, the keyboard is on the question, and ↓ or ↩ goes to them (`sheet/keys.tsx`, every page that draws a sheet for going through).
+- A project's and a session's name give way after all that stands beside them. Blocks of one name show the folder they are in.
+- Where Complete was, a completed session has Reopen, in its status and on its row, the sidebar's rows included. Archive stands where Snooze was.
+- On the Fleet page the app's notices stand at the bottom left, not under the title bar.
+- "Move to a project" offers the blocks on the page and the projects the person added. Questions files a session under its block.
+- "This evening" is offered only while the evening is today's.
+
+Its reading of 21 % of a core for the open page did not come back in a rig with sixteen sessions writing five times a second: 5.6 % for the window's process on Fleet, 7.0 % with the sidebar, 2.5 and 1.1 % with nothing written. The try read the page through accessibility every few seconds, which the rig does not. Nothing was changed for it.
+
+Not tried live: Messages, a drag by a real pointer, the hover card, the dark theme.
 
 ## Departures from the spec and the drawing
 
