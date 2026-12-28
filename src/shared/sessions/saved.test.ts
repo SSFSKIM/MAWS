@@ -20,6 +20,7 @@ const block = (value: object, over: object = {}) => ({ messageUuid: 'm1', apiMes
 
 /** A value of the schema with the marked text in every string that takes one, each list with one entry and nothing left out. */
 function filled(schema: z.core.$ZodType): unknown {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- zod's own definitions, of whichever type
   const def = (schema as z.ZodType).def as unknown as { type: string; [key: string]: any };
   switch (def.type) {
     case 'string': return `${SECRET} words\nof a file`;
@@ -50,6 +51,7 @@ describe('a copy holds what the tables name', () => {
     for (const key of Object.keys(made)) if (/(?:Uuid|Id|Ids|Uuids)$/.test(key) && made[key] !== null) made[key] = Array.isArray(made[key]) ? ['x1'] : 'x1';
     const out = savedOf({ ...made, ...base, kind } as unknown as SessionEvent) as Record<string, unknown> | null;
     if (out === null) return;
+    expect(savedOf(out as unknown as SessionEvent)).toEqual(out); // what was saved is saved again as it is
     for (const field of WORDS[kind] ?? []) delete out[field];
     expect(text(out)).not.toContain('SECRET');
     if (kind === 'peer.message') expect(out.text).toBe(NOT_SAVED);
@@ -114,11 +116,17 @@ describe('a call and its result', () => {
     const asked = saved('tool.use', use('AskUserQuestion', { questions: [{ question: 'Which?', header: 'DB', multiSelect: false, options: [{ label: 'A', description: 'a', preview: SECRET }] }] }));
     expect(asked).toMatchObject({ input: { questions: [{ question: 'Which?', header: 'DB', options: [{ label: 'A', description: 'a', preview: null }] }] } });
     expect(text(asked)).not.toContain('SECRET');
-    expect(saved('tool.result', result({ content: SECRET, structured: { questions: [{}], answers: { 'Which?': 'A' }, annotations: SECRET } }))).toMatchObject({ content: '', structured: { answers: { 'Which?': 'A' } } });
+    expect(saved('tool.result', result({ content: SECRET, structured: { questions: [{}], answers: { 'Which?': 'A' }, annotations: SECRET } }))).toMatchObject({ content: '', structured: { questions: [], answers: { 'Which?': 'A' } } });
   });
 });
 
 describe('a person’s message', () => {
+  it('is itself when it is saved again', () => {
+    const once = savedOf(event('user.message', user([{ type: 'text', text: 'See <a_b>x</a_b> this' }, { type: 'image', source: {} }, { type: 'document', title: 'My file · not saved on this Mac' }])))!;
+    expect(savedOf(once)).toEqual(once);
+    expect(text(once)).not.toContain('My file');
+  });
+
   const said = (content: unknown, over: object = {}) => {
     const out = saved('user.message', user(content, over));
     return out === null ? null : (out.content as { type: string; text?: string; title?: string }[]).map((part) => part.text ?? `[${part.title}]`);
@@ -166,9 +174,10 @@ describe('a person’s message', () => {
   });
 
   it('a long text is its beginning, with how much is missing', () => {
-    const out = said('a'.repeat(SAVED_TEXT + 1_500))!;
-    expect(out[0]!.length).toBeLessThan(SAVED_TEXT + 100);
-    expect(out[0]).toMatch(/1,500 more characters, not saved on this Mac$/);
+    const [out] = said('a'.repeat(SAVED_TEXT + 1_436))!;
+    expect(out!.length).toBeLessThanOrEqual(SAVED_TEXT);
+    expect(out).toMatch(/1,500 more characters, not saved on this Mac$/);
+    expect(said(out)).toEqual([out]);
   });
 });
 

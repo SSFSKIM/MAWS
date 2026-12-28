@@ -16,6 +16,8 @@ import { slashCommandLine } from '../wire/local-command';
 import { ANCHOR_TAG_OPENING, readAnchoredMessage, readQuote, type MessageComment } from '../anchor/message';
 import type { ContentBlock, EventKind, EventPayload, Question, SessionEvent } from '../graph/events';
 
+/** The most a copy holds, as UTF-8 JSON: the newest of the conversation. */
+export const SAVED_BYTES = 256 * 1024;
 /** The most of one text a copy holds, in UTF-16 units. */
 export const SAVED_TEXT = 64 * 1024;
 /** The longest name, path or description. */
@@ -30,24 +32,31 @@ export const SAVED_TOOL = 'a tool';
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A name, a path, a description: one line, not long; else null. */
-export const line = (value: unknown): string | null => (typeof value === 'string' && value !== '' && value.length <= SAVED_LINE && !/[\n\r\u0000]/.test(value) ? value : null);
+export const line = (value: unknown): string | null => (typeof value === 'string' && value !== '' && value.length <= SAVED_LINE && !/[\n\r]/.test(value) ? value : null);
 
 const ID = /^[\w:.@+/=-]{1,200}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
 
+const CUT = 64; // room for what is said of the rest
 /** What somebody wrote, whole up to a bound and then its beginning, with how much is missing said in it. */
 export function words(value: unknown): string {
   if (typeof value !== 'string') return '';
   if (value.length <= SAVED_TEXT) return value;
-  const last = value.charCodeAt(SAVED_TEXT - 1);
-  const head = value.slice(0, last >= 0xd800 && last <= 0xdbff ? SAVED_TEXT - 1 : SAVED_TEXT);
+  const end = SAVED_TEXT - CUT;
+  const last = value.charCodeAt(end - 1);
+  const head = value.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
   return `${head}\n\n… ${(value.length - head.length).toLocaleString('en-US')} more characters, not saved on this Mac`;
 }
 
 // ---- A person's own message
 
 /** What of a message isn't saved, as the chip in its place says it. */
-const chip = (what: string): ContentBlock => ({ type: 'document', title: `${what} · not saved on this Mac` });
+const CHIPS = {
+  picture: 'A picture · not saved on this Mac', attachment: 'An attachment · not saved on this Mac', artifact: 'An artifact · not saved on this Mac',
+  subject: 'What the comment is on · not saved on this Mac', added: 'Pasted or added text · not saved on this Mac',
+} as const;
+const chip = (what: keyof typeof CHIPS): ContentBlock => ({ type: 'document', title: CHIPS[what] });
+const isChip = (block: ContentBlock): boolean => block.type === 'document' && Object.values(CHIPS).includes(block.title as never);
 const TAG = /<([A-Za-z][\w-]*)(?=[\s/>])/g;
 
 /**
@@ -89,8 +98,9 @@ function personsContent(content: string | ContentBlock[]): ContentBlock[] | null
   const texts: string[] = [];
   const chips: ContentBlock[] = [];
   for (const block of typeof content === 'string' ? [{ type: 'text', text: content }] : content) {
-    if (block.type !== 'text' || typeof block.text !== 'string') chips.push(chip(block.type === 'image' ? 'A picture' : 'An attachment'));
-    else if (linkedReadOf(block.text) !== null) chips.push(chip('An artifact'));
+    if (isChip(block)) chips.push({ type: 'document', title: block.title });
+    else if (block.type !== 'text' || typeof block.text !== 'string') chips.push(chip(block.type === 'image' ? 'picture' : 'attachment'));
+    else if (linkedReadOf(block.text) !== null) chips.push(chip('artifact'));
     else texts.push(block.text);
   }
   const joined = texts.join('\n\n');
@@ -98,8 +108,8 @@ function personsContent(content: string | ContentBlock[]): ContentBlock[] | null
   // the lead before a comment names a page or a file, and is MAWS's; a comment's own words are the person's
   const own = comments === null ? (slashCommandLine(joined) ?? ownWordsOf(joined)) : comments.map(ownComment).join('\n\n');
   const { text, cut } = untagged(own);
-  if (comments !== null) chips.push(chip('What the comment is on'));
-  if (cut) chips.push(chip('Pasted or added text'));
+  if (comments !== null) chips.push(chip('subject'));
+  if (cut) chips.push(chip('added'));
   const said: ContentBlock[] = text.trim() === '' ? [] : [{ type: 'text', text: words(text) }];
   return said.length + chips.length === 0 ? null : [...said, ...chips];
 }
@@ -159,7 +169,7 @@ const EVENTS: { readonly [K in EventKind]: (event: Of<K>) => Payload<K> | null }
   'tool.use': (event) => (isId(event.toolUseId) ? { toolUseId: event.toolUseId, ...callOf(event.toolName, event.input), apiMessageId: idOr(event.apiMessageId), messageUuid: idOr(event.messageUuid) } : null),
   'tool.result'(event) {
     if (!isId(event.toolUseId)) return null;
-    const answers = isRecord(event.structured) && isRecord(event.structured.answers) && Array.isArray(event.structured.questions) ? { answers: answersOf(event.structured.answers) } : null; // AskUserQuestion's, as a transcript has it
+    const answers = isRecord(event.structured) && isRecord(event.structured.answers) && Array.isArray(event.structured.questions) ? { questions: [], answers: answersOf(event.structured.answers) } : null; // AskUserQuestion's, as a transcript has it
     return { toolUseId: event.toolUseId, content: '', isError: event.isError, structured: answers, spillPath: null, denial: event.denial, safeguard: event.safeguard, messageUuid: idOr(event.messageUuid) };
   },
   'question.requested': LEFT_OUT, // its call has the questions
