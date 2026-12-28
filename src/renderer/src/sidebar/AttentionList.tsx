@@ -79,7 +79,7 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, unreported
       <>
         {groups(key, 2)}
         {more(key, 2)}
-        {silent}
+        {silent && <div className="pt-2" /* the list's, not its last project's */>{silent}</div>}
         {key === 'snoozed' && lists.quiet.any && (
           <>
             <Heading id={listNodeId('quiet')} labelId="list-quiet" label={QUIET_WORDS} count={tally.quiet} open={open.has('quiet')} level={2} place="snoozed" onToggle={onToggle} />
