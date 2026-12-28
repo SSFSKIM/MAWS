@@ -228,7 +228,9 @@ export class LogRelay {
     const hello = { name, have: have as Record<string, number>, ...(follow === true ? { follow: true } : {}) };
     const held = this.#projects.get(project);
     held?.close();
-    const close = this.#ctx.hub.openProject(project, { hello: () => this.#projects.get(project)?.hello ?? hello, down: (down) => this.fromHub(down) });
+    // The handler answers with its own hello, not the map's: a connected link reads it inside `openProject`, while the map
+    // still holds the one before it, whose older `have` would bring every event since down again.
+    const close = this.#ctx.hub.openProject(project, { hello: () => hello, down: (down) => this.fromHub(down) });
     this.#projects.set(project, { hello, close });
     this.#fresh.add(project);
     if (held === undefined) this.#ctx.opened(project);
