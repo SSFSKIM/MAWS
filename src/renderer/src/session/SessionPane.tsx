@@ -41,7 +41,7 @@ import { useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useSetup } from '../sessions/store';
 import { QuietSpinner } from '../ui/spinner';
 import { LOADING_SESSION } from './copy';
-import { IntentLines } from '../intents/IntentLines';
+import { IntentLines, LinesUnder } from '../intents/IntentLines';
 import { HolderNotice } from './HolderNotice';
 import { useSessionControls } from './controls/controls-for'; // P5 O9 M4
 import { SessionTabNotes } from '../sessions/SessionDialogs'; // C10
@@ -94,7 +94,7 @@ function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps
   const envelope = useRef<HTMLDivElement>(null);
   // Mod client repair, U6: a mod's scene lies under the pane's content, inside the pane's own layer; whose look it is, under it
   return <div ref={envelope} data-conversation={appSessionId} className="relative flex h-full min-h-0 min-w-0 flex-col has-[>[data-look-backdrop]]:isolate"><LookBackdrop appSessionId={appSessionId} /><div className="min-h-0 flex-1"><SurfaceViewportProvider element={envelope}>
-    {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote || saved ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
+    {cantRead ? <LinesUnder appSessionId={appSessionId}><CantReadPane appSessionId={appSessionId} /></LinesUnder> : record || remote || saved ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <LinesUnder appSessionId={appSessionId}><OpeningRemotePane appSessionId={appSessionId} /></LinesUnder> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
   </SurfaceViewportProvider></div><LookLine appSessionId={appSessionId} /></div>;
 }
 
@@ -150,9 +150,12 @@ function UnstartedPane({ appSessionId, paneIndex, compact }: { appSessionId: App
           // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
           <Composer appSessionId={appSessionId} paneIndex={paneIndex} />
         ) : (
-          <div role="status" aria-label={LOADING_SESSION} data-session-loading className="flex justify-center">
-            <QuietSpinner label={LOADING_SESSION} />
-          </div>
+          <>
+            <div role="status" aria-label={LOADING_SESSION} data-session-loading className="flex justify-center">
+              <QuietSpinner label={LOADING_SESSION} />
+            </div>
+            <IntentLines appSessionId={appSessionId} boxless />
+          </>
         )}
       </ComposerColumn>
     </div>
