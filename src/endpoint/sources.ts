@@ -37,6 +37,8 @@ export interface SessionRecord {
 }
 
 export interface RecordSource {
+  /** During a restatement the records left by the last link do not establish current ownership. */
+  linked?(): boolean;
   /** The session's record, or null when this machine holds none for it (then nobody holds a rank on it). */
   record(target: SessionTarget): SessionRecord | null;
   /** A record changed or left (M8 re-evaluates subscriptions on it). */

@@ -90,6 +90,18 @@ it('a trust question and then its retained first message both block a wake', asy
   expect(h.host.launches).toHaveLength(0);
 });
 
+it('a ready check neither joins a start in flight nor opens its own acquisition', async () => {
+  const { appId, sessionId, wake } = await resting();
+  const check = () => h.service.wakeWaited(appId, sessionId, 'ready', async () => () => null);
+  const first = wake();
+  expect(await check()).toBe('again');
+  expect(await first).toBeNull();
+  const checked = check();
+  expect(h.memory.get(appId)?.inFlight).toBe(false);
+  expect(await checked).toBeNull();
+  expect(h.host.launches).toHaveLength(1);
+});
+
 it('another start never joins this wake, and the retry checks rights all over again', async () => {
   const { wake } = await resting();
   h.host.script = () => ({ exit: { error: 'nothing', code: 'no_output' } });

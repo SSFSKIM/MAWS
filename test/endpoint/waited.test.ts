@@ -73,7 +73,7 @@ it('a query through a slow wake writes no tombstone; the host gets one claim und
   f.services.wakeWaited = async (app, engine, wait, look) => {
     wake++;
     await gate;
-    if (wait.point.name !== point.name) return 'moved';
+    if (wait === 'ready' || wait.point.name !== point.name) return 'moved';
     const why = (await look())();
     if (why) return why;
     f.host.add(app, engine);
@@ -118,10 +118,48 @@ it('a share made and taken back during preparation spoils the synchronous launch
   expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
 });
 
-it('a running session needs no wake and a host that cannot check a waited send gets nothing', async () => {
+it('a ready engine still finishing its service start receives no claim', async () => {
   const { f, r, record, stated, action } = await fixture();
   record();
   f.host.add(id, session);
+  f.services.wakeWaited = async (_app, _engine, wait) => wait === 'ready' ? 'again' : 'moved';
+  expect(await send(r, action((await stated())!.standing.mark))).toEqual({ state: 'done', result: { outcome: 'not-sent', why: 'again' } });
+  expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
+});
+
+it('a waited query retries missing placement or ownership but accepts a real loss of view', async () => {
+  const { f, r, record, stated, action } = await fixture();
+  record();
+  f.host.add(id, session);
+  f.services.wakeWaited = async () => null;
+  f.host.handlers.set('session.send.waited', () => ({ outcome: 'sent', messageUuid: 'reply' }));
+  const a = action((await stated())!.standing.mark);
+  expect(await send(r, a)).toMatchObject({ state: 'done', result: { outcome: 'sent' } });
+  async function query() {
+    const from = r.inbox.length;
+    await r.channel.send({ t: 'query', opId: a.opId, opCreated: a.opCreated, executor: 'engine-host' });
+    return waitFor(r, (m) => m.t === 'queried' && m.opId === a.opId, 'the result of the waited send', from);
+  }
+  f.records.map.delete(session);
+  expect(await query()).toMatchObject({ state: 'unavailable' });
+  f.spine.records.delete(id);
+  f.host.sessions.clear();
+  expect(await query()).toMatchObject({ state: 'unavailable' });
+  record();
+  expect(await query()).toMatchObject({ state: 'done', outcome: { result: { outcome: 'sent' } } });
+  f.records.set({ ...own, owners: [org.B], access: 'private' }, id);
+  let linked = false;
+  Object.assign(f.records, { linked: () => linked });
+  expect(await query()).toMatchObject({ state: 'unavailable' });
+  linked = true;
+  expect(await query()).toMatchObject({ state: 'refused', reason: 'grade' });
+});
+
+it('a running session needs no launch and a host that cannot check a waited send gets nothing', async () => {
+  const { f, r, record, stated, action } = await fixture();
+  record();
+  f.host.add(id, session);
+  f.services.wakeWaited = async () => null;
   const mark = (await stated())!.standing.mark;
   f.host.handlers.set('session.send.waited', () => ({ outcome: 'not-sent', why: 'moved' }));
   expect(await send(r, action(mark))).toEqual({ state: 'done', result: { outcome: 'not-sent', why: 'moved' } });
