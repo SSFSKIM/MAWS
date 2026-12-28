@@ -94,6 +94,14 @@ module.exports = (root,expiry,extra) => {
       extra?.(request,reply=>observe(this,request.id,reply));
     const arm = existsSync(armed) ? JSON.parse(readFileSync(armed,'utf8')) : null;
     const {name,input,id} = request;
+    if (/^session\.(events|opening|content|recentContent)$|^fs\./.test(name)) { // TEMP
+      const at = now();
+      observe(this,id,value=>{
+        const events = value?.events ?? value?.opening?.events ?? (value?.page ?? value?.recent?.page)?.events ?? [];
+        const rows = events.filter(e=>e.kind==='assistant.block.complete');
+        appendFileSync(join(root,'rw-all-reads'),JSON.stringify({at,name,app:input?.appSessionId?.slice(0,8),armed:arm?.barrier?.slice(35),want:arm?.anchor?.slice(0,16),range:[input?.afterSeq,input?.before,input?.after,input?.through],keys:value && Object.keys(value),n:events.length,rows:rows.length,last:rows.at(-1)?.block?.text?.slice(0,16),light:rows.at(-1) && Object.keys(rows.at(-1))})+'\n');
+      });
+    }
     if (name==='session.launch' && existsSync(staged)) {
       const history = JSON.parse(readFileSync(staged,'utf8'));
       if (history.awaitListing && history.app===input.spec.appSessionId) observer(this).listing = {app:history.app};
