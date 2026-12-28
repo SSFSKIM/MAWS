@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OpLedger } from '@shared/host/op-ledger';
 import { NotWritten } from './transport';
-import type { SessionId } from '@shared/graph/ids';
+import { rewind } from './rewind';
+import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { PointFileSchema } from '@shared/sessions/point';
 import { scriptedSession } from './conformance/session-harness';
 import { slugOf } from './fs/paths';
@@ -210,4 +211,63 @@ it('a person stopping an empty wake before its handshake still cuts the previous
   transport.exit(0);
   await Promise.all([stopped, starting]);
   expect(kept()).toMatchObject({ left: 'stopped', read: { cut: true } });
+});
+
+it('a written rewind holds the point open until its answer, even when the writer is idle', async () => {
+  const run = await launch();
+  const input = message(run);
+  const uuid = '36a2aa44-9ae9-455e-b52b-e70b27eecde5' as MessageUuid;
+  const pending = rewind(run.session, { targetMessageUuid: uuid, lastSeenMessageUuid: uuid, files: false });
+  await vi.waitFor(() => expect(run.transport.requestsOf('rewind_conversation')).toHaveLength(1));
+  const during = kept();
+  const mark = run.session.status().conversation?.mark;
+  run.transport.answer('rewind_conversation', { rewound: false, reason: 'stale_target', error: 'stale target', prefillText: null, precedingAssistantUuid: null });
+  await pending;
+  expect(during.open).toBe(true);
+  expect(mark).toBeNull();
+  await vi.waitFor(() => expect(run.session.status().conversation).toEqual(input.point));
+  await run.session.detach('exit');
+});
+
+it('an async MAWS question survives the call and leaves no proof of rest at exit', async () => {
+  const { session, transport } = await launch();
+  transport.push({ type: 'control_request', request_id: 'mcp-ask', request: { subtype: 'mcp_message', server_name: 'maws',
+    message: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask', arguments: { blocking: false, questions: [{ question: 'Which?', modality: 'text' }] }, _meta: { 'claudecode/toolUseId': 'toolu_async' } } } } });
+  await vi.waitFor(() => {
+    expect(session.asks()).toHaveLength(1);
+    expect(session.status().pendingRequests).toBe(1);
+  });
+  const mark = session.status().conversation?.mark;
+  transport.exit(0);
+  await session.exited;
+  expect(kept().open).toBe(true);
+  expect(mark).toBeNull();
+});
+
+it('a completion with no start releases the ordinary message queued behind the waited one', async () => {
+  const run = await launch();
+  const pending = run.session.sendWaited(message(run));
+  const lines = () => run.transport.writes.filter((f) => f.type === 'user');
+  await vi.waitFor(() => expect(lines()).toHaveLength(1));
+  const uuid = lines()[0]!.uuid;
+  expect((await run.session.send('next')).disposition).toBe('queued');
+  run.transport.push({ type: 'command_lifecycle', command_uuid: uuid, state: 'completed', uuid: 'lc-end', session_id: sessionId });
+  expect(await pending).toEqual({ outcome: 'sent', messageUuid: uuid });
+  await vi.waitFor(() => expect(lines()[1]?.message.content).toBe('next'));
+  run.transport.exit(0);
+  await run.session.exited;
+});
+
+it.each([['by', 'again'], ['until', 'late']] as const)('expiry of %s during the open-file sync takes down the hold without handing over the line', async (key, why) => {
+  const run = await launch();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const input = { ...message(run), [key]: Date.now() + 100 };
+  run.session.on('status', (status) => {
+    if (status.busy && kept().open) vi.setSystemTime(input[key]);
+  });
+  const write = vi.spyOn(run.transport, 'write').mockRejectedValue(new Error('the late line reached the pipe'));
+  expect(await run.session.sendWaited(input)).toEqual({ outcome: 'not-sent', why });
+  expect(write).not.toHaveBeenCalled();
+  expect(run.session.status().busy).toBe(false);
+  await run.session.detach('exit');
 });
