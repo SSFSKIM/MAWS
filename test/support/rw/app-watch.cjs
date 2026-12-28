@@ -86,7 +86,7 @@ module.exports = (root,expiry,extra) => {
   Socket.prototype.write = function (line,...args) {
     const send = () => original.call(this,line,...args);
     if (typeof line!=='string' || !line.startsWith('{') ||
-      !/"(?:session\.launch|fs\.bind|session\.events|fs\.agentEvents|host\.op|host\.opQuery|session\.send)"/.test(line.slice(0,256))) return send();
+      !/"(?:session\.launch|fs\.bind|session\.(?:events|opening|content|recentContent)|fs\.agentEvents|host\.op|host\.opQuery|session\.send)"/.test(line.slice(0,256))) return send();
     let request;
     try { request = JSON.parse(line); } catch { return send(); }
     if (request.t!=='req') return send();
@@ -133,14 +133,15 @@ module.exports = (root,expiry,extra) => {
         });
       }
     }
-    if (!['session.events','fs.agentEvents'].includes(name) || input?.appSessionId!==arm.id) return send();
+    if (!['session.events','fs.agentEvents','session.opening','session.content','session.recentContent'].includes(name) || input?.appSessionId!==arm.id) return send();
     const {afterSeq,before,agentId,seek} = input;
     const range = [afterSeq,before,agentId,seek];
     const held = !!(before && arm.delayOlder);
     appendFileSync(output,JSON.stringify({barrier:arm.barrier,range,held})+'\n');
     observe(this,id,value=>{
       if (value?.historyUnavailable && Number.isSafeInteger(afterSeq)) record('miss',{cursor:afterSeq+1});
-      const events = value?.events;
+      // RW5: what a reader missed, or opens on, is told in one, and its content page by page.
+      const events = value?.events ?? value?.opening?.events ?? (value?.page ?? value?.recent?.page)?.events;
       if (!Array.isArray(events)) return;
       if (value.historyUnavailable && afterSeq===null && arm.gap && arm.barrier.includes(':local#') &&
         events[0]?.seq>arm.gap.seq) record('miss',{cursor:arm.gap.seq});

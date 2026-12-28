@@ -64,7 +64,7 @@ async function remote(m:Client,slot:Slot,add:Add,config:string,org:string,peer?:
 
 type Ask = Awaited<ReturnType<typeof remote>>['ask'];
 
-function controls(ask:Ask,claudeConfigDir:string) {
+export function controls(ask:Ask,claudeConfigDir:string) {
   async function value<T>(op:string,input?:Record<string,unknown>) {
     return (await ask(op,input)).value as T;
   }
