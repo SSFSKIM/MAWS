@@ -148,7 +148,7 @@ class App {
     this.book = new IntentBook({
       store: disk,
       way: (to) => remoteWay(way, to),
-      waits: messagesKept({ kept: this.kept, stated: this.stated, remote, local: LOCAL }),
+      waits: messagesKept({ kept: this.kept, stated: this.stated, remote, local: LOCAL, now: () => Date.now() }),
       changed: (intent) => void this.said.set(intent.id, intent),
       gone: (id) => void this.said.delete(id),
       now: () => Date.now(),

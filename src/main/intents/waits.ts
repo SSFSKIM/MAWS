@@ -14,6 +14,8 @@ import type { Fate } from './fates';
 
 export const WAITED_SEND = 'session.send.waited';
 const KIND = 'message';
+/** A Keychain that couldn't be used is asked again no sooner. */
+const ASK_KEYCHAIN_MS = 60_000;
 
 /** A message's words, whole: as its line shows them, as a box takes them, and the text that goes. */
 export type WaitingWords = { text: string; doc: unknown; goes: string };
@@ -53,13 +55,15 @@ export interface WaitsDeps {
   stated: Pick<StatedSessions, 'last' | 'atLast'>;
   remote(machine: MachineRef): RemoteLink | null;
   local: MachineRef;
+  now(): number;
 }
 
-export function messagesKept({ kept, stated, remote, local }: WaitsDeps): Waits {
+export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): Waits {
   const elsewhere = (to: string) => (isAddress(to) && machineOf(to) !== local ? { machine: machineOf(to), session: bareOf(to) } : null);
   const listeners = new Set<() => void>();
   const tell = () => [...listeners].forEach((listener) => listener());
   let usable = false;
+  let askAt = 0;
   kept.onChange(tell);
   const addressOf = (to: string, id: string, lane: 'A' | 'B') => ({ kind: KIND, ...elsewhere(to)!, lane, id });
   const mine = (header: KeptHeader) => header.kind === KIND;
@@ -74,12 +78,15 @@ export function messagesKept({ kept, stated, remote, local }: WaitsDeps): Waits 
     get usable() {
       return usable;
     },
-    prepare: () =>
+    prepare() {
+      if (now() < askAt) return;
+      askAt = Infinity;
       void kept.store.usable().then((is) => {
-        if (is === usable) return;
         usable = is;
-        tell();
-      }),
+        askAt = is ? Infinity : now() + ASK_KEYCHAIN_MS;
+        if (is) tell();
+      });
+    },
     point(to, rows) {
       const at = elsewhere(to);
       if (at === null || rows === null) return null;

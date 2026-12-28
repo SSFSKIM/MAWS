@@ -31,7 +31,7 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   const book = new IntentBook({
     store: intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log),
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
-    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local }) }),
+    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local, now }) }),
     changed: (intent) => {
       const { id, doc } = intent;
       const sameDoc = docs.has(id) && docs.get(id) === doc;
