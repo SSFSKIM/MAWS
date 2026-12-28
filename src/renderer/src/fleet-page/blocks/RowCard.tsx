@@ -8,17 +8,19 @@ import { useLine, useTitle, useWhen } from '../../projects/session-words';
 import { SidebarHoverCard } from '../../sidebar/HoverCard';
 import { placesStore, type Listing } from '../../triage/places';
 import { useListing } from '../../triage/use-places';
+import { useFleetLeft } from '../left';
 import { membersOf } from '../roster';
 import { useFleet } from '../store';
 import { BLOCKS } from './copy';
 import { useStateWords } from './state';
 
-/** The row in its hover. A press on the row, which opens its status or takes it away, puts the card away until the pointer comes again. */
+/** The row in its hover. A press on the row, which opens its status or takes it away, puts the card away until the pointer comes again; while the status is open it says more than the card, which stays away. */
 export function RowHover({ id, title, children }: { id: AppSessionId; title: string; children: (guard: { onPointerDownCapture(): void; onPointerLeave(): void }) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState(false);
+  const told = useFleetLeft((s) => s.status === id);
   return (
-    <SidebarHoverCard label={title} open={open} onOpenChange={(next) => setOpen(next && !pressed)} content={<RowCard id={id} title={title} />} closesOnActivate>
+    <SidebarHoverCard label={title} open={open && !told} onOpenChange={(next) => setOpen(next && !pressed && !told)} content={<RowCard id={id} title={title} />} closesOnActivate>
       {children({
         onPointerDownCapture: () => {
           setPressed(true);
