@@ -37,7 +37,7 @@ One whole-branch review at high, at `08f62d1bc6`, walking every way a waiting se
 
 2026-12-28, a staging build on one Mac, over the sessions of two. Places, teams (against sminos's own listing), counts, the panel, Snooze, Complete, a move and their Undos were right. Changed after it:
 
-- A status open on another Mac's terminal session watches it while it is on screen, so its reply field comes (`status/SessionStatus.tsx`, `useReached`). The watch marks nothing read; it is the one an open chat holds.
+- A status open on another Mac's terminal session watches it while it is on screen, so its reply field comes (`status/SessionStatus.tsx`, `useReached`). The watch marks nothing read; it is the one an open chat holds. Another Mac's session that MAWS runs there is followed only while a tab holds it, so its status says to open it.
 - A task that stops a session on a Mac whose tasks are not here is counted and listed under Tasks, by its title, and never under Questions (`inbox/waiting.ts`, `tasks/Elsewhere.tsx`).
 - A question opens at its start. Where its choices are out of sight then, the keyboard is on the question, and ↓ or ↩ goes to them (`sheet/keys.tsx`, every page that draws a sheet for going through).
 - A project's and a session's name give way after all that stands beside them. Blocks of one name show the folder they are in.

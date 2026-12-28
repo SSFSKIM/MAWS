@@ -2,6 +2,8 @@
 // send to the session, it says who holds it instead.
 import type { AppSessionId } from '@shared/graph/ids';
 import { IntentLines } from '../intents/IntentLines'; // RW6
+import { remoteMachineName } from '../lane-a/remote-session';
+import { useIsRemoteLaneB, useRemoteLaneBState } from '../lane-b/remote-session';
 import { heldWords, useSessionControls } from '../session/controls/controls-for';
 import { NamedGlyph } from '../ui/glyph';
 import { STATUS } from './copy';
@@ -23,6 +25,10 @@ function Field({ id, title, waits }: { id: AppSessionId; title: string; waits: b
   const { value, sending, told } = useReply(id);
   const controls = useSessionControls(id);
   const send = controls?.capability('send') ?? null;
+  // Another Mac's session that MAWS runs there is followed from here only while a tab holds it (main/lane-b/remote-interest.ts)
+  const elsewhere = useIsRemoteLaneB(id);
+  const followed = useRemoteLaneBState(id) !== null;
+  if (elsewhere && !followed) return <p className="m-0 text-ui-sm text-fg-muted">{STATUS.openToReply(remoteMachineName(id))}</p>;
   if (send === null || !send.available) return <p className="m-0 text-ui-sm text-fg-muted">{send === null ? STATUS.noReply(heldWords(id), waits) : send.reason}</p>;
   return (
     <form
