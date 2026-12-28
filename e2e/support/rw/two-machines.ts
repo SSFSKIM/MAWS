@@ -81,10 +81,10 @@ export class TwoMachines {
 
   /** What the older helpers of this directory take for a scene. */
   get native(): Native {
-    const self = this;
+    const app = () => this.a;
     return {
       cell: { scene: { id: 'B/send' } }, ordinal: 0, barrier: '', scratch: this.scratch, cwd: this.producer.cwd, project: this.producer.project,
-      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, get app() { return self.a; },
+      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, get app() { return app(); },
     } as unknown as Native;
   }
 

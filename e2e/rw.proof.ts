@@ -13,6 +13,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { accountOf, firstWhen, tell, type Frame } from '../test/support/rw/saw';
 import { beginTransfers } from '../test/support/rw/route-transfer';
@@ -72,7 +73,7 @@ test('RW8: the journey', async () => {
           note: (what, value) => { notes[what] = value; },
         });
       } catch (error) {
-        broke = (error instanceof Error ? error.message : String(error)).replace(/\u001b\[[0-9;]*m/g, '').slice(0, 900);
+        broke = stripVTControlCharacters(error instanceof Error ? error.message : String(error)).slice(0, 900);
       }
       const to = Date.now();
       await read();
