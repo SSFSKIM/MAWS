@@ -146,6 +146,7 @@ export class TwoMachines {
 
   /** A turn on B that nobody on A asked for, over. */
   async onB(s: Session, text: string): Promise<void> {
+    await this.atRest(s);
     const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: text });
     if (sent.disposition !== 'sent') throw new Error(`B did not take its own turn: ${sent.disposition}`);
     await this.atRest(s);
@@ -164,12 +165,14 @@ export class TwoMachines {
   /** Work that runs until it is stopped, begun on B. */
   async work(s: Session): Promise<void> {
     if (s.lane === 'terminal') return this.producer.stream(s.engine);
+    await this.atRest(s);
     const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: 'rw work' });
     if (sent.disposition !== 'sent') throw new Error(`B did not begin: ${sent.disposition}`);
   }
   /** A request for approval, raised on B. */
   async ask(s: Session): Promise<void> {
     if (s.lane === 'terminal') return void (await this.producer.request(s.engine));
+    await this.atRest(s);
     const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: `rw ask ${s.ordinal}` });
     if (sent.disposition !== 'sent') throw new Error(`B did not ask: ${sent.disposition}`);
   }
