@@ -75,6 +75,9 @@ export interface Filing {
   classOf(key: RowKey): ProjectClass;
 }
 
+/** Whether a session can be put under it: a removed project's sessions stand under its name, but none is moved there. */
+export const canStandIn = (filing: Filing, key: GroupKey): boolean => key === CHATS || isFolderGroup(key) || machineOfRow(key) !== null || filing.all.has(key);
+
 const isScratch = (project: ProjectRecord, gone: ReadonlySet<ProjectId>): boolean => !isCheckout(project) && (gone.has(project.id) || isTemporaryFolder(project.directory));
 
 function filingOf(sessions: SessionsState, gone: ReadonlySet<ProjectId>, local: MachineRef): Filing {
@@ -310,8 +313,7 @@ function derive(at: Stores, filing: Filing, facts: Facts, kin: Inputs, now: numb
     }
   }
   if (restood) {
-    const listed = (key: GroupKey) => key === CHATS || isFolderGroup(key) || machineOfRow(key) !== null || filing.all.has(key);
-    teams = { from: kin, of: teamsOf(new Map([...kept].map(([id, { standing }]) => [id, standing])), { ...kinOf(at.fleet), isBlock: listed }) };
+    teams = { from: kin, of: teamsOf(new Map([...kept].map(([id, { standing }]) => [id, standing])), { ...kinOf(at.fleet), isBlock: (key) => canStandIn(filing, key) }) };
   }
   for (const id of restood ? kept.keys() : moved) {
     const entry = kept.get(id)!;

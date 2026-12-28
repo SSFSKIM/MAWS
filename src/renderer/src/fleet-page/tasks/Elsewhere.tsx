@@ -16,8 +16,10 @@ const isMark = (item: WaitingItem): item is TaskItem => item.kind === 'task' && 
 export function TasksElsewhere() {
   const marks = useWhileShown(waitingStore, (s) => s.items).filter(isMark);
   const now = useNow();
-  return [...Map.groupBy(marks, ({ mac }) => mac?.name ?? '')].map(([mac, tasks]) => (
-    <section key={mac} data-tasks-elsewhere="" aria-label={FLEET.tasksOn(mac)} className="shrink-0 border-b border-border px-4 pt-3 pb-4">
+  if (marks.length === 0) return null;
+  // however many they are, the board under them keeps its room
+  const macs = [...Map.groupBy(marks, ({ mac }) => mac?.name ?? '')].map(([mac, tasks]) => (
+    <section key={mac} data-tasks-elsewhere="" aria-label={FLEET.tasksOn(mac)} className="px-4 pt-3 pb-4">
       <p className="m-0 mb-2 text-ui-sm text-fg-muted">{FLEET.tasksNotHere(mac)}</p>
       <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(300px,100%),360px))] gap-[7px] p-0">
         {tasks.map((task) => (
@@ -35,4 +37,5 @@ export function TasksElsewhere() {
       </ul>
     </section>
   ));
+  return <div className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-border">{macs}</div>;
 }

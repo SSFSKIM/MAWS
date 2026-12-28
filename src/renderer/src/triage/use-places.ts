@@ -1,6 +1,7 @@
 // What a surface reads of the places (./places.ts), holding still while it is not on screen (`useWhileShown`).
 import { useMemo, useState } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { readable, useWhileShown } from '../app/shown';
 import { ipc } from '../ipc/client';
 import { projectSuffixes } from '../sidebar/project-labels';
@@ -72,7 +73,10 @@ export function useGroupLabels(): (key: GroupKey) => GroupLabel {
     const others = folders === '' ? [] : folders.split('\n').map((key) => ({ key, project: { id: key as ProjectId, name: folderName(key as GroupKey), directory: key.slice('folder:'.length) } }));
     const all = [...primaries, ...others];
     const suffixes = projectSuffixes(all.map(({ project }) => project));
-    const apart = new Map<string, string | null>(all.map(({ key, project }) => [key, suffixes.get(project.id) ?? null]));
+    // one folder on two Macs has no part of its path to tell it by
+    const macOf = ({ id, name, directory }: (typeof all)[number]['project']): string | null =>
+      all.some(({ project }) => project.id !== id && project.name === name && project.directory === directory) ? machineName(machines, isAddress(id) ? machineOf(id) : local, local) : null;
+    const apart = new Map<string, string | null>(all.map(({ key, project }) => [key, [suffixes.get(project.id), macOf(project)].filter(Boolean).join(' · ') || null]));
     const names = new Map<string, string>(primaries.map(({ key, project }) => [key, project.name]));
     return (key) => ({
       name: groupName(key, {

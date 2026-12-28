@@ -7,7 +7,7 @@ import { preserveSubmenuPointer } from '@artifacts/ui/menu-pointer';
 import type { AppSessionId } from '@shared/graph/ids';
 import { completeTeam } from '../../triage/acts';
 import { titleOf } from '../../triage/copy';
-import { CHATS, placesStore, type GroupKey } from '../../triage/places';
+import { canStandIn, CHATS, placesStore, type GroupKey } from '../../triage/places';
 import { useFiling, useGroupNames, useListing } from '../../triage/use-places';
 import { wouldCircle } from '../../triage/teams';
 import { ChevronDownIcon } from '../../ui/icons';
@@ -48,7 +48,7 @@ export function TeamMenuItems({ id }: { id: AppSessionId }) {
       return at === undefined || lead === id || lead === of.get(id)?.lead || wouldCircle(id, lead, kin) ? [] : [{ lead, title: titleOf(lead), block: at.group }];
     });
     // the blocks that stand on the page, and every project the person added; not each folder a session once ran in
-    const blocks = [...new Set<GroupKey>([...[...of.values()].flatMap((row) => (row.inAttention && isAtWork(row) ? [row.group] : [])), ...filing.index.listed])];
+    const blocks = [...new Set<GroupKey>([...[...of.values()].flatMap((row) => (row.inAttention && isAtWork(row) ? [row.group] : [])), ...filing.index.listed])].filter((key) => canStandIn(filing, key));
     return { teams: teams.sort((a, b) => a.title.localeCompare(b.title)), leads: membersOf(of, id).length > 0, blocks };
   });
   if (listing === undefined || !listing.mine) return null;

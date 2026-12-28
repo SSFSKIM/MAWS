@@ -10,8 +10,8 @@ import { toast } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
 import { undoable, type Undo } from '../../triage/acts';
 import { titleOf } from '../../triage/copy';
-import { placesStore, type GroupKey } from '../../triage/places';
-import { keyOf } from '../../triage/store';
+import { canStandIn, placesStore, selectFiling, type GroupKey } from '../../triage/places';
+import { keyOf, useTriage } from '../../triage/store';
 import { wouldCircle } from '../../triage/teams';
 import { applyStand, kinOf, storedStand, useFleet } from '../store';
 import { ACTS, type Op, type Said } from './copy';
@@ -181,6 +181,7 @@ async function takeBack({ id, title, session, lines }: Press, place: string | nu
 export async function moveTo(id: AppSessionId, where: Where, session: string | null = shownSession(id)): Promise<boolean> {
   const listing = placesStore.getState().of.get(id);
   if (listing === undefined || id === where.lead || (listing.lead === where.lead && listing.group === where.block)) return false;
+  if (where.lead === null && where.block !== listing.group && !canStandIn(selectFiling(useSessions.getState(), useTriage.getState().gone), where.block)) return false; // a removed project's
   const title = titleOf(id);
   const fleet = useFleet.getState();
   if (where.lead !== null && wouldCircle(id, where.lead, kinOf(fleet))) {

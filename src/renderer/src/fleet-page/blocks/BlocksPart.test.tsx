@@ -106,6 +106,8 @@ it('lists what waits wherever it is filed: under a removed project, and in a fol
   await draw();
   expect(rows()).toEqual(expect.arrayContaining(['of-a-removed-one', 'of-a-folder']));
   expect(rows(block('loose · north'))).toEqual(['of-a-folder']); // told from the other of its name
+  (await lift(row('runs')))(block('old'));
+  expect(fake.invoked('fleet.stand'), 'none is moved to a removed project').toEqual([]);
 });
 
 it('folds a team under its lead, stands a member that waits on its own besides, counts it once, and finds one inside', async () => {
