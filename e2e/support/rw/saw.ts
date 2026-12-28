@@ -23,7 +23,7 @@ export async function watch(page: Page): Promise<void> {
     const event = (key: string, value: unknown) => frames.push({ at: now(), key, value });
     const shown = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.getClientRects().length > 0;
     const textOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-    const all = (root: Element, selector: string) => [...root.querySelectorAll(selector)].filter(shown);
+    const all = (root: Element, selector: string) => Array.from(root.querySelectorAll(selector)).filter(shown);
     // the last thing the person's own hand did: what moves right after it is theirs
     let hand = 0;
     for (const type of ['wheel', 'keydown', 'pointerdown', 'pointerup'] as const) addEventListener(type, () => (hand = now()), { capture: true, passive: true });
@@ -47,7 +47,7 @@ export async function watch(page: Page): Promise<void> {
         if (scroller) {
           const box = scroller.getBoundingClientRect();
           end = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 2;
-          for (const row of scroller.querySelectorAll('[data-row-id]')) {
+          for (const row of Array.from(scroller.querySelectorAll('[data-row-id]'))) {
             const r = row.getBoundingClientRect();
             if (r.height === 0 || r.bottom <= box.top || r.top >= box.bottom) continue;
             places.set(row.getAttribute('data-row-id')!, r.top - box.top);

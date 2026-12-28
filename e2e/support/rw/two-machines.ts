@@ -129,10 +129,11 @@ export class TwoMachines {
 
   /** An app session of B's with `times` × 32 rows of work, at rest and listed. */
   async appSession(ordinal: number, times = 1): Promise<Session> {
-    const s = await create(this.native, 32, ordinal);
+    const made = await create(this.native, 32, ordinal);
+    const s: Session = { lane: 'app', id: made.id, engine: made.engine, address: made.address, ordinal, size: 32 * times };
     for (let i = 1; i < times; i += 1) await this.onB(s, `rw seed ${ordinal} 32 ${i * 32}`);
     this.#apps.push(s.id);
-    return { lane: 'app', id: s.id, engine: s.engine, address: s.address, ordinal, size: 32 * times };
+    return s;
   }
   /** A terminal session of B's, listed. Its stand-in takes one text, `words(session)`. */
   async terminal(ordinal: number): Promise<Session> {

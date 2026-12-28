@@ -411,6 +411,20 @@ test('RW8: the journey', async () => {
         s.is('B’s turn runs', await stage.running(app), false);
         s.is('engines started for it', stage.reached(app, 'launch'), 1);
       });
+      await step('B’s MAWS restarts, a terminal session open', 'terminal', async (s) => {
+        await open(terminal);
+        await current(terminal);
+        await stage.tidy();
+        s.did();
+        await stage.b.restart();
+        s.note('B serves again after ms', s.since());
+        await stage.linkUp();
+        await current(terminal);
+        s.note('current after ms', s.since());
+        await sleep(3_000);
+        const said = await stage.page.locator('body').innerText();
+        s.is('its files and branch are still this person’s to see', !/can’t see this session/i.test(said) && /B\s*·\s*master/.test(said), true);
+      });
       for (const one of both) {
         await step('after B’s restart, send', one.lane, async (s) => {
           await open(one);
