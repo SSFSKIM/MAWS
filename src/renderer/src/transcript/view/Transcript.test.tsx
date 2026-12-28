@@ -390,6 +390,10 @@ describe('the place a transcript was left at', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, value: number) {
       if (this.hasAttribute('data-transcript-scroller')) top = value;
     });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return new DOMRect(0, row === null ? 0 : startOf(row) - scroller().scrollTop, 0, 0); // the row held at its place is read so
+    });
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(20_000);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(2_000);
     onTestFinished(() => void vi.restoreAllMocks());

@@ -402,6 +402,10 @@ describe('the round trip with the real transcript and composer', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-transcript-scroller') ? top : 0;
     });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return new DOMRect(0, row === null ? 0 : startOf(row) - scroller().scrollTop, 0, 0); // the row held at its place is read so
+    });
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(20_000);
     window.maws = fakeClient({
       'session.queue.list': { entries: [], paused: false, pauseReason: null },

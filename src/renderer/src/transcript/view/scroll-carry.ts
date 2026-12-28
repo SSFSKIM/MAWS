@@ -13,7 +13,7 @@ export interface TranscriptScroll {
   within: number; // how far the scroller's top was past that row's
 }
 
-/** RW5: how long a mount that begins at the end may still bring the reader to the row they left. */
+/** RW5: how long a mount that begins at the end may still bring the reader to the row they left, and how long it holds that row in place while the others settle. */
 export const RETURN_MS = 5_000;
 
 const recorded = new Map<string, TranscriptScroll>();

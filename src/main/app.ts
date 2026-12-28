@@ -524,7 +524,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const kept = createKeptSessions({
     remote: (ref) => machines.remote(ref),
     lists() {
-      const rows = Map.groupBy(rowsNow(), (row) => row.session);
+      const rows = new Map<string, { machine: MachineRef; owners: string[] }[]>();
+      for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
       return {
         ownerOf: (machine, session) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
         movedFrom: (machine, session) => rows.get(session)?.every((row) => row.machine !== machine) === true,

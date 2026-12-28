@@ -516,10 +516,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     setPaddingStart(padding);
   };
   /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
-  const holdRow = (id: RowId, gap: number) => {
+  const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
     const element = scrollRef.current;
     if (element === null || scrollbarPointer.current !== null) return;
-    const stop = keepInPlace(element, JUMP_HOLD_MS, {
+    const stop = keepInPlace(element, ms, {
       place: topInset.current + gap,
       element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
       start: () => {
@@ -534,8 +534,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // A transcript opens at its end, and a following reader stays there through every structural change, including a
   // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a reader who had scrolled up when
   // the last mount left comes back to that place instead, out of follow mode (scroll-carry.ts). The virtualiser keeps
-  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates; it aims at an index,
-  // which is another row's once what came meanwhile is in, so the row is held by its id beside that.
+  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates; but it aims at an
+  // index, which is another row's once what came meanwhile is in, and only until one frame is steady, so the row is held
+  // by its id beside that, until the reader or anything else moves the list.
   // P4-B3: the place is read here, as the list mounts, not while it renders: a dock renders the pane's transcript in
   // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
   // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows, and for
@@ -559,7 +560,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       startGap.current = -at.within;
       padStart();
       virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
-      holdRow(rows[index]!.id, -at.within);
+      holdRow(rows[index]!.id, -at.within, RETURN_MS);
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
