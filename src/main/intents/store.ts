@@ -82,6 +82,9 @@ export interface IntentStore {
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
 }
 
+/** Such a record without its `wait`, as an older version reads it. */
+const PlainSchema = z.object(KeptIntentSchema.shape);
+
 const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]) });
 
 /** The two lists of the file. */
@@ -89,8 +92,7 @@ function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: Kep
   const waiting = all.filter(waits);
   const intents = all.flatMap((one) => {
     if (!waits(one)) return [one];
-    const { wait: _wait, ...rest } = one;
-    const plain = KeptIntentSchema.safeParse(rest);
+    const plain = PlainSchema.safeParse(one);
     return plain.success ? [plain.data] : [];
   });
   return { intents, waiting };
