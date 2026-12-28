@@ -27,12 +27,15 @@ import { hasConversation } from '../transcript/model/rows';
 import { ipcSource } from '../transcript/source/ipc';
 import type { TranscriptSource } from '../transcript/source/types';
 import { forgetTranscriptScroll, onTranscriptScroll, restoreTranscriptScroll, transcriptScrollNow, transcriptScrollOf, type TranscriptScroll } from '../transcript/view/scroll-carry';
+import type { SavedTranscript } from './SavedTranscript';
 import { remoteViewOf, useRemoteLaneB, type RemoteLaneBStore } from './remote-session';
 
 export interface SavedCopy {
   /** When it was last its machine's word. */
   asOf: string;
   source: TranscriptSource;
+  /** What draws it, loaded while it was asked for: with it there the copy is drawn in the step it comes, not a fallback's wait later. */
+  View: typeof SavedTranscript;
 }
 
 const startedAgent = ({ structured }: { structured: unknown }): boolean => (structured as { status?: unknown } | null)?.status === 'async_launched';
@@ -88,7 +91,7 @@ async function bring(appSessionId: AppSessionId, client: MawsBridge): Promise<vo
   if (asked.has(appSessionId) || useCopies.getState().copies.has(appSessionId)) return;
   const mine = {};
   asked.set(appSessionId, mine);
-  const answer = await client.invoke('remote.saved', { of: appSessionId }).catch(() => null);
+  const [answer, view] = await Promise.all([client.invoke('remote.saved', { of: appSessionId }).catch(() => null), import('./SavedTranscript').catch(() => null)]);
   if (asked.get(appSessionId) !== mine) return; // it was taken away while it was asked for
   asked.delete(appSessionId);
   if (answer?.ok !== true || answer.value.copy === null) return;
@@ -96,8 +99,8 @@ async function bring(appSessionId: AppSessionId, client: MawsBridge): Promise<vo
   restoreTranscriptScroll(appSessionId, place); // also for the session's own transcript, where that was there first
   if (isInNow(appSessionId)) return;
   const events = JSON.parse(text) as SessionEvent[];
-  if (events.length === 0) return;
-  useCopies.setState((s) => ({ copies: new Map(s.copies).set(appSessionId, { asOf, source: savedSource(appSessionId, events) }) }));
+  if (events.length === 0 || view === null) return;
+  useCopies.setState((s) => ({ copies: new Map(s.copies).set(appSessionId, { asOf, source: savedSource(appSessionId, events), View: view.SavedTranscript }) }));
   offChanges ??= ((offs) => () => offs.forEach((off) => off()))([useTranscriptStore.subscribe(letGoOfPast), useRemoteLaneB.subscribe(letGoOfPast)]);
 }
 

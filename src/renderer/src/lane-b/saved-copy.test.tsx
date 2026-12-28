@@ -1,7 +1,7 @@
 // The copy this Mac kept of a conversation on another machine, in this window (./saved-copy.ts): what is handed to main and
 // when, and what is shown until the session's own transcript is there.
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SAVED_BYTES, savedOf } from '@shared/sessions/saved';
@@ -291,6 +291,7 @@ describe('handed to main', () => {
 });
 
 describe('shown', () => {
+  beforeAll(() => import('./SavedTranscript'), 60_000);
   const COPY = { asOf: '2026-12-29T08:00:00.000Z', place: { anchor: 'r3', within: 4 }, text: savedText(stateOf(talk('one'))) };
   const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   const shown = (id: AppSessionId | null = REMOTE) => renderHook(() => useSavedCopy(id, fake.client));

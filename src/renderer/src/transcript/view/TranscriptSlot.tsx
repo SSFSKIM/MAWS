@@ -75,7 +75,6 @@ function RemoteTranscriptSlot(props: TranscriptSlotProps) {
   const [View] = useState(() => remoteView ?? LazyRemoteView);
   return <View {...props} />;
 }
-const SavedTranscript = lazy(() => import('../../lane-b/SavedTranscript').then((module) => ({ default: module.SavedTranscript }))); // RW5
 const RemoteAgentTranscript = lazy(() => import('../../lane-a/view/RemoteAgentTranscript').then((module) => ({ default: module.RemoteAgentTranscript }))); // 2026-11-06
 
 // UX wave U2b (M2; card 4, "This app's switch"): the lane the to-human view follows, from one of three sources: the
@@ -164,11 +163,7 @@ export function TranscriptSlot(props: TranscriptSlotProps) {
   if (!remote && props.mount !== undefined && elsewhere && !served) return <PeerWaiting className={props.className} />;
   // RW5: until the session's own transcript has something to draw, the copy this Mac kept of it, where it has one
   if (saved !== null) {
-    return (
-      <Suspense fallback={null}>
-        <SavedTranscript appSessionId={props.appSessionId} copy={saved} className={props.className} />
-      </Suspense>
-    );
+    return <saved.View appSessionId={props.appSessionId} copy={saved} className={props.className} />;
   }
   if (!remote) return <LocalTranscriptSlot {...props} />;
   if (props.agentId !== undefined) return <RemoteAgentSlot {...props} agentId={props.agentId} />;
