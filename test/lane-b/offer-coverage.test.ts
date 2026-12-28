@@ -23,6 +23,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS } from '../../src/endpoint/offers';
 import type { MainContext } from '../../src/main/ipc/router';
+import { WAITED_SEND } from '../../src/main/intents/waits';
 import { routeLaneA, type RemoteLaneA } from '../../src/main/lane-a/remote';
 import { createRemoteLaneB } from '../../src/main/lane-b/remote';
 import { onLink } from '../../src/main/machines/link-surface';
@@ -68,8 +69,10 @@ describe('the device’s half of an offer', () => {
   it('handles every act row of a registry command in the lane B adapter (else the device refuses it act-required)', () => {
     // An endpoint name (`forward.open`, `machine.browserControl`, `sminos.*`, …) is no registry command: no window asks it
     // through the router, so `dispatchOverLink` never meets it; its adapter seals it by name.
+    // Nor does a waited message's hand-over (RW6): main's intents seal it themselves, and a window that asked for it is
+    // rightly refused.
     const unhandled = Object.entries(OFFERS.commands)
-      .filter(([name, row]) => row.kind === 'act' && isCommand(name) && !laneB.handles(name))
+      .filter(([name, row]) => row.kind === 'act' && isCommand(name) && name !== WAITED_SEND && !laneB.handles(name))
       .map(([name]) => `${name}: an act row the lane B adapter doesn’t handle (ENGINE_HOST_ACTS, MACHINE_ACTS, …)`);
     expect(unhandled).toEqual([]);
   });
