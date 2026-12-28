@@ -83,6 +83,7 @@ async function main() {
   console.log(reportText(result) + `\n${attempts.filter(isVoid).length} attempts were void.`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// The real path: started through a link, it would otherwise do nothing and say so to nobody.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await main(); } catch (error) { console.error(error); process.exitCode = 2; }
 }

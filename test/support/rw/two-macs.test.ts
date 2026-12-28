@@ -16,7 +16,7 @@ const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick
 function made(key: string, ordinal: number, elapsed: Record<string, number>, more: Partial<PairAttempt> & { outcome?: string; rtt?: number; violations?: string[] } = {}): PairAttempt {
   const { outcome = 'ok', rtt = 10, violations = [], ...rest } = more;
   return { key, ordinal, started: true, quiet: true, route: null, load: { valid: true }, hostLoad: [21], phases: {},
-    attempt: { outcome, elapsed, host: {}, rtt, violations } as PairAttempt['attempt'], ...rest };
+    attempt: { outcome, elapsed, host: { snapshot: 5 }, rtt, violations } as PairAttempt['attempt'], ...rest };
 }
 const good = (ordinal: number) => made(send, ordinal, { feedback: 60, receipt: 80, displayed: 90 });
 
@@ -67,7 +67,7 @@ test('the report says which cells differ, from the targets and from the simulate
   expect(verdict([...opens(400, 420), made(cold, 2, { cold: 60_000 }, { outcome: 'timeout' })])).toBe('differs');
   const text = reportText(report(opens(400, 900, 910), false));
   expect(text).toContain('1 of 20 cells differ, 19 could not be read, 3 attempts.');
-  expect(text).toContain('| A/cold-long:macos/relay/quick | differs | 3 of 3 | 10 | cold 400 900 910 |');
+  expect(text).toContain('| A/cold-long:macos/relay/quick | differs | 3 of 3 | 10 | cold 400 900 910 | cold 900 ms, target 310; cold 910 ms, target 310; host took 5 5 5; host load 21 21 21 |');
 });
 
 test('attempts are read back from their directory, and a dead one ends the run as the harness\'s fault', () => {

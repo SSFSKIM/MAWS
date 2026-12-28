@@ -515,6 +515,14 @@ Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same 
   result between them end the call, as each uses up a slot. Each slot's Playwright output is in `evidence/logs`,
   private as the rest.
 
+#### Between two Macs
+
+RW8's one real check, for the owner to approve: [the proposal](../../../docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md).
+`scripts/rw-two-macs.sh` alone says what it would do and checks both Macs. The slot is the one-Mac one with B's daemon
+and producer on the other Mac ([rig](../../../e2e/support/rw/two-macs.ts), [its host](two-macs-host.ts)) and routes that
+add nothing. It makes two to four attempts of a cell and gives no percentile, so its records are its own and join no
+collection.
+
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
 with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh
 profile, so the next app, daemon and 20-session scene would start inside the window the admission

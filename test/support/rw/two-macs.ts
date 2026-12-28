@@ -129,7 +129,10 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
     const failed = seen.some((a) => a.attempt?.outcome !== 'ok');
     const verdict = seen.length < ROUNDS ? 'not enough read' as const
       : failed || troubles.length > 1 || marks.some((m) => m.slower) ? 'differs' as const : 'nothing to notice' as const;
-    return { key: cell.key, verdict, made: made.length, read: seen.length, rtt, marks, troubles: troubles.flat(),
+    // On the host's own clock, from the request's arrival to its last stage: a slow attempt with a quick host is the link's
+    // or the app's, and one with a slow host is that Mac's load.
+    const hostMs = good.map((a) => Math.max(0, ...Object.values(a.host)));
+    return { key: cell.key, verdict, made: made.length, read: seen.length, rtt, marks, hostMs, troubles: troubles.flat(),
       hostLoad: made.flatMap((a) => a.hostLoad), readers: seen.flatMap((a) => a.reader ?? []) };
   });
   const count = (verdict: string) => cells.filter((c) => c.verdict === verdict).length;
@@ -139,7 +142,7 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
 export function reportText(r: ReturnType<typeof report>): string {
   const rows = r.cells.map((c) => `| ${c.key} | ${c.verdict} | ${c.read} of ${c.made} | ${c.rtt ?? '–'} | ${
     c.marks.map((m) => `${m.name} ${m.took.join(' ') || '–'}${m.simulated === null ? '' : ` (simulated ${m.simulated})`}${m.slower ? ' slower' : ''}`).join('; ')} | ${
-    [...c.troubles, ...(c.hostLoad.length ? ['host load ' + c.hostLoad.map((l) => l.toFixed(0)).join(' ')] : [])].join('; ')} |`);
+    [...c.troubles, ...(c.hostMs.length ? ['host took ' + c.hostMs.join(' ')] : []), ...(c.hostLoad.length ? ['host load ' + c.hostLoad.map((l) => l.toFixed(0)).join(' ')] : [])].join('; ')} |`);
   return [`${r.differs} of ${r.cells.length} cells differ, ${r.unread} could not be read, ${r.attempts} attempts.`, '',
     '| Cell | Verdict | Read | Round trip, ms | Marks, ms | Seen |', '|---|---|---|---|---|---|', ...rows, ''].join('\n');
 }
