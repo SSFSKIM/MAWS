@@ -161,16 +161,20 @@ export async function commandGate(n: Native, s: Subject, command: string, mode: 
   const electron = n.app.app;
   await electron.evaluate(({ ipcMain }, { command, id, address, mode }) => {
     type Response = { ok: boolean; value?: { disposition?: string; outcome?: string } };
-    type Handler = (event: unknown, input: {appSessionId:string}, ...args: unknown[]) => Promise<Response>;
+    type Input = {appSessionId?:string; name?:string; input?:{appSessionId?:string}};
+    type Handler = (event: unknown, input: Input, ...args: unknown[]) => Promise<Response>;
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
-    const channel = 'maws:cmd:session.' + command;
+    // RW6: a person's message goes as main's record of it, which names the command and answers with that command's result.
+    const message = command === 'send' || command === 'steer';
+    const channel = 'maws:cmd:' + (message ? 'intent.send' : 'session.' + command);
     const handler = handlers.get(channel);
     if (!handler) throw new Error('missing session handler');
     const gate: Invocation = { seen: false, returned: false, admitted: false, release: () => {} };
     (globalThis as unknown as GateGlobal).__rwGate = gate;
     const ready = new Promise<void>(resolve => { gate.release = resolve; });
     handlers.set(channel, async (event, input, ...args) => {
-      if (input?.appSessionId !== id && input?.appSessionId !== address) return handler(event, input, ...args);
+      const to = message ? input?.input?.appSessionId : input?.appSessionId;
+      if ((to !== id && to !== address) || (message && input.name !== 'session.' + command)) return handler(event, input, ...args);
       handlers.set(channel, handler);
       gate.seen = true;
       if (mode === 'hold') await ready;

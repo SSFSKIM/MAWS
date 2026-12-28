@@ -1,6 +1,6 @@
 # One real check between two Macs
 
-> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** a proposal. The script is written; it has not run, and nothing was paired, opened or started.
+> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** a proposal. The script is written and was rehearsed on one hosted Mac. It has not run on the owner's two, where nothing was paired, opened or started.
 
 ## For the owner
 
@@ -87,18 +87,34 @@ If nothing differs, RW9 to RW11 can start on the simulated numbers.
 - Rare failures. Two or three attempts of a cell show a difference that is there most of the time.
 - The app on a loaded MacBook, real engines and models.
 
-## What only a run will show
+## What the rehearsal showed
 
-The parts that can be tested without two Macs are: the choice of attempts, the verdicts, the host's one-attempt connection and its clean-up, the host's helper from start to end without a daemon, the undoing on this MacBook of a live and of a killed run, and the mini's half of it against a copy of its directory here. Everything else is untried. In each case below the run stops, undoes itself and says why.
+`scripts/rw-two-macs-rehearse.sh` played both halves on one hosted Mac, three times on 29 December, with the same script, the same undo and only the sends and short drops, on both routes and for both kinds of session. For the second Mac stood another SSH login on the same machine with its own home, a tailnet-range address on its loopback, and a queue that starts at once. It says nothing about time.
+
+**It works from end to end.** The copy, the job, the SSH connection both ways, the host with its daemon and producer, enrollment, the port on the address, the attempts, the report. In rounds two and three all eight attempts were made. After each whole run nothing was left: no program, port or directory. Three times a run was killed outright in the middle of an attempt, with its daemons, hub and ports still up, and `undo` alone removed all of it.
+
+**It found faults in the test, not in the undo.** In round three each cell was also taken on the ordinary one-Mac rig, to tell this check's faults from older ones.
+
+| Found | Whose | Now |
+|---|---|---|
+| The host ended an attempt at the daemon's first "not yet" | This check's | Fixed, and seen working |
+| A short drop of an app session had no witness on the host | The shared rig's, since RW5 | Fixed, and seen working |
+| A drop on the direct way often came back over the relay (5 of 6, on both rigs), and the baseline's rule blanks that as a failure | The shared rule | The report reads it as the return it is, with its time and the way it took |
+| A terminal's send on the direct way: the driver saw the message's line, and waited a minute for it when it had already gone. Only without the simulated delay | The shared rig's | Fixed, **not run since** |
+| An app session's send: the driver watched a command the app no longer uses. It failed on both rigs | The shared rig's, since RW6 | Fixed, **not run since** |
+
+So of the eight cells, four were done as asked and one came back over the relay. The three that failed are the sends whose two fixes have not run on any Mac.
+
+**Before the owner's hour, one more rehearsal,** with all twenty cells instead of eight: about an hour of a hosted Mac. Two of the faults came from the app having changed since the drivers were last run, and stop, switch and the long session have not been tried on this build at all.
+
+## What only a run will show
 
 | Not yet seen | If it goes wrong |
 |---|---|
-| The private daemon starts under Node here, with the engine host and producer, on a loaded MacBook | It has 45 s. Two failed attempts in a row end the run |
-| Enrollment through SSH: the code goes over one connection and the key over another | The attempt fails before its action; the same rule |
-| The mini reaches port 47960 through Tailscale and this Mac's firewall | Direct attempts fail before their action, each after a minute's wait. Nobody is asked to click anything, and no rule is changed |
-| The mini's SSH accepts the forwarded socket | The connection does not open and no attempt is made |
-| The queue job starts from an SSH command and gets the desktop, as the small baseline's did | It ends without a turn; its log's last lines are shown |
-| An attempt's end takes longer than its 90 s on a loaded MacBook | The run ends there, with what it has: nothing is measured beside a leftover |
+| The host on a loaded MacBook, under the Node the firewall lets in | It has 45 s to start. Two failed attempts in a row end the run |
+| The mini reaches port 47960 through Tailscale and this Mac's firewall; the rehearsal's address was on its own loopback | Direct attempts fail before their action, each after a minute's wait. Nobody is asked to click anything, and no rule is changed |
+| The host reaches the hub through SSH while an attempt runs. On one machine it reached it directly; SSH's way was opened beside it, and the hub answered there | Enrollment fails before the action; the same rule as above |
+| The mini's own SSH settings, queue and desktop check | No attempt is made; the job's last lines are shown |
+| The mini's rule that it must be quiet; the rehearsal had none | The attempt is void, and the run waits or ends |
+| An attempt's end takes longer than its 90 s on a loaded MacBook. In the rehearsal it took about 10 s, at a load of 9 to 22 | The run ends there, with what it has: nothing is measured beside a leftover |
 | The Wi-Fi drops the SSH connection for a minute | The run ends with what it has. It does not reconnect |
-
-**Cheaper than finding out on the night:** the whole chain, both halves on one hosted Mac with a stand-in for the address, would show the first two and most of the code before the owner's hour is spent. It needs a small mode of the script and a CI run, which this task did not include.

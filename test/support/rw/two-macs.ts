@@ -76,11 +76,19 @@ const journeyOf = (key: string) => key.split(':')[0]!.split('/')[1]!;
 /** An attempt in which nothing can be read: it never started, or the app's Mac was busy. A failure is not one. */
 export const isVoid = (a: PairAttempt) => a.attempt === null ? !a.started : a.attempt.outcome === 'ok' && a.load?.valid !== true;
 
+/** A short drop on the direct way whose session came back over the relay, and how soon. The baseline refuses such an attempt, as
+ * not its cell's route, and blanks its time. To the person who waits it is the same return, so here it is read as one. */
+export function otherWay({ key, route, attempt, error, phases }: PairAttempt): number | null {
+  return journeyOf(key) === 'short-drop' && route === 'carrier switched' && attempt?.outcome === 'failed' &&
+    attempt.violations.length === 0 && error === undefined ? phases.measurementMs ?? null : null;
+}
+
 /** What a person would have noticed in one attempt, each in a few words; none for an attempt that went as it should. */
 export function noticed(a: PairAttempt): string[] {
   if (a.attempt === null) return a.started ? ['acted, and no outcome was seen: ' + (a.error ?? 'unknown')] : [];
-  const { outcome, elapsed, rtt, violations } = a.attempt;
-  if (outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '')];
+  const { outcome, rtt, violations } = a.attempt;
+  const other = otherWay(a), elapsed = other === null ? a.attempt.elapsed : { controllable: other };
+  if (other === null && outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '')];
   // Every send of the simulated runs has it too: the composer trims a final line break, on purpose.
   const wrong: string[] = violations.filter((v) => v !== 'text-loss');
   for (const [mark, ms] of Object.entries(elapsed)) {
@@ -130,13 +138,14 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
     });
     const troubles = seen.map(noticed).filter((words) => words.length > 0);
     // One bad attempt out of three is this network's jitter until it is seen twice; a journey that failed counts at once.
-    const failed = seen.some((a) => a.attempt?.outcome !== 'ok');
+    const failed = seen.some((a) => a.attempt?.outcome !== 'ok' && otherWay(a) === null);
     const verdict = seen.length < ROUNDS ? 'not enough read' as const
       : failed || troubles.length > 1 || marks.some((m) => m.slower) ? 'differs' as const : 'nothing to notice' as const;
     // On the host's own clock, from the request's arrival to its last stage: a slow attempt with a quick host is the link's
     // or the app's, and one with a slow host is that Mac's load.
     const hostMs = good.map((a) => Math.max(0, ...Object.values(a.host)));
     return { key: cell.key, verdict, made: made.length, read: seen.length, rtt, marks, hostMs, troubles: troubles.flat(),
+      otherWay: seen.flatMap((a) => otherWay(a) ?? []),
       hostLoad: made.flatMap((a) => a.hostLoad), readers: seen.flatMap((a) => a.reader ?? []) };
   });
   const count = (verdict: string) => cells.filter((c) => c.verdict === verdict).length;
@@ -146,7 +155,7 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
 export function reportText(r: ReturnType<typeof report>): string {
   const rows = r.cells.map((c) => `| ${c.key} | ${c.verdict} | ${c.read} of ${c.made} | ${c.rtt ?? '–'} | ${
     c.marks.map((m) => `${m.name} ${m.took.join(' ') || '–'}${m.simulated === null ? '' : ` (simulated ${m.simulated})`}${m.slower ? ' slower' : ''}`).join('; ')} | ${
-    [...c.troubles, ...(c.hostMs.length ? ['host took ' + c.hostMs.join(' ')] : []), ...(c.hostLoad.length ? ['host load ' + c.hostLoad.map((l) => l.toFixed(0)).join(' ')] : [])].join('; ')} |`);
+    [...c.troubles, ...c.otherWay.map((ms) => `back over the relay in ${ms} ms`), ...(c.hostMs.length ? ['host took ' + c.hostMs.join(' ')] : []), ...(c.hostLoad.length ? ['host load ' + c.hostLoad.map((l) => l.toFixed(0)).join(' ')] : [])].join('; ')} |`);
   return [`${r.differs} of ${r.cells.length} cells differ, ${r.unread} could not be read, ${r.attempts} attempts.`, '',
     '| Cell | Verdict | Read | Round trip, ms | Marks, ms | Seen |', '|---|---|---|---|---|---|', ...rows, ''].join('\n');
 }

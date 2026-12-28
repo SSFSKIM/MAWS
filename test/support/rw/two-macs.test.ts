@@ -38,6 +38,10 @@ test('an attempt is judged by the owner\'s targets on its own round trip, past w
   expect(noticed(made(send, 0, { feedback: 90, receipt: 90, displayed: 9_000 }, { violations: ['text-loss'] }))).toEqual([]);
   expect(noticed(made(send, 0, { feedback: 90, receipt: 90, displayed: 95 }, { violations: ['duplicate'] }))).toEqual(['duplicate']);
   expect(noticed(made(drop, 0, { controllable: 60_000 }, { outcome: 'failed', route: 'link down' }))).toEqual(['failed (link down)']);
+  const over = (ms: number) => made('A/short-drop:macos/direct/quick', 0, { controllable: 60_000 }, { outcome: 'failed', route: 'carrier switched', phases: { measurementMs: ms } });
+  expect(noticed(over(422))).toEqual([]); // back over the relay, which the person does not see
+  expect(noticed(over(1300))).toEqual(['controllable 1300 ms, target 1000']);
+  expect(noticed({ ...over(422), error: 'the page went' })).toEqual(['failed (carrier switched)']);
   expect(noticed({ ...made(drop, 0, {}), attempt: null, error: 'page closed' })).toEqual(['acted, and no outcome was seen: page closed']);
 });
 

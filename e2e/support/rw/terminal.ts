@@ -238,7 +238,8 @@ async function enter(n:Native,s:Target,lose:boolean) {
       const response = main(page).locator('[data-intent]').first();
       await expect.poll(async () => (await response.isVisible()) || (await composer(page).textContent()) === '',
         {timeout:lose ? 1400 : 60_000,intervals:[5,10,20]}).toBe(true);
-      await painted(await response.isVisible() ? response : composer(page));
+      // Whichever shows by then: over a quick network the line is gone again before it could be asked for alone.
+      await painted(response.or(composer(page)).first());
       o.mark('feedback');
     };
     if (lose) {
