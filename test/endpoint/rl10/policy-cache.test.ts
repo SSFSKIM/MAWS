@@ -5,10 +5,10 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSigningKey, signEvent, streamWriter, type Certificates, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EndpointPolicy } from '../../../src/endpoint/policy';
 import { Rl10 } from '../../../src/endpoint/rl10/link';
-import { PolicyCache } from '../../../src/endpoint/rl10/policy-cache';
+import { GATHER_MS, PolicyCache } from '../../../src/endpoint/rl10/policy-cache';
 import { EndpointState } from '../../../src/endpoint/state/store';
 import { genesis, memberId, newDevice, successor } from '../org-fixtures';
 import { FakeSminos, type Frame } from './fake-sminos';
@@ -81,6 +81,87 @@ describe('the cache itself', () => {
     expect(again.done(P1)).toBe(true);
     expect(again.before(LOCAL, 2)).toEqual({ policyRev: 1, audience: ['a', 'b'] });
     expect((fs.statSync(join(dir, 'cache.json')).mode & 0o777).toString(8)).toBe('600');
+  });
+
+  describe('its writes', () => {
+    /** A cache on a directory, and what one started anew there reads now (as after a crash). */
+    const kept = () => {
+      const dir = scratch();
+      return { cache: new PolicyCache(() => dir, () => {}), crashed: () => new PolicyCache(() => dir, () => {}) };
+    };
+    afterEach(() => void vi.useRealTimers());
+
+    it('gathers a snapshot that says the same again, and writes it in time, at stop, or with the next change', () => {
+      vi.useFakeTimers();
+      const { cache, crashed } = kept();
+      const [t1, t2, t3, t4, t5] = [at(), at(), at(), at(), at()];
+      cache.take(snap('s', MINI, 1, ['a'], t1));
+      cache.markDone(P1);
+      cache.take(snap('s', MINI, 1, ['a'], t2));
+      vi.advanceTimersByTime(GATHER_MS - 1);
+      cache.take(snap('s', MINI, 1, ['a'], t3));
+      expect(crashed().get('s')?.created).toBe(t1);
+      vi.advanceTimersByTime(1); // from the first one gathered, so a steady stream of them is written too
+      expect(crashed().get('s')?.created).toBe(t3);
+      cache.take(snap('s', MINI, 1, ['a'], t4));
+      cache.remember(LOCAL, 1, ['a']);
+      expect(crashed().get('s')?.created).toBe(t4);
+      expect(vi.getTimerCount()).toBe(0);
+      cache.take(snap('s', MINI, 1, ['a'], t5));
+      cache.stop();
+      expect(crashed().get('s')?.created).toBe(t5);
+      const last = at();
+      cache.take(snap('s', MINI, 1, ['a'], last));
+      expect(crashed().get('s')?.created).toBe(last);
+    });
+
+    it('writes at once what a done project would not be read back for: a policy, an owner, a machine, a move', () => {
+      const { cache, crashed } = kept();
+      cache.markDone(P1);
+      cache.take(snap('s', MINI, 1, ['a', 'b']));
+      cache.take(snap('s', MINI, 1, ['a']));
+      expect(crashed().get('s')?.audience).toEqual(['a']);
+      cache.take({ ...snap('s', MINI, 1, ['a']), owners: ['p'] });
+      expect(crashed().get('s')?.owners).toEqual(['p']);
+      // The machine a session moved to may be heard before the move is: nothing is told of it yet, and it is kept.
+      expect(cache.take(snap('s', OTHER, 2, ['c']))).toBe(false);
+      const after = crashed();
+      after.move('s', { from: MINI, to: OTHER, home: 1 });
+      expect(after.get('s')).toMatchObject({ machine: OTHER, audience: ['c'] });
+      expect(crashed().get('s')).toMatchObject({ machine: OTHER, audience: ['c'] });
+    });
+
+    it('writes at once a later word that settles a tie between two machines anew', () => {
+      const { cache, crashed } = kept();
+      cache.take(snap('s', MINI, 1, ['a']));
+      cache.move('s', { from: MINI, to: OTHER, home: 1 });
+      cache.take(snap('s', OTHER, 1, ['b']));
+      expect(cache.take(snap('s', MINI, 1, ['a']))).toBe(true);
+      expect(cache.get('s')?.audience).toEqual(['a']);
+      expect(crashed().get('s')?.audience).toEqual(['a']);
+    });
+
+    it('loses no move of two one `have` settles, when only the first write reaches the disk', () => {
+      const dir = scratch();
+      const own = (writes: number) => new PolicyCache(() => { if (writes-- <= 0) throw new Error('the process died'); return dir; }, () => {}, () => MINI);
+      const offer = (session: string, seq: number) => ({ session, move: { from: MINI, to: OTHER, home: 1 }, policy: null, project: P1, writer: `mini/${session}`, seq, hash: 'h' });
+      const first = own(3); // its read, and the two offers
+      first.offer(offer('s', 1));
+      first.offer(offer('t', 2));
+      own(2).answered(P1, () => 'taken'); // its read, and one write
+      const again = own(9);
+      again.answered(P1, () => 'taken');
+      expect([again.away('s'), again.away('t')]).toEqual([true, true]);
+    });
+
+    it('keeps what it gathered when it is told to read the file anew', () => {
+      const { cache } = kept();
+      cache.take(snap('s', MINI, 1, ['a']));
+      const later = at();
+      cache.take(snap('s', MINI, 1, ['a'], later));
+      cache.forget();
+      expect(cache.get('s')?.created).toBe(later);
+    });
   });
 
   it('reads an unreadable file as empty: nothing known and no project done, so everything is read back', () => {
