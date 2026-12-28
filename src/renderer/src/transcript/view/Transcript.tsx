@@ -32,10 +32,11 @@ import { DEFAULT_ACTIONS } from './default-actions';
 import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTIONS, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
+import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
-import { recordRowSizes, recordTranscriptScroll, rowSizesOf, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
+import { RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
-import { useMoreAbove, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
+import { useMoreAbove, useReadBack, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
 import { END_ROW } from '../model/keys'; // UX wave U1b
 import { useBrowserActivityAttachment } from './rows/BrowserActivity'; // E13
@@ -123,6 +124,7 @@ export interface TranscriptListHandle {
   scrollToIndex(index: number, align: 'start' | 'center' | 'end', gap?: number): void;
   scrollToEnd(): void;
   readonly following: boolean;
+  readonly returning?: boolean; // RW5: the reader's row is waited for, so where the list stands meanwhile is not their place
   readonly scrollElement: HTMLDivElement | null;
   // board ticket 789: keep a row where it is on screen for the given time while rows above it open or close; mounted or
   // not, it is placed by the list's own offset for it (keep-in-place.ts)
@@ -146,7 +148,7 @@ export interface TranscriptListProps {
   handle?: Ref<TranscriptListHandle>;
   className?: string;
   id?: string; // the scroll container's element id
-  // P4-B3 (its Decision Log 14): where a card's float or dock left the reader, taken (once) as the list mounts
+  // P4-B3 (its Decision Log 14): where the last mount left the reader, read as the list mounts
   takeCarried?: () => TranscriptScroll | null;
   // where this list leaves the reader as it unmounts, and its rows' heights as it last measured them, by row id
   onLeave?: (scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void;
@@ -163,6 +165,9 @@ export interface TranscriptListProps {
   // press on its scroll bar, a key whose scroll it saw) or by a command of its handle; never by the virtualiser re-aiming
   // at its rows as they measure, nor by following its end
   onMoved?: () => void;
+  // RW5, additive: the carried place's row is not among the first rows; it is gone back to when it comes, for `RETURN_MS`
+  // or until the reader or a command moves the list. Told again once that is over
+  onReturning?: (returning: boolean) => void;
 }
 
 // A nested tool/group scroller owns input it can consume. Containment blocks chaining even when its contents fit.
@@ -176,7 +181,7 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const scrollbarPointer = useRef<number | null>(null);
@@ -198,24 +203,42 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const endOpening = useCallback(() => {
     if (opening.current === 'placing') opening.current = 'placed';
   }, []);
+  // P4-B3: the carried place, and whether the list is there. RW5: it is given up at the reader's first move, at any
+  // command, and `RETURN_MS` after the first rows; until then its row is gone to when it comes, or comes back
+  const goal = useRef<{ at: TranscriptScroll; there: boolean; until: number | null } | null>(null);
+  const lastSeen = useRef<TranscriptScroll | null>(null); // where the reader was at the list's last scroll, until it is moved
+  const returning = useRef(onReturning);
+  useLayoutEffect(() => {
+    returning.current = onReturning;
+  });
+  const giveUp = useCallback(() => {
+    const waited = goal.current?.there === false;
+    goal.current = null;
+    if (waited) returning.current?.(false);
+  }, []);
   const dropAnchor = useCallback(() => {
+    giveUp();
+    lastSeen.current = null;
     endOpening();
     anchor.current?.();
     anchor.current = null;
     dropHold();
-  }, [dropHold, endOpening]);
+  }, [dropHold, endOpening, giveUp]);
   useEffect(() => dropAnchor, [dropAnchor]);
   const changeFollow = useCallback((next: boolean) => {
     if (followingRef.current === next) return;
     followingRef.current = next;
     onFollowChange?.(next);
   }, [onFollowChange]);
-  const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
   const movedBy = useRef(onMoved); // UX wave U3b, landing 2 (M7's review): told from listeners bound once
   useLayoutEffect(() => {
     movedBy.current = onMoved;
   });
-  const moved = useCallback(() => movedBy.current?.(), []);
+  const moved = useCallback(() => {
+    giveUp();
+    lastSeen.current = null;
+    movedBy.current?.();
+  }, [giveUp]);
   // A command of the handle that moves the list (a jump, a find reveal) tells its scroller, so what holds the reader's
   // place through an older page gives way to it (`keep-place.ts`; the U3b landing 2 panel's scalpel-3#2)
   const commanded = () => {
@@ -364,6 +387,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       // a key's scroll the list saw: the virtualiser's own scrolls (`scrollToFn`) leave the offset remembered
       if (movementWitness.current && element.scrollTop !== known.current.offset) moved();
       readScroll(virtualizer.getTotalSize());
+      lastSeen.current = followingRef.current ? null : placeNow.current(element); // RW5
     };
     // Growth before an input belongs to that input's current end, not an obsolete end from an earlier gesture.
     const observeEnd = () => { known.current.end = Math.max(0, element.scrollHeight - element.clientHeight); };
@@ -499,38 +523,103 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     };
   }, [pinEnd, readScroll, virtualizer]);
 
-  // A transcript opens at its end, and a following reader stays there through every structural change, including a
-  // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a carried place
-  // opens with its first visible row at the top instead, out of follow mode. A row, not an offset: a mount knows no row's
-  // size until it measures it, and the virtualiser keeps re-aiming a scroll to a row as the rows measure, where an
-  // offset would stay fixed on estimates (the width differs between a pane and a card too).
-  // P4-B3: the carry is taken here, as the list mounts, not while it renders: a dock renders the pane's transcript in
-  // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
-  // in that commit before any layout effect mounts (and after every render of it). A carried place restores only a
-  // reader who had scrolled away from the end, over the same content (Claude's rule); a follower, or content that
-  // changed, opens at the end as every mount does.
+  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
+  const padStart = () => {
+    const padding = topInset.current + startGap.current;
+    virtualizer.options.scrollPaddingStart = padding;
+    setPaddingStart(padding);
+  };
+  /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
+  const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
+    const element = scrollRef.current;
+    if (element === null || scrollbarPointer.current !== null) return;
+    dropHold();
+    const stop = keepInPlace(element, ms, {
+      place: topInset.current + gap,
+      element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
+      start: () => {
+        const at = rowsRef.current.findIndex((row) => row.id === id);
+        return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
+      },
+      scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
+      yielded: () => scrollbarPointer.current !== null,
+    });
+    hold.current = { stop, row: id };
+  };
+  /** Where the reader is: by a row that keeps its id when the session is read anew, where one is in view; it may begin below the top. */
+  const placeNow = useRef<(element: HTMLElement) => TranscriptScroll | null>(() => null);
   useLayoutEffect(() => {
-    const carried = takeCarried?.() ?? null;
-    if (carried === null || carried.following || carried.signature !== scrollSignature(rows)) return;
-    restoreAt.current = carried;
-    changeFollow(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts, over the rows it mounts with
+    placeNow.current = (element) => {
+      const drawn = rowsRef.current;
+      const offset = element.scrollTop;
+      const top = virtualizer.getVirtualItemForOffset(offset);
+      if (top === undefined || drawn[top.index] === undefined) return null;
+      let at = top;
+      for (let next: typeof top | undefined = top; next !== undefined && next.start < offset + element.clientHeight; next = virtualizer.measurementsCache[next.index + 1]) {
+        if (drawn[next.index] === undefined || VOLATILE.test(drawn[next.index]!.id)) continue;
+        at = next;
+        break;
+      }
+      return { following: followingRef.current, anchor: drawn[at.index]!.id, within: offset - at.start };
+    };
+  }, [virtualizer]);
+  // A transcript opens at its end, and a following reader stays there through every structural change, including a
+  // row inserted above the last one (the live answer above its turn's receipt). P4-B3: a reader who had scrolled up when
+  // the last mount left comes back to that place instead, out of follow mode (scroll-carry.ts). The virtualiser keeps
+  // re-aiming a scroll to a row as the rows measure, where an offset would stay fixed on estimates; but it aims at an
+  // index, which is another row's once what came meanwhile is in, and only until one frame is steady, so the row is held
+  // by its id beside that, until the reader or anything else moves the list.
+  // P4-B3: the place is read here, as the list mounts, not while it renders: a dock renders the pane's transcript in
+  // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
+  // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows, and for
+  // its own row, which a session read anew has among its older ones.
+  useLayoutEffect(() => {
+    const at = takeCarried?.() ?? null;
+    goal.current = at === null || at.following ? null : { at, there: false, until: null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
   }, []);
   const opened = useRef(false);
+  const rowsRef = useRef(rows); // as last committed, until the last of the rows' layout effects
   useLayoutEffect(() => {
-    const at = restoreAt.current;
-    restoreAt.current = null;
-    if (at !== null) {
-      const index = at.anchor === null ? -1 : rows.findIndex((row) => row.id === at.anchor);
-      if (index === -1) virtualizer.scrollToOffset(at.offset, { behavior: 'instant' });
-      else virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
+    // RW5: the reader's row can go with all above it for a while: what a session missed hides them until its content is
+    // read, and a session read again starts from its newest rows. One that went from among those that stay, as by a fold,
+    // is not waited for. A session that starts over is without rows for a moment
+    if (goal.current?.there === true && performance.now() >= (goal.current.until ?? Infinity)) goal.current = null;
+    if (rows.length === 0) {
+      const at = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
+      if (at !== null) goal.current = { at, there: false, until: null };
+    }
+    const seen = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
+    const before = seen === null ? -1 : rowsRef.current.findIndex((row) => row.id === seen.anchor);
+    if (before >= 0 && rows.length > 0 && !rows.some((row) => row.id === seen!.anchor)) {
+      const first = rows.find((row) => !VOLATILE.test(row.id));
+      const stays = rowsRef.current.findIndex((row) => row.id === first?.id);
+      if (stays >= 0 && stays <= before) giveUp();
+      else goal.current ??= { at: seen!, there: true, until: null };
+    }
+    const to = rows.length === 0 ? null : goal.current;
+    if (to !== null) to.until ??= performance.now() + RETURN_MS;
+    if (to !== null && performance.now() >= to.until!) giveUp();
+    const index = to === null || goal.current === null ? -1 : rows.findIndex((row) => row.id === to.at.anchor);
+    const comes = index >= 0 && !to!.there;
+    if (to !== null && goal.current !== null) {
+      to.there = index >= 0;
+      onReturning?.(!to.there);
+    }
+    if (comes) {
+      if (opened.current) scrollRef.current?.dispatchEvent(new Event(LIST_COMMANDED)); // else the older page that brought it keeps the end in place
+      changeFollow(false);
+      startGap.current = -to!.at.within;
+      padStart();
+      virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
+      holdRow(rows[index]!.id, -to!.at.within, RETURN_MS);
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
     }
-    if (opened.current) return;
+    if (opened.current || rows.length === 0) return;
     opened.current = true;
-    if (at !== null && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
+    if (index >= 0 && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per row list, reading the follow mode of the moment
   }, [rows]);
 
@@ -558,7 +647,6 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
 
   // P4-B3: where the reader is as the list goes (a card's float or dock remounts it elsewhere): whether they followed,
   // the offset, the content and the first visible row. Read before the scroller is removed.
-  const rowsRef = useRef(rows);
   useLayoutEffect(() => {
     rowsRef.current = rows;
   }, [rows]);
@@ -566,10 +654,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const element = scrollRef.current;
     return () => {
       if (!onLeave || !element) return;
-      const offset = element.scrollTop;
-      const item = virtualizer.getVirtualItemForOffset(offset);
-      const row = item === undefined ? undefined : rowsRef.current[item.index];
-      onLeave({ following: followingRef.current, offset, signature: scrollSignature(rowsRef.current), anchor: row?.id ?? null }, measured);
+      const at = goal.current?.there === false ? goal.current.at : placeNow.current(element);
+      if (at !== null) onLeave(at, measured);
     };
   }, [onLeave, virtualizer, measured]);
 
@@ -620,12 +706,6 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (to !== null) virtualizer.scrollToOffset(to, { behavior: 'instant' });
   }, [clearance, virtualizer]);
 
-  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
-  const padStart = () => {
-    const padding = topInset.current + startGap.current;
-    virtualizer.options.scrollPaddingStart = padding;
-    setPaddingStart(padding);
-  };
   useImperativeHandle(handle, () => ({
     scrollToIndex: (index, align, gap) => {
       dropAnchor();
@@ -640,21 +720,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held for
       // the tint's time at most, and never against another owner of the scroll (`hold`): not armed while the list
       // follows its end (a jump the end clamps) or the reader drags the scroll bar, which also ends it.
-      const element = scrollRef.current;
       const id = rowsRef.current[index]?.id;
-      if (align === 'start' && gap !== undefined && element !== null && id !== undefined && !followingRef.current && scrollbarPointer.current === null) {
-        const stop = keepInPlace(element, JUMP_HOLD_MS, {
-          place: topInset.current + gap,
-          element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
-          start: () => {
-            const at = rowsRef.current.findIndex((row) => row.id === id);
-            return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
-          },
-          scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
-          yielded: () => scrollbarPointer.current !== null,
-        });
-        hold.current = { stop, row: id };
-      }
+      if (align === 'start' && gap !== undefined && id !== undefined && !followingRef.current) holdRow(id, gap);
     },
     scrollToEnd: () => {
       dropAnchor();
@@ -665,6 +732,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     },
     get following() {
       return followingRef.current;
+    },
+    get returning() {
+      return goal.current?.there === false;
     },
     get scrollElement() {
       return scrollRef.current;
@@ -1097,13 +1167,15 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     checkReveal();
   }, [checkReveal]);
   useLayoutEffect(checkReveal, [revealed, checkReveal]);
-  // P4-B3 (its Decision Log 14): the place a card's float or dock carries to this mount (once), and where it leaves
-  const takeCarried = useCallback(() => takeTranscriptCarry(storeKey), [storeKey]);
+  // P4-B3 (its Decision Log 14): where the last mount left the reader, and where this one does (RW5: a mount that shows
+  // part of the session, or another's in the Peers tool, has a place of its own, which is not kept)
+  const keepsPlace = startAt === undefined && withheld === undefined;
+  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(storeKey) : null), [storeKey, keepsPlace]);
   // Ticket 1046: and the heights its rows had, which the next mount places them at
   const leave = useCallback((scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => {
-    recordTranscriptScroll(storeKey, scroll);
+    if (keepsPlace) recordTranscriptScroll(storeKey, scroll);
     recordRowSizes(storeKey, sizes);
-  }, [storeKey]);
+  }, [storeKey, keepsPlace]);
 
   useEffect(() => {
     const store = useTranscriptStore.getState();
@@ -1174,6 +1246,8 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
   // pager for earlier messages, or the source's own, and counts no row the mount leaves to the queue
   const pager = findPages ?? pages.pager;
+  const [returning, setReturning] = useState(false);
+  useReadBack(pager, returning); // RW5
   const pagerRef = useRef(pager);
   useLayoutEffect(() => {
     pagerRef.current = pager;
@@ -1296,7 +1370,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}

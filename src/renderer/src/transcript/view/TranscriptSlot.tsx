@@ -51,6 +51,7 @@ import { useAgentLookup } from './agent-lookup'; // L197
 import type { TranscriptActions } from './context';
 import { useLaneAStreaming } from '../../lane-a/stream/use-overlay'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
+import { useRemoteView } from '../../lane-b/remote-session'; // RW5
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { turnAtRest } from '../../session/controls/types'; // board 940
 import { useRegisteredActions, useRegisteredRequestRenderer, type RegisteredRequestRenderer } from './registry';
@@ -192,7 +193,8 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   // P5 O9 (the M8 sitting): such a session runs exactly while its port says a main turn is open, the one source custody
   // reads. Its disk rows leave turns open that nothing there ends (a turn the bridge interrupted), so while the port
   // says none runs those draw closed, as the desk draws a session its host calls idle.
-  const atRest = agentId === undefined && turnAtRest(controls?.turn()); // board 940: a turn not known (the move) is not at rest
+  const kept = useRemoteView(appSessionId)?.kept === true; // RW5: drawn from before the session was last let go: nothing of it runs as far as is known
+  const atRest = kept || (agentId === undefined && turnAtRest(controls?.turn())); // board 940: a turn not known (the move) is not at rest
   const filesReason = filesGap !== null && !filesGap.available ? filesGap.reason : null;
   const rewind = useMemo(() => (agentId === undefined && mount === undefined ? { ...ipcRewind(appSessionId), unavailable: filesReason } : undefined), [appSessionId, agentId, filesReason, mount]); // Peers M3: none in a peer's mount
   // Where the session runs, from the selector: the engine's Bash input names no cwd, so a shell call shows the launch

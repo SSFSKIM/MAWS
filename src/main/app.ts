@@ -118,6 +118,7 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
+import { createKeptSessions } from './sessions/kept'; // RW5
 import { createStatedSessions } from './sessions/stated';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
 import { createOnScreen, type WindowFocus } from './sessions/on-screen'; // perf-under-load M12, M14
@@ -521,7 +522,20 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // RW6: a Stop's and an answer's record, in the book of what a person sent (made below, over the spine's view)
   const recordAct = recordActs(() => intents);
   const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
-  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  // RW5: what is kept of other machines' sessions no window has open, app and terminal alike, in one bound (src/main/sessions/kept.ts)
+  let rowsNow: () => readonly { machine: MachineRef; session: string; owners: string[] }[] = () => []; // the org rows', made below
+  const kept = createKeptSessions({
+    remote: (ref) => machines.remote(ref),
+    lists() {
+      const rows = new Map<string, { machine: MachineRef; owners: string[] }[]>();
+      for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
+      return {
+        ownerOf: (machine, session) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
+        movedFrom: (machine, session) => rows.get(session)?.every((row) => row.machine !== machine) === true,
+      };
+    },
+  });
+  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, kept, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
   const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
@@ -552,6 +566,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     onRemote: (listener) => machines.onRemote(listener),
     emit: (machine, name, payload) => void emitFrom(machine, name, payload),
     stated,
+    kept,
     artifactMachines, // P5 O7 M5a: which machine an artifact is on, written by the adapter alone
     openPath: (path) => shell.openPath(path), // P5 O7 M5a: an open copy of another machine's file (A10)
     env: process.env, // P5 O7 M5a: MAWS_E2E_OPEN_LOG, the open seam
@@ -849,6 +864,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(`[org-rows] ${line}`),
   });
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
+  rowsNow = () => remoteRows.rows().rows;
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: { rows: () => withStandIns(remoteRows.rows()) } });

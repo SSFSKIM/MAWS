@@ -17,7 +17,7 @@ import type { TranscriptListHandle } from '../../transcript/view/Transcript';
 import { LIST_COMMANDED, watchReaderIntent } from './reader-intent';
 
 /** Rows keyed by their turn (which a rebuild can rename), a record line of the to-human view (whose id changes as it opens or folds), drawn by the stream (which a row replaces), or a line of the list itself, which stays at its top (view/earlier.ts). */
-const VOLATILE = /^(time|divider|record-fold|desk-stream|activity):/;
+export const VOLATILE = /^(time|divider|record-fold|desk-stream|activity):/;
 /** Frames the offset must hold, after an index jump, before the place is the list's again; and the most it waits. */
 const STEADY_FRAMES = 5;
 const MAX_FRAMES = 120;
@@ -77,7 +77,11 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     };
     const stopWatching = watchReaderIntent(scroller, yieldToReader); // ahead of `scrolled`: a reader's scroll stops the hold first
     // and so does a jump the list was asked for (find's, a prompt's): where it took the reader is their place
-    scroller.addEventListener(LIST_COMMANDED, yieldToReader);
+    const commanded = () => {
+      yieldToReader();
+      place.current = null; // of a page that lands with it, too: read again at the scroll, or the answer, that follows
+    };
+    scroller.addEventListener(LIST_COMMANDED, commanded);
     const scrolled = () => {
       if (correcting.current === null) place.current = placeOf(scroller);
     };
@@ -85,7 +89,7 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     scroller.addEventListener('scroll', scrolled, { passive: true });
     return () => {
       stopWatching();
-      scroller.removeEventListener(LIST_COMMANDED, yieldToReader);
+      scroller.removeEventListener(LIST_COMMANDED, commanded);
       scroller.removeEventListener('scroll', scrolled);
       yieldToReader();
     };
@@ -117,7 +121,7 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     if (landed.current) {
       // These are the page's rows. A reader the list holds at the end, or one with no row in view, is the list's.
       landed.current = false;
-      const index = kept === null || handle.following ? -1 : indexOf(kept.id);
+      const index = kept === null || handle.following || handle.returning === true ? -1 : indexOf(kept.id);
       if (kept !== null && index >= 0) {
         // Drawn or not, the page's rows go on being measured over the next frames (the list draws them at its guesses,
         // then at their size), each measurement above the reader moving them: the place is held until it holds.

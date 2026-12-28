@@ -4,7 +4,6 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { createLayoutStore, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
 import { cardSession, floatPanel, FLOAT_COPY } from '../shell/floating';
-import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry';
 import { A, mainShowing, probeTool, resetPanelStores } from '../test-support/panel';
 import { panelHost, registerPanelTool } from './host';
 
@@ -32,16 +31,12 @@ describe('visible surface lifecycle', () => {
 
   it('closing the last floated tool tab immediately restores the ordinary session', async () => {
     const terminal = add('terminal');
-    const scroll = { following: false, offset: 900, signature: '3:r3', anchor: 'r2' };
-    recordTranscriptScroll(A, scroll);
     floatPanel();
     expect(cardSession(layout())).toBe(A);
-    expect(takeTranscriptCarry(A)).toEqual(scroll); // the floating transcript consumed the first handoff
     await panelHost.closeTab(terminal);
     expect(cardSession(layout())).toBeNull();
     expect(layout().regions.panel.floating).toBe(false);
     expect(layout().main).toEqual({ ...mainShowing(A), closedTabs: [expect.objectContaining({ place: 'side', tab: expect.objectContaining({ id: terminal }) })] }); // ⇧⌘T brings the tool back beside it
-    expect(takeTranscriptCarry(A)).toEqual(scroll); // the ordinary transcript returns to the same place
   });
 
   it('refuses Float with no surface and preserves the divider restore width', () => {

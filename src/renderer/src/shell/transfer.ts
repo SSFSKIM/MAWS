@@ -26,7 +26,6 @@ import { holdCover } from '../tools/browser/covering';
 import { keep, sideFileOf } from '../tools/code/files/tabs';
 import { personsOpenBeside } from '../tools/code/open-file'; // UX wave U6e (decision 19): a person's move is the person's open of the file
 import { useViewer } from '../tools/code/viewer/viewer-store';
-import { markTranscriptCarry } from '../transcript/view/scroll-carry';
 import { groupOf, sideGroups } from '../panel/surface-model';
 import { SPACE_COPY } from './copy';
 
@@ -101,17 +100,6 @@ export function moveFrontTab(to: PlaceName): void {
   if (front === null) return refused(SPACE_COPY.gone);
   moveTab(front.id, { place: to }, { focus: true });
 }
-
-// A space left with a conversation in front: its transcript is taken down with it, so its next mount, in that space or as a
-// guest elsewhere, comes back where the reader was (Decision Log 14's carry).
-useLayout.subscribe((state, before) => {
-  if (state.shown === before.shown) return;
-  const fronts = [
-    ...before.main.panes.map((pane) => pane.tabs.find((tab) => tab.id === pane.activeTabId)),
-    ...Object.values(sideGroups(before, before.shown)).flatMap((group) => (typeof group === 'object' && group !== null ? [group.shown?.tab] : [])),
-  ];
-  for (const tab of fronts) if (tab?.kind === 'session') markTranscriptCarry(tab.appSessionId);
-});
 
 // ---- an artifact out of the Artifacts tool -----------------------------------------------------------------------------------
 

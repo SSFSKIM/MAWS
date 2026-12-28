@@ -24,7 +24,7 @@ import type { Spill, TurnId } from '../model/rows';
 import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
-import { remoteLaneBStateOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
+import { remoteLaneBStateOf, remoteViewOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
 import { listenToLaunch, openLaunch } from '../../lane-b/open-launch'; // RW5
 import { launchPages } from './launch'; // RW5
 import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
@@ -178,7 +178,8 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
 const generationOf = (machine: MachineRef) => useMachines.getState().machines.get(machine)?.generation ?? 0;
 
 async function askedOfMachine<N extends CommandName>(appSessionId: AppSessionId, machine: MachineRef, watch: KnownWatch | null, read: () => Promise<CommandResult<N>>): Promise<CommandResult<N>> {
-  const down = () => selectOffline(useMachines.getState(), machine);
+  // RW5: what main kept of the session it answers itself, whether the machine is there or not
+  const down = () => selectOffline(useMachines.getState(), machine) && remoteViewOf(appSessionId)?.kept !== true;
   const asked = generationOf(machine);
   const result: CommandResult<N> | null = down() ? null : await read(); // null: what the manager would answer, with no read the link holds
   if (result !== null && (result.ok || !unreachable(result) || watch?.ended.signal.aborted)) return result;
@@ -507,6 +508,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     gapped: boolean; // P5 O7 M8: a gap was told and no live turn event arrived since (`remote.gap`'s healing, below)
     followed: boolean; // tail-first: the follow reported `following` while this subscription's snapshot was on its way
     opening: boolean; // RW5: its launch is asked for, and what is told of it meanwhile, the opening tells
+    overtaken: boolean; // RW5: and main said meanwhile that the session is to be read again
     moved: boolean; // RW5: the launch moved on, not an event at a time, while its history was read
   }
   let latest: Subscription | null = null;
@@ -627,6 +629,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         gapped: false, // P5 O7 M8
         followed: false, // tail-first
         opening: false, // RW5
+        overtaken: false,
         moved: false,
         held: [],
         batch: null,
@@ -711,7 +714,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
           else subscription.pass(provisional ? told.events.filter((event) => !diskForm(event)) : told.events); // tail-first
         },
         readAgain() { // RW5
-          if (subscription.opening) return;
+          if (subscription.opening) return void (subscription.overtaken = true);
           if (subscription.held !== null) subscription.moved = true;
           else reread([]);
         },
@@ -846,7 +849,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         const beside = holder === 'self' || (holder === 'none' && engine.has(appSessionId)) ? null : history();
         beside?.catch(() => {}); // read below, or not at all
         const opened: Awaited<ReturnType<typeof history>>[] = [];
-        if (subscription !== null) subscription.opening = true;
+        if (subscription !== null) [subscription.opening, subscription.overtaken] = [true, false];
         await openLaunch(client, appSessionId, ({ opening, rows }) => {
           if (latest !== subscription || subscription?.ended.signal.aborted) return;
           const told = launch.opened(opening);
@@ -856,7 +859,13 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         });
         if (subscription !== null) subscription.opening = false;
         if (subscription?.ended.signal.aborted) return [];
-        const { answer, app } = opened.at(0) ?? (await (beside ?? history()));
+        // what was read beside the ask stands, unless main said meanwhile that the session went on from there, or it failed
+        // before main had said that it keeps the session (its machine is away)
+        const read = async () => {
+          if (beside === null || subscription?.overtaken === true) return history();
+          return beside.catch((error: unknown) => (remoteViewOf(appSessionId)?.kept === true ? history() : Promise.reject(error)));
+        };
+        const { answer, app } = opened.at(0) ?? (await read());
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];

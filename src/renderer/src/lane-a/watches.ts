@@ -47,6 +47,7 @@ import type { Job } from 'desk-hub/protocol';
 import type { LaneAAgent } from '@shared/lane-a/agents';
 import { forgetLaneAContext, laneAAgentsWatchEnded, laneAJobsWatchEnded, laneARunningModel, noteLaneAAgents, noteLaneAJobs, noteLaneAReading, noteLaneAUsage, useLaneA, type LaneAUsage } from '../stores/lane-a';
 import { learnReaderGrade, readerGradeOf, useReader } from '../sessions/share/reader';
+import { useTranscriptStore } from '../stores/transcript';
 import { accessGone } from '../lane-b/access';
 import { noteWatch } from '../lane-b/remote-session';
 import { isRemoteLaneA } from './remote-session';
@@ -98,6 +99,9 @@ const watchable = (appSessionId: AppSessionId): boolean => {
   return bridge === 'live' || bridge === 'starting' || isRemoteLaneA(appSessionId);
 };
 
+/** RW5: the session as main kept it from before it was last let go, given before its machine is asked: rows to draw, and no word on what it does. */
+export const isKept = (message: SessionMessage | undefined): boolean => message?.kind === 'snapshot' && (message.body as { kept?: unknown }).kept === true;
+
 const tell = (entry: Entry, event: PlaneEvent) => {
   for (const watcher of [...entry.watchers]) watcher.listener(event);
 };
@@ -123,7 +127,7 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
   const session = entry.agentId === null; // the session's own watch: what it carries is the session's
   if ('messages' in payload) {
     const messages = payload.messages as unknown as SessionMessage[];
-    if (session) {
+    if (session && !isKept(messages[0])) {
       keepOps(appSessionId, messages);
       for (const message of messages) {
         const usage = message.kind === 'usage' ? message.body : message.kind === 'snapshot' ? (message.body as { usage?: unknown }).usage : null;
@@ -157,6 +161,7 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
     // board 525: another member's session the member can't read: let go, and asked again only once that is forgotten
     if (entry.watch !== null) void entry.client.invoke('laneA.unwatch', { appSessionId, watch: entry.watch });
     end(appSessionId, entry, 'grade');
+    for (const key of [appSessionId, ...Object.keys(useTranscriptStore.getState().entries).filter((key) => key.startsWith(`${appSessionId}:`))]) useTranscriptStore.getState().drop(key); // RW5: nor is what was read of it before
   } else if ('resumed' in payload) {
     tell(entry, { kind: 'resumed' }); // the replay log stands: nothing was lost
   } else if ('paused' in payload && !session) {

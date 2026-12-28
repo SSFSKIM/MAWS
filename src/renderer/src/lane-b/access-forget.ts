@@ -2,7 +2,7 @@
 // and whether or not it is on screen. What the person wrote and did not send stays theirs: their messages, their notes on
 // a request, their edits of a file. It is that member's alone: it goes when another member signs in (`forgetUnsent`).
 import type { AppSessionId } from '@shared/graph/ids';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { resetRemoteDrafts } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
@@ -15,7 +15,7 @@ import { useHubAccess } from '../stores/hub-access';
 import { forgetLaneAContent } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { useQueueStore } from '../stores/queue';
-import type { useSessions } from '../stores/sessions';
+import type { ListedSession, useSessions } from '../stores/sessions';
 import { useSheets } from '../stores/sheet';
 import { useTranscriptStore } from '../stores/transcript';
 import { useFiles } from '../tools/code/files/store';
@@ -50,6 +50,31 @@ export const forgetSessionContent = (appSessionId: AppSessionId, shell: Shell): 
 
 export const forgetMachineContent = (machine: MachineRef, shell: Shell): void =>
   forget(`"${machine}`, machine, (id) => isAddress(id) && machineOf(id) === machine, machineGone(useMachines.getState(), useHubAccess.getState().standing, machine) ?? '', shell);
+
+/** RW5: whose each session was that this window keeps something of, and of which lane, whose rows are not the other's, as the lists last said: they can lack one for a while. */
+let ownersOf = new Map<AppSessionId, string>();
+/**
+ * RW5: what this window keeps of a session no tab of it shows goes once the machines' lists give it another owner, or have
+ * it on another machine and not there; main lets its own go by the same (src/main/sessions/kept.ts).
+ */
+export function forgetMoved(before: ReadonlyMap<AppSessionId, ListedSession>, after: ReadonlyMap<AppSessionId, ListedSession>): void {
+  const transcripts = useTranscriptStore.getState();
+  const listed = new Set([...after.values()].map((row) => row.session));
+  const ownersIn = (rows: ReadonlyMap<AppSessionId, ListedSession>, id: AppSessionId) => {
+    const row = rows.get(id);
+    return row && [row.lane, ...row.owners.toSorted()].join(' ');
+  };
+  const owners = new Map<AppSessionId, string>();
+  for (const key of Object.keys(transcripts.entries)) {
+    const id = key.split(':')[0] as AppSessionId;
+    if (!isAddress(id) || machineOf(id) === ipc.localMachine) continue;
+    const [was, now] = [ownersIn(before, id) ?? ownersOf.get(id), ownersIn(after, id)];
+    const gone = now === undefined ? listed.has(bareOf(id)) : was !== undefined && was !== now;
+    if (gone && !transcripts.attached(key)) transcripts.drop(key);
+    else if ((now ?? was) !== undefined) owners.set(id, (now ?? was)!);
+  }
+  ownersOf = owners;
+}
 
 /** Another member signed in on this Mac: what the one before wrote for sessions of other machines, and never sent, is not theirs to find. */
 export function forgetUnsent(): void {

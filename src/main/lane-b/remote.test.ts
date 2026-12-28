@@ -14,11 +14,12 @@ import type { MachineRef } from '@shared/machine/ref';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
 import { record, status } from '../../../test/support/builders';
-import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
+import { deliver, FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
 import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
+import { createKeptSessions } from '../sessions/kept';
 import { startNotifier } from '../attention/notifier';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -37,7 +38,7 @@ const tabsOf = (...apps: string[]) => {
 };
 const permission: SessionEvent = { id: `${APP}:L1:3:0`, sessionId: `eng-${APP}`, at: '2026-10-31T00:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: 'req-1', toolUseId: 'tu-1', toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent;
 
-function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
+function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
   const link = new FakeLink();
   let links: Map<MachineRef, FakeLink> = new Map([[MINI, link]]);
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -58,6 +59,7 @@ function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemote
     },
     othersOf: (machine, session) => machine === MINI && options.others?.includes(session) === true, // board #525
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
+    ...(options.kept && { kept: createKeptSessions({ remote: (m) => links.get(m) ?? null }) }), // RW5
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
     timing: { sendPendingMs: 60_000, ...options.timing },
     log: (line) => void logs.push(line),
@@ -640,6 +642,62 @@ describe('session.events', () => {
 
   // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
   // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
+  // RW5, "Coming back to a session"
+  it('ends the subscription of a session its last tab let go, and gives a tab that comes back what it had before the machine is heard: a launch, continued from its cursor; a transcript, once', async () => {
+    const l = lab({ kept: true });
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    const away = async () => { l.setTabs(); await vi.advanceTimersByTimeAsync(15_000); };
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    const asked = l.cmd('session.open', { appSessionId: APP });
+    sub!.sink.subbed('snapshot', { epoch: 'L1', seq: 3, idx: 0 });
+    sub!.sink.snapshot({ epoch: 'L1', seq: 3, idx: 0 }, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    expect(await asked).toEqual({ ok: true, value: { opened: true } });
+    deliver(sub!, { epoch: 'L1', seq: 4, idx: 0 }, { ...permission, id: `${APP}:L1:4:0`, seq: 4 });
+    await away();
+    expect(l.link.open(), 'its machine is asked for nothing of it, so its host parks').toEqual([]);
+    l.setTabs(APP);
+    expect(await l.cmd('session.open', { appSessionId: APP })).toEqual({ ok: true, value: { opened: true } });
+    expect(l.of('session.opened').at(-1)).toMatchObject({ lastKnown: true, opening: { launchId: 'L1' } });
+    const [again] = l.link.open();
+    expect(again!.request.cursor).toEqual({ epoch: 'L1', seq: 4, idx: 0 });
+
+    again!.sink.ended('unavailable', 'not-running'); // its run is over: the transcript is what there is of it
+    const transcript = { events: [permission], lastSeq: 0, complete: true };
+    l.link.answers.set('session.events', () => ({ ok: true, output: transcript }));
+    const read = () => l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null });
+    const reads = () => l.link.calls.filter((c) => c.name === 'session.events').length;
+    await read();
+    await away();
+    const before = reads();
+    l.setTabs(APP);
+    expect(await read()).toMatchObject({ ok: true, value: transcript });
+    expect(reads()).toBe(before);
+    l.link.open()[0]!.sink.ended('unavailable', 'not-running');
+    await read();
+    expect(reads(), 'what the machine has now').toBe(before + 1);
+  });
+
+  it('gives a session that a send still out kept the lane of as any it comes back to: last known, its old status forgotten', async () => {
+    const l = lab({ kept: true });
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    sub!.sink.subbed('snapshot', { epoch: 'L1', seq: 3, idx: 0 });
+    sub!.sink.snapshot({ epoch: 'L1', seq: 3, idx: 0 }, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    sub!.sink.ready?.({ epoch: 'L1', seq: 3, idx: 0 }, []);
+    void l.cmd('session.send', { appSessionId: APP, content: 'hi' });
+    await vi.advanceTimersByTimeAsync(0);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(l.link.open()).toEqual([]);
+    l.setTabs(APP);
+    expect(await l.cmd('session.open', { appSessionId: APP })).toEqual({ ok: true, value: { opened: true } });
+    expect(l.of('session.opened').at(-1)).toMatchObject({ lastKnown: true, opening: { launchId: 'L1' } });
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'last-known', kept: true } });
+    expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
+  });
+
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);

@@ -24,6 +24,13 @@ describe('disabledWords: before the act', () => {
     for (const command of ['session.send', 'session.interrupt', 'attention.acknowledge'] as const) expect(disabledWords(command, at({ phase: 'reconnecting', capabilities: null })), command).toBeNull();
   });
 
+  it('closes the answers of a session drawn from what was kept of it, whatever its machine’s link does (RW5)', () => {
+    const kept = 'Catching up with Loft…';
+    for (const phase of ['up', 'reconnecting', 'offline'] as const) expect(disabledWords('maws.ask.answer', at({ phase, capabilities: null, kept })), phase).toBe(kept);
+    expect(disabledWords('maws.ask.answer', UP)).toBeNull();
+    expect(disabledWords('session.rename', at({ kept }))).toBeNull();
+  });
+
   it('closes Fork for a member known not to own the machine, after the build and the phase', () => {
     expect(disabledWords('session.fork', at({ owner: false }))).toBe('Only Loft’s owners can fork a session there.');
     expect(disabledWords('session.fork', at({ owner: null }))).toBeNull(); // not known: the machine decides
