@@ -257,8 +257,10 @@ export class RemoteSession {
   /** The position this session's stream stood at, kept across fresh subscriptions. */
   #cursor: Cursor | null = null;
   #pendingGap: string | null = null; // the launch of a `missing` gap not told yet: its place is the next event's
-  /** RW4: what is asked again, one thing at a time: the record's read, or the subscription. */
+  /** RW4: the subscription, asked for again. */
   readonly #retry: Retry;
+  /** The record, read again. RW8: beside `#retry`, since one wait takes the place of another in a `Retry`: a read of the record waited for never ends the stream's wait. */
+  readonly #reads: Retry;
   readonly #view: View;
   #viewSaid = '';
   /** A record said the session runs while the try out was not yet answered: one more try once it ends. */
@@ -324,6 +326,7 @@ export class RemoteSession {
     this.#deps = deps; // without what was kept, which goes with what is made of it
     const first = () => deps.shown?.() === true;
     this.#retry = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
+    this.#reads = ownerOf(deps.link).retry({ backoffMs: deps.timing.idleRetryMs, first });
     this.#view = ownerOf(deps.link).view({ session: deps.app, first, changed: () => void (this.#running && this.publish()), held: kept !== null || seen });
     this.state = { machine: deps.machine, app: deps.app, status: null, record: null, stream: 'opening', launch: null, sends: 0, ended: null };
     if (seen || kept !== null) this.comeBack(kept);
@@ -484,8 +487,7 @@ export class RemoteSession {
   /**
    * RW4: the machine refused the session's checkout feed `grade`, which it had given before. With a stream out, the stream
    * says whether the person's access is gone; an idle session has none, so its record is asked for, on the record read's
-   * steps (the machine refuses for a moment after its own restart too). One whose stream was refused then as well tries
-   * it again by itself, and that says it: `#retry` holds one wait, so a read of the record here would end that one.
+   * steps (the machine refuses for a moment after its own restart too). Any other's stream says it, tried again by itself.
    */
   async doubt(attempt = 0): Promise<void> {
     this.#feedRefused = true;
@@ -496,7 +498,7 @@ export class RemoteSession {
     if (answer.ok || answer.error.code !== 'grade') return this.unfollowed();
     const { recordRetryMs } = this.#deps.timing;
     if (attempt >= recordRetryMs.length) return this.stop('grade', true);
-    this.#retry.after(recordRetryMs[attempt], () => void this.doubt(attempt + 1));
+    this.#reads.after(recordRetryMs[attempt], () => void this.doubt(attempt + 1));
   }
 
   /** The record no longer follows (the feed ended for good, not as a stop): a stream waiting on it tries on the backoff. */
@@ -634,6 +636,7 @@ export class RemoteSession {
       const read = link.readCommandOutput('session.get', answer.output);
       if (read.ok && read.value !== null) {
         ownerOf(this.link).unbar(this.state.app); // RW4: the machine gives it to this person (again)
+        this.#reads.reset();
         this.state.record = read.value as SessionRecord;
         this.#named();
         this.#yield();
@@ -650,7 +653,7 @@ export class RemoteSession {
     } else if (answer.error.code === 'removed' || answer.error.code === 'closed') {
       return this.stop(answer.error.code);
     } else if (TRANSIENT.has(answer.error.code)) {
-      return this.#later(() => void this.#readRecord(attempt, run));
+      return this.#reads.later(() => void (this.#running && this.#readRecord(attempt, run)));
     } else if (refused && !this.state.readRefused && this.#deps.othersSession?.() === true) {
       this.state.readRefused = true;
       this.publish();
@@ -663,7 +666,7 @@ export class RemoteSession {
       Object.assign(this.state, { stream: 'ended', ended: 'unplaced', status: null, launch: null });
       return this.publish();
     }
-    this.#retry.after(timing.recordRetryMs[attempt], () => void this.#readRecord(attempt + 1, run));
+    this.#reads.after(timing.recordRetryMs[attempt], () => void this.#readRecord(attempt + 1, run));
   }
 
   // ---- The stream ------------------------------------------------------------------------------------------------------
@@ -1366,6 +1369,7 @@ export class RemoteSession {
     this.#sub?.close();
     this.#sub = null;
     this.#retry.stop();
+    this.#reads.stop();
     this.#flush();
     for (const waiter of [...this.#waiters]) waiter();
   }
