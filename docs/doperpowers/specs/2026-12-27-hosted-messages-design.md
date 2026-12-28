@@ -14,7 +14,8 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 - [x] (2026-12-27) The page: Messages first, Questions and Tasks beside it, no Channels; reviewed twice at high; acceptance 1 to 5 in a browser on CI (`apps/fleet-web/e2e/messages.spec.ts`).
 - [x] (2026-12-28) Staging, with a real Mac.
 - [x] (2026-12-28) Production, with both of the owner's Macs' messages, questions and tasks on it.
-- [ ] The three kinds on by default (landed with this line) in an app build on both Macs.
+- [x] (2026-12-28) The three kinds on by default (#1343).
+- [ ] A build that holds that on both Macs, and the variables set by hand taken away.
 - [x] (2026-12-28) After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
 
 **"Mac" below is any enrolled machine**, a Linux host among them: nothing of the kind may assume macOS, and the page names a machine by its name.
