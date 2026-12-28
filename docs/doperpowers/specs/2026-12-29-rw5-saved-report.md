@@ -22,7 +22,7 @@ Four rules for a string: **words** (what somebody wrote, without the blocks of c
 | --- | --- | --- |
 | Every event | its id, session, time, row | `reseeded` |
 | One with an agent (`agentId`, `parentToolUseId`) | nothing | an agent's transcript |
-| `user.message`, a person's own | the words they typed; for each picture, file, pasted block or quoted piece, a chip that says what it was and that it isn't saved | the thing itself; what looks pasted (above); everything in a tag (`<pasted_content>`, a comment's anchor and its lead, a selection, a command's output) |
+| `user.message`, a person's own | the words they typed; for each picture, file, pasted block or quoted piece, a chip that says what it was and that it isn't saved | the thing itself; what looks pasted (above); everything in a tag (`<pasted_content>`, a comment's anchor and its lead, a selection, a command's output); of a message that carries an approval the call it quotes, of a relay all but what the person wrote |
 | `user.message` with any other origin, or `isSynthetic` | nothing | the engine's own quote files and output |
 | `peer.message` | that another session wrote, and "Not saved on this Mac" | its words and its name: they may not be this person's alone |
 | `user.message` of a shell line (`bash`) | nothing | the command and its output |
@@ -30,7 +30,7 @@ Four rules for a string: **words** (what somebody wrote, without the blocks of c
 | the same, thinking, an API error or any other block | nothing | thinking quotes what was read |
 | `assistant.block.delta` | nothing | its finished block has the words |
 | `tool.use` | that a tool was called, and for a listed tool (below) its name and the fields named there | every other field; the name of a tool that isn't listed |
-| `tool.result` | that it ended, whether as an error, how it was denied (one of) | its content, structured form and spill path; of a question's result the answers to the questions it names are kept |
+| `tool.result` | that it ended, whether as an error, how it was denied (one of), and that it only started an agent that works on | its content, structured form and spill path; of a question's result the answers to the questions it names are kept |
 | `question.requested`, `question.answered` | the question, its header, each choice's label and description; the answers | a choice's `preview` |
 | `plan.requested`, `plan.resolved` | the plan; its outcome and the person's words on it | the call's input |
 | `turn.started`, `turn.ended` | origin and result as a line, times, counts, cost, usage | `resultText`, `errors`, `permissionDenials` |
@@ -63,11 +63,12 @@ A message whose words the window holds cut (an opening cuts old ones) can't be s
 - **Under what it was read.** As a tab attaches its transcript, the window asks main what a copy could be kept under (`remote.keeps`). The answer is a digest of X's mark, the person, the machines' keys and a count of sign-outs in this run; main tells of each change of it. The hand-over names the digest that stood as the rows were read, and main refuses one that isn't the present one. A transcript whose digest changed is not handed over again until it is read anew. Main holds nothing for a permission that may come. The store looks at the mark once more as the file lands.
 - **Main writes at most once a minute for each session**, the first time at once, and what waits is written at a quit. A crash loses the last minute of a busy session. The minute keeps an agent that works all day at 1,440 small files of at most 256 KB.
 - Each event is reduced once and remembered, to a few hundred bytes. A hand-over joins those texts from the newest back, and stops at 256 KB: 6 ms the first time for a full copy, 0.3 ms after. Main's part of a full copy (the list again, the schema) is 7 to 20 ms once a minute at most, on this Mac under load. The file, its sync and the Keychain are asynchronous calls.
-- **Bounds:** the newest 256 KB of a session, 30 sessions, 4 MB together; the one written longest ago goes first. Only copies count and only copies are evicted: a waiting message is another `kind`.
+- **One write at a time** for a session, always the latest. A hand-over in which X vouches that nothing was said takes the copy away; one that merely has no words (all of them unread, or only calls) changes nothing.
+- **Bounds:** the newest 256 KB of a session, 30 sessions, 4 MB together; the one written longest ago goes first, whatever is on a screen. Only copies count and only copies are evicted: a waiting message is another `kind`.
 
 ### What takes it away
 
-RW6's rule and its store decide, and nothing here adds to them but the last two rows. A write names the statement it was allowed under; the store looks again as the file takes its place.
+RW6's rule and its store decide, and nothing here adds to them but the last three rows. The screen is told before the disk is seen to. A write names the statement it was allowed under; the store looks again as the file takes its place.
 
 | Change | The disk | The screen |
 | --- | --- | --- |
@@ -76,8 +77,8 @@ RW6's rule and its store decide, and nothing here adds to them but the last two 
 | Signed out, removed, another member, org or device | all copies and the key | the links end, and each tab forgets what it drew |
 | X's keys changed, X left the org | X's copies | the same |
 | X ended the access to the session, or to X | that copy, or X's | the same |
-| The lists give it another owner, or have it on another machine and not on X | that copy | the same as memory: emptied |
-| Evicted | that file; those a window was given in this run go last | that copy too, or a later "no" would not find it |
+| The lists give it another owner or say that others see it too, or have it on another machine and not on X | that copy | the same as memory: emptied |
+| Evicted | that file | stays; main still hears a later "no" for it, and says so |
 | Replaced by a newer write | that file | nothing |
 
 ### When it is shown
@@ -91,13 +92,16 @@ Nothing is read from the Keychain while the disk holds nothing kept, and nothing
 | Nothing here yet, or no copy | none | as today | as today |
 | A copy, X away or not asked yet | the copy's, at rest, where the reader was | the link's own words, and "This is the conversation as of 2h ago" | none acts. Send opens for a message that can wait, as from any view once X is out of reach |
 | A copy, X answers | the same | "Catching up with X…" after a second, as today | the same, Send too |
+| X's session couldn't be read | the same | that it couldn't, with Retry | the same |
 | X's word is in | X's; the copy is let go whole | none | open |
 
-**The change to X's own transcript.** The copy is let go in the step in which the session's own transcript has rows of the conversation, so no frame has neither. Every row of a copy has the id the row has in the transcript, so the reader's place carries over as it does when a tab is come back to: the same row at the same height, and where the transcript begins later than that row, older content is read until it is there (five seconds at most, and not once the reader moved). While words of the copy are selected the change waits, ten seconds at most. An empty transcript lets go of the copy only once X vouches for it. A read that failed, or one that brought only "Earlier history isn't available", never does.
+The age stands in the tab's line. Where a session is drawn without one (the floating card, a side thread), the copy says it itself.
 
-No reader of the session's transcript finds the copy, because it isn't that transcript: the side card, the task list, the Stop, the requests and the sidebar say what they say of a session this window has nothing of. The rows are drawn at rest and withhold every act. The copy holds no request and no status at all.
+**The change to X's own transcript.** The copy is let go in the step in which the session's own transcript has rows of the conversation, so no frame has neither. Every row of a copy has the id the row has in the transcript, so the reader's place carries over as it does when a tab is come back to: the same row at the same height, and where the transcript begins later than that row, older content is read until it is there (five seconds at most, and not once the reader moved). While words of the copy are selected the change waits, ten seconds at most. The transcript is read back until it has something of the conversation; one that has nothing lets go of the copy only once X vouches for it, nothing older is left and nothing is unread. A read that failed, or one that brought only "Earlier history isn't available", never does. Where X's own transcript was there before the copy, as over a quick way, the reader is brought to their place in it.
 
-**A row whose content was left out** keeps its place and its words ("Ran a command", "Edited router.ts"), and claims no outcome. One that ran as the copy was made reads "Run the tests · was running then", and its turn draws no end. Opened, it says "Not saved on this Mac. It’s here once X answers." A turn's line counts no files and no changes. A tool that isn't listed reads "Used a tool".
+No reader of the session's transcript finds the copy, because it isn't that transcript, and its rows name no session, so none of them looks up what the session is or waits for now: the side card, the task list, the Stop, the requests and the sidebar say what they say of a session this window has nothing of. The rows are drawn at rest and withhold every act. The copy holds no request and no status at all.
+
+**A row whose content was left out** keeps its place and its words ("Ran a command", "Edited router.ts"), and claims no outcome. One that ran as the copy was made reads "Run the tests · was running then", and its turn draws no end; an agent that worked then says the same. One whose turn ended without its result reads as stopped, as it does in the transcript. Opened, it says "Not saved on this Mac. It’s here once X answers." A turn's line counts no files and no changes. A tool that isn't listed reads "Used a tool".
 
 ### Machines on an older MAWS, and older apps here
 
