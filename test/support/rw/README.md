@@ -32,6 +32,17 @@ control. RW1 (native harness) and RW2 (Python) consume this same export. An inco
 scenario, semantics, scoring or fixture change takes a new version and corresponding reference.
 The shape alone isn't validity: the evaluator checks each packet against its row.
 
+## RW8's journey
+
+`RW_PROOF_SETTING=relay|direct|slow|load|old pnpm e2e:rw-proof` plays one journey between two machines on one Mac: the
+app, and another machine's MAWS with real sminos sessions beside its own, over a shaped link. It cuts the link at chosen
+points, restarts the other MAWS, kills the app, and lets a second device answer. `RW_PROOF_ONLY=<regexp>` plays the
+steps so named. A run by hand on a hosted Mac, about 20 minutes: no gate.
+
+Read `test-results/rw-proof-<setting>/journey.md`, not the exit code: beside what came of each step it says what the
+window showed on the way, frame by frame (`saw.ts`). The logs of both sides are kept next to it. On Linux the outcomes
+hold and the frames don't: the window draws about once a second there.
+
 ## Collection and exchange
 
 One UTF-8 JSON object per line. First the header, then one `{"key":…,"trials":[…]}` per roster
