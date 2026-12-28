@@ -888,7 +888,7 @@ describe('the rows a list mounts as it opens', () => {
     fireEvent.wheel(scroller, { deltaY: -1 });
     act(() => scroller.scrollTo({ top: 100 * ROW + 30 }));
     fireEvent.scroll(scroller);
-    draw(rows.slice(180).map((row) => ({ ...row, id: `new-${row.id}` as Row['id'] }))); // all of it new to the reader
+    draw(rows.slice(180).map((row) => ({ ...row, id: `new-${row.id}` })) as Row[]); // all of it new to the reader
     expect(returning.mock.lastCall).toEqual([true]);
     draw(rows);
     expect(scroller.scrollTop).toBe(100 * ROW + 30);
@@ -899,7 +899,7 @@ describe('the rows a list mounts as it opens', () => {
   it('leaves with a row that a session read anew has under the same id, where one is in view', () => {
     layout();
     const leave = vi.fn();
-    const named = rows.map((row, i) => (i % 2 === 0 ? { ...row, id: `time:row-${i}` as Row['id'] } : row)) as Row[];
+    const named = rows.map((row, i) => (i % 2 === 0 ? { ...row, id: `time:row-${i}` } : row)) as Row[];
     const { unmount } = open(named, { estimate: () => ROW, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'time:row-100', within: 20 }) });
     unmount();
     expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-101', within: 20 - 120 });
