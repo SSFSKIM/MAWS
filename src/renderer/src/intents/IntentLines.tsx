@@ -65,7 +65,7 @@ export function IntentLines({ appSessionId, client = ipc, give, resend, boxless 
  */
 export function LinesAtFoot({ appSessionId }: { appSessionId: AppSessionId }) {
   return (
-    <div className="thread-column shrink-0 has-[>section]:pb-4">
+    <div className="thread-column max-h-1/2 shrink-0 overflow-y-auto has-[>section]:pb-4" /* in a short pane what stands there keeps half */>
       <IntentLines appSessionId={appSessionId} boxless />
     </div>
   );
