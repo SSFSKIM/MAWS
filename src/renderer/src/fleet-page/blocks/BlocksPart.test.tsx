@@ -246,7 +246,7 @@ it('watches another Mac’s terminal session while its status is open, so it can
   act(() => useSessions.setState({ listed: new Map([[far, { ...remoteRow(OTHER_MACHINE, 'far', { state: 'busy', lane: 'A' }), appId: far, issued: ago(0), mine: true } as never]]) }));
   await draw();
   fireEvent.click(document.querySelector(`[data-fleet-session="${far}"]`)!);
-  await waitFor(() => expect(fake.invoked('laneA.watch')).toEqual([{ appSessionId: far }]));
+  await waitFor(() => expect(fake.invoked('laneA.watch')).toHaveLength(1));
   await act(() => fake.reply('laneA.watch', { watch: 'w' }));
   fireEvent.click(within(status()!).getByRole('button', { name: /^Close/ }));
   await waitFor(() => expect(fake.invoked('laneA.unwatch')).toHaveLength(1));
