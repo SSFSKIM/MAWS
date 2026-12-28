@@ -162,7 +162,7 @@ describe('a Mac shown offline', () => {
     l.snapshot(p, asked(S1, 'q1'));
     l.word(S1, { mark: markOf(3), open: ['q1'], heard: ['q1'] });
     l.copy(S1, { open: ['q1'], mark: markOf(3) });
-    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [p, asked(S1, 'q1')], greyed: false }); // awake: the link's alone, as ever
+    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [p, asked(S1, 'q1')], greyed: false, reported: true }); // awake: the link's alone, as ever
     expect(l.stored()).toEqual([]);
 
     l.offline();
@@ -342,7 +342,7 @@ describe('the Mac back', () => {
     l.link.set('up');
     expect(l.shows()).toEqual({ [S1]: `${q(S1, 'q1')} ${q(S1, 'q2')}` });
     l.snapshot(asked(S1, 'q2'));
-    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [asked(S1, 'q2')], greyed: false });
+    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [asked(S1, 'q2')], greyed: false, reported: true });
     expect(l.stored()).toEqual([]);
   });
 
@@ -377,7 +377,7 @@ describe('the Mac back', () => {
     vi.advanceTimersByTime(2);
     expect(l.shows()).toEqual({ [S1]: q(S1, 'q1') });
     expect(l.stored()).toEqual([]);
-    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [asked(S1, 'q1')], greyed: false });
+    expect(l.said.at(-1)!.payload).toEqual({ machine: MINI, items: [asked(S1, 'q1')], greyed: false, reported: true });
     await vi.advanceTimersByTimeAsync(1);
     expect(l.store.cancelled).toEqual(state === 'waiting' ? ['press-0001'] : []);
   });
