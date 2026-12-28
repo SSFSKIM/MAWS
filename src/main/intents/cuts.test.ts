@@ -59,7 +59,7 @@ class Machine {
 
 /** What is on this Mac's disk, across runs of the app. */
 class Disk implements IntentStore {
-  armed = () => false;
+  waits = () => false;
   text = '[]';
   fails = false;
   /** Holds each write until it is let go, to cut within one. */

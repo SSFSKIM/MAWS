@@ -366,9 +366,9 @@ describe('the file', () => {
     expect((JSON.parse(readFileSync(path, 'utf8')) as { intents: unknown }).intents).toEqual([one, plain]);
     const next = intentStore(path, () => {});
     expect(await next.load()).toEqual([one, out, waits]);
-    expect([one, out, waits].map(({ id }) => next.armed(id))).toEqual([false, false, true]);
-    await next.save(() => [one, out, { ...waits, wait: { ...wait, point: null } }], true);
-    expect(next.armed(waits.id)).toBe(false);
+    expect([one, out, waits].map(({ id }) => next.waits(id))).toEqual([false, true, true]);
+    await next.save(() => [one, out, { ...waits, stands: 'not-sent' }], true);
+    expect([out, waits].map(({ id }) => next.waits(id))).toEqual([true, false]);
     rmSync(root, { recursive: true });
   });
 

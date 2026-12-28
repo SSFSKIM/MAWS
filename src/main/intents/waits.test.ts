@@ -97,12 +97,14 @@ class Disk implements IntentStore {
   load = async () => (this.partial ? [] : (JSON.parse(this.text) as KeptIntent[]));
   /** The next write takes its place, and is said to have failed. */
   lies = false;
-  armed = (id: string) => (JSON.parse(this.text) as KeptIntent[]).some((one) => one.id === id && 'wait' in one && one.stands === 'waits' && one.wait.point !== null);
+  onSaved: (() => void) | null = null;
+  waits = (id: string) => (JSON.parse(this.text) as KeptIntent[]).some((one) => one.id === id && 'wait' in one && (one.stands === 'waits' || one.stands === 'out'));
   save = async (now: () => KeptIntent[]) => {
     const text = JSON.stringify(now());
     if (this.gate !== null) await this.gate;
     if (this.fails) throw new Error('disk full');
     this.text = text;
+    this.onSaved?.();
     if (!this.lies) return;
     this.lies = false;
     this.fails = true;
@@ -588,6 +590,45 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     reopen(true); // the first run died
     await pass(5 * 60_000);
     expect(machine.entered).toEqual([]);
+  });
+
+  it('chosen for the first time, and refused though it is there, words that can’t be deleted and all: it waits', async () => {
+    const { app, disk } = await running();
+    app.down();
+    const id = app.press();
+    await pass();
+    disk.lies = disk.kept.stuck = true;
+    expect(await app.wait(id)).toBe(true);
+    expect(app.said.get(id)).toMatchObject({ stands: 'waits', why: null });
+  });
+
+  it('Cancel as it is on its way, and only the first of the two writes gets to the disk: no later run sends it', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    app.back();
+    await pass(10);
+    expect(app.said.get(id)?.stands).toBe('out');
+    const won = app.cancel(id);
+    disk.onSaved = () => (disk.fails = true);
+    disk.gate = null;
+    free();
+    await pass(100);
+    expect(await won).toBe(true);
+    disk.onSaved = null;
+    disk.fails = false;
+    reopen(true); // the first run died
+    await pass(5 * 60_000);
+    expect(machine.entered).toEqual([]);
+  });
+
+  it('Edit whose write is refused, so its words are in memory alone: they come back if its window ends before they are in its box', async () => {
+    const { app, disk, id } = await waiting();
+    disk.fails = true;
+    expect(await app.edit(id)).toBe(true);
+    expect(app.said.get(id)).toBeUndefined();
+    app.page.end();
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
   });
 
   it('Edit, and its window ends before that was written: the line and its words stay', async () => {

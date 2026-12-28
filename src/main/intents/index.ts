@@ -6,7 +6,7 @@ import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { MainHandler } from '../ipc/router';
 import { STILL_WAITS_WORDS } from '@shared/intent/words';
-import { IntentBook, type Won } from './book';
+import { hasEnded, IntentBook, type Won } from './book';
 import { intentStore } from './store';
 import { messagesKept, type WaitsDeps } from './waits';
 import { LedgerNames, wayTo, type LocalWayDeps, type RemoteWayDeps } from './ways';
@@ -53,9 +53,7 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   /** Once what main itself did with the message is written, if the window that asks is still there. */
   const settled = async (id: string, client: ClientRef) => {
     await book.written(id);
-    let ended = false;
-    client.onGone(() => void (ended = true))();
-    return !ended;
+    return !hasEnded(client);
   };
   const told = (won: Won) => (won === 'unsaved' ? { won: false, why: STILL_WAITS_WORDS } : { won });
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));

@@ -182,6 +182,13 @@ export interface ActRecord {
   ended(fate: Fate): void;
 }
 
+/** Whether the window is gone by now. */
+export function hasEnded(client: ClientRef): boolean {
+  let ended = false;
+  client.onGone(() => void (ended = true))();
+  return ended;
+}
+
 export class IntentBook {
   readonly #recs = new Map<string, Rec>();
   /** By window: the sessions it holds words for that are stored nowhere else. */
@@ -450,17 +457,16 @@ export class IntentBook {
   async close(id: string, press: number, as: 'edit' | 'dismiss', client: ClientRef): Promise<Won> {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.press !== press || rec.hidden || rec.boxing !== null || rec.choosing) return false;
-    let ended = false;
-    client.onGone(() => void (ended = true));
     const { stands } = rec;
+    const waitedYet = waited(rec);
     if (stands !== 'not-sent' && stands !== 'unknown' && !waited(rec) && !(stands === 'taken' && as === 'dismiss')) return false;
     if (waited(rec)) {
       const won = await this.#disarm(rec, rec.why ?? NO_LONGER_WORDS(rec.machine ?? ''));
       if (won !== true) return won;
       if (this.#recs.get(id) !== rec || rec.press !== press || rec.stands !== 'not-sent' || rec.boxing !== null) return false;
     }
-    if (as === 'edit' && ended) return false; // no window has the words, so the line keeps them
-    if (as === 'edit' && rec.wait !== null) {
+    if (as === 'edit' && hasEnded(client)) return false; // no window has the words, so the line keeps them
+    if (as === 'edit' && (rec.wait !== null || waitedYet)) {
       rec.boxing = client;
       this.#watch(client);
       this.deps.gone(rec.id);
@@ -618,12 +624,14 @@ export class IntentBook {
         rec.choosing -= 1;
         return false;
       }
-      // of one that waited before, the words were safe, and stay so where the disk has it as one that waits no more
       Object.assign(rec, { ...before, wait: { ...wait!, until: held?.until ?? until, point: null } } satisfies Partial<Rec>);
-      if (held === null) this.#forget(rec);
-      await this.#unarmed(rec);
+      const over = await this.#unarmed(rec);
       rec.choosing -= 1;
-      if (this.#recs.get(id) === rec) this.#stand(rec, {});
+      if (this.#recs.get(id) !== rec) return false;
+      // refused, and there all the same, words and all: so it waits
+      if (!over && rec.wait !== null) return this.#stand(rec, { stands: 'waits', wait, why: null, code: null }), true;
+      if (held === null && rec.wait !== null) this.#forget(rec); // those of one that waited before were safe, and stay so
+      this.#stand(rec, {});
       return false;
     }
     rec.choosing -= 1;
@@ -651,7 +659,7 @@ export class IntentBook {
     return 'unsaved';
   }
 
-  /** True once no later run can send it by itself. Where that can't be written, and one could, its words go off the disk instead, if they are here. */
+  /** True once no later run has it as one that waits. Where that can't be written, and one would, its words go off the disk instead, if they are here. */
   async #unarmed(rec: Rec): Promise<boolean> {
     try {
       await this.#save(true);
@@ -659,7 +667,7 @@ export class IntentBook {
     } catch (error) {
       this.deps.log(`that a message to ${rec.to} waits no more could not be written down: ${(error as Error).message}`);
       this.#writeAgain();
-      if (rec.wait === null || !this.deps.store.armed(rec.id)) return true;
+      if (rec.wait === null || !this.deps.store.waits(rec.id)) return true;
       if (rec.goes === null || !(await this.#off(rec.id))) return false;
       rec.wait = null; // a quit asks about it
       return true;
