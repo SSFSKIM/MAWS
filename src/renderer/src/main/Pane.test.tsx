@@ -2,11 +2,12 @@
 // plans/2026-11-12-ux-wave-U9-other-machines.md): a pane that has something to keep stays mounted whatever the phase, one
 // status line above it carrying the phase's words, and only a tab that has never had such a pane says the words in its
 // middle. Each kept pane is held across down and up and checked for the mounted node, its scroll position and its draft.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { REGISTRY } from '@shared/ipc/registry';
+import type { Intent } from '@shared/ipc/schema/intent';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressingOf, addressOf } from '@shared/machine/address';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
@@ -18,6 +19,7 @@ import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { useHubAccess } from '../stores/hub-access';
+import { applyIntent, standLine } from '../stores/intents';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -36,6 +38,10 @@ const link = (state: MachineState['state'], over: Partial<MachineState> = {}) =>
     useMachines.getState().applyRoster([here, { ref: OTHER_MACHINE, name: 'Studio', local: false, state, since: new Date(Date.now()).toISOString(), generation: state === 'connecting' ? 0 : generation, ...(state === 'up' && { carrier: 'relay' as const }), ...over }]);
   });
 const tab = (appSessionId: AppSessionId) => ({ id: `session:${appSessionId}`, kind: 'session' as const, appSessionId, pinned: false });
+const waiting = (to: AppSessionId): Intent => ({
+  id: '00000000-0000-4000-8000-000000000001', to, kind: 'message', machine: 'Studio', pressedAt: NOW, stands: 'waits', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false,
+  text: 'and run the tests', doc: null, draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null,
+});
 const statusLine = () => document.querySelector<HTMLElement>('[data-link-phase]');
 const kept = () => ({ scroller: screen.getByTestId('scroller'), draft: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }) });
 
@@ -132,6 +138,24 @@ describe('a session tab of another machine through an outage', () => {
     link('up');
     expect(statusLine()).toBeNull();
     expect(screen.getByRole('status').textContent, 'the pane, opening the session there').toBe('Opening on Studio…');
+  });
+
+  // RW6: after a restart of this app with the machine away nothing of the session can be drawn, but a message that waits
+  // for the machine goes by itself all the same, so the person has to see it and be able to stop it
+  it('shows a message that waits under whatever is said in a pane that can’t be drawn yet, and can stop it there', () => {
+    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    link('down', { generation: 0 });
+    render(<SessionTab tab={tab(REMOTE)} paneIndex={0} />);
+    expect(screen.queryByRole('region', { name: 'Messages being sent' })).toBeNull();
+    act(() => (applyIntent(waiting(REMOTE)), standLine(waiting(REMOTE).id)));
+    const buttons = () => within(screen.getByRole('region', { name: 'Messages being sent' })).getAllByRole('button').map((button) => button.textContent);
+    expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
+    expect(screen.getByText('and run the tests')).toBeTruthy();
+    expect(buttons(), 'no Edit: there is no box to put the words in').toEqual(['Cancel', 'Dismiss']);
+    link('up');
+    expect(screen.getByText('Opening on Studio…')).toBeTruthy();
+    expect(screen.getAllByText('and run the tests')).toHaveLength(1);
+    expect(buttons()).toEqual(['Cancel', 'Dismiss']);
   });
 
   // RW4: with the link up the line says what keeps the session itself from being its machine's now, as main says it
