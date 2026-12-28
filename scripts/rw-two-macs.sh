@@ -1,0 +1,419 @@
+#!/usr/bin/env bash
+# RW8's one real check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). Run it on the
+# MacBook, from a clean checkout with its plain e2e build. The mini runs the app and a test hub; the MacBook runs the
+# sessions' host.
+#
+#   scripts/rw-two-macs.sh [plan]                         says what it would do and checks what it needs; changes nothing
+#   scripts/rw-two-macs.sh run --approved-by-owner [--keys] [--simulated <small-report.json>] [--wait-hours <n>]
+#   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
+#
+# --keys adds four cells to the twenty: a remote terminal's key alone and beside large transfers (RW7's report).
+# A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results.
+# `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
+set -euo pipefail
+umask 077
+
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+home=$HOME/.local/share/rw-two-macs
+mini=${RW_MINI:-mini}
+hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
+direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
+limit=95          # minutes the mini's queue gives it
+need_gb=12
+# One the firewall already lets in, so that no question and no new firewall entry comes of it
+node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
+firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
+tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+gb=$((1024 * 1024))
+
+say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
+# No shared connection, no agent and no forwarding but the ones named; BatchMode, so it never asks for anything.
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+on_mini() { # the script comes on stdin; its arguments pass through the mini's login shell, so they are quoted for it
+  local words=''
+  (($# == 0)) || words=$(printf ' %q' "$@")
+  # shellcheck disable=SC2029 # meant to be expanded here
+  ssh "${ssh_opts[@]}" "$mini" "/bin/bash -s --$words"
+}
+free_gb() { echo $(($(df -k "$1" | awk 'END{print $4}') / gb)); }
+listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null || true; }
+tailnet_address() { "$tailscale" ip -4 2>/dev/null | head -1; }
+sminos_pin() { sed -nE 's/.*RW_SMINOS_PIN=([0-9a-f]{40}).*/\1/p' "$here/scripts/rw-small.sh"; }
+
+# ---- plan
+
+problems=0
+want() { # want <what> <command...>: one line, and a problem when the command fails
+  local what=$1
+  shift
+  if "$@" >/dev/null 2>&1; then echo "  ok       $what"; else
+    echo "  MISSING  $what"
+    problems=$((problems + 1))
+  fi
+}
+at_least() { [[ ${1:-0} -ge $2 ]]; }
+is_free() { [[ -z $(listening "$1") ]]; }
+is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
+firewall_lets_in() {
+  local entry
+  entry=$("$firewall" --listapps | grep -F -A1 " $node ") || true
+  [[ -x $node && ($("$firewall" --getglobalstate) != *enabled* || $entry == *'Allow incoming'*) ]]
+}
+# What the mini answers for, one key=value a line, read only
+mini_facts() {
+  on_mini "$hub_port" "$direct_port" <<'REMOTE'
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+busy=''
+for port in "$1" "$(($1 + 1))"; do [ -z "$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null)" ] || busy="$busy $port"; done
+echo "user=$(id -un)"
+echo "desktop=$(stat -f %Su /dev/console)"
+echo "arch=$(uname -m)"
+echo "free=$(($(df -k "$HOME" | awk 'END{print $4}') / 1048576))"
+echo "node=$([ -x "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" ] && echo yes)"
+echo "check=$([ -x "$HOME/actions-runner-maws/ci-kit/hooks/desktop-check.sh" ] && echo yes)"
+echo "queue=$([ -x "$HOME/.local/bin/mini-run" ] && echo yes)"
+echo "waiting=$("$HOME/.local/bin/mini-run" show 2>/dev/null | grep -cE '^ +[0-9]+ ')"
+echo "busy=$busy"
+echo "left=$(ls "$HOME/.local/share/rw-two-macs" 2>/dev/null | tr '\n' ' ')"
+echo "load=$(sysctl -n vm.loadavg | tr -d '{}')"
+REMOTE
+}
+
+plan() {
+  local facts='' address pin head
+  address=$(tailnet_address)
+  pin=$(sminos_pin)
+  head=$(git -C "$here" rev-parse --short=10 HEAD)
+  facts=$(mini_facts 2>/dev/null) || true
+  fact() { sed -n "s/^$1=//p" <<<"$facts"; }
+  cat <<TEXT
+RW8, one check between two Macs. Nothing is started, changed or opened by this plan.
+
+Build        $head, from $here, on both Macs: built once, copied to the mini, compared by digest.
+On the mini  the app, its window and a test hub, as a job of the mini's queue, alone on the machine for at most $limit min.
+On this Mac  the sessions' host: a private daemon with replayed sessions. No window, no model, no real session.
+Attempts     40, one after another, about 45 min: five journeys, both kinds of session, direct and relayed, twice each.
+             A third and fourth only for a cell whose first two leave a question.
+Network      127.0.0.1:$hub_port on this Mac leads through SSH to the hub on the mini's 127.0.0.1.
+             $direct_port on this Mac's tailnet address is open only while a direct attempt runs.
+Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories whose names are written down there.
+
+This Mac
+TEXT
+  want "a clean checkout" is_clean
+  want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
+  want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
+  want "the pin of the terminal producer" test -n "$pin"
+  want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
+  want "Node for the host, one the firewall already lets in" firewall_lets_in
+  want "a tailnet address" test -n "$address"
+  want "$need_gb GB free ($(free_gb "$HOME") now)" at_least "$(free_gb "$HOME")" "$need_gb"
+  want "ports $hub_port and $direct_port free" eval "is_free $hub_port && is_free $direct_port"
+  echo "  note     load $(sysctl -n vm.loadavg | tr -d '{}'): recorded with each attempt, not waited for"
+  echo
+  echo "The mini (through SSH, reading only)"
+  want "it answers" test -n "$facts"
+  want "the same account name here and there" test "$(fact user)" = "$(id -un)"
+  want "that account at its screen" test "$(fact desktop)" = "$(id -un)"
+  want "the same kind of processor" test "$(fact arch)" = "$(uname -m)"
+  want "$need_gb GB free ($(fact free) now)" at_least "$(fact free)" "$need_gb"
+  want "its CI runner's Node, only read" test "$(fact node)" = yes
+  want "its desktop check" test "$(fact check)" = yes
+  want "its queue" test "$(fact queue)" = yes
+  want "ports $hub_port and $((hub_port + 1)) free" test -z "$(fact busy | tr -d ' ')"
+  want "nothing of an earlier run" test -z "$(fact left | tr -d ' ')"
+  echo "  note     $(fact waiting) jobs wait in its queue; load $(fact load)"
+  echo
+  want "nothing of an earlier run on this Mac" test -z "$(find "$home" -mindepth 1 -maxdepth 1 ! -name results 2>/dev/null)"
+  echo
+  if ((problems)); then
+    echo "$problems missing: run would refuse."
+    return 1
+  fi
+  echo "Ready. After the owner's approval: scripts/rw-two-macs.sh run --approved-by-owner"
+}
+
+# ---- undo
+
+left=0
+gone() { # gone <what> <command that must print nothing>
+  local what=$1 rest
+  shift
+  rest=$("$@" 2>/dev/null) || true
+  if [[ -z $rest ]]; then echo "  gone     $what"; else
+    echo "  LEFT     $what: $(tr '\n' ' ' <<<"$rest" | cut -c1-300)"
+    left=1
+  fi
+}
+recorded() { sed -n "s/^$1=//p" "$root/state" 2>/dev/null | tail -1; }
+# A process is ended only when it still is the one that was started: its pid and its start time, both written down then.
+is_recorded() {
+  local pid=${1%% *} since=${1#* }
+  [[ -n $1 && $(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed 's/ *$//') == "$since" ]]
+}
+end_recorded() { # end_recorded <name> <seconds to wait>
+  local entry pid i
+  entry=$(recorded "$1")
+  pid=${entry%% *}
+  is_recorded "$entry" || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((i = 0; i < $2; i++)); do is_recorded "$entry" || return 0; sleep 1; done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+still_recorded() { local entry; entry=$(recorded "$1"); if is_recorded "$entry"; then echo "${entry%% *}"; fi; }
+# Everything here that names the run's directory, other than this script and what it runs
+# shellcheck disable=SC2009 # pgrep would find by a pattern what has to be found by an exact path, and cannot leave itself out
+naming_root() { ps -axww -o pid=,command= | grep -F "$root/" | grep -vE '(^ *[0-9]+ grep )|rw-two-macs\.sh' || true; }
+
+undo_mini() {
+  on_mini "$root" "$label" "$hub_port" <<'REMOTE'
+export PATH=$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+root=$1 label=$2 port=$3 left=0
+case $root in "$HOME"/.local/share/rw-two-macs/rw[0-9a-f]*) ;; *) echo "  LEFT     refused to look in $root"; exit 1 ;; esac
+mine() { ps -p "$1" -o command= 2>/dev/null | grep -qF "$root/"; }
+pid=$(cat "$root/job.pid" 2>/dev/null)
+if [ -n "$pid" ] && mine "$pid"; then # the attempts: their own script ends what they started
+  kill -TERM "$pid"
+  for _ in $(seq 75); do mine "$pid" || break; sleep 1; done
+fi
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
+for _ in $(seq 95); do launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break; sleep 1; done
+roots=$(sed -n '/^\/tmp\//p' "$root/running" 2>/dev/null)
+if [ -e "$root/running" ]; then
+  node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
+    "$root/tree/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /'
+fi
+gone() { if [ -z "$2" ]; then echo "  gone     $1"; else echo "  LEFT     $1: $2"; left=1; fi; }
+gone "the mini's job" "$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | head -1)"
+gone "its processes" "$(ps -axww -o pid=,command= | grep -F "$root/" | grep -vE 'grep |bash -s' | cut -c1-120 | tr '\n' ' ')"
+gone "its ports" "$(lsof -nP -iTCP:"$port" -iTCP:"$((port + 1))" -sTCP:LISTEN -t 2>/dev/null | tr '\n' ' ')"
+gone "its scratch in /tmp" "$(for d in $roots; do [ ! -e "$d" ] || echo "$d"; done | tr '\n' ' ')"
+# The files go last, and stay while something runs: they are what says whose it is.
+if [ "$left" = 0 ]; then
+  rm -rf "$root"
+  rmdir "$HOME/.local/share/rw-two-macs" 2>/dev/null
+  gone "its files" "$(ls -d "$root" 2>/dev/null)"
+fi
+exit "$left"
+REMOTE
+}
+
+undo() {
+  root=$home/$1 label=maws.$1
+  [[ $1 =~ ^rw[0-9a-f]{8}$ ]] || { echo "not a run's id: $1" >&2; return 2; }
+  [[ -f $root/state ]] || { echo "no records of $1 on this Mac" >&2; return 2; }
+  left=0
+  local scratch
+  say "undoing $1"
+  echo "This Mac"
+  scratch=$(sed -n '/^\/tmp\//p' "$root/running" 2>/dev/null) || true
+  end_recorded host 90 # it ends its own daemon, hosts and producer
+  end_recorded tunnel 5
+  end_recorded awake 2
+  if [[ -e $root/running ]]; then
+    "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
+      "$here/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /' || true
+  fi
+  gone "the host" still_recorded host
+  gone "the SSH connection" still_recorded tunnel
+  gone "the keep-awake" still_recorded awake
+  gone "what names its files" naming_root
+  gone "its ports" eval "listening $hub_port; listening $direct_port"
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  gone "its scratch in /tmp" /bin/bash -c 'for d in $1; do [ ! -e "$d" ] || echo "$d"; done' _ "$scratch"
+  gone "a firewall entry of its own" eval "\"$firewall\" --listapps | grep -F \"$root\""
+  if [[ $(recorded mini) == yes ]]; then
+    echo "The mini"
+    undo_mini || left=1
+  fi
+  if ((left)); then
+    say "not all of it is gone. The records stay in $root; after a look: scripts/rw-two-macs.sh undo $1"
+    return 1
+  fi
+  if [[ -d $root/result ]]; then
+    mkdir -p "$home/results"
+    mv "$root/result" "$home/results/$1"
+    say "the result is in $home/results/$1"
+  fi
+  rm -rf "$root"
+  say "undone: nothing of $1 is left on either Mac but its result"
+}
+
+# ---- run
+
+# From the checkout: the root's own directories, then the named ones of the checkout under tree/. Links keep their targets.
+pack() {
+  local from=$1
+  shift
+  COPYFILE_DISABLE=1 nice -n 15 tar -cf - -s '|^\./|tree/|S' -C "$from" tree sminos run.json -C "$PWD" "$@"
+}
+record() { printf '%s\n' "$1" >>"$root/state"; }
+record_pid() { record "$1=$2 $(LC_ALL=C ps -o lstart= -p "$2" | sed 's/ *$//')"; }
+
+finish() {
+  local status=$?
+  trap - EXIT
+  trap '' INT TERM HUP
+  exec 9>&- # the SSH connection's stdin: it ends by itself, had this script died instead
+  undo "$id" || status=1
+  exit "$status"
+}
+
+run() {
+  local approved='' simulated='' hours=16 keys=()
+  while (($#)); do
+    case $1 in
+      --approved-by-owner) approved=yes ;;
+      --keys) keys=(--keys) ;;
+      --simulated) simulated=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2"); shift ;;
+      --wait-hours) hours=$2; shift ;;
+      *) echo "unknown: $1" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  [[ $approved == yes ]] || { echo "This starts programs on two Macs. It needs the owner's approval, given as --approved-by-owner." >&2; exit 2; }
+  [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
+  [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
+  plan || exit 2
+
+  id=rw$(openssl rand -hex 4)
+  root=$home/$id label=maws.$id
+  mkdir -p "$home"
+  mkdir "$root"
+  : >"$root/state"
+  trap finish EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  tmutil addexclusion "$root" >/dev/null 2>&1 || true # a mark on this folder that goes with it, so no backup takes it in
+  say "run $id"
+
+  local pin head address collection digest
+  pin=$(sminos_pin)
+  head=$(git -C "$here" rev-parse HEAD)
+  address=$(tailnet_address)
+  collection=$(openssl rand -hex 16)
+  printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"}\n' \
+    "$collection" "$hub_port" "$address" "$direct_port" "$root/host.sock" >"$root/run.json"
+
+  say "the terminal producer and a one-commit copy of the checkout"
+  export GIT_TERMINAL_PROMPT=0
+  git init -q "$root/sminos"
+  git -C "$root/sminos" fetch -q --no-tags --depth=1 https://github.com/SSFSKIM/doperpowers.git "$pin"
+  git -C "$root/sminos" checkout -q --detach "$pin"
+  git clone -q --depth=1 --no-tags "file://$here" "$root/tree"
+  [[ $(git -C "$root/tree" rev-parse HEAD) == "$head" ]]
+  "$node" "$here/test/support/rw/paired-stage.cjs" two-macs-host.ts "$root/host.cjs"
+  printf '{"run":%s,"tree":"%s","pin":"%s","sminos":"%s","sminosPin":"%s","ledger":"%s","minutes":%d}\n' \
+    "$(<"$root/run.json")" "$here" "$head" "$root/sminos" "$pin" "$root/running" "$((limit + 10))" >"$root/host.json"
+
+  say "copying the built tree to the mini (about 1.5 GB)"
+  record mini=yes
+  # shellcheck disable=SC2029 # the paths are this script's own
+  ssh "${ssh_opts[@]}" "$mini" "umask 077; mkdir -p '$home' && mkdir '$root' && { tmutil addexclusion '$root' >/dev/null 2>&1; nice -n 15 tar -xf - -C '$root'; }" \
+    < <(cd "$here" && pack "$root" ./node_modules ./out ./apps/*/node_modules)
+  rm -rf "$root/tree"
+  digest='import {outputDigest} from "./test/support/rw/paired.ts"; import {verifyPin} from "./test/support/rw/x2.ts"; verifyPin(process.cwd(),process.argv[1]); console.log(outputDigest(process.cwd()))'
+  local ours theirs
+  ours=$(cd "$here" && "$node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$digest" "$head")
+  theirs=$(on_mini "$root" "$head" "$digest" <<'REMOTE'
+cd "$1/tree" && "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$3" "$2"
+REMOTE
+  )
+  [[ -n $ours && $ours == "$theirs" ]] || { say "the build on the mini is not this one"; exit 1; }
+  say "the same build on both: ${ours:0:12}"
+
+  # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
+  on_mini "$root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
+set -eu
+root=$1 label=$2 limit=$3
+shift 3
+{
+  echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+  echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
+  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, two-Mac check' --limit "$limit" --alone -- \
+    /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
+  echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
+  echo "<key>StandardOutPath</key><string>$root/job.log</string><key>StandardErrorPath</key><string>$root/job.log</string></dict></plist>"
+} >"$root/job.plist"
+plutil -lint -s "$root/job.plist"
+launchctl bootstrap "gui/$(id -u)" "$root/job.plist"
+REMOTE
+  caffeinate -i -w $$ &
+  record_pid awake $!
+
+  say "in the mini's queue; nothing is open on this Mac until its turn comes (at most $hours h)"
+  local state until=$((SECONDS + hours * 3600)) misses=0
+  mini_state() { # turn, done, waiting, or lost when the job is gone without a word
+    on_mini "$root" "$label" <<'REMOTE'
+if [ -e "$1/done" ]; then echo "done $(cat "$1/done")"
+elif ! launchctl print "gui/$(id -u)/$2" >/dev/null 2>&1; then echo lost
+elif [ -e "$1/turn" ]; then echo turn
+else echo waiting; fi
+REMOTE
+  }
+  while :; do
+    state=$(mini_state) || state=unreachable
+    [[ $state == waiting || $state == unreachable ]] || break
+    ((SECONDS < until)) || { say "its turn did not come in $hours h"; exit 1; }
+    sleep 30
+  done
+  [[ $state == turn ]] || { say "the mini's job ended before it began ($state)"; on_mini "$root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
+
+  say "its turn: starting the host here"
+  # SIGTERM, its time, or the end of this script ends it, with all it started
+  env -i HOME="$root" USER="$USER" LOGNAME="$USER" LANG=en_US.UTF-8 PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    "$node" "$root/host.cjs" "$root/host.json" >"$root/host.log" 2>&1 &
+  record_pid host $!
+  local i
+  for ((i = 0; i < 90; i++)); do
+    if grep -q ' ready$' "$root/host.log"; then break; fi
+    sleep 1
+  done
+  grep -q ' ready$' "$root/host.log" || { say "the host did not start"; tail -5 "$root/host.log"; exit 1; }
+  # One connection, with a command so that both ends send small writes at once: the hub's port to here, the host's socket
+  # to there. IPQoS=none, since SSH would otherwise mark it as background traffic for the Wi-Fi.
+  mkfifo "$root/tunnel.in"
+  ssh "${ssh_opts[@]}" -o IPQoS=none -o ExitOnForwardFailure=yes \
+    -L "127.0.0.1:$hub_port:127.0.0.1:$hub_port" -R "$root/host.sock:$root/host.sock" "$mini" 'echo open; exec cat >/dev/null' \
+    <"$root/tunnel.in" >"$root/tunnel.log" 2>&1 9>&- &
+  local tunnel=$!
+  exec 9>"$root/tunnel.in"
+  record_pid tunnel "$tunnel"
+  for ((i = 0; i < 30; i++)); do
+    if grep -q '^open$' "$root/tunnel.log"; then break; fi
+    sleep 1
+  done
+  grep -q '^open$' "$root/tunnel.log" || { say "the SSH connection did not open"; tail -5 "$root/tunnel.log"; exit 1; }
+  on_mini "$root" <<<"touch \"\$1/go\""
+  say "attempts are being made (about 45 min); the mini's log is in $root/job.log there"
+
+  while :; do
+    sleep 20
+    state=$(mini_state) || state=unreachable
+    if [[ $state == turn ]]; then misses=0; elif [[ $state != unreachable ]]; then break; elif ((++misses > 30)); then say "the mini has not answered for ten minutes"; break; fi
+    kill -0 "$tunnel" 2>/dev/null || { say "the SSH connection ended"; break; }
+  done
+  say "the mini says: $state"
+
+  mkdir -p "$root/result"
+  cp "$root/host.log" "$root/run.json" "$root/result/"
+  scp -q -r "${ssh_opts[@]}" "$mini:$root/evidence" "$mini:$root/job.log" "$root/result/" || say "the mini's evidence could not be fetched"
+  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
+    test/support/rw/two-macs-run.ts report "$root/result" ${keys[@]+"${keys[@]}"} ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
+  [[ $state == 'done 0' ]] || exit 1
+}
+
+command=${1:-plan}
+(($# == 0)) || shift
+case $command in
+  plan) plan ;;
+  run) run "$@" ;;
+  undo)
+    ids=${1:-$(cd "$home" 2>/dev/null && ls -d rw* 2>/dev/null || true)}
+    [[ -n $ids ]] || { echo "no run to undo on this Mac"; exit 0; }
+    status=0
+    for id in $ids; do undo "$id" || status=1; done
+    exit "$status"
+    ;;
+  *) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

@@ -8,7 +8,8 @@ import { basename } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { requireEvidence } from './evidence.ts';
 
-const shared=/\/tmp\/(?:mrb|mws)-[A-Za-z0-9]{6}(?![A-Za-z0-9])/;
+// `rw2-` is the producer's own (Python's mkdtemp): written down by the two-Mac host alone, which asks it for its directory.
+const shared=/\/tmp\/(?:(?:mrb|mws)-[A-Za-z0-9]{6}|rw2-[a-z0-9_]{8})(?![A-Za-z0-9])/;
 const root=new RegExp('^'+shared.source+'$');
 const plain=(path:string)=>path.replace(/^\/private(?=\/tmp\/)/,'');
 

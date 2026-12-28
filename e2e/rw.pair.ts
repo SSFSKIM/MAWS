@@ -1,0 +1,59 @@
+// One attempt of RW8's two-Mac check, under test/support/rw/two-macs-run.ts, which scripts/rw-two-macs.sh starts. It is
+// the small baseline's slot (rw.slot.ts) with B on the other Mac; its record is its own (two-macs.ts), never an X1 claim.
+import { test } from '@playwright/test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { phases } from '../test/support/rw/collection';
+import { readAttempt } from '../test/support/rw/evidence';
+import { attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
+import { journeys } from './support/rw/journeys';
+import { runNative } from './support/rw/rig';
+import { beginLoad, NotQuiet } from './support/rw/route';
+import { otherMac } from './support/rw/two-macs';
+
+test('two-Mac attempt', async () => {
+  test.setTimeout(900_000);
+  const { RW_PAIR, RW_OUTPUT, RW_KEY, RW_ORDINAL } = process.env;
+  const run = runFile.parse(JSON.parse(readFileSync(RW_PAIR!, 'utf8')));
+  const ordinal = Number(RW_ORDINAL);
+  const found = pairCells(true).find((c) => c.key === RW_KEY);
+  if (!found || !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= found.count) throw new Error('not an attempt of this check');
+  const cell = { ...found, unshaped: true as const };
+  const file = attemptFile(RW_OUTPUT!, cell.key, ordinal);
+  if (existsSync(file)) throw new Error('attempt already recorded');
+  const record: PairAttempt = { key: cell.key, ordinal, started: false, quiet: null, route: null, attempt: null, load: null, hostLoad: [], phases: {} };
+  const write = () => writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+  write(); // an attempt whose process dies still says it was made
+  const slot = { key: cell.key, ordinal, collection: run.collection };
+  const other = otherMac(run, slot);
+  const timing = phases();
+  let window: Awaited<ReturnType<typeof beginLoad>> | undefined;
+  const ended = () => { record.load ??= window?.() ?? null; };
+  try {
+    await runNative({
+      cell, ordinal, collection: run.collection, other, timing,
+      diagnostics(fact) { if (fact.reader) record.reader = fact.reader; },
+      async admit() {
+        // This Mac has to be quiet, as in the simulated runs. The other one's load is what it is there, and written down.
+        record.quiet = false;
+        window = await beginLoad();
+        record.quiet = true;
+        record.hostLoad.push(await other.load());
+      },
+      endLoad: ended,
+      started() { record.started = true; write(); },
+      witnessed([trial], route) {
+        record.route = route;
+        const { outcome, elapsed, host, rtt, violations } = readAttempt(cell, ordinal, trial, run.collection);
+        record.attempt = { outcome, elapsed, host, rtt, violations };
+        write();
+      },
+    }, journeys);
+  } catch (error) {
+    record.error = error instanceof Error ? error.message.split('\n')[0]!.slice(0, 300) : 'unknown';
+    if (!(error instanceof NotQuiet) && !record.attempt) throw error; // the runner reads a fault from it
+  } finally {
+    ended();
+    record.phases = timing.finish();
+    write();
+  }
+});

@@ -3,6 +3,7 @@
 // pipelined: sleeping once per packet would silently throttle the impaired profile.
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { pipeTo, type LoopbackPipe } from '../loopback-pipe';
+import { tailAddress } from './paired';
 import { addedMs, maxCalibrationAge, paths } from './scenarios';
 
 type Profile = 'quick' | 'impaired';
@@ -49,9 +50,9 @@ export class WireClock {
   private readonly bytesPerMs: number;
   readonly latency: number;
 
-  constructor(profile: Profile) {
-    this.bytesPerMs = profile === 'quick' ? 12_500 : 1_250;
-    this.latency = addedMs[profile];
+  constructor(profile: Profile | 'real') {
+    this.bytesPerMs = { quick: 12_500, impaired: 1_250, real: Infinity }[profile];
+    this.latency = profile === 'real' ? 0 : addedMs[profile];
   }
 
   due(now: number, length: number) {
@@ -128,13 +129,16 @@ export class NativeRoute {
   private dropped = 0;
   private total = 0;
   private busy = false;
+  private readonly real: boolean;
 
-  constructor(path: string, now = () => performance.now()) {
+  // `real`: the path crosses a real network (two-macs.ts), so the pipes only count and cut; they add no delay and no limit.
+  constructor(path: string, now = () => performance.now(), real = false) {
     if (!paths.includes(path) || !path.includes('/')) throw new Error('expected a remote X1 path');
     this.direct = path.includes('/direct/');
     this.path = path;
     this.now = now;
-    const profile = path.endsWith('/quick') ? 'quick' : 'impaired';
+    this.real = real;
+    const profile = real ? 'real' : path.endsWith('/quick') ? 'quick' : 'impaired';
     this.up = new WireClock(profile);
     this.down = new WireClock(profile);
   }
@@ -283,10 +287,11 @@ export class NativeRoute {
   // reset also cancels bytes still in flight at the instant of the cut.
   async pipe(way: Carrier, target: string): Promise<LoopbackPipe> {
     const url = new URL(target);
-    if (url.hostname !== '127.0.0.1' || !url.port) throw new Error('loopback target required');
+    const elsewhere = this.real && way === 'direct' && tailAddress(url.hostname);
+    if ((url.hostname !== '127.0.0.1' && !elsewhere) || !url.port) throw new Error('loopback target required');
     const live = new Set<() => void>();
     const server = createServer({ allowHalfOpen: true }, client => {
-      const host = connect({ host: '127.0.0.1', port: Number(url.port), allowHalfOpen: true });
+      const host = connect({ host: url.hostname, port: Number(url.port), allowHalfOpen: true });
       let carrier = false;
       let header: string | null = '';
       const selected = () => carrier && this.direct === (way === 'direct');

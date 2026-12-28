@@ -1,0 +1,145 @@
+// RW8's check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md): which attempts, when a third
+// one is worth making, and what the result says. It looks for a difference a person would notice, so it judges a few
+// attempts against the owner's targets and the simulated runs, and never gives a percentile.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import type { Attempt } from './evidence.ts';
+import { roster, smallRoster, type Cell } from './scenarios.ts';
+import { smallSchedule } from './small.ts';
+
+/** What the two halves and the script agree on, written once by the script. */
+export const runFile = z.strictObject({
+  collection: z.string().regex(/^[a-f0-9]{32}$/),
+  hubPort: z.int().min(1024).max(65534), // the hub takes the next one too
+  address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
+  port: z.int().min(1024).max(65535),
+  socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
+});
+export type RunFile = z.infer<typeof runFile>;
+
+export const ROUNDS = 2;
+export const MOST = 4; // attempts of one cell, void ones included
+
+const keyJourneys = ['A/terminal', 'A/terminal-bulk'];
+/** The small baseline's twenty cells; with `keys`, a remote terminal's key alone and beside RW7's large transfers. */
+export function pairCells(keys: boolean): Cell[] {
+  const paths = new Set(smallRoster.map((c) => c.path));
+  return [...smallRoster, ...(keys ? roster.filter((c) => keyJourneys.includes(c.scene.id) && paths.has(c.path)) : [])];
+}
+
+export type Work = { key: string; ordinal: number };
+/** Every cell once, in the simulated runs' own order, so drift in either Mac falls on all of them. */
+export const round = (ordinal: number, keys: boolean): Work[] => [
+  ...smallSchedule().filter((w) => w.ordinal === ordinal),
+  ...pairCells(keys).slice(smallRoster.length).map(({ key }) => ({ key, ordinal })),
+];
+
+export interface PairAttempt extends Work {
+  started: boolean; // the action was made: with no attempt beside it, its outcome is unknown
+  quiet: boolean | null; // the app's Mac got quiet before the action
+  route: string | null; // what went wrong with the route during the action
+  attempt: Pick<Attempt, 'outcome' | 'elapsed' | 'host' | 'rtt' | 'violations'> | null;
+  load: { valid: boolean } | null; // the app's Mac, over the action
+  hostLoad: number[]; // the other Mac's one-minute load, just before the action
+  phases: Record<string, number | undefined>;
+  reader?: 'attached' | 'detached'; // whether a switch came back to a reader the app had kept
+  error?: string;
+}
+export const attemptFile = (dir: string, key: string, ordinal: number) => join(dir, key.replace(/[/:]/g, '-') + '-' + ordinal + '.json');
+
+export function readAttempts(dir: string, keys: boolean): PairAttempt[] {
+  return pairCells(keys).flatMap(({ key }) => Array.from({ length: MOST }, (_, i) => attemptFile(dir, key, i))
+    .filter((file) => existsSync(file)).map((file) => JSON.parse(readFileSync(file, 'utf8')) as PairAttempt));
+}
+
+// The harness says a mark up to about 200 ms after the frame that shows it (RW3's ledger, "Figures"). A miss of a target
+// by less is not shown to be the app's.
+export const DRIVER_MS = 200;
+/** The bound below which an act and its answer read as one: a smaller difference from the simulated run is not noticed. */
+export const NOTICE_MS = 100;
+
+/** The owner's targets (the design's table), by journey and mark; `rtt` is the attempt's own measured round trip. */
+export function target(journey: string, mark: string, rtt: number): number | null {
+  if (journey === 'cold-long') return rtt + 300;
+  if (journey === 'switch') return mark === 'warm' ? 100 : null; // no target for how soon it is current again
+  if (journey === 'short-drop') return 1000;
+  if (journey === 'send' || journey === 'stop') return mark === 'feedback' ? 100 : mark === 'receipt' ? rtt + 100 : null;
+  return null;
+}
+const journeyOf = (key: string) => key.split(':')[0]!.split('/')[1]!;
+
+/** An attempt in which nothing can be read: it never started, or the app's Mac was busy. A failure is not one. */
+export const isVoid = (a: PairAttempt) => a.attempt === null ? !a.started : a.attempt.outcome === 'ok' && a.load?.valid !== true;
+
+/** What a person would have noticed in one attempt, each in a few words; none for an attempt that went as it should. */
+export function noticed(a: PairAttempt): string[] {
+  if (a.attempt === null) return a.started ? ['acted, and no outcome was seen: ' + (a.error ?? 'unknown')] : [];
+  const { outcome, elapsed, rtt, violations } = a.attempt;
+  if (outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '')];
+  // Every send of the simulated runs has it too: the composer trims a final line break, on purpose.
+  const wrong: string[] = violations.filter((v) => v !== 'text-loss');
+  for (const [mark, ms] of Object.entries(elapsed)) {
+    const limit = target(journeyOf(a.key), mark, rtt);
+    if (limit !== null && ms > limit + DRIVER_MS) wrong.push(`${mark} ${ms} ms, target ${limit}`);
+  }
+  return wrong;
+}
+
+/** The cells that need one attempt more: until two can be read and agree there is nothing to notice, or `MOST` are made. */
+export function owed(attempts: PairAttempt[], keys: boolean): Work[] {
+  return pairCells(keys).flatMap(({ key }) => {
+    const made = attempts.filter((a) => a.key === key);
+    if (made.length >= MOST) return [];
+    const seen = made.filter((a) => !isVoid(a));
+    const settled = seen.length >= ROUNDS && (seen.length > ROUNDS || seen.every((a) => noticed(a).length === 0));
+    return settled ? [] : [{ key, ordinal: made.length }];
+  });
+}
+
+const middle = (values: number[]) => {
+  const v = [...values].sort((a, b) => a - b);
+  return v.length === 0 ? null : v.length % 2 ? v[(v.length - 1) / 2]! : Math.round((v[v.length / 2 - 1]! + v[v.length / 2]!) / 2);
+};
+
+/** The part of a one-Mac report (small.ts, `smallReport`) that is compared. */
+export const simulatedReport = z.looseObject({
+  header: z.looseObject({ maws: z.string() }),
+  cells: z.array(z.looseObject({ key: z.string(), rtt: z.looseObject({ p50: z.number() }).optional(),
+    metrics: z.record(z.string(), z.looseObject({ p50: z.number() })) })),
+});
+
+export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.infer<typeof simulatedReport>) {
+  const cells = pairCells(keys).map((cell) => {
+    const made = attempts.filter((a) => a.key === cell.key);
+    const seen = made.filter((a) => !isVoid(a));
+    const good = seen.flatMap((a) => a.attempt?.outcome === 'ok' ? [a.attempt] : []);
+    const rtt = middle(good.map((a) => a.rtt));
+    const reference = simulated?.cells.find((c) => c.key === cell.key);
+    const marks = cell.scene.marks.map((name) => {
+      const took = good.map((a) => a.elapsed[name]!);
+      const sim = reference?.metrics[name]?.p50 ?? null;
+      const real = middle(took);
+      // The journey's own round trips scale with the route's; only what is beyond one more of them counts as slower.
+      const slower = real !== null && sim !== null && real - sim > NOTICE_MS + Math.max(0, rtt! - (reference?.rtt?.p50 ?? rtt!));
+      return { name, took, simulated: sim, slower };
+    });
+    const troubles = seen.map(noticed).filter((words) => words.length > 0);
+    // One bad attempt out of three is this network's jitter until it is seen twice; a journey that failed counts at once.
+    const failed = seen.some((a) => a.attempt?.outcome !== 'ok');
+    const verdict = seen.length < ROUNDS ? 'not enough read' as const
+      : failed || troubles.length > 1 || marks.some((m) => m.slower) ? 'differs' as const : 'nothing to notice' as const;
+    return { key: cell.key, verdict, made: made.length, read: seen.length, rtt, marks, troubles: troubles.flat(),
+      hostLoad: made.flatMap((a) => a.hostLoad), readers: seen.flatMap((a) => a.reader ?? []) };
+  });
+  const count = (verdict: string) => cells.filter((c) => c.verdict === verdict).length;
+  return { attempts: attempts.length, differs: count('differs'), unread: count('not enough read'), cells };
+}
+
+export function reportText(r: ReturnType<typeof report>): string {
+  const rows = r.cells.map((c) => `| ${c.key} | ${c.verdict} | ${c.read} of ${c.made} | ${c.rtt ?? '–'} | ${
+    c.marks.map((m) => `${m.name} ${m.took.join(' ') || '–'}${m.simulated === null ? '' : ` (simulated ${m.simulated})`}${m.slower ? ' slower' : ''}`).join('; ')} | ${
+    [...c.troubles, ...(c.hostLoad.length ? ['host load ' + c.hostLoad.map((l) => l.toFixed(0)).join(' ')] : [])].join('; ')} |`);
+  return [`${r.differs} of ${r.cells.length} cells differ, ${r.unread} could not be read, ${r.attempts} attempts.`, '',
+    '| Cell | Verdict | Read | Round trip, ms | Marks, ms | Seen |', '|---|---|---|---|---|---|', ...rows, ''].join('\n');
+}

@@ -39,6 +39,10 @@
 //   returns once B's own listing (`listings.json`) names each restated session again under its owners.
 //   `b.ref` and the direct port do not move: the enrolment is in B's profile and the port in its environment.
 //
+// - `elsewhere` (RW8's two-Mac check, e2e/support/rw/two-macs.ts): B on another Mac. Its daemon is started there by the
+//   caller's `start`, its direct listener is on that Mac's real tailnet address, and it reaches this hub by the same
+//   loopback URL through a tunnel, so the hub takes `hubPort`. `b` then gives the build alone.
+//
 // The scene changes nothing the machine checks: the device keys, the handshakes, the endpoint's authorization and the
 // listings are all production's. Nothing reaches beyond 127.0.0.1.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -96,6 +100,9 @@ export interface RemoteScene {
   aDirect: PipeControl | null;
   stop(): Promise<void>;
 }
+
+/** B's daemon on another Mac: how to start it, and where its listener and this Mac's hub are. */
+export interface Elsewhere { hubPort: number; address: string; port: number; start(): Promise<ProfileDaemon> }
 
 /** What a spec does with one of A's ways (test/support/loopback-pipe.ts). */
 export type PipeControl = Pick<LoopbackPipe, 'cut' | 'stall' | 'hold' | 'restore' | 'requests'>;
@@ -161,9 +168,10 @@ net.Server.prototype.listen = function (...args) {
 export async function startRemoteScene(opts: {
   silent?: (org:LocalOrg,scratch:string,buildRoot?:string)=>Promise<MachineRef>;
   attach?: (binding: Binding) => Promise<Producer>;
+  elsewhere?: Elsewhere;
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
   scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */ }; directPipe?: boolean }): Promise<RemoteScene> {
-  const { scratch, aUserData } = opts;
+  const { scratch, aUserData, elsewhere } = opts;
   mkdirSync(scratch, { recursive: true });
   const undo: (() => Promise<void> | void)[] = [];
   const unwind = async () => {
@@ -174,7 +182,7 @@ export async function startRemoteScene(opts: {
     if (errors.length) throw new AggregateError(errors, 'remote scene cleanup');
   };
   try {
-    const org = await startLocalOrg(scratch);
+    const org = await startLocalOrg(scratch, elsewhere && { port: elsewhere.hubPort });
     undo.push(() => org.stop());
     const aDevice = await deviceOf(scratch, aUserData);
     await org.listDevice({ id: aDevice.device, channelPub: aDevice.channelPub, stepUpPub: aDevice.stepUpPub });
@@ -184,19 +192,19 @@ export async function startRemoteScene(opts: {
 
     const preload = join(scratch, 'fake-tailnet.cjs');
     writeFileSync(preload, FAKE_TAILNET);
-    const directPort = await freePort();
+    const directPort = elsewhere?.port ?? await freePort();
     let deadPort = await freePort();
     while (deadPort === directPort) deadPort = await freePort();
     // short: B's sockets stay under it (P5 O17 M10: under `b.root`, shorter still, a scene root of its own, `/tmp/mrb-…`,
     // so a session's cua socket and an app of B's own, whose cua socket is `<profile>/browser/cua/<session>.sock`, fit a
     // Unix socket's bound; realpathed, as the headless scene's `/tmp/mh-` is, so nothing of B's reads its profile through
     // the `/tmp` symlink)
-    const bRoot = opts.b?.root === undefined ? null : own(realpathSync(mkdtempSync(join(opts.b.root, 'mrb-'))));
-    const bUserData = bRoot === null ? mkdtempSync(join(tmpdir(), 'maws-rb-')) : join(bRoot, 'p');
-    if (bRoot !== null) mkdirSync(bUserData);
-    undo.push(() => rmSync(bRoot ?? bUserData, { recursive: true, force: true }));
-    const daemon = await startProfileDaemon({
-      userData: bUserData,
+    const bRoot = opts.b?.root === undefined || elsewhere !== undefined ? null : own(realpathSync(mkdtempSync(join(opts.b.root, 'mrb-'))));
+    const localB = elsewhere !== undefined ? '' : bRoot === null ? mkdtempSync(join(tmpdir(), 'maws-rb-')) : join(bRoot, 'p');
+    if (bRoot !== null) mkdirSync(localB);
+    if (localB !== '') undo.push(() => rmSync(bRoot ?? localB, { recursive: true, force: true }));
+    const daemon = elsewhere !== undefined ? await elsewhere.start() : await startProfileDaemon({
+      userData: localB,
       // under `b.root`, B's tmpdir is the scene's root too: a replay seeds its transcripts only where the config home is
       // under the process's tmpdir (src/engine-host/replay-transcript.ts), and the sockets' short fallbacks are made there;
       // whatever B leaves in it goes with the scene
@@ -223,7 +231,7 @@ export async function startRemoteScene(opts: {
         .toBe(true);
     await endpointUp();
 
-    const rl10Path = join(bUserData, 'mawsd', 'endpoint', 'rl10.json');
+    const rl10Path = join(daemon.userData, 'mawsd', 'endpoint', 'rl10.json');
     const launch = () => endpointOf(daemon.pid,
       currentBuildIdOf(join(opts.b?.buildRoot ?? REPO_ROOT,'out/main/mawsd.js')),daemon.welcome);
     const producer = await opts.attach?.({
@@ -241,7 +249,7 @@ export async function startRemoteScene(opts: {
 
     const aHub = await (opts.route?.pipe('relay', org.url) ?? pipeTo(org.url));
     undo.push(() => aHub.close());
-    const target = `http://127.0.0.1:${directPort}`;
+    const target = `http://${elsewhere?.address ?? '127.0.0.1'}:${directPort}`;
     const aDirect = opts.route?.direct ? await opts.route.pipe('direct', target) : opts.directPipe === true ? await pipeTo(target) : null;
     if (aDirect !== null) undo.push(() => aDirect.close());
     const directTarget = aDirect === null ? directPort : Number(new URL(aDirect.url).port);
@@ -249,7 +257,7 @@ export async function startRemoteScene(opts: {
     // Read once every amendment is made (A listed, B enrolled): what A's dev session pins and holds.
     const silent = await opts.silent?.(org,scratch,opts.b?.buildRoot);
     const chain = await org.chain();
-    const advertised = `ws://${TAILNET}:${directPort}`;
+    const advertised = `ws://${elsewhere?.address ?? TAILNET}:${directPort}`;
     const devOrgDir = (directMap: boolean, client: 'first' | 'second' = 'first'): string => {
       if (client === 'second' && secondDevice === null) throw new Error('the scene was started with no second device (secondUserData)');
       const dir = join(scratch, `${directMap ? 'dev-org-direct' : 'dev-org-relay'}${client === 'second' ? '-second' : ''}`);

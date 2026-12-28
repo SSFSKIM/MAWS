@@ -16,6 +16,7 @@ import { B_NAME, startRemoteScene } from '../remote-scene';
 import { linkOf } from '../remote-latency-page';
 import type { Native } from './native';
 import { beginPressure, calibrate, link } from './route';
+import type { OtherMac } from './two-macs';
 import { isolated, scratchHome } from './source';
 
 export type Driver = {
@@ -27,6 +28,7 @@ export type Driver = {
 };
 export type Slot = {
   cell: Cell; ordinal:number; collection:string;
+  other?:OtherMac; // B on another Mac, over the real network (two-macs.ts); this Mac keeps the app and the hub
   diagnostics?:Native['diagnostics'];
   timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases>;
   admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
@@ -53,7 +55,7 @@ async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:N
 }
 
 export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>, peerBackground?:Client) {
-  const {cell,ordinal,collection,diagnostics,timing} = slot;
+  const {cell,ordinal,collection,diagnostics,timing,other:mac} = slot;
   if (cell.path.startsWith('linux/')) throw new Error('one-Mac rig cannot measure a Linux host');
   const streaming = cell.scene.id.endsWith('/stream');
   if (streaming && ordinal % streamMarkers.length) throw new Error('issue a whole stream');
@@ -71,7 +73,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       slot.hardware({client:hardware(out,oldOut)});
     }
     const offline = !remote && cell.scene.id.endsWith('/revoked');
-    const route = remote ? new NativeRoute(cell.path) : offline ? new NativeRoute('macos/relay/quick') : null;
+    const route = remote ? new NativeRoute(cell.path,undefined,!!mac) : offline ? new NativeRoute('macos/relay/quick') : null;
     // Peer RPC runs on separate machines. Only the unmeasured background
     // launches over the previously validated, independently staged Mac profile.
     if (peerBackground && (!diagnostic || cell.key!=='machine/restart:local' || input.buildRoot!==peerBackground.roots.product))
@@ -96,7 +98,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
     try {
       const scene = route ? await startRemoteScene({
         scratch:join(scratch,'scene'), aUserData:a, secondUserData:other, b:{...opts,root:'/tmp'},
-        route, silent:driver.silent, attach:input.attach,
+        route, silent:driver.silent, attach:mac?.attach ?? input.attach, elsewhere:mac?.elsewhere,
       }) : null;
       if (scene) { clean.push(scene.stop); route!.bindTarget(scene.b.ref); }
       const host = scene?.b ?? await startProfileDaemon({...opts,userData:a});
@@ -109,7 +111,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       if (!producer) throw new Error('real producer required');
       if (!scene) clean.push(producer.close);
       const {cwd,project} = producer;
-      writeFileSync(join(host.claudeConfigDir,'.claude.json'),JSON.stringify({
+      if (!mac) writeFileSync(join(host.claudeConfigDir,'.claude.json'),JSON.stringify({ // the other Mac writes its own
         hasCompletedOnboarding:true,projects:{[cwd]:{hasTrustDialogAccepted:true}},
       }));
       const clientHome = scene ? own(mkdtempSync('/tmp/mws-')) : host.sminosHome;
@@ -163,6 +165,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let reader:'attached'|'detached'|undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
+        appHost:mac?.appHost,depth:mac?.depth,
         diagnostics(d){ reader ??= d.reader; diagnostics?.(d); },
         defer(step){ clean.push(step); },
         get app(){ return app; },
@@ -217,7 +220,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         async pressure(){
           if (!cell.scene.quiet) return;
           if (!competing || bulk) throw new Error('unavailable competing session');
-          bulk = await beginPressure({route,page:app.page,session:competing,directory:cwd,ordinal,machine:scene?.b.ref});
+          bulk = await beginPressure({route,page:app.page,session:competing,directory:cwd,ordinal,machine:scene?.b.ref,
+            pressure:mac?.pressure});
         },
       };
       if (diagnostic) { await diagnostic(n); return []; }
@@ -232,7 +236,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let ping = responder ?? app;
       const interrupt = ['launch','restore','enroll','repair'].includes(cell.scene.start) ||
         /\/(cut-before|queued|queue-race|lost-reply)$/.test(cell.scene.id);
-      if (route && !offline && interrupt) {
+      if (route && !offline && interrupt && !mac) {
         control = new NativeRoute(cell.path);
         const userData = join(scratch,'control');
         peer = await startRemoteScene({
@@ -250,7 +254,12 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       }
       let sample: (()=>Trial['probe'])|undefined;
       n.recalibrate = async () => {
-        if (!offline && control && peer) sample = await calibrate(control,ping.app,peer.b.ref,barrier);
+        if (offline || !control || !peer) return;
+        sample = await calibrate(control,ping.app,peer.b.ref,barrier);
+        if (!mac || !interrupt) return;
+        // One pair has no matched second route to ask during the cut: the subject's own, asked just before it.
+        const held = sample()!, at = performance.now();
+        sample = () => ({...held,ageMs:held.ageMs+Math.ceil(performance.now()-at)});
       };
       await slot.admit?.();
       await n.recalibrate();
@@ -318,7 +327,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         const o = stream[i];
         // Only a local independent observer can supply its own byte count.
         const executor = !remote && 'wireBytes' in host ? host : {...host,wireBytes:await wire.bytes(i)};
-        return o.finish(executor,calibration.get(o.barrier),remote ? (subject ? 'standin' : 'real') : 'na',failure ? 'failed' : undefined);
+        return o.finish(executor,calibration.get(o.barrier),remote ? (subject && !(mac && route!.direct) ? 'standin' : 'real') : 'na',failure ? 'failed' : undefined);
       }));
       slot.witnessed?.(trials,failure);
       trials.forEach((trial,i)=>timing?.observe(stream[i].startedAt,trial.end));

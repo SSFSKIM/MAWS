@@ -94,7 +94,7 @@ export function control(child: ChildProcessWithoutNullStreams, graceMs=25_000) {
       // outlive the sender while a claimed synthetic launch settles.
       const timeout=op==='close' ? graceMs : op==='rpcFinish' ? 360_000 : op==='rpc-audit' ? 510_000 :
         op==='rpc-prepare' ? 150_000 :
-        ['trigger','rpcInvoke','rpc-invoke'].includes(op) ? deadline+30_000 : deadline;
+        ['trigger','rpcInvoke','rpc-invoke','enroll'].includes(op) ? deadline+30_000 : deadline;
       const line = await bounded(replies.next(),timeout);
       requireEvidence(!line.done, 'missing X2 reply');
       const reply: unknown = JSON.parse(line.value);
