@@ -84,13 +84,19 @@ test('the Fleet page: teams hide nobody, a session moved by hand takes its chann
       expect(new Set(scene.lines().map(({ key }) => key)).size, 'a line taken back has a key of its own').toBe(2);
       await expect(rows(page, LEAD).first()).toHaveAccessibleName(/Team of 8/);
 
-      // one session went on in another since it was drawn: sminos has that one, and the door is not asked for it
+      // one session goes on in another while its row is carried: sminos has that one, and the door is not asked for it
+      const sent = scene.lines().length;
+      await rows(page, 'label-fit').hover();
+      await page.mouse.down();
+      await page.mouse.move(300, 320, { steps: 3 });
       scene.relist((all) => {
         const row = all.find(({ alias }) => alias === 'label-fit')!;
         Object.assign(row, { former: [row.session], session: '5e550000-0000-4000-8000-000000000999' });
       });
-      const sent = scene.lines().length;
-      await rows(page, 'label-fit').dragTo(block(page, 'atlas').getByRole('heading', { level: 2 }));
+      const onto = block(page, 'atlas').getByRole('heading', { level: 2 });
+      await onto.hover({ force: true });
+      await onto.hover({ force: true, position: { x: 12, y: 8 } });
+      await page.mouse.up();
       await expect(page.getByText('label-fit stands on its own in atlas').first()).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(2_000);
       expect(scene.lines().length, 'no line for a session that was handed on').toBe(sent);
