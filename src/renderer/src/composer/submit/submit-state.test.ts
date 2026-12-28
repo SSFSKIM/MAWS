@@ -240,6 +240,19 @@ describe('Stopping…, and the offline phase of another machine', () => {
     const driven = { running: true, send: { available: true } as const, stop: { available: true } as const };
     expect(row({ status: null, availability: 'foreign_held', heldBy: 'terminal · 42', driven, empty: true, offline }), 'a terminal session there').toEqual(['stop', 'Stop', false, offline.stop, false]);
   });
+
+  // RW6: the defect: a message that could wait for the machine can't be written to it at all, or a Stop is offered that can't go
+  it('opens Send for what can wait, on a terminal session too, and leaves Stop and what holds the session as they are', () => {
+    const waits = { offline, waits: true };
+    const driven = { running: true, send: { available: false, reason: 'mini isn’t reachable' } as const, stop: { available: false, reason: 'mini isn’t reachable' } as const };
+    expect(row({ status: turning, empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);
+    expect(row({ status: null, availability: 'usable', empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);
+    expect(row({ status: null, availability: 'foreign_held', heldBy: 'terminal · 42', driven, empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);
+    expect(row({ status: idle, empty: true, ...waits }), 'an empty box says nothing of the machine').toEqual(['send', 'Send', false, null, false]);
+    expect(row({ status: turning, empty: true, ...waits })).toEqual(['stop', 'Stop', false, offline.stop, false]);
+    expect(row({ status: null, availability: 'archived', empty: false, ...waits })[2]).toBe(false);
+    expect(row({ status: turning, empty: false, ...waits, closed: 'ask Ana' })).toEqual(['send', 'Send', false, 'ask Ana', false]);
+  });
 });
 
 // UX wave U4a (l3-input-15, l3-input-03; the execution document's Interfaces E): the glyph the one button draws, and

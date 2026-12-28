@@ -25,7 +25,8 @@ import { addressOf } from '@shared/machine/address'; // P5 O7 M2
 import { project, remoteRow } from '../../../../test/support/builders'; // P5 O7 M2; M4: project
 import { PLACEHOLDER_ENTER, TERMINAL_KEEPS_NO_QUEUE } from './submit/submit-state'; // UX wave U4a: the placeholder and the terminal's refusal
 import { useMachines } from '../stores/machines'; // P5 O7 M2
-import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
+import type { Intent } from '@shared/ipc/schema/intent';
+import { applyRemoteSession, resetRemoteLaneBStore, useRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
 import { connectIntents } from '../intents/connect'; // RW6
 import { ipc } from '../ipc/client'; // RW6
@@ -1661,21 +1662,85 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(remote.invoked('session.interrupt')).toHaveLength(1));
   });
 
-  it('disables Stop and Send with UC-7.5’s sentence while the machine is offline, and Enter sends nothing', async () => {
-    runningWithLinkDown({ since: new Date(Date.now() - 5 * 60_000).toISOString(), generation: 1 });
+  // RW6 (docs/doperpowers/specs/2026-12-28-rw6-wait-report.md): main as it answers a press while the machine can't be reached:
+  // the record is ended in the step in which it is made, and may wait
+  const unreached = () => {
+    remote = fakeClient({
+      'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.drafts.get': null, 'session.drafts.set': undefined,
+      'intent.begin': ({ id, to, text, doc, draft, pressedAt }: Intent) => {
+        remote.intents.add({ id, to, text, doc, draft, pressedAt, machine: 'mini', stands: 'not-sent', why: 'Not sent: mini doesn’t answer', code: 'offline', waitable: true });
+        return { id, joined: false, press: 1 };
+      },
+    });
+    serve(remote);
+  };
+  const OFFLINE = { since: new Date(Date.now() - 5 * 60_000).toISOString(), generation: 1 };
+
+  // the defect: Send stays closed, or its press does nothing without a word, and nobody can choose to wait
+  it('takes a message while the machine is offline: its line says that it didn’t go, and offers to wait; Stop stays closed', async () => {
+    unreached();
+    runningWithLinkDown(OFFLINE);
     mount([{ index: 0, id: R }]);
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
     expect(greyed(primary())).toBe(true);
     expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini is offline.');
     await type('kept for later');
     await waitFor(() => expect(primary().textContent).toBe('Send'));
-    expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toContain('Send is unavailable while mini is offline.');
+    expect(greyed(primary())).toBe(false);
     await key(editorOf(), { key: 'Enter' });
-    expect(remote.invoked('session.send')).toEqual([]);
-    expect(remote.invoked('session.steer')).toEqual([]);
-    expect(remote.invoked('session.interrupt')).toEqual([]);
-    expect(editorOf().editor.getText(), 'the draft stays').toBe('kept for later');
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
+    expect(lineButton('Send when mini is back')).toBeTruthy();
+    expect(editorOf().editor.getText()).toBe('');
+    expect([remote.invoked('session.send'), remote.invoked('session.steer'), remote.invoked('intent.send'), noticesOf()]).toEqual([[], [], [], []]);
+  });
+
+  it('takes one on a view kept from before while the machine is offline, and none on it while the link is up', async () => {
+    unreached();
+    runningWithLinkDown(OFFLINE);
+    act(() => useRemoteLaneB.setState({ views: new Map([[R, { state: 'last-known', reason: 'route', missing: [], verifies: true, kept: true }]]) }));
+    mount([{ index: 0, id: R }]);
+    await type('kept for later');
+    await waitFor(() => expect(primary().textContent).toBe('Send'));
+    expect(greyed(primary())).toBe(false);
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: new Date().toISOString(), generation: 2, carrier: 'relay' }]));
+    await waitFor(() => expect(greyed(primary())).toBe(true));
+    await key(editorOf(), { key: 'Enter' });
+    expect(remote.invoked('intent.begin')).toEqual([]);
+    expect(noticesOf(), 'a press never does nothing without a word').toEqual([['Catching up with mini…', []]]);
+  });
+
+  // the defect: a terminal's Send stays closed by its own port, which can't act while the link is down
+  it.each([['offline', OFFLINE], ['reconnecting', { since: new Date().toISOString(), generation: 1 }]])('takes one for a terminal session there too, its machine %s', async (_phase, roster) => {
+    unreached();
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', ...roster }]);
+    useSessions.setState((s) => ({ records: new Map([...s.records].filter(([id]) => id !== R)), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]), recordsVersion: s.recordsVersion + 1 }));
+    act(() => applyLaneAState(R, laneAState(R, { link: { state: 'down', refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: 'mini isn’t reachable' } })));
+    mount([{ index: 0, id: R }]);
+    await type('kept for later');
+    await waitFor(() => expect(greyed(primary())).toBe(false));
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
+    expect(noticesOf()).toEqual([]);
+    resetLaneAStore();
+  });
+
+  // the defect: a file or a command is taken as if it could wait, or Enter does nothing and says nothing
+  it.each(['a file', 'a command'])('keeps Send closed with its reason for %s while the machine is offline, and Enter says it', async (what) => {
+    unreached();
+    window.maws = { ...preloadOf(remote), pathForFile: () => '' } as PreloadBridge;
+    runningWithLinkDown(OFFLINE);
+    mount([{ index: 0, id: R }]);
+    if (what === 'a file') {
+      await type('look');
+      queueComposerAttachment(R, { files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })], text: '' });
+      await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
+    } else await type('/deploy to staging');
+    await waitFor(() => expect(accessibleDescription(primary())).toContain('Send is unavailable while mini is offline.'));
+    expect(greyed(primary())).toBe(true);
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(noticesOf()).toEqual([['Send is unavailable while mini is offline.', []]]));
+    expect(remote.invoked('intent.begin')).toEqual([]);
+    expect(editorOf().editor.getText().trim(), 'the draft stays').toBe(what === 'a file' ? 'look' : '/deploy to staging');
   });
 
   // P5 O7 M4 ("What a drop sends", "Uploads in parts"): a file goes up to the machine first, once, its parts shown on its

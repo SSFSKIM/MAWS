@@ -318,7 +318,7 @@ function PendingLine({ note, className, style }: { note: Extract<PlaceNote, { ki
   const intent = useIntents((s) => s.intents.get(note.intent) ?? null);
   if (intent === null) return null; // its message ended: the store turns the line into the sent one, or drops it
   return (
-    <div role="status" data-pending-note={intent.stands} style={style} className={`flex min-w-0 items-baseline gap-2 text-ui-sm ${intent.stands === 'not-sent' ? 'text-danger' : 'text-fg-muted'} ${className}`}>
+    <div role="status" data-pending-note={intent.stands} style={style} className={`flex min-w-0 items-baseline gap-2 text-ui-sm ${intent.stands === 'not-sent' || intent.stands === 'asks' ? 'text-danger' : 'text-fg-muted'} ${className}`}>
       <span className="min-w-0 truncate">{pendingWords(intent, note.title)}</span>
       <button type="button" className={`${QUIET} shrink-0 text-ui-sm`} onClick={() => useLayout.getState().openSession(note.appSessionId)}>
         {SIDE_COPY.place.show}
