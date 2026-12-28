@@ -11,6 +11,7 @@ import { forgetSubmissions, sessionDrafts } from '../composer/editor/controller'
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { resetRemoteDrafts } from '../composer/editor/drafts';
 import { Editor } from '../composer/editor/Editor';
+import { forgetUnsent } from '../lane-b/access-forget';
 import { resetReaderRows } from '../lane-b/reader-rows';
 import { useRemoteLaneB } from '../lane-b/remote-session';
 import { followIntents, intentOf } from '../stores/intents';
@@ -113,5 +114,15 @@ describe('the words of a message edited with no box open', () => {
     expect(fake.intents.boxing.size).toBe(2);
     await answer('session.drafts.set', undefined);
     expect(fake.intents.boxing.size).toBe(0);
+  });
+
+  // the defect: the reader that waits for the stored draft outlives the person, and saves their words into the next one's
+  it('are not saved into the next person’s draft when another member signs in while it can’t be read', async () => {
+    await edited();
+    forgetUnsent();
+    await answer('session.drafts.get', null); // the read that was out
+    expect(fake.invoked('session.drafts.set')).toEqual([]);
+    const words = await openBox();
+    expect(words()).toBe('');
   });
 });

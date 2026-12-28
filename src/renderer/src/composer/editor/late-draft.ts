@@ -54,6 +54,20 @@ export function forgetReaders(): void {
   unproven.clear();
 }
 
+/** The words another person wrote for these sessions are nobody's here any more: neither saved nor given to a box, and a read already out says nothing. */
+export function forgetWords(which: (id: AppSessionId) => boolean): void {
+  for (const id of [...unproven.keys()]) if (which(id)) unproven.delete(id);
+  for (const [id, reader] of [...readers]) {
+    if (!which(id)) continue;
+    Object.assign(reader, { left: null, back: [], newest: null } satisfies Partial<Reader>);
+    if (reader.boxes.size > 0) void read(id, reader);
+    else {
+      if (reader.timer !== null) clearTimeout(reader.timer);
+      readers.delete(id);
+    }
+  }
+}
+
 /** A stored draft that is a take-back's stage: the take-back's to settle, never a draft to load. */
 export const isStage = (draft: Draft | null): draft is Draft => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
 
