@@ -23,11 +23,15 @@ Executes `2026-12-27-fleet-page-design.md` (approved at `fe3991cc3d`, its archit
 
 ## Checks
 
-@@CHECKS@@
+- Run 52221363109, at the last code commit `adfc2ed6f2`: static, unit (4 of 4), probes, `e2e:layout` (the Fleet, Inbox-attention, shell and sidebar scenes), `settings`, `lane-a`, `panel`, `library`, `requests`, `agents`: all passed.
+- Run 52210872788, at `deddedcce9`: `e2e:default` passed. Run 52210713589, same commit: `remote`, `machines`, `widgets` passed; its `layout` and `settings` failed on two scenes that read rows of a sidebar that was folded, which is now invisible; both were corrected and pass in the last run.
+- Run 52195106386, at `de91bcb4af`: `desk-web`, `sheet-page`, `fleet-web`, `tools`, `browser`, `side`, `transcript`, `composer` passed.
+- The commits after `deddedcce9` change the channel door's proof, a press's Undo, the sidebar's search, two scenes and these documents, so the groups above were not run again for them.
+- `e2e/fleet.spec.ts`, first scene, ten times in a row on the mini: ten passes, after two causes of a flake were taken out (a hover card that took the Esc, and a hand-off in the scene that came before the row was picked up).
 
 ## Review
 
-One whole-branch review at high, at `08f62d1bc6`, walking every way a waiting session could be out of sight and every channel line sent: fifteen findings. Fourteen fixed. Of the fifteenth (what a withdrawn share leaves on screen) the channel names were fixed; the edge that stands for the milliseconds until the next read was left, since a failed read clears it too. The spec's changes since its approval are those of its architectural review; nothing of the acceptance was taken away.
+One whole-branch review at high, at `08f62d1bc6`, walking every way a waiting session could be out of sight and every channel line sent: fifteen findings. Fourteen fixed. Of the fifteenth (what a withdrawn share leaves on screen) the channel names were fixed; the edge that stands for the milliseconds until the next read was left, since a failed read clears it too. A confirming review of the fixes at medium found four more, all in what an Undo or a retried channel line claims and in the sidebar's search for a moved session; fixed. The spec's changes since its approval are those of its architectural review; nothing of the acceptance was taken away.
 
 ## Departures from the spec and the drawing
 
