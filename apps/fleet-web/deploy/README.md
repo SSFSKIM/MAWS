@@ -81,6 +81,9 @@ the site's DNS record and certificate and the frame host's name.
 `pnpm --filter fleet-web deployment production`, run by the owner: it prints the targets and asks at the terminal
 (`/dev/tty`) for the site's host, typed back, before it reads anything. A shell with no terminal cannot answer.
 
+Its hub's deploy must have listed the site too, and this deploy follows that one at once: from the moment the hub lists
+a site, every new sign-in to the hub goes through the site's address, which fails for everyone until the site answers.
+
 ## Taking a site down
 
 Withdraw the site Worker's custom domain first, then run the hub tool's
