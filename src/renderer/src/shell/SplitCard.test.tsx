@@ -402,6 +402,10 @@ describe('the round trip with the real transcript and composer', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-transcript-scroller') ? top : 0;
     });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return new DOMRect(0, row === null ? 0 : startOf(row) - scroller().scrollTop, 0, 0); // the row held at its place is read so
+    });
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(20_000);
     window.maws = fakeClient({
       'session.queue.list': { entries: [], paused: false, pauseReason: null },
@@ -444,6 +448,7 @@ describe('the round trip with the real transcript and composer', () => {
     act(() => { fireEvent.wheel(scroller(), { deltaY: -1 }); });
     scrollTo(410);
     const inPane = rowAt(scroller().scrollTop); // where the rows there, measured as they mounted, left the reader
+    const into = scroller().scrollTop - shownAt(inPane);
     act(() => useLayout.getState().focusPane(1));
     act(() => runAction('main.expandArtifactPane')); // compress from the editor beside it
     expect(card()).toBeNull();
@@ -451,16 +456,18 @@ describe('the round trip with the real transcript and composer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open conversation' }));
     expect(card()).not.toBeNull();
     await waitFor(() => expect(editor().editor.getText()).toBe('kept across the round trip'));
-    await waitFor(() => expect(scrolls.at(-1)).toBe(shownAt(inPane)));
+    await waitFor(() => expect(scrolls.at(-1)).toBe(shownAt(inPane) + into));
     expect(jumpButton()).not.toBeNull();
 
+    act(() => { fireEvent.wheel(scroller(), { deltaY: 1 }); });
     scrollTo(810); // the reader moves on in the card
     const inCard = rowAt(scroller().scrollTop);
+    const further = scroller().scrollTop - shownAt(inCard);
     expect(inCard).not.toBe(inPane);
     act(() => void editor().editor.commands.insertContent(' and back'));
     await userEvent.click(within(card()!).getByRole('button', { name: 'Dock session' })); // one commit: card out, pane in
     expect(card()).toBeNull();
-    await waitFor(() => expect(scrolls.at(-1)).toBe(shownAt(inCard)));
+    await waitFor(() => expect(scrolls.at(-1)).toBe(shownAt(inCard) + further));
     expect(jumpButton()).not.toBeNull();
     await waitFor(() => expect(editor().editor.getText()).toBe('kept across the round trip and back'));
   });

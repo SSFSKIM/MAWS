@@ -49,14 +49,14 @@ import { availabilityIn, useAvailability } from '../sessions/availability'; // P
 import { heldWords, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { holderWords } from '../sessions/holder-words'; // P2-A
 import { DictationNotice } from './dictation/MicControl'; // E9
-import { PendingSends } from './PendingSends'; // P5 O9 M5
+import { IntentLines } from '../intents/IntentLines'; // RW6
 import { PendingUploads } from './PendingUploads'; // P5 O9 M7
 import { useDockedCards } from './docked/registry';
 import { noticeOf } from './docked/swap';
 import { attachmentsOf, emptyDoc, type ComposerDoc } from './editor/doc';
-import { ipcDrafts, type DraftPort, type EditorHandle } from './editor/controller';
-import { isEmptyDoc, rememberingRemoteDrafts } from './editor/drafts'; // P5 O7 M2; ticket 851, M3: isEmptyDoc
-import { isRemoteLaneB, useIsRemoteLaneB, useRemoteSending } from '../lane-b/remote-session'; // P5 O7 M2
+import { boxOf, sentDraftOf, sessionDrafts, type DraftPort, type EditorHandle, type Submitted } from './editor/controller';
+import { isEmptyDoc } from './editor/drafts'; // P5 O7 M2; ticket 851, M3: isEmptyDoc
+import { isRemoteLaneB, useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { CloseIcon } from '../ui/icons';
@@ -65,8 +65,7 @@ import { offlineActs, remoteStandingOf, useRemoteStanding } from '../lane-b/remo
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { Editor } from './editor/Editor';
 import { draftState, type Serialized } from './editor/serialize';
-import { checkingIn, isUnsettled, useUnsettled } from './editor/unsettled'; // RW6
-import { acquireBeforeMode, precheck, submitHumanSerialized, submitRemoteSerialized, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode; P5 O7 M4: submitRemoteSerialized
+import { acquireBeforeMode, precheck, submitMessage, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
@@ -138,7 +137,7 @@ function useDraftPort(appSessionId: AppSessionId, hook: SetupIntentHook | null, 
   const current = useRef(hook);
   useLayoutEffect(() => void (current.current = hook));
   return useMemo(() => {
-    const drafts = rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isRemoteLaneB(appSessionId), client); // P5 O7 M2; P5 O8 M6a: the machine's
+    const drafts = sessionDrafts(client, appSessionId);
     return {
       // While C10 holds an accepted first message its intent's draft may still be the sent text: nothing to restore.
       load: async () => (current.current ? (current.current.intent.message !== null ? null : current.current.intent.draft) : drafts.load()),
@@ -315,10 +314,6 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // ---- the submit control's state ------------------------------------------------------------------------------
   const draft = useMemo(() => draftState(doc), [doc]); // board ticket 741: no fold of the wire text on an edit
   const messageHeld = setup !== null && setup.intent.message !== null;
-  // P5 O7 M2: a send on its way to a session on another machine says so (A4's hold can take a minute)
-  const sendingRemote = useRemoteSending(appSessionId);
-  const unsettled = useUnsettled(appSessionId); // RW6: of those, the ones main is still asking the machine about
-  const checking = useMemo(() => checkingIn(unsettled, doc), [unsettled, doc]); // and why the words in the box wait, if they are one's
   // board 525: another member's session that refused the member's words at their grade: closed, saying whom to ask
   const readerClosed = useReaderClosed(appSessionId);
   const { name: machineName, local } = useMachineMark(appSessionId);
@@ -350,7 +345,6 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     closed: readerClosed, // board 525
     stopping, // the UX wave, U9 (S-01)
     offline: linkOffline, // the UX wave, U9 (the ticket on a pane kept through a link's loss)
-    checking, // RW6
     remote: isRemoteLaneB(appSessionId), // P5 O16 M3b fix wave 2
     modeUnavailable: draft.mode === 'bash' ? bashUnavailable : draft.mode === 'memory' ? memoryUnavailable : null, // P5 O7 M8
     // P5 O7 M8 review: a remote send naming PDFs goes as `session.send`, after the running turn (editor/remote-uploads.ts)
@@ -435,11 +429,12 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // ---- submissions ---------------------------------------------------------------------------------------------
   const drafts = useDraftPort(appSessionId, setup, client);
+  const sessionId = status?.engineSessionId ?? record?.engineSessionId ?? null; // the conversation shown
   const startAnew = useRef(false); // P5 O7 M4: the next spawn is the person's "Start a new session"
 
   // UX wave U4a: `when` is ⌘Enter's keep-for-after, which a message to a started session carries (an unstarted one, `!`
-  // and `#` do as Enter does), and so does its Retry
-  const onSubmit = async (s: Serialized, when?: 'after'): Promise<boolean> => {
+  // and `#` do as Enter does)
+  const onSubmit = async (s: Serialized, when?: 'after'): Promise<Submitted> => {
     const retry = () => handle.current?.submit(when);
     if (setup) {
       // read synchronously: a second Enter in the same tick, or before C10 answers, starts nothing
@@ -508,13 +503,12 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     // P2-0: the human seam owns steer-or-send, the acquisition (P2-A) and state refusals. The submit-state table above
     // still draws the button; `!` and `#` keep their existing mode gating and dispatch.
     if (s.mode === 'send' && offlineActs(remoteStandingOf(appSessionId)) !== null) return false; // the UX wave, U9 (the ticket on a pane kept through a link's loss): Send is closed offline
-    // P5 O7 M4: to a session on another machine, its files go up first and the message names their paths there
-    if (s.mode === 'send' && controls !== null && isRemoteLaneB(appSessionId)) {
+    if (s.mode === 'send') {
+      if (controls === null || s.empty) return false;
       const doc = handle.current?.doc() ?? emptyDoc();
-      if (isUnsettled(appSessionId, doc)) return false; // RW6: as the button, which says why
-      return submitRemoteSerialized(controls, client, appSessionId, s, doc, cwd, retry, when);
+      const draft = sentDraftOf(appSessionId);
+      return submitMessage(client, { appSessionId, s, doc, cwd, controls, conversation: sessionId, draft, box: boxOf(client, appSessionId, doc, draft?.version ?? null), ...(when !== undefined && { when }) });
     }
-    if (s.mode === 'send') return controls !== null && submitHumanSerialized(controls, client, appSessionId, s, retry, undefined, when);
     const modeUnavailable = remoteUnavailableOf(appSessionId, s.mode === 'bash' ? 'session.bash' : 'session.memoryAppend'); // P5 O7 M8: Enter, as the button
     const decided = submitState({ status, intent: null, queue, empty: s.empty, mode: s.mode, availability: availabilityIn(useSessions.getState(), appSessionId), heldBy, driven, modeUnavailable, closed: readerClosed });
     if (!decided.enabled) return false;
@@ -647,7 +641,6 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     // UX wave U6e (board ticket 675): taken only as it goes, so a plugin's fill or suggestion is refused until then
     if (takesMessages) sendFirstOnce(appSessionId, () => handle.current);
   }, [takesMessages, appSessionId]);
-  const sessionId = status?.engineSessionId ?? record?.engineSessionId ?? null;
 
   return (
     <section ref={rootRef} aria-label="Composer" data-composer={appSessionId} data-pane-index={paneIndex} className="flex min-w-0 flex-col gap-2">
@@ -674,12 +667,6 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {readerClosed}
         </p>
       )}
-      {/* P5 O7 M2: a send on its way to a session on another machine; RW6: or main's words once it is only being asked about */}
-      {sendingRemote > 0 && (
-        <p role="status" aria-label="Sending" className="m-0 text-ui-sm text-fg-muted">
-          {sendingRemote > unsettled.length ? `Sending to ${machineName}…` : unsettled.at(-1)?.words}
-        </p>
-      )}
       {/* W3 (C5): Claude Desktop's notice when the engine refused auto and MAWS set the fallback, or an unstarted tab's
           note on its model and mode (C10's autoModeNote) */}
       {modeNote !== null && modeNote !== dismissedNote && (
@@ -691,8 +678,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         </p>
       )}
       {!unstarted && <QueueList appSessionId={appSessionId} queue={queue} busy={isBusy(status, queue.entries)} client={client} onTakeBack={takeBackRow} />}
-      {/* P5 O9 M5: lane A's sends whose fate was not known when the bridge answered, each with its text */}
-      {!unstarted && <PendingSends appSessionId={appSessionId} client={client} />}
+      {/* RW6: the messages that are not in the conversation yet, or did not go, each with its words */}
+      {!unstarted && <IntentLines appSessionId={appSessionId} client={client} />}
       {/* P5 O9 M7: the images and PDFs lane A handed to the bridge, each with its state */}
       {!unstarted && <PendingUploads appSessionId={appSessionId} />}
       {rewoundEdit && <ResubmitLine resubmit={resubmit} onSend={() => void sendInlineEdit(client, appSessionId)} onLeave={() => cancelInlineEdit(appSessionId)} />}

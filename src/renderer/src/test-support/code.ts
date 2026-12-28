@@ -3,6 +3,7 @@
 // Imported only by happy-dom suites. P5 O6 M2: main's side, so it is asked and answers with bare ids, on `TEST_MACHINE`.
 import type { CommandName, EventName, EventPayload, PreloadBridge } from '@shared/ipc/schema';
 import { TEST_MACHINE } from '../../../../test/support/machine';
+import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 
 type Answer = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string; issues?: unknown } };
@@ -16,11 +17,22 @@ export function installFakeMain(handler: Handler) {
   const calls: { name: CommandName; input: Record<string, unknown> }[] = [];
   const targets: { name: CommandName; target: unknown }[] = []; // the machine (and session) each call names, beside `calls`
   const listeners = new Map<string, Set<(payload: unknown, machine?: MachineRef) => void>>();
+  // RW6: main's records of the messages sent, none kept: a message goes on as the command it names
+  const recorded = async (name: string, input: Record<string, unknown>): Promise<Answer> => {
+    if (name === 'intent.begin') return ok({ id: input.id, joined: false, press: 1 });
+    if (name === 'intent.start') return ok({ started: true });
+    if (name === 'intent.list') return ok({ intents: [] });
+    if (name !== 'intent.send') return ok(['intent.cancel', 'intent.again', 'intent.close'].includes(name) ? { won: true, press: 2 } : undefined);
+    const { name: command, input: asked } = input as { name: CommandName; input: { appSessionId: string } };
+    const { appSessionId } = asked;
+    return ok(await bridge.invoke(command, { ...asked, appSessionId: bareOf(appSessionId) } as never, (isAddress(appSessionId) ? machineOf(appSessionId) : TEST_MACHINE) as never));
+  };
   const bridge = {
     localMachine: TEST_MACHINE,
     async invoke(name: CommandName, input: Record<string, unknown>, machine?: MachineRef) {
       calls.push({ name, input });
       targets.push({ name, target: machine });
+      if (name.startsWith('intent.')) return recorded(name, input);
       return handler(name, input, machine); // P5 O6 M4: the handler hears the machine a call names
     },
     on(name: string, listener: (payload: unknown, machine?: MachineRef) => void) {

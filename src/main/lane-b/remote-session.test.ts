@@ -10,7 +10,7 @@ import { humanTurn, item, record, status } from '../../../test/support/builders'
 import { deliver, FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import { READ_REFUSED } from '@shared/org/reader';
 import type { CallResult } from '../machines/remote/link';
-import { RemoteSession } from './remote-session';
+import { RemoteSession, type KeptApp, type ReadHistory } from './remote-session';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -32,7 +32,7 @@ const operation = (opId: string, command: 'session.mcpReconnect' | 'session.gene
 
 type Emitted = { machine: MachineRef; name: EventName; payload: Record<string, unknown> };
 
-function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void; recentContent?: () => () => Promise<CommandResult<CommandName>> } = {}) {
+function lab(options: { followed?: () => boolean; others?: boolean; subscribed?: () => void; recentContent?: () => () => Promise<CommandResult<CommandName>>; kept?: KeptApp } = {}) {
   const link = new FakeLink();
   const emitted: Emitted[] = [];
   const logs: string[] = [];
@@ -52,6 +52,7 @@ function lab(options: { followed?: () => boolean; others?: boolean; subscribed?:
     ...(options.followed && { followed: options.followed }),
     ...(options.subscribed && { subscribed: options.subscribed }),
     ...(options.recentContent && { recentContent: options.recentContent }),
+    ...(options.kept && { kept: options.kept, seen: true }),
     ...(options.others !== undefined && { othersSession: () => options.others! }),
     log: (line) => void logs.push(line),
   });
@@ -814,5 +815,111 @@ describe('the launch held here', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.lastState()).toMatchObject({ stream: 'idle' });
     expect(subscribed).toHaveBeenCalled();
+  });
+
+  // "Coming back to a session": its last tab let it go, and one opens it again
+  describe('come back to', () => {
+    const batches = (l: ReturnType<typeof lab>) => l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.id);
+    const sendOf = (l: ReturnType<typeof lab>) => (l.lastState() as { controls: Record<string, unknown> }).controls.send;
+    async function back(before: ReturnType<typeof lab>) {
+      const { value } = before.session.kept()!;
+      before.session.release();
+      const l = light({ kept: value });
+      l.session.start();
+      return l;
+    }
+
+    it('tells what was kept at once, as last known, with nothing that acts on it; then what came since, once; and it is current at the mark', async () => {
+      const first = light();
+      deliver(await told(first, [said(1)]), { epoch: 'L1', seq: 2, idx: 0 }, said(2));
+      const l = await back(first);
+      expect(await l.session.open(), 'before the machine said anything').toBe(true);
+      expect(l.of('session.opened')).toMatchObject([{ lastKnown: true, opening: { launchId: 'L1' } }]);
+      const { text } = (l.of('session.opened')[0] as { opening: { text: string } }).opening;
+      expect((JSON.parse(text) as SessionEvent[]).map((e) => e.id)).toEqual([said(1).id, said(2).id]);
+      expect(l.of('session.changed')).toHaveLength(1);
+      expect(l.of('session.status'), 'what it was doing then says nothing of now').toEqual([]);
+      expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'last-known', kept: true } });
+      expect(sendOf(l)).toMatchObject({ available: false });
+
+      const sub = l.link.open()[0]!;
+      expect(sub.request.cursor).toEqual({ epoch: 'L1', seq: 2, idx: 0 });
+      sub.sink.subbed('replay', { epoch: 'L1', seq: 2, idx: 0 });
+      sub.sink.snapshot({ epoch: 'L1', seq: 2, idx: 0 }, { ...state([]), opening: undefined });
+      deliver(sub, { epoch: 'L1', seq: 3, idx: 0 }, said(3));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(batches(l)).toEqual([said(3).id]);
+      expect(sendOf(l), 'its status is here, and more may still come').toMatchObject({ available: false });
+      sub.sink.ready?.({ epoch: 'L1', seq: 3, idx: 0 }, []);
+      expect(l.of('remote.view').at(-1)).toEqual({ appSessionId: APP, view: { state: 'current', reason: null, missing: [], verifies: true } });
+      expect(sendOf(l)).toEqual({ available: true });
+    });
+
+    it('has its windows ask again where it can’t go on: another launch, also after one that had ended; one that runs no more', async () => {
+      for (const over of [false, true]) {
+        const first = light();
+        await told(first, over ? [said(1), exited(2)] : [said(1)]);
+        const l = await back(first);
+        await l.session.open();
+        const sub = l.link.open()[0]!;
+        const L2 = { ...said(1), id: `${APP}:L2:1:0` };
+        sub.sink.subbed('snapshot', { epoch: 'L2', seq: 1, idx: 0 });
+        sub.sink.snapshot({ epoch: 'L2', seq: 1, idx: 0 }, { ...state([]), status: statusOf('L2'), opening: { launchId: 'L2', events: [L2], light: [], lastSeq: 1, lastIdx: 0, lightThrough: null } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(batches(l), 'none of it beside the launch drawn').toEqual([]);
+        expect(l.of('session.opened').at(-1)).toMatchObject({ opening: null });
+        expect(await l.session.open()).toBe(true);
+        expect(l.of('session.opened').at(-1)).toMatchObject({ opening: { launchId: 'L2' } });
+      }
+      const first = light();
+      await told(first, [said(1)]);
+      const l = await back(first);
+      await l.session.open();
+      l.link.open()[0]!.sink.ended('unavailable', 'not-running');
+      expect(l.of('session.opened').at(-1)).toMatchObject({ opening: null });
+      expect(l.of('remote.view').at(-1)).toMatchObject({ view: { reason: 'not-running' } });
+      expect((l.of('remote.view').at(-1) as { view: object }).view).not.toHaveProperty('kept');
+      expect(await l.session.open(), 'its transcript is read').toBe(false);
+    });
+
+    it('has its windows read a transcript again that they drew as it was kept, once a run of it began, whether its stream brings the launch or not', async () => {
+      for (const [opening, asks] of [[{ launchId: 'L2', events: [], light: [], lastSeq: 1, lastIdx: 0, lightThrough: null }, true], [undefined, true], [undefined, false]] as const) {
+        const first = light();
+        first.session.start();
+        first.link.open()[0]!.sink.ended('unavailable', 'not-running');
+        await vi.advanceTimersByTimeAsync(0);
+        first.session.read({ events: { events: [said(1)], lastSeq: 0, complete: true } as unknown as ReadHistory['events'], bytes: 100 });
+        const l = await back(first);
+        if (asks) expect(await l.session.open()).toBe(false);
+        else l.session.readElsewhere(); // the transcript is read before the ask, which comes after the run began
+        expect(l.session.keptHistory?.events?.events).toHaveLength(1);
+        const sub = l.link.open()[0]!;
+        sub.sink.subbed('snapshot', { epoch: 'L2', seq: 1, idx: 0 });
+        sub.sink.snapshot({ epoch: 'L2', seq: 1, idx: 0 }, { ...state([]), status: statusOf('L2'), opening });
+        expect(l.of('session.opened')).toMatchObject([{ opening: null }]);
+        expect(l.session.keptHistory).toBeNull();
+      }
+    });
+
+    it('opens as one never seen where a send kept it followed and nothing of it may be drawn any more', async () => {
+      const l = light();
+      await told(l, [said(1)]);
+      l.session.stop();
+      l.session.comeBack(null);
+      const before = l.of('session.changed').length;
+      l.session.start();
+      expect(l.of('session.changed'), 'its old record').toHaveLength(before);
+      expect(l.link.open()[0]!.request.cursor).toBeNull();
+    });
+
+    it('keeps nothing of a session the person may not open any more, nor of one it never read', async () => {
+      const l = light();
+      const sub = await told(l, [said(1)]);
+      sub.sink.ended('removed');
+      expect(l.session.kept()).toBeNull();
+      const unread = light();
+      unread.session.start();
+      expect(unread.session.kept()).toBeNull();
+    });
   });
 });

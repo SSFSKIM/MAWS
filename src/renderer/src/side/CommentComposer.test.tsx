@@ -2,11 +2,12 @@
 // from the form it shares with the card (card/CommentCard.test.tsx): its toasts, its screenshot, a parent on another machine.
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 19): the sheet shows the card's
 // checkbox, "Send to main", its caption as its title; ticked, the comment goes through the session's port.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { Intent } from '@shared/ipc/schema/intent';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { record, remoteRow, status } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
@@ -18,7 +19,8 @@ import { useSessions } from '../stores/sessions';
 import { fileLineAnchor } from '../tools/code/anchor/anchor';
 import { resetShellStores } from '../test-support/shell-stores';
 import { CommentComposerHost, openComposer, useCommentComposer } from './CommentComposer';
-import { applyLaneAState, dismissPendingSend, resetLaneAStore } from '../stores/lane-a'; // UX wave U5a
+import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // UX wave U5a
+import { followIntents, forgetIntent } from '../stores/intents'; // RW6
 import { TOAST_DURATION_MS, ToastHost } from '../app/ToastHost';
 import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { shownSession } from '../panel/host';
@@ -45,14 +47,6 @@ const box = () => screen.getByRole('checkbox', { name: 'Send to main' }) as HTML
 // board ticket 815: the box's tip is its description; a fixed box keeps Tab, drawn aria-disabled
 const titleOf = (input: HTMLInputElement) => accessibleDescription(input);
 const fixed = (input: HTMLInputElement) => input.getAttribute('aria-disabled') === 'true';
-// the word cut (P432): Send keeps its word while it goes, busy, with a quiet spinner in it named by the wait's words
-const sendButton = () => screen.getByRole('button', { name: /^Send\b/ }) as HTMLButtonElement;
-async function expectSendWaiting(words: string) {
-  expect(sendButton().getAttribute('aria-busy')).toBe('true');
-  expect(sendButton().disabled).toBe(true);
-  expect(within(sendButton()).getByText('Send')).toBeTruthy();
-  expect(await within(sendButton()).findByRole('progressbar', { name: words })).toBeTruthy();
-}
 const descriptionOf = (element: Element) => document.getElementById(element.getAttribute('aria-describedby') ?? '')?.textContent ?? null;
 
 beforeEach(() => {
@@ -101,16 +95,17 @@ describe('the comment composer', () => {
   });
 
   // UX wave U5a: the send starts the session itself (the port's acquisition); the form acquires nothing of its own
-  it('Send to main on an exited parent: the send starts it, reading Starting…, then sends once and closes', async () => {
+  // RW6: the start outlasts 300 ms, from where the message's line in that session has the words, and the sheet closes
+  it('Send to main on an exited parent: the send starts it, and the sheet closes meanwhile; it goes once, after the start', async () => {
     withParent('exited');
     show();
     await userEvent.click(box());
     await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here{Enter}');
     await vi.waitFor(() => expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: PARENT_ID, reason: 'send' }]));
-    await expectSendWaiting('Starting…');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(fake.invoked('session.send')).toEqual([]);
     await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: PARENT_ID, launched: true, joined: false }));
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]);
+    await vi.waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]));
     expect(fake.invoked('session.acquire')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -168,22 +163,22 @@ describe('the comment composer', () => {
     expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Queued for Q3 plan']); // the word cut (P438)
   });
 
-  // Decision Log 27 (the architect's ruling): the hand-off's toast is keyed and follows its pending send as a place's
-  // pending line does: it stays past the toast's time while the send is pending or refused, its words following the
-  // send; it reads "Sent to <title>" once the delivery entered and then leaves on the ordinary time; it leaves when the
-  // strip's entry is dismissed (or resent, which dismisses it); each send has its own; a plain delivery says nothing
+  // Decision Log 27 (the architect's ruling), RW6: the hand-off's toast is keyed and follows its message as a place's
+  // pending line does: it stays past the toast's time while the message has not ended or did not go, its words following
+  // it; it reads "Sent to <title>" once the session has it and then leaves on the ordinary time; it leaves when the
+  // person lets the message go; each send has its own; a plain delivery says nothing
   describe('a terminal session’s unconfirmed hand-off', () => {
-    const SECOND = { writer: 'maws/m', seq: 2 };
-    const THIRD = { writer: 'maws/m', seq: 3 };
     const toasts = () => useNotices.getState().notices.filter((n) => n.kind === 'toast').map((n) => n.text);
-    const delivery = (key: { writer: string; seq: number }, state: 'entered' | 'refused', reason?: string) => ({ key, at: '2026-11-12T09:00:00.000Z', state, ...(reason !== undefined && { reason }) });
-    const sendThrough = async (key: { writer: string; seq: number }, state: 'submitted' | 'entered' = 'submitted') => {
-      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key, state } });
+    const sendThrough = async (state: 'unconfirmed' | 'entered' = 'unconfirmed') => {
+      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: { writer: 'maws/m', seq: 2 }, state } });
       window.maws = fake.client as unknown as PreloadBridge;
+      followIntents(fake.client);
       act(() => openComposer(ANCHOR, { appSessionId: PARENT }));
       await userEvent.click(box());
       await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here{Enter}');
       await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const { set, intents } = fake.intents;
+      return { fate: (change: Partial<Intent>) => act(() => set([...intents.keys()][0]!, change)), id: [...intents.keys()][0]! };
     };
     beforeEach(() => {
       vi.useFakeTimers({ shouldAdvanceTime: true }); // before any toast mounts, so the host's timeout is a fake one
@@ -194,36 +189,36 @@ describe('the comment composer', () => {
     });
     afterEach(() => vi.useRealTimers());
 
-    it('stays past the toast’s time while pending, follows a late refusal, and leaves when the strip’s entry is dismissed', async () => {
-      await sendThrough(SECOND);
-      await vi.waitFor(() => expect(screen.getByText('Not confirmed yet in Q3 plan')).toBeTruthy());
+    it('stays past the toast’s time while pending, follows a late refusal, and leaves when the person lets the message go', async () => {
+      const { fate, id } = await sendThrough();
+      await vi.waitFor(() => expect(screen.getByText('The terminal of Q3 plan has it')).toBeTruthy());
       await act(async () => vi.advanceTimersByTime(TOAST_DURATION_MS + 500));
-      expect(screen.getByText('Not confirmed yet in Q3 plan')).toBeTruthy();
-      act(() => applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [delivery(SECOND, 'refused', 'the terminal was busy')] })));
-      expect(screen.getByText('Not entered in Q3 plan: the terminal was busy')).toBeTruthy();
+      expect(screen.getByText('The terminal of Q3 plan has it')).toBeTruthy();
+      fate({ stands: 'not-sent', why: 'Not sent: the terminal was busy' });
+      expect(screen.getByText('Not sent: the terminal was busy')).toBeTruthy();
       await act(async () => vi.advanceTimersByTime(TOAST_DURATION_MS + 500));
-      expect(toasts()).toEqual(['Not entered in Q3 plan: the terminal was busy']);
-      act(() => dismissPendingSend(PARENT, SECOND)); // the strip's Dismiss (a resend dismisses its entry the same way)
+      expect(toasts()).toEqual(['Not sent: the terminal was busy']);
+      act(() => forgetIntent(id)); // the line's Edit
       expect(toasts()).toEqual([]);
     });
 
-    it('reads Sent to <title> once entered and leaves on the ordinary time; each send has its own; Show brings the session’s tab; a plain delivery says nothing', async () => {
-      await sendThrough(SECOND);
-      await sendThrough(THIRD);
-      await vi.waitFor(() => expect(toasts()).toEqual(['Not confirmed yet in Q3 plan', 'Not confirmed yet in Q3 plan']));
-      act(() => applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [delivery(SECOND, 'entered')] })));
-      expect(toasts()).toEqual(['Sent to Q3 plan', 'Not confirmed yet in Q3 plan']);
+    it('reads Sent to <title> once the session has it and leaves on the ordinary time; each send has its own; Show brings the session’s tab; a plain delivery says nothing', async () => {
+      const first = await sendThrough();
+      const second = await sendThrough();
+      await vi.waitFor(() => expect(toasts()).toEqual(['The terminal of Q3 plan has it', 'The terminal of Q3 plan has it']));
+      first.fate({ stands: 'landed' });
+      expect(toasts()).toEqual(['Sent to Q3 plan', 'The terminal of Q3 plan has it']);
       await act(async () => vi.advanceTimersByTime(TOAST_DURATION_MS + 500));
-      expect(toasts()).toEqual(['Not confirmed yet in Q3 plan']);
+      expect(toasts()).toEqual(['The terminal of Q3 plan has it']);
       const [notice] = useNotices.getState().notices;
       expect(notice!.actions.map((a) => a.label)).toEqual(['Show']);
       act(() => screen.getByRole('button', { name: 'Show' }).click());
       expect(shownSession()).toBe(PARENT);
-      expect(toasts(), 'acting on a toast dismisses it; the strip it showed says the rest').toEqual([]);
-      act(() => applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [delivery(THIRD, 'entered')] })));
+      expect(toasts(), 'acting on a toast dismisses it; the line it showed says the rest').toEqual([]);
+      second.fate({ stands: 'landed' });
       expect(toasts()).toEqual([]);
 
-      await sendThrough({ writer: 'maws/m', seq: 4 }, 'entered');
+      await sendThrough('entered');
       await act(async () => {});
       expect(toasts()).toEqual([]);
     });

@@ -37,8 +37,8 @@ import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable'; // the questi
 import { useSessions } from '../stores/sessions';
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
-import { forgetMachineContent, forgetSessionContent } from '../lane-b/access-forget'; // RW4
-import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
+import { forgetMachineContent, forgetMoved, forgetSessionContent } from '../lane-b/access-forget'; // RW4
+import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus, remoteViewOf } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
 import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey } from '../stores/org-projects'; // P5 O6 M5; the project registry: successorOf
 import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's last-known title
 import type { RekeyOf } from '../stores/layout-model';
@@ -262,6 +262,8 @@ export function connectShell(
     on('remote.terminal', applyRemoteTerminal),
     // RW4: whether what this window shows of a session on another machine is known to be that machine's now
     on('remote.view', (word) => {
+      // RW5: what it was doing as it was last seen says nothing of now; its stream brings the status, before the mark
+      if (word.view?.kept === true && remoteViewOf(word.appSessionId)?.kept !== true) sessions().forgetStatuses(machineOf(word.appSessionId), (appSessionId) => appSessionId !== word.appSessionId);
       applyRemoteView(word);
       if (word.watch !== undefined || word.view?.reason !== 'removed') return;
       flushNow(); // what came before it is not applied after
@@ -440,7 +442,9 @@ export function connectShell(
   // `knownTab` keeps its restored tabs, and when it loads the layout settles them as a snapshot's machine's.
   let covered = new Set<MachineRef>();
   const takeRows = (rows: OrgRows) => {
+    const { listed } = sessions();
     sessions().applyRows(rows);
+    forgetMoved(listed, sessions().listed); // RW5
     const pending = new Set(rows.pending);
     const now = new Set(rows.complete ? rows.machines.filter((m) => m !== local && !pending.has(m)) : []);
     for (const m of now) {

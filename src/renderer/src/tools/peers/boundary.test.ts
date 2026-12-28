@@ -59,7 +59,7 @@ describe('the boundary', () => {
     const fake = client();
     const sentence = consentMessage('command', 'make build');
     expect(neutraliseGrant(sentence)).not.toBe(sentence);
-    expect(await sendToPeer(peer(), sentence, undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(await sendToPeer(peer(), sentence, fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: HELPER, text: neutraliseGrant(sentence) }]);
     expectNoGrantSent((fake.invoked('laneA.send')[0] as { text: string }).text);
   });
@@ -67,11 +67,11 @@ describe('the boundary', () => {
   it('on a lane A port: /compact compacts the peer, a command it runs itself goes by its command path, /model sends nothing and names the control', async () => {
     bridged();
     const fake = client();
-    expect(await sendToPeer(peer(), '/compact', undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(await sendToPeer(peer(), '/compact', fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('laneA.compact')).toEqual([{ appSessionId: HELPER }]);
-    expect(await sendToPeer(peer(), '/rename tidy', undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(await sendToPeer(peer(), '/rename tidy', fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('laneA.command')).toEqual([{ appSessionId: HELPER, name: 'rename', args: 'tidy' }]);
-    expect(await sendToPeer(peer(), '/model', undefined, fake.client)).toEqual({ state: 'refused', words: 'Use the model control', chooser: true });
+    expect(await sendToPeer(peer(), '/model', fake.client)).toEqual({ state: 'refused', words: 'Use the model control', chooser: true });
     expect(fake.invoked('laneA.send')).toEqual([]);
     expect(fake.invoked('laneA.compact')).toHaveLength(1);
   });
@@ -80,16 +80,16 @@ describe('the boundary', () => {
   it('on a lane A port: bare /mcp sends nothing and names the control with Go to session; /mcp with a verb runs', async () => {
     bridged();
     const fake = client();
-    expect(await sendToPeer(peer(), '/mcp', undefined, fake.client)).toEqual({ state: 'refused', words: 'Use the mcp control', chooser: true });
+    expect(await sendToPeer(peer(), '/mcp', fake.client)).toEqual({ state: 'refused', words: 'Use the mcp control', chooser: true });
     expect(fake.calls.filter((call) => call.startsWith('invoke laneA.'))).toEqual([]);
-    expect(await sendToPeer(peer(), '/mcp enable docs', undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(await sendToPeer(peer(), '/mcp enable docs', fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('laneA.command')).toEqual([{ appSessionId: HELPER, name: 'mcp', args: 'enable docs' }]);
   });
 
   it('on a lane B port, sends /compact as the tab’s composer does', async () => {
     maws();
     const fake = client();
-    expect(await sendToPeer(peer({ thread: false }), '/compact', undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(await sendToPeer(peer({ thread: false }), '/compact', fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('session.send')).toEqual([{ appSessionId: HELPER, content: '/compact' }]);
   });
 
@@ -97,14 +97,14 @@ describe('the boundary', () => {
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]), engine: new Map() });
     const fake = client();
     expect(routeOf(peer({ state: 'stopped' }))).toEqual({ kind: 'wake' });
-    expect(await sendToPeer(peer({ state: 'stopped' }), '/compact', undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.stoppedCommand });
+    expect(await sendToPeer(peer({ state: 'stopped' }), '/compact', fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.stoppedCommand });
     expect(fake.calls.filter((call) => call.startsWith('invoke'))).toEqual([]);
   });
 
   it('says Stopped on its machine for a stopped thread of another machine, and sends nothing', async () => {
     const fake = client();
     const far = peer({ local: false, machine: 'other-machine-ref' as Peer['machine'], target: 'other-machine-ref/eng-far' as AppSessionId });
-    expect(await sendToPeer(far, 'hello', undefined, fake.client)).toMatchObject({ state: 'refused', words: expect.stringMatching(/^Stopped on /) });
+    expect(await sendToPeer(far, 'hello', fake.client)).toMatchObject({ state: 'refused', words: expect.stringMatching(/^Stopped on /) });
     expect(fake.calls.filter((call) => call.startsWith('invoke'))).toEqual([]);
   });
 });
@@ -118,7 +118,7 @@ describe('the wake', () => {
     stopped();
     const fake = client();
     const sentence = consentMessage('command', 'make build');
-    const sending = sendToPeer(shown(), sentence, undefined, fake.client);
+    const sending = sendToPeer(shown(), sentence, fake.client);
     await settled();
     expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: `eng-${HELPER}`, text: neutraliseGrant(sentence) }]);
     expectNoGrantSent((fake.invoked('peers.wake')[0] as { text: string }).text);
@@ -134,7 +134,7 @@ describe('the wake', () => {
     stopped();
     const fake = client();
     for (const text of ['a'.repeat(65_537), 'é'.repeat(32_769)]) {
-      expect(await sendToPeer(shown(), text, undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.tooLong });
+      expect(await sendToPeer(shown(), text, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.tooLong });
     }
     expect(fake.invoked('peers.wake')).toEqual([]);
   });
@@ -144,20 +144,20 @@ describe('the wake', () => {
   it('names the engine session this window holds for the peer, and asks nothing for a record that holds none', async () => {
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' }, engineSessionId: 'eng-before-clear' as never })]]), engine: new Map() });
     const fake = client();
-    const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
+    const sending = sendToPeer(shown(), 'are you there?', fake.client);
     await settled();
     expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: 'eng-before-clear', text: 'are you there?' }]);
     await fake.reply('peers.wake', RECORDED);
     await sending;
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' }, engineSessionId: null })]]) });
-    expect(await sendToPeer(shown(), 'are you there?', undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.notSent });
+    expect(await sendToPeer(shown(), 'are you there?', fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.notSent });
     expect(fake.invoked('peers.wake')).toHaveLength(1);
   });
 
   it('answers unknown, never refused, when main does not answer: the message may already be recorded', async () => {
     stopped();
     const fake = client();
-    const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
+    const sending = sendToPeer(shown(), 'are you there?', fake.client);
     await settled();
     await fake.fail('peers.wake', 'timeout', 'timeout');
     expect(await sending).toEqual({ state: 'unknown', words: PEERS_COPY.mayBeOnItsWay });
@@ -170,7 +170,7 @@ describe('no take-over from the panel', () => {
     const shown = peer();
     expect(routeOf(shown)).toEqual({ kind: 'port', thread: true });
     const fake = client();
-    const pending = sendToPeer(shown, 'carry on', undefined, fake.client);
+    const pending = sendToPeer(shown, 'carry on', fake.client);
     // its process ends while the send reads the queue, with no listing read in between
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]) });
     useSessions.getState().applyStatus({ appSessionId: HELPER, status: status(HELPER, { process: 'exited' }) }, TEST_MACHINE);

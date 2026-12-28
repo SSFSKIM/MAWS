@@ -198,12 +198,16 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
 
 export type LinkPhase = 'up' | 'connecting' | 'reconnecting' | 'offline' | 'removed';
 
+/** RW5: the acts on something that waits in the session, which may have been settled since it was last seen. */
+const ANSWERS: ReadonlySet<CommandName> = new Set<CommandName>(['maws.ask.answer', 'maws.pane.answer', 'session.answer', 'session.ui.answer', 'session.steer.cancel', 'session.steer.sendNow']);
+
 /** What the window knows of a session's machine when it draws a control. */
 export type RemoteStanding = {
   machine: string; // the machine's name
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
   owner: boolean | null; // MachineState.owner; null while not known
+  kept?: string; // RW5: why no Send, Stop or answer goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
 };
 
 const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperCase()}${text.slice(1)}`);
@@ -214,7 +218,7 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  * declared; the machine's build does not list its capability; the machine is offline; its link connects or reconnects
  * (an act that `closes`); a fork, or an undelete (U10b), by a member known not to own the machine; an outside act
  * (U6f) for a person the roster does not say owns it, unknown included, since this build offers it to owners alone. The
- * `removed` phase is main's to word.
+ * `removed` phase is main's to word. RW5: an answer, while what asks for it is drawn from what was kept of the session.
  */
 export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string): string | null {
   const declared = REMOTE_UNAVAILABLE[command];
@@ -227,6 +231,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${machine} is offline.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
+  if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
   if (command === 'session.fork' && standing.owner === false) return `Only ${machine}’s owners can fork a session there.`;
   if (command === 'artifacts.undelete' && standing.owner === false) return `Only ${machine}’s owners can restore an artifact there.`; // UX wave U10b
   if ((OUTSIDE_ACTS as readonly string[]).includes(command) && !outsideOffer(standing.owner)) return `Only ${machine}’s owners can ${act} there.`; // UX wave U6f (decision 13)

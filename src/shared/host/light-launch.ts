@@ -179,6 +179,12 @@ export class LightLaunch {
     }
   }
 
+  /** About what it weighs in memory, in bytes: its texts. */
+  get weight(): number {
+    const waiting = [...this.waiting.values()].filter((call) => call !== null && !this.newest.includes(call)) as Newest[];
+    return [...this.held, ...this.newest, ...waiting].reduce((sum, { json }) => sum + (json?.length ?? 0) * 2, 0);
+  }
+
   /** Where the launch stands: its last event's place, one it leaves out included. */
   get place(): LaunchPlace {
     return { seq: this.last, idx: this.lastId === null ? -1 : indexOf(this.lastId) };

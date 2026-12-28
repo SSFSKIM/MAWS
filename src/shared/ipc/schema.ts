@@ -79,6 +79,7 @@ import * as machineSettings from './schema/machine-settings'; // P5 O3-D
 import * as clientPort from './schema/client-port'; // P5 O3-D
 import * as render from './schema/render'; // P5 O5 M3
 import * as remote from './schema/remote'; // P5 O7 M2
+import * as intent from './schema/intent'; // RW6
 import * as browserEngine from './schema/browser-engine'; // P5 O17
 import * as channel from './schema/channel'; // P5 O8 M7b
 import * as endpoint from './schema/endpoint'; // P5 O8 M6b
@@ -141,7 +142,7 @@ export type { UsageAction, UsageActionResult, UsageControlReason, UsageControlsA
 // Each registry's type is written as its modules' own, since a declaration file would otherwise repeat every schema in
 // full, which the compiler refuses past a size (TS7056). A module left out of the type is a name missing from
 // `CommandName` or `EventName`, which its first use says.
-type Commands = typeof session.commands & typeof engine.commands & typeof fs.commands & typeof git.commands & typeof pty.commands & typeof layout.commands & typeof attention.commands & typeof settings.commands & typeof files.commands & typeof plugins.commands & typeof marketplaces.commands & typeof voice.commands & typeof maws.commands & typeof scm.commands & typeof side.commands & typeof host.commands & typeof browser.commands & typeof mods.commands & typeof ownerChannel.commands & typeof artifacts.commands & typeof spaces.commands & typeof library.commands & typeof designSystems.commands & typeof presentations.commands & typeof connectors.commands & typeof delivery.commands & typeof customization.commands & typeof catalog.commands & typeof daemon.commands & typeof machine.commands & typeof machines.commands & typeof org.commands & typeof laneA.commands & typeof sheet.commands & typeof taskBoard.commands & typeof peers.commands & typeof triage.commands & typeof pulls.commands & typeof messages.commands & typeof fleet.commands & typeof machineSettings.commands & typeof clientPort.commands & typeof render.commands & typeof remote.commands & typeof browserEngine.commands & typeof channel.commands & typeof endpoint.commands & typeof projects.commands & typeof ssh.commands;
+type Commands = typeof session.commands & typeof engine.commands & typeof fs.commands & typeof git.commands & typeof pty.commands & typeof layout.commands & typeof attention.commands & typeof settings.commands & typeof files.commands & typeof plugins.commands & typeof marketplaces.commands & typeof voice.commands & typeof maws.commands & typeof scm.commands & typeof side.commands & typeof host.commands & typeof browser.commands & typeof mods.commands & typeof ownerChannel.commands & typeof artifacts.commands & typeof spaces.commands & typeof library.commands & typeof designSystems.commands & typeof presentations.commands & typeof connectors.commands & typeof delivery.commands & typeof customization.commands & typeof catalog.commands & typeof daemon.commands & typeof machine.commands & typeof machines.commands & typeof org.commands & typeof laneA.commands & typeof sheet.commands & typeof taskBoard.commands & typeof peers.commands & typeof triage.commands & typeof pulls.commands & typeof messages.commands & typeof fleet.commands & typeof machineSettings.commands & typeof clientPort.commands & typeof render.commands & typeof remote.commands & typeof intent.commands & typeof browserEngine.commands & typeof channel.commands & typeof endpoint.commands & typeof projects.commands & typeof ssh.commands;
 export const commands: Commands = {
   ...session.commands,
   ...engine.commands,
@@ -203,6 +204,7 @@ export const commands: Commands = {
   ...clientPort.commands, // P5 O3-D
   ...render.commands, // P5 O5 M3
   ...remote.commands, // P5 O7 M2
+  ...intent.commands, // RW6
   ...browserEngine.commands, // P5 O17
   ...channel.commands, // P5 O8 M7b
   ...endpoint.commands, // P5 O8 M6b
@@ -210,7 +212,7 @@ export const commands: Commands = {
   ...ssh.commands, // board ticket 934, Add machine over SSH
 } as const satisfies Record<`${Namespace}.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
-type Events = typeof session.events & typeof engine.events & typeof fs.events & typeof git.events & typeof pty.events & typeof layout.events & typeof attention.events & typeof settings.events & typeof files.events & typeof plugins.events & typeof marketplaces.events & typeof voice.events & typeof maws.events & typeof scm.events & typeof side.events & typeof host.events & typeof browser.events & typeof mods.events & typeof ownerChannel.events & typeof artifacts.events & typeof spaces.events & typeof library.events & typeof designSystems.events & typeof presentations.events & typeof connectors.events & typeof delivery.events & typeof customization.events & typeof catalog.events & typeof daemon.events & typeof machine.events & typeof machines.events & typeof org.events & typeof laneA.events & typeof sheet.events & typeof taskBoard.events & typeof peers.events & typeof triage.events & typeof pulls.events & typeof messages.events & typeof fleet.events & typeof machineSettings.events & typeof clientPort.events & typeof render.events & typeof remote.events & typeof browserEngine.events & typeof channel.events & typeof endpoint.events & typeof projects.events & typeof ssh.events;
+type Events = typeof session.events & typeof engine.events & typeof fs.events & typeof git.events & typeof pty.events & typeof layout.events & typeof attention.events & typeof settings.events & typeof files.events & typeof plugins.events & typeof marketplaces.events & typeof voice.events & typeof maws.events & typeof scm.events & typeof side.events & typeof host.events & typeof browser.events & typeof mods.events & typeof ownerChannel.events & typeof artifacts.events & typeof spaces.events & typeof library.events & typeof designSystems.events & typeof presentations.events & typeof connectors.events & typeof delivery.events & typeof customization.events & typeof catalog.events & typeof daemon.events & typeof machine.events & typeof machines.events & typeof org.events & typeof laneA.events & typeof sheet.events & typeof taskBoard.events & typeof peers.events & typeof triage.events & typeof pulls.events & typeof messages.events & typeof fleet.events & typeof machineSettings.events & typeof clientPort.events & typeof render.events & typeof remote.events & typeof intent.events & typeof browserEngine.events & typeof channel.events & typeof endpoint.events & typeof projects.events & typeof ssh.events;
 export const events: Events = {
   ...session.events,
   ...engine.events,
@@ -272,6 +274,7 @@ export const events: Events = {
   ...clientPort.events, // P5 O3-D
   ...render.events, // P5 O5 M3
   ...remote.events, // P5 O7 M2
+  ...intent.events, // RW6
   ...browserEngine.events, // P5 O17
   ...channel.events, // P5 O8 M7b
   ...endpoint.events, // P5 O8 M6b

@@ -70,9 +70,10 @@ export interface MachineOwner {
   onPhase(listener: (phase: LinkPhase) => void): () => void;
   /**
    * `session`: the bare id its windows name it by. `first`: read at each channel, whether it is on screen. `changed`: its
-   * state may have moved (told after its sink was).
+   * state may have moved (told after its sink was). `held`: something of it was delivered before it was last let go, and
+   * is drawn again (RW5): it starts last known.
    */
-  view(options: { session: string; first(): boolean; changed(): void }): View;
+  view(options: { session: string; first(): boolean; changed(): void; held?: boolean }): View;
   /** Whether access to the session, or to the machine, was taken away and not given back: nothing read of it is given out. */
   barred(session?: string): boolean;
   /** The moment, for `closedSince`. */
@@ -189,11 +190,11 @@ function createOwner(link: RemoteLink): MachineOwner {
       return () => void barredListeners.delete(listener);
     },
 
-    view({ session, first, changed }) {
-      let held = false; // something of it was delivered here
+    view({ session, first, changed, held: before = false }) {
+      let held = before; // something of it was delivered here
       let mine: object | null = null; // the latest subscription's
       let verifies = peerLists(link, READY);
-      let now: RemoteView = { state: 'unknown', reason: null, missing: [], verifies };
+      let now: RemoteView = { state: held ? 'last-known' : 'unknown', reason: held && link.peerCapabilities() === null ? 'route' : null, missing: [], verifies };
       let granted = false; // on this channel: each one asks the machine anew
       let refusals = 0; // subscriptions refused `grade` in a row, ungranted
       const revoked = (): RemoteView => {

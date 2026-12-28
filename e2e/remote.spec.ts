@@ -1654,6 +1654,7 @@ const PLACE_TURNS = 10; // enough of B's history for the pane to scroll
 const longReply = (turn: number) => Array.from({ length: 12 }, (_, k) => `B’s reply ${turn}, paragraph ${k + 1}.`).join('\n\n');
 const WHILE_DOWN_REPLY = 'B answered this while A was cut off.';
 const PLACE_DRAFT = 'a draft kept while B reconnects';
+const SENT_AGAIN_REPLY = 'B has it now, once.'; // RW6
 const STOP_DELTAS = ['Counting ', 'on B: 1, 2, '];
 const RECONNECTING = `Reconnecting to ${B_NAME}…`;
 
@@ -1759,7 +1760,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject };
 }
 
-test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; then a Stop pressed in A ends B’s turn', async () => {
+test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes only when sent again; then a Stop pressed in A ends B’s turn', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-place-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-place-'));
   const held: Held = { scene: null, a: null };
@@ -1767,6 +1768,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
     const journal = new SideJournal(PLACE_SESSION, join(root, 'b-checkout'));
     for (let turn = 1; turn <= PLACE_TURNS; turn += 1) journal.turn(longReply(turn));
     journal.turn(WHILE_DOWN_REPLY);
+    journal.turn(SENT_AGAIN_REPLY);
     journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
     const { scene, b, page, app, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session' }, held);
     // B's history, written on B before A reads it again
@@ -1808,11 +1810,27 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await expect(chatText(page, WHILE_DOWN_REPLY).first(), 'the reply below, once scrolled to').toBeVisible({ timeout: 30_000 });
     });
 
-    await test.step('a Stop pressed in A on B’s running turn: B’s engine is interrupted and A reads the turn’s end (A11)', async () => {
+    await test.step('RW6: Send pressed with the link down: the words stand in their line, which says B doesn’t answer; the link back sends nothing, and Send again reaches B once', async () => {
+      scene.aHub.cut();
+      await quoting(expect(linkLine(page)).toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
+      const line = main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
       await composerOf(page).click();
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      await expect(composerOf(page), 'the draft let go: with one, the button is not Stop').toHaveText('');
+      await page.keyboard.press('Enter');
+      await expect(line.getByRole('status')).toHaveText(`Not sent: ${B_NAME} doesn’t answer`, { timeout: 10_000 });
+      await expect(composerOf(page), 'the words in one place').toHaveText('');
+      scene.aHub.restore();
+      await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: `A's link to B comes up again\n${mainSaid(page)}` }).toBe('up');
+      await expect(linkLine(page)).toHaveCount(0);
+      expect(await turnOver(), 'nothing went to B by itself').toBe(true);
+      await expect(line, 'and it still says so').toHaveAttribute('data-stands', 'not-sent');
+      await line.getByRole('button', { name: 'Send again' }).click();
+      await quoting(expect(chatText(page, SENT_AGAIN_REPLY).first(), 'B’s answer to it').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await expect(line, 'the line gone with the message in the conversation').toHaveCount(0, { timeout: 10_000 });
+      await expect(chatText(page, PLACE_DRAFT), 'there once').toHaveCount(1);
+      await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+    });
+
+    await test.step('a Stop pressed in A on B’s running turn: B’s engine is interrupted and A reads the turn’s end (A11)', async () => {
       await sendOnB('Count slowly.');
       await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first(), 'the running turn’s text in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       await expect(primaryOf(page), 'the composer offers Stop').toHaveText('Stop', { timeout: 30_000 });

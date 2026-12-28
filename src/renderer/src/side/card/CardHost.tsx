@@ -53,7 +53,7 @@ import { CommentCard } from './CommentCard';
 import { caretOf, cardPosition, inlineCard /* UX wave U5b */, marginCard /* P4-B1 */, pinOf, placeCard, stripCard, stripMax, type CardPin, type CardStyle } from './placement';
 import { cardHostEntry, claimCard, closeCard, composingOf, editComment, leaveCard, placeNoteOf, registerCardHost, unsentOf, useCommentCard, type CardHostKind, type CardHostMode, type OpenCard, type PassComment, type PlaceNote, targetOf } from './store';
 import { QUIET } from '../../sessions/ui'; // UX wave U5a
-import { sameKey, useLaneA } from '../../stores/lane-a';
+import { useIntents } from '../../stores/intents'; // RW6
 import { useShown } from '../../app/shown';
 import { useLayout } from '../../stores/layout';
 import { pendingWords, SIDE_COPY } from '../copy';
@@ -300,8 +300,8 @@ function FloatingLine({ note, where }: { note: PlaceNote; where: CardStyle | nul
   return <PlaceLine note={note} className={chip} style={{ left, top, bottom }} />;
 }
 
-// UX wave U5a: the line itself. A sent line is its words; a pending one is its pending send's state in the strip's
-// words, followed by key, with Show, which brings the session's tab (and its composer's strip) to the front.
+// UX wave U5a: the line itself. A sent line is its words; a pending one is what is known of its message, with Show,
+// which brings the session's tab (and the message's line above its composer) to the front.
 function PlaceLine({ note, className, style }: { note: PlaceNote; className: string; style?: CSSProperties }) {
   if (note.kind === 'sent') {
     return (
@@ -314,11 +314,11 @@ function PlaceLine({ note, className, style }: { note: PlaceNote; className: str
 }
 
 function PendingLine({ note, className, style }: { note: Extract<PlaceNote, { kind: 'pending' }>; className: string; style?: CSSProperties }) {
-  const send = useLaneA((s) => s.pendingSends.get(note.appSessionId)?.find((held) => sameKey(held.key, note.key) && held.hidden !== true) ?? null);
-  if (send === null) return null; // its send left: the store turns the line into the sent one, or drops it
+  const intent = useIntents((s) => s.intents.get(note.intent) ?? null);
+  if (intent === null) return null; // its message ended: the store turns the line into the sent one, or drops it
   return (
-    <div role="status" data-pending-note={send.state} style={style} className={`flex min-w-0 items-baseline gap-2 text-ui-sm ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'} ${className}`}>
-      <span className="min-w-0 truncate">{pendingWords(send, note.title)}</span>
+    <div role="status" data-pending-note={intent.stands} style={style} className={`flex min-w-0 items-baseline gap-2 text-ui-sm ${intent.stands === 'not-sent' ? 'text-danger' : 'text-fg-muted'} ${className}`}>
+      <span className="min-w-0 truncate">{pendingWords(intent, note.title)}</span>
       <button type="button" className={`${QUIET} shrink-0 text-ui-sm`} onClick={() => useLayout.getState().openSession(note.appSessionId)}>
         {SIDE_COPY.place.show}
       </button>

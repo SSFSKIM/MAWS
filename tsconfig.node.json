@@ -119,6 +119,9 @@
     "src/renderer/src/lane-b/open-launch.ts", // RW5: test/support/launch-window.ts asks for a launch as a window does
     "src/renderer/src/lane-b/remote-drafts.ts",
     "src/renderer/src/lane-b/reader-rows.ts",
+    "src/renderer/src/stores/intents.ts", // RW6: whether a stored draft is a message's words
+    "src/renderer/src/intents/box-words.ts",
+    "src/renderer/src/composer/editor/doc.ts",
     "src/renderer/src/composer/editor/unread.ts", // UX wave U6b-5a: the queue's answer for a draft it could not read
     "src/renderer/src/stores/machines.ts",
     "src/renderer/src/stores/notices.ts",

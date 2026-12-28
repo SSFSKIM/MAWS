@@ -1,7 +1,7 @@
 // The Peers tool's drill-in (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7, §8; M3's "the rest"): a row
 // opens its peer's conversation in the panel, mounted only while the tool is in view and published as shown; one line
 // with Go to tab while a tab of it is open; closed, its transcript unmounted, once the window's answers no longer hold
-// it; a draft that survives Back; and the input's pending lines, whose Send again goes back through the boundary. The
+// it; a draft that survives Back; and the lines of the messages not in its conversation yet or not sent (RW6), whose Send again goes back through the boundary where the route changed. The
 // conversation itself is a stand-in (`TranscriptSlot`'s mounts are TranscriptSlot.test.tsx's); the store is the product
 // singleton over a fake client, which is also the window's bridge for what the input sends.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -17,7 +17,8 @@ import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { panelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { useCommentCard } from '../../side/card/store';
-import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
+import { followIntents } from '../../stores/intents';
+import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
 import { useLayout } from '../../stores/layout';
 import { activeTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
@@ -42,6 +43,11 @@ const peer = (target: AppSessionId, alias: string, over: Partial<Peer> = {}): Pe
 const read = (revision: number, spawned: Peer[] = []): PeersRead => ({ ok: true, revision, readAt: 'now', spawner: null, spawned });
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
+/** A message to the helper that main says did not go. */
+const notSent = async () => {
+  act(() => fake.intents.add({ id: '00000000-0000-4000-8000-000000000001', to: H, stands: 'not-sent', why: 'Not sent: the bridge went', text: 'carry on' }));
+  await settle(); // its line stands
+};
 const chat = (session: AppSessionId) => tabId({ kind: 'session', appSessionId: session });
 
 let fake: FakeClient;
@@ -52,7 +58,9 @@ beforeEach(() => {
   resetShellStores();
   resetLaneAStore();
   fake = fakeClient({ 'peers.watch': undefined, 'peers.touch': undefined, 'laneA.send': { key: null, state: 'entered', uuid: '11111111-1111-4111-8111-111111111111' }, 'session.acquire': { status: 'ready', appSessionId: 'app-helper', launched: true, joined: false } });
-  off = connectPeers(fake.client);
+  const offPeers = connectPeers(fake.client);
+  const offIntents = followIntents(fake.client);
+  off = () => (offPeers(), offIntents());
   window.maws = fake.client as unknown as PreloadBridge;
   useOpenPeers.setState({ open: new Map() });
   // helper: a terminal's session its bridge drives
@@ -271,67 +279,18 @@ describe('the input', () => {
     expect(slow.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'once' }, { appSessionId: 'app-helper', text: 'twice' }]);
   });
 
-  // §8's table (the controller's item 9): a refused message, at once or late, puts its text back in an empty input
-  it('puts a late-refused message’s text back in the input when it is empty, once, and leaves a typed one alone', async () => {
-    const refuse = (seq: number) =>
-      act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => (send.key.seq === seq ? { ...send, state: 'refused' as const, reason: 'the bridge went' } : send))) })));
+  // §8's table (the controller's item 9), RW6: a message that did not go keeps its words in its line, and Edit gives them back
+  it('gives the words of a message that did not go back to the input on Edit, before what was typed since', async () => {
     await mount();
     open(H);
+    await notSent();
     const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
-    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
-    refuse(1);
-    expect(field().value).toBe('carry on');
-    fireEvent.change(field(), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
-    open(H);
-    expect(field().value).toBe(''); // its refusal put it back once; the person cleared it
+    expect(field().value).toBe('');
     fireEvent.change(field(), { target: { value: 'my own words' } });
-    act(() => holdPendingSend(H, { writer: 'w', seq: 2 }, 'and then'));
-    refuse(2);
-    expect(field().value).toBe('my own words');
-  });
-
-  // the fix check's A: the refilled draft and the line it came from are one message; whichever is sent, the other goes
-  describe('a refilled draft and its line', () => {
-    const refuseLate = (seq: number, text: string) => {
-      act(() => holdPendingSend(H, { writer: 'w', seq }, text));
-      act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => (send.key.seq === seq ? { ...send, state: 'refused' as const, reason: 'the bridge went' } : send))) })));
-    };
-    const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
-
-    it('clears the untouched refill once the line’s Send again is taken', async () => {
-      await mount();
-      open(H);
-      refuseLate(1, 'carry on');
-      expect(field().value).toBe('carry on');
-      fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
-      await settle();
-      expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]);
-      expect(screen.queryByText('Not sent: the bridge went')).toBeNull();
-      expect(field().value).toBe('');
-    });
-
-    it('keeps a refill the person changed when the line’s Send again is taken', async () => {
-      await mount();
-      open(H);
-      refuseLate(1, 'carry on');
-      fireEvent.change(field(), { target: { value: 'carry on, please' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
-      await settle();
-      expect(field().value).toBe('carry on, please');
-    });
-
-    it('takes the line away once the untouched refill is sent from the input', async () => {
-      await mount();
-      open(H);
-      refuseLate(1, 'carry on');
-      fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
-      await settle();
-      expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]);
-      expect(screen.queryByText('Not sent: the bridge went')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
-      expect(field().value).toBe('');
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await settle();
+    expect(field().value).toBe('carry on\nmy own words');
+    expect(screen.queryByText('Not sent: the bridge went')).toBeNull();
   });
 
   // the fix check's B: what a send came to is the tool's, so the drill-in reopened while it was out draws it
@@ -351,11 +310,10 @@ describe('the input', () => {
     expect((screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement).value).toBe('once');
   });
 
-  it('shows a late refusal of an unconfirmed send with its words; its Send again goes by the route as it is then, and starts no engine', async () => {
+  it('says a message did not go, with its words; its Send again goes by the route as it is then, and starts no engine', async () => {
     await mount();
     open(H);
-    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
-    act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => ({ ...send, state: 'refused' as const, reason: 'the bridge went' }))) })));
+    await notSent();
     expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
     // the peer stopped meanwhile: its bridge gone, its record holding no process
     act(() => {
@@ -366,6 +324,29 @@ describe('the input', () => {
     await settle();
     expect(fake.calls.filter((call) => /invoke (session\.(acquire|start|send|launch|takeOver)|laneA\.send)$/.test(call))).toEqual([]);
     expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'carry on' }]); // M4: by the wake
+  });
+
+  // the defect: the line lets its words go, and the send that was to take them never starts
+  it('keeps a message in its line while another to the peer is on its way by the same route', async () => {
+    fake = fakeClient({ 'peers.watch': undefined, 'peers.touch': undefined }); // peers.wake waits
+    off();
+    const [offPeers, offIntents] = [connectPeers(fake.client), followIntents(fake.client)];
+    off = () => (offPeers(), offIntents());
+    window.maws = fake.client as unknown as PreloadBridge;
+    act(() => {
+      applyLaneAState(H, laneAState(H, { bridge: 'none' }));
+      useSessions.setState({ records: new Map([[H, record(H, { holder: { kind: 'none' } })]]) });
+    });
+    await mount(read(1, [peer(H, 'helper', { state: 'stopped' })]));
+    open(H);
+    await notSent();
+    fireEvent.change(screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') }), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+    await settle();
+    expect(fake.invoked('peers.wake')).toHaveLength(1);
+    expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
   });
 });
 
@@ -438,8 +419,7 @@ describe('the wake', () => {
     await type('are you there?');
     await act(() => fake.reply('peers.wake', { outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }));
     await settle();
-    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
-    act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => ({ ...send, state: 'refused' as const, reason: 'the bridge went' }))) })));
+    await notSent();
     expect(screen.getAllByRole('button', { name: PEERS_COPY.sendAgain })).toHaveLength(2);
     await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
     await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));
@@ -447,7 +427,7 @@ describe('the wake', () => {
     expect(sendLine()?.textContent).toContain(PEERS_COPY.mayBeOnItsWay);
     expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
     expect(screen.getByRole('button', { name: PEERS_COPY.discard })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy(); // no input to edit them in
   });
 
   it('shows a held message with sminos’s reason, never as sent', async () => {

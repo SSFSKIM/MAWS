@@ -110,7 +110,7 @@ function waitingAnswer(content: SendContent, questions: Read['questions']): stri
 // from the content, never from the text a row draws; a handed row has no content and takes `Unread.grant`. Ticket 704
 // (the architect's ruling 1 of 2026-11-16): the whole joined text, never the part the split draws as the person's; the
 // whole-sentence reading is rule R's first step (`personsLines`)
-const grantOf = (content: SendContent): BlockedCall | null => {
+export const grantOf = (content: SendContent): BlockedCall | null => {
   if (typeof content !== 'string' && !(content as readonly ContentBlock[]).every((block) => block.type === 'text')) return null;
   const grants = readConsents(messageText(content as string | ContentBlock[]));
   return grants.length === 1 ? { kind: grants[0]!.kind, subject: grants[0]!.subject } : null;

@@ -8,7 +8,7 @@
 // P4-B3 M2 (X37; its Decision Log 7 to 15): a second card, the main split's. A split floats when its session pane ("S")
 // yields (`floating` on the set: the divider's release or Expand); the card then draws S's session at the bottom right of
 // the main area, over the other pane ("A"). One card at a time: `cardHost` answers which one is up, `cardSession` what it
-// draws. Both cards share the pill, the raise on a new request, the transcript's scroll carry and the rect.
+// draws. Both cards share the pill, the raise on a new request and the rect.
 //
 // UX wave U10b (O-43; its execution document §F.1, §F.2, M6): the float has three presentations, the card, the bar (what
 // Close and Expand leave, the composer's box alone; in code still the pill) and hidden (nothing floats, and the header of
@@ -27,7 +27,6 @@ import { mainCardKey, SUMMARY_CARD_KEY, useLayout, type LayoutState } from '../s
 import { activeTab, currentSet, floatingPane, floatSplit as floatedMain, paneShowsSession, sessionOfTab } from '../stores/layout-model';
 import { shownKey, sideInView } from '../stores/spaces';
 import { toast } from '../stores/notices'; // P3-F wave S (F6)
-import { markTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M2
 
 // The element a pane reserves as the card's column (the browser pane's spacer, §D3).
 export interface ColumnReservation {
@@ -188,12 +187,11 @@ const floatIdentity = (state: Layout): string | null => {
   return splitFloat(state.main) === null ? null : (currentSet(state.main).floating?.sessionTabId ?? null);
 };
 useLayout.subscribe((state, before) => {
-  // Removing the last surface docks in the layout store, without a Dock button's handoff. Carry the same session
-  // back to its ordinary pane before React remounts its transcript and composer.
+  // Removing the last surface docks in the layout store, without a Dock button's handoff. Its composer takes the
+  // keyboard back in the ordinary pane.
   if (before.regions.panel.floating && !state.regions.panel.floating && !hasPanelSurface(state)) {
     const tab = activeTab(state.main);
     if (tab?.kind === 'session' && cardSession(before) === tab.appSessionId) {
-      markTranscriptCarry(tab.appSessionId);
       markFocusOnMount(tab.appSessionId);
     }
   }
@@ -395,17 +393,9 @@ export function floatPanel(patch: { width?: number } = {}): void {
     toast({ id: 'panel-float-no-session', level: 'info', text: session === null ? FLOAT_COPY.noSession : FLOAT_COPY.noSurface, actions: [], dismissible: true });
     return;
   }
-  // The split's card goes back into its pane with focus left where it is (the panel's card shows the focused pane's
-  // session): S's transcript remounts there, so it carries its scroll.
-  const split = splitFloat(layout().main);
-  if (split !== null) {
-    markTranscriptCarry(split.appSessionId);
-    layout().dockSplit();
-  }
+  // The split's card goes back into its pane with focus left where it is (the panel's card shows the focused pane's session)
+  if (splitFloat(layout().main) !== null) layout().dockSplit();
   markFocusOnMount(session);
-  // The carry only from the session's own tab: a file tab of it has no transcript of it mounted to come back from, and
-  // the mark would wait for whatever mount of it came next (as `dockPanel` marks).
-  if (activeTab(layout().main)?.kind === 'session') markTranscriptCarry(session);
   layout().setPanel({ ...patch, floating: true });
 }
 
@@ -414,10 +404,7 @@ export function floatPanel(patch: { width?: number } = {}): void {
 // where the card's was.
 export function dockPanel(): void {
   const tab = activeTab(layout().main);
-  if (tab?.kind === 'session') {
-    markFocusOnMount(tab.appSessionId);
-    markTranscriptCarry(tab.appSessionId);
-  }
+  if (tab?.kind === 'session') markFocusOnMount(tab.appSessionId);
   layout().setPanel({ floating: false });
 }
 
@@ -433,7 +420,6 @@ export function floatSplit(sessionTabId: string, opts: { foldPanel?: boolean } =
   if (split === null) return false;
   if (panelInMain(layout().regions)) layout().revealMain();
   markFocusOnMount(split.appSessionId);
-  markTranscriptCarry(split.appSessionId);
   layout().floatSplit(sessionTabId, opts);
   layout().showPane(split.pane);
   return true;
@@ -445,7 +431,6 @@ export function dockSplit(): void {
   const split = splitFloat(layout().main);
   if (split === null) return;
   markFocusOnMount(split.appSessionId);
-  markTranscriptCarry(split.appSessionId);
   layout().dockSplit();
   layout().showPane(split.pane);
 }

@@ -21,6 +21,7 @@ import type { MainContext } from '../../src/main/ipc/router';
 import { createRemoteLaneA, MEDIA_GAP, routeLaneA, STOP_TASK_GAP, type RemoteLaneA } from '../../src/main/lane-a/remote';
 import { createRemoteCheckout } from '../../src/main/lane-b/remote-checkout';
 import { DEVICE_CAPABILITIES } from '../../src/main/machines/remote/capabilities';
+import { createKeptSessions } from '../../src/main/sessions/kept';
 import { createStatedSessions, type StatedSessions } from '../../src/main/sessions/stated';
 import { dialDirect } from '../../src/main/machines/remote/carriers';
 import { createRemoteLink, type RelaySocket, type RemoteLink } from '../../src/main/machines/remote/link';
@@ -159,6 +160,7 @@ async function lab(options: { relay?: boolean; upGraceMs?: number; capabilities?
   const adapter = createRemoteLaneA({
     local: 'local-machine-ref-0001' as MachineRef,
     stated,
+    kept: createKeptSessions({ remote: (ref) => (ref === machine ? link : null) }),
     emit: (to, name, payload) => {
       expect(to).toBe(machine);
       const checked = validateEventPayload(name, payload); // what emitFrom refuses, the suite refuses
@@ -437,6 +439,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     await l.cmd('laneA.unwatch', { appSessionId: 'la-1', watch: first });
     await until(() => stateNow(l) === null, 'the state cleared with the last watch');
     await watched(l);
+    await until(() => stateNow(l)?.link?.reason === null, 'current again');
     const after = l.cmd('laneA.send', { appSessionId: 'la-1', text: 'and count them' });
     await until(() => stateNow(l)?.deliveries.some((d) => d.state === 'queued'), 'the second send queued behind the first');
     await sleep(300);
@@ -605,6 +608,29 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     await until(() => stateNow(l) === null, 'the state cleared');
     await until(() => l.plane.upstreams().length === 0, 'every upstream ended');
     expect(await l.cmd('laneA.list', undefined)).toEqual({ states: [] });
+  });
+
+  // RW5, "Coming back to a session": the last watch kept no viewer of the session, and its rows were kept here
+  it('gives a window that comes back what the last one was given, as last known and with no control, before its machine’s own snapshot', async () => {
+    const l = await lab();
+    const first = await watched(l);
+    l.plane.emit('row', { row: { uuid: 'm2' }, agentId: null });
+    await until(() => messagesOf(l, first).some((m) => m.kind === 'row'), 'the row');
+    await l.cmd('laneA.unwatch', { appSessionId: 'la-1', watch: first });
+    await until(() => l.plane.upstreams().length === 0, 'nothing of it watched');
+    const before = l.emitted.length;
+    const again = await watched(l);
+    await until(() => planeOf(l, again).length >= 3 && stateNow(l)?.link?.reason === null, 'the machine’s own');
+    const [kept, reset, fresh] = planeOf(l, again) as [{ messages: { body: Record<string, unknown> }[] }, object, { messages: { body: Record<string, unknown> }[] }];
+    expect(kept.messages[0]!.body).toMatchObject({ kept: true, rows: [{ uuid: 'm2' }, { uuid: 'r1' }], streaming: [] });
+    expect(kept.messages[0]!.body).not.toHaveProperty('presence');
+    expect(reset).toMatchObject({ reset: true });
+    expect(fresh.messages[0]!.body).not.toHaveProperty('kept');
+    const views = l.emitted.slice(before).filter((e) => e.name === 'remote.view').map((e) => e.payload.view);
+    expect(views[0]).toMatchObject({ state: 'last-known', kept: true });
+    expect(views.at(-1)).toEqual({ state: 'current', reason: null, missing: [], verifies: true });
+    const states = l.emitted.slice(before).filter((e) => e.name === 'laneA.changed').map((e) => e.payload.state as LaneAState);
+    expect(states[0]!.link!.reason).toBe('Catching up with mini…');
   });
 });
 

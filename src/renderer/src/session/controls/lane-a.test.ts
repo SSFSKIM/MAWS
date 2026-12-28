@@ -82,20 +82,11 @@ describe('send', () => {
     expect(busy.fake.invoked('laneA.send')).toEqual([{ appSessionId: APP, text: 'and\nmore' }]);
   });
 
-  it('keeps a refusal’s reason, and hands a send whose fate is not known yet to the strip', async () => {
+  it('keeps a refusal’s reason, and calls a send whose fate is not known neither sent nor refused', async () => {
     const refused = port({}, { 'laneA.send': { key: null, state: 'refused', reason: 'too many messages waiting for this session', code: 'busy' } });
     expect(await refused.controls.send('x', { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: 'too many messages waiting for this session' });
-    const key = { writer: 'maws/m', seq: 3 };
-    const later = port({}, { 'laneA.send': { key, state: 'submitted' } });
-    expect(await later.controls.send('slow words', { origin: 'composer' })).toEqual({ disposition: 'unconfirmed', started: false, pendingKey: key }); // UX wave U5a: the strip's key
-    expect(useLaneA.getState().pendingSends.get(APP)).toEqual([{ key, text: 'slow words', state: 'sending', reason: null }]);
-  });
-
-  // UX wave U5a (decision 8): the pending send is named by its key; with none the bridge made no pending send to name
-  it('an unconfirmed answer naming no key holds nothing and carries no key', async () => {
-    const { controls } = port({}, { 'laneA.send': { key: null, state: 'submitted' } });
-    expect(await controls.send('lost words', { origin: 'comment' })).toEqual({ disposition: 'unconfirmed', started: false });
-    expect(useLaneA.getState().pendingSends.get(APP)).toBeUndefined();
+    const later = port({}, { 'laneA.send': { key: { writer: 'maws/m', seq: 3 }, state: 'submitted' } });
+    expect(await later.controls.send('slow words', { origin: 'composer' })).toEqual({ disposition: 'unconfirmed', started: false });
   });
 
   it('runs a `/` text whose route runs as a command, and refuses one whose route does not, sending nothing', async () => {
@@ -169,7 +160,7 @@ describe('attachments', () => {
     const refused = port({}, { 'laneA.media': { state: 'refused', code: 'unsafe', message: 'the upload was not saved: .claude is a link' } });
     expect(await refused.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: 'The upload was not saved: .claude is a link' });
     const unknown = port({}, { 'laneA.media': { state: 'unknown', why: 'timeout', id: 'up-9' } });
-    expect(await unknown.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.unknownMedia });
+    expect(await unknown.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.unknownMedia, unsure: true });
     expect([...refused.fake.invoked('laneA.send'), ...unknown.fake.invoked('laneA.send')]).toEqual([]);
   });
 

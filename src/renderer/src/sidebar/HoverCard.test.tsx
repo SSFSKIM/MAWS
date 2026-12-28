@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { REL } from '../test-support/relative-time';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId, RequestId } from '@shared/graph/ids';
@@ -11,6 +11,8 @@ import { addressOf } from '@shared/machine/address';
 import { machineKey } from '@shared/machine/org-key';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { ipc } from '../ipc/client'; // RW6
+import { followIntents } from '../stores/intents'; // RW6
 import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
@@ -394,11 +396,13 @@ it('keeps a refused hover reply for correction and retry, including across closi
   expect((within(card).getByRole('textbox') as HTMLInputElement).value).toBe('Keep this reply');
 });
 
-// l1-sessions-13 review: the send belongs with the draft, which outlives the card.
-it('a reply still sending when the card closes is still sending when it reopens: no second send, and its answer clears only that draft', async () => {
+// l1-sessions-13 review: the send belongs with the draft, which outlives the card. RW6: past 300 ms the message's line in
+// its session has the words, so the field is free for the next reply and the card says what is known of the last.
+it('a reply still on its way when the card closes leaves the field free when it reopens, and says when it was sent', async () => {
   const id = idOf('Charter + research');
   fake = fakeClient({ 'attention.request': { event: null }, 'session.queue.list': { entries: [], paused: false } });
   window.maws = fake.client as unknown as PreloadBridge;
+  onTestFinished(followIntents(ipc));
   useSessions.getState().applyStatus({ appSessionId: id, status: status(id) }, TEST_MACHINE);
   render(<Sidebar />);
   await hover(userEvent.setup(), needsRow('Charter + research'));
@@ -411,14 +415,12 @@ it('a reply still sending when the card closes is still sending when it reopens:
   await hover(userEvent.setup(), needsRow('Charter + research'));
   card = await screen.findByRole('dialog', { name: 'Charter + research' });
   const input = within(card).getByRole('textbox') as HTMLInputElement;
-  expect(input.value).toBe('Only once');
-  expect(input.readOnly).toBe(true);
-  expect((within(card).getByRole('button', { name: 'Send reply' }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.type(input, ' more{Enter}');
-  expect(fake.invoked('session.send')).toHaveLength(1);
-  await act(() => fake.reply('session.send', { disposition: 'sent', queueId: 'q1', messageUuid: '11111111-1111-4111-8111-111111111111' }));
   await waitFor(() => expect(input.value).toBe(''));
-  expect(within(card).getByRole('status').textContent).toBe('Sent');
+  await waitFor(() => expect(within(card).getByRole('status').textContent).toBe('Sending…'));
+  await userEvent.type(input, 'The next one');
+  await act(() => fake.reply('session.send', { disposition: 'sent', queueId: 'q1', messageUuid: '11111111-1111-4111-8111-111111111111' }));
+  await waitFor(() => expect(within(card).getByRole('status').textContent).toBe('Sent'));
+  expect(input.value).toBe('The next one');
   expect(fake.invoked('session.send')).toHaveLength(1);
 });
 

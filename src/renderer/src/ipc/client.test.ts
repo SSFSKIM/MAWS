@@ -4,7 +4,7 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { nameMachines } from './busy';
-import { createClient, onCommandRefused } from './client';
+import { createClient, guardLaunches, onCommandRefused } from './client';
 import { collectCounts } from '@shared/perf/counters';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { record } from '../../../../test/support/builders';
@@ -78,6 +78,32 @@ describe('renderer ipc client', () => {
       const result = await createClient(() => bridge).invoke('session.get', { appSessionId: addressOf(OTHER, 'app-1' as AppSessionId) });
       expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('session.get', { appSessionId: 'app-1' }, OTHER);
       expect(result).toEqual({ ok: true, value: { ...bare, appId: addressOf(OTHER, 'app-1') } });
+    });
+
+    // RW6: main's record of the message is between the window and the command, and nothing else of the command changes:
+    // main lowers the session itself, the guard may hold it back, a refusal is heard as the command's own
+    it('sends a message by its record as the command it names: guarded, its refusal heard, its answer checked and lifted as that command’s', async () => {
+      const ID = '00000000-0000-4000-8000-000000000001';
+      const asked = { id: ID, press: 1, name: 'session.send' as const, input: { appSessionId: B, content: 'hi' } };
+      const sent = { messageUuid: null, disposition: 'sent', queueId: 'q-1' };
+      const { bridge } = fakeBridge({ ok: true, value: { ok: true, value: sent } });
+      expect(await createClient(() => bridge).invoke('intent.send', asked)).toEqual({ ok: true, value: { ok: true, value: sent } });
+      expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('intent.send', asked, LOCAL);
+      const heard = vi.fn();
+      const offHeard = onCommandRefused(heard);
+      const error = { code: 'internal', message: 'Not sent: Studio is offline' };
+      const { bridge: refusing } = fakeBridge({ ok: true, value: { ok: false, error } });
+      expect(await createClient(() => refusing).invoke('intent.send', asked)).toEqual({ ok: true, value: { ok: false, error } });
+      offHeard();
+      expect(heard).toHaveBeenCalledExactlyOnceWith('session.send', error, OTHER, asked.input);
+      const { bridge: malformed } = fakeBridge({ ok: true, value: { ok: true, value: { messageUuid: 7 } } });
+      expect(await createClient(() => malformed).invoke('intent.send', asked)).toMatchObject({ ok: true, value: { ok: false, error: { code: 'invalid_output' } } });
+      const held = { code: 'internal' as const, message: 'Its terminal runs it' };
+      const offGuard = guardLaunches((name) => (name === 'session.send' ? Promise.resolve(held) : null));
+      const { bridge: guarded } = fakeBridge({ ok: true, value: { ok: true, value: sent } });
+      expect(await createClient(() => guarded).invoke('intent.send', asked)).toEqual({ ok: false, error: held });
+      offGuard();
+      expect(guarded.invoke).not.toHaveBeenCalled();
     });
 
     // P5 O7 M4: the session a path command is made from goes with it, bare, so a machine that bounds a path read by its

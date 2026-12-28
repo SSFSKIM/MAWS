@@ -56,7 +56,7 @@ const T0 = '2026-10-28T10:00:00.000Z';
 const main = (page: Page) => page.locator('[data-region="main"]');
 const editor = (page: Page) => main(page).getByRole('textbox', { name: 'Message' });
 const notice = (page: Page) => main(page).getByRole('note');
-const strip = (page: Page) => main(page).getByRole('list', { name: 'Messages not confirmed yet' });
+const lines = (page: Page) => main(page).getByRole('region', { name: 'Messages being sent' }); // RW6
 
 // The fake's commands of one op, their bodies in order.
 const bodies = (bridge: FakeBridge, op: string) => bridge.commands.filter((c) => c.op === op).map((c) => c.body);
@@ -281,34 +281,44 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await page.keyboard.press('Escape');
     expect(c.maws.consoleErrors()).toEqual([]);
 
-    // refused at once: the draft stays, with the reason
+    // refused at once: the message's line has the words and the reason, and Edit gives the words back (RW6)
     bridge.answer('deliver', () => ({ status: 200, body: { ok: false, code: 'busy', error: 'the terminal is busy' } }));
     await clear(editor(page));
     await typeAndSend(page, 'refuse me');
-    await expect(page.getByText('the terminal is busy', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
-    await expect(editor(page), 'the refused draft stays').toHaveText('refuse me');
+    const busy = lines(page).locator('[data-intent]', { hasText: 'refuse me' });
+    await expect(busy.getByRole('status')).toHaveText('Not sent: the terminal is busy', { timeout: 10_000 });
+    await expect(editor(page)).toHaveText('');
+    await busy.getByRole('button', { name: 'Edit' }).click();
+    await expect(editor(page), 'the words are the draft again').toHaveText('refuse me');
+    await expect(lines(page)).toHaveCount(0);
     await clear(editor(page));
 
-    // held: the bridge takes the key and names no fate; at 5 s the composer clears and the strip keeps the words, whose
-    // later refusal leaves the draft typed since as it is
+    // held: the bridge takes the key and names no fate; the line keeps the words from 300 ms on, and a later refusal
+    // leaves the draft typed since as it is
     bridge.answer('deliver', () => ({ status: 200, body: { ok: true, result: { submitted: true } } }));
     await typeAndSend(page, 'held words');
-    const held = strip(page).locator('li', { hasText: 'held words' });
-    await expect(held).toHaveAttribute('data-pending-send', 'queued', { timeout: 15_000 });
+    const held = lines(page).locator('[data-intent]', { hasText: 'held words' });
+    await expect(held).toBeVisible({ timeout: 10_000 });
     await expect(editor(page)).toHaveText('');
+    await expect(held).toHaveAttribute('data-stands', 'taken', { timeout: 15_000 });
     await editor(page).pressSequentially('a new draft');
     bridge.emit({ type: 'delivered', key: bodies(bridge, 'deliver').at(-1)!.key, outcome: 'refused', reason: 'the prompt was cleared in the terminal' });
-    await expect(held).toHaveAttribute('data-pending-send', 'refused', { timeout: 10_000 });
+    await expect(held).toHaveAttribute('data-stands', 'not-sent', { timeout: 10_000 });
     await expect(held.getByRole('button', { name: 'Send again' })).toBeVisible();
     await expect(editor(page), 'the draft typed since is untouched').toHaveText('a new draft');
-    // another held one, then entered: its entry leaves, the refused one stays
+    // another held one, then entered: its line goes with its row's coming, the refused one stays
     await editor(page).press('Enter');
-    const second = strip(page).locator('li', { hasText: 'a new draft' });
-    await expect(second).toHaveAttribute('data-pending-send', 'queued', { timeout: 15_000 });
-    bridge.emit({ type: 'delivered', key: bodies(bridge, 'deliver').at(-1)!.key, outcome: 'entered', uuid: randomUUID() });
-    await expect(second).toHaveCount(0, { timeout: 10_000 });
-    await held.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(strip(page)).toHaveCount(0);
+    const second = lines(page).locator('[data-intent]', { hasText: 'a new draft' });
+    await expect(second).toHaveAttribute('data-stands', 'taken', { timeout: 15_000 });
+    const entered = randomUUID();
+    bridge.emit({ type: 'delivered', key: bodies(bridge, 'deliver').at(-1)!.key, outcome: 'entered', uuid: entered });
+    await expect(second, 'its row is not there yet').toHaveAttribute('data-stands', 'landed', { timeout: 10_000 });
+    await c.store.appendLines(c.transcript, [JSON.stringify(userRecord(c.sid, c.repo.root, entered, null, 'a new draft', '2026-10-28T10:02:00.000Z'))]);
+    await expect(second).toHaveCount(0, { timeout: 8_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('a new draft', { exact: true })).toBeVisible();
+    await held.getByRole('button', { name: 'Edit' }).click();
+    await expect(lines(page)).toHaveCount(0);
+    await expect(editor(page)).toHaveText('held words');
 
     // the terminal ends: held by nothing, no longer marked, and still listed
     await c.terminal.close();

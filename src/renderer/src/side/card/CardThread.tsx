@@ -14,6 +14,8 @@ import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { editRowOf } from '../../composer/resubmit-seam'; // P2-F F-C1
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { beforeTyped, lessSent } from '../../intents/field'; // RW6
+import { IntentLines } from '../../intents/IntentLines'; // RW6
 import { sendToSession } from '../../session/controls/controls-for'; // P5 O9 M4
 import { failureOf, isStarting, useSetup } from '../../sessions/store';
 import { TrustCard } from '../../sessions/TrustCard';
@@ -141,6 +143,8 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
           </button>
         </div>
       )}
+      {/* RW6: the replies that are not in the thread yet, or did not go */}
+      <IntentLines appSessionId={child} give={reply.putBack} />
       <form
         className="flex items-end gap-2"
         onSubmit={(event) => {
@@ -271,14 +275,15 @@ function useReply(serial: number, child: AppSessionId, delivered: (result: Human
       return;
     }
     delivered(result);
-    setText('');
+    setText((now) => lessSent(now, text));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     void send();
   };
-  return { text, setText, sending, refusal, canSend, send, onKeyDown };
+  const putBack = (words: string) => setText((typed) => beforeTyped(words, typed)); // RW6
+  return { text, setText, putBack, sending, refusal, canSend, send, onKeyDown };
 }
 
 // A late refusal's toast, the reply one click from the clipboard. Acting on a toast dismisses it (ToastHost), so a

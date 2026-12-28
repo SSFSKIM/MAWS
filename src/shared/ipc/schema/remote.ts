@@ -82,11 +82,12 @@ export type RemoteAnswer = z.infer<typeof RemoteAnswerSchema>;
 // no longer does (`removed`: nothing of the session is kept, here or in a window), or its subscription ended for a reason
 // the machine didn't say (`ended`). `missing`: the parts of a current view the machine
 // couldn't read. `verifies`: the machine is one that says when a view is current; else it stays `unverified`, and its tab
-// looks and acts as before views had a state.
+// looks and acts as before views had a state. RW5: `kept`: what is shown was kept from before the session was last let go,
+// and the machine hasn't vouched for it since: nothing of it is live, whatever it says of a turn or a request.
 export const VIEW_STATES = ['unknown', 'last-known', 'catching-up', 'current', 'unverified'] as const;
 export const VIEW_REASONS = ['route', 'service', 'not-running', 'access', 'removed', 'ended'] as const;
 export type ViewReason = (typeof VIEW_REASONS)[number];
-export const RemoteViewSchema = z.strictObject({ state: z.enum(VIEW_STATES), reason: z.enum(VIEW_REASONS).nullable(), missing: z.array(z.string()), verifies: z.boolean() });
+export const RemoteViewSchema = z.strictObject({ state: z.enum(VIEW_STATES), reason: z.enum(VIEW_REASONS).nullable(), missing: z.array(z.string()), verifies: z.boolean(), kept: z.literal(true).optional() });
 export type RemoteView = z.infer<typeof RemoteViewSchema>;
 
 export const RemoteSessionSchema = z.strictObject({

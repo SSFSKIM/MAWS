@@ -23,7 +23,7 @@ import { draftStore, heldSends, mountComposer, settle, textOf } from '../../test
 import { registerSlashWidget } from '../mentions/widgets'; // C11
 import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode, type ComposerDoc } from './doc';
 import { DRAFT_DELAY_MS, resetRemoteDrafts } from './drafts';
-import { forgetSubmissions } from './controller';
+import { forgetSubmissions, sentDraftOf, type SentDraft } from './controller';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import { DRAFT_REREAD_MS } from './late-draft';
 import type { Serialized } from './serialize';
@@ -1198,7 +1198,7 @@ describe('the box’s helpers: the history line, its search and the paste', () =
   };
   const line = () => document.querySelector('[role="status"][aria-label="Prompt history"]')?.textContent ?? null;
   const shown = (handle: RefObject<EditorHandle | null>) => handle.current?.serialize().display;
-  async function mounted(displays: string[], props: { onSubmit?(s: Serialized): Promise<boolean>; onEscape?(): boolean } = {}) {
+  async function mounted(displays: string[], props: { onSubmit?(s: Serialized): Promise<boolean>; onEscape?(): boolean; drafts?: DraftPort } = {}) {
     const bridge = listing(displays);
     const handle = createRef<EditorHandle>();
     const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts(null).port} client={bridge} handle={handle} {...props} />);
@@ -1219,6 +1219,21 @@ describe('the box’s helpers: the history line, its search and the paste', () =
   }
   // oldest first: newest first the search reads "notes on deploy", "read the build log", "deploy the docs", "fix the build"
   const PROMPTS = ['fix the build', 'deploy the docs', 'read the build log', 'notes on deploy'];
+
+  // RW6. The defect: a found message sent goes by the stored version of what was typed before it, and gives that back
+  it('sends what a search shows by a stored version of its own, not by one saved while it showed', async () => {
+    const { port, saved } = drafts(null);
+    const went: (SentDraft | null)[] = [];
+    const { handle, search, type, press } = await mounted(PROMPTS, { drafts: port, onSubmit: async () => went.push(sentDraftOf(APP)) > 0 });
+    act(() => handle.current?.insertText('my draft'));
+    await search();
+    await type('deploy');
+    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 3_000 });
+    await press('Enter');
+    await press('Enter');
+    await waitFor(() => expect(went).toHaveLength(1));
+    expect(went[0]!.version).not.toBe(saved[0]!.updatedAt);
+  });
 
   it('searches with Ctrl+R: typing narrows, Ctrl+R and ↑ go older, ↓ newer, the line counts the matches, and Esc puts the draft back without a stop', async () => {
     const onEscape = vi.fn(() => true);

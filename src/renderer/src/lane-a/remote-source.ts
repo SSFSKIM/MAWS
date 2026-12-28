@@ -33,7 +33,7 @@ import { noteServed } from '../sessions/share/served-for'; // Peers, scalpel-1#1
 import { useTranscriptStore } from '../stores/transcript';
 import { PlaneTranscript } from './plane-transcript';
 import { ReadError, type SessionPlane, type SubscriptionMessage, type UnansweredAsk } from './session-plane';
-import { readLaneA, watchLaneA } from './watches';
+import { isKept, readLaneA, watchLaneA } from './watches';
 
 const TRANSCRIPT_KINDS: ReadonlySet<string> = new Set(SUBSCRIPTION_KINDS.filter((kind) => kind !== 'end' && kind !== 'read'));
 const isTranscriptMessage = (message: SessionMessage): message is SubscriptionMessage => TRANSCRIPT_KINDS.has(message.kind);
@@ -45,7 +45,7 @@ export type Unserved = { kind: 'refused' | 'paused'; reason: string };
  * The plane of other machines' terminal sessions, as this page's watches carry it. `unserved`: told why a subscription
  * shows nothing (a subagent's watch refused or paused), and null once the plane delivers.
  */
-export function remotePlane(client: MawsBridge = ipc, hooks: { unserved?(why: Unserved | null): void; presence?(presence: { record?: unknown } | undefined): void } = {}): SessionPlane {
+export function remotePlane(client: MawsBridge = ipc, hooks: { unserved?(why: Unserved | null): void; presence?(presence: { record?: unknown } | undefined): void; served?(): void } = {}): SessionPlane {
   return {
     subscribe(target, listener) {
       const appSessionId = addressOf(target.machine as MachineRef, target.session as AppSessionId);
@@ -59,6 +59,7 @@ export function remotePlane(client: MawsBridge = ipc, hooks: { unserved?(why: Un
             hooks.unserved?.(null);
             for (const message of event.messages) {
               if (isTranscriptMessage(message)) listener.message(message);
+              if (message.kind === 'snapshot' && !isKept(message)) hooks.served?.();
               if (agentId === null && (message.kind === 'snapshot' || message.kind === 'presence')) hooks.presence?.(presenceOf(message)); // X-168
             }
           } else if (event.kind === 'resumed') listener.resumed?.(); // the link is back: nothing lost, no snapshot
@@ -109,10 +110,9 @@ export function remoteTranscriptOf(appSessionId: AppSessionId, client: MawsBridg
   const kept = held.get(appSessionId);
   if (kept) return kept.transcript;
   const target = { machine: machineOf(appSessionId), session: bareOf(appSessionId), agentId: null };
-  const plane = remotePlane(client, { presence: (presence) => transcript.sessionPresence(presence) });
-  const transcript: PlaneTranscript = new PlaneTranscript({ plane, target, sessionKey: appSessionId, store: useTranscriptStore });
   // Peers (scalpel-1#1, its fix check): each snapshot it takes, whatever holds it, was served for the reader now
-  transcript.state.subscribe((state, before) => (state.phase === 'live' && before.phase !== 'live' ? noteServed(appSessionId) : undefined));
+  const plane = remotePlane(client, { presence: (presence) => transcript.sessionPresence(presence), served: () => noteServed(appSessionId) });
+  const transcript: PlaneTranscript = new PlaneTranscript({ plane, target, sessionKey: appSessionId, store: useTranscriptStore });
   held.set(appSessionId, { transcript, holders: 0 });
   return transcript;
 }

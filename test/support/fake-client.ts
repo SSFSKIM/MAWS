@@ -3,7 +3,9 @@
 import { isBridgedEventName } from '../../src/shared/ipc/names';
 import type { CommandName, CommandResult, EventName, EventPayload, MawsBridge, SessionEventsInterest } from '../../src/shared/ipc/schema';
 import type { IpcError } from '../../src/shared/ipc/errors';
+import { bareOf, isAddress, machineOf } from '../../src/shared/machine/address';
 import type { MachineRef } from '../../src/shared/machine/ref';
+import { fakeIntents, type FakeIntents } from './fake-intents';
 import { TEST_MACHINE } from './machine';
 
 export interface FakeClient {
@@ -19,6 +21,7 @@ export interface FakeClient {
   invoked(name: CommandName): unknown[]; // the inputs, in order
   machines(name: CommandName): (MachineRef | undefined)[]; // P5 O6 M4: the machine each invocation's options named, in order
   sessions(name: CommandName): (string | undefined)[]; // P5 O7 M4: the session (or M4c's tab) each invocation's options named, in order
+  intents: FakeIntents; // RW6: main's records of the messages sent, which answer `intent.*` unless the test does
 }
 
 type Heard = (payload: unknown, from: { machine: MachineRef }) => void;
@@ -61,6 +64,11 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
     listeners.get(name)!.add(listener);
     return () => listeners.get(name)!.delete(listener);
   }
+  const event: FakeClient['event'] = (name, payload, machine = TEST_MACHINE) => listeners.get(name)?.forEach((listener) => listener(payload, { machine }));
+  const intents = fakeIntents(
+    (name, input, opts) => (client as unknown as { invoke(name: string, input: unknown, opts: unknown): ReturnType<Parameters<typeof fakeIntents>[0]> }).invoke(name, input, opts),
+    (name, payload) => event(name as EventName, payload),
+  );
   const client = {
     localMachine: TEST_MACHINE,
     // the client's `opts`, or the machine the page's client hands a bridge (installed as `window.maws`)
@@ -74,6 +82,13 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
         const given = auto[name];
         return Promise.resolve({ ok: true, value: typeof given === 'function' ? (given as (i: unknown, m: MachineRef | undefined) => unknown)(input, machine) : given });
       }
+      // RW6: a message goes on as the command it names, to the machine its session is on; from the page's client it names
+      // its session as the window does, and main lowers it
+      const message = name === 'intent.send' && typeof opts === 'string' ? (input as { input: { appSessionId: string } }) : null;
+      const recorded = message !== null && isAddress(message.input.appSessionId)
+        ? intents.answer(name, { ...message, input: { ...message.input, appSessionId: bareOf(message.input.appSessionId) } }, machineOf(message.input.appSessionId))
+        : intents.answer(name, input, opts);
+      if (recorded !== undefined) return recorded as Promise<CommandResult<CommandName>>;
       return new Promise<CommandResult<CommandName>>((resolve) => waiting.set(name, [...(waiting.get(name) ?? []), resolve]));
     },
     on: listen,
@@ -92,7 +107,8 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
     calls,
     reply: (name, value, nth) => answer(name, { ok: true, value } as CommandResult<CommandName>, nth),
     fail: (name, message = 'failed', code = 'internal', issues?: unknown) => answer(name, { ok: false, error: { code, message, ...(issues !== undefined && { issues }) } }),
-    event: (name, payload, machine = TEST_MACHINE) => listeners.get(name)?.forEach((listener) => listener(payload, { machine })),
+    event,
+    intents,
     pending: (name) => waiting.get(name)?.length ?? 0,
     invoked: (name) => inputs.get(name) ?? [],
     machines: (name) => named.get(name) ?? [],

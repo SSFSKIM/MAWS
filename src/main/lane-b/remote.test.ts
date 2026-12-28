@@ -14,11 +14,12 @@ import type { MachineRef } from '@shared/machine/ref';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
 import { record, status } from '../../../test/support/builders';
-import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
+import { deliver, FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
 import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
+import { createKeptSessions } from '../sessions/kept';
 import { startNotifier } from '../attention/notifier';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -37,7 +38,7 @@ const tabsOf = (...apps: string[]) => {
 };
 const permission: SessionEvent = { id: `${APP}:L1:3:0`, sessionId: `eng-${APP}`, at: '2026-10-31T00:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: 'req-1', toolUseId: 'tu-1', toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent;
 
-function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
+function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
   const link = new FakeLink();
   let links: Map<MachineRef, FakeLink> = new Map([[MINI, link]]);
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -58,6 +59,7 @@ function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemote
     },
     othersOf: (machine, session) => machine === MINI && options.others?.includes(session) === true, // board #525
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
+    ...(options.kept && { kept: createKeptSessions({ remote: (m) => links.get(m) ?? null }) }), // RW5
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
     timing: { sendPendingMs: 60_000, ...options.timing },
     log: (line) => void logs.push(line),
@@ -397,7 +399,7 @@ describe('a Stop bound to what the window showed', () => {
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     l.link.onAct = settleWith(STOPPED);
     expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), requires: BOUND }]);
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), atOnce: true, requires: BOUND }]);
   });
 
   it('refuses, nothing sent, a Stop pressed while no turn was open: no turn to bind it to, and never "whatever runs now"', async () => {
@@ -418,12 +420,22 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('refuses a Stop and an answer at once while no channel is there, so the button is there to press again', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.lose();
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('says the same of one that waited for a channel whose endpoint, once reconnected, does not take it: one act, no unbound retry', async () => {
     const l = boundLab();
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
-    l.link.lose(); // no channel current: the act waits under the link's hold, its `requires` judged where it goes
     l.link.onAct = (act) => {
+      l.link.lose(); // its channel drops as it is pressed: the act waits under the link's hold, its `requires` judged where it goes
       l.link.relink(['rl2.executor.machine']); // the next channel's endpoint is older (a rollback)
       act.settle(act.request.requires !== undefined && !l.link.peers.includes(act.request.requires) ? { state: 'refused', reason: 'not-offered' } : STOPPED); // as the act table judges it
     };
@@ -630,6 +642,62 @@ describe('session.events', () => {
 
   // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
   // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
+  // RW5, "Coming back to a session"
+  it('ends the subscription of a session its last tab let go, and gives a tab that comes back what it had before the machine is heard: a launch, continued from its cursor; a transcript, once', async () => {
+    const l = lab({ kept: true });
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    const away = async () => { l.setTabs(); await vi.advanceTimersByTimeAsync(15_000); };
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    const asked = l.cmd('session.open', { appSessionId: APP });
+    sub!.sink.subbed('snapshot', { epoch: 'L1', seq: 3, idx: 0 });
+    sub!.sink.snapshot({ epoch: 'L1', seq: 3, idx: 0 }, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    expect(await asked).toEqual({ ok: true, value: { opened: true } });
+    deliver(sub!, { epoch: 'L1', seq: 4, idx: 0 }, { ...permission, id: `${APP}:L1:4:0`, seq: 4 });
+    await away();
+    expect(l.link.open(), 'its machine is asked for nothing of it, so its host parks').toEqual([]);
+    l.setTabs(APP);
+    expect(await l.cmd('session.open', { appSessionId: APP })).toEqual({ ok: true, value: { opened: true } });
+    expect(l.of('session.opened').at(-1)).toMatchObject({ lastKnown: true, opening: { launchId: 'L1' } });
+    const [again] = l.link.open();
+    expect(again!.request.cursor).toEqual({ epoch: 'L1', seq: 4, idx: 0 });
+
+    again!.sink.ended('unavailable', 'not-running'); // its run is over: the transcript is what there is of it
+    const transcript = { events: [permission], lastSeq: 0, complete: true };
+    l.link.answers.set('session.events', () => ({ ok: true, output: transcript }));
+    const read = () => l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null });
+    const reads = () => l.link.calls.filter((c) => c.name === 'session.events').length;
+    await read();
+    await away();
+    const before = reads();
+    l.setTabs(APP);
+    expect(await read()).toMatchObject({ ok: true, value: transcript });
+    expect(reads()).toBe(before);
+    l.link.open()[0]!.sink.ended('unavailable', 'not-running');
+    await read();
+    expect(reads(), 'what the machine has now').toBe(before + 1);
+  });
+
+  it('gives a session that a send still out kept the lane of as any it comes back to: last known, its old status forgotten', async () => {
+    const l = lab({ kept: true });
+    l.link.peers = [...l.link.peers, 'rl2.ready-mark', 'rl2.light-opening'];
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    sub!.sink.subbed('snapshot', { epoch: 'L1', seq: 3, idx: 0 });
+    sub!.sink.snapshot({ epoch: 'L1', seq: 3, idx: 0 }, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    sub!.sink.ready?.({ epoch: 'L1', seq: 3, idx: 0 }, []);
+    void l.cmd('session.send', { appSessionId: APP, content: 'hi' });
+    await vi.advanceTimersByTimeAsync(0);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(l.link.open()).toEqual([]);
+    l.setTabs(APP);
+    expect(await l.cmd('session.open', { appSessionId: APP })).toEqual({ ok: true, value: { opened: true } });
+    expect(l.of('session.opened').at(-1)).toMatchObject({ lastKnown: true, opening: { launchId: 'L1' } });
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { state: 'last-known', kept: true } });
+    expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
+  });
+
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);
@@ -787,14 +855,6 @@ describe('the checkout and the spawn (M4)', () => {
     expect(Buffer.concat(args.map((a) => Buffer.from(a.files[0].bytes, 'base64'))).equals(bytes)).toBe(true);
     expect(args.map((a) => Buffer.from(a.files[0].bytes, 'base64').length)).toEqual([2 * MiB, 2 * MiB, MiB]);
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
-    // RW6: a message sent as its files land was pressed before they went, so no copy of it follows by itself; a later one is its own press
-    await live(l);
-    l.link.onAct = settleWith({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
-    await l.cmd('session.send', { appSessionId: APP, content: '@spec.pdf' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBe(0);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await l.cmd('session.send', { appSessionId: APP, content: 'and this' });
-    expect(l.link.acts.at(-1)!.request.pressedAt).toBeGreaterThan(0);
   });
 
   it('ends an upload at a part the machine refused, sending no part after it, and runs one upload at a time per session', async () => {
@@ -1772,6 +1832,17 @@ describe('a remote answer to the presented request', () => {
       return { ok: true, output: { event: permission } };
     });
     expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('refuses the answer at once when its channel goes while the request is read, and makes no act on the next one', async () => {
+    const l = await open();
+    l.link.answers.set('session.pendingRequest', () => {
+      l.link.lose();
+      l.link.relink();
+      return { ok: true, output: { event: permission } }; // asked again on the next channel, as the link does
+    });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
     expect(l.link.acts).toEqual([]);
   });
 

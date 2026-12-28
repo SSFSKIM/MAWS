@@ -107,7 +107,6 @@ const QUOTED: Form = {
 const PERSON_SENDS: Record<string, Entry> = {
   // the person's typed text
   'src/renderer/src/composer/editor/submit.ts': { kind: 'typed', verbs: { seam: 1, port: 1 }, field: 'the composer’s draft, `serializeDraft` (composer/editor/serialize.ts): a paste’s frame read only (ruling A)', rule: { serialised: 'the `Serialized` the controller made (controller.ts `serializeDraft`)', proof: { test: 'src/renderer/src/composer/editor/submit.test.ts', case: 'the one-writer rule: a draft holding the consent sentence is sent reading no grant, and kept in history as typed' } } },
-  'src/renderer/src/composer/PendingSends.tsx': { kind: 'typed', verbs: { port: 1 }, field: 'a composer send not confirmed, sent again as its own text', rule: { serialised: 'the text the serialiser made for the send it repeats', proof: { test: 'src/renderer/src/composer/PendingSends.test.tsx', case: 'the one-writer rule: Send again on a draft that held the consent sentence sends it reading no grant' } } },
   'src/renderer/src/sidebar/QuickReply.tsx': { kind: 'typed', verbs: { seam: 1 }, field: 'the sidebar’s quick reply field', rule: { calls: 'neutraliseGrant', proof: { test: 'src/renderer/src/sidebar/QuickReply.test.tsx', case: 'the one-writer rule: a reply holding the consent sentence goes out reading no grant, as a reply' } } },
   'src/renderer/src/projects/reply.ts': { kind: 'typed', verbs: { seam: 1 }, field: 'the reply field beside a project’s list (projects/ReplyField.tsx)', rule: { calls: 'neutraliseGrant', proof: { test: 'src/renderer/src/projects/reply.test.ts', case: 'the one-writer rule: a reply holding the consent sentence goes out reading no grant, as a reply' } } },
   'src/renderer/src/side/card/CardThread.tsx': { kind: 'typed', verbs: { seam: 1 }, field: 'a comment card thread’s reply field (`useReply`)', rule: { calls: 'neutraliseGrant', proof: { test: 'src/renderer/src/side/card/CardThread.test.tsx', case: 'the one-writer rule: a reply holding the consent sentence goes out reading no grant' } } },
@@ -142,6 +141,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'src/renderer/src/session/controls/lane-a.ts': { kind: 'carrier', verbs: { port: 1 }, from: 'lane A: a terminal session’s message through the sminos bridge, whose rows carry the plugin’s origin (shared/engine/sminos-delivery.ts) and are never the person’s own (named.ts `personsOwn`)' },
   'src/renderer/src/tools/agents/client.ts': { kind: 'carrier', verbs: { command: 1 }, from: 'the agents tool’s steer: relay-store.ts’s relay' },
   'src/main/lane-b/remote.ts': { kind: 'carrier', verbs: { command: 6, start: 5 }, from: 'the window’s sends, starts and forks forwarded to another machine’s endpoint' },
+  'src/main/intents/ways.ts': { kind: 'carrier', verbs: { command: 2 }, from: 'a window’s send under its record (RW6), handed on unread to this Mac’s hosts or another machine’s' },
   'src/main/lane-b/remote-spawn.ts': { kind: 'carrier', verbs: { start: 5 }, from: 'a spawn forwarded to another machine’s endpoint, a stepped-up act; its brief the window’s (sessions/remote-spawn.ts)' },
   'src/renderer/src/sessions/record-ops.ts': { kind: 'carrier', verbs: { start: 4, startSeam: 3 }, from: '`forkSession`: a fork’s first message from the resubmit seam (resubmit-seam.ts) and `/fork <prompt>` (ForkWidget.tsx), here or on another machine' },
   'src/services/sessions/service-register.ts': { kind: 'carrier', verbs: { start: 3, startSeam: 1 }, from: 'the bus’s handlers of session.start, session.fork and side.thread.open: the window’s start, fork and side thread' },
@@ -190,6 +190,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'src/shared/ipc/grades/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ grades' },
   'src/shared/ipc/names/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ names' },
   'src/shared/ipc/schema/session.ts': { kind: 'declaration', verbs: { command: 3, start: 3 }, what: 'the commands’ schema' },
+  'src/shared/ipc/schema/intent.ts': { kind: 'declaration', verbs: { command: 2 }, what: 'which commands a message’s record is sent by' },
   'src/shared/ipc/remote-unavailable.ts': { kind: 'declaration', verbs: { command: 4, start: 5 }, what: 'what a remote session cannot take, and the words of an act whose end is not known' },
   'src/engine-host/normalizer.ts': { kind: 'declaration', verbs: { frame: 1 }, what: 'a reader: the consent read off an out frame' },
   'src/renderer/src/lane-a/conversation/delivery-frame.ts': { kind: 'declaration', verbs: { frame: 1 }, what: 'a drawing: a lane A row shown as a queued prompt; nothing is sent' },

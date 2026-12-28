@@ -4,6 +4,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark, type MachineMark } from '../../app/machine-mark';
 import { readable, useWhileShown } from '../../app/shown';
 import { useSessionControls } from '../../session/controls/controls-for';
+import { useRemoteStanding } from '../../lane-b/remote-standing';
 import { listedStateOf } from '../../sessions/listed-state';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useCompactingSince } from '../../stores/compacting';
@@ -42,19 +43,21 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const commands = backgroundRunning(useBackgroundGraph(session)).length > 0;
   const { read, reason } = useTranscriptRead(session);
   const said = useSaidAndDone(session);
+  const kept = useRemoteStanding(session)?.kept ?? null; // RW5: then the record, the listing and the tasks may be as old as the transcript, and nothing says what runs
   const stand = standOf(
     {
       offline: !machine.local && machine.offline,
       // only a live bridge knows the turn and mirrors what waits in it; without one the engine's record or the listing says
-      turn: bridge === 'live' ? (controls?.turn() ?? null) : null,
+      turn: kept === null && bridge === 'live' ? (controls?.turn() ?? null) : null,
       digest,
-      held: record?.held ?? null,
-      listed: record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
+      held: kept === null ? (record?.held ?? null) : null,
+      listed: kept !== null ? null : record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
       asks,
-      work: agents || commands,
+      work: kept === null && (agents || commands),
       compacting,
       read: read === 'read',
       last: said.turn,
+      kept,
     },
     machine.name,
   );

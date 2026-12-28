@@ -7,12 +7,14 @@ import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { disabledWords, type RemoteStanding } from '@shared/ipc/remote-unavailable';
 import { isAddress, machineOf } from '@shared/machine/address';
+import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
+import { keptWords } from '@shared/machine/view-words';
 import { linkPhaseNow, useLinkPhase } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
-import { isOverRl2, useIsOverRl2 } from './remote-session';
+import { isOverRl2, remoteViewOf, useIsOverRl2, useRemoteView } from './remote-session';
 
 const NONE = '' as MachineRef; // an id that names no machine: no roster entry, so the phase reads up
 const machineOfSession = (appSessionId: AppSessionId): MachineRef | null => (isAddress(appSessionId) ? machineOf(appSessionId) : null);
@@ -22,8 +24,14 @@ export function remoteStandingOf(appSessionId: AppSessionId): RemoteStanding | n
   const machine = machineOfSession(appSessionId);
   if (machine === null || !isOverRl2(appSessionId)) return null;
   const entry = useMachines.getState().machines.get(machine);
-  return { machine: machineName(useMachines.getState().machines, machine, ipc.localMachine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null };
+  return withKept({ machine: machineName(useMachines.getState().machines, machine, ipc.localMachine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null }, remoteViewOf(appSessionId));
 }
+
+/** RW5: with why nothing acts on what the tab shows, while that is what was kept of the session. */
+const withKept = (standing: RemoteStanding, view: RemoteView | null): RemoteStanding => {
+  const kept = view === null ? null : keptWords(view, standing.machine, standing.phase === 'up', false);
+  return kept === null ? standing : { ...standing, kept };
+};
 
 /** The same, followed in a render. */
 export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | null {
@@ -33,11 +41,13 @@ export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | 
   const phase = useLinkPhase(machine ?? NONE);
   const listed = useMachines((s) => (machine === null ? undefined : s.machines.get(machine)?.capabilities?.join('\n')));
   const owner = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.owner ?? null)));
-  return useMemo(() => (remote && machine !== null ? { machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner } : null), [remote, machine, name, phase, listed, owner]);
+  const view = useRemoteView(appSessionId);
+  return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner }, view) : null), [remote, machine, name, phase, listed, owner, view]);
 }
 
-/** UC-7.5's sentences for Send and Stop while the machine is offline; null in every other phase, and with no standing. */
+/** UC-7.5's sentences for Send and Stop while the machine is offline, or (RW5) while the tab shows what was kept of the session; null otherwise, and with no standing. */
 export function offlineActs(standing: RemoteStanding | null): { send: string; stop: string } | null {
+  if (standing?.kept !== undefined && standing.phase === 'up') return { send: standing.kept, stop: standing.kept };
   if (standing?.phase !== 'offline') return null;
   return { send: disabledWords('session.send', standing) ?? '', stop: disabledWords('session.interrupt', standing) ?? '' };
 }

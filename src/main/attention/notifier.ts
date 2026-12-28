@@ -120,11 +120,11 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   // the dock's bounce, whose own noClient is ignored: the fallback is reported either way
   const fallBack = (notice: Notice) => { deps.port.focus(null, 'request'); notified(notice, 'fallback'); };
   const focusWindow = () => void deps.port.focus(null, 'bring'); // no client to bring forward: nothing to do
-  const actionFailure = (notice: Notice, error: unknown, reply?: string) => {
+  const actionFailure = (notice: Notice, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     focusWindow();
     deps.navigate({ appSessionId: notice.appSessionId, attentionId: notice.attentionId, source: 'notification' });
-    deps.failure({ appSessionId: notice.appSessionId, attentionId: notice.attentionId, delivery: 'in-app', at: new Date().toISOString(), error: message, ...(reply !== undefined ? { reply } : {}) });
+    deps.failure({ appSessionId: notice.appSessionId, attentionId: notice.attentionId, delivery: 'in-app', at: new Date().toISOString(), error: message });
   };
   // `offer`: what a permission's request was read to offer, once read (`checked`)
   const post = (notice: Notice, offer: NotificationOffer | null = null, checked = false) => {
@@ -176,7 +176,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
         }
         case 'replied':
           if (notice.attentionId !== null || !deps.actions) return;
-          return void deps.actions.reply(notice.appSessionId, event.text).catch((error: unknown) => actionFailure(notice, error, event.text));
+          return void deps.actions.reply(notice.appSessionId, event.text).catch((error: unknown) => actionFailure(notice, error)); // RW6: its words stand in the session
         case 'action': {
           const act = buttons[event.index];
           if (act === undefined || !item || !deps.actions) return;

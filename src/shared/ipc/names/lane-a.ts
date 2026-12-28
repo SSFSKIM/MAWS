@@ -8,5 +8,6 @@ export const commands = [
 
 export const events = ['laneA.changed', 'laneA.plane'] as const;
 
-// UX wave U1a (UC-1): the endpoint's word to its own spine that sminos took an answer; no window sends it
-export const mainOnlyCommands = ['laneA.accepted'] as const;
+// UX wave U1a (UC-1): the endpoint's word to its own spine that sminos took an answer; no window sends it. RW6: main's own
+// question what became of a person's message (src/main/intents/)
+export const mainOnlyCommands = ['laneA.accepted', 'laneA.fate'] as const;

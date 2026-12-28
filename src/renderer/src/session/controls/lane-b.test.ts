@@ -11,7 +11,7 @@ import { expectNoGrantSent, TYPED_CONSENT } from '../../../../../test/support/gr
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { REMOTE_INLINE_MAX_BYTES, REMOTE_TOO_LARGE_WORDS, type RemoteSession } from '@shared/ipc/schema/remote';
-import { resetRemoteLaneBStore, useRemoteLaneB } from '../../lane-b/remote-session';
+import { resetRemoteLaneBStore } from '../../lane-b/remote-session';
 import { ALL_OPEN, remoteSessionState } from '../../lane-b/test-support/remote-session';
 import { ARCHIVED, ENDED } from '../../composer/submit/submit-state';
 import { resetComposerStore } from '../../stores/composer';
@@ -154,7 +154,7 @@ describe('lane B tells an agent through the built-in mod', () => {
 
 // P5 O7 M2: a lane B session on another machine, driven over main's remote lane B adapter. The port is lane B's own, with
 // main's overlay (`remote.session`'s controls) closing what the session there can't take, the channel's image bound
-// checked before anything is sent, and the send counted while it is on its way ("Sending to <machine>…").
+// checked before anything is sent.
 describe('lane B on another machine', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
   const remoteInputs = (client: MawsBridge, state: RemoteSession | null = remoteSessionState(REMOTE)) => ({ appSessionId: REMOTE, client, remote: { state } });
@@ -226,22 +226,6 @@ describe('lane B on another machine', () => {
     useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { process: 'starting' }) }, OTHER_MACHINE);
     expect(await port.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
     expect(fake.invoked('session.interrupt')).toEqual([]);
-  });
-
-  // RW6: main names an act it could not answer for in its bound; a caller that says nothing of the wait waits it out
-  it('answers a send main is still asking about at its end alone, unless its caller asks to hear', async () => {
-    remoteRecord();
-    const fake = fakeClient();
-    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
-    const heard: string[] = [];
-    const settled: unknown[] = [];
-    for (const checking of [undefined, (words: string) => void heard.push(words)]) void port.send('hello', { origin: 'reply', ...(checking && { checking }) }).then((sent) => settled.push(sent.disposition), (error: Error) => settled.push(error.message));
-    for (const pending of ['one', 'two']) await fake.fail('session.send', 'Checking whether mini got this…', 'timeout', { pending });
-    expect([heard, settled]).toEqual([['Checking whether mini got this…'], []]);
-    expect(fake.invoked('remote.outcome')).toEqual([{ act: 'one' }, { act: 'two' }]);
-    await fake.reply('remote.outcome', { ok: true, value: { disposition: 'sent', queueId: 'q1', messageUuid: UUID } });
-    await fake.reply('remote.outcome', { ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never got it', issues: { refusal: 'not-sent' } } });
-    expect(settled).toEqual(['sent', 'Not sent: mini never got it']);
   });
 
   it('sends to a released session with one invocation, leaving the resume to main', async () => {
@@ -318,23 +302,6 @@ describe('lane B on another machine', () => {
     expect(await port.send(image(2 * 1024 * 1024), { origin: 'composer' })).toMatchObject({ disposition: 'sent' });
     expect(await port.send(image(REMOTE_INLINE_MAX_BYTES), { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: REMOTE_TOO_LARGE_WORDS });
     expect(fake.invoked('session.send')).toHaveLength(1);
-  });
-
-  it('counts a send while it is on its way, and stops counting at its answer or its error', async () => {
-    useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE) }, OTHER_MACHINE);
-    const fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } });
-    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
-    const sent = port.send('hello', { origin: 'composer' });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(useRemoteLaneB.getState().sending.get(REMOTE)).toBe(1);
-    await fake.reply('session.send', { disposition: 'sent', queueId: 'q1', messageUuid: UUID });
-    await sent;
-    expect(useRemoteLaneB.getState().sending.has(REMOTE)).toBe(false);
-    const failed = port.send('again', { origin: 'composer' }).catch((error: unknown) => error);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await fake.fail('session.send', 'Not sent: mini is offline', 'host_unavailable');
-    expect(await failed).toMatchObject({ message: 'Not sent: mini is offline' }); // main's words, which the composer shows with Send again
-    expect(useRemoteLaneB.getState().sending.has(REMOTE)).toBe(false);
   });
 });
 

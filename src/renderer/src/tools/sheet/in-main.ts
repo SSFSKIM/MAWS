@@ -4,10 +4,9 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { bareOf } from '@shared/machine/address';
-import { cardSession, splitFloat } from '../../shell/floating';
+import { splitFloat } from '../../shell/floating';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
-import { markTranscriptCarry } from '../../transcript/view/scroll-carry';
 import { isAway, onScreen, sheetOwner, sheetsInMain } from './owner';
 import { copiedOf } from './stored';
 
@@ -29,7 +28,6 @@ export function dropAsk(appSessionId: AppSessionId): void {
 function reveal(appSessionId: AppSessionId): void {
   const layout = useLayout.getState();
   if (onScreen(layout, appSessionId)) return;
-  if (cardSession(layout) === appSessionId) markTranscriptCarry(appSessionId); // drawn by the floating chat, or closed to its bar
   layout.goToChat(appSessionId);
   if (splitFloat(useLayout.getState().main)?.appSessionId === appSessionId) layout.dockSplit();
 }

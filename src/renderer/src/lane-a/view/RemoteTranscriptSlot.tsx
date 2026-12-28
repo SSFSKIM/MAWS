@@ -17,6 +17,7 @@ import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
 import { actsOf, LIVE_LINE_ALONE, peerActions, PeerWaiting, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer; scalpel-1#1: PeerWaiting
+import { useRemoteView } from '../../lane-b/remote-session'; // RW5
 import { useRemoteTranscript } from '../remote-source';
 import { useLaneAStreaming } from '../stream/use-overlay';
 import { drawnRows } from './drawn-rows';
@@ -48,7 +49,8 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const served = useServedNow(appSessionId); // Peers, scalpel-1#1
   useAgentLookup(storeKey, appSessionId);
   const controls = useSessionControls(appSessionId);
-  const atRest = turnAtRest(controls?.turn());
+  const kept = useRemoteView(appSessionId)?.kept === true; // RW5, as in TranscriptSlot
+  const atRest = kept || turnAtRest(controls?.turn());
   const filesGap = controls?.capability('rewind-files') ?? null;
   const filesReason = filesGap !== null && !filesGap.available ? filesGap.reason : null;
   const rewind = useMemo(() => (mount === undefined ? { ...ipcRewind(appSessionId), unavailable: filesReason } : undefined), [appSessionId, filesReason, mount]); // Peers M3: none in a peer's mount

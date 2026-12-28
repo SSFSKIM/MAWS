@@ -59,7 +59,6 @@ export const STATUS = {
   send: 'Send',
   sent: 'Sent',
   queued: 'Queued',
-  unsure: 'It may already have arrived. Open the session to see before you send it again.',
   notSent: 'The reply was not sent',
   noReply: (held: string, waits: boolean) => `${held}. ${waits ? 'Answer it' : 'Reply'} there, or open it to take it over.`,
 } as const;

@@ -8,17 +8,17 @@ const MINI = 'MiniMachineRef00000000' as MachineRef;
 const nav = (n: number) => ({ appSessionId: `app-${n}` as AppSessionId, attentionId: `att-${n}` as AttentionId, source: 'notification' as const });
 
 describe('navigation relay (attention.pendingNavigate)', () => {
-  it('retains every failed action until a page subscribes, including its unsent reply', () => {
+  it('retains every failed action until a page subscribes', () => {
     const emit = vi.fn();
     const relay = createNavigationRelay(emit);
-    const failure = { appSessionId: nav(1).appSessionId, attentionId: null, delivery: 'in-app' as const, at: '2026-10-23T00:00:00Z', error: 'Session unavailable', reply: 'Keep this reply' };
+    const failure = { appSessionId: nav(1).appSessionId, attentionId: null, delivery: 'in-app' as const, at: '2026-10-23T00:00:00Z', error: 'Session unavailable' };
     relay.failure(failure);
-    relay.failure({ ...failure, reply: 'And this one' });
+    relay.failure({ ...failure, error: 'And another' });
     expect(emit).not.toHaveBeenCalled();
     relay.take(); // subscribe-then-snapshot announces the page
     expect(emit.mock.calls).toEqual([
       ['attention.notified', failure],
-      ['attention.notified', { ...failure, reply: 'And this one' }],
+      ['attention.notified', { ...failure, error: 'And another' }],
     ]);
     relay.take();
     expect(emit).toHaveBeenCalledTimes(2);

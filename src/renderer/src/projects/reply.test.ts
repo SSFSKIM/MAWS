@@ -3,9 +3,9 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { expectNoGrantSent, TYPED_CONSENT } from '../../../../test/support/grant-readers';
-import { clearReplies, sendReply, useReply, writeReply } from './reply';
+import { clearReplies, putBackReply, sendReply, useReply, writeReply } from './reply';
 
-interface Answer { disposition: 'sent' | 'queued' | 'refused' | 'unconfirmed'; started: false; reason?: string; pendingKey?: { writer: string; seq: number } }
+interface Answer { disposition: 'sent' | 'queued' | 'refused' | 'unconfirmed'; started: false; reason?: string; intent?: string }
 const sendToSession = vi.hoisted(() => vi.fn<(id: unknown, content: unknown, options: unknown) => Promise<Answer>>());
 vi.mock('../session/controls/controls-for', () => ({ sendToSession }));
 
@@ -52,18 +52,31 @@ describe('the reply beside a project’s list', () => {
     expect(reply()).toEqual({ value: 'two', sending: false, told: { as: 'said', text: 'Queued' } });
   });
 
-  it('keeps words whose arrival nothing will confirm, and says that they may have arrived', async () => {
+  // RW6: past 300 ms the words are their line's, under the field
+  it('lets words go whose end is not known yet, and calls them neither sent nor queued', async () => {
     writeReply(A, 'Use the second one');
-    sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false });
-    await act(() => sendReply(A));
-    expect(reply()).toMatchObject({ value: 'Use the second one', told: { as: 'unsure' } });
-    expect(reply().told!.text).toContain('may already have arrived');
-  });
-
-  it('hands words with a delivery to follow to the list that follows it, and calls them neither sent nor queued', async () => {
-    writeReply(A, 'Use the second one');
-    sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false, pendingKey: { writer: 'w', seq: 1 } });
+    sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false, intent: 'i-1' });
     await act(() => sendReply(A));
     expect(reply()).toEqual({ value: '', sending: false, told: null });
+  });
+
+  // the defect: the words taken back while the next one goes are swept away with it, or it stays in the field, sent
+  it('takes out of the field what it sent alone, and not what came back meanwhile', async () => {
+    let answer!: (value: Answer) => void;
+    sendToSession.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    writeReply(A, 'the next');
+    const out = sendReply(A);
+    act(() => putBackReply(A, 'taken back'));
+    await act(async () => {
+      answer({ disposition: 'sent', started: false });
+      await out;
+    });
+    expect(reply().value).toBe('taken back');
+  });
+
+  it('puts words taken back from their line before what was typed since', () => {
+    writeReply(A, 'and this');
+    act(() => putBackReply(A, 'Use the second one'));
+    expect(reply().value).toBe('Use the second one\nand this');
   });
 });

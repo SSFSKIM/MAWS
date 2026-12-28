@@ -6,7 +6,7 @@
 import { refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, LaneADelivery, LaneALink } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
-import { cantOpenWords, endedWords, isStopped } from '@shared/machine/view-words';
+import { cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -35,6 +35,10 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
       return 'the request is no longer pending';
     case 'digest-mismatch':
       return 'the request changed since it was shown; nothing was decided';
+    case 'moving':
+      return 'the session is on its way to another machine, or there already; nothing was given to it here';
+    case 'moved':
+      return 'the session has moved; nothing was given to it here';
     case 'refused-delivery':
       return 'the session refused the message';
     case 'duplicate':
@@ -84,7 +88,8 @@ export function sendFate(outcome: ActOutcome, machine: string): Pick<LaneADelive
     if (result?.entered === true) return { state: 'entered', ...(typeof result.uuid === 'string' && { uuid: result.uuid }) };
     return { state: 'unconfirmed', code: 'handed-over' };
   }
-  if (outcome.state === 'unknown') return { state: 'unconfirmed', reason: `${machine} can’t say whether this arrived` };
+  // `closed`: this app's link ended, no word of the machine's: the next link asks (src/main/intents/)
+  if (outcome.state === 'unknown') return { state: 'unconfirmed', ...(outcome.reason === 'closed' && { code: 'closed' }), reason: `${machine} can’t say whether this arrived` };
   if (outcome.state === 'not-sent') return { state: 'refused', reason: `${machine} never got it`, code: 'not-sent' };
   const control = controlOf(outcome, machine, 'send') as Extract<ControlResult, { state: 'refused' }>;
   return { state: 'refused', reason: control.message, code: control.code };
@@ -103,5 +108,6 @@ export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | '
   else if (caps.clientClass === 'web-cards') reason = 'this device answers cards only';
   else if (view?.reason === 'access') reason = cantOpenWords(link.name);
   else if (view !== null && (isStopped(view) || view.reason === 'not-running')) reason = endedWords(view, link.name);
+  else if (view !== null) reason = keptWords(view, link.name, true, false); // RW5
   return { state, refusal, carrier: link.carrier(), member: caps?.member ?? null, clientClass: caps?.clientClass ?? null, rights: [...(caps?.machine.grades ?? [])], reason };
 }

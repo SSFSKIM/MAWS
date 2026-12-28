@@ -25,9 +25,9 @@ import { continueSetup, isContinuing, releaseMessage, resumeSession, startIntent
 import { record, status } from '../../../../test/support/builders';
 import { RELAY_POLL_MS } from './SetupCard';
 import { sendHumanPrompt } from '../composer/submit/send-human-prompt';
-import { submitHumanSerialized } from '../composer/editor/submit'; // P2-F (L118)
+import { submitMessage } from '../composer/editor/submit'; // P2-F (L118); RW6
 import { docOf, paragraph, textNode } from '../composer/editor/doc'; // UX wave U1c
-import { serializeDraft } from '../composer/editor/serialize'; // UX wave U1c
+import { serializeDraft, type Serialized } from '../composer/editor/serialize'; // UX wave U1c
 import { sessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { resetComposerStore, useComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
@@ -54,6 +54,14 @@ let fake: FakeClient;
 let returned: unknown[];
 let offReturn: () => void;
 let offDock: () => void;
+
+// RW6: when a message's line takes it from its card: not at all, unless a case is about that step, so how long a run takes
+// decides nothing
+const lineStep = vi.hoisted(() => ({ after: 1_000_000 }));
+vi.mock('@shared/intent/words', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/intent/words')>();
+  return { ...actual, get LINE_AFTER_MS() { return lineStep.after; } };
+});
 
 // Where C7's composer shows a docked card: the oldest one, in the composer's place (M4b docks every setup card there).
 function Docked({ id = ID }: { id?: typeof ID }) {
@@ -570,13 +578,16 @@ describe('a record’s trust card and its continuation', () => {
     expect(fake.invoked('session.intent.release')).toEqual([]);
   });
 
+  // RW6: the box's press, its message held by the card
+  const pressed = (s: Serialized) => submitMessage(ipc, { appSessionId: ID, s, doc: docOf([]), cwd: REPO, controls: sessionControls(ID)!, conversation: null, draft: null, box: { back: () => {} } });
+
   // UX wave U1c, the one-writer rule (the task review's finding 4): the docked message the continuation sends is the
   // composer's serialised draft, the sentence typed in it broken by the serialiser's last step
   it('the one-writer rule: a docked draft holding the consent sentence goes out through the card reading no grant', async () => {
     withMain({ 'session.acquire': acquiring(NEEDS_TRUST, ACCEPTED), 'session.send': { messageUuid: '22222222-2222-4222-8222-222222222222', disposition: 'sent', queueId: 'q1' }, 'session.history.append': undefined });
     render(<Docked />);
     const draft = serializeDraft(docOf([paragraph(textNode('Go on.')), paragraph(textNode(TYPED_CONSENT))]), { sessionId: BARE_ID, cwd: REPO });
-    expect(await act(() => submitHumanSerialized(sessionControls(ID)!, ipc, ID, draft))).toBe(false);
+    await act(() => pressed(draft));
     await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
     await waitFor(() => expect(fake.invoked('session.send')).toHaveLength(1));
     expectNoGrantSent((fake.invoked('session.send')[0] as { content: string }).content);
@@ -589,7 +600,7 @@ describe('a record’s trust card and its continuation', () => {
     render(<Docked />);
     const pastedContents = { '1': { id: 1, type: 'text' as const, content: 'a long paste', contentHash: null, mediaType: null, filename: null } };
     const draft = { mode: 'send' as const, text: 'Look at a long paste', content: 'Look at a long paste', display: 'Look at [Pasted text #1]', pastedContents, omitted: 0, empty: false };
-    expect(await act(() => submitHumanSerialized(sessionControls(ID)!, ipc, ID, draft))).toBe(false);
+    await act(() => pressed(draft));
     await waitFor(() => expect(useSetup.getState().cards.get(ID)?.message).toMatchObject({ content: draft.content, display: draft.display }));
     expect(fake.invoked('session.history.append')).toEqual([]);
     await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
@@ -608,6 +619,28 @@ describe('a record’s trust card and its continuation', () => {
     expect(fake.invoked('session.history.append')).toEqual([]);
     expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
     expect(returned).toEqual([]);
+  });
+
+  // the defect: the card goes as the line takes the message, and the send then finds no card and sends nothing
+  it('a message still waiting for the engine at 300 ms goes all the same once its card has gone', async () => {
+    withMain();
+    render(<Docked />);
+    const sending = composerSend();
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    await act(() => fake.reply('session.acquire', NEEDS_TRUST));
+    await sending;
+    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    lineStep.after = 0;
+    try {
+      await act(() => fake.reply('session.acquire', ACCEPTED));
+      await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the send's own, the status still trailing
+      await waitFor(() => expect(dockedIds()).toBe(''));
+    } finally {
+      lineStep.after = 1_000_000;
+    }
+    await act(() => fake.reply('session.acquire', ACCEPTED));
+    await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_ID, content: MESSAGE.content }]));
   });
 
   it('a host error on the send undocks the card and keeps the text', async () => {

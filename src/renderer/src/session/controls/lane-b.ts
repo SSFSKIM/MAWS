@@ -7,8 +7,7 @@
 // another machine takes this port too, its commands reaching that machine through main's remote lane B adapter, with
 // `remote`: main's overlay (`remote.session`'s controls) closes what the session there can't take with main's reason, and
 // every control while one reason closes them all; a send is refused before it goes when its content would not fit the
-// channel (an image past the bound waits for M4's uploads), and is counted while on its way, for the composer's
-// "Sending to <machine>…". Main resumes a released session there for the act itself, under the act's one bound (A4), so
+// channel (an image past the bound waits for M4's uploads). Main resumes a released session there for the act itself, under the act's one bound (A4), so
 // nothing here acquires first: a send is one invocation, and a chip changes with no acquisition.
 // UX wave U1a §F: a plan answer that names a mode is carried only for a session on this Mac whose engine host has this
 // build's wire (`hostAppliesPlanMode`, read from main's `host.status` when asked): another build's host would drop the key
@@ -38,7 +37,6 @@ import { sendHumanPrompt, sendWithoutAcquiring } from '../../composer/submit/sen
 import { ENDED, REATTACHING, reattaching, STARTING } from '../../composer/submit/submit-state';
 import { availabilityIn, availabilityRefusal } from '../../sessions/availability';
 import { untilKnown } from '../../lane-b/late-outcome'; // RW6
-import { beginRemoteSend } from '../../lane-b/remote-session'; // P5 O7 M2
 import { READER } from '../../sessions/share/copy'; // board 525
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader'; // board 525
 import { hostAppliesPlanMode, namesPlanMode, PLAN_MODE_OTHER_HOST } from '@shared/sessions/plan-next-mode';
@@ -193,7 +191,6 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     const sendable = capability('send');
     if (!sendable.available) return { disposition: 'refused' as const, started: false, reason: sendable.reason };
     if (pastChannel(content)) return { disposition: 'refused' as const, started: false, reason: REMOTE_TOO_LARGE_WORDS };
-    const sent = beginRemoteSend(appSessionId);
     try {
       return await sendWithoutAcquiring(appSessionId, content, options, client); // one invocation: main resumes and sends under one bound
     } catch (error) {
@@ -201,8 +198,6 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       // but only for plain words (Converse): a slash command is graded Manage, so its refusal says nothing of Converse
       if (refusalOf(error) === 'grade' && !hasSlashText(content) && learnReaderGrade(appSessionId, 'view')) return { disposition: 'refused' as const, started: false, reason: READER.notSent(whomToAsk(appSessionId)) };
       throw error;
-    } finally {
-      sent();
     }
   };
   // P5 O7 M2: the chips of a session on another machine: changed with no acquisition (main resumes it for the change),

@@ -135,6 +135,8 @@ function fakeMain({ onAnnounce }: { onAnnounce?: (send: (name: string, payload: 
       // board ticket 934: the SSH add store's first reads at connect (no run, no machine added over SSH)
       case 'ssh.add.status':
         return null;
+      case 'intent.list': // RW6: no message on its way
+        return { intents: [] };
       case 'ssh.links':
         return { links: [] };
       // the attention sidebar: the triage store's first reads at connect (nothing put away, no folder gone)

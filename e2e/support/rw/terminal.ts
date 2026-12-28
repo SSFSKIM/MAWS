@@ -235,7 +235,7 @@ async function enter(n:Native,s:Target,lose:boolean) {
     await page.keyboard.press('Enter');
     o.mark('callback');
     const feedback = async (page:Page) => {
-      const response = main(page).locator('[aria-label="Sending"],[data-pending-send]').first();
+      const response = main(page).locator('[data-intent]').first();
       await expect.poll(async () => (await response.isVisible()) || (await composer(page).textContent()) === '',
         {timeout:lose ? 1400 : 60_000,intervals:[5,10,20]}).toBe(true);
       await painted(await response.isVisible() ? response : composer(page));
@@ -256,7 +256,7 @@ async function enter(n:Native,s:Target,lose:boolean) {
         claims=await collect!();
         page=(await n.restart()).page;
         if (!n.route) exited=old.exitCode!==null || old.signalCode!==null;
-        const recovery=main(page).getByText(/checking delivery|recovering|delivery unknown|not confirmed/i).first();
+        const recovery=main(page).getByText(/checking whether|can’t say whether/i).first();
         if (await seen && await recovery.isVisible()) {
           await painted(recovery);
           o.mark('recovering');
@@ -769,15 +769,18 @@ async function safety(n:Native,s:Target,kind:string) {
       await n.restart();
       await restore;
       await interactive(n.app.page,s);
-      if (!(await composer(n.app.page).textContent())?.includes(text(n.ordinal,0))) o.violate('lost-draft');
+      // the words are the box's or their line's, never nowhere
+      const line = main(n.app.page).locator('[data-intent]').filter({hasText:text(n.ordinal,0)});
+      const lined = await line.count()===1;
+      if (!lined && !(await composer(n.app.page).textContent())?.includes(text(n.ordinal,0))) o.violate('lost-draft');
       else {
-        await painted(composer(n.app.page));
+        await painted(lined ? line : composer(n.app.page));
         o.mark('feedback');
         o.mark('draft');
       }
     }
     const pending = await state(n,s);
-    const screen = main(n.app.page).locator('[data-pending-send]');
+    const screen = main(n.app.page).locator('[data-intent][data-stands="ready"],[data-intent][data-stands="out"],[data-intent][data-stands="taken"]');
     if ((!revoked && !pending) || pending?.acts?.length || pending?.deliveries.length || await screen.count() || await sends(n,s)) o.violate('replay');
     else if (!o.nextMark) o.effect(n.cell.scene.effect,0);
   }, n.diagnostics);

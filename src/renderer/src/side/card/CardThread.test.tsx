@@ -233,7 +233,7 @@ describe('Reply through the human send seam', () => {
     await userEvent.click(within(card()!).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(replyField().value).toBe(''));
     expect(card()!.querySelector('[role="alert"]')).toBeNull();
-    expect(seam.mock.calls.map(([id, content, options]) => [id, content, options])).toEqual(Array(3).fill([child, 'Again', { origin: 'comment' }]));
+    expect(seam.mock.calls.map(([id, content, options]) => [id, content, options])).toEqual(Array(3).fill([child, 'Again', expect.objectContaining({ origin: 'comment' })]));
   });
 
   it('a refusal while the thread’s engine exited without a budget release also offers the Side pane, where Resume is', async () => {

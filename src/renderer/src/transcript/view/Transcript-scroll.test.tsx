@@ -4,7 +4,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
-import { scrollSignature, type TranscriptScroll } from './scroll-carry';
+import { RETURN_MS, type TranscriptScroll } from './scroll-carry';
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
@@ -812,11 +812,131 @@ describe('the rows a list mounts as it opens', () => {
   it('at a carried place: the rows there alone, the place kept', () => {
     layout();
     const changed = vi.fn();
-    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, offset: 0, signature: scrollSignature(rows), anchor: 'row-100' }) });
+    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, anchor: 'row-100', within: 0 }) });
     expect(mounted()).toContain(100);
     expect(Math.min(...drawn)).toBeGreaterThan(85);
     expect(Math.max(...drawn)).toBeLessThan(130);
     expect(changed.mock.calls).toEqual([[false]]);
+  });
+
+  // RW5: a list drawn from what was kept has rows added and taken away around the reader's in the frames after it mounts
+  it('at a carried place: the reader’s own row is kept there though a row above it goes just after', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    const frame = () => act(() => { for (const step of frames.splice(0)) step(); });
+    layout();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]');
+      return { top: row === null || scroller === null ? 0 : Number.parseFloat(row.style.top) - scroller.scrollTop } as DOMRect;
+    });
+    const { draw } = open(rows, { takeCarried: () => ({ following: false, anchor: 'row-100', within: 51 }) });
+    draw(rows.slice(1));
+    for (let i = 0; i < 4; i += 1) frame();
+    expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(-51);
+  });
+
+  // RW5: a session read anew draws its newest rows first, and the row the reader left is among what comes above them
+  it('goes to a carried place once its row comes, unless the reader or a command moved first, and leaves with it while it waits', () => {
+    layout();
+    const [returning, leave] = [vi.fn(), vi.fn()];
+    const handle = createRef<TranscriptListHandle>();
+    const props = { handle, onReturning: returning, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'row-100', within: 7 }) };
+    const newest = rows.slice(150);
+    const first = open(newest, props);
+    expect(mounted()).toContain(199);
+    first.draw(rows.slice(120));
+    expect(returning.mock.calls).toEqual([[true], [true]]);
+    first.unmount();
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-100', within: 7 });
+    returning.mockClear();
+    const second = open(newest, props);
+    second.draw(rows);
+    fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); // the browser's report of it
+    expect(mounted()).toContain(100);
+    expect(handle.current!.following).toBe(false);
+    second.unmount();
+    const third = open(newest, props);
+    act(() => handle.current!.scrollToEnd());
+    third.draw(rows);
+    expect(mounted()).toContain(199);
+    expect(returning.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
+  it('goes back to the reader’s row where the session was read again without it, but not once its time is over', () => {
+    layout();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    const scrolledTo = () => { fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); return mounted(); };
+    const returning = vi.fn();
+    const { draw } = open(rows, { onReturning: returning, takeCarried: () => ({ following: false, anchor: 'row-100', within: 0 }) });
+    draw(rows.slice(150));
+    expect(returning.mock.lastCall).toEqual([true]);
+    draw(rows);
+    expect(scrolledTo()).toContain(100);
+    draw(rows.slice(150));
+    now.mockReturnValue(1_000 + RETURN_MS);
+    draw(rows);
+    expect(document.querySelector('[data-transcript-scroller]')!.scrollTop).not.toBe(100 * ROW);
+    expect(returning.mock.lastCall).toEqual([false]);
+  });
+
+  it('brings a reader back whose rows on screen went for a while, with all above what the session missed', () => {
+    layout();
+    const returning = vi.fn();
+    const { draw } = open(rows, { estimate: () => ROW, onReturning: returning });
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    fireEvent.wheel(scroller, { deltaY: -1 });
+    act(() => scroller.scrollTo({ top: 100 * ROW + 30 }));
+    fireEvent.scroll(scroller);
+    draw(rows.slice(180).map((row) => ({ ...row, id: `new-${row.id}` })) as Row[]); // all of it new to the reader
+    expect(returning.mock.lastCall).toEqual([true]);
+    draw(rows);
+    expect(scroller.scrollTop).toBe(100 * ROW + 30);
+    draw(rows.filter((_, i) => i < 90 || i > 110)); // work folded about the reader: nothing older is read for it
+    expect(returning.mock.lastCall).toEqual([false]);
+  });
+
+  // the frames in between are what each of these is about: a hold of before, a place of before, a time that ran out
+  it('goes back to the row through a moment without rows and after a quiet while, and never past the reader’s next move', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    const frame = () => act(() => { for (const step of frames.splice(0)) step(); });
+    layout();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return new DOMRect(0, row === null ? 0 : Number.parseFloat(row.style.top) - document.querySelector('[data-transcript-scroller]')!.scrollTop, 0, 0);
+    });
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    const handle = createRef<TranscriptListHandle>();
+    const { draw } = open(rows, { handle, estimate: () => ROW, takeCarried: () => ({ following: false, anchor: 'row-100', within: 30 }) });
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    fireEvent.scroll(scroller);
+    const there = 100 * ROW + 30;
+    draw([]);
+    expect(handle.current!.returning).toBe(true);
+    draw(rows);
+    expect(scroller.scrollTop).toBe(there);
+    fireEvent.scroll(scroller);
+    now.mockReturnValue(1_000 + 2 * RETURN_MS); // read in quiet
+    draw(rows.slice(180));
+    draw(rows);
+    expect(scroller.scrollTop).toBe(there);
+    act(() => handle.current!.scrollToEnd());
+    const end = scroller.scrollTop;
+    draw(rows.slice(180));
+    draw(rows);
+    for (let i = 0; i < 3; i += 1) frame();
+    expect(scroller.scrollTop).toBe(end);
+    expect(handle.current!.following).toBe(true);
+  });
+
+  it('leaves with a row that a session read anew has under the same id, where one is in view', () => {
+    layout();
+    const leave = vi.fn();
+    const named = rows.map((row, i) => (i % 2 === 0 ? { ...row, id: `time:row-${i}` } : row)) as Row[];
+    const { unmount } = open(named, { estimate: () => ROW, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'time:row-100', within: 20 }) });
+    unmount();
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-101', within: 20 - 120 });
   });
 
   it('a list that lost its rows while the reader had left the end does not open at the end', () => {

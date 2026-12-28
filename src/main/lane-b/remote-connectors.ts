@@ -41,7 +41,8 @@ export const MACHINE_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['co
 const LEASES: ReadonlySet<CommandName> = new Set<CommandName>(LEASE_COMMANDS);
 
 /** Options of the adapter's `machine` act (./remote.ts). */
-export type MachineActOptions = { oneChannel?: true; answerMs?: number; onHandle?(handle: ActHandle): void };
+/** `sendBy` (RW6): when no copy goes any more, where that is before its bound. */
+export type MachineActOptions = { oneChannel?: true; answerMs?: number; sendBy?: number; onHandle?(handle: ActHandle): void };
 
 export interface RemoteConnectorsDeps {
   remote(machine: MachineRef): RemoteLink | null;

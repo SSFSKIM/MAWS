@@ -108,6 +108,8 @@ Sminos changes come before the MAWS part that relies on them, behind a capabilit
 ## Progress
 
 - 2026-12-27: delivery 1 built, in sminos 1.146.0 and in MAWS ([report](2026-12-27-rw6-true-report.md)). Two of its suspected faults turned out not to exist: a second answer to a request, and two windows of one Mac on one draft.
+- 2026-12-28: delivery 2 built, in sminos 1.150.0 and in MAWS ([report](2026-12-27-rw6-states-report.md)). Nothing reads it yet.
+- 2026-12-28: delivery 3 built, in sminos 1.149.0 and in MAWS ([report](2026-12-27-rw6-intent-report.md)): one record for each message, for this Mac's sessions too, and one line on screen. The short grace covers a press while the link still reads up, about 2 s after a loss; under "Reconnecting to X…" a Send comes back at once.
 
 ## Open questions
 

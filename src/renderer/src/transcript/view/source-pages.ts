@@ -3,7 +3,7 @@
 // rules, lifted as they are — a page asked when the reader reaches the top, while what is drawn does not fill the pane,
 // and again after a page that drew nothing new (`useOlderPages`), and the reader's place kept through each
 // (`useKeepPlaceThroughOlderRows`). A source without pages (a live session, a replay, a plane transcript) asks none.
-import { useCallback, useMemo, useRef, useLayoutEffect, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useLayoutEffect, type RefObject } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { useKeepPlaceThroughOlderRows } from '../../lane-a/view/keep-place';
@@ -12,6 +12,7 @@ import type { Row } from '../model/rows';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import type { TranscriptListHandle } from './Transcript';
 import type { FindPages } from './find/controller';
+import { RETURN_MS } from './scroll-carry';
 
 export const NO_PAGES: OlderPages = {
   state: createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 })),
@@ -39,6 +40,28 @@ export function useSourcePages(source: TranscriptSource, storeKey: string, list:
   useKeepPlaceThroughOlderRows(list, rows, state.loadingOlder, indexOf);
   useOlderPages(controller, list, viewOf(state), atRest);
   return { state, retry: controller.loadOlder, pager: pages === NO_PAGES ? null : controller };
+}
+
+/** RW5: what is older is read a step at a time while the list waits for the row the reader left (`returning`); a frame after each, by which the list has looked. */
+export function useReadBack(pager: FindPages | null, returning: boolean): void {
+  useEffect(() => {
+    if (!returning || pager === null) return;
+    const until = performance.now() + RETURN_MS;
+    let frame = 0;
+    const next = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const { more, loadingOlder, olderFailed } = pager.state.getState();
+        if (more && !loadingOlder && olderFailed === null && performance.now() < until) pager.loadOlder();
+      });
+    };
+    const off = pager.state.subscribe?.(next);
+    next();
+    return () => {
+      cancelAnimationFrame(frame);
+      off?.();
+    };
+  }, [pager, returning]);
 }
 
 /** Whether the source has earlier messages it has not read: the first row drawn is then not the conversation's first. */

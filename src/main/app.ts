@@ -90,7 +90,7 @@ import { openRemoteQuestions } from './attention/remote-questions'; // the quest
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
 import { ModDrawings } from './layout/mod-drawings';
-import { askToQuit, installQuitGuard } from './lifecycle/quit-guard';
+import { askToLoseWords, askToQuit, installQuitGuard, WORDS_CALM_MS } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
 import { electronClientPort } from './client/electron-port'; // P5 O1 M3
@@ -101,6 +101,7 @@ import { pickFiles } from './files/pick';
 import { APP_PAGE_ONLY, appPageOnly, isAppPage, openChosenFile, OPENS_FROM_APP_PAGE_ONLY, openFromAppPageOnly } from './files/open-file'; // UX wave U6e; U6f's frame's open
 import { createOpenIn } from './open-in/open-in'; // UX wave U6b-4a
 import { onEmitted } from './ipc/events';
+import { recordActs, startIntents } from './intents'; // RW6
 import { claudeConfigDir } from '@shared/engine/config-dir';
 import { ClaudeUsageReader, claudeUsageDir } from './usage/claude-usage-reader';
 // C7 end
@@ -117,6 +118,7 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
+import { createKeptSessions } from './sessions/kept'; // RW5
 import { createStatedSessions } from './sessions/stated';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
 import { createOnScreen, type WindowFocus } from './sessions/on-screen'; // perf-under-load M12, M14
@@ -519,8 +521,23 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O9 M9: `laneA.*` for a machine O7's link reaches is remote lane A's (src/main/lane-a/remote.ts), over that link;
   // every other command for another machine, and `laneA.*` for a socket-linked profile, goes to the manager. It writes
   // no file, so it runs in a run that doesn't hold spine.lock too.
+  // RW6: a Stop's and an answer's record, in the book of what a person sent (made below, over the spine's view)
+  const recordAct = recordActs(() => intents);
   const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
-  const remoteLaneA = createRemoteLaneA({ local, stated, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  // RW5: what is kept of other machines' sessions no window has open, app and terminal alike, in one bound (src/main/sessions/kept.ts)
+  let rowsNow: () => readonly { machine: MachineRef; session: string; owners: string[] }[] = () => []; // the org rows', made below
+  const kept = createKeptSessions({
+    remote: (ref) => machines.remote(ref),
+    lists() {
+      const rows = new Map<string, { machine: MachineRef; owners: string[] }[]>();
+      for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
+      return {
+        ownerOf: (machine, session) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
+        movedFrom: (machine, session) => rows.get(session)?.every((row) => row.machine !== machine) === true,
+      };
+    },
+  });
+  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, kept, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
   const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first
@@ -546,10 +563,12 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
+    record: recordAct, // RW6
     remote: (ref) => machines.remote(ref),
     onRemote: (listener) => machines.onRemote(listener),
     emit: (machine, name, payload) => void emitFrom(machine, name, payload),
     stated,
+    kept,
     artifactMachines, // P5 O7 M5a: which machine an artifact is on, written by the adapter alone
     openPath: (path) => shell.openPath(path), // P5 O7 M5a: an open copy of another machine's file (A10)
     env: process.env, // P5 O7 M5a: MAWS_E2E_OPEN_LOG, the open seam
@@ -743,6 +762,37 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   forwardedToMachine = spine.forwarded; // the mirror and the watch replay (the router's forwards above)
   watchReplay = spine.watches;
   const view = spine.view;
+  // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
+  const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
+  const intents = startIntents({
+    userData: app.getPath('userData'),
+    local,
+    remote: {
+      remote: (ref) => machines.remote(ref),
+      onRemote: (listener) => machines.onRemote(listener),
+      nameOf: (ref) => machineStates.find((machine) => machine.ref === ref)?.name ?? 'the other machine',
+      route: (name, input, context) => invokeOwn(name, input, context),
+      outcome: (act) => remoteLaneB.outcome(act),
+      conversation: (ref, session) => remoteLaneB.conversation(ref, session),
+      named: (ref, session) => stated.of(ref, session).conversation?.name ?? null,
+      linked: (ref) => machines.linked(ref),
+    },
+    here: {
+      invoke: (name, input, context) => bus.invoke(name, input, context),
+      context: (session) => {
+        const status = engineStatusOf(session);
+        return status?.process === 'ready' && status.engineSessionId !== null ? { launchId: status.launchId, engineSessionId: status.engineSessionId } : null;
+      },
+      conversation: (session) => engineStatusOf(session)?.engineSessionId ?? null,
+      onTerminals: (listener) => onEmitted('laneA.changed', listener),
+      claims: () => launchMode(process.env, app.isPackaged) !== 'scenario', // a scenario's stub answers the acts and keeps no ledger
+      main: mainClient,
+    },
+    register: registerMainHandler,
+    emit: (name, payload) => void emit(name, payload),
+    log: (line) => console.log(`[intents] ${line}`),
+  });
+  shutdown.add('intents', () => intents.stop()); // the links this quit closes say nothing of a message
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §B, §F; D8, D28, D32): the connectors are
   // the spine's, in mawsd. The app reports each page's window to them through the router's seam before a lease command,
   // adopts the grants Electron's safeStorage sealed once per launch (at the machine host's first streaming), and at each
@@ -816,6 +866,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(`[org-rows] ${line}`),
   });
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
+  rowsNow = () => remoteRows.rows().rows;
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: { rows: () => withStandIns(remoteRows.rows()) } });
@@ -1289,7 +1340,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
 
   // ---- C5: notifications, dock badge and the quit guard ----
   startAttention(view, {
-    actions: notificationActions({ dispatch: hosts.dispatch, view }),
+    actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
     settings: () => settings.state().settings,
     port: clientPort,
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows
@@ -1336,6 +1387,16 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     unsavedFiles: () => unsavedFiles.paths(),
     saveAll: () => unsavedFiles.saveAll((requestId) => void emit('layout.saveAll', { requestId })),
     // E5 end
+    // RW6: words that would go with this process: a message not known to have arrived, a draft another device changed
+    words: async () => (await intents.calm(WORDS_CALM_MS), intents.lost()),
+    askWords: (lost) =>
+      askToLoseWords(lost, {
+        env: process.env,
+        show: (options) => {
+          const win = BrowserWindow.getFocusedWindow();
+          return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+        },
+      }),
   });
   // C12 start: the banner's reads and answers
   registerMainHandler('layout.quitWait', () => ({ waiting: quitGuard.waiting() }));
