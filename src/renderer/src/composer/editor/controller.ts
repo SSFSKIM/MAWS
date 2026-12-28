@@ -32,7 +32,7 @@ import { clearLineDraft } from './line-draft'; // RW6
 import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
-import { awaitStored, boxTook, forgetReaders, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
+import { awaitStored, boxTook, forgetReaders, forgetWords, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
 import { findMatch, historyNavigation, matchPlace, recallDoc, recallEntries, recallLine, recallText, searchKeyOf, searchLine, type HistoryNav, type Recall } from './history';
 import { flatten, offsetAt, posAt } from '../live-edit/flat'; // mod client repair, U4
 import { LiveEdits } from '../live-edit/live-edit';
@@ -252,6 +252,11 @@ export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, do
   else void cleared.then(leave); // no box shows them: they are saved before whatever draft is read, which must not be that one
   return kept;
 }
+/** Another person is signed in: what was given back for these sessions and is in no box yet is not theirs. */
+export function forgetGivenBack(which: (id: AppSessionId) => boolean): void {
+  for (const [id, box] of boxes) if (which(id)) box.dropReturned();
+  forgetWords(which);
+}
 /**
  * The words of a message a card held, out of the box they came back to, now that they have gone: `theirs` says whether a
  * document given back is that message. False: they are not there as they came back.
@@ -422,6 +427,9 @@ export class EditorController {
     this.returning.push(returned);
     if (!this.takenIn && returned.draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
     this.takeReturned();
+  }
+  dropReturned(): void {
+    this.returning = [];
   }
   private takeReturned(): void {
     const editor = this.editor;

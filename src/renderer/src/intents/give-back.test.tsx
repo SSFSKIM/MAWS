@@ -116,12 +116,15 @@ describe('the words of a message edited with no box open', () => {
     expect(fake.intents.boxing.size).toBe(0);
   });
 
-  // the defect: the reader that waits for the stored draft outlives the person, and saves their words into the next one's
-  it('are not saved into the next person’s draft when another member signs in while it can’t be read', async () => {
+  // the defect: the reader or the box that waits for the stored draft outlives the person, and gives their words to the next
+  it.each([false, true])('are not in the next person’s draft when another member signs in before it was read, a box open: %s', async (open) => {
     await edited();
+    if (open) await openBox();
     forgetUnsent();
-    await answer('session.drafts.get', null); // the read that was out
+    for (let i = 0; i < fake.invoked('session.drafts.get').length; i += 1) await act(() => fake.reply('session.drafts.get', null, i).catch(() => {})); // the read that was out, and the next one
+    await settle();
     expect(fake.invoked('session.drafts.set')).toEqual([]);
+    cleanup();
     const words = await openBox();
     expect(words()).toBe('');
   });
