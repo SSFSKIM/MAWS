@@ -107,7 +107,8 @@ function SidebarRegion() {
     <section id={SIDEBAR_REGION_ID} data-region="sidebar" aria-label="Sidebar" inert={hidden}
       onKeyDown={(event) => { if (floating && event.key === 'Escape') { event.stopPropagation(); useShellView.setState({ sidebarOverlay: false }); } }}
       className={`${floating ? 'absolute inset-y-0 top-(--toolbar-h) left-0 z-40 shadow-float' : 'relative col-start-1 row-start-3'} flex min-h-0 min-w-0 bg-rail ${hidden ? 'overflow-hidden' : 'border-r border-border'}`} style={floating ? { width } : undefined}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><Sidebar /></div>
+      {/* invisible, so no running mark turns in a sidebar that is away */}
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hidden ? 'invisible' : ''}`}><Sidebar /></div>
       <ShownProvider shown={!hidden}><PullMarks /></ShownProvider>
       {!hidden && !floating && <Resizer label="Resize sidebar" controls={SIDEBAR_REGION_ID} value={width} min={SIDEBAR_BOUNDS.min} max={SIDEBAR_BOUNDS.max} defaultValue={240} collapseThreshold={COLLAPSE_THRESHOLD_PX} restoreValue={persisted}
         onChange={(next) => setSidebar({ width: next })} onCollapse={(restore) => (useLayout.getState().destination?.kind === 'taskBoard' ? (setSidebar({ width: restore }), toggleSidebar()) : setSidebar({ collapsed: true, width: restore }))} className="absolute inset-y-0 -right-0.75" />}
