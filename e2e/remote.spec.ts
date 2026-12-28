@@ -1920,6 +1920,18 @@ async function watchPlace(page: Page): Promise<() => Promise<(string | null)[]>>
   return () => page.evaluate(() => (window as unknown as { __places: (string | null)[] }).__places);
 }
 
+/** To the end, as a reader goes there: a scroll no input made is undone while their place is held. */
+async function toEnd(page: Page): Promise<void> {
+  const scroller = main(page).locator('[data-transcript-scroller]').first();
+  const box = (await scroller.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => {
+    await page.mouse.wheel(0, 20_000);
+    await page.waitForTimeout(200);
+    return scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 2);
+  }, { timeout: 15_000 }).toBe(true);
+}
+
 test('RW5, MAWS started again with B away: the conversation of B’s session is there in its tab, as old as it is and where the reader was, with nothing of the files in it; B’s own word takes its place without moving a row; and it leaves the disk with A’s access', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-saved-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-saved-'));
@@ -1953,8 +1965,7 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       await expect(main(page).getByText(/This is the conversation as of /), 'its age').toBeVisible({ timeout: 60_000 });
       const now = (await placeIn(page))!;
       expect([now.id, Math.abs(now.offset - place.offset) <= 2], `the reader's row and place (${place.offset} px, now ${now.offset} px)`).toEqual([place.id, true]);
-      const scroller = main(page).locator('[data-transcript-scroller]').first();
-      await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await toEnd(page);
       await expect(chatText(page, 'That is all of them.').first()).toBeVisible();
       await expect(main(page).getByText('2 lines not saved on this Mac')).toBeVisible();
       await expect(main(page), 'nothing a file held').not.toContainText(SAVED_FILE);
@@ -1974,8 +1985,7 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       expect(seen, 'never without a row').not.toContain(null);
       const moved = seen.map((one) => one!.split(' ')).filter(([id, offset]) => id !== there.id || Math.abs(Number(offset) - there.offset) > 2);
       expect(moved, `every frame has ${there.id} at ${there.offset} px`).toEqual([]);
-      const scroller = main(page).locator('[data-transcript-scroller]').first();
-      await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await toEnd(page);
       await expect(main(page), 'and with it what was left out').toContainText(SAVED_FILE, { timeout: 30_000 });
     });
 
