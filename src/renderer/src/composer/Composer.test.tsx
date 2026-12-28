@@ -2001,7 +2001,7 @@ describe('a lane B session on another machine', () => {
       mount([{ index: 0, id: R }]);
       await type('newer');
       const came = docOf([paragraph(textNode('older'))]);
-      act(() => giveBackWords(remote.client, R, came, null));
+      act(() => void giveBackWords(remote.client, R, came, null));
       expect(editorOf().editor.getText()).toContain('older');
       expect(takeOutReturned(R, (doc) => doc !== came)).toBe(false);
       act(() => void takeOutReturned(R, (doc) => doc === came));

@@ -198,7 +198,7 @@ describe('a message still on its way at 300 ms', () => {
   // the defect: a Cancel of a message sent again after nobody could say is not heard here, since its record stays
   it('sent again and taken back while its first attempt may have arrived, sends nothing, and says again that nobody can say', async () => {
     fake.intents.add({ id: 'i-1', to: TO, stands: 'unknown', text: 'hi' });
-    await fake.client.invoke('intent.again', { id: 'i-1', press: 1, pressedAt: Date.now(), conversation: null });
+    await fake.client.invoke('intent.again', { id: 'i-1', press: 1, pressedAt: Date.now(), conversation: null, rows: null });
     void pressAgain(fake.client, intentOf('i-1')!, null, async (message) => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       return message.gone() ? { disposition: 'refused', started: false } : sends(message);
