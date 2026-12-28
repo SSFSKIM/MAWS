@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { LaunchPlan } from '../launch';
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { isAlive, procStartOf } from '../supervisor-files';
-import type { EngineTransport, StderrItem, TransportItem } from '../transport';
+import { NotWritten, TransportClosed, type EngineTransport, type StderrItem, type TransportItem } from '../transport';
 import { HostConnection } from './client';
 import { hostsDirOf, sessionHostBinary } from './files';
 import { adoptHosted, discardHost, HostStartFailed, startSessionHost, type SessionHostDeps, type StartedHost } from './transport';
@@ -214,6 +214,23 @@ describe.skipIf(!existsSync(BINARY))('the host transport', () => {
     const child = Number(spawned![1]);
     pids.push(child);
     await expectGone(child, 5_000);
+  });
+
+  it.each(['zero bytes', 'a prefix'])('closed stdin after %s: only a proven zero-byte write can be retried', { timeout: LONG }, async (amount) => {
+    const host = await start(profile().deps);
+    const zero = amount === 'zero bytes';
+    const close = 'exec 0<&-';
+    const ready = `echo '{"type":"ready"}'`;
+    const command = zero ? `${close}; ${ready}` : `${ready}; head -c 1000 >/dev/null; ${close}`;
+    const t = host.transport(plan(['/bin/sh', '-c', `${command}; exec sleep 30`]), { appSessionId: 'app-1', maxLineChars: 1024 });
+    expect(frameOf(await reader(t.frames).next())).toEqual({ type: 'ready' });
+    const write = t.write({ type: 'n', data: 'a'.repeat(zero ? 1 : 2 ** 21) } as never, undefined, { immediate: true });
+    await expect(write).rejects.toBeInstanceOf(TransportClosed);
+    if (zero) await expect(write).rejects.toBeInstanceOf(NotWritten);
+    else await expect(write).rejects.not.toBeInstanceOf(NotWritten);
+    expect(t.writable!()).toBe(false);
+    t.kill('SIGTERM');
+    await t.exited;
   });
 
   // RW6 (experimental turn-bound Stop): an immediate write goes at its turn or not at all: never behind another write,
