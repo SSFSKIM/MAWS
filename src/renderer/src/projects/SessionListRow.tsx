@@ -38,7 +38,7 @@ export function SessionListRow({ listing, place, selected, stop, onPress, onOpen
       role="row"
       tabIndex={stop ? 0 : -1}
       aria-selected={selected}
-      aria-label={[title, word, word === place ? null : place, line, agents > 0 && LIST.agents(agents), when].filter(Boolean).join(', ')}
+      aria-label={[title, word, word === place ? null : place, line === word ? null : line, agents > 0 && LIST.agents(agents), when].filter(Boolean).join(', ')}
       data-session-row={id}
       data-menu={`session:${id}`}
       draggable

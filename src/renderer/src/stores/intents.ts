@@ -169,6 +169,13 @@ export const arriving = (s: IntentsStore, to: string): readonly Intent[] => [
   ...[...s.intents.values()].filter((intent) => intent.to === to && intent.hidden && intent.stands === 'taken'),
 ];
 
+/**
+ * Whether a message of the session's waited for its machine and came back, and the person hasn't decided yet: this Mac's
+ * own knowledge, read where a session's mark is drawn and never where sessions are placed or counted, since what a
+ * place's act covers is kept for the person's other devices.
+ */
+export const useMessageBack = (to: string): boolean => useIntents((s) => [...s.intents.values()].some((intent) => intent.to === to && intent.back && !intent.hidden));
+
 /** Whether the message's line stands in this window. */
 export const lineStands = (id: string): boolean => useIntents.getState().standing.has(id);
 
