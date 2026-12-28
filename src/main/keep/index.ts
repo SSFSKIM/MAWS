@@ -92,6 +92,8 @@ export function createKept(deps: KeptDeps): Kept {
   const binding = { session: deps.session, account, certified };
   /** By machine and session: the binding under which the machine last said something of it (`boundAt`). Under another, nothing it said counts. */
   const saidUnder = new Map<string, string>();
+  /** By machine and session: the last that was not "can't tell", and the binding it was said under: a "no" stands though it can't tell since. */
+  const definite = new Map<string, { nth: number; bound: string; standing: Standing }>();
 
   /** The machine said that this device is out of the session, or of all of them. A link that only closed says nothing. */
   function barred(machine: MachineRef, session: string): boolean {
@@ -108,6 +110,8 @@ export function createKept(deps: KeptDeps): Kept {
     const bound = boundTo(binding, machine);
     if (bound.is === 'unread') return 'unknown';
     if (bound.is === 'none' || bound.binding !== under || barred(machine, session)) return 'no';
+    const last = definite.get(`${machine} ${session}`);
+    if (last?.bound === under && !(last.standing.yours && last.standing.mark === mark)) return 'no';
     const standing = standingNow(machine, session);
     if (standing === null) return 'unknown';
     return standing.yours && standing.mark === mark ? 'yes' : 'no';
@@ -225,10 +229,14 @@ export function createKept(deps: KeptDeps): Kept {
       const name = `${machine} ${session}`;
       const nth = (said.get(name) ?? 0) + 1;
       said.set(name, nth);
+      const standing = stated.last(machine, session)?.standing ?? null;
       const under = (bound: string | null) => {
-        if (stopped || said.get(name) !== nth) return;
-        if (bound === null) saidUnder.delete(name);
-        else saidUnder.set(name, bound);
+        if (stopped) return;
+        if (bound !== null && standing !== null && (definite.get(name)?.nth ?? 0) < nth) definite.set(name, { nth, bound, standing });
+        if (said.get(name) === nth) {
+          if (bound === null) saidUnder.delete(name);
+          else saidUnder.set(name, bound);
+        }
         look();
       };
       const bound = boundAt(deps.session, certified, machine);

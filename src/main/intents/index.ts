@@ -53,11 +53,11 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
-  register('intent.cancel', async ({ id, press }) => told(await book.cancel(id, press)));
+  register('intent.cancel', async ({ id, press }) => (await book.written(id), told(await book.cancel(id, press))));
   register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
-  register('intent.again', ({ id, press, pressedAt, conversation, rows }, { client }) => book.again(id, press, pressedAt, conversation, client, rows));
-  register('intent.wait', async ({ id, press, goes }) => ({ won: await book.wait(id, press, goes) }));
-  register('intent.close', async ({ id, press, as }, { client }) => told(await book.close(id, press, as, client)));
+  register('intent.again', async ({ id, press, pressedAt, conversation, rows }, { client }) => (await book.written(id), book.again(id, press, pressedAt, conversation, client, rows)));
+  register('intent.wait', async ({ id, press, goes }) => (await book.written(id), { won: await book.wait(id, press, goes) }));
+  register('intent.close', async ({ id, press, as }, { client }) => (await book.written(id), told(await book.close(id, press, as, client))));
   register('intent.boxed', ({ id }) => book.boxed(id));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));

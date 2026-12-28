@@ -50,7 +50,7 @@ async function keeping(from: Awaited<ReturnType<typeof org>>, ahead = 0) {
   const kept = createKept({ dir: '/kept', ensure: async () => true, keychain: {} as never, session, account: () => 'in', loaded: Promise.resolve(), stated, remote: () => null, onRemote: () => () => {}, now, log: () => {}, store: memoryStore(disk) });
   closers.push(() => kept.stop());
   await Promise.resolve();
-  const says = (machine: MachineRef) => stated.fed(machine, SESSION, 'B', { appSessionId: SESSION, standing: { yours: true, mark: 'm1' }, conversation: { name: null, mark: null } });
+  const says = (machine: MachineRef, standing: { yours: boolean; mark: string | null } | null = { yours: true, mark: 'm1' }) => stated.fed(machine, SESSION, 'B', { appSessionId: SESSION, standing, conversation: { name: null, mark: null } });
   return { session, disk, kept, says };
 }
 
@@ -73,6 +73,17 @@ it('keeps nothing for a machine whose name two keys claim, though it was heard',
   expect(kept.under(o.MINI, SESSION)).not.toBeNull(); // nobody claims that one
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(kept.under(o.VM, SESSION)).toBeNull();
+});
+
+it('lets it go at a “not yours” that is followed at once by “can’t tell”, its key still being checked', async () => {
+  const o = await org();
+  const { disk, kept, says } = await keeping(o);
+  says(o.VM);
+  await vi.waitFor(() => expect(kept.under(o.VM, SESSION)).not.toBeNull());
+  await kept.store.put({ kind: 'message', machine: o.VM, session: SESSION, lane: 'B', id: 'i1' }, kept.under(o.VM, SESSION)!, Buffer.from('hello'));
+  says(o.VM, { yours: false, mark: null });
+  says(o.VM, null);
+  await vi.waitFor(() => expect(disk.files.size).toBe(0));
 });
 
 it('takes what a machine said to one person, while its key was being checked, for nobody else’s', async () => {

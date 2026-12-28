@@ -559,6 +559,31 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     expect(machine.entered).toEqual([]);
   });
 
+  it('chosen again after a Cancel, and the disk refuses that: the words that were safe are still on it', async () => {
+    const { app, disk, reopen, id } = await waiting();
+    expect(await app.cancel(id)).toBe(true);
+    disk.fails = true;
+    expect(await app.wait(id)).toBe(false);
+    expect(app.said.get(id)?.stands).toBe('not-sent');
+    const next = reopen(); // the first run died
+    await pass(1_000);
+    expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'hello' });
+  });
+
+  it('a person’s word on what main just said waits until that is written', async () => {
+    const { app, disk, id } = await waiting({ lane: 'A' });
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    app.back();
+    await pass(100);
+    expect(app.stands(id)).toBe(BACK);
+    const won = app.book.written(id).then(() => app.edit(id));
+    disk.gate = null;
+    free();
+    await pass(100);
+    expect(await won).toBe(true);
+  });
+
   it('X is away again while the disk is refusing that it asks: its words are with it still, and it doesn’t wait with none', async () => {
     const { app, machine, disk, id } = await waiting({ lane: 'A' });
     let free!: () => void;
@@ -778,6 +803,15 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     await pass(1_000);
     expect(next.said.get(id)).toMatchObject({ stands: 'out', text: 'hello' });
     expect(disk.words).toEqual(['hello']);
+    next.quit();
+    // and what X says of it then is of a message with its words, though it says so before they were found
+    const [op] = machine.ops.keys();
+    machine.ops.set(op!, { state: 'done', result: { outcome: 'not-sent', why: 'moved' } });
+    machine.loses = 'nothing';
+    disk.text = JSON.stringify([plain]);
+    const last = reopen(true);
+    await pass(1_000);
+    expect(last.said.get(id)).toMatchObject({ stands: 'asks', why: MOVED, text: 'hello' });
   });
 
   it('a message that may have left is never made sendable by a deletion', async () => {

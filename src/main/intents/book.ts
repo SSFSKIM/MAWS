@@ -127,6 +127,7 @@ type Rec = {
   waitable: boolean;
   /** How much of what was done with it is still being written: a wait that begins, or one that is over. */
   choosing: number;
+  writing: Promise<unknown> | null;
   /** No sooner are its words asked for again. */
   readAt: number;
   reading: boolean;
@@ -166,7 +167,7 @@ const TRY_AGAIN_MS = [0, 1_000, 5_000, 15_000, 60_000] as const;
 const WRITE_AGAIN_MS = 5_000;
 /** A `not-sent` one that waited, by its code. */
 const WAITED = 'waited';
-const FRESH = { back: false, point: null, wait: null, whose: null, goes: null, waitable: false, choosing: 0, readAt: 0, reading: false, boxing: null, tries: 0, nextAt: 0, holder: null, run: null, off: null } as const;
+const FRESH = { back: false, point: null, wait: null, whose: null, goes: null, waitable: false, choosing: 0, writing: null, readAt: 0, reading: false, boxing: null, tries: 0, nextAt: 0, holder: null, run: null, off: null } as const;
 
 /** What became of a person's word about a message: `unsaved`, it couldn't be written down, and all is as it was. */
 export type Won = boolean | 'unsaved';
@@ -213,16 +214,16 @@ export class IntentBook {
       return { ...kept, press: 1, files: false, asking: false, hold: null, code: kept.stands === 'not-sent' ? WAITED : null, text: null, doc: null, stored: kept.draft !== null, seen: false, ...FRESH, back, ...('until' in wait && { wait, whose: wait.binding }) };
     });
     for (const rec of left) this.#recs.set(rec.id, rec); // all of them, before the first end of one is written: a write is of the whole book
+    const { waits } = this.deps;
+    if (waits !== undefined && this.deps.store.partial === true) await this.#found(waits); // before any of them is asked about: its answer is of a whole record
+    left.splice(0, left.length, ...this.#recs.values());
     for (const rec of left) {
       this.#say(rec);
       if (rec.stands === 'out') this.#ask(rec);
       else if (rec.stands === 'taken' || rec.stands === 'unknown') this.#follow(rec);
     }
-    const { waits } = this.deps;
     if (waits === undefined) return;
-    if (this.deps.store.partial === true) await this.#found(waits);
-    else void waits.sweep(new Set(this.#recs.keys())).catch((error: Error) => this.deps.log(`words no message has any more could not be deleted: ${error.message}`));
-    left.splice(0, left.length, ...this.#recs.values());
+    if (this.deps.store.partial !== true) void waits.sweep(new Set(this.#recs.keys())).catch((error: Error) => this.deps.log(`words no message has any more could not be deleted: ${error.message}`));
     this.#look();
     for (const to of new Set(left.map((rec) => rec.to))) this.#tend(to);
   }
@@ -245,7 +246,6 @@ export class IntentBook {
         ...FRESH, wait, whose: under.binding,
       };
       this.#recs.set(id, rec);
-      this.#say(rec);
     }
     if (held.length > 0) this.#saveSoon(true);
   }
@@ -590,6 +590,7 @@ export class IntentBook {
     if (waits === undefined || rec === undefined || rec.press !== press || rec.choosing || !this.#mayWait(rec) || !plainWaitedText(goes)) return false;
     const under = waits.under(rec.to)!;
     const until = this.deps.now() + WAITS_MS;
+    const held = rec.wait;
     rec.choosing += 1;
     rec.whose = under.binding;
     const kept = await waits.keep(rec.to, id, under, { text: rec.text!, doc: rec.doc ?? null, goes }).catch(() => false);
@@ -612,7 +613,9 @@ export class IntentBook {
       this.deps.log(`a message to ${rec.to} could not be written down, so it does not wait: ${(error as Error).message}`);
       rec.choosing -= 1;
       if (rec.wait === wait) {
-        this.#forget(rec);
+        // of one that waited before, the disk still has the record, so its words stay with it
+        if (held === null) this.#forget(rec);
+        else rec.wait = { ...wait!, until: held.until, point: null };
         this.#stand(rec, before);
       }
       return false;
@@ -660,9 +663,16 @@ export class IntentBook {
   /** The same of one that main itself ended, and says so at once: till it is written nothing else is done with it, or a wait begun meanwhile would lose its words to this one's end. */
   async #byItself(rec: Rec): Promise<void> {
     rec.choosing += 1;
-    await this.#unarmed(rec);
+    const writing = (rec.writing = this.#unarmed(rec));
+    await writing;
+    if (rec.writing === writing) rec.writing = null;
     rec.choosing -= 1;
     if (this.#recs.get(rec.id) === rec) this.#turn(rec.to);
+  }
+
+  /** What main itself did with it is written: a person's word on the line it said comes after that. */
+  async written(id: string): Promise<void> {
+    for (let rec = this.#recs.get(id); rec?.writing != null; rec = this.#recs.get(id)) await rec.writing;
   }
 
   /** What its machine said to a message that waited. */
