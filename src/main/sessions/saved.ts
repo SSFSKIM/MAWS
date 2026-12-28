@@ -50,6 +50,7 @@ export interface SavedCopies {
 }
 
 type Copy = NonNullable<CommandOutput<'remote.saved'>['copy']>;
+/** A file. What is read of one is held to the table as it is then, but the file isn't: a table that names less takes the next `v`, and those before it are deleted as they are read. */
 type Written = { v: 1; asOf: string; place: Copy['place']; events: unknown[] };
 /** A session some window asked about. `stamp`: as the windows were told last. */
 type One = { machine: MachineRef; session: string; lane: 'A' | 'B'; stamp: string | null; handed: { copy: Copy; under: KeptUnder } | null; wroteAt: number; timer: ReturnType<typeof setTimeout> | null; unfollow: (() => void) | null };

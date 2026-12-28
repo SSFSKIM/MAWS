@@ -30,7 +30,7 @@ class Rule {
   stands = (header: { mark: string; binding: string }): Stands => (header.binding !== 'me' ? 'no' : this.mark === null ? 'unknown' : this.yours && header.mark === this.mark ? 'yes' : 'no');
   kept(disk: KeptDisk): Kept {
     return {
-      store: memoryStore(disk)({ stands: this.stands, lost: (header) => this.losses.tell(header), now: () => Date.now() } as never),
+      store: memoryStore(disk)({ stands: this.stands, lost: (header: KeptHeader) => this.losses.tell(header), now: () => Date.now() } as never),
       under: () => this.under, stands: this.stands, mine: () => this.mine,
       follow: ({ session }) => (this.followed.push(session), () => void this.followed.splice(this.followed.indexOf(session), 1)),
       heard: () => true, onChange: this.changes.on, onLost: this.losses.on, onCleared: this.clears.on, stop() {},

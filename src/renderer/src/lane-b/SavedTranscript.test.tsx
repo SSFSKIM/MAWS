@@ -59,7 +59,7 @@ let off: () => void;
 let live: SessionEvent[];
 function start(copy: object | null) {
   live = conversation();
-  fake = fakeClient({ 'remote.saved': copy ?? { copy: null }, 'remote.save': undefined, 'remote.keeps': { under: 'w1' }, 'session.events': () => ({ events: live, lastSeq: 9, complete: true }), 'session.queue.list': { entries: [], paused: false, pauseReason: null, steers: [], withdrawn: [] }, 'browser.activity.list': { activities: [] } });
+  fake = fakeClient({ 'remote.saved': copy ?? { copy: null }, 'remote.save': undefined, 'remote.keeps': { under: 'w1' }, 'session.events': () => ({ events: live, lastSeq: 9, complete: true }), 'session.queue.list': { entries: [], paused: false, pauseReason: null, steers: [], withdrawn: [] }, 'browser.agent.activities.list': { activities: [] } });
   window.maws = fake.client as unknown as PreloadBridge;
   off = startSavedCopies(fake.client);
 }
