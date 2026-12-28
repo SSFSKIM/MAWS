@@ -381,6 +381,8 @@ describe('the file', () => {
     const none = intentStore(path, () => {});
     expect([await none.load(), none.partial]).toEqual([[], true]);
     expect(readFileSync(`${path}.unread`, 'utf8')).toContain('"int');
+    const after = intentStore(path, () => {}); // that run ended before it wrote another
+    expect([await after.load(), after.partial]).toEqual([[], true]);
     rmSync(root, { recursive: true });
   });
 });

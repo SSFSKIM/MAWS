@@ -559,6 +559,24 @@ describe('Cancel and Edit against going out (acceptance 5)', () => {
     expect(machine.entered).toEqual([]);
   });
 
+  it('X is away again while the disk is refusing that it asks: its words are with it still, and it doesn’t wait with none', async () => {
+    const { app, machine, disk, id } = await waiting({ lane: 'A' });
+    let free!: () => void;
+    disk.gate = new Promise((resolve) => (free = resolve));
+    app.back();
+    await pass(100);
+    expect(app.stands(id)).toBe(BACK);
+    app.down();
+    await pass(100);
+    disk.fails = true;
+    free();
+    disk.gate = null;
+    await pass(1_000);
+    expect(app.said.get(id)).toMatchObject({ stands: 'asks', text: 'hello', until: null });
+    expect(app.book.lost().messages).toBe(1);
+    expect(machine.asked).toEqual([]);
+  });
+
   it('a record the disk refused is written once it takes it', async () => {
     const { app, disk, id } = await waiting();
     disk.fails = true;
@@ -698,6 +716,16 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     expect(next.said.has(id)).toBe(false);
   });
 
+  it('its words went with its person, and the app ended before it wrote that down: the next one sees nothing of it', async () => {
+    const { app, disk, reopen, id } = await waiting();
+    app.quit();
+    disk.kept.files.clear();
+    const next = reopen(false, 'm2');
+    await pass(1_000);
+    expect(next.said.get(id)).toBeUndefined();
+    expect(disk.text).toBe('[]');
+  });
+
   it('nobody can keep a message on what X said to somebody else', async () => {
     const { app } = await running();
     app.down();
@@ -733,6 +761,23 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     expect(next.said.get(id)).toMatchObject({ stands: 'unknown', why: CANT_SAY, text: 'hello', to: TO });
     expect(disk.words).toEqual(['hello']);
     expect(machine.asked).toEqual([]);
+  });
+
+  it('of one that may have left only the plain record reads: its words are with it again', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    machine.loses = 'coming';
+    app.back();
+    await pass(1_000);
+    app.quit();
+    const [{ wait: _wait, ...plain }] = JSON.parse(disk.text) as [KeptIntent & { wait: unknown }];
+    void _wait;
+    disk.text = JSON.stringify([plain]);
+    disk.partial = true;
+    disk.load = async () => JSON.parse(disk.text) as KeptIntent[];
+    const next = reopen();
+    await pass(1_000);
+    expect(next.said.get(id)).toMatchObject({ stands: 'out', text: 'hello' });
+    expect(disk.words).toEqual(['hello']);
   });
 
   it('a message that may have left is never made sendable by a deletion', async () => {

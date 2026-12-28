@@ -10,7 +10,7 @@
 // `waiting`: the records of messages that wait, or waited and still have their words on this Mac's disk (./waits.ts), whole.
 // One of them that may have left is in `intents` too, as it was always written there: a version put back that doesn't know
 // `waiting` passes it by, and still knows what may have left.
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { access, mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
 
@@ -162,7 +162,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           log(`${path} does not read: ${(error as Error).message}`);
           await aside();
-        }
+        } else if (await access(`${path}.unread`).then(() => true, () => false)) partial = true; // set aside, and the run that did ended before it wrote another
         return [];
       }
       try {
