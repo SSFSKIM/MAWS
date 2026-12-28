@@ -44,6 +44,7 @@ let gone: (string | null)[];
 let stamps: { of: string; under: string | null }[];
 let heard: number | null;
 let remembered: Set<string>;
+let listed: Promise<void>;
 let asks: Record<string, (input: never) => unknown>;
 let copies: SavedCopies;
 let moved: Set<string>;
@@ -52,7 +53,7 @@ function start(over: Partial<SavedCopiesDeps> = {}): Rule {
   const kept = rule.kept(disk);
   copies = createSavedCopies({
     kept, local: HERE, now: () => Date.now(), log: () => {},
-    lists: () => ({ ownerOf: () => undefined, movedFrom: (_machine, session) => moved.has(session), othersIs: (_machine, session) => others.has(session) }),
+    lists: () => ({ movedFrom: (_machine, session) => moved.has(session), notAlone: (_machine, session) => others.has(session) }), listed: () => listed,
     register: (name, handler) => void (asks[name] = handler as never), emit: (name, payload) => void (name === 'remote.kept' ? stamps.push(payload as never) : gone.push(payload.of)),
     heardAt: () => heard, remembered: (_machine, session) => remembered.has(session), ...over,
   });
@@ -74,6 +75,7 @@ beforeEach(() => {
   disk = keptDisk();
   rule = new Rule();
   [gone, stamps, asks, moved, others, remembered, heard] = [[], [], {}, new Set(), new Set(), new Set(), null];
+  listed = Promise.resolve();
   start();
 });
 afterEach(() => vi.useRealTimers());
@@ -169,20 +171,105 @@ it('gives no copy of what main’s memory still has whole', async () => {
   expect(await read()).toBeNull();
 });
 
-it('one a window draws is evicted last, and off its screen with its file', async () => {
-  start({ most: { copies: 2, bytes: 1e6 } });
+it('one a window draws goes from its screen as it may not be shown, also without its file', async () => {
+  start({ most: { copies: 1, bytes: 1e6 } });
   save('a', at('s1'));
   await settle();
   await read(at('s1'));
-  for (const session of ['s2', 's3']) {
-    save('b', at(session));
-    await vi.advanceTimersByTimeAsync(10);
-  }
-  expect([...disk.files.values()].map(({ header }: { header: KeptHeader }) => header.session)).toEqual(['s1', 's3']);
-  await read(at('s3'));
   save('b', at('s2'));
-  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  await vi.advanceTimersByTimeAsync(10);
+  expect([disk.files.size, gone]).toEqual([1, []]); // evicted, and there still
+  rule.mark = null;
+  rule.changes.tell();
+  expect(gone).toEqual([]); // its machine can't tell
+  rule.mark = 'm2';
+  rule.changes.tell();
   expect(gone).toEqual([at('s1')]);
+});
+
+it('one that can’t be deleted is off the screen all the same', async () => {
+  save('hello');
+  await settle();
+  await read();
+  disk.stuck = true;
+  rule.yours = false;
+  store.look();
+  rule.changes.tell();
+  expect(gone).toEqual([at()]);
+});
+
+it('a session the lists take away is told at once, and nothing of before gets back in when they give it back', async () => {
+  save('hello');
+  await settle();
+  await read();
+  const under = keeps();
+  save('waits');
+  let land!: () => void;
+  disk.writes = new Promise((resolve) => (land = resolve));
+  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS); // under way
+  save('waits too');
+  moved.add('s1');
+  copies.refresh();
+  expect(gone).toEqual([at()]);
+  copies.refresh();
+  expect(gone).toEqual([at()]); // once
+  moved.clear();
+  copies.refresh();
+  land();
+  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  save('late', at(), { under });
+  await copies.stop();
+  expect(onDisk().join()).not.toMatch(/waits|late/);
+});
+
+it('is not shown before the lists this Mac kept are read, which may bar it', async () => {
+  save('hello');
+  await settle();
+  start();
+  let settled!: () => void;
+  listed = new Promise((resolve) => (settled = resolve));
+  const copy = read();
+  await settle();
+  others.add('s1');
+  settled();
+  expect(await copy).toBeNull();
+});
+
+it('one write at a time, the latest after it, and a quit waits for both', async () => {
+  let land!: () => void;
+  disk.writes = new Promise((resolve) => (land = resolve));
+  save('one');
+  await settle();
+  for (const text of ['two', 'three', 'four']) {
+    save(text);
+    await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  }
+  let over = false;
+  const stopped = copies.stop().then(() => (over = true));
+  await settle();
+  expect([over, disk.files.size]).toEqual([false, 0]);
+  land();
+  await stopped;
+  expect(onDisk()).toEqual([expect.stringContaining('four')]);
+});
+
+it('two at once over the bound leave the newest', async () => {
+  start({ most: { copies: 2, bytes: 1e6 } });
+  save('a', at('s1'));
+  save('a', at('s2'));
+  await vi.advanceTimersByTimeAsync(10);
+  save('b', at('s3'));
+  save('b', at('s4'));
+  await copies.stop();
+  expect([...disk.files.values()].map(({ header }: { header: KeptHeader }) => header.session)).toEqual(['s3', 's4']);
+});
+
+it('a session that has no conversation any more has no copy', async () => {
+  save('hello');
+  await settle();
+  save('', at(), { text: '[]' });
+  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  expect([disk.files.size, gone]).toEqual([0, []]);
 });
 
 it('a write under way when it is no longer allowed puts nothing back', async () => {

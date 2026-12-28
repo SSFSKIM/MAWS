@@ -14,7 +14,9 @@ import { WEB_FETCH_TOOLS } from '../engine/web-fetch';
 import { linkedReadOf } from '../maws/linked-read';
 import { isMessageTool } from '../owner/message-call';
 import { slashCommandLine } from '../wire/local-command';
-import { ANCHOR_TAG_OPENING, readAnchoredMessage, readQuote, type MessageComment } from '../anchor/message';
+import { ANCHOR_TAG_OPENING, anchorLead, FRAMING_LINE, parseTag, readAnchoredMessage, readQuote, type MessageComment } from '../anchor/message';
+import { quotesGrant } from '../engine/grant';
+import { RELAY_CONTINUE, RELAY_OPENINGS } from '../maws/relay-text';
 import type { ContentBlock, EventKind, EventPayload, Question, SessionEvent } from '../graph/events';
 
 /** The most a copy holds, as UTF-8 JSON: the newest of the conversation. */
@@ -35,8 +37,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** A name, a path, a description: one line, not long; else null. */
 export const line = (value: unknown): string | null => (typeof value === 'string' && value !== '' && value.length <= SAVED_LINE && !/[\n\r]/.test(value) ? value : null);
 
-const ID = /^[\w:.@+/=-]{1,200}$/;
+const ID = /^[\w:.@+/=#-]{1,200}$/; // `#`: an event read from a transcript, the second of its record and on
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
+
+/** Where something was taken out, while a text is read: a block of code it stood in is one of more than its line. */
+const GONE = '\uE000';
 
 /** A line that opens or closes a block of code, whatever list or quote it stands in. */
 const FENCE = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)$/;
@@ -53,20 +58,20 @@ export function unquoted(text: string, instead: (lines: number) => string = left
   const out: string[] = [];
   let mark = '';
   let block: string[] = [];
-  const close = () => {
-    const inside = block.slice(1).filter((one) => one.trim() !== '' && !(FENCE.exec(one)?.[1]?.startsWith(mark) === true)).length;
-    out.push(...(inside > 1 ? ['', instead(inside), ''] : block));
+  const end = (closed: boolean) => {
+    const inside = block.slice(1, closed ? -1 : undefined).filter((one) => one.trim() !== '');
+    out.push(...(inside.length > 1 || inside.some((one) => one.includes(GONE)) ? ['', instead(inside.length), ''] : block));
     [mark, block] = ['', []];
   };
   for (const one of text.split('\n')) {
     const [, fence, rest = ''] = FENCE.exec(one) ?? [];
     if (mark !== '') {
       block.push(one);
-      if (fence?.startsWith(mark) === true && rest.trim() === '') close();
+      if (fence?.startsWith(mark) === true && rest.trim() === '') end(true);
     } else if (fence !== undefined && !(fence.startsWith('`') && rest.includes('`'))) [mark, block] = [fence, [one]];
     else out.push(one);
   }
-  if (mark !== '') close();
+  if (mark !== '') end(false);
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
@@ -87,21 +92,21 @@ export function words(given: unknown): string {
 /** What of a message isn't saved, as the chip in its place says it. */
 const CHIPS = {
   picture: 'A picture · not saved on this Mac', attachment: 'An attachment · not saved on this Mac', artifact: 'An artifact · not saved on this Mac',
-  subject: 'What the comment is on · not saved on this Mac', added: 'Pasted or added text · not saved on this Mac',
+  subject: 'What the comment is on · not saved on this Mac', approval: 'An approval · not saved on this Mac', added: 'Pasted or added text · not saved on this Mac',
 } as const;
 const chip = (what: keyof typeof CHIPS): ContentBlock => ({ type: 'document', title: CHIPS[what] });
 const isChip = (block: ContentBlock): boolean => block.type === 'document' && Object.values(CHIPS).includes(block.title as never);
 const TAG = /<([A-Za-z][\w-]*)(?=[\s/>])/g;
 
 /**
- * A text without what stands in a tag. Whatever MAWS, the engine or a tool of the person's puts into a message of theirs
- * (a pasted block, a selection, a comment's anchor, a command's output, a reminder) stands in one, named with `_` or `-`
- * or at the start of a line; so by its shape, not by a list of names. One that is never closed takes the rest with it.
+ * A text without what stands in a tag, a `GONE` in each one's place. Whatever MAWS, the engine or a tool of the person's
+ * puts into a message of theirs (a pasted block, a selection, a comment's anchor, a command's output, a reminder) stands in
+ * one, named with `_` or `-` or at the start of a line; so by its shape, not by a list of names. One that is never closed
+ * takes the rest with it.
  */
-export function untagged(text: string): { text: string; cut: boolean } {
+function untagged(text: string): string {
   let out = '';
   let from = 0;
-  let cut = false;
   TAG.lastIndex = 0;
   for (let tag = TAG.exec(text); tag !== null; tag = TAG.exec(text)) {
     const name = tag[1]!;
@@ -111,27 +116,69 @@ export function untagged(text: string): { text: string; cut: boolean } {
     const close = alone || opened < 0 ? -1 : text.indexOf(`</${name}`, opened);
     const closed = close < 0 ? -1 : text.indexOf('>', close);
     const end = opened < 0 ? text.length : alone ? opened + 1 : closed < 0 ? text.length : closed + 1;
-    out += text.slice(from, tag.index);
+    out += `${text.slice(from, tag.index)}${GONE}`;
     from = end;
-    cut = true;
     TAG.lastIndex = end;
     if (end >= text.length) break;
   }
-  return cut ? { text: `${out}${text.slice(from)}`.replace(/\n{3,}/g, '\n\n').trim(), cut } : { text, cut };
+  return out + text.slice(from);
 }
 
-/** A person's text without what they pasted into it: put there as if typed, it has no tag, so by its shape. */
-function typed(text: string): { text: string; cut: boolean } {
-  let cut = false;
-  const pasted = () => ((cut = true), '');
-  const runs = unquoted(text, pasted).split(/\n(?:[ \t]*\n)+/).filter((run) => run.trim().split('\n').length <= TYPED_LINES || pasted() !== '');
-  return cut ? { text: runs.join('\n\n').trim(), cut } : { text, cut };
+/**
+ * The words somebody typed, out of a text that is theirs: without what stands in a tag, a block of code, and a run of
+ * lines longer than anybody types (pasted as if typed, it has no tag). Read until nothing more goes, so that what was
+ * saved is saved again as it is.
+ */
+export function typedWords(text: string): { text: string; cut: boolean } {
+  for (let now = text.replaceAll(GONE, ''); ; ) {
+    const runs = unquoted(untagged(now), () => GONE).split(/\n(?:[ \t]*\n)+/).map((run) => (run.trim().split('\n').length > TYPED_LINES ? GONE : run));
+    const next = runs.join('\n\n');
+    if (!next.includes(GONE)) return { text: now, cut: now !== text };
+    now = next.replaceAll(GONE, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
 }
 
 /** A comment's words, without the line of a file that earlier builds quoted above them with no tag around it. */
-function ownComment({ anchor, text }: MessageComment): string {
+function ownComment({ anchor, text }: Pick<MessageComment, 'anchor' | 'text'>): string {
   const quote = readQuote(anchor, text, []);
   return quote === null ? text : text.slice(quote[1]).trim();
+}
+
+/** The words around and in the comments of a text that has some: MAWS's lead and tag of each name a page or a file. Null where one can't be read. */
+function ownOfComments(text: string): string | null {
+  const read = readAnchoredMessage(text);
+  if (read !== null && read.destination !== null) return read.comments.map(ownComment).join('\n\n');
+  // sent on beside another message, so no form of MAWS's as a whole
+  const own: string[] = [];
+  let lines: string[] = [];
+  for (const one of text.split('\n')) {
+    if (!one.startsWith(ANCHOR_TAG_OPENING)) {
+      lines.push(one);
+      continue;
+    }
+    const anchor = parseTag(one);
+    if (anchor === null) return null;
+    const leads = [anchorLead(anchor, false), anchorLead(anchor, true)];
+    const lead = lines.findLastIndex((line) => leads.includes(line));
+    const before = lines.slice(0, Math.max(0, lead)).filter((line) => !FRAMING_LINE.test(line));
+    own.push(...before, ownComment({ anchor, text: lines.slice(lead + 1).filter((line) => !line.startsWith('Comment on "')).join('\n').trim() })); // a lead of older words is no line of theirs
+    lines = [];
+  }
+  return [...own, ...lines].join('\n').trim();
+}
+
+/** The person's own words in one text of a message of theirs, and which of `CHIPS` stand for the rest. */
+function ownOf(text: string): { text: string; chips: (keyof typeof CHIPS)[] } {
+  const chips: (keyof typeof CHIPS)[] = [];
+  const own = slashCommandLine(text) ?? ownWordsOf(text);
+  const words = own.includes(ANCHOR_TAG_OPENING) ? ownOfComments(own) : own;
+  if (words !== own) chips.push('subject');
+  // MAWS's own sentences: an approval quotes the whole command, a relay names another session and its address
+  const lines = (words ?? '').split('\n').map((line) => (RELAY_OPENINGS.some((opening) => line.startsWith(opening)) && line.includes(RELAY_CONTINUE) ? line.slice(line.indexOf(RELAY_CONTINUE) + RELAY_CONTINUE.length) : line));
+  const typed = typedWords(lines.filter((line) => !quotesGrant(line)).join('\n'));
+  if (lines.some((line) => quotesGrant(line))) chips.push('approval');
+  if (typed.cut) chips.push('added');
+  return { text: typed.text, chips };
 }
 
 /** The words of a person's message, and a chip for each thing in it that isn't saved; null for one that is no message of theirs to read. */
@@ -145,15 +192,10 @@ function personsContent(content: string | ContentBlock[]): ContentBlock[] | null
     else if (linkedReadOf(block.text) !== null) chips.push(chip('artifact'));
     else texts.push(block.text);
   }
-  const joined = texts.join('\n\n');
-  const comments = joined.includes(ANCHOR_TAG_OPENING) ? (readAnchoredMessage(joined)?.comments ?? null) : null;
-  // the lead before a comment names a page or a file, and is MAWS's; a comment's own words are the person's
-  const own = comments === null ? (slashCommandLine(joined) ?? ownWordsOf(joined)) : comments.map(ownComment).join('\n\n');
-  const tagless = untagged(own);
-  const { text, cut } = typed(tagless.text);
-  if (comments !== null) chips.push(chip('subject'));
-  if (tagless.cut || cut) chips.push(chip('added'));
-  const said: ContentBlock[] = text.trim() === '' ? [] : [{ type: 'text', text: words(text) }];
+  const own = texts.map(ownOf);
+  const text = words(own.map((one) => one.text).filter((one) => one.trim() !== '').join('\n\n'));
+  chips.push(...[...new Set(own.flatMap((one) => one.chips))].map(chip));
+  const said: ContentBlock[] = text === '' ? [] : [{ type: 'text', text }];
   return said.length + chips.length === 0 ? null : [...said, ...chips];
 }
 
@@ -260,4 +302,24 @@ export function savedOf(event: SessionEvent): SessionEvent | null {
   if (!Number.isFinite(at) || !Object.hasOwn(EVENTS, event.kind)) return null;
   const payload = (EVENTS[event.kind] as (event: SessionEvent) => object | null)(event);
   return payload === null ? null : ({ id: event.id, sessionId: event.sessionId, at: new Date(at).toISOString(), seq: event.seq, agentId: null, parentToolUseId: null, kind: event.kind, ...payload } as SessionEvent);
+}
+
+/**
+ * What of a conversation may be on this Mac's disk: `savedOf` over each event, and what no event says of itself. A question's
+ * answers come in its call's result, which has them by a shape any tool's can have; so only with that call here.
+ */
+export function savedAll(events: readonly unknown[]): SessionEvent[] {
+  const saved = events.flatMap((event) => {
+    try {
+      return savedOf(event as SessionEvent) ?? [];
+    } catch {
+      return []; // of no event's shape
+    }
+  });
+  const asked = new Map(saved.flatMap((event) => (event.kind === 'tool.use' && event.toolName === 'AskUserQuestion' ? [[event.toolUseId, new Set((event.input as { questions: Question[] }).questions.map(({ question }) => question))] as const] : [])));
+  return saved.map((event) => {
+    if (event.kind !== 'tool.result' || event.structured === null) return event;
+    const answers = Object.entries((event.structured as { answers: Record<string, string> }).answers).filter(([question]) => asked.get(event.toolUseId)?.has(question) === true);
+    return { ...event, structured: answers.length === 0 ? null : { questions: (event.structured as { questions: Question[] }).questions.filter(({ question }) => asked.get(event.toolUseId)!.has(question)), answers: Object.fromEntries(answers) } };
+  });
 }

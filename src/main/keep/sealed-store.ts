@@ -49,7 +49,7 @@ export interface KeptStore {
   /** Whether something could be kept now; the first question asks the Keychain. */
   usable(): Promise<boolean>;
   /** On the disk under its address in place of what was, or false: what was there is, as a rule, there still. */
-  put(address: KeptAddress, under: KeptUnder, value: Uint8Array): Promise<boolean>;
+  put(address: KeptAddress, under: KeptUnder, value: Uint8Array, /** Whether it may still take its place, asked as it does. */ still?: () => boolean): Promise<boolean>;
   read(address: KeptAddress): Promise<KeptValue>;
   /** What is there, once it was read from the disk. */
   headers(): Promise<readonly KeptHeader[]>;
@@ -221,11 +221,11 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
   return {
     usable: () => keychain.usable(),
 
-    put(address, under, value) {
+    put(address, under, value, still = () => true) {
       const at = era; // as it was asked: a clearing since then is about it too
       return inTurn(async () => {
         const file = fileOf(address);
-        const may = () => at === era && deps.stands({ ...address, ...under }) === 'yes';
+        const may = () => at === era && still() && deps.stands({ ...address, ...under }) === 'yes';
         await load();
         if (loaded === null || !may()) return false;
         try {

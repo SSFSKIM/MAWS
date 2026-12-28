@@ -194,7 +194,8 @@ export function readPromotion(text: string, composed: readonly Range[]): { body:
 const TAG_LINE = /^<maws_anchor((?: [A-Za-z][A-Za-z0-9]*="[^"]*")+)\/>$/;
 const TAG_ATTRIBUTE = / ([A-Za-z][A-Za-z0-9]*)="([^"]*)"/g;
 
-function parseTag(line: string): Anchor | null {
+/** The anchor of a line that is the exact tag of one, else null. */
+export function parseTag(line: string): Anchor | null {
   const match = TAG_LINE.exec(line);
   if (!match) return null;
   const fields: Record<string, string | number | AnchorBox /* E4d */> = {};
@@ -249,7 +250,7 @@ export interface MessageComment {
 }
 
 export const MESSAGE_COMMENTS_MAX = 20;
-const FRAMING_LINE = /^([1-9][0-9]*) comments, in the order made:$/;
+export const FRAMING_LINE = /^([1-9][0-9]*) comments, in the order made:$/;
 const framingLine = (count: number) => `${count} comments, in the order made:`;
 const ESCAPED_OR_NOT = /^\\*<maws_anchor/; // a line the escape takes one more backslash in front of
 const ESCAPED = /^\\+<maws_anchor/; // a line the reader takes one backslash off

@@ -2,8 +2,8 @@
 // no Keychain: its rules of who may have something kept, for suites that run on a fake clock. `disk` outlives a run.
 import type { KeptHeader, KeptStore, KeptStoreDeps } from '../../src/main/keep/sealed-store';
 
-export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean; /** Nothing can be deleted. */ stuck: boolean; gate: Promise<void> | null };
-export const keptDisk = (): KeptDisk => ({ files: new Map(), keychain: 'open', refuses: false, stuck: false, gate: null });
+export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean; /** Nothing can be deleted. */ stuck: boolean; gate: Promise<void> | null; /** What each write waits for. */ writes: Promise<void> | null };
+export const keptDisk = (): KeptDisk => ({ files: new Map(), keychain: 'open', refuses: false, stuck: false, gate: null, writes: null });
 
 export const memoryStore =
   (disk: KeptDisk) =>
@@ -21,9 +21,9 @@ export const memoryStore =
     const look = () => void remove((header) => deps.stands(header) === 'no', true);
     return {
       usable: async () => disk.keychain === 'open',
-      async put(address, under, value) {
-        await Promise.resolve();
-        if (disk.keychain !== 'open' || disk.refuses || deps.stands({ ...address, ...under }) !== 'yes') return false;
+      async put(address, under, value, still = () => true) {
+        await disk.writes;
+        if (disk.keychain !== 'open' || disk.refuses || !still() || deps.stands({ ...address, ...under }) !== 'yes') return false;
         disk.files.set(nameOf(address), { header: { v: 1, ...address, ...under, at: deps.now(), bytes: value.byteLength }, value: Buffer.from(value) });
         return true;
       },

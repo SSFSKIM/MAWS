@@ -8,7 +8,7 @@ import { COMMAND_BUDGETS_MS } from '../services/command-budgets';
 import type { AppSessionId } from '@shared/graph/ids';
 import { runFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
-import type { OrgRows } from '@shared/ipc/schema/org';
+import type { OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's register reads each name's owner
 import { statSync } from 'node:fs'; // E11 F2b: the bundle on disk
 import { join } from 'node:path';
@@ -528,13 +528,16 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const recordAct = recordActs(() => intents);
   const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
   // RW5: what is kept of other machines' sessions no window has open, app and terminal alike, in one bound (src/main/sessions/kept.ts)
-  let rowsNow: () => readonly { machine: MachineRef; session: string; owners: string[] }[] = () => []; // the org rows', made below
+  let rowsNow: () => readonly Pick<RemoteRow, 'machine' | 'session' | 'owners' | 'mine' | 'audience'>[] = () => []; // the org rows', made below
+  let rowsSettled: () => Promise<void> = () => Promise.resolve();
   const listsNow = () => {
-    const rows = new Map<string, { machine: MachineRef; owners: string[] }[]>();
+    const rows = new Map<string, ReturnType<typeof rowsNow>[number][]>();
     for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
     return {
       ownerOf: (machine: MachineRef, session: string) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
       movedFrom: (machine: MachineRef, session: string) => rows.get(session)?.every((row) => row.machine !== machine) === true,
+      // somebody else's, of others too, or private, which says whom it reaches
+      notAlone: (machine: MachineRef, session: string) => rows.get(session)?.some((row) => row.machine === machine && (!row.mine || row.owners.length !== 1 || row.audience !== undefined)) === true,
     };
   };
   const kept = createKeptSessions({ remote: (ref) => machines.remote(ref), lists: listsNow });
@@ -788,7 +791,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const savedCopies = createSavedCopies({
     kept: keptHere,
     local,
-    lists: () => ({ ...listsNow(), othersIs: (machine, session) => othersRow(machine, session) }),
+    lists: listsNow,
+    listed: () => rowsSettled(),
     heardAt: (machine) => machines.remote(machine)?.heardAt?.() ?? null,
     remembered(machine, session) {
       const link = machines.remote(machine);
@@ -907,6 +911,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   });
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
   rowsNow = () => remoteRows.rows().rows;
+  rowsSettled = () => remoteRows.settled();
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => {
     remoteLaneB.refresh();

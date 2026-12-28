@@ -4,8 +4,11 @@ import { describe, expect, it } from 'vitest';
 import * as z from 'zod';
 import { EVENT_KINDS, SessionEventSchema, type SessionEvent } from '../graph/events';
 import { anchoredMessage, commentsMessage } from '../anchor/message';
+import { consentMessage } from '../engine/arrival';
+import { RELAY_CONTINUE } from '../maws/relay-text';
 import { wrapPasted } from '../composer/pasted-framing';
-import { NOT_SAVED, SAVED_LINE, SAVED_TEXT, SAVED_TOOL, savedOf, unquoted, untagged } from './saved';
+import { createBackfillContext, recordToEvents } from '../../engine-host/fs/backfill';
+import { NOT_SAVED, SAVED_LINE, SAVED_TEXT, SAVED_TOOL, savedAll, savedOf, typedWords, unquoted } from './saved';
 
 const SECRET = 'SECRET-7f3a';
 const base = { id: 'e1', sessionId: 's1', at: '2026-12-29T10:00:00.000Z', seq: 1, agentId: null, parentToolUseId: null };
@@ -155,8 +158,30 @@ describe('a person’s message', () => {
     expect(said(`Do these:\n\n${list}\n\nand then:\n\n${list}`)).toEqual([`Do these:\n\n${list}\n\nand then:\n\n${list}`]);
   });
 
+  it('a file pasted in a block of code is one, whatever tags it has', () => {
+    for (const pasted of [`\`\`\`html\n<title>${SECRET}</title>\n${SECRET}\n\`\`\``, `\`\`\`\n\`\`\`js\n${SECRET}\n\`\`\``, `\`\`\`\n<a_b>${SECRET}</a_b>\n${SECRET}`]) {
+      const out = said(`Look:\n${pasted}`)!;
+      expect([out[0], out.join().includes('SECRET')]).toEqual(['Look:', false]);
+    }
+  });
+
+  it('nothing of MAWS’s own sentences around their words: the command an approval quotes, whom a relay is for, what a joined comment is on', () => {
+    const grant = consentMessage('command', `cat <<E\n${SECRET}\nE`);
+    expect(said(grant)).toEqual(['[An approval · not saved on this Mac]']);
+    expect(said(`${grant}\nand then stop`)).toEqual(['and then stop', '[An approval · not saved on this Mac]']);
+    expect(said(`Reply to the cross-session message from ${SECRET} (${SECRET}@host) with SendMessage, to: "${SECRET}", sending exactly this text, ${RELAY_CONTINUE}On it.`)).toEqual(['On it.']);
+    const comment = anchoredMessage({ anchor: { kind: 'file-line', label: SECRET, locator: SECRET, path: `/src/${SECRET}.ts`, line: 3 }, text: 'Rename this', destination: 'main', screenshot: false });
+    for (const joined of [`${comment}\nAnd run it`, `First this\n${comment}`, `<maws_anchor ${SECRET}`]) {
+      const out = said(joined)!.join('|');
+      expect(out).toContain('What the comment is on');
+      expect(out).not.toContain('SECRET');
+    }
+    expect(said(`${comment}\nAnd run it`)![0]).toMatch(/Rename this\s+And run it/);
+  });
+
   it('words that only look like a tag stay', () => {
-    for (const words of ['if a <b and c> d', 'use Map<string, number> here', 'x < y', 'the <button> is wide']) expect(untagged(words)).toEqual({ text: words, cut: false });
+    expect(typedWords(typedWords('<a_b>x</a_b> <button> should be blue').text).cut).toBe(false); // what is left is read to its end
+    for (const words of ['if a <b and c> d', 'use Map<string, number> here', 'x < y', 'the <button> is wide']) expect(typedWords(words)).toEqual({ text: words, cut: false });
   });
 
   it('a comment keeps its words and not what it is on, nor a line of a file quoted in it', () => {
@@ -209,4 +234,21 @@ it('a file, a diff or output quoted in a reply is not saved, and its place says 
       expect(savedOf(out as unknown as SessionEvent)).toEqual(out);
     }
   }
+});
+
+it('the answers in a result are those of its question’s call, whatever else has their shape', () => {
+  const answered = (toolUseId: string) => event('tool.result', result({ toolUseId, structured: { questions: [{ question: 'Which?' }, { question: 'Other?' }], answers: { 'Which?': SECRET, 'Other?': SECRET } } }), { id: `r-${toolUseId}` });
+  const events = [event('tool.use', { ...use('AskUserQuestion', { questions: [{ question: 'Which?', header: '', options: [] }] }), toolUseId: 'q' }), answered('q'), event('tool.use', { ...use('mcp__x__y', {}), toolUseId: 'm' }), answered('m'), answered('none'), { kind: 'user.message' }, null];
+  const out = savedAll(events) as unknown as { structured?: { answers: object } | null }[];
+  expect(out.filter((one) => 'structured' in one).map(({ structured }) => structured?.answers ?? null)).toEqual([{ 'Which?': SECRET }, null, null]);
+  expect(savedAll(out)).toEqual(out);
+});
+
+it('a conversation read from a transcript, as a terminal session’s is, is kept as one from its stream', () => {
+  const ctx = createBackfillContext({ sessionId: 's1' as never, agentId: null });
+  const row = (uuid: string, type: string, message: object) => ({ type, uuid, parentUuid: null, isSidechain: false, sessionId: 's1', cwd: '/w', timestamp: base.at, message });
+  const events = [row('u1', 'user', { role: 'user', content: 'Fix the login' }), row('a1', 'assistant', { id: 'm1', role: 'assistant', model: 'x', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: SECRET, description: 'Run it' } }], usage: {} })].flatMap((record) => recordToEvents(record as never, ctx));
+  expect(events.some(({ id }) => id.includes('#'))).toBe(true);
+  expect(savedAll(events).map(({ kind }) => kind)).toEqual(expect.arrayContaining(['user.message', 'assistant.block.complete', 'tool.use']));
+  expect(savedAll(events).every((one) => SessionEventSchema.safeParse(one).success)).toBe(true);
 });
