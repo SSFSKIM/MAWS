@@ -55,6 +55,14 @@ let returned: unknown[];
 let offReturn: () => void;
 let offDock: () => void;
 
+// RW6: when a message's line takes it from its card: not at all, unless a case is about that step, so how long a run takes
+// decides nothing
+const lineStep = vi.hoisted(() => ({ after: 1_000_000 }));
+vi.mock('@shared/intent/words', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/intent/words')>();
+  return { ...actual, get LINE_AFTER_MS() { return lineStep.after; } };
+});
+
 // Where C7's composer shows a docked card: the oldest one, in the composer's place (M4b docks every setup card there).
 function Docked({ id = ID }: { id?: typeof ID }) {
   const cards = useDockedCards(id);
@@ -615,7 +623,6 @@ describe('a record’s trust card and its continuation', () => {
 
   // the defect: the card goes as the line takes the message, and the send then finds no card and sends nothing
   it('a message still waiting for the engine at 300 ms goes all the same once its card has gone', async () => {
-    let asked = 0;
     withMain();
     render(<Docked />);
     const sending = composerSend();
@@ -623,11 +630,16 @@ describe('a record’s trust card and its continuation', () => {
     await act(() => fake.reply('session.acquire', NEEDS_TRUST));
     await sending;
     await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    for (asked = 2; asked <= 3; asked++) {
-      await waitFor(() => expect(fake.invoked('session.acquire')).toHaveLength(asked));
-      if (asked === 3) await waitFor(() => expect(dockedIds()).toBe('')); // its own acquisition, past 300 ms
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    lineStep.after = 0;
+    try {
       await act(() => fake.reply('session.acquire', ACCEPTED));
+      await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the send's own, the status still trailing
+      await waitFor(() => expect(dockedIds()).toBe(''));
+    } finally {
+      lineStep.after = 1_000_000;
     }
+    await act(() => fake.reply('session.acquire', ACCEPTED));
     await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_ID, content: MESSAGE.content }]));
   });
 
