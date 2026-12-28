@@ -141,6 +141,19 @@ describe('the cache itself', () => {
       expect(crashed().get('s')?.audience).toEqual(['a']);
     });
 
+    it('loses no move of two one `have` settles, when only the first write reaches the disk', () => {
+      const dir = scratch();
+      const own = (writes: number) => new PolicyCache(() => { if (writes-- <= 0) throw new Error('the process died'); return dir; }, () => {}, () => MINI);
+      const offer = (session: string, seq: number) => ({ session, move: { from: MINI, to: OTHER, home: 1 }, policy: null, project: P1, writer: `mini/${session}`, seq, hash: 'h' });
+      const first = own(3); // its read, and the two offers
+      first.offer(offer('s', 1));
+      first.offer(offer('t', 2));
+      own(2).answered(P1, () => 'taken'); // its read, and one write
+      const again = own(9);
+      again.answered(P1, () => 'taken');
+      expect([again.away('s'), again.away('t')]).toEqual([true, true]);
+    });
+
     it('keeps what it gathered when it is told to read the file anew', () => {
       const { cache } = kept();
       cache.take(snap('s', MINI, 1, ['a']));

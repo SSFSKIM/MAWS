@@ -243,8 +243,9 @@ export class PolicyCache {
     this.#load();
     const told = this.#offers.filter((o) => o.project === project).flatMap((offer) => ((verdict) => (verdict === null ? [] : [{ offer, verdict }]))(of(offer)));
     if (told.length === 0) return [];
-    this.#offers = this.#offers.filter((o) => !told.some(({ offer }) => offer === o));
     const moved = told.filter(({ offer: { session, move, policy, project }, verdict }) => verdict === 'taken' && this.#left(session, { ...move, project }, policy)).map(({ offer }) => offer.session);
+    // After what they tell: each of those is written as it is told, with every offer not yet settled still beside it.
+    this.#offers = this.#offers.filter((o) => !told.some(({ offer }) => offer === o));
     this.#save();
     return moved;
   }

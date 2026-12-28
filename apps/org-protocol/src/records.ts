@@ -303,14 +303,14 @@ type Judged = Pick<OrgState, 'org' | 'machines' | 'delegations' | 'retired' | 'r
 /** What `Judged` alone says of an authentic, unrevoked certificate; `certViews` adds the clock's part. */
 type Standing = {
   body: MachineCert;
+  /** Its name as names are compared (`machineNameKey`). */
+  name: string;
   retired: boolean;
   /** Its delegation's `expires`, in ms. */
   expires: number;
   notAfter: string;
   /** A state entry holds its ref. */
   claimed: boolean;
-  /** The certificates, by their place here, that contest it while both are live. */
-  rivals: number[];
 };
 
 /**
@@ -401,20 +401,19 @@ async function judge(judged: Judged): Promise<{ standings: Standing[]; settled: 
       else if (failed(signed)) settled = false;
     }
     const notAfter = retiredAt !== undefined && retiredAt < delegation.expires ? retiredAt : delegation.expires;
-    standings.push({ body, retired: retiredAt !== undefined, expires: Date.parse(delegation.expires), notAfter, claimed: !claimAgainstState(judged, body).ok, rivals: [] });
-  }
-  for (const { body, rivals } of standings) {
-    standings.forEach(({ body: other }, at) => {
-      if (other.machine === body.machine ? other.pub !== body.pub : machineNameKey(other.name) === machineNameKey(body.name)) rivals.push(at);
-    });
+    standings.push({ body, name: machineNameKey(body.name), retired: retiredAt !== undefined, expires: Date.parse(delegation.expires), notAfter, claimed: !claimAgainstState(judged, body).ok });
   }
   return { standings, settled };
 }
 
 async function certViews(state: OrgState, set: Certificates, now: Date): Promise<CertView[]> {
   const standings = await standingsOf(state, set);
-  const live = standings.map((s) => !s.retired && now.getTime() < s.expires);
-  return standings.map(({ body, notAfter, claimed, rivals }, i) => ({ body, live: live[i], notAfter, contested: live[i] && (claimed || rivals.some((at) => live[at])) }));
+  const live = standings.filter((s) => !s.retired && now.getTime() < s.expires);
+  const rivals = (v: Standing, w: Standing) => (w.body.machine === v.body.machine ? w.body.pub !== v.body.pub : w.name === v.name);
+  return standings.map((s) => {
+    const lives = live.includes(s);
+    return { body: s.body, live: lives, notAfter: s.notAfter, contested: lives && (s.claimed || live.some((w) => rivals(s, w))) };
+  });
 }
 
 const contestedIn = (views: CertView[]) => new Set(views.filter((v) => v.contested).map((v) => v.body.machine));
