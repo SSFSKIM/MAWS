@@ -221,7 +221,7 @@ export class TwoMachines {
 
   /** What this machine's and B's programs wrote of the run, all of it synthetic, for whoever looks into a step. */
   keepLogs(dir: string): void {
-    const kept: [string, string][] = [['a-main.log', join(this.scratch, 'p', 'logs', 'main.log')], ['b-host.log', join(this.b.userData, 'supervisor', 'host.log')]];
+    const kept: [string, string][] = [['a-main.log', join(this.scratch, 'p', 'logs', 'main.log')], ['b-host.log', join(this.b.userData, 'supervisor', 'host.log')], ['b-listings.json', join(this.b.userData, 'mawsd', 'endpoint', 'listings.json')]];
     for (const name of readdirSync(this.scratch)) if (name.endsWith('.trace')) kept.push([`b-engine-${name}`, join(this.scratch, name)]);
     for (const [name, from] of kept) if (existsSync(from)) copyFileSync(from, join(dir, name));
     writeFileSync(join(dir, 'b-mawsd.log'), this.b.log());
