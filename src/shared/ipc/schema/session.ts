@@ -64,6 +64,7 @@ import { SessionCapabilitiesSchema } from './session-capabilities'; // P5 O5 M5
 // P2-C end
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
+import { WaitedOutcomeSchema, WaitedSchema } from '../../sessions/waited'; // RW6
 // R2 start
 import {
   ClientAddressSchema, ClientModuleSchema, PaneRosterSchema, PlacedRowSchema, RenderAnswerSchema, ScrollSiteSchema, SURFACE_SITES, SurfaceAnswerSchema, SurfaceElementSchema,
@@ -1053,6 +1054,15 @@ const u4aCommands = {
 } as const;
 export const U4A_SESSION_COMMANDS = Object.keys(u4aCommands) as (keyof typeof u4aCommands)[];
 // UX wave U4a end -------------------------------------------------------------------------------------------------------
+// RW6 start (docs/doperpowers/specs/2026-12-28-rw6-wait-report.md) ------------------------------------------------------
+// Owner engine-host. A message that waited on another Mac goes in, or nothing is done and `why` says what didn't hold
+// (src/shared/sessions/waited.ts). The endpoint alone hands it over, inside `host.op`, once it has compared `standing`; `by`,
+// its word, is how long that comparison holds (ms, this machine's clock), and without it nothing goes.
+const rw6Commands = {
+  'session.send.waited': host(input({ ...WaitedSchema.shape, by: z.number().int().optional() }), WaitedOutcomeSchema),
+} as const;
+export const RW6_SESSION_COMMANDS = Object.keys(rw6Commands) as (keyof typeof rw6Commands)[];
+// RW6 end ---------------------------------------------------------------------------------------------------------------
 // The direct tell start (the charter's Decision Log, 2026-11-24; src/shared/maws/tell.ts) ---------------------------------
 // Owner engine-host. `session.tellAgent` sends the person's text to one of the session's agents through the built-in mod
 // `maws-tell` (a checked mcp_call of its tool): `delivered` when it reached the agent's queue (a finished agent is resumed
@@ -1119,6 +1129,7 @@ export const commands = {
   ...o7Commands, // P5 O7 M4
   ...o7m8Commands, // P5 O7 M8
   ...u4aCommands, // UX wave U4a
+  ...rw6Commands, // RW6
   ...tellCommands, // the direct tell
   ...prestartCommands, // ticket 851, M2
   ...intentPrestartCommands, // ticket 851, M3

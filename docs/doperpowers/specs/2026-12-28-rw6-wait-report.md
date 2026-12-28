@@ -11,9 +11,11 @@ X is the session's machine, "here" the person's Mac.
 | Stands | Means | Goes to, and who writes it (main alone) |
 |---|---|---|
 | `waits` | A person chose "Send when X is back", at most 24 h ago. Nothing of it left. On disk, its words encrypted | `out`, when X is back, before anything leaves · `asks`: X says something doesn't hold, or it is one that asks · `not-sent`: Cancel, its 24 h over, or what this Mac may keep of the session is over |
-| `asks` | It came back for the person to decide. Nothing goes by itself any more. On disk, words encrypted | `ready`, by Send (a new press) · gone, by Edit or Dismiss · `waits` again, only where all it said was that X is back and X is gone again within the 24 h |
+| `asks` | It came back for the person to decide. Nothing goes by itself any more. On disk, words encrypted | `ready`, by Send (a new press) · gone, by Edit or Dismiss · `waits` again, only where all it said was that X is back and X is gone again within the 24 h; from then on it only ever asks |
 
-A record that waits has, beside delivery 3's fields: `until` (choice + 24 h); the standing's mark; the point the view was given at the press (`name`, `mark`), or null; the name of its words in the store. A record whose words are in the store stays on disk however it stands, until the message is in the conversation or the person takes the words or lets them go. In a later run a `ready` one is `not-sent` again.
+A record that waits has, beside delivery 3's fields: `until` (choice + 24 h); the standing's mark; the point the view was given at the press (`name`, `mark`), or null; the name of its words in the store. A record whose words are in the store stays on disk however it stands, until the message is in the conversation or the person takes the words or lets them go. In a later run a `ready` one is `not-sent` again. What came to `asks` once has no point any more, so nothing sends it by itself again, whatever X can do when it is back.
+
+On disk these records are apart from delivery 3's in the same file (`waiting`), with an `out` or `unknown` one in both: a version put back that doesn't know them still knows what may have left, and takes nothing that waits for something it may send.
 
 **When the button is there.** On a `not-sent` line whose reason is that X doesn't answer, while X can't be reached, and only if all of this holds, else the line keeps Send again and Edit:
 - the message is text alone: no file, no command (`/`), no shell input, no part of it already in the session, no earlier attempt in doubt;
@@ -24,18 +26,21 @@ Send in the composer was closed once X had been out of reach for a minute. It is
 
 ### Going, for an app session
 
-Main tries when a channel to X stands, for the oldest message of each conversation alone. It is `out` on this Mac's disk before the operation leaves, as every message is.
+Main tries when a channel to X stands, for the oldest message of each conversation alone. First it asks X what it states of the session now (`endpoint.stated`, which names no word of the message and needs no open tab); a standing that changed ends it there. Then it is `out` on this Mac's disk before the operation leaves, as every message is, with the name of X's ledger. Until X has named its ledger nothing goes.
 
 One operation, `session.send.waited {appSessionId, text, point, standing, until}`:
 
 1. **X's endpoint**: the sender's rights now; text that begins a command is refused; the standing now is "yours" under the same mark.
-2. **X's services**, only if nothing runs the session: under the lock every start takes, that it isn't archived and no other process holds it; it was left at rest (its last process ended by an idle release, the memory budget or the app's own quit, not by a Stop, a crash or its own exit); its queue is empty; the transcript read to its end gives the operation's point; `until` hasn't passed. Then, and only then, the process is started.
-3. **The endpoint again**: rights and standing, in the step in which it hands the operation to the engine host.
-4. **X's engine host** claims it in its ledger, checks everything it can (the point, at rest, the time), saves the entry its queue needs after a crash, and then takes **the one step**: the transcript read on to its end; then, waiting for nothing, that the file is still the one read and no longer; the same name and mark; nothing runs, waits, is queued, held or asked here but this message; `until` ahead, and not more than 24 h; then it writes the message to the engine.
+2. **X's services**, only if nothing runs the session: under the lock every start takes, that it isn't archived and no other process holds it; it was left at rest (its last process ended by an idle release, the memory budget or the app's own quit, not by a Stop, a crash or its own exit); nothing else would go in with the start (its queue, a first message kept behind a question, a rewind still to be made); the transcript read to its end gives the operation's point; `until` hasn't passed; and once more, that rights and standing hold. Then, and only then, the process is started. A start of someone else's under way: `again`.
+3. **The endpoint again**: rights and standing, in the step in which it hands the operation to the engine host, with a time 3 s ahead until which that look counts.
+4. **X's engine host** claims it in its ledger, reads the transcript on, and then takes **the one step**, waiting for nothing: the file is still the one read and no longer; the same name and mark; nothing runs, waits, is queued, held or asked here; nothing the engine said is unread; `until` ahead, and not more than 24 h; the endpoint's look still counts; the engine's input takes a line now. Then it writes the message to the engine, as a bound Stop is written: next, and never again after a lost connection.
+5. `sent` is said once the engine has named the message as its own. If its process ends first, or it says nothing for a minute, nobody knows.
 
-What holds nowhere answers `not-sent` with a word for why, and nothing was written to the engine.
+What holds nowhere answers `not-sent` with a word for why, and nothing was written to the engine. X's own queue never has the words, on disk or on screen: one place holds them, this Mac.
 
-The claim is in 4, not before the wake. So whatever dies before it (X's services, X's power) leaves a ledger that proves the operation never came, and the message goes back to `waits` and is tried again as a new operation, checked anew. A crash after the claim is delivery 3's: this Mac asks, and says so if nobody knows; X's queue shows the message as uncertain and sends nothing by itself.
+The claim is in 4, not before the wake, and while 1 to 3 run X answers a question about the operation with "in progress", not with "never came". So whatever dies before the claim (X's services, X's power) leaves a ledger that proves the operation never came, and the message goes back to `waits` and is tried again as a new operation, checked anew. A process that was started and given nothing leaves the point and the way it was left as they were, so the next try finds them. A crash after the claim is delivery 3's: this Mac asks, and says so if nobody knows.
+
+A Stop of a session leaves its point without a mark until something is added, as a rewind does: resumed since or not, a message from before the Stop asks.
 
 | X says | Then |
 |---|---|
@@ -44,8 +49,8 @@ The claim is in 4, not before the wake. So whatever dies before it (X's services
 | `stopped` | `asks`: The session was stopped on X. Send this now? |
 | `start`: it couldn't be started (trust, its folder, its route) | `asks`: X couldn't start the session. Send this now? |
 | `late` | `not-sent`: X wasn't back within 24 hours |
-| `standing`, or no right to send | `not-sent`: who can use this session has changed. What was kept is deleted |
-| `again`: rights moved while it was decided; or it never came | `waits`, tried again: at once, then after 1, 5, 15 s and each minute |
+| `standing`, or no right to send, or X stated so when asked | `not-sent`: who can use this session has changed. What was kept is deleted |
+| `again`: rights moved while it was decided, someone else was starting it, the engine took no line just then; or it never came, said by the ledger named when it left | `waits`, tried again: at once, then after 1, 5, 15 s and each minute |
 | not known | `unknown`, as delivery 3 |
 | X can't take one (its MAWS went back to an older one) | `asks`: X is back. Send this now? |
 
@@ -59,7 +64,8 @@ It waits, and as a channel to X stands it `asks`: "X is back. Send this now?". S
 
 ### Cancel, Edit and going out
 
-- Cancel and Edit of a waiting message change the record in one step, so of them and an attempt one wins: delivery 3's `Run`, up to the step in which a copy would go. They answer `won` only once it is on the disk, and if the disk refuses the record, once its words are gone from it: a crash right after can't send it.
+- Cancel and Edit of a waiting message change the record in one step, so of them and an attempt one wins: delivery 3's `Run`, up to the step in which a copy would go. They answer `won` only once it is on the disk that it no longer waits. If the disk refuses that, the words' file is taken away instead, so that a crash right after can't send it; the words are then in memory alone, and a quit asks.
+- Edit leaves the record and the words on the disk, no longer waiting, until the window has them in its box. If the window dies in between, the line is back at the next start.
 - Cancel undoes the choice: the line says "Not sent: it no longer waits for X", with the words still in it. Edit puts them in the box.
 - "Waits for X until…" is said only after the record and its words are on the disk.
 - Time is looked at in the step, not by a timer alone: a Mac that slept past `until` sends nothing.
@@ -72,16 +78,18 @@ The *binding*: the org, the member, this Mac's device, X and X's keys in the org
 
 | Change | What happens |
 |---|---|
-| X states "not yours", or another mark | The session's files are deleted at once |
-| Signed out, removed, another member, org or device | All files and the key are deleted, and the waiting records with them |
+| X states "not yours", or another mark: on an open session's feed, and asked for (`endpoint.stated`) for every session something is kept of whenever a channel to X comes up, and every 15 min while it stands | The session's files are deleted at once |
+| Signed out, removed, another member, org or device | All files and the key are deleted, and the records with them. One that may have left stays without its words, so that nothing sends it again |
 | X's keys changed, or X is no longer in the org | X's files are deleted |
 | X ended this Mac's access to the session | The session's files are deleted |
 | Any of these found at a start, or heard of during a write | The same: each file names what it was written under. A write that is under way looks again in the step in which its file would take its place, and none starts for a session until its deletions are done |
-| `standing: null`, X away, the org's state not read yet | Kept. Nothing is sent, nothing new is kept |
+| `standing: null`, the org's state not read yet | Kept. Nothing is sent, nothing new is kept |
+| X away | Kept. A new message may be kept under the last word X gave in this run, if that was "yours" |
 | The message went, Edit, Dismiss | Its file is deleted |
-| It came back and nobody looked for 30 days | Its file and record are deleted |
 
-A message whose words were deleted this way stands `not-sent` with its words in memory, and a quit asks, as delivery 3 has it.
+Deleting the words says nothing of where the message is. One that waited or asked stands `not-sent` with its words in memory, and a quit asks, as delivery 3 has it; one that is `out` or `unknown` stays so.
+
+Nothing goes away by age: a message that came back is kept until the person decides.
 
 **The Keychain.** Only `safeStorage`'s asynchronous calls are used, which don't hold up the app while macOS asks. Before the first use the store seals and opens a known text, and refuses if that fails or the sealed bytes still hold the text. Locked or denied: nothing is kept and no button is there; words kept before stay, unread, their line says only when they were written, and nothing goes. The Keychain's key replaced: the store's key can't be opened, so the files are of no use and are deleted; those messages say that their words can't be read any more. Nothing is ever written unencrypted instead.
 
@@ -104,6 +112,8 @@ A surface with no box has Dismiss for Edit, as before.
 ### What it can't do
 
 - Between the last look and the engine: output the engine has written and this process hasn't read, and a row another program adds in that same instant. The spec names this limit.
-- A right withdrawn while the operation is on its way from X's endpoint to its engine host, milliseconds, is not seen.
+- A right withdrawn in the last moment, on the way from X's endpoint to its engine host, is not seen. That is milliseconds, and never more than the 3 s for which the endpoint's look counts.
+- X's clock may be up to a minute off this Mac's (beyond that X refuses every act), so the 24 h end up to a minute early or late.
+- A crash of X's engine host just after it wrote the message: this Mac says that nobody knows, though the row may be there to see.
 - After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then. Messages that wait already are not affected.
 - The line is under its conversation. With the session not open, nothing else says that a message came back.

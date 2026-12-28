@@ -8,6 +8,6 @@ import { ConversationPointSchema } from './point';
 export const StandingSchema = z.object({ yours: z.boolean(), mark: z.string().nullable() });
 export type Standing = z.infer<typeof StandingSchema>;
 
-/** `standing` null: not to be told now, which is not a no. `conversation`: an app session's, as its transcript shows it. */
-export const SessionStatedSchema = z.object({ appSessionId: z.string(), standing: StandingSchema.nullable(), conversation: ConversationPointSchema.optional() });
+/** `standing` null: not to be told now, which is not a no. `conversation`: an app session's, as its transcript shows it. `waits`: a message may wait on another Mac for this session (./waited.ts). */
+export const SessionStatedSchema = z.object({ appSessionId: z.string(), standing: StandingSchema.nullable(), conversation: ConversationPointSchema.optional(), waits: z.literal(true).optional() });
 export type SessionStated = z.infer<typeof SessionStatedSchema>;
