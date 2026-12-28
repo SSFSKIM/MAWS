@@ -52,11 +52,13 @@ async function run(dir: string, minutes: number, keys: boolean): Promise<number>
     if (work.length === 0) break;
     const left = (until - performance.now()) / 60_000;
     if (left < slotMinutes) { console.log(`time ran out with ${work.length} attempts owed`); return 4; }
-    const { exit } = await runSlots(work, {
-      minutes: left, run: async (item) => attempt(dir, ledger, item), clear: () => clear(ledger),
+    // Two faults in a row end a call: the owner's run stops there, and a rehearsal wants to see every cell's.
+    let exit = 0;
+    for (const items of rehearsal ? work.map((item) => [item]) : [work]) ({ exit } = await runSlots(items, {
+      minutes: (until - performance.now()) / 60_000, run: async (item) => attempt(dir, ledger, item), clear: () => clear(ledger),
       now: () => performance.now(), sleep: async (ms) => { await wait(ms); }, load: () => rehearsal ? 0 : +loadavg()[0]!.toFixed(2),
       say: (line) => console.log(new Date().toISOString().slice(11, 19) + 'Z ' + line),
-    });
+    }));
     // A round that was gone through goes on after one fault; one that was stopped does not.
     if (exit !== 0 && work.some(({ key, ordinal }) => !existsSync(attemptFile(out, key, ordinal)))) return exit;
   }

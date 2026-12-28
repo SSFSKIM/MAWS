@@ -34,7 +34,11 @@ export function otherMac(run: RunFile, slot: { key: string; ordinal: number; col
     if (!transport) throw new Error('the other Mac is not started');
     return transport.ask(op, { input });
   };
-  const { host, appHost, depth, pressure } = controls(ask, '');
+  const { host, appHost, depth, pressure } = controls(async (op, input) => {
+    const reply = await ask(op, input);
+    if (reply.refused !== undefined) throw new Error(String(reply.refused)); // as the daemon on this Mac says no
+    return reply;
+  }, '');
   return {
     appHost, depth, pressure,
     async load() { return z.number().parse((await ask('load')).load); },

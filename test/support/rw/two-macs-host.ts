@@ -48,6 +48,10 @@ net.Server.prototype.listen = function (...args) {
 };
 `}`;
 
+/** The daemon's own no to one command. A driver may expect it (a session it just started has no status yet), so it is an
+ * answer to that command and not the attempt's end. */
+export class Refused extends Error {}
+
 const boot = z.strictObject({ key: z.string(), ordinal: z.int().nonnegative(), collection: z.string() });
 
 async function start(config: HostFile, payload: unknown, add: Add, python: string) {
@@ -95,7 +99,7 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
   const endpoint = pairedEndpoint(daemon.pid, machine.welcome, build);
   const request = async (name: string, input?: unknown) => {
     const answer = await machine.request(name, input, 30_000);
-    if (!answer.ok) throw new Error(name + ' was refused: ' + answer.error.code);
+    if (!answer.ok) throw new Refused(name + ' was refused: ' + answer.error.code);
     return answer.value;
   };
   await request('session.list', {}); // loads the spine and wakes the engine host
@@ -208,7 +212,10 @@ export async function serveSlot(socket: Socket, open: (input: unknown, add: Add)
         const { id, op, input } = envelope.parse(JSON.parse(line));
         check(id === ++last && (op === 'close' || (op === 'boot') === !slot));
         if (op === 'close') { closing = id; return; }
-        if (slot) reply(id, await slot.dispatch(op, input));
+        if (slot) reply(id, await slot.dispatch(op, input).catch((error: unknown) => {
+          if (error instanceof Refused) return { refused: error.message };
+          throw error;
+        }));
         else { slot = await open(input, add); reply(id, { value: slot.boot }); }
       }
     });

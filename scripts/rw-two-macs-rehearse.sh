@@ -91,8 +91,9 @@ keep() { # the logs of a run that is still there, before anything removes them
   local root to=$out/$1
   mkdir -p "$to"
   for root in "$home"/rw[0-9a-f]* "$far"/.local/share/rw-two-macs/rw[0-9a-f]*; do
-    [[ ! -d $root ]] || for file in host.log tunnel.log job.log state evidence; do [[ ! -e $root/$file ]] || cp -R "$root/$file" "$to/"; done
+    [[ ! -d $root ]] || for file in host.log tunnel.log job.log state evidence tree/test-results; do [[ ! -e $root/$file ]] || cp -R "$root/$file" "$to/"; done
   done
+  for file in /tmp/mrb-*/p/mawsd/mawsd.log; do [[ ! -e $file ]] || cp "$file" "$to/$(cut -d/ -f3 <<<"$file").log"; done
 }
 leftovers() {
   ls -d /tmp/mrb-* /tmp/mws-* /tmp/rw2-* "$home"/rw[0-9a-f]* "$far"/.local/share/* 2>/dev/null || true

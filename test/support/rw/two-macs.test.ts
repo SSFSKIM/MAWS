@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
 import { attemptFile, MOST, noticed, owed, pairCells, readAttempts, rehearsed, report, reportText, round, runFile, type PairAttempt } from './two-macs';
-import { interfacesPreload, serveSlot } from './two-macs-host';
+import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
 import { endOf } from './two-macs-run';
 
 const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick', cold = 'A/cold-long:macos/relay/quick';
@@ -129,17 +129,17 @@ function connection() {
 const served = (steps: string[]) => async (_: unknown, add: (step: () => Promise<unknown>) => void) => {
   add(async () => { steps.push('daemon ended'); });
   add(async () => { steps.push('producer ended'); });
-  return { boot: { pid: 7 } as never, dispatch: async (op: string) => { steps.push(op); return { value: op }; } };
+  return { boot: { pid: 7 } as never, dispatch: async (op: string) => { steps.push(op); if (op === 'request') throw new Refused('not yet'); return { value: op }; } };
 };
 
 test('a host connection is one attempt: booted first, asked in order, and ended before its last reply', async () => {
   const steps: string[] = [], said: string[] = [];
   const { socket, replies, ask } = connection();
   const done = serveSlot(socket, served(steps), (line) => said.push(line));
-  ask(1, 'boot'); ask(2, 'load'); ask(3, 'close');
+  ask(1, 'boot'); ask(2, 'request'); ask(3, 'load'); ask(4, 'close'); // the daemon's no to one command ends nothing
   await done;
-  expect(steps).toEqual(['load', 'producer ended', 'daemon ended']);
-  await expect.poll(() => replies).toEqual([{ value: { pid: 7 }, id: 1, ok: true }, { value: 'load', id: 2, ok: true }, { id: 3, ok: true }]);
+  expect(steps).toEqual(['request', 'load', 'producer ended', 'daemon ended']);
+  await expect.poll(() => replies).toEqual([{ value: { pid: 7 }, id: 1, ok: true }, { refused: 'not yet', id: 2, ok: true }, { value: 'load', id: 3, ok: true }, { id: 4, ok: true }]);
   expect(said).toEqual(['attempt ended']);
 });
 
