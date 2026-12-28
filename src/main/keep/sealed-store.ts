@@ -48,7 +48,7 @@ export type KeptValue =
 export interface KeptStore {
   /** Whether something could be kept now; the first question asks the Keychain. */
   usable(): Promise<boolean>;
-  /** On the disk under its address in place of what was, or false: nothing was written. */
+  /** On the disk under its address in place of what was, or false: what was there is, as a rule, there still. */
   put(address: KeptAddress, under: KeptUnder, value: Uint8Array): Promise<boolean>;
   read(address: KeptAddress): Promise<KeptValue>;
   /** What is there, once it was read from the disk. */
@@ -195,8 +195,8 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
   /** The store's key: `make`, where there is none yet. Null: `locked`, the Keychain can't be used now. */
   async function keyOf(make: boolean): Promise<Buffer | 'locked' | null> {
     if (key !== null) return key;
-    if (!(await keychain.usable())) return 'locked';
     const at = era;
+    if (!(await keychain.usable()) || at !== era) return 'locked';
     const sealed = await readFile(join(dir, KEY_FILE)).catch((error: unknown) => (isMissing(error) ? null : Promise.reject(error as Error)));
     if (sealed !== null) {
       const opened = await keychain.open(sealed).catch(() => null);
@@ -238,10 +238,10 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
           const iv = randomBytes(IV_BYTES);
           const cipher = createCipheriv('aes-256-gcm', under32, iv).setAAD(line);
           const body = Buffer.concat([cipher.update(value), cipher.final()]);
-          return await write(file, [line, Buffer.from([NEWLINE]), iv, cipher.getAuthTag(), body], may, () => void held.set(file, header));
+          const there = await write(file, [line, Buffer.from([NEWLINE]), iv, cipher.getAuthTag(), body], may, () => void held.set(file, header));
+          return there && at === era && held.get(file) === header; // a "no" that came as it landed took it away
         } catch (error) {
           log(`something could not be kept: ${(error as Error).message}`);
-          unlink(file); // whoever asked is told that nothing is there
           return false;
         }
       });
@@ -287,6 +287,7 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
       await inTurn(async () => {
         await load();
         remove(() => true, true);
+        key = null; // a write that was under way may have made one
         unlink(KEY_FILE);
       });
     },

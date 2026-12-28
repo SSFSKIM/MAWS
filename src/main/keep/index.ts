@@ -14,8 +14,9 @@ import { STATED_CALL, StatedAnswerSchema, StatedCallSchema, WAITED_SENDS_CAPABIL
 import type { RemoteLink } from '../machines/remote/link';
 import { ownerOf } from '../machines/remote/owner';
 import type { OrgSession } from '../org/session';
+import type { Standing } from '@shared/sessions/stated';
 import type { StatedSessions } from '../sessions/stated';
-import { boundTo, whose, type Account } from './binding';
+import { boundTo, certifiedKeys, ofPerson, whose, type Account } from './binding';
 import { createKeptStore, type Keychain, type KeptAddress, type KeptHeader, type KeptStore, type KeptUnder, type Stands } from './sealed-store';
 
 export type { KeptAddress, KeptHeader, KeptUnder, KeptValue } from './sealed-store';
@@ -24,6 +25,7 @@ const ASK_EVERY_MS = 15 * 60_000;
 /** Between questions a machine didn't answer. */
 const ASK_AGAIN_MS = [1_000, 5_000, 15_000, 60_000] as const;
 const ASK_MOST = 50;
+const UNREAD = JSON.stringify({ is: 'unread' });
 
 export type SessionAt = { machine: MachineRef; session: string; lane: 'A' | 'B' };
 
@@ -33,6 +35,8 @@ export interface Kept {
   under(machine: MachineRef, session: string): KeptUnder | null;
   /** Whether what was kept under `under` may still be there: `unknown`, its machine hasn't said in this run, or can't tell. */
   stands(at: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands;
+  /** Whether what was kept under `binding` is of who is signed in here, whatever became of its machine; null while that isn't known. */
+  mine(binding: string): boolean | null;
   /** Asks about the session on each channel from now on, beside those something is kept of; the returned function ends it. */
   follow(at: SessionAt): () => void;
   /** Whether its machine has answered on the channel there is now. */
@@ -80,23 +84,32 @@ export function createKept(deps: KeptDeps): Kept {
   const clears = told<[]>();
   const followed = new Map<MachineRef, Followed>();
   const wanted = new Map<object, SessionAt>(); // `follow`
+  const said = new Map<string, number>(); // by machine and session: how often its machine said something of it
   let loaded = false;
   let stopped = false;
   let held: string | null = null; // whose what is kept is, once known
   const account = (): Account => (loaded ? deps.account() : 'unread');
-  const binding = { session: deps.session, account };
+  const certified = certifiedKeys({ session: deps.session, now: deps.now, changed: () => look() });
+  const binding = { session: deps.session, account, certified: certified.of };
+  /** By machine and session: what `boundTo` was as the machine last said something of it. Under another, nothing it said counts. */
+  const saidUnder = new Map<string, string>();
+  const boundNow = (machine: MachineRef): string => JSON.stringify(boundTo(binding, machine));
 
-  /** The machine said that this device is out of the session. A link that only closed says nothing. */
+  /** The machine said that this device is out of the session, or of all of them. A link that only closed says nothing. */
   function barred(machine: MachineRef, session: string): boolean {
     const link = remote(machine);
-    return link !== null && link.ended() === null && ownerOf(link).barred(session);
+    const ended = link?.ended() ?? null;
+    return link !== null && (ended === 'removed' || (ended === null && ownerOf(link).barred(session)));
+  }
+  function standingNow(machine: MachineRef, session: string): Standing | null {
+    return saidUnder.get(`${machine} ${session}`) === boundNow(machine) ? (stated.last(machine, session)?.standing ?? null) : null;
   }
 
   function stands({ machine, session, mark, binding: under }: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands {
     const bound = boundTo(binding, machine);
     if (bound.is === 'unread') return 'unknown';
     if (bound.is === 'none' || bound.binding !== under || barred(machine, session)) return 'no';
-    const standing = stated.last(machine, session)?.standing ?? null;
+    const standing = standingNow(machine, session);
     if (standing === null) return 'unknown';
     return standing.yours && standing.mark === mark ? 'yes' : 'no';
   }
@@ -111,6 +124,8 @@ export function createKept(deps: KeptDeps): Kept {
       clears.tell(); // before the losses its deletions tell of, which are of someone who is still here
       void store.clear().catch((error: Error) => log(`what was kept could not all be deleted: ${error.message}`));
     } else held = now ?? held;
+    // said while its machine's keys were still being checked: of the machine they are of
+    for (const [name, under] of saidUnder) if (under === UNREAD) saidUnder.set(name, boundNow(name.split(' ')[0] as MachineRef));
     store.look();
     changes.tell();
   }
@@ -130,29 +145,40 @@ export function createKept(deps: KeptDeps): Kept {
     do {
       one.again = false;
       const { link } = one;
+      const channel = one.heard;
       if (link.peerCapabilities()?.includes(WAITED_SENDS_CAPABILITY) !== true) break; // an older machine states nothing of a session that isn't open
       const sessions = await sessionsOf(machine);
       for (let at = 0; at < sessions.length; at += ASK_MOST) {
         const some = sessions.slice(at, at + ASK_MOST);
+        const before = some.map(({ session }) => said.get(`${machine} ${session}`) ?? 0);
         const answer = await link.call(STATED_CALL, StatedCallSchema.parse({ sessions: some.map(({ lane, session }) => ({ lane, id: session })) })).catch(() => null);
         if (stopped || followed.get(machine) !== one) return;
+        if (one.heard !== channel) {
+          one.again = true; // of a channel that is gone
+          break;
+        }
         const read = answer?.ok === true ? StatedAnswerSchema.safeParse(answer.output) : null;
         if (read?.success !== true) {
           answered = false;
           break;
         }
         some.forEach((session, i) => {
-          const said = read.data.stated[i];
-          if (said?.standing != null) one.heard.add(key(session));
-          else answered = false; // it can't tell now
-          if (said != null) stated.answered(machine, session.session, session.lane, said);
+          // its feed said something meanwhile, which this may be older than
+          if (said.get(`${machine} ${session.session}`) !== (before[i] || undefined)) return void (one.again = true);
+          const now = read.data.stated[i] ?? { appSessionId: session.session, standing: null };
+          if (now.standing !== null) one.heard.add(key(session));
+          else {
+            one.heard.delete(key(session));
+            answered = false; // it can't tell now
+          }
+          stated.answered(machine, session.session, session.lane, now);
         });
       }
     } while (one.again);
     one.asking = false;
     if (one.timer !== null) clearTimeout(one.timer);
     one.tries = answered ? 0 : one.tries + 1;
-    one.timer = setTimeout(() => void ask(machine, one), answered ? ASK_EVERY_MS : ASK_AGAIN_MS[Math.min(one.tries, ASK_AGAIN_MS.length) - 1]!);
+    one.timer = setTimeout(() => (certified.again(), void ask(machine, one)), answered ? ASK_EVERY_MS : ASK_AGAIN_MS[Math.min(one.tries, ASK_AGAIN_MS.length) - 1]!);
     one.timer.unref?.();
     changes.tell();
   }
@@ -176,12 +202,13 @@ export function createKept(deps: KeptDeps): Kept {
       const one: Followed = { link, heard: new Set(), asking: false, again: false, tries: 0, timer: null, off: () => offs.forEach((off) => off()) };
       const offs = [
         link.onChannel((event) => {
-          one.heard.clear();
+          one.heard = new Set();
           one.tries = 0;
           if (event === 'current') void ask(machine, one);
           else changes.tell();
         }),
         ownerOf(link).onBarred(look),
+        link.onState(look), // `removed`
         link.onLedgers?.(changes.tell) ?? (() => {}), // what went is asked of a ledger by its name
       ];
       followed.set(machine, one);
@@ -197,7 +224,12 @@ export function createKept(deps: KeptDeps): Kept {
       attending();
       look();
     }),
-    stated.onSaid(look),
+    stated.onSaid((machine, session) => {
+      const name = `${machine} ${session}`;
+      said.set(name, (said.get(name) ?? 0) + 1);
+      saidUnder.set(name, boundNow(machine));
+      look();
+    }),
   ];
   void deps.loaded
     .catch(() => {})
@@ -218,10 +250,14 @@ export function createKept(deps: KeptDeps): Kept {
     },
     under(machine, session) {
       const bound = boundTo(binding, machine);
-      const standing = stated.last(machine, session)?.standing ?? null;
+      const standing = standingNow(machine, session);
       return bound.is === 'bound' && standing?.yours === true && standing.mark !== null && !barred(machine, session) ? { mark: standing.mark, binding: bound.binding } : null;
     },
     stands,
+    mine(binding) {
+      const now = account() === 'out' ? '' : whose({ session: deps.session, account });
+      return now === null ? null : ofPerson(binding, now);
+    },
     follow(at) {
       const mine = {};
       wanted.set(mine, at);

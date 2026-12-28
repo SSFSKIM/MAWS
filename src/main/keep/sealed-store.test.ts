@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,6 +124,34 @@ it('puts nothing back from a write that a clearing overtook, its key included', 
   expect(await put).toBe(false);
   await cleared;
   expect(readdirSync(dir)).toEqual([]);
+});
+
+it('begins anew after a clearing that overtook a write: what is put next opens in the next run', async () => {
+  let open!: () => void;
+  keychain.gate = new Promise((resolve) => (open = resolve));
+  const kept = store();
+  const put = kept.put(of('s1'), under, Buffer.from('a'));
+  await vi.waitFor(() => expect(keychain.asked).toBe(1));
+  const cleared = kept.clear();
+  const next = kept.put(of('s2'), under, Buffer.from(WORDS)); // asked for after the clearing
+  open();
+  expect([await put, await next]).toEqual([false, true]);
+  await cleared;
+  expect(await text(store(), of('s2'))).toBe(WORDS);
+});
+
+it('leaves what was kept as it was when it can’t be replaced', async () => {
+  const kept = store();
+  await kept.put(of(), under, Buffer.from('the first words'));
+  chmodSync(dir, 0o500); // nothing new can be written into it
+  try {
+    expect(await kept.put(of(), { mark: 'm2', binding: 'b1' }, Buffer.from('others'))).toBe(false);
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  expect((await kept.headers()).map(({ mark }) => mark)).toEqual(['m1']);
+  expect(await text(kept)).toBe('the first words');
+  expect(await text(store())).toBe('the first words');
 });
 
 it('deletes at the start what stands no more, and what a kill cut short', async () => {
