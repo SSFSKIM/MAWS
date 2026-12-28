@@ -73,6 +73,9 @@ export class TwoMachines {
     if (!this.scene.producer) throw new Error('no terminal producer');
     this.producer = this.scene.producer;
     writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
+    // B stops no idle session: there is no sminos command here to tell of it, so the session would leave B's listings. As
+    // B's own setting, since a restarted MAWS starts from that
+    await this.scene.b.request('machineSettings.set', { patch: { supervisor: { idleExitMinutes: null } } });
     await this.scene.b.request('host.configure', { idleExitMs: null });
     for (let i = 0; i < (setting.load ?? 0); i += 1) this.#hogs.push(spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }));
   }
