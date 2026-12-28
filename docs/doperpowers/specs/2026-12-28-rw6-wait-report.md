@@ -31,16 +31,24 @@ Main tries when a channel to X stands, for the oldest message of each conversati
 One operation, `session.send.waited {appSessionId, text, point, standing, until}`:
 
 1. **X's endpoint**: the sender's rights now; text that begins a command is refused; the standing now is "yours" under the same mark.
-2. **X's services**, only if nothing runs the session: under the lock every start takes, that it isn't archived and no other process holds it; it was left at rest (its last process ended by an idle release, the memory budget or the app's own quit, not by a Stop, a crash or its own exit); nothing else would go in with the start (its queue, a first message kept behind a question, a rewind still to be made); the transcript read to its end gives the operation's point; `until` hasn't passed; and once more, that rights and standing hold. Then, and only then, the process is started. A start of someone else's under way: `again`.
+2. **X's services**, only if nothing runs the session: under the lock every start takes, that it isn't archived and no other process holds it; it was left at rest (“How a session was left”, below); nothing else would go in with the start (its queue, a first message kept behind a question, a rewind still to be made); the transcript read to its end gives the operation's point; `until` hasn't passed; and once more, that rights and standing hold. Then, and only then, the process is started. A start of someone else's under way: `again`.
 3. **The endpoint again**: rights and standing, in the step in which it hands the operation to the engine host, with a time 3 s ahead until which that look counts.
 4. **X's engine host** claims it in its ledger, reads the transcript on, and then takes **the one step**, waiting for nothing: the file is still the one read and no longer; the same name and mark; nothing runs, waits, is queued, held or asked here; nothing the engine said is unread; `until` ahead, and not more than 24 h; the endpoint's look still counts; the engine's input takes a line now. Then it writes the message to the engine, as a bound Stop is written: next, and never again after a lost connection.
-5. `sent` is said once the engine has named the message as its own. If its process ends first, or it says nothing for a minute, nobody knows.
+5. `sent` is said once the engine has begun the message, or names it in a turn; that it is queued in the engine is not enough, for it can still be dropped there. If its process ends first, or it says nothing for a minute, nobody knows. A write that provably put nothing in the engine's input is `again`.
 
-What holds nowhere answers `not-sent` with a word for why, and nothing was written to the engine. X's own queue never has the words, on disk or on screen: one place holds them, this Mac.
+What holds nowhere answers `not-sent` with a word for why, and nothing was written to the engine. Until the step X has the words in no file: one place holds them, this Mac. From the hand-over on X's journal has the message's row, as of any message; X's queue never has it.
 
 The claim is in 4, not before the wake, and while 1 to 3 run X answers a question about the operation with "in progress", not with "never came". So whatever dies before the claim (X's services, X's power) leaves a ledger that proves the operation never came, and the message goes back to `waits` and is tried again as a new operation, checked anew. A process that was started and given nothing leaves the point and the way it was left as they were, so the next try finds them. A crash after the claim is delivery 3's: this Mac asks, and says so if nobody knows.
 
-A Stop of a session leaves its point without a mark until something is added, as a rewind does: resumed since or not, a message from before the Stop asks.
+**How a session was left.** The engine host's point file says it from the moment the conversation is settled, not when the process ends, so nothing has to be written as a machine goes down:
+
+| The session's process | Left | A message that waits |
+|---|---|---|
+| ended by an idle release, the memory budget, the app's quit or update, or macOS or systemd shutting the machine down | at rest | goes |
+| gone with the whole engine host or with the power, while nothing ran | at rest: the conversation is where the person saw it | goes |
+| ended by a person's Stop | stopped, and the point has no mark until something is added, as after a rewind; so a message from before the Stop asks, resumed since or not | asks |
+| seen to crash at rest: an exit code other than 0, 129, 130 or 143, or a signal other than HUP, INT or TERM | stopped | asks |
+| ended in any way while a turn ran or something waited, or left by a MAWS that didn't write this | can't be told | asks |
 
 | X says | Then |
 |---|---|
@@ -51,7 +59,7 @@ A Stop of a session leaves its point without a mark until something is added, as
 | `late` | `not-sent`: X wasn't back within 24 hours |
 | `standing`, or no right to send, or X stated so when asked | `not-sent`: who can use this session has changed. What was kept is deleted |
 | `again`: rights moved while it was decided, someone else was starting it, the engine took no line just then; or it never came, said by the ledger named when it left | `waits`, tried again: at once, then after 1, 5, 15 s and each minute |
-| not known | `unknown`, as delivery 3 |
+| not known: the engine host froze for an update, the process ended, the line was cancelled in the engine before it began, a minute's silence, or a write whose end is unclear, all after the step | `unknown`, as delivery 3 |
 | X can't take one (its MAWS went back to an older one) | `asks`: X is back. Send this now? |
 
 **One of several.** Only the oldest of a conversation goes. Once it has gone, or came back and is not decided yet, the younger ones ask as X is back. If the person took the oldest away, the next is the oldest.
@@ -116,4 +124,4 @@ A surface with no box has Dismiss for Edit, as before.
 - X's clock may be up to a minute off this Mac's (beyond that X refuses every act), so the 24 h end up to a minute early or late.
 - A crash of X's engine host just after it wrote the message: this Mac says that nobody knows, though the row may be there to see.
 - After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then. Messages that wait already are not affected.
-- The line is under its conversation. With the session not open, nothing else says that a message came back.
+- A session that is in no list any more has no row to carry the mark, so nothing says that its message came back until the session is opened.
