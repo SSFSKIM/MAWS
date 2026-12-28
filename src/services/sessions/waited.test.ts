@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { advancePoint, beginPoint, pointFileName } from '@shared/sessions/point';
@@ -65,6 +65,19 @@ it('a queued message or an outstanding rewind would enter before this one: neith
   expect(await wake()).toBe('moved');
   expect(h.host.calledWith('session.rewind')).toHaveLength(1);
   expect(h.host.launches).toHaveLength(0);
+});
+
+it.each(['inventory', 'session file'])('an unreadable rewind %s prevents launch until the next check proves the note absent', async (which) => {
+  const { appId, wake } = await resting();
+  const dir = join(h.userData, 'sessions', 'rewinds');
+  const path = which === 'inventory' ? dir : join(dir, `${appId}.json`);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '{');
+  expect(await wake()).toBe('moved');
+  expect(h.host.launches).toHaveLength(0);
+  unlinkSync(path);
+  expect(await wake()).toBeNull();
+  expect(h.host.launches).toHaveLength(1);
 });
 
 it('a trust question and then its retained first message both block a wake', async () => {

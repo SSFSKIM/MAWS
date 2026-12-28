@@ -21,7 +21,8 @@
 //
 // A note names the launch it was sent to (the live row's at the rewind; the resume's own once a re-send landed), so only
 // that launch's end can clear it: a resume that fails after its launch stops a process the rewind never reached.
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
+import { basename } from 'node:path';
 import * as z from 'zod';
 import { AppSessionIdSchema, MessageUuidSchema, type AppSessionId, type MessageUuid } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -247,9 +248,14 @@ export class RewindNotes {
     return this.quietly(appSessionId, (note) => (note === null ? undefined : null));
   }
 
-  // A wake must not run a repair. A note still being written counts too.
+  // A wake needs proof of absence, not the repair loader's best effort. Look afresh each time:
+  // even an unreadable note counts, and a change made here meanwhile is in notes or tails.
   async pending(id: AppSessionId): Promise<() => boolean> {
-    await this.load();
+    try {
+      if ((await readdir(this.dir)).includes(basename(fileOf(this.dir, id)))) return () => true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return () => true;
+    }
     return () => this.notes.has(id) || this.tails.has(id);
   }
 
