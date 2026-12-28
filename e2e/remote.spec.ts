@@ -1655,6 +1655,8 @@ const longReply = (turn: number) => Array.from({ length: 12 }, (_, k) => `B’s 
 const WHILE_DOWN_REPLY = 'B answered this while A was cut off.';
 const PLACE_DRAFT = 'a draft kept while B reconnects';
 const SENT_AGAIN_REPLY = 'B has it now, once.'; // RW6
+const WAITED_TEXT = 'Go on once you are back.';
+const WAITED_REPLY = 'B went on by itself.';
 const STOP_DELTAS = ['Counting ', 'on B: 1, 2, '];
 const RECONNECTING = `Reconnecting to ${B_NAME}…`;
 
@@ -1760,7 +1762,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject };
 }
 
-test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes only when sent again; then a Stop pressed in A ends B’s turn', async () => {
+test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes when sent again, or once by itself where the person chose that; then a Stop pressed in A ends B’s turn', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-place-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-place-'));
   const held: Held = { scene: null, a: null };
@@ -1769,6 +1771,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
     for (let turn = 1; turn <= PLACE_TURNS; turn += 1) journal.turn(longReply(turn));
     journal.turn(WHILE_DOWN_REPLY);
     journal.turn(SENT_AGAIN_REPLY);
+    journal.turn(WAITED_REPLY);
     journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
     const { scene, b, page, app, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s long session' }, held);
     // B's history, written on B before A reads it again
@@ -1827,6 +1830,24 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await quoting(expect(chatText(page, SENT_AGAIN_REPLY).first(), 'B’s answer to it').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       await expect(line, 'the line gone with the message in the conversation').toHaveCount(0, { timeout: 10_000 });
       await expect(chatText(page, PLACE_DRAFT), 'there once').toHaveCount(1);
+      await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+    });
+
+    await test.step('RW6: “Send when B is back”, pressed with the link down: the message waits on A, and with the link back it is in B’s conversation once, with nobody pressing anything', async () => {
+      scene.aHub.cut();
+      await quoting(expect(linkLine(page)).toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
+      const line = main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
+      await composerOf(page).click();
+      await page.keyboard.type(WAITED_TEXT);
+      await page.keyboard.press('Enter');
+      const wait = line.getByRole('button', { name: `Send when ${B_NAME} is back` });
+      await quoting(expect(wait, 'the session is A’s person’s alone, and B takes one').toBeVisible({ timeout: 30_000 }), () => mainSaid(page));
+      await wait.click();
+      await expect(line.getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
+      scene.aHub.restore();
+      await quoting(expect(chatText(page, WAITED_REPLY).first(), 'B’s answer to it').toBeVisible({ timeout: 120_000 }), () => mainSaid(page));
+      await expect(line).toHaveCount(0, { timeout: 10_000 });
+      await expect(chatText(page, WAITED_TEXT), 'there once').toHaveCount(1);
       await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
     });
 
