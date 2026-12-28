@@ -2,7 +2,7 @@
 // (C), and a machine enrolled and never heard from. Terminal sessions come from the real sminos daemon and bridge with a
 // stand-in for the terminal; app sessions from the real engine host with a stand-in engine. A reaches B through the
 // shaped pipe alone, so a cut is the network's. What B's sessions hold is read from B's own files.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { expect, type Page } from '@playwright/test';
@@ -41,6 +41,7 @@ export class TwoMachines {
   readonly #ended: MawsLaunch[] = [];
   readonly #hogs: ChildProcess[] = [];
   readonly #clientHome: string;
+  readonly #apps: string[] = [];
   readonly silentName = silentName;
 
   private constructor(readonly scratch: string, readonly setting: Setting, private readonly input: ReturnType<typeof sources>) {
@@ -130,6 +131,7 @@ export class TwoMachines {
   async appSession(ordinal: number, times = 1): Promise<Session> {
     const s = await create(this.native, 32, ordinal);
     for (let i = 1; i < times; i += 1) await this.onB(s, `rw seed ${ordinal} 32 ${i * 32}`);
+    this.#apps.push(s.id);
     return { lane: 'app', id: s.id, engine: s.engine, address: s.address, ordinal, size: 32 * times };
   }
   /** A terminal session of B's, listed. Its stand-in takes one text, `words(session)`. */
@@ -154,6 +156,12 @@ export class TwoMachines {
   async atRest(s: Session): Promise<void> {
     if (s.lane === 'terminal') return;
     await expect.poll(async () => { const now = await state(this.native, s); return now.process === 'ready' && now.turn === null; }, { timeout: 60_000, message: 'B’s turn is over' }).toBe(true);
+  }
+  /** After a step that broke: no turn of B's app sessions left running or asking, which every later step would meet. */
+  async clear(): Promise<void> {
+    for (const id of this.#apps) {
+      if ((await state(this.native, { id })).turn !== null) await this.b.request('session.interrupt', { appSessionId: id, cancelEngineQueued: true });
+    }
   }
   /** The engine answers these words as ones it was waiting for. */
   expects(s: Session, text: string): void {
@@ -210,12 +218,25 @@ export class TwoMachines {
     return (await this.b.request<{ appSessionId: string; state: string }[]>('attention.list')).filter((item) => item.appSessionId === s.id && item.state === 'pending').length;
   }
 
+  /** What this machine's and B's programs wrote of the run, all of it synthetic, for whoever looks into a step. */
+  keepLogs(dir: string): void {
+    const kept: [string, string][] = [['a-main.log', join(this.scratch, 'p', 'logs', 'main.log')], ['b-host.log', join(this.b.userData, 'supervisor', 'host.log')]];
+    for (const name of readdirSync(this.scratch)) if (name.endsWith('.trace')) kept.push([`b-engine-${name}`, join(this.scratch, name)]);
+    for (const [name, from] of kept) if (existsSync(from)) copyFileSync(from, join(dir, name));
+    writeFileSync(join(dir, 'b-mawsd.log'), this.b.log());
+  }
+
   // ---- A's window ---------------------------------------------------------------------------------------------------
 
   /** The session's row, found as a person finds it: by the sidebar's search. */
   row(s: Session, page = this.page) { return sessionRow(this.native, s, s.lane === 'app' ? 'B' : 'A', page); }
   /** The search put away and the first view back, as the sidebar stands while a person works. */
-  async tidy(page = this.page): Promise<void> { await showView(page, 'Attention'); }
+  async tidy(page = this.page): Promise<void> {
+    await showView(page, 'Attention');
+    await this.rest(page);
+  }
+  /** The pointer off the lists, which hold still under it. */
+  async rest(page = this.page): Promise<void> { await page.mouse.move(700, 20); }
   /** Whether A's window holds a reader of this terminal session, or ever put a tab of it on screen. */
   async openInA(s: Session): Promise<boolean> {
     const known = await this.page.evaluate(async () => {

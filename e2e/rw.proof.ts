@@ -93,6 +93,7 @@ test('RW8: the journey', async () => {
         route.restore();
         if (stage.page.isClosed()) await launch();
         await stage.linkUp().catch(() => undefined);
+        await stage.clear().catch(() => undefined);
       }
     };
 
@@ -107,6 +108,7 @@ test('RW8: the journey', async () => {
       const row = await stage.row(s);
       act();
       await row.click();
+      await stage.rest();
     };
     /** The session on screen, its newest work read, its controls right and no word of a lost link. */
     const current = async (s: Session, page: Page = stage.page) => {
@@ -330,7 +332,7 @@ test('RW8: the journey', async () => {
           s.note('transfer over after ms', s.since());
           await stage.tidy();
           await message(stage.page).click();
-          await stage.page.keyboard.press('Meta+A');
+          await stage.page.keyboard.press('ControlOrMeta+A');
           await stage.page.keyboard.press('Backspace');
           await sleep(1_500);
         });
@@ -578,6 +580,7 @@ test('RW8: the journey', async () => {
       });
     } finally {
       await read();
+      stage.keepLogs(dir);
       await stage.stop();
     }
   });

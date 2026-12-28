@@ -26,4 +26,6 @@ for bin in /Library/Frameworks/Python.framework/Versions/3.12/bin "${RUNNER_TOOL
   if [[ -x $bin/python3 ]]; then export PATH="$bin:$PATH"; break; fi
 done
 python3 -I -c 'import sys; sys.exit(None if sys.version_info[:2] == (3, 12) else "Python 3.12 needed, found " + sys.version)'
-MAWS_E2E_QUIET=1 node_modules/.bin/playwright test -c e2e/rw.config.ts e2e/rw.proof.ts
+# A Linux runner has no window manager: a window shown without activating it draws one frame a second there
+if [[ $(uname) == Linux ]]; then export MAWS_E2E_FOREGROUND=1; else export MAWS_E2E_QUIET=1; fi
+node_modules/.bin/playwright test -c e2e/rw.config.ts e2e/rw.proof.ts
