@@ -6,7 +6,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { StartOptions } from '@shared/ipc/schema/session';
 import type { FirstMessage, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
+import { takeOutReturned } from '../composer/editor/controller'; // RW6
+import type { ComposerDoc } from '../composer/editor/doc';
 import { isEmptyDoc, liveDraftDoc } from '../composer/editor/drafts';
+import { serializeDraft } from '../composer/editor/serialize';
 import { appendHistory } from '../composer/editor/submit'; // P2-F (L118)
 import { sendToSession } from '../session/controls/controls-for'; // P2-A; P5 O9 M4: through the session's controls port
 import { pickDirectModel } from '../gateway/direct-model'; // debt wave 4: the direct route's model refusal
@@ -20,6 +23,7 @@ import { cleanupTargetAt, confirm, removeWorktreeAction } from './dialogs';
 import { holderWords } from './holder-words';
 import { returnMessage } from './message-return';
 import { holdIntentWrite, intentWritesSettled, writingIntent } from './intent-writes'; // board ticket 854
+import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here'; // P5 O7 M8
 import { failureOf, isStarting, startNoticeId, useSetup, type HeldMessage } from './store'; // P2-A: startNoticeId; P2-F: HeldMessage; U13a: failureOf
 import { machineOf } from '@shared/machine/address';
@@ -155,7 +159,9 @@ async function continueRecord(appSessionId: AppSessionId, options: StartOptions,
   const release = useSetup.getState().claimContinuation(appSessionId);
   if (release === null) return { ok: false, error: 'This session is already continuing' };
   const card = useSetup.getState().cards.get(appSessionId); // the card this continuation answers for (none for a bare call)
-  const current = () => useSetup.getState().cards.get(appSessionId) === card;
+  let left = false; // the message has left the card for its line: the card going then takes nothing back
+  const docks = () => useSetup.getState().cards.get(appSessionId) === card;
+  const current = () => left || docks();
   const dismissed: HookResult = { ok: false, error: 'The card was dismissed' };
   const refuse = (words: string): HookResult => {
     if (!current()) return dismissed; // the owner already took the card away: nothing to undock or say
@@ -175,9 +181,18 @@ async function continueRecord(appSessionId: AppSessionId, options: StartOptions,
       // queue read) sends nothing and docks nothing again (X22: the continuation dies with its card)
       const sent = await sendToSession(appSessionId, docked.content, { origin: 'composer', display: docked.display, current, ...(docked.pastedContents !== undefined && { pastedContents: docked.pastedContents }) });
       if (sent.disposition === 'refused' || sent.disposition === 'held') return refuse(sent.reason ?? 'The message was not sent');
+      left = docks();
       appendHistory(ipc, appSessionId, { display: docked.display, pastedContents: docked.pastedContents ?? {} }); // P2-F (L118): the host accepted it
-      if (!current()) return dismissed; // dismissed during the send: the draft is the owner's again, never cleared
-      clearComposer(appSessionId);
+      if (!left) return dismissed; // dismissed during the send: the draft is the owner's again, never cleared
+      // RW6: the box loses the message's own words alone: what was typed since it left for its line, and came back for the
+      // card, is the person's to keep
+      const theirs = (doc: ComposerDoc) => {
+        const { display, pastedContents } = serializeDraft(doc, { sessionId: conversationOf(appSessionId), cwd: runsWhere(appSessionId) });
+        return display === docked.display && JSON.stringify(pastedContents) === JSON.stringify(docked.pastedContents ?? {});
+      };
+      const box = liveDraftDoc(appSessionId);
+      if (box === undefined || theirs(box)) clearComposer(appSessionId);
+      else takeOutReturned(appSessionId, theirs);
     }
     useSetup.getState().undock(appSessionId);
     return { ok: true };

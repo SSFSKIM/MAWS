@@ -8,6 +8,7 @@ import { accessibleDescription } from '../../test-support/accessible-text';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Anchor } from '@shared/anchor/anchor';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { Intent } from '@shared/ipc/schema/intent';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { artifactUrl } from '@shared/artifacts/scheme';
 import { digest, record, status } from '../../../../../test/support/builders';
@@ -23,7 +24,8 @@ import { CommentCardHost, type CardFrame } from './CardHost';
 import { resetPlaceNotes, SENT_NOTE_MS, useCommentCard } from './store';
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a'; // UX wave U5a
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
-import { PendingSends } from '../../composer/PendingSends';
+import { IntentLines } from '../../intents/IntentLines'; // RW6
+import { followIntents } from '../../stores/intents';
 import { shownSession } from '../../panel/host';
 import { useMachines } from '../../stores/machines';
 import { addressOf } from '@shared/machine/address';
@@ -371,13 +373,13 @@ describe('the checkbox and the one send path', () => {
   describe('a terminal session’s hand-off that is not confirmed (decision 8)', () => {
     beforeEach(() => {
       withTerminal();
-      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: KEY, state: 'submitted' } });
+      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: KEY, state: 'unconfirmed' } }); // the terminal has it, and main follows it there
       window.maws = fake.client as unknown as PreloadBridge;
+      followIntents(fake.client);
     });
-    const fate = (...deliveries: { key: typeof KEY; state: 'submitted' | 'entered' | 'refused' | 'unconfirmed'; reason?: string }[]) =>
-      act(() => applyLaneAState(PARENT, laneAState(PARENT, { deliveries: deliveries.map((d) => ({ at: T0, ...d })) })));
+    const fate = (change: Partial<Intent>) => act(() => fake.intents.set([...fake.intents.intents.keys()][0]!, change));
 
-    it('lost posts: the comment leaves, the place shows the pending send’s state and not "Sent to", nothing is sent again; its entry turns the line into "Sent to", which leaves', async () => {
+    it('lost posts: the comment leaves, the place shows the message’s state and not "Sent to", nothing is sent again; its entry turns the line into "Sent to", which leaves', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       mount();
       pick();
@@ -386,19 +388,19 @@ describe('the checkbox and the one send path', () => {
       typeAndSend('Look here');
       await vi.waitFor(() => expect(pendingNote()).not.toBeNull());
       expect(card()).toBeNull();
-      expect(pendingNote()!.textContent).toContain('Not confirmed yet in Q3 plan');
+      expect(pendingNote()!.textContent).toContain('The terminal of Q3 plan has it');
       expect(note()).toBeNull();
       act(() => vi.advanceTimersByTime(120_000));
       expect(pendingNote()).not.toBeNull();
       expect(fake.invoked('laneA.send')).toHaveLength(1);
-      fate({ key: KEY, state: 'entered' });
+      fate({ stands: 'landed' });
       expect(note()!.textContent).toBe('Sent to Q3 plan');
       expect(pendingNote()).toBeNull();
       act(() => vi.advanceTimersByTime(SENT_NOTE_MS));
       expect(note()).toBeNull();
     });
 
-    it('a late refusal with the composer hidden: the line says it and stays; Show brings the session’s tab, whose strip holds the text; nothing was sent again', async () => {
+    it('a late refusal with the composer hidden: the line says it and stays; Show brings the session’s tab, whose line holds the text; nothing was sent again', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       mount();
       pick();
@@ -406,13 +408,13 @@ describe('the checkbox and the one send path', () => {
       typeAndSend('Look here');
       await vi.waitFor(() => expect(pendingNote()).not.toBeNull());
       expect(shownSession()).not.toBe(PARENT);
-      fate({ key: KEY, state: 'refused', reason: 'The terminal closed' });
+      fate({ stands: 'not-sent', why: 'Not sent: The terminal closed' });
       act(() => vi.advanceTimersByTime(120_000));
-      expect(pendingNote()!.textContent).toContain('Not entered in Q3 plan: The terminal closed');
+      expect(pendingNote()!.textContent).toContain('Not sent: The terminal closed');
       act(() => screen.getByRole('button', { name: 'Show' }).click());
       expect(shownSession()).toBe(PARENT);
-      render(<PendingSends appSessionId={PARENT} />);
-      expect(screen.getByRole('list', { name: 'Messages not confirmed yet' }).textContent).toContain('the built message');
+      render(<IntentLines appSessionId={PARENT} />);
+      expect(screen.getByRole('region', { name: 'Messages being sent' }).textContent).toContain('the built message');
       expect(fake.invoked('laneA.send')).toHaveLength(1);
     });
   });

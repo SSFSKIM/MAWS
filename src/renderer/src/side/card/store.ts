@@ -20,8 +20,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { parseDeliverableUrl } from '@shared/maws/deliverable'; // P3-L (M6b): a legacy anchor's page URL
 import { parseArtifactUrl, type ArtifactUrlRevision } from '@shared/artifacts/scheme'; // P3-L (M5b)
 import type { CardRect, CommentContext, CommentPlacement /* P4-B1 */ } from '../../tools/code/anchor/anchor';
-import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
-import { sameKey, useLaneA, type LaneAStore } from '../../stores/lane-a'; // UX wave U5a: a pending line follows its send
+import { intentOf, useIntents } from '../../stores/intents'; // RW6: a pending line follows its message
 import { useLayout } from '../../stores/layout';
 import { toast, useNotices } from '../../stores/notices';
 import { pendingWords, SIDE_COPY } from '../copy';
@@ -74,7 +73,7 @@ export interface ShownThread {
 // person dismisses it or sends it again from the strip. Keyed by the pass that sent (M3), so every host of that pass's
 // subject draws it. `thread`: the document thread the comment was on, whose margin entry draws the line (§C's table) for
 // as long as the note lasts.
-export type PlaceNote = { kind: 'sent'; text: string; at: number; thread?: string } | { kind: 'pending'; appSessionId: AppSessionId; key: DeliveryKey; title: string; thread?: string };
+export type PlaceNote = { kind: 'sent'; text: string; at: number; thread?: string } | { kind: 'pending'; appSessionId: AppSessionId; intent: string; title: string; thread?: string };
 export const SENT_NOTE_MS = 4_000;
 
 // UX wave U5a (§C): one unsent comment, and the pass that holds it
@@ -526,14 +525,14 @@ export function showPeerThread(peer: AppSessionId): () => void {
 }
 
 // UX wave U5a: the place's line, replacing whatever it showed. A sent line leaves after SENT_NOTE_MS unless replaced
-// meanwhile; a pending one is followed in the lane A store from now on, and read against it at once, since its words
-// may have entered between the hand-off and this call.
+// meanwhile; a pending one is followed in the messages' records from now on, and read against them at once, since
+// it may have landed between the hand-off and this call.
 export function notePlace(place: string, note: PlaceNote): void {
   useCommentCard.setState((s) => ({ notes: latestLast(s.notes, place, note) }));
   if (note.kind === 'sent') expireSoon(place, note);
   else {
     followPending();
-    settlePending(useLaneA.getState());
+    settlePending();
   }
 }
 
@@ -547,16 +546,16 @@ export const noteThreadOf = (host: CardHostKind, subject: string): string | null
 // null before the first; a toast the person closed (or acted on: Show) is followed no further.
 interface HandOffToast {
   appSessionId: AppSessionId;
-  key: DeliveryKey;
+  intent: string;
   title: string;
   text: string | null;
 }
 const handOffToasts = new Map<string, HandOffToast>();
 
-export function toastPending(appSessionId: AppSessionId, key: DeliveryKey, title: string): void {
-  handOffToasts.set(`hand-off:${appSessionId}:${key.writer}:${key.seq}`, { appSessionId, key, title, text: null });
+export function toastPending(appSessionId: AppSessionId, intent: string, title: string): void {
+  handOffToasts.set(`hand-off:${intent}`, { appSessionId, intent, title, text: null });
   followPending();
-  settlePending(useLaneA.getState());
+  settlePending();
 }
 
 const sentNote = (text: string, thread: string | undefined): PlaceNote => ({ kind: 'sent', text, at: Date.now(), ...(thread !== undefined && { thread }) });
@@ -573,38 +572,47 @@ function expireSoon(place: string, note: PlaceNote): void {
 
 let offPending: (() => void) | null = null;
 function followPending(): void {
-  offPending ??= useLaneA.subscribe(settlePending);
+  offPending ??= useIntents.subscribe(settlePending);
 }
 
-const enteredIn = (lane: LaneAStore, appSessionId: AppSessionId, key: DeliveryKey): boolean => lane.states.get(appSessionId)?.deliveries.find((d) => sameKey(d.key, key))?.state === 'entered';
+// What a followed message came to: still followed, landed, or let go (dismissed, taken back). Its record leaves once it
+// landed and everything was said of it, so the last it stood is kept here.
+const landedOnes = new Set<string>();
+function standOf(id: string): 'followed' | 'landed' | 'gone' {
+  const intent = intentOf(id);
+  if (intent?.stands === 'landed') landedOnes.add(id);
+  if (landedOnes.has(id)) return 'landed';
+  return intent === undefined || intent.hidden ? 'gone' : 'followed';
+}
 
-// Each pending line and hand-off toast against the strip's entries: one whose send is still held stays (a line's words
-// follow the send's state where it is drawn, a toast's here); one whose send left becomes the sent line, or the sent
-// toast, if its delivery entered, and leaves otherwise. A send the strip's Dismiss hid has left, for these as for the
-// strip. The subscription ends with the last one followed.
-function settlePending(lane: LaneAStore): void {
+// Each pending line and hand-off toast against the messages' records: one whose message has not ended, or ended badly,
+// stays (a line's words follow it where it is drawn, a toast's here); one whose message landed becomes the sent line, or
+// the sent toast; one the person let go in its line leaves. The subscription ends with the last one followed.
+function settlePending(): void {
   const { notes } = useCommentCard.getState();
   let next: Map<string, PlaceNote> | null = null;
   const entered: [string, PlaceNote][] = [];
   let following = false;
   for (const [place, note] of notes) {
     if (note.kind !== 'pending') continue;
-    if (lane.pendingSends.get(note.appSessionId)?.some((send) => sameKey(send.key, note.key) && send.hidden !== true)) {
+    const stands = standOf(note.intent);
+    if (stands === 'followed') {
       following = true;
       continue;
     }
     next ??= new Map(notes);
-    if (enteredIn(lane, note.appSessionId, note.key)) {
+    if (stands === 'landed') {
       const sent = sentNote(SIDE_COPY.place.sent(note.title), note.thread);
       next.delete(place); // the receipt is the place's newest line
       next.set(place, sent);
       entered.push([place, sent]);
     } else next.delete(place);
   }
-  if (settleToasts(lane)) following = true;
+  if (settleToasts()) following = true;
   if (!following) {
     offPending?.();
     offPending = null;
+    landedOnes.clear();
   }
   if (next === null) return;
   useCommentCard.setState({ notes: next });
@@ -612,7 +620,7 @@ function settlePending(lane: LaneAStore): void {
 }
 
 // The hand-off toasts' part of the follower; whether one is still followed.
-function settleToasts(lane: LaneAStore): boolean {
+function settleToasts(): boolean {
   let following = false;
   for (const [id, followed] of handOffToasts) {
     const posted = followed.text !== null;
@@ -620,19 +628,20 @@ function settleToasts(lane: LaneAStore): boolean {
       handOffToasts.delete(id); // closed by the person, or acted on
       continue;
     }
-    const held = lane.pendingSends.get(followed.appSessionId)?.find((send) => sameKey(send.key, followed.key) && send.hidden !== true);
-    if (held) {
+    const stands = standOf(followed.intent);
+    const held = stands === 'followed' ? intentOf(followed.intent) : undefined;
+    if (held !== undefined) {
       following = true;
       const text = pendingWords(held, followed.title);
       if (text === followed.text) continue;
       followed.text = text;
       const { appSessionId } = followed;
-      toast({ id, level: held.state === 'refused' ? 'warning' : 'info', text, actions: [{ label: SIDE_COPY.place.show, run: () => useLayout.getState().openSession(appSessionId) }], dismissible: true, durationMs: Infinity });
+      toast({ id, level: held.stands === 'not-sent' ? 'warning' : 'info', text, actions: [{ label: SIDE_COPY.place.show, run: () => useLayout.getState().openSession(appSessionId) }], dismissible: true, durationMs: Infinity });
       continue;
     }
     handOffToasts.delete(id);
-    if (!posted) continue; // entered before it was said: a plain delivery, which the sheet does not say
-    if (enteredIn(lane, followed.appSessionId, followed.key)) toast({ id, level: 'info', text: SIDE_COPY.place.sent(followed.title), actions: [], dismissible: true });
+    if (!posted) continue; // landed before it was said: a plain delivery, which the sheet does not say
+    if (stands === 'landed') toast({ id, level: 'info', text: SIDE_COPY.place.sent(followed.title), actions: [], dismissible: true });
     else useNotices.getState().dismiss(id);
   }
   return following;

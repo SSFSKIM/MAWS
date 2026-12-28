@@ -51,9 +51,6 @@ export interface SubmitInput {
   // The UX wave, U9 (the ticket on a pane kept through a link's loss): the session's machine is in its offline phase, with UC-7.5's sentences for Send and Stop;
   // absent or null: it is not (while it connects or reconnects main holds the act, and nothing here changes)
   offline?: { send: string; stop: string } | null;
-  // RW6: these very words are with a session on another machine that main is still asking about them, in main's words:
-  // Send waits for the answer, as a second copy could be a second message; absent or null: they are not
-  checking?: string | null;
 }
 
 export interface SubmitDecision {
@@ -166,7 +163,6 @@ function decideSubmit(i: SubmitInput): Decided {
     const running = i.driven ? i.driven.running : isBusy(status, queue.entries);
     return running && empty ? decide('stop', 'Stop', false, offline.stop) : decide('send', 'Send', false, offline.send);
   }
-  if ((i.checking ?? null) !== null && mode === 'send' && !empty) return decide('send', 'Send', false, i.checking);
   // P5 O9 M5: driven through its holder (lane A). Send goes in either turn state, never as a steer: the bridge reads words
   // sent while a turn runs at the turn's next model request; with the box empty during a turn, Stop interrupts.
   if (i.driven) {

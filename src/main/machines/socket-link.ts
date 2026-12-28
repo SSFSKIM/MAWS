@@ -29,7 +29,7 @@ import { assertPrivateSocket } from '@shared/host/private-path';
 import { SocketPort } from '@shared/host/socket-port';
 import { PEER_CAPABILITIES, ServerRefuseSchema, ServerWelcomeSchema, SOCKET_PROTOCOL, splitLines, type ClientHello, type ServerWelcome } from '@shared/host/socket-protocol';
 import type { ClientRef } from '@shared/ipc/client';
-import { ipcError } from '@shared/ipc/errors';
+import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { HostToMainSchema, type HostMessage } from '@shared/ipc/host-protocol';
 import type { WireRegistry } from '@shared/ipc/registry';
 import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
@@ -101,7 +101,7 @@ export function createSocketLink(options: SocketLinkOptions): MachineLink {
   let replaced = false;
 
   const label = () => identity?.ref ?? profile;
-  const unavailable = (name: string, why: string): CommandResult<CommandName> => ({ ok: false, error: ipcError('host_unavailable', `${name}: machine ${label()} ${why}`) });
+  const unavailable = (name: string, why: string, issues?: { unknown: typeof HOST_GONE }): CommandResult<CommandName> => ({ ok: false, error: ipcError('host_unavailable', `${name}: machine ${label()} ${why}`, issues) });
 
   function setState(next: LinkState): void {
     if (state === next) return;
@@ -226,7 +226,7 @@ export function createSocketLink(options: SocketLinkOptions): MachineLink {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         conn.pending.delete(id);
-        resolve({ ok: false, error: ipcError('timeout', `machine ${label()} did not answer ${name} within ${timeoutMs / 1000} s`) });
+        resolve({ ok: false, error: ipcError('timeout', `machine ${label()} did not answer ${name} within ${timeoutMs / 1000} s`, { unknown: 'timeout' }) }); // RW6: it was posted, so it may have run
       }, timeoutMs);
       conn.pending.set(id, { name, resolve, timer });
       const message: HostMessage = client ? { t: 'req', id, name, input, client: client.id } : { t: 'req', id, name, input };
@@ -283,7 +283,7 @@ export function createSocketLink(options: SocketLinkOptions): MachineLink {
     conn.relay.close();
     for (const pending of conn.pending.values()) {
       clearTimeout(pending.timer);
-      pending.resolve(unavailable(pending.name, 'closed before answering'));
+      pending.resolve(unavailable(pending.name, 'closed before answering', { unknown: HOST_GONE }));
     }
     conn.pending.clear();
     if (!closed) log(replaced ? 'another client took this machine; the link stays down' : 'the link closed; retrying');

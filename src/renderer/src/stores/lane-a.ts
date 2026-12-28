@@ -1,9 +1,7 @@
 // The lane A store (P5 O9 M5, docs/doperpowers/plans/2026-10-28-p5-o9-lane-a.md, Interfaces §A): each session a
 // terminal or a `--bg` job holds whose sminos bridge answered, as main's lane A driver reports it (`laneA.changed`, and
 // `laneA.list` after subscribing, C1's ordering rule), keyed by its address and so partitioned by machine as O6's stores
-// are; the body of each session's command catalog, read by `laneA.catalog` once per fingerprint; and the pending-send
-// strip: the sends whose fate was not known when `laneA.send` answered (`unconfirmed` in the composer), kept with their
-// text by their delivery key until the state's `deliveries` say they entered, or until the person dismisses them.
+// are; and the body of each session's command catalog, read by `laneA.catalog` once per fingerprint.
 //
 // P5 O9 M7: the composer's uploads, each file with its state as the bridge's `media` op messages say it.
 //
@@ -16,11 +14,6 @@
 // session), or no record has arrived yet; a holder of any other origin (this app, another terminal) discards them,
 // whenever their last body arrived (the branch panel's fix wave, and the fence review's ruling).
 //
-// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a send main's driver carried to the
-// session's successor when the engine moved the conversation to its background host. Its old delivery settles refused,
-// code `moved`, naming the key it was sent again under (`resentAs`); the strip's entry takes that key and follows the new
-// delivery, marked `moved`, so it reads as moved while the words are on their way and leaves when they enter.
-//
 // M5 lists the local machine: main's driver serves its own sessions. M9: another machine's lane A states come from main's
 // remote adapter, for the sessions some page watches there; each machine O8's rows list (`listedMachines`) is listed by
 // that machine as the roster gains it, into its own partition, and a machine the roster loses is emptied. A
@@ -32,7 +25,7 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
-import type { DeliveryKey, LaneACatalog, LaneADelivery, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneACatalog, LaneAState } from '@shared/ipc/schema/lane-a';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { bareModel } from '@shared/sessions/model-label';
@@ -41,27 +34,6 @@ import { contextTotal, type GetContextUsageResponse } from '@shared/wire/control
 import { ipc } from '../ipc/client';
 import { askUntilAnswered } from '../ipc/until-answered';
 import { useSessions } from './sessions';
-
-// One send the strip keeps: `sending` while it is on its way to the session's bridge; `queued` once the bridge has taken
-// it (its delivery `submitted`) and the session holds it until it can take it, since a bridge that took words during a
-// turn names them entered at once, and with no turn running hands them to the engine as a prompt of its own, which the
-// engine starts once it is idle; `refused` with the bridge's reason. RW6: `handed` when the terminal has it and nothing
-// more will say whether it went in, so it may yet; `unconfirmed` when nobody can say whether it arrived.
-export interface PendingSend {
-  key: DeliveryKey;
-  text: string;
-  state: 'sending' | 'queued' | 'handed' | 'refused' | 'unconfirmed';
-  reason: string | null;
-  checking?: true; // `sending` only, to another machine: it is being asked whether it got this
-  // `queued` only: why the session holds it, as its bridge says (`panel`: a panel open in the terminal holds its input;
-  // `stalled`: it has waited past the time a prompt takes, as a panel would make it)
-  hold?: 'panel' | 'stalled';
-  // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
-  // (`waitingGrants`), until its delivery settles
-  hidden?: true;
-  // Board 940: carried to the session's successor, under the key it now has
-  moved?: true;
-}
 
 // P5 O9 M7: one upload the composer sent, each file with its state as the bridge says it (`queued` until it says one;
 // DX4's `MediaState`: `pending`, `claimed`, `read`, `forwarded`, `aborted`, `failed`) and the reason of an `aborted` or a
@@ -74,7 +46,6 @@ export interface LaneAUpload {
 export interface LaneAStore {
   states: ReadonlyMap<AppSessionId, LaneAState>;
   catalogs: ReadonlyMap<AppSessionId, LaneACatalog>; // the body for the state's fingerprint, once read
-  pendingSends: ReadonlyMap<AppSessionId, readonly PendingSend[]>;
   uploads: ReadonlyMap<AppSessionId, readonly LaneAUpload[]>; // M7: the composer's uploads, until they went on or are dismissed
   usage: ReadonlyMap<AppSessionId, LaneAUsage>; // the latest `usage` a watch of this page heard (its snapshot's, then each turn's)
   readings: ReadonlyMap<AppSessionId, LaneAReading>; // the engine's own context reading, asked through the bridge after each of those
@@ -123,95 +94,13 @@ export interface LaneAReading {
   of: LaneAUsage | null;
 }
 
-const empty = (): LaneAStore => ({ states: new Map(), catalogs: new Map(), pendingSends: new Map(), uploads: new Map(), usage: new Map(), readings: new Map(), models: new Map(), jobs: new Map(), agents: new Map(), told: new Map() });
+const empty = (): LaneAStore => ({ states: new Map(), catalogs: new Map(), uploads: new Map(), usage: new Map(), readings: new Map(), models: new Map(), jobs: new Map(), agents: new Map(), told: new Map() });
 
 export const useLaneA = create<LaneAStore>()(empty);
 
 export const laneAStateOf = (appSessionId: AppSessionId): LaneAState | null => useLaneA.getState().states.get(appSessionId) ?? null;
 export const useLaneAState = (appSessionId: AppSessionId | null): LaneAState | null => useLaneA((s) => (appSessionId === null ? null : (s.states.get(appSessionId) ?? null)));
 export const useLaneACatalog = (appSessionId: AppSessionId): LaneACatalog | null => useLaneA((s) => s.catalogs.get(appSessionId) ?? null);
-
-export const sameKey = (a: DeliveryKey, b: DeliveryKey): boolean => a.writer === b.writer && a.seq === b.seq;
-
-// A held send's fate as its delivery says it; undefined: the delivery says nothing new (no entry, or still on its way).
-function fateOf(delivery: LaneADelivery | undefined): Pick<PendingSend, 'state' | 'reason' | 'hold' | 'checking'> | 'entered' | undefined {
-  if (!delivery) return undefined;
-  if (delivery.state === 'entered') return 'entered';
-  if (delivery.state === 'refused') return { state: 'refused', reason: delivery.reason ?? null };
-  if (delivery.state === 'unconfirmed') return delivery.code === 'handed-over' ? { state: 'handed', reason: null } : { state: 'unconfirmed', reason: delivery.reason ?? null };
-  if (delivery.state === 'submitted') return { state: 'queued', reason: null, ...(delivery.hold !== undefined && { hold: delivery.hold }) };
-  return { state: 'sending', reason: null, ...(delivery.code === 'checking' && { checking: true as const }) };
-}
-
-const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.state === 'queued';
-const viaLink = (send: PendingSend): boolean => send.key.writer.startsWith('remote/'); // main's writer of a send to another machine
-
-// RW6: a send its session's state says nothing of. This Mac's session gone from lane A: nothing will say what became of it.
-// Another machine's: main holds the send whether a window watches or not, so its state gone says nothing of it, and a
-// state that no longer names one still on its way says main lost it.
-function unnamed(send: PendingSend, state: LaneAState | null): { state: 'unconfirmed'; reason: null } | undefined {
-  const lost = viaLink(send) ? state !== null && isOpen(send) : state === null && (isOpen(send) || send.state === 'handed');
-  return lost ? { state: 'unconfirmed', reason: null } : undefined;
-}
-
-// The strip's entries against the session's state now: an entered one leaves, another takes its delivery's fate; a
-// session gone from lane A leaves every send still on its way, or still held, unconfirmed, since nothing will say what
-// became of it. A hidden one leaves once refused: the person dismissed it, and it waits no more. One that turns
-// unconfirmed shows again, since its words may still enter: it keeps a grant it holds waiting (U1c Design 5) and puts
-// the choice to send again or dismiss back in front of the person.
-// Board 940: the entry under the key its send was last sent again under, if the driver carried it (a second move within
-// the first's window can carry it again), and marked moved when its key is one a send was carried to (`laneA.send`
-// answers a carried send with its new key); the entry itself otherwise.
-const CARRIES_MAX = 8;
-function carriedOf(send: PendingSend, state: LaneAState): PendingSend {
-  let at = send;
-  for (let hop = 0; hop < CARRIES_MAX; hop += 1) {
-    const resentAs = state.deliveries.find((d) => sameKey(d.key, at.key))?.resentAs;
-    if (resentAs === undefined) break;
-    at = { ...at, key: resentAs, state: 'sending', reason: null, moved: true };
-    delete at.hold;
-  }
-  if (at.moved !== true && state.deliveries.some((d) => d.resentAs !== undefined && sameKey(d.resentAs, at.key))) at = { ...at, moved: true };
-  return at;
-}
-
-function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
-  let changed = false;
-  const next: PendingSend[] = [];
-  for (const held of sends) {
-    const send = state === null ? held : carriedOf(held, state);
-    if (send !== held) changed = true;
-    if (next.some((p) => sameKey(p.key, send.key))) continue; // held again under its new key: one entry
-    const fate: ReturnType<typeof fateOf> = fateOf(state?.deliveries.find((d) => sameKey(d.key, send.key))) ?? unnamed(send, state);
-    if (fate === 'entered' || (send.hidden === true && fate !== undefined && fate.state === 'refused')) {
-      changed = true;
-      continue;
-    }
-    if (fate === undefined && state !== null && send.hold !== undefined) {
-      // its delivery is gone from the state (a restarted daemon's lane): nothing says a panel holds it any more
-      changed = true;
-      const rest: PendingSend = { ...send };
-      delete rest.hold;
-      next.push(rest);
-    } else if (fate === undefined || (fate.state === send.state && fate.reason === send.reason && fate.hold === send.hold && fate.checking === send.checking)) next.push(send);
-    else {
-      changed = true;
-      const moved: PendingSend = { ...send, ...fate };
-      if (fate.hold === undefined) delete moved.hold;
-      if (fate.checking === undefined) delete moved.checking;
-      if (fate.state === 'unconfirmed') delete moved.hidden;
-      next.push(moved);
-    }
-  }
-  return changed ? next : sends;
-}
-
-function withPending(map: ReadonlyMap<AppSessionId, readonly PendingSend[]>, appSessionId: AppSessionId, sends: readonly PendingSend[]): ReadonlyMap<AppSessionId, readonly PendingSend[]> {
-  const next = new Map(map);
-  if (sends.length === 0) next.delete(appSessionId);
-  else next.set(appSessionId, sends);
-  return next;
-}
 
 let catalogClient: MawsBridge | null = null;
 const reading = new Map<AppSessionId, string>(); // the fingerprint whose body is being read per session
@@ -284,9 +173,7 @@ export function applyLaneAState(appSessionId: AppSessionId, state: LaneAState | 
       (catalogs as Map<AppSessionId, LaneACatalog>).delete(appSessionId);
       (told as Map<AppSessionId, ReadonlyMap<string, RequestSettlement>>).delete(appSessionId);
     } else states.set(appSessionId, state);
-    const held = s.pendingSends.get(appSessionId);
-    const followed = held ? follow(held, state) : undefined;
-    return { states, catalogs, told, pendingSends: held && followed !== held ? withPending(s.pendingSends, appSessionId, followed!) : s.pendingSends };
+    return { states, catalogs, told };
   });
   if (state !== null) readCatalog(appSessionId, state);
 }
@@ -303,15 +190,6 @@ export function applyLaneAList(machine: MachineRef, states: readonly LaneAState[
   const listed = new Set(states.map((s) => s.appSessionId));
   for (const id of useLaneA.getState().states.keys()) if (machineOf(id) === machine && !listed.has(id)) applyLaneAState(id, null);
   for (const state of states) applyLaneAState(state.appSessionId, state);
-}
-
-// The composer's send whose fate `laneA.send` could not name yet, held with its text under its key.
-export function holdPendingSend(appSessionId: AppSessionId, key: DeliveryKey, text: string): void {
-  useLaneA.setState((s) => {
-    const held = (s.pendingSends.get(appSessionId) ?? []).filter((p) => !sameKey(p.key, key));
-    const sends = follow([...held, { key, text, state: 'sending', reason: null }], s.states.get(appSessionId) ?? null);
-    return { pendingSends: withPending(s.pendingSends, appSessionId, sends) };
-  });
 }
 
 export function noteLaneAUsage(appSessionId: AppSessionId, usage: LaneAUsage): void {
@@ -459,14 +337,6 @@ export function dismissUpload(appSessionId: AppSessionId, upload: string): void 
     if (left.length === 0) uploads.delete(appSessionId);
     else uploads.set(appSessionId, left);
     return { uploads };
-  });
-}
-
-// A settled or handed send leaves; one still open (a queued one, whose words may yet arrive) is hidden and kept until it settles.
-export function dismissPendingSend(appSessionId: AppSessionId, key: DeliveryKey): void {
-  useLaneA.setState((s) => {
-    const sends = (s.pendingSends.get(appSessionId) ?? []).flatMap((p): PendingSend[] => (!sameKey(p.key, key) ? [p] : isOpen(p) ? [{ ...p, hidden: true }] : []));
-    return { pendingSends: withPending(s.pendingSends, appSessionId, sends) };
   });
 }
 

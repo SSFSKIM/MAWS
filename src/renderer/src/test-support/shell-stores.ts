@@ -11,6 +11,7 @@ import { LAYOUT_DEFAULTS, SIDEBAR_VIEW_DEFAULT } from '@shared/ipc/schema/layout
 import { resetRemoteDraftSaves } from '../lane-b/remote-drafts';
 import { projectReveal } from '../sidebar/reveal';
 import { useAttention } from '../stores/attention';
+import { resetIntents } from '../stores/intents';
 import { useShellView } from '../app/shell-view';
 import { useLayout } from '../stores/layout';
 import { EMPTY_REGISTRY } from '../stores/registry';
@@ -117,6 +118,7 @@ export function resetShellStores(): void {
     destination: null, // UX wave U7b: no page, no Settings dialog
     settings: null,
   });
+  resetIntents(); // RW6: no message on its way from an earlier case
   resetRemoteDraftSaves(); // RW6: this Mac's drafts too: no save out, and no version a box took in, from an earlier case
   resetPlaceNotes(); // UX wave U5a: the comment card's passes and place lines are window state a suite must not inherit
 }

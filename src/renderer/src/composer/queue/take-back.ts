@@ -32,7 +32,7 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { readerRowsOf } from '../../lane-b/reader-rows';
-import { dropRemoteDraftSaves, readRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { clearUnderLine, dropRemoteDraftSaves, readRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { remoteStandingOf, useRemoteStanding } from '../../lane-b/remote-standing';
 import type { QueueControls } from '../../session/controls/types';
@@ -225,6 +225,7 @@ export async function takeBack(appSessionId: AppSessionId, row: Row, deps: TakeB
   const doc = entryDoc(row.content);
   const stage = draftOf({ ...doc, attrs: { ...doc.attrs, takeBack: mark } }, new Date().toISOString(), { whole: true })!;
   await inHandFor(appSessionId, async () => {
+    await clearUnderLine(deps.client, appSessionId); // RW6: a message on its way keeps its words in its line
     const claimed = await setDraft(deps.client, appSessionId, stage, DRAFT_CLAIM);
     if ('withheld' in claimed || !claimed.ok) {
       if (failedWith(claimed, DRAFT_KEPT_WORDS)) return notice(appSessionId, TAKE_BACK_WORDS.draftKept);
@@ -470,7 +471,7 @@ function reconcile(appSessionId: AppSessionId, stage: Draft, deps: TakeBackDeps,
     return forward(appSessionId, kept, deps);
   }
   if (box === undefined) return;
-  dropRemoteDraftSaves(appSessionId); // RW6: the box's text starts from what is kept
+  dropRemoteDraftSaves(deps.client, appSessionId); // RW6: the box's text starts from what is kept
   tookRemoteDraft(appSessionId, kept === null || kept.doc === null ? null : kept);
   box.replace(kept === null || kept.doc === null ? null : (kept.doc as ComposerDoc));
 }

@@ -44,6 +44,9 @@ const asked = new Map<AppSessionId, object>(); // RW6: the Stop whose notice say
 const noticeOf = (appSessionId: AppSessionId): string => `stop-failed:${appSessionId}`;
 const say = (appSessionId: AppSessionId, text: string) => void toast({ id: noticeOf(appSessionId), level: 'warning', text, actions: [], dismissible: true });
 
+/** RW6: how a Stop ended that nobody who made it heard the end of, main's own sentence. */
+export const sayStopEnded = (appSessionId: AppSessionId, why: string): void => say(appSessionId, why);
+
 /** The sentence of a Stop that isn't known to have stopped, on the session's route. */
 export function stopFailedWords(appSessionId: AppSessionId, error: Pick<IpcError, 'message'> & Partial<IpcError>): string {
   const unknown = (error.issues as { unknown?: unknown } | null | undefined)?.unknown;

@@ -120,6 +120,11 @@ it('tells each window its own watch’s view, and judges an answer by the window
   link.onAct = (act) => act.settle({ state: 'refused', reason: 'offline' });
   await answer('w2');
   expect(link.acts.map((act) => act.request.action), 'the request it shows is the one it answers').toEqual(['sminos.decide']);
+  const pressed = answer('w2');
+  link.lose(); // as its digest is worked out: it goes on no later channel
+  link.relink();
+  expect(await pressed).toMatchObject({ value: { outcome: 'refused', code: 'offline', message: expect.stringContaining('mini') } });
+  expect(link.acts).toHaveLength(1);
   lane.stop();
 });
 
@@ -189,6 +194,47 @@ it('says a message is being asked about while it is, and keeps its end until a w
   await vi.advanceTimersByTimeAsync(600_000);
   await open();
   expect(deliveries()).toEqual([['unconfirmed', 'handed-over']]);
+  lane.stop();
+});
+
+// RW6: a message waits for its machine as long as its record lets it, and two go in the order they were pressed
+it('sends what was pressed while the channel was away once it is back, in order, and passes over one taken back', async () => {
+  const link = new FakeLink();
+  link.onAct = (act) => act.settle({ state: 'done', result: { submitted: true, entered: true } });
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: () => {} });
+  const ctx = { client: { id: 'w1', onGone: () => () => {} } };
+  await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx as never);
+  const open = () => {
+    const sub = link.open().at(-1)!;
+    sub.sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+    sub.sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+  };
+  open();
+  const back = new Set<string>();
+  const press = (text: string) => {
+    const attempt = { pressedAt: Date.now(), open: () => !back.has(text), hooks: () => ({ leaving: async () => {}, noted: () => {} }), made: () => {} };
+    return lane.dispatch(link, 'laneA.send', { appSessionId: S, text }, { ...ctx, attempt } as never);
+  };
+  link.set('down');
+  const first = press('one');
+  await vi.advanceTimersByTimeAsync(30);
+  const gone = press('two');
+  await vi.advanceTimersByTimeAsync(30);
+  void press('three');
+  back.add('two');
+  await vi.advanceTimersByTimeAsync(70); // the first has looked again, and its next look is the last to come
+  expect(link.acts).toEqual([]);
+  link.set('up');
+  open();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(link.acts.map((act) => (act.request.args as { text: string }).text)).toEqual(['one', 'three']);
+  expect(await gone).toMatchObject({ value: { state: 'refused', code: 'withdrawn' } });
+  await first;
+  link.set('down');
+  const late = press('four');
+  await vi.advanceTimersByTimeAsync(5_200);
+  expect(await late).toMatchObject({ value: { state: 'refused', code: 'offline' } });
+  expect(link.acts).toHaveLength(2);
   lane.stop();
 });
 

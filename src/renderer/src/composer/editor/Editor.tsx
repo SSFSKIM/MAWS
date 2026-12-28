@@ -26,7 +26,7 @@ import { useComposerStore, type Prefill } from '../../stores/composer';
 import { useTranscriptStore } from '../../transcript';
 import { useRegisteredWidgets } from '../mentions/widgets';
 import { ModeChrome } from '../modes/ModeChrome';
-import { EditorController, ipcDrafts, type ControllerInputs, type DraftPort, type EditorHandle } from './controller';
+import { EditorController, ipcDrafts, type ControllerInputs, type DraftPort, type EditorHandle, type Submitted } from './controller';
 import { emptyDoc, type ComposerDoc } from './doc';
 import { composerExtensions } from './extensions';
 import type { Serialized } from './serialize';
@@ -46,7 +46,7 @@ export interface EditorProps {
   // What a submission does, and whether it was accepted (the editor then clears and drops the draft). Given, the
   // editor dispatches nothing itself, so the Composer decides through its submit state (W10: while a turn runs a Send
   // is a `next` steer); absent, the default (`submitSerialized`) sends.
-  onSubmit?(s: Serialized, when?: 'after'): Promise<boolean>; // UX wave U4a: `when` names ⌘Enter's keep-for-after
+  onSubmit?(s: Serialized, when?: 'after'): Promise<Submitted>; // UX wave U4a: `when` names ⌘Enter's keep-for-after
   onPrefill?(prefill: Prefill): void; // a prefill the editor took (the Composer keeps its `editing`)
   onDocChange?(doc: ComposerDoc): void;
   onEdit?(doc: ComposerDoc): void; // ticket 851, M3: a change the person made, never a load, a restore or a clear

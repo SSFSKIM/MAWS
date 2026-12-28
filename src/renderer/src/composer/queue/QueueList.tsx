@@ -11,6 +11,7 @@
 // queue's next change other than the act's own row leaving, or at the next key in the box (the composer's).
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { QueueEntry, QueuePauseReason } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -22,6 +23,8 @@ import { Tip, UNAVAILABLE_LOOK, UnavailableButton, unavailableClickProps } from 
 import { ipc } from '../../ipc/client';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M4
 import { clearStackNotice, setSendingNow, setStackOpen, useComposerStore } from '../../stores/composer';
+import { sentAs } from '../../intents/words'; // RW6
+import { linesOf, useIntents } from '../../stores/intents'; // RW6
 import type { SessionQueue } from '../../stores/queue';
 import { deleteRefusal, sendNowRefusal, sendsWithNextStep, stackActs, takeBackRefusal, useRead, useRefusals, type Acts, type Refusals } from './stack-acts';
 import { isWaiting, rowText, STACK_WORDS, stackRows, type StackRow, type TakenRow, type WaitingRow } from './stack';
@@ -71,6 +74,8 @@ export interface QueueListProps {
 // milliseconds, so a fresh one is not shown (nor does it make the list appear); a timer re-renders when one has lasted.
 // A submission is its entry and its `submittedAt` (each submission stamps a new one), so an entry reverted to queued and
 // submitted again waits its 300 ms again; the set keeps only the submissions still under way.
+const FRESH_MS = 1_000;
+const isFresh = (e: QueueEntry): boolean => e.submittedAt !== null && Date.parse(e.submittedAt) - Date.parse(e.createdAt) < FRESH_MS;
 const submission = (e: QueueEntry) => `${e.queueId}@${e.submittedAt ?? ''}`;
 function useLastingSubmissions(entries: readonly QueueEntry[]): ReadonlySet<string> {
   const [lasting, setLasting] = useState<ReadonlySet<string>>(() => new Set());
@@ -96,7 +101,11 @@ function useLastingSubmissions(entries: readonly QueueEntry[]): ReadonlySet<stri
 export function QueueList({ appSessionId, queue, busy, client = ipc, onTakeBack }: QueueListProps) {
   const controls = useSessionControls(appSessionId, { client });
   const acts = useMemo(() => stackActs(appSessionId, controls, client), [appSessionId, controls, client]);
-  const lasting = useLastingSubmissions(queue.entries);
+  // RW6: a message whose line stands says "Sending…" there, and once; its record names no queue id until it lands, so
+  // a fresh submission of its words is taken for it (one the queue held and submits now keeps its row)
+  const lines = useIntents(useShallow((s) => linesOf(s, appSessionId)));
+  const submissions = useLastingSubmissions(queue.entries);
+  const lasting = useMemo(() => (lines.length === 0 ? submissions : new Set(queue.entries.filter((e) => submissions.has(e.queueId) && !(isFresh(e) && lines.some((line) => sentAs(line, e.content)))).map((e) => e.queueId))), [lines, submissions, queue.entries]);
   const read = useRead(appSessionId);
   const rows = useMemo(() => stackRows(queue, lasting, read), [queue, lasting, read]);
   const refusals = useRefusals(appSessionId);
@@ -200,7 +209,7 @@ function StackRowView({ row, busy, acts, refusals, sending, inFlight, nextKeys, 
     toggle();
   };
   const body = (
-    <span data-row-text title={text} onClick={toggle} className={`min-w-0 flex-1 cursor-default text-fg ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 whitespace-pre-line break-words'}`}>
+    <span data-row-text title={text} onClick={toggle} className={`min-w-0 flex-1 cursor-default text-fg ${open ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words' /* its breaks as spaces: cut at a paragraph's end, the ellipsis would follow its full stop */}`}>
       {text}
     </span>
   );

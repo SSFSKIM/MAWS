@@ -8,7 +8,8 @@ import type { JSONContent } from '@tiptap/core';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { readerRowsOf } from '../../lane-b/reader-rows';
-import { dropRemoteDraftSaves, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft, unsavedRemoteDraft } from '../../lane-b/remote-drafts';
+import { dropRemoteDraftSaves, lineHolds, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft, unsavedRemoteDraft, withoutLine } from '../../lane-b/remote-drafts';
+import { draftGone } from '../../stores/intents'; // RW6
 import { markPersisted } from './attachments';
 import type { Unread } from './unread';
 import { attachmentsOf, MENTION, type ComposerDoc, type MentionAttrs } from './doc';
@@ -86,6 +87,11 @@ export function createDraftWriter(save: (draft: Draft | null) => void, options: 
 // there (../../lane-b/remote-drafts.ts) and the memory holds only what the machine doesn't: everything, for a machine that
 // refuses them (an endpoint older than M6a, ../../lane-b/reader-rows.ts), and a spawn's handed document until the first save.
 const remoteDrafts = new Map<AppSessionId, Draft>();
+/** RW6: the draft of that version leaves this app's memory; false: it is not there. */
+export function forgetRemembered(appSessionId: AppSessionId, version: string): boolean {
+  if (remoteDrafts.get(appSessionId)?.updatedAt !== version) return false;
+  return remoteDrafts.delete(appSessionId);
+}
 export const resetRemoteDrafts = (): void => {
   remoteDrafts.clear();
   resetRemoteDraftSaves();
@@ -97,6 +103,8 @@ export function rememberRemoteDraft(appSessionId: AppSessionId, doc: ComposerDoc
 }
 export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean>; took?(loaded: Draft | null): void }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
   const remember = (draft: Draft | null) => {
+    const before = remoteDrafts.get(appSessionId)?.updatedAt;
+    if (before !== undefined && before !== draft?.updatedAt) draftGone(client, appSessionId, before); // RW6
     if (draft === null) remoteDrafts.delete(appSessionId);
     else remoteDrafts.set(appSessionId, draft);
   };
@@ -106,9 +114,7 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
     load: () => {
       if (!remote()) return port.load();
       // the newest save first, wherever it is: one still going to the machine, then the memory
-      const unsaved = unsavedRemoteDraft(appSessionId);
-      if (unsaved !== undefined) return Promise.resolve(unsaved);
-      if (remoteDrafts.has(appSessionId) || readerRowsOf(appSessionId) === 'refused') return Promise.resolve(remembered());
+      if (unsavedRemoteDraft(appSessionId) === undefined && (remoteDrafts.has(appSessionId) || readerRowsOf(appSessionId) === 'refused')) return withoutLine(client, appSessionId, remembered());
       return loadRemoteDraft(client, appSessionId, remembered);
     },
     // a handed document (or one of a machine that kept none) started from nothing there
@@ -116,7 +122,8 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
     save: async (draft: Draft | null, replaces?: string | null) => {
       if (!remote()) return port.save(draft, replaces);
       if (readerRowsOf(appSessionId) === 'refused') {
-        dropRemoteDraftSaves(appSessionId); // a save still out, refused later, hands nothing over this one (Task 3's review, H1)
+        dropRemoteDraftSaves(client, appSessionId); // a save still out, refused later, hands nothing over this one (Task 3's review, H1)
+        if (draft === null && lineHolds(appSessionId, remembered())) return true; // RW6: the line's words, not the empty box's
         remember(draft);
         return true;
       }
@@ -133,13 +140,11 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
 }
 
 // Close guards read the editor before persistence catches up. Until it loads or changes, use the stored draft.
-// RW6: `submit`, the open box's own, for a message whose end comes after the box it went from closed.
-interface LiveDraft { read(): ComposerDoc | undefined; submit?(when?: 'after'): void }
+interface LiveDraft { read(): ComposerDoc | undefined }
 const liveDrafts = new Map<AppSessionId, LiveDraft>();
 export const liveDraftDoc = (id: AppSessionId): ComposerDoc | undefined => liveDrafts.get(id)?.read();
-export const submitLiveDraft = (id: AppSessionId, when?: 'after'): void => liveDrafts.get(id)?.submit?.(when);
-export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined, submit?: (when?: 'after') => void): () => void {
-  const live: LiveDraft = { read, ...(submit !== undefined && { submit }) };
+export function registerLiveDraft(id: AppSessionId, read: () => ComposerDoc | undefined): () => void {
+  const live: LiveDraft = { read };
   liveDrafts.set(id, live);
   return () => { if (liveDrafts.get(id) === live) liveDrafts.delete(id); };
 }

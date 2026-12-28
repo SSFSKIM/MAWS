@@ -14,8 +14,10 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { HumanPromptOptions, HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../composer/submit/submit-state';
 import { ipc } from '../ipc/client';
+import { wordsIn } from '../intents/words';
 import { drivenByBridge, heldWords, sendToSession, sessionControls, useSessionControls } from '../session/controls/controls-for';
 import { LANE_A_WORDS } from '../session/controls/lane-a';
+import { arriving, useIntents } from '../stores/intents'; // RW6
 import { laneAStateOf, useLaneA } from '../stores/lane-a';
 import { useMachines } from '../stores/machines';
 import { useQueueStore } from '../stores/queue';
@@ -61,14 +63,16 @@ function newestTurnStopped(appSessionId: AppSessionId): boolean {
 
 const keysIn = (content: string | readonly ContentBlock[]): string[] => personsGrants(messageText(content as string | ContentBlock[])).map(blockedKey);
 
-/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, a terminal session's pending sends that are not refused. */
+/** The keys of the grants the record holds unread outside the transcript, read by `personsGrants`: the queue's entries that are not released, its steers, and the messages whose line stands and that may arrive or have, or whose line was let go while a terminal still has them (RW6). */
 export function waitingGrants(appSessionId: AppSessionId): ReadonlySet<string> {
   const queue = useQueueStore.getState().bySession.get(appSessionId);
-  const pending = useLaneA.getState().pendingSends.get(appSessionId) ?? [];
   return new Set([
     ...(queue?.entries ?? []).filter((entry) => entry.state !== 'released').flatMap((entry) => keysIn(entry.content)),
     ...(queue?.steers ?? []).flatMap((steer) => keysIn(steer.content)),
-    ...pending.filter((send) => send.state !== 'refused').flatMap((send) => keysIn(send.text)),
+    ...arriving(useIntents.getState(), appSessionId).flatMap((intent) => {
+      const words = wordsIn(intent);
+      return words?.from === 'content' ? keysIn(words.content as string | readonly ContentBlock[]) : []; // a box's words grant nothing
+    }),
   ]);
 }
 
@@ -265,7 +269,7 @@ function clock(): void {
 let following: (() => void) | null = null;
 function follow(): void {
   if (following !== null) return;
-  const offs = [useTranscriptStore.subscribe(settle), useQueueStore.subscribe(settle), useLaneA.subscribe(settle), useSessions.subscribe(settle), useMachines.subscribe(settle)];
+  const offs = [useTranscriptStore.subscribe(settle), useQueueStore.subscribe(settle), useLaneA.subscribe(settle), useIntents.subscribe(settle), useSessions.subscribe(settle), useMachines.subscribe(settle)];
   following = () => offs.forEach((off) => off());
 }
 function unfollow(): void {
@@ -309,7 +313,7 @@ export function useGrant(appSessionId: AppSessionId, call: BlockedCall, grant: '
 }
 
 const subscribeGate = (listener: () => void): (() => void) => {
-  const offs = [useGrantsOut.subscribe(listener), useQueueStore.subscribe(listener), useLaneA.subscribe(listener), useTranscriptStore.subscribe(listener)];
+  const offs = [useGrantsOut.subscribe(listener), useQueueStore.subscribe(listener), useLaneA.subscribe(listener), useIntents.subscribe(listener), useTranscriptStore.subscribe(listener)];
   return () => offs.forEach((off) => off());
 };
 // The gate as one string, so that the snapshot is the same value while the gate is

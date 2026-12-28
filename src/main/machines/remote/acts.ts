@@ -23,6 +23,13 @@
 //   the person makes again themselves.
 // - RW6: `unknown unwritten`, the machine ran it and could not write down what came of it, is final: no ledger will say
 //   more. So is a failure of sminos's that may have run (`mayHaveRun`), settled `unknown unconfirmed`.
+// - RW6's third delivery: an act that says what is written before a copy of it goes (`leaving`: a message's record on this
+//   Mac's disk) goes only once that is written, each copy anew, the following one too; one that can't be written sends
+//   nothing. `withdraw` takes back an act no copy of which went, and is judged in the step in which a copy would go, so of
+//   a Cancel and a copy going out one wins.
+//   `open`, where given, is asked in that same step, before every copy: what held as the act was made may not any more.
+// - RW6: a Stop and an answer go `atOnce`: on the channel they were made on or not at all (refused `offline`). What a person
+//   saw as they pressed may not stand when the next channel comes. One a copy of which went is asked about as any other.
 // - `if-asked` signs after an `ack refused {reason: 'step-up'}` on an act that is not ambiguous, and sends again under the
 //   same opId: an act the endpoint refused is claimed nowhere, so the id runs once.
 // - A `queried {state: 'refused'}` without an outcome is the endpoint's authorization of the asker: `unavailable` (it could
@@ -80,7 +87,17 @@ export interface ActRequest {
    * out settles `unknown` (`channel-lost`) at that channel's end, never asked about on the next one.
    */
   oneChannel?: true;
+  /** RW6: goes on the channel current when it was made, or is refused `offline`; a copy that went is asked about on any (`oneChannel` never is). */
+  atOnce?: true;
+  /** RW6: whether it may still go, asked synchronously as each copy would; false settles it `refused withdrawn`. */
+  open?(): boolean;
+  /** RW6: awaited before each copy goes, `op` the operation it goes as; a rejection sends nothing (`unrecorded`). */
+  leaving?(op: LeavingOp): Promise<void>;
+  /** RW6: the ledger a copy of `op` went under, where it isn't the one `leaving` was told. */
+  noted?(op: LeavingOp): void;
 }
+/** RW6: the operation a copy goes as, and the executing side's ledger as this link knows it (null: it names none). */
+export type LeavingOp = { opId: string; opCreated: string; executor: Executor; ledger: string | null };
 /** P5 O8 M6b: one act of a batch, signed under the batch's one confirmation; `send` enters it in the table, once. */
 export interface SignedAct {
   readonly opId: string;
@@ -102,6 +119,8 @@ export interface ActHandle {
   readonly opCreated: string;
   progress(): ActProgress;
   onProgress(listener: (progress: ActProgress) => void): () => void;
+  /** RW6: takes the act back (`refused withdrawn`); false once a copy of it may have gone, or it settled. Optional, as the handles that stand in for one in tests have none. */
+  withdraw?(): boolean;
   /** Never rejects. */
   readonly outcome: Promise<ActOutcome>;
 }
@@ -136,14 +155,22 @@ type Entry = {
   needs: string[];
   /** Of `needs`, what only a copy of the act carries (COPY_ONLY): not asked of a query's peer. */
   copyOnly: string[];
-  /** P5 O7 M5c: `ActRequest.oneChannel`; `strayed` once the channel it was made on ended. */
+  /** P5 O7 M5c: `ActRequest.oneChannel`; `strayed` once the channel it, or an `atOnce` one, was made on ended. */
   oneChannel: boolean;
+  /** RW6: `ActRequest.atOnce`. */
+  atOnce: boolean;
   strayed: boolean;
   mode: 'required' | 'if-asked' | 'never';
   /** The act as built, or as signed; a send stamps `created` on an unsigned one. */
   action: Action;
   signed: boolean;
   signing: boolean;
+  /** RW6: `ActRequest.leaving` and `noted`; `writing` while the write is out, `written` the op it was written for, and the ledger's name with it. */
+  leaving: ((op: LeavingOp) => Promise<void>) | null;
+  noted: ((op: LeavingOp) => void) | null;
+  open: (() => boolean) | null;
+  writing: boolean;
+  written: { opId: string; ledger: string | null } | null;
   /** When its send window began: its creation, or its signature. */
   windowFrom: number;
   /** RW6: the person's press (`ActRequest.pressedAt`), which FOLLOW_MS runs from. */
@@ -244,7 +271,7 @@ export class ActTable {
    * anything of an act bound to it. An act the ledger said it holds is asked about on any channel.
    */
   get busy(): boolean {
-    return [...this.#entries.values()].some((entry) => entry.oneChannel || entry.here);
+    return [...this.#entries.values()].some((entry) => entry.oneChannel || entry.here || (entry.atOnce && !entry.outstanding));
   }
 
   /** A new act; `ended` names the link's permanent end (`removed`, `closed`) when it holds one. */
@@ -356,11 +383,17 @@ export class ActTable {
       needs: [...(request.requires === undefined ? [] : [request.requires]), ...(tagged ? [BYTES_CAPABILITY] : [])],
       copyOnly: request.requires !== undefined && COPY_ONLY.has(request.requires) ? [request.requires] : [],
       oneChannel: request.oneChannel === true,
-      strayed: request.oneChannel === true && !this.#deps.current(),
+      atOnce: request.atOnce === true,
+      strayed: (request.oneChannel === true || request.atOnce === true) && !this.#deps.current(),
       mode: request.stepUp ?? 'if-asked',
       action,
       signed: false,
       signing: false,
+      leaving: request.leaving ?? null,
+      noted: request.noted ?? null,
+      open: request.open ?? null,
+      writing: false,
+      written: null,
       windowFrom: createdAt,
       pressedAt: request.pressedAt ?? createdAt,
       sendBy: request.sendBy ?? null,
@@ -390,6 +423,11 @@ export class ActTable {
         entry.listeners.add(listener);
         return () => void entry.listeners.delete(listener);
       },
+      withdraw: () => {
+        if (entry.settled || entry.outstanding) return false;
+        this.#settle(entry, { state: 'refused', reason: 'withdrawn' });
+        return true;
+      },
       outcome,
     };
     this.#entries.set(entry.opId, entry);
@@ -410,9 +448,9 @@ export class ActTable {
    * P5 O7 M4 (the architect's ruling on a spawn that answered `unknown`): the executing side's ledger asked again about an
    * op this table settled `unknown`, which may still have run and whose ledger may since record its outcome. A handle on
    * that answer: only `query` is sent, never the act; past the op's horizon no ledger answers, so it settles `unknown`
-   * (`expired`) at once.
+   * (`expired`) at once. RW6: `ledger`, the name its caller kept with the op, where this table is of a later run.
    */
-  requery(op: { opId: string; opCreated: string; executor: Executor }, ended: 'removed' | 'closed' | null): ActHandle {
+  requery(op: { opId: string; opCreated: string; executor: Executor; ledger?: string | null }, ended: 'removed' | 'closed' | null): ActHandle {
     let resolve!: (outcome: ActOutcome) => void;
     const outcome = new Promise<ActOutcome>((done) => (resolve = done));
     const entry: Entry = {
@@ -422,18 +460,24 @@ export class ActTable {
       needs: [],
       copyOnly: [],
       oneChannel: false,
+      atOnce: false,
       strayed: false,
       mode: 'never',
       action: null as unknown as Action, // never sent: `signed`, `outstanding` and `acked` keep every path to a query
       signed: true,
       signing: false,
+      leaving: null,
+      noted: null,
+      open: null,
+      writing: false,
+      written: null,
       windowFrom: this.#deps.now(),
       pressedAt: 0,
       sendBy: null,
       outstanding: true,
       ambiguous: true,
       acked: true,
-      ledger: this.#noted.get(op.opId) ?? null,
+      ledger: op.ledger !== undefined ? op.ledger : (this.#noted.get(op.opId) ?? null),
       here: false,
       querying: false,
       queryAttempt: 0,
@@ -452,6 +496,7 @@ export class ActTable {
         entry.listeners.add(listener);
         return () => void entry.listeners.delete(listener);
       },
+      withdraw: () => false,
       outcome,
     };
     const held = this.#entries.get(op.opId);
@@ -514,7 +559,7 @@ export class ActTable {
       entry.querying = false;
       entry.here = false;
       this.#clearTimers(entry);
-      if (entry.oneChannel) entry.strayed = true;
+      if (entry.oneChannel || entry.atOnce) entry.strayed = true;
       // P5 O7 M5c (the review's finding 2): a copy of a channel-bound act went out on the channel that ended: its caller
       // hears at once that it may have run, and nothing of it goes to, or is asked of, the next channel
       if (entry.oneChannel && entry.outstanding) {
@@ -524,7 +569,7 @@ export class ActTable {
       if (entry.outstanding) {
         entry.ambiguous = true;
         this.#progress(entry, 'unknown');
-      } else if (entry.oneChannel && !entry.signing) this.#settle(entry, { state: 'refused', reason: 'offline' });
+      } else if (entry.strayed && !entry.signing) this.#settle(entry, { state: 'refused', reason: 'offline' });
       else if (!entry.signing) this.#armWindow(entry);
     }
   }
@@ -552,7 +597,11 @@ export class ActTable {
     for (const [executor, name] of Object.entries(names) as [Executor, string | null][]) {
       if (name === null) this.#ledgers.delete(executor);
       else {
-        if (!this.#toldHere.has(executor)) for (const entry of this.#entries.values()) if (entry.here && entry.executor === executor) entry.ledger ??= name;
+        for (const entry of this.#toldHere.has(executor) ? [] : this.#entries.values()) {
+          if (!entry.here || entry.executor !== executor || entry.ledger !== null) continue;
+          entry.ledger = name;
+          this.#note(entry);
+        }
         this.#ledgers.set(executor, name);
       }
       this.#toldHere.add(executor);
@@ -634,7 +683,7 @@ export class ActTable {
     return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.pressedAt + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
   }
 
-  /** The same act as a new operation, its window still the first one's. */
+  /** The same act as a new operation, its window still the first one's and no longer than FOLLOW_MS. */
   #again(entry: Entry): void {
     const opCreated = new Date(this.#deps.now()).toISOString();
     const before = entry.opId;
@@ -644,6 +693,7 @@ export class ActTable {
     entry.action = { ...entry.action, opId: entry.opId, opCreated, nonce: random(NONCE_BYTES) };
     entry.outstanding = entry.ambiguous = entry.acked = false;
     entry.queryAttempt = 0;
+    entry.sendBy = Math.min(entry.sendBy ?? Infinity, entry.pressedAt + this.#deps.timing.FOLLOW_MS);
     this.#entries.set(entry.opId, entry);
     if (entry.horizon !== null) clearTimeout(entry.horizon);
     this.#armHorizon(entry);
@@ -692,9 +742,43 @@ export class ActTable {
   /** An act with no copy out: sent now if a channel is current, else held for the rest of its window. */
   #trySend(entry: Entry): void {
     if (!this.#inWindow(entry) || entry.strayed) return this.#settle(entry, { state: 'refused', reason: 'offline' });
-    if (this.#deps.current()) return this.#transmit(entry);
+    if (entry.writing) return; // it goes on from there
+    if (this.#deps.current()) {
+      if (entry.open?.() === false) return this.#settle(entry, { state: 'refused', reason: 'withdrawn' });
+      return entry.leaving === null || entry.written?.opId === entry.opId ? this.#transmit(entry) : void this.#leave(entry);
+    }
     this.#progress(entry, 'waiting');
     this.#armWindow(entry);
+  }
+
+  /** RW6: what is written before a copy goes, then the act on its way again: the channel, its window and a Cancel may have changed meanwhile. */
+  async #leave(entry: Entry): Promise<void> {
+    if (!this.#offered(entry, 'copy')) return;
+    const op = this.#leavingOp(entry, this.#ledgers.get(entry.executor) ?? null);
+    entry.writing = true;
+    let written = true;
+    try {
+      await entry.leaving!(op);
+    } catch (error) {
+      written = false;
+      this.#deps.log(`${entry.action.action} ${op.opId} could not be recorded, so it is not sent: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    entry.writing = false;
+    if (entry.settled) return;
+    if (!written) return this.#settle(entry, { state: 'refused', reason: 'unrecorded' });
+    entry.written = { opId: op.opId, ledger: op.ledger };
+    this.#trySend(entry);
+  }
+
+  #leavingOp(entry: Entry, ledger: string | null): LeavingOp {
+    return { opId: entry.opId, opCreated: entry.opCreated, executor: entry.executor, ledger };
+  }
+
+  /** The ledger an act went under, told where it isn't the one written with it. */
+  #note(entry: Entry): void {
+    if (entry.noted === null || entry.written === null || entry.written.ledger === entry.ledger) return;
+    entry.written.ledger = entry.ledger;
+    entry.noted(this.#leavingOp(entry, entry.ledger));
   }
 
   #armWindow(entry: Entry): void {
@@ -741,6 +825,7 @@ export class ActTable {
     entry.here = true;
     entry.acked = false;
     entry.ledger = this.#ledgers.get(entry.executor) ?? null;
+    this.#note(entry);
     this.#progress(entry, 'sent');
     // RW7: its answer has its time from when it went; nothing can answer one that still waits its turn
     const awaitAck = () => {

@@ -69,7 +69,7 @@ function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: Fa
   const navigate = vi.fn();
   const failure = vi.fn();
   const remote = opts.remote === undefined ? {} : { remote: opts.remote.view, emitFrom, remoteTitle: (machine: MachineRef, app: string) => opts.remote!.titles.get(`${machine}/${app}`) ?? null, now: () => state.clock, ...(opts.questions !== undefined && { remoteQuestions: opts.questions }) };
-  const actions = opts.actions ?? (opts.dispatch === undefined ? undefined : notificationActions({ dispatch: opts.dispatch, view }));
+  const actions = opts.actions ?? (opts.dispatch === undefined ? undefined : notificationActions({ local: 'LocalMachineRef0000000' as MachineRef, dispatch: opts.dispatch, view, intents: { begin: ({ id }) => ({ id, joined: false, press: 1 }), end: () => {}, send: (_id, _press, name, input) => opts.dispatch!('engine-host', name, input) } }));
   const stop = startNotifier(view, { port, actions, failure, isFocused: () => state.focused, isViewing: (id) => state.focused && state.viewing === id, navigate, settings: () => state.settings, emit, ...remote });
   const set = (appSessionId: AppSessionId, items: AttentionItem[], silent: AttentionItem['id'][] = []) => view.setAttention(appSessionId, items, silent);
   return { view, state, emit, emitFrom, navigate, failure, stop, set };

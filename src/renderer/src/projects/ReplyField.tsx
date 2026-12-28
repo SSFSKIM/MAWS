@@ -1,20 +1,20 @@
-// The reply under a session's status, and the ones whose arrival its terminal has not confirmed. Where nothing here can
+// The reply under a session's status, and the lines of the messages that are not in it yet. Where nothing here can
 // send to the session, it says who holds it instead.
 import type { AppSessionId } from '@shared/graph/ids';
-import { PendingSends } from '../composer/PendingSends';
+import { IntentLines } from '../intents/IntentLines'; // RW6
 import { heldWords, useSessionControls } from '../session/controls/controls-for';
 import { NamedGlyph } from '../ui/glyph';
 import { STATUS } from './copy';
 import { SendIcon } from './icons';
-import { sendReply, useReply, writeReply } from './reply';
+import { putBackReply, sendReply, useReply, writeReply } from './reply';
 
-const LOOK = { said: 'text-fg-muted', unsure: 'text-warning', failed: 'text-danger' } as const;
+const LOOK = { said: 'text-fg-muted', failed: 'text-danger' } as const;
 
 export function ReplyField(props: { id: AppSessionId; title: string; waits: boolean }) {
   return (
     <div className="flex flex-col gap-2">
       <Field {...props} />
-      <PendingSends appSessionId={props.id} />
+      <IntentLines appSessionId={props.id} give={(text) => putBackReply(props.id, text)} />
     </div>
   );
 }

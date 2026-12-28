@@ -58,7 +58,7 @@ export function useDelivery(item: AttentionItem, request: SessionEvent | null, o
   );
 
   const phase: Phase = entry === undefined || entry.phase === 'failed' ? 'pending' : entry.phase;
-  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, followUps.get(item.id)), detail: entry.detail, unsure: entry.unsure === true } : null;
+  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, followUps.get(item.id)), detail: entry.detail, unsure: entry.unsure === true, changed: entry.answer === null && !entry.recovered } : null;
   return { phase, failed, submit, entry };
 }
 
