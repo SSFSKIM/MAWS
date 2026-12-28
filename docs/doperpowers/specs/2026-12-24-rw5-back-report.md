@@ -34,31 +34,37 @@ This is where the saved copy will attach. All of it is in memory.
 
 ## Measured
 
-Hosted Macs, 2026-12-28, this branch at `d5766604e0` ([run](RUNMINE)) and master at `a9d382416a` ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52191627536)). Milliseconds from the press, median / 90th percentile. "Quick" is 100 Mbit/s and 40 ms there and back; "slow" is 10 Mbit/s and 200 ms. The runners differ by up to 1.6 times from one another, and the direct and relay scenes run both machines on one; differences under some 50 ms are not differences.
+Hosted Macs, 2026-12-28, in the same hour: this branch ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228037206)) and master as it was then ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228027928)). Milliseconds from the press, median / 90th percentile. "Quick" is 100 Mbit/s and 40 ms there and back; "slow" is 10 Mbit/s and 200 ms. The runners differ by up to 1.6 times from one another, and the direct and relay scenes run both machines on one; differences under some 50 ms are not differences.
 
 **After a short absence, past what the window keeps** (20 sessions of 0.3 MB opened in turn, twice):
 
 | Route | Rows, master | Rows, here | Current, master | Current, here |
 | --- | --- | --- | --- | --- |
-| This Mac | 110 / 169 | 100 / 158 | 110 / 169 | 100 / 158 |
-| Direct, quick | 162 / 279 | DQ | 162 / 279 | DQC |
-| Direct, slow | 330 / 367 | DS | 345 / 380 | DSC |
-| Relay, quick | 147 / 217 | 162 / 293 | 151 / 225 | 223 / 328 |
-| Relay, slow | 309 / 366 | **86 / 104** | 311 / 366 | 275 / 324 |
+| This Mac | 104 / 139 | 126 / 165 | 104 / 139 | 126 / 165 |
+| Direct, quick | 110 / 195 | 155 / 384 | 119 / 195 | 183 / 384 |
+| Direct, slow | 290 / 304 | **116 / 141** | 291 / 309 | 284 / 340 |
+| Relay, quick | 357 / 429 | **108 / 209** | 367 / 440 | **184 / 270** |
+| Relay, slow | 320 / 389 | **81 / 108** | 322 / 390 | 271 / 297 |
 
-**After a short absence, what the window still has** (11 sessions of 3 MB in turn), rows / current medians: this Mac 89 / 167 before and 118 / 207 here; direct quick 113 / 128 and D1; direct slow 106 / 107 and D2; relay quick 131 / 140 and 166 / 181; relay slow 88 / 88 and 97 / 98. The same within the runners' differences: the window drew these before, too.
+Nothing changed for this Mac's own sessions here; that row says what the runners differ by. A later run of this branch had 67 / 84 there, and 133, 90, 307 and 118 to rows on the four routes.
 
-**After a stretch of work** (eight turns while it was closed), until current: this Mac 358 before and 270 here; direct quick 433 and W1; direct slow 449 and W2; relay quick 385 and 698; relay slow 807 and 539. What was there is on screen after 77 to 162 ms on every route.
+**After a short absence, what the window still has** (11 sessions of 3 MB in turn), rows / current medians, master and then here: this Mac 80 / 148 and 106 / 213; direct quick 58 / 63 and 150 / 169; direct slow 67 / 67 and 91 / 91; relay quick 155 / 181 and 129 / 151; relay slow 102 / 104 and 109 / 112. The window drew these before, too, and does it the same way; the later run had this Mac at 53 / 110 and direct quick at 97 / 109.
+
+**After a stretch of work** (eight turns while it was closed), what was there is on screen after 57 to 153 ms on every route. Until the new rows are in, medians, master and then here: this Mac 367 and 389; direct quick 268 and 400; direct slow 284 and 915; relay quick 584 and 440; relay slow 608 and 494.
+
+The slow direct figure stood out, so both were run again with traces, in the same hour ([here](https://github.com/SSFSKIM/MAWS/actions/runs/52255261689), [master](https://github.com/SSFSKIM/MAWS/actions/runs/52255317346)): 853 ms here and 903 on master, by the same steps. It is no cost of coming back. In most of these samples main still followed the session (it does for a while after the last tab closes), so the view is current from its first frame and its controls are open. What takes the time is the window: it holds the rows it has until the new ones fill a pane, and their content takes two reads, one after the other, of a round trip and some 100 KB each. Delivery 2 made that hold so that rows don't vanish and come back. Whether a sample waits for it depends on how much the window had. It is under *Left* below.
+
+A trace did show one thing of this delivery's own: a long return went to another Mac event by event, unpacked, which costs a round trip for each window of the paced channel. Above 32 KB it now goes in one packed answer.
 
 **The place.** The reader is at the row they left, as far into it:
 
 | | Master | Here |
 | --- | --- | --- |
-| Scrolled up a little, or at the end; 11 in turn | 52 of 110 | PL1 |
-| After a stretch of work | 22 of 40 | PL2 |
-| 25 wheel turns up, then 20 other sessions | not kept | PL3 |
+| Scrolled up a little, or at the end; 11 in turn | 59 of 110 | **110 of 110** |
+| After a stretch of work | 24 of 40 | **40 of 40** |
+| 25 wheel turns up, then 20 other sessions | 0 of 20 | **20 of 20** |
 
-**After a cut link** of two seconds (direct, quick), until current: 398 / 518, and 375 / 495 on master in the same hour. Delivery 3 measured 334 on quieter runners.
+**After a cut link** of two seconds (direct, quick), until current: 393 / 469, and 386 / 475 on master in the same hour. Delivery 3 measured 334 on quieter runners.
 
 **The first screen** of a session whose newest work is a few calls, until the pane is full: 602 ms on a slow direct route (1128 to 1192 before), 651 on a slow relay (1104 to 1260), 337 and 453 on quick ones (442 to 483, 436 to 714), 152 on this Mac (308).
 
@@ -72,12 +78,13 @@ Hosted Macs, 2026-12-28, this branch at `d5766604e0` ([run](RUNMINE)) and master
 
 Thirty sessions seen cost main 20 MB. The numbers come from what sessions weigh here (counts only, from the journals on this Mac): 10 KB to 1 MB each as they are kept, most under half a megabyte. So thirty bounds nearly every case, and 32 MB bounds a few large ones.
 
-**Against the bars.** *Rows within 100 ms of the press here*: met at the median for what main or the engine host opens (100), and at the edge for a 3 MB transcript from the window (118, and 89 on master's runner). *Current within one round trip and 300 ms after a short absence*: met on every route at the median, 100 here, 223 of 345 on the quick relay and 275 of 507 on the slow one.
+**Against the bars.** *Rows within 100 ms of the press here*: at the edge, 67 and 126 in two runs of this branch for what the engine host opens, 53 and 106 for what the window has; master's own figures move as much between runners. *Current within one round trip and 300 ms after a short absence*: met on every route at the median (183 of 345 direct quick, 184 of 355 relay quick, 284 and 271 of 507 on the slow ones).
 
 ## How it works
 
 - **`session.opened` has `lastKnown`** (wire 3.114). Main answers a window's `session.open` from what it kept at once and says so; what came since follows as a *missed* telling, by delivery 3's rule, and the cursor is the stream's own.
 - **The view says `kept`** (RW4's record of a remote view) from the return until the ready mark. One reason closes everything that acts on the session, in main and in the window: `keptWords` in `src/shared/machine/view-words.ts`, read by both lanes.
+- **A message a person sent** (RW6's one line) ends when its row shows, or when a view that is current stays silent. A kept view is `last-known` or `catching-up` in the same record of the view, so its silence never counts (`followsNow` in `src/renderer/src/intents/shown.ts`).
 - **Status, queue, requests and activity are not kept.** Only the machine can say them. The window draws a kept transcript at rest.
 - **A terminal session** has no cursor that outlives a subscription: sminos gives a snapshot again. The kept rows are given as a snapshot that says `kept`, then the machine's own is merged into them by row. Nothing changed in sminos.
 - **The first content read** is `session.recentContent` (wire 3.112). It goes out with the subscription, behind the opening on the same channel as `bulk`, and is taken two frames after the opening is on screen.
@@ -98,12 +105,16 @@ Thirty sessions seen cost main 20 MB. The numbers come from what sessions weigh 
 - The side card says nothing of a kept view from the listing, the record or the tasks: each can be as old as the transcript.
 - What a machine says of itself before its ready mark (its status) is its word of now and is drawn; the controls wait for the mark.
 
+## Left
+
+- **The new rows after a long stretch of work wait for two reads** on a slow route, about 0.9 s with the old rows on screen meanwhile. Main could ask for the newest content itself as the work arrives or with the return, as `session.recentContent` does for a first opening, and give the window both at once.
+
 ## Reviews
 
-`doperpowers:review-code` at `high`. The first part: three rounds, 12 findings, 10 fixed, two in the tech debt tracker. Coming back: LISTREV The spec's word diff against `ed72142b4e` shows Progress and Outcomes alone.
+`doperpowers:review-code` at `high`. The first part: three rounds, 12 findings, 10 fixed, two in the tech debt tracker. Coming back: four rounds (11, 7, 8 and 6 findings), all fixed but two dismissed, which are under *Decided here*: the line for catching up waits its second, and a machine's own status is drawn before its mark. The fourth round found only narrow races, and each fix has a test. The spec's word diff against `ed72142b4e` shows Progress and Outcomes alone.
 
 ## Friction
 
 - A whole-project typecheck was started on the MacBook once, against the brief, and stopped within seconds.
 - ci-kit's Linux pool gave no runners for some hours on 2026-12-28; static and unit ran on GitHub's Linux (`--class1a linux`).
-- The probe is on local branches `rw5-back-probe` and `rw5-master-probe` until the merge, and is not to be landed.
+- The probe is on the branches `rw5-back-probe` and `rw5-master-probe` until the merge, and is not to be landed.
