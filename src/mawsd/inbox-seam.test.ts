@@ -134,9 +134,8 @@ it('tells a reply’s words only from when the machine’s one owner was alone',
   expect(from()).toBe(Date.now());
 });
 
-it('tells the hub it is off once it was on, and is not there before', () => {
-  const off = () => inboxSeam({ profile, spine: { ensure: vi.fn(), root: () => null }, discover: vi.fn() }, {}, () => {}).extras.inbox;
-  expect(off()).toBeUndefined();
-  daemon({ shown: 'a', until: 0 });
-  expect(off()).toMatchObject({ on: false });
+it('is on unless it is switched off, which it tells the hub', () => {
+  const inbox = (env: Record<string, string>) => inboxSeam({ profile, spine: { ensure: vi.fn(), root: () => null }, discover: vi.fn() }, env, () => {}).extras.inbox;
+  expect(inbox({})).toMatchObject({ on: true });
+  expect(inbox({ MAWS_INBOX_STORE: '0' })).toMatchObject({ on: false });
 });

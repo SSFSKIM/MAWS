@@ -3,13 +3,15 @@
 // how a transcript's reader knows such a prompt from one typed in the session, so both sides of it stand here.
 import { plainLine } from '../owner/plain-line';
 import { previewLine } from '../owner/preview';
+import { relayedParts } from '../owner/relayed';
 
 const QUOTE_MAX = 240;
 const two = (n: number) => String(n).padStart(2, '0');
 
 export function replyWords(said: { at: number; kind: string; text: string }, words: string): string {
   const at = new Date(said.at);
-  const line = previewLine(said.text, QUOTE_MAX + 1) ?? '';
+  const { from, text } = relayedParts(said.text); // the session learns from this line alone which of its subagents is answered
+  const line = [from, previewLine(text, QUOTE_MAX + 1) ?? ''].join(' ').trim();
   const quote = plainLine(line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX)}…` : line);
   return `Reply to your ${said.kind === 'question' ? 'question' : 'message'} of ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}:\n> ${quote}\n\n${words.trim()}`;
 }

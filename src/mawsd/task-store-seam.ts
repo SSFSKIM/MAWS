@@ -18,7 +18,6 @@
 //
 // The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): `linked` forwards a
 // linked copy's page to the service's `linked()` behind the guard `file` has, the same home or nothing.
-import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TaskSource, TaskStoreOptions } from '@shared/task-store/source';
 import type { SpineRoot } from '../services/spine-root';
@@ -26,21 +25,11 @@ import { boardStamp, boardStampNow, receiptsStamp } from '../services/task-board
 import type { LazySpine } from './spine-seam';
 import { watchStore } from './store-watch';
 
-/**
- * T2: what `MAWS_STORE_TASKS` decides where it is not set and the board kind was never on in this profile. False at
- * landing; it turns true in a change of its own, after a live run on one Mac against the staging hub (clause 16).
- */
-export const STORE_TASKS_DEFAULT_ON = false;
-
-/** T2: the empty file, in the daemon's own profile directory, that says the board kind was on here once. */
-export const STORE_TASKS_MARKER = 'store-tasks-was-on';
-
 /** What the seam is given of the daemon: what it knows without the spine. `boardOn` and `wakeOn` never reject. */
 export type TaskSeamOwn = {
   home(): Promise<string | null>; // the sminos home, as the sheet's watch finds it; null where it cannot be found
   boardOn(): Promise<boolean>; // the board's own switch (src/services/task-board/on.ts)
   wakeOn(): Promise<boolean>; // the wake switch (src/services/task-board/waker.ts), not the live waker's state
-  profile: string; // the daemon's profile directory, where the marker is written
   today?(): string; // the tests' seam: the machine's local date, YYYY-MM-DD
 };
 
@@ -138,30 +127,11 @@ export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): 
 }
 
 /**
- * T2's switch, from the daemon's own environment: `1`, the kind on, the marker written before the source is handed
- * over; `0`, the kind built and off, so the hub drops what it held and a press is `switched-off`; unset (or any other
- * value, said once), `STORE_TASKS_DEFAULT_ON` decides, and while it is false the kind is off where the marker says it
- * was on here once, and nothing is handed to the endpoint where it was never on.
+ * T2's switch, from the daemon's own environment: `0`, the kind built and off, so the hub drops what it held and a press
+ * is `switched-off`; `1`, unset, or any other value (said once), it is on.
  */
-export function taskExtras(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { tasks?: TaskStoreOptions } {
+export function taskExtras(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { tasks: TaskStoreOptions } {
   const value = env.MAWS_STORE_TASKS;
-  const said = value === '1' || value === '0';
-  if (value !== undefined && !said) log('MAWS_STORE_TASKS is neither 1 nor 0; taken as unset');
-  const marker = join(own.profile, STORE_TASKS_MARKER);
-  let on: boolean;
-  if (said) on = value === '1';
-  else if (STORE_TASKS_DEFAULT_ON) on = true;
-  else if (existsSync(marker)) on = false;
-  else return {};
-  if (on) {
-    // Fail closed: a kind that synced with no marker would be handed nothing at a later start with the variable unset,
-    // and the hub would keep this machine's last board, deaf to every removal, until its thirty days of silence
-    try {
-      writeFileSync(marker, '', { mode: 0o600 });
-    } catch (error) {
-      log(`the board kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); the kind is off`);
-      on = false;
-    }
-  }
-  return { tasks: { source: taskSource(spine, own), on } };
+  if (value !== undefined && value !== '1' && value !== '0') log('MAWS_STORE_TASKS is neither 1 nor 0; taken as unset');
+  return { tasks: { source: taskSource(spine, own), on: value !== '0' } };
 }
