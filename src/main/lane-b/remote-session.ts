@@ -481,10 +481,11 @@ export class RemoteSession {
   /**
    * RW4: the machine refused the session's checkout feed `grade`, which it had given before. With a stream out, the stream
    * says whether the person's access is gone; an idle session has none, so its record is asked for, on the record read's
-   * steps (the machine refuses for a moment after its own restart too).
+   * steps (the machine refuses for a moment after its own restart too). One whose stream was refused then as well tries
+   * it again by itself, and that says it: `#retry` holds one wait, so a read of the record here would end that one.
    */
   async doubt(attempt = 0): Promise<void> {
-    if (!this.#running || this.#sub !== null || this.state.stream === 'ended') return;
+    if (!this.#running || this.#sub !== null || this.state.stream !== 'idle') return;
     const token = this.#token;
     const answer = await this.link.call('session.get', { appSessionId: this.state.app });
     if (!this.#running || this.#token !== token || this.#sub !== null) return;
