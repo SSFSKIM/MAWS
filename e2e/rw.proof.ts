@@ -302,7 +302,7 @@ test('RW8: the journey', async () => {
           await scroller.hover();
           for (let i = 0; i < 4; i += 1) { await stage.page.mouse.wheel(0, -400); await sleep(120); }
           await sleep(800);
-          const place = () => scroller.evaluate((el) => { const top = el.getBoundingClientRect().top; const row = [...el.querySelectorAll('[data-row-id]')].find((r) => r.getBoundingClientRect().bottom > top)!; return [row.getAttribute('data-row-id'), Math.round(row.getBoundingClientRect().top - top)] as const; });
+          const place = () => scroller.evaluate((el) => { const top = el.getBoundingClientRect().top; const row = Array.from(el.querySelectorAll('[data-row-id]')).find((r) => r.getBoundingClientRect().bottom > top)!; return [row.getAttribute('data-row-id'), Math.round(row.getBoundingClientRect().top - top)] as const; });
           const was = await place();
           const finish = await beginTransfers({
             machine: stage.b.ref, session: busy.id, ordinal: 7, directory: stage.producer.cwd,
