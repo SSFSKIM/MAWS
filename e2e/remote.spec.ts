@@ -49,7 +49,7 @@
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1700,12 +1700,7 @@ const alertsSeen = (page: Page) => page.evaluate(() => (window as unknown as { _
 /** RW6: B says where its conversation stands, and A has had time to hear it: a message pressed before that can only ask. */
 async function pointSaid(b: RemoteScene['b'], app: string, page: Page): Promise<void> {
   const mark = async () => (await b.request<{ conversation?: { mark: string | null } }>('session.status', { appSessionId: app })).conversation?.mark ?? null;
-  try {
-    await expect.poll(mark, { timeout: 30_000, message: 'B says where the conversation stands' }).not.toBeNull();
-  } catch (error) {
-    const said = await Promise.all([b.request('session.status', { appSessionId: app }), b.request('plugins.env', {})].map((asked) => asked.catch(String)));
-    throw new Error(`${(error as Error).message}\nB: ${JSON.stringify(said)}\nits config home here: ${b.claudeConfigDir}`, { cause: error });
-  }
+  await expect.poll(mark, { timeout: 30_000, message: 'B says where the conversation stands' }).not.toBeNull();
   await page.waitForTimeout(1_000);
 }
 const linkLine = (page: Page) => main(page).locator('[data-link-words="line"]');
@@ -1733,12 +1728,10 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
     aUserData: opts.aUserData,
     b: {
       root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
-      env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...(opts.transcript && { SHELL: '/bin/zsh' }), ...opts.bEnv },
+      env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...opts.bEnv },
       prepare: ({ claudeConfigDir }) => {
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
-        // B's engine host reads the transcript where its login shell says the engine keeps it, not where the replay does (zsh, whose profile is the scratch one: a runner's own shell is bash)
-        if (opts.transcript) appendFileSync(join(dirname(claudeConfigDir), 'shell-home', '.zprofile'), `export CLAUDE_CONFIG_DIR='${claudeConfigDir}'\n`);
       },
     },
   }));
