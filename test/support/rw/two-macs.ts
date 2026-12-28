@@ -29,9 +29,6 @@ export function pairCells(keys: boolean): Cell[] {
   return [...smallRoster, ...(keys ? roster.filter((c) => keyJourneys.includes(c.scene.id) && paths.has(c.path)) : [])];
 }
 
-/** What a rehearsal takes: an act, and a cut with its way back, for each producer over each route. */
-export const rehearsed = (key: string) => /^[AB]\/(send|short-drop):/.test(key);
-
 export type Work = { key: string; ordinal: number };
 /** Every cell once, in the simulated runs' own order, so drift in either Mac falls on all of them. */
 export const round = (ordinal: number, keys: boolean): Work[] => [
