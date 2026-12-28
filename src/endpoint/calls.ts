@@ -98,6 +98,9 @@
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { randomUUID } from 'node:crypto';
+import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
+import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
+import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
 import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
@@ -140,6 +143,8 @@ import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type
 const GIVEN_BACK: Readonly<Record<string, string>> = { 'git.watch': 'git.unwatch' };
 
 export type CallsContext = {
+  standings?: StandingContext;
+  waits?(): boolean;
   dispatch: EndpointServices['dispatch'];
   /** The caller's subscription by its id, and the upstream it holds (lane A). */
   subscription(channel: RemoteChannel, sub: string): Subscription | null;
@@ -416,6 +421,29 @@ export class Calls {
     for (const epoch of this.#epochs) epoch.move();
   }
 
+  // Asked without a feed, including while this machine is still gathering records. Only a known session
+  // can give a no. Check the records again as the answer goes: a no deletes the words on the other Mac.
+  async #stated(dispatch: EndpointServices['dispatch'], member: string, input: unknown): Promise<Step> {
+    const { sessions } = StatedCallSchema.parse(input);
+    const { standings, records } = this.ctx;
+    const ranks = await this.ctx.ranks(member);
+    const reads = await Promise.all(sessions.map(async ({ lane, id }) => {
+      const placed = lane === 'A' ? { target: { lane, session: id } } : await placeRecorded(id, dispatch).catch(() => null);
+      if (!placed || !standings?.linked()) return () => null;
+      const record = records.record(placed.target);
+      if (!record) return () => null;
+      const standing = await standingOf(standings, record, member).catch(() => null);
+      const point = lane === 'B' && ranks.holds(placed, 'view') ? await dispatch('machine', 'session.point', { appSessionId: id }).catch(() => null) : null;
+      return () => {
+        if (!ranks.current() || !standings.linked() || JSON.stringify(records.record(placed.target)) !== JSON.stringify(record)) return null;
+        if (!ranks.holds(placed, 'view')) return { appSessionId: id, standing: { yours: false, mark: null } };
+        const conversation = point?.ok ? ConversationPointSchema.safeParse(point.value).data : null;
+        return { appSessionId: id, standing, ...((lane === 'A' || this.ctx.waits?.()) && { waits: true }), ...(lane === 'B' && { conversation: conversation ?? UNSAID }) };
+      };
+    }));
+    return () => ({ ok: true, output: { stated: reads.map((read) => read()) } });
+  }
+
   /** An authorized call, answered by its executor; `decision.askedAt`, its arrival, bounds an acquisition (acquire.ts). */
   execute(channel: RemoteChannel, m: CallMessage, decision: Granted = {}): void {
     const offers = this.ctx.offers ?? OFFERS;
@@ -471,6 +499,7 @@ export class Calls {
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
+    else if (m.name === STATED_CALL) run = this.#stated(dispatch, channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
     else run = Promise.resolve({ ok: false, code: 'unavailable' });

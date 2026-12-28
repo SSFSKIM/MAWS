@@ -108,6 +108,7 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
+import { ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
 import { PeerRpc } from './peer-rpc';
@@ -371,6 +372,7 @@ export class Endpoint implements EndpointModule {
   /** The board's kind (H3), where mawsd gave its source; else null. */
   readonly #tasks: TaskKind | null;
   /** H8: sminos has restated the machine's sessions since this process started. */
+  #engineLinked = false;
   #restated = false;
   /** The `question` kind, where `mawsd` gave it (H4, QS2); else null. */
   readonly #question: QuestionKind | null;
@@ -952,7 +954,10 @@ export class Endpoint implements EndpointModule {
     // P5 O7 M5a2 fix wave 1: what artifact answers say of sessions, one projection for the calls, the acts and the queries.
     const sessionSafe = new SessionSafe({ ranks: (member) => this.authorizer.ranks(member, this.deps.now()) });
     this.sessionSafe = sessionSafe;
+    const waits = () => !this.#engineLinked || this.#services?.engineHostLists(ENGINE_WAITED_SENDS_CAPABILITY) === true;
     this.actions = new Actions({
+      standings: () => standings,
+      wakeWaited: async (...args) => this.#services?.wakeWaited?.(...args) ?? 'again',
       sessionSafe,
       freshness: new Freshness(),
       own: this.own,
@@ -986,6 +991,7 @@ export class Endpoint implements EndpointModule {
       bindings: sheetBindings,
       records: recordSource,
       sheetCards: this.sheetCardsOffered(), // C6.3 (V5, V10): the phone's class queries a put only from this build
+      waking: (member, opId) => this.actions.waking(member, opId),
       putRunning: (member, opId) => this.actions.retrying(member, opId), // C8: a put whose second send may still come
       now: this.deps.now,
       log,
@@ -1100,6 +1106,7 @@ export class Endpoint implements EndpointModule {
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
       stated: {
+        waits,
         listed: (channel) => this.statedListed(channel),
         standing: (sub) => standingOf(standings, sub.target === null ? null : recordSource.record(sub.target), sub.channel.member),
       },
@@ -1121,6 +1128,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      standings, waits,
       dispatch,
       subscription: (channel, sub) => this.subscriptions.get(channel, sub),
       opened: (channel, app) => this.subscriptions.whenOpened(channel, app), // RW5
@@ -1281,6 +1289,8 @@ export class Endpoint implements EndpointModule {
       // the project registry: the index's declared rows moved (a row, a statement, the index loaded)
       this.#options.projectsSource?.onChange(() => this.registry.own.kick()) ?? (() => {}),
       services.onUpstream((link) => {
+        this.#engineLinked = link.connected;
+        this.planeFeeds.standingsMoved();
         if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger
         if (!link.connected) {
           this.planeB.unlinked(); // RW4

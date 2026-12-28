@@ -107,7 +107,7 @@ export type PlaneFeedsContext = {
   records?: Pick<RecordSource, 'record'>;
   recheckRetryMs?: readonly number[];
   /** RW6: whether both sides listed `rl2.stated` on a channel, and the standing of a feed's member on its session; absent, nothing is stated. */
-  stated?: { listed(channel: RemoteChannel): boolean; standing(sub: Subscription): Promise<Standing | null> };
+  stated?: { waits?(): boolean; listed(channel: RemoteChannel): boolean; standing(sub: Subscription): Promise<Standing | null> };
 };
 
 /** How many repositories' latest `git.changed` a feed holds while its bounds are read. */
@@ -300,7 +300,7 @@ export class PlaneFeeds implements Plane {
     const { stated, sub } = open;
     const { standing, conversation } = stated.said;
     if (standing === undefined || !this.#live(open)) return;
-    const payload: SessionStated = { appSessionId: sub.session!.id, standing, ...(sub.target?.lane === 'B' && { conversation: conversation ?? UNSAID }) };
+    const payload: SessionStated = { appSessionId: sub.session!.id, standing, ...((sub.target?.lane === 'A' || this.#ctx.stated?.waits?.()) && { waits: true as const }), ...(sub.target?.lane === 'B' && { conversation: conversation ?? UNSAID }) };
     const text = JSON.stringify(payload);
     if (text === stated.last) return;
     stated.last = text;

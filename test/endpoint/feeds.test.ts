@@ -140,7 +140,7 @@ describe('a session’s checkout feed', () => {
     const last = () => names(a, 'f1').filter(([name]) => name === 'session.stated').at(-1)?.[1] as Stated | undefined;
     const said = async (is: (stated: Stated) => boolean, what: string) => until(() => (last() !== undefined && is(last()!) ? last()! : null), what);
     const first = await said((s) => s.standing?.yours === true && s.conversation.name !== null, 'the statement at the opening');
-    expect(first).toEqual({ appSessionId: 'app-1', standing: { yours: true, mark: expect.any(String) }, conversation: point });
+    expect(first).toEqual({ appSessionId: 'app-1', waits: true, standing: { yours: true, mark: expect.any(String) }, conversation: point });
 
     point = { name: 'n-1', mark: 'row-2' };
     f.host.emitMachine('session.changed', { record, cause: 'update', revision: 2 });

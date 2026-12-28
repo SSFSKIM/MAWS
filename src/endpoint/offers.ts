@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
 
@@ -246,6 +247,7 @@ export const OFFERS: Offers = {
   commands: {
     // Lane B's conversation, through the engine host's ledger (M7's `host.op`), and its reads (M8).
     'session.send': laneB('act'),
+    'session.send.waited': laneB('act'),
     'session.steer': laneB('act'),
     'session.interrupt': { ...laneB('act'), accepts: stopsUnboundOrOnATurn },
     'session.answer': { ...laneB('act'), accepts: answersWithoutMode },
@@ -413,6 +415,7 @@ export const OFFERS: Offers = {
     // The endpoint's own, and mawsd's content-free reads (O2 grades `daemon.status` `list`; O6's is `ungraded` until it lands).
     'endpoint.grant': { kind: 'act', executor: 'endpoint', target: 'machine', grade: null },
     'endpoint.state': { kind: 'act', executor: 'endpoint', target: 'machine', grade: null },
+    [STATED_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => StatedCallSchema.safeParse(input).success },
     'endpoint.listings': { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list' },
     // P5 O8 M4b (Interfaces §R): the machine's grant ledger read back, admitted at `list` as `endpoint.listings` is, its
     // answer cut as it goes to the caller's own entry, or every member's for an owner of the machine (grants.ts); no

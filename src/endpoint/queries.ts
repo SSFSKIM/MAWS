@@ -91,6 +91,7 @@ export type QueriesContext = {
    * C8 (the branch review): whether `member`'s put `opId` is still running here (`Actions.retrying`), so a second send
    * after its `moved` may still come. Absent, none is.
    */
+  waking?(member: string, opId: string): boolean;
   putRunning?(member: string, opId: string): boolean;
 };
 
@@ -138,6 +139,8 @@ export class Queries {
     // P5 O7 M2: `machine` (the services' ledger) is RL2's since 1.1, behind `rl2.executor.machine`; M3: `pty-host` (the pty
     // host's, `pty.opQuery`) since 1.3, behind `rl2.executor.pty-host`
     const { executor } = m;
+    // The claim follows the wake. Tombstoning it here would refuse the very operation we are waiting for.
+    if (executor === 'engine-host' && this.ctx.waking?.(who.member, opId)) return queried({ state: 'in-progress' });
     const answer =
       executor === 'engine-host' ? await this.#ledger('engine-host', 'host.opQuery', opId, opCreated, who)
       : executor === 'machine' ? await this.#ledger('machine', 'machine.opQuery', opId, opCreated, who)
