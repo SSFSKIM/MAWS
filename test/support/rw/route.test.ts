@@ -13,6 +13,15 @@ test('propagation overlaps serialization but sockets sharing a direction cannot 
   expect(slow.due(20, 125_000)).toBe(300);
 });
 
+test('slow replies arrive later, and a cut takes them back to their time', () => {
+  const route = new NativeRoute('macos/direct/quick');
+  const { up, down } = route as unknown as { up: WireClock; down: WireClock };
+  route.slowReplies(400);
+  expect([up.due(0, 0), down.due(0, 0)]).toEqual([20, 420]);
+  route.cut();
+  expect(down.due(0, 0)).toBe(20);
+});
+
 const barrier = '11111111111111111111111111111111:A/send:macos/direct/quick#0';
 const request = 'GET /api/machines/test/socket HTTP/1.1\r\n\r\n';
 

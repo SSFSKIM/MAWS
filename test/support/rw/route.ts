@@ -48,6 +48,7 @@ export class WireClock {
   private free = 0;
   private readonly bytesPerMs: number;
   readonly latency: number;
+  extra = 0;
 
   constructor(profile: Profile) {
     this.bytesPerMs = profile === 'quick' ? 12_500 : 1_250;
@@ -56,7 +57,7 @@ export class WireClock {
 
   due(now: number, length: number) {
     this.free = Math.max(this.free, now) + length / this.bytesPerMs;
-    return this.free + this.latency;
+    return this.free + this.latency + this.extra;
   }
 
   reset() { this.free = 0; }
@@ -154,8 +155,12 @@ export class NativeRoute {
   // Arm BEFORE the action. Wait for separate host admission, then cut both
   // paths to end the corrupted stream; never resume in the middle of a frame.
   dropReplies() { this.losing = true; }
+  // The other way to lose a reply, where the action asks something first and that answer must come: replies take
+  // `ms` longer, so the far end has done it well before this one hears, and a `cut` then loses the reply on its way.
+  slowReplies(ms: number) { this.down.extra = ms; }
   cut() {
     for (const pipe of this.pipes) pipe.cut();
+    this.down.extra = 0;
     this.up.reset();
     this.down.reset();
     this.losing = false;

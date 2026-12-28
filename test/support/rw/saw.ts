@@ -81,11 +81,12 @@ export function accountOf(frames: readonly Frame[], from: number, to: number): A
 const ms = (n: number) => `${Math.round(n)} ms`;
 /** The account in lines a person reads; empty when nothing on the way was worth a word. */
 export function tell(account: Account): string[] {
+  const longest = account.still.reduce((a, b) => (b.ms > a.ms ? b : a), { at: 0, ms: 0 });
   return [
     ...account.blank.map((b) => `no row on screen from ${ms(b.from)} for ${ms(b.ms)}${b.words === '' ? ', and no word why' : `: “${b.words}”`}`),
     ...account.words.map((w) => `“${w.words}” from ${ms(w.from)} for ${ms(w.ms)}${w.times > 1 ? `, ${w.times} times` : ''}`),
     ...account.moved.map((m) => `rows moved ${Math.round(m.px)} px by themselves at ${ms(m.at)} (${m.why})`),
     ...account.flicker.map((f) => `“${f.words}” came and went ${f.times} times`),
-    ...account.still.map((s) => `the window stood still for ${ms(s.ms)} at ${ms(s.at)}`),
+    ...(account.still.length === 0 ? [] : [`the window stood still ${account.still.length === 1 ? 'once' : `${account.still.length} times`}, longest ${ms(longest.ms)} at ${ms(longest.at)}, ${ms(account.still.reduce((sum, s) => sum + s.ms, 0))} in all`]),
   ];
 }
