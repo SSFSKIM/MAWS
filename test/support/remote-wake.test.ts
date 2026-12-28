@@ -5,9 +5,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PipeRequest } from './loopback-pipe';
 import type { LogLine } from './main-log';
-import { CHECKPOINT_ROWS as STREAM_CHECKPOINT_ROWS } from '../../src/engine-host/session-stream';
-import { PAGE_EVENTS } from '../../src/shared/host/stream-catchup';
-import { CHANNEL_CLOSED_WITHIN_MS, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, readWake, wakeSubscriptions, VOID_LOAD, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
+import { CHANNEL_CLOSED_WITHIN_MS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, readWake, wakeSubscriptions, VOID_LOAD, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
 
 const REF = 'Bref0123456789abcdef';
 const APPS = ['app-1', 'app-2'];
@@ -33,24 +31,22 @@ function passing(carrier: 'direct' | 'relay'): WakeInput {
     m(80.01, 'wake after 3600000 ms: dropped no channel, 1 attempt(s) in flight'),
     line(80.01, '[org-feed] wake after 3600000 ms: no socket'),
     m(82.2, `up over the ${carrier} carrier`),
-    m(82.25, 'subscription s1 session B:app-1: subbed replay at L1:310:4, asked from L1:310:4'),
-    m(82.3, 'subscription s2 session B:app-2: subbed replay at L2:312:2, asked from L2:312:2'),
+    m(82.25, 'subscription s1 session B:app-1: subbed snapshot at L1:6910:0, asked from L1:310:4'),
+    m(82.3, 'subscription s2 session B:app-2: subbed snapshot at L2:6950:0, asked from L2:312:2'),
     ...FEEDS.map((what) => m(82.21, `subscription ${IDS[what]} ${what}: subbed snapshot at e:2:-, asked from none`)),
-    m(82.4, 'subscription s1 session B:app-1: first event after subbed, at L1:311:0'),
-    m(82.45, 'subscription s2 session B:app-2: first event after subbed, at L2:313:0'),
+    m(82.4, 'subscription s1 session B:app-1: first snapshot after subbed, at L1:6910:0'),
+    m(82.45, 'subscription s2 session B:app-2: first snapshot after subbed, at L2:6950:0'),
     line(hub + 0.4, '[org-feed] connected to 127.0.0.1:5000'),
     line(hub + 0.6, '[org-feed] listings: last page, 2 records in 1 pages'),
   ];
   const endpoint: LogLine[] = [
     line(5, '[endpoint] endpoint: channel k1 sub s1 session B:app-1: subbed snapshot at L1:310:-, asked from none, after 2 ms'),
-    line(82.24, '[endpoint] endpoint: channel k2 sub s1 session B:app-1: subbed replay at L1:310:4, asked from L1:310:4, after 21 ms'),
-    line(82.29, '[endpoint] endpoint: channel k2 sub s2 session B:app-2: subbed replay at L2:312:2, asked from L2:312:2, after 33 ms'),
+    line(82.24, '[endpoint] endpoint: channel k2 sub s1 session B:app-1: subbed snapshot at L1:6910:0, asked from L1:310:4, after 21 ms'),
+    line(82.29, '[endpoint] endpoint: channel k2 sub s2 session B:app-2: subbed snapshot at L2:6950:0, asked from L2:312:2, after 33 ms'),
     ...FEEDS.map((what) => line(82.2, `[endpoint] endpoint: channel k2 sub ${IDS[what]} ${what}: subbed snapshot at e:2:-, asked from none, after 0 ms`)),
   ];
   const host: LogLine[] = [
     line(3, 'warn: [engine-host] session.events app-1 after start: from the journal, 310 rows read in 1 ms'),
-    line(82.23, 'warn: [engine-host] session.events app-1 after 309: from the journal, 6900 rows read in 20 ms'),
-    line(82.27, 'warn: [engine-host] session.events app-2 after 311: from the journal, 6950 rows read in 30 ms'),
   ];
   const probe = (s: number): PipeRequest => ({ at: at(s), firstLine: null });
   const request = (s: number, target: string): PipeRequest => ({ at: at(s), firstLine: `GET ${target} HTTP/1.1` });
@@ -60,48 +56,22 @@ function passing(carrier: 'direct' | 'relay'): WakeInput {
       ? { direct: [request(1, '/'), probe(82.05), request(82.1, '/')], hub: [request(1, '/api/registry/socket?app=1'), request(1, relaySocket), probe(84.05), request(84.1, '/api/registry/socket?app=1'), request(84.1, `/api/machines/${REF}/endpoint`)] }
       : { direct: [request(1, '/'), probe(82.05), request(82.1, '/'), request(84.3, '/')], hub: [request(1, relaySocket), probe(82.05), request(82.1, relaySocket), request(82.1, '/api/registry/socket?app=1')] };
   const held = { 'app-1': 'L1:310:4', 'app-2': 'L2:312:2' };
-  // each resume page's rows on B past its cursor, through its look-ahead row: 6,591 after 309, 6,639 after 311
-  const pageRows = { 'app-1': 6_591, 'app-2': 6_639 };
-  return { carrier, ref: REF, expected: wakeSubscriptions(APPS), held, pageRows, main, endpoint, host, launchedAt: at(0), stalledAt: at(10), injectedAt: at(80), restoredAt: at(restored), hubRestoredAt: at(hub), requests };
+  return { carrier, ref: REF, expected: wakeSubscriptions(APPS), held, main, endpoint, host, launchedAt: at(0), stalledAt: at(10), injectedAt: at(80), restoredAt: at(restored), hubRestoredAt: at(hub), requests };
 }
 const failuresOf = (input: WakeInput) => readWake(input).failures;
 
 describe('a run', () => {
-  it('names a stream that is not a replay from the cursor it held', () => {
+  it('names a stream that was not told in one what came after the cursor it held', () => {
     const input = passing('direct');
-    const swap = (from: string, to: string, logs: ('main' | 'endpoint' | 'host')[] = ['main']) => {
-      const out = { ...input };
-      for (const log of logs) out[log] = input[log].map((l) => (l.text.includes(from) ? { ...l, text: l.text.replace(from, to) } : l));
-      return out;
-    };
-    expect(failuresOf(swap('subbed replay at L1:310:4, asked from L1:310:4', 'subbed snapshot at L1:310:4, asked from L1:310:4'))).toEqual([
-      'direct: subscription s1 (session B:app-1) answered snapshot, not replay',
-      'direct: B answered subscription s1 replay where A read snapshot',
+    const swap = (from: string, to: string) => ({ ...input, main: input.main.map((l) => ({ ...l, text: l.text.replace(from, to) })) });
+    expect(failuresOf(input)).toEqual([]);
+    expect(failuresOf(swap('subbed snapshot at L1:6910:0', 'subbed replay at L1:310:4'))).toEqual([
+      'direct: subscription s1 (session B:app-1) answered replay, not snapshot',
+      'direct: B answered subscription s1 snapshot where A read replay',
     ]);
     expect(failuresOf(swap('asked from L1:310:4', 'asked from none'))).toEqual(['direct: subscription s1 (session B:app-1) asked from none, not from L1:310:4, the cursor it held', 'direct: B was asked for subscription s1 from L1:310:4, where A asked from none']);
-    expect(failuresOf(swap('asked from L1:310:4', 'asked from L9:310:4'))[0]).toBe('direct: subscription s1 (session B:app-1) asked from L9:310:4, not from L1:310:4, the cursor it held');
-  });
-
-  it('holds the rows each resume read took to CHECKPOINT_ROWS plus the page B’s journal holds (§L), naming the rows and the bound', () => {
-    expect(CHECKPOINT_ROWS, 'the engine host’s interval').toBe(STREAM_CHECKPOINT_ROWS);
-    expect(RESUME_PAGE_EVENTS, 'the resume’s page, as B’s endpoint reads it').toBe(PAGE_EVENTS);
-    // the logged rows alone raised, the page B's journal holds unchanged: over the bound
-    const input = passing('direct');
-    const raised = input.host.map((l) => (l.text.includes('app-1 after 309') ? { ...l, text: l.text.replace('6900 rows', '1000000 rows') } : l));
-    expect(failuresOf({ ...input, host: raised })).toEqual(["direct: B's read of session.events app-1 after 309 took 1000000 rows, over its bound of 16591: 10000 rows (CHECKPOINT_ROWS) plus the page's 6591, the rows B's journal holds from the cursor through the page's look-ahead row, read from the first row"]);
-    expect(failuresOf({ ...input, host: raised.map((l) => (l.text.includes('app-1 after 309') ? { ...l, text: l.text.replace('1000000 rows', '16591 rows') } : l)) }), 'at its bound').toEqual([]);
-    // a page whose rows on B were not established gives no bound, and says so
-    expect(failuresOf({ ...input, pageRows: { 'app-2': 6_639 } })).toEqual(["direct: B's read of session.events app-1 after 309 took 6900 rows, and the page's rows on B past the cursor were not established: no bound to hold them to"]);
-    // app-1's cursor past the first boundary: a read from the checkpoint at 10,000 holds the bound, one from the first row
-    // (today's scan, or a failed checkpoint read's fallback, which counts both attempts) does not
-    const resumedAt = (host: string): WakeInput => {
-      const moved = (lines: readonly LogLine[]) => lines.map((l) => ({ ...l, text: l.text.replaceAll('L1:310:4', 'L1:12000:4').replaceAll('L1:311:0', 'L1:12001:0') }));
-      return { ...input, held: { ...input.held, 'app-1': 'L1:12000:4' }, pageRows: { ...input.pageRows, 'app-1': 101 }, main: moved(input.main), endpoint: moved(input.endpoint), host: input.host.map((l) => (l.text.includes('app-1 after 309') ? { ...l, text: host } : l)) };
-    };
-    const { record, failures } = readWake(resumedAt('warn: [engine-host] session.events app-1 after 11999: from the journal, 2100 rows read in 9 ms, from the checkpoint at seq 10000'));
-    expect(failures).toEqual([]);
-    expect(record.subscriptions.find((s) => s.id === 's1')!.journal).toEqual({ after: 11_999, rows: 2_100, ms: 9, checkpoint: 10_000, bound: 10_101 });
-    expect(failuresOf(resumedAt('warn: [engine-host] session.events app-1 after 11999: from the journal, 12100 rows read in 80 ms'))).toEqual(["direct: B's read of session.events app-1 after 11999 took 12100 rows, over its bound of 10101: 10000 rows (CHECKPOINT_ROWS) plus the page's 101, the rows B's journal holds from the cursor through the page's look-ahead row, read from the first row"]);
+    expect(failuresOf(swap('first snapshot after subbed, at L1:6910:0', 'first snapshot after subbed, at L1:310:4'))).toEqual(['direct: subscription s1 (session B:app-1) was told what came up to L1:310:4, not past L1:310:4, the cursor it held']);
+    expect(failuresOf({ ...input, main: input.main.filter((l) => !l.text.includes('s1 session B:app-1: first')) })).toEqual(['direct: subscription s1 (session B:app-1) was told nothing after its subbed']);
   });
 
   // Decision Log 39 (b): A's panes hold their sessions through the stall, so none reads its session's whole launch on B

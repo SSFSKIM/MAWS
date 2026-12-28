@@ -13,7 +13,9 @@
 // - `wakeVerdict` voids the run on the 1-minute load read at the instants that bracket each carrier's timed windows
 //   (Decision Log 33 (c)), labels a miss outside §F's conditions, and otherwise gives the verdict.
 // - `bLines` and `streams` are context, never conditions (Decision Log 37): B's own lines from the stall on (its idle
-//   collections, the endpoint's `sub` answers, the journal reads), and each stream's `J` beside its journal read.
+//   collections, the endpoint's `sub` answers, the journal reads), and each stream's `J`.
+// - RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): a session's stream asks from the cursor it held
+//   and is told what came since in one, a `snapshot` at its end, not event by event out of the journal.
 import { IDLE_RUN } from './daemon-idle';
 import { requestTarget, type PipeRequest } from './loopback-pipe';
 import { caseLineOf, positionOf, type CaseLine, type LogLine, type Mode } from './main-log';
@@ -28,18 +30,9 @@ export const WAKE_CASE = {
 } as const;
 
 /**
- * §L's interval: a resume read takes at most this many rows before its cursor, plus the page's (`CHECKPOINT_ROWS`,
- * src/engine-host/session-stream.ts, whose value remote-wake.test.ts pins: the e2e project does not take in the stream's
- * module graph).
- */
-export const CHECKPOINT_ROWS = 10_000;
-/** The events a resume's page asks for (`PAGE_EVENTS`, src/shared/host/stream-catchup.ts, pinned likewise by the test). */
-export const RESUME_PAGE_EVENTS = 500;
-
-/**
  * B's endpoint's silence before a ping, drawn anew each period (`PING_MS`, src/endpoint/channels.ts), and how long it keeps
- * a closed channel's interest (`RESUME_MS`, src/endpoint/interest.ts): pinned here as CHECKPOINT_ROWS is, and held to the
- * source by remote-wake.test.ts (the e2e project does not take in the endpoint's module graph).
+ * a closed channel's interest (`RESUME_MS`, src/endpoint/interest.ts): pinned here and held to the source by
+ * remote-wake.test.ts (the e2e project does not take in the endpoint's module graph).
  */
 export const PING_MS: readonly [number, number] = [5_000, 7_000];
 export const RESUME_MS = 120_000;
@@ -123,12 +116,6 @@ export interface WakeInput {
    * have received, established before the stall from B's side (the spec's `heldCursor`). A resume asks from exactly it.
    */
   held: Readonly<Record<string, string>>;
-  /**
-   * Each stream's resume page as B's journal holds it, by its bare app id: the rows from its cursor's row (`after`) through
-   * the row the page reads ahead and carries to the next, read by the case on B, apart from the read it bounds. Absent:
-   * not established.
-   */
-  pageRows: Readonly<Record<string, number>>;
   /** A's main.log, B's mawsd.log and B's host.log, whole. */
   main: readonly LogLine[];
   endpoint: readonly LogLine[];
@@ -153,23 +140,15 @@ export interface SubscriptionRecord {
   after: { mode: Mode; position: string; asked: string; ms: number } | null;
   /** B's answer to it; `ms` is §F's `J`, from the `sub`'s receipt to the answer. */
   endpoint: { mode: Mode; asked: string; ms: number } | null;
-  /**
-   * A stream's journal read on B (`rows` read in `ms`), the proof its cursor was evicted; `checkpoint`, the seq of the
-   * checkpoint it read from (null: from the first row); `bound`, its most rows, CHECKPOINT_ROWS plus the page's rows on B
-   * (`WakeInput.pageRows`; §L), null when those were not established.
-   */
-  journal: { after: number | null; rows: number; ms: number; checkpoint: number | null; bound: number | null } | null;
   /** The first delivery after that `subbed`: when its content resumed; `ms` from the restore. */
   first: { delivery: 'event' | 'snapshot'; position: string; ms: number } | null;
 }
 
-/** A stream's `J` (B's `sub` answer's ms), its own journal read's ms, and `J` less that read; null where a line is missing. */
+/** A stream's `J` (B's `sub` answer's ms); null where the line is missing. */
 export interface StreamTiming {
   app: string;
   id: string;
   jMs: number | null;
-  journalMs: number | null;
-  remainderMs: number | null;
 }
 
 /**
@@ -202,7 +181,7 @@ export interface WakeRecord {
   upMs: number | null;
   lastSubbedMs: number | null;
   subscriptions: SubscriptionRecord[];
-  /** Each stream's `J` beside its journal read (Decision Log 37): context, no condition. */
+  /** Each stream's `J` (Decision Log 37): context, no condition. */
   streams: StreamTiming[];
   feed: { connectedMs: number | null; lastPageMs: number | null; records: number | null; pages: number | null };
   /** The carrier's upgrades since the stall: the direct pipe's requests, or the hub's for the machine's relay socket. */
@@ -281,18 +260,9 @@ export function readWake(input: WakeInput): { record: WakeRecord; failures: stri
     if (subbed.some((r) => r.line.id === id && r.at >= stalledAt && r.at < restoredAt)) fail(`${name} was answered during the stall`);
     const answer = subbed.find((r) => r.line.id === id && r.at >= restoredAt);
     const answered = endpoint.find((r) => r.line.id === id && r.at >= restoredAt);
-    // B's read for the resume starts at the row before the cursor (`afterSeq: seq - 1`, src/shared/host/stream-catchup.ts)
     const reads = stream === null ? [] : journal.filter((r) => r.line.app === stream && r.at >= restoredAt);
-    const read = heldAt === null ? reads[0] : reads.find((r) => r.line.after === heldAt.seq - 1);
-    // a stream's content resumes with an event after its replay; a feed's with its snapshot, recorded only
-    const first = answer === undefined ? undefined : firsts.find((r) => r.line.id === id && r.at >= answer.at && (stream === null || r.line.delivery === 'event'));
-    // §L's bound on the read's rows: at most CHECKPOINT_ROWS before the cursor plus the page's. The journal is read row by
-    // row with no gap (seq after seq), so a read counts the rows from the checkpoint's next row (or the first) through the
-    // row it reads ahead; the page's part, the rows from the cursor's row through that look-ahead, is what B's journal
-    // holds there (`pageRows`), never the count under test. A read without a checkpoint's suffix past the first boundary
-    // (today's scan, or a failed checkpoint read's fallback, which counts both attempts) is over the bound by its own count.
-    const page = stream === null ? undefined : input.pageRows[stream];
-    const bound = page === undefined ? null : CHECKPOINT_ROWS + page;
+    // what came since, told in one; a feed's snapshot is recorded only
+    const first = answer === undefined ? undefined : firsts.find((r) => r.line.id === id && r.at >= answer.at);
     subscriptions.push({
       id,
       what,
@@ -301,31 +271,18 @@ export function readWake(input: WakeInput): { record: WakeRecord; failures: stri
       held,
       after: answer === undefined ? null : { mode: answer.line.mode, position: answer.line.position, asked: answer.line.asked, ms: ms(answer.at) },
       endpoint: answered === undefined ? null : { mode: answered.line.mode, asked: answered.line.asked, ms: answered.line.ms },
-      journal: read === undefined ? null : { after: read.line.after, rows: read.line.rows, ms: read.line.ms, checkpoint: read.line.checkpoint, bound },
       first: first === undefined ? null : { delivery: first.line.delivery, position: first.line.position, ms: ms(first.at) },
     });
-    if (stream !== null) {
-      const jMs = answered?.line.ms ?? null;
-      const journalMs = read?.line.ms ?? null;
-      streams.push({ app: stream, id, jMs, journalMs, remainderMs: jMs === null || journalMs === null ? null : jMs - journalMs });
-    }
+    if (stream !== null) streams.push({ app: stream, id, jMs: answered?.line.ms ?? null });
     if (answer === undefined) {
       fail(`${name} has no subbed line after the restore`);
       continue;
     }
     if (stream !== null) {
-      // a stream resumes from the cursor it held: a replay asked from exactly it, read on B from that cursor's row, and
-      // its content going on after it
-      if (answer.line.mode !== 'replay') fail(`${name} answered ${answer.line.mode}, not replay`);
+      // a stream resumes from the cursor it held: asked from exactly it, and told in one what came after it
+      if (answer.line.mode !== 'snapshot') fail(`${name} answered ${answer.line.mode}, not snapshot`);
       if (held === null) fail(`${name} has no cursor established before the stall`);
       else if (answer.line.asked !== held) fail(`${name} asked from ${answer.line.asked}, not from ${held}, the cursor it held`);
-      if (reads.length === 0) fail(`B's host.log has no session.events ${stream} … from the journal line after the restore: the stream's cursor is not shown evicted`);
-      else if (read === undefined && heldAt !== null) fail(`B's host.log read session.events ${stream} from the journal after ${reads.map((r) => r.line.after ?? 'start').join(', ')}, not after ${heldAt.seq - 1}, the row before the cursor it held`);
-      if (read !== undefined && bound === null) fail(`B's read of session.events ${stream} after ${read.line.after ?? 'start'} took ${read.line.rows} rows, and the page's rows on B past the cursor were not established: no bound to hold them to`);
-      else if (read !== undefined && bound !== null && read.line.rows > bound) {
-        const from = read.line.checkpoint === null ? 'read from the first row' : `read from the checkpoint at seq ${read.line.checkpoint}`;
-        fail(`B's read of session.events ${stream} after ${read.line.after} took ${read.line.rows} rows, over its bound of ${bound}: ${CHECKPOINT_ROWS} rows (CHECKPOINT_ROWS) plus the page's ${page}, the rows B's journal holds from the cursor through the page's look-ahead row, ${from}`);
-      }
       // Decision Log 39 (b): no pane reads its session's whole launch (`after start`) on B between the restore and that
       // session's `subbed`, where the read contends with the stream's opening; B writes the line at the read's end
       const subbedAt = answered?.at ?? answer.at;
@@ -333,8 +290,8 @@ export function readWake(input: WakeInput): { record: WakeRecord; failures: stri
         fail(`${name}: B read its session's whole launch (session.events ${stream} after start, ${r.line.rows} rows in ${r.line.ms} ms, from +${ms(r.at - r.line.ms)} ms to +${ms(r.at)} ms) before B's subbed at +${ms(subbedAt)} ms`);
       }
       const firstAt = first === undefined ? null : positionOf(first.line.position);
-      if (first === undefined) fail(`${name} has no first event after subbed line after its subbed`);
-      else if (heldAt !== null && firstAt !== null && !behind(heldAt, firstAt)) fail(`${name}'s first event after subbed is at ${first.line.position}, not after ${held}, the cursor it held`);
+      if (first === undefined) fail(`${name} was told nothing after its subbed`);
+      else if (heldAt !== null && firstAt !== null && !behind(heldAt, firstAt)) fail(`${name} was told what came up to ${first.line.position}, not past ${held}, the cursor it held`);
     }
     if (answered === undefined) fail(`B's mawsd.log has no sub ${id} line (${what}) after the restore`);
     else {
@@ -512,13 +469,13 @@ export function wakeSummary(record: WakeRecord): string {
 
 /**
  * The job log's line for one carrier's timing (Decision Log 37): the stall, the wait past B's resume window, the settle,
- * B's idle collections between the stall and the restore on each of its logs, and each stream's J/journal/remainder.
+ * B's idle collections between the stall and the restore on each of its logs, and each stream's J.
  */
 export function wakeTimingSummary(record: WakeRecord, waits: { resumeWaitMs: number; settleMs: number }): string {
   const idle = (log: BLine['log']) => record.bLines.filter((l) => l.log === log && l.kind === 'idle-collected' && l.ms < 0).length;
   const f = (value: number | null) => (value === null ? 'none' : String(value));
-  const streams = record.streams.map((s) => `${s.app} ${f(s.jMs)}/${f(s.journalMs)}/${f(s.remainderMs)}${s.remainderMs === null ? '' : ' ms'}`).join(', ');
-  return `[remote-wake] ${record.carrier}: stalled ${record.stallMs} ms: waited ${waits.resumeWaitMs} ms until ${INJECT_AFTER_STALL_MS} ms after the stall, settled in ${waits.settleMs} ms, restored ${record.waitMs} ms after the inject; idle collections before the restore: ${idle('mawsd')} on mawsd, ${idle('host')} on the engine host; each stream's J/journal/remainder: ${streams}`;
+  const streams = record.streams.map((s) => `${s.app} ${f(s.jMs)}`).join(', ');
+  return `[remote-wake] ${record.carrier}: stalled ${record.stallMs} ms: waited ${waits.resumeWaitMs} ms until ${INJECT_AFTER_STALL_MS} ms after the stall, settled in ${waits.settleMs} ms, restored ${record.waitMs} ms after the inject; idle collections before the restore: ${idle('mawsd')} on mawsd, ${idle('host')} on the engine host; each stream's J in ms: ${streams}`;
 }
 
 /**
