@@ -244,6 +244,30 @@ describe('the newest part of an opening', () => {
     expect(light.opening().events.slice(-2).map(isLight), 'the first one’s call is no longer kept, and a result does not go whole without it').toEqual([true, false]);
   });
 
+  it('has before it, for a reader that asks with the opening, the newest whole rows its bytes hold, up to where the content ends', async () => {
+    const old = Array.from({ length: 9 }, (_, n) => [call(`o${n}`, text(600)), result(`o${n}`, '글'.repeat(3000 + n))]).flat();
+    // its lists are drawn by none, and a read carries them all the same
+    old.splice(-1, 0, ev('session.commands', { commands: Array.from({ length: 200 }, (_, n) => ({ name: `command-${n}`, description: text(100), argumentHint: null, builtin: true })) }));
+    const light = new LightLaunch();
+    light.push([...old, result('n', text(2 * HALF - 1000))]);
+    const { lightThrough } = light.opening();
+    expect(lightThrough).toBe(old.at(-1)!.seq);
+    const bytes = (events: SessionEvent[]) => events.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)) + 1, 0);
+    const room = bytes(old.slice(-3));
+    expect(light.recent(room)).toEqual({ after: old.at(-3)!.seq! - 1, through: lightThrough });
+    expect(light.recent(room - 1)).toEqual({ after: old.at(-2)!.seq! - 1, through: lightThrough });
+    expect(light.recent(1024), 'not even the newest').toBeNull();
+    expect(new LightLaunch().recent(room)).toBeNull();
+
+    // a message too large for the newest part has no head a reader could draw: its content is wanted too, where a read can carry it
+    const said = new LightLaunch();
+    said.push([...old, ev('user.message', { content: text(3 * HALF) }), result('n', text(100))]);
+    expect(said.opening().lightThrough, 'the rest is whole').toBeNull();
+    const [asked] = said.opening().events.filter((event) => event.kind === 'user.message');
+    expect(said.recent(4 * HALF)?.through).toBe(asked!.seq);
+    expect(said.recent(2 * HALF)).toBeNull();
+  });
+
   it('is not used up by tens of thousands of requests to the plugin surface, which leave nothing', () => {
     const work = result('a', text(HALF));
     const ask = (n: number) => ({ ...ev('notice.posted'), id: `ask-${n}`, kind: 'plugin.ask', requestId: `r-${n}`, ask: 'prompt_read', plugin: 'a', text: null, mode: null }) as unknown as SessionEvent;

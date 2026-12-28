@@ -143,6 +143,8 @@ export type CallsContext = {
   dispatch: EndpointServices['dispatch'];
   /** The caller's subscription by its id, and the upstream it holds (lane A). */
   subscription(channel: RemoteChannel, sub: string): Subscription | null;
+  /** RW5: once the channel's view of a lane B session has its opening, whether it came; at once where there is no such view. */
+  opened(channel: RemoteChannel, appSessionId: string): Promise<boolean>;
   upstreamOf(sub: SessionSubscription): { epoch: string; project: string; session: string; agentId: string | null } | null;
   /** A frame down RL10 to sminos. */
   toSminos(frame: object): void;
@@ -436,7 +438,7 @@ export class Calls {
       // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
       const as: SendAs = { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
-      if (m.name !== 'session.content' || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
+      if ((m.name !== 'session.content' && m.name !== 'session.recentContent') || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
       packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
@@ -464,6 +466,7 @@ export class Calls {
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
     else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
+    else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
     else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);

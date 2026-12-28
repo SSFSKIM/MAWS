@@ -347,6 +347,7 @@
   "session.queue.remove",
   "session.queue.setPaused",
   "session.reader.update",
+  "session.recentContent",
   "session.recentTurns",
   "session.reloadPlugins",
   "session.reloadSkills",

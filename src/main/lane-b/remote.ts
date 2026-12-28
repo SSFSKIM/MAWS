@@ -132,7 +132,7 @@ import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
-import { callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
+import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
 import type { ClientWindowShown } from '../client/window-shown';
@@ -148,6 +148,7 @@ import { HISTORY_PAGE_BYTES, readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
+import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
 import { ownerOf } from '../machines/remote/owner';
 import type { StatedSessions } from '../sessions/stated';
@@ -392,7 +393,7 @@ export { MACHINE_CALLS } from './remote-connectors';
  */
 export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
-export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content']);
+export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
 export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.events', 'files.read']); // files.read: M4's milestone review
 /**
@@ -793,6 +794,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         othersSession: () => deps.othersOf?.(machine, app) ?? false, // board #525: a refused read is a reader's grade only there
         nextAnswer: () => countAnswer(machine, app), // P5 O15 M2b
         shown: () => shown(machine, app), // RW4
+        recentContent: () => recentContent(link, app), // RW5
         revoked() {
           // RW4: what is followed and held beside the stream goes with it
           streamFeed.close(machine, app);
@@ -1380,6 +1382,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return { ok: true, value: { page: null } };
   }
 
+  /** RW5: the newest of what an opening leaves light: a window's step of it, unless it asks for less. */
+  const recentContent = (link: RemoteLink, app: string, maxBytes = CONTENT_STEP): (() => Promise<CommandResult<CommandName>>) =>
+    askOverLink(inTurn(link, () => shown(link.machine, app), 'bulk'), 'session.recentContent', { appSessionId: app, maxBytes: Math.min(maxBytes, HISTORY_PAGE_BYTES) });
+
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
     const deadline = now() + timing.sendPendingMs;
@@ -1448,6 +1454,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       return { ok: true, value: { opened } };
     }
     if (name === 'session.content') return content(link, fields);
+    if (name === 'session.recentContent') {
+      const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
+      return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes)();
+    }
     if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(inTurn(link, () => shown(link.machine, String(fields.appSessionId))), name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads

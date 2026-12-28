@@ -6,6 +6,7 @@ const usage = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheC
 
 const DEFAULTS: Partial<Record<EventKind, Record<string, unknown>>> = {
   'session.state': { state: 'idle' },
+  'session.commands': { commands: [] },
   'turn.started': { userMessageUuid: null, origin: 'human' },
   'turn.ended': {
     result: 'success', isError: false, terminalReason: null, resultText: null, durationMs: 1, numTurns: 1, costUsd: 0, usage,

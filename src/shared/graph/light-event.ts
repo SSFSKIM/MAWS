@@ -67,6 +67,8 @@ export function marked(events: readonly SessionEvent[], light: readonly { at: nu
 
 /** The most an opening's events may come to, as JSON. */
 export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+/** One read of the content an opening leaves light, unless its reader asks for a larger one. */
+export const CONTENT_STEP = 1024 * 1024;
 
 /**
  * An opening as its reader takes it: one that crossed as a text (`OpeningSchema`'s `text`), with its events and marks
