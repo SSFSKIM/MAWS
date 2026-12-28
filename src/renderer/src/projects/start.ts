@@ -1,5 +1,5 @@
-// Starting a session from the field under a project's list, as a new chat's first Send does (`startIntent`), in the
-// project's usual folder with the person's defaults. The person stays on the list. The chat comes to them only where the
+// Starting a session from the field at the foot of a project's block, as a new chat's first Send does (`startIntent`), in the
+// project's usual folder with the person's defaults. The person stays on the page. The chat comes to them only where the
 // start needs an answer or did not go, and then it holds the words: what was typed is never lost.
 import { create } from 'zustand';
 import { neutraliseGrant } from '@shared/engine/grant';
@@ -15,7 +15,7 @@ import { toast } from '../stores/notices';
 import { localProjectOfSet } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import type { GroupKey } from '../triage/places';
-import { LIST } from './copy';
+import { START } from './copy';
 import { isProject } from './grid';
 
 interface Words { value: string; starting: boolean }
@@ -29,7 +29,7 @@ const wordsOf = (project: GroupKey): Words => useWords.getState().of.get(project
 const change = (project: GroupKey, by: Partial<Words>): void => useWords.setState(({ of }) => ({ of: new Map(of).set(project, { ...wordsOf(project), ...by }) }));
 export const writeStart = (project: GroupKey, value: string): void => change(project, { value });
 
-const notStarted = (text: string = LIST.notStarted): void => void toast({ level: 'danger', text, actions: [], dismissible: true });
+const notStarted = (text: string = START.notStarted): void => void toast({ level: 'danger', text, actions: [], dismissible: true });
 
 // what the composer reads as a command of its own: only it can answer one
 const isCommand = (text: string): boolean => /^\s*[/!#]/.test(text);
@@ -58,7 +58,7 @@ export async function startHere(project: GroupKey): Promise<void> {
   const id = await makeChat(here?.id ?? null);
   change(project, { starting: false, ...(id !== null && wordsOf(project).value === value && { value: '' }) });
   if (id === null) return notStarted();
-  const sent = await startIntent(id, firstMessageOf(neutraliseGrant(value)), null).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : LIST.notStarted }));
+  const sent = await startIntent(id, firstMessageOf(neutraliseGrant(value)), null).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : START.notStarted }));
   if (!sent.ok) {
     prefillComposer(id, { text: value });
     showChat(id, front);

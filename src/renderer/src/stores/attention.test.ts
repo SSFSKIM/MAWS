@@ -27,8 +27,8 @@ describe('attention snapshot and changes in both orders', () => {
     expect(store.getState().bySession.get(S)).toEqual([newer]);
   });
 
-  // perf-under-load M7's review (board 951): Overview reads every record and the sidebar its list's projection, both
-  // open at once. Each records map keeps its own memo, so one reading never throws away the other's.
+  // perf-under-load M7's review (board 951): one reader reads every record and the sidebar its list's projection, both
+  // at once. Each records map keeps its own memo, so one reading never throws away the other's.
   it('keeps the Needs-you rows memoised for each records map, so two readers of different maps keep their own', () => {
     const store = createAttentionStore();
     store.getState().applySnapshot([older], M);

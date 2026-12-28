@@ -14,7 +14,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { dateFormats, formatClock, formatShortDate, formatWeekdayClock } from '@shared/app/date-format';
-import { lastActivity, seenActivity } from '../overview/derive';
+import { lastActivity, seenActivity } from '../sessions/activity';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { issuedAt, listedMatcher, sessionMatcher } from '../sidebar/derive';

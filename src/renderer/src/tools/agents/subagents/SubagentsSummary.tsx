@@ -6,7 +6,7 @@
 // agent, at any depth) and the first-level Done count, and the glyphs its first-level agents, so no third count is drawn.
 import { useEffect, useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { agentsOf } from '../../../overview/derive';
+import { agentsOf } from '../../../sessions/activity';
 import { actionClass, Row } from '../../../panel/summary/Section';
 import { useSessions } from '../../../stores/sessions';
 import { SubagentGlyph } from '../../../transcript';

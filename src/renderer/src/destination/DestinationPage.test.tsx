@@ -129,13 +129,10 @@ describe('the page', () => {
     expect(page()).not.toBeNull();
   });
 
-  it('rows 6 and 7: with the Settings dialog or the Overview open, Esc is theirs and the page stays', () => {
+  it('row 6: with the Settings dialog open, Esc is its and the page stays', () => {
     renderShell();
     openPage();
     act(() => useLayout.getState().openSettings());
-    escape(page()!);
-    expect(useLayout.getState().destination).not.toBeNull();
-    act(() => useLayout.setState({ settings: null, overviewOpen: true }));
     escape(page()!);
     expect(useLayout.getState().destination).not.toBeNull();
   });

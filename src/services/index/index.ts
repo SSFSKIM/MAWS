@@ -25,6 +25,7 @@ import { OwnerChannelStore } from '../owner/store'; // P2-C (2026-10-09)
 import { LibraryStore } from '../library/store'; // P3-L
 import { ChannelJournal } from '../channel/journal'; // P5 O8 M7b
 import { ReplyStore } from '../messages/replies';
+import { TeamsStore } from '../teams/store';
 import { TriageStore } from '../triage/store'; // the attention sidebar
 
 const ORG_CONCURRENCY = 4; // the derivations in flight at once, as `warmLinkedWorktrees` keeps its calls
@@ -56,6 +57,7 @@ export class Index {
   readonly channel: ChannelJournal; // P5 O8 M7b: the project channel's to-human entries per org project (ADDED_TABLES)
   readonly replies: ReplyStore; // the person's replies to messages, sent from where those are listed (ADDED_TABLES)
   readonly triage: TriageStore; // the attention sidebar: what the person did with each session last (ADDED_TABLES)
+  readonly teams: TeamsStore; // the Fleet page: where the person put sessions by hand, and what was written for them (ADDED_TABLES)
   readonly statements: Statements; // the project registry: stored statements and the project acts (Interfaces §F, §G)
   private readonly db: Db;
   // the refresh's queue and slots, once it started: a statement change's rows beneath are derived through them
@@ -85,6 +87,7 @@ export class Index {
     this.channel = new ChannelJournal(this.db); // P5 O8 M7b
     this.replies = new ReplyStore(this.db);
     this.triage = new TriageStore(this.db, this.sessions);
+    this.teams = new TeamsStore(this.db);
     this.library = new LibraryStore(this.db, { sessionTitle: (appSessionId) => this.sessions.get(appSessionId)?.title.text ?? '' }); // P3-L
     this.statements = new Statements(this.projects, options.registry ?? NO_REGISTRY, {
       rederive: (rows) => {

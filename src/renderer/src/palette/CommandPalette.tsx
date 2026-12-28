@@ -37,7 +37,7 @@ import { useVisits } from '../keymap/visits'; // U6b-5a M4
 import { KindIcon } from '../library/icons'; // U6b-5a M4
 import { setLibraryView } from '../library/view'; // U6b-5a M4
 import { openArtifacts } from '../main/artifacts'; // U6b-5a M4
-import { lastActivity } from '../overview/derive'; // U6b-5a M4: Recent's fill
+import { lastActivity } from '../sessions/activity'; // U6b-5a M4: Recent's fill
 import { listedMatcher, sessionMatcher } from '../sidebar/derive';
 import { revealProject } from '../sidebar/reveal';
 import { selectPendingOf, useAttention } from '../stores/attention';

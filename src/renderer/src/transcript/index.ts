@@ -23,7 +23,7 @@ export { registerBubbleEditor, registerRequestRenderer, registerTranscriptAction
 export { registeredActions, useRegisteredActions } from './view/registry';
 export { TranscriptSlot } from './lazy';
 
-// The store: rows, summaries and jumpTo(rowId) for C5's Overview line and C8's drill-in.
+// The store: rows, summaries and jumpTo(rowId) for C8's drill-in.
 export { useTranscriptStore } from '../stores/transcript';
 
 // The presentation model (X3) as pure functions.

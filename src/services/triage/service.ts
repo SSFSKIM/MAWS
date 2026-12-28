@@ -81,6 +81,15 @@ export function startTriage(deps: TriageDeps): TriageService {
     requireFacts();
     return store.undo(session, revision, time());
   });
+  deps.register('triage.completeAll', ({ sessions }) => {
+    requireFacts();
+    const standing = new Map(sessions.map((each) => [each.session, each.standing]));
+    return { entries: store.actAll(sessions.map(({ session, covers }) => ({ session, state: 'completed', until: null, covers })), time(), (session) => holding(session, standing.get(session) ?? null)) };
+  });
+  deps.register('triage.undoAll', ({ acts }) => {
+    requireFacts();
+    return store.undoAll(acts, time());
+  });
   deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
   deps.register('triage.terminalMod', () => deps.terminalMod.status());
   deps.register('triage.setTerminalMod', ({ on }) => deps.terminalMod.set(on));

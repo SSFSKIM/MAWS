@@ -397,6 +397,23 @@ export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppS
   return wentOn;
 }
 
+let engines: ReadonlyMap<AppSessionId, SessionRecord> = new Map();
+/**
+ * The records as `sessionOfEngine` reads them: the same map while no session came, went or got another engine id, so what
+ * finds a task's session by it is not drawn again for what sessions write all the time.
+ */
+export function engineRecords(records: ReadonlyMap<AppSessionId, SessionRecord>): ReadonlyMap<AppSessionId, SessionRecord> {
+  if (records === engines) return engines;
+  let same = records.size === engines.size;
+  for (const [id, record] of records) {
+    if (!same) break;
+    const before = engines.get(id);
+    same = before !== undefined && before.engineSessionId === record.engineSessionId && (before.continuedFrom ?? []).join() === (record.continuedFrom ?? []).join();
+  }
+  if (!same) engines = records;
+  return engines;
+}
+
 // This machine's latest session, by its record's last change, an archived one only where none is not
 export function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
   let latest: SessionRecord | null = null;

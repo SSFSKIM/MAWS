@@ -10,11 +10,16 @@ import type { ProjectKey } from './derive';
 import type { AttentionFold, ProjectFold } from './view';
 
 export type TreeNode =
-  | { id: string; kind: 'row'; session: AppSessionId; parent: string }
+  | { id: string; kind: 'row'; session: AppSessionId; parent: string; expanded?: boolean } // `expanded`: it leads a team
   | { id: string; kind: 'head'; expanded: boolean; parent: string | null } // one of the four lists, a project, or a list folded inside either
   | { id: string; kind: 'more'; parent: string | null };
 
 export const sessionNodeId = (appSessionId: AppSessionId) => `s:${appSessionId}`;
+// In the opened team of a lead, whose member can have a row of its own beside it
+export const memberNodeId = (lead: AppSessionId, member: AppSessionId) => `t:${lead}|${member}`;
+/** The session an item is; null for one that is none. */
+export const sessionOfNode = (id: string | null | undefined): AppSessionId | null =>
+  id?.startsWith('s:') === true ? (id.slice(2) as AppSessionId) : id?.startsWith('t:') === true ? (id.slice(id.indexOf('|') + 1) as AppSessionId) : null;
 export const projectNodeId = (key: ProjectKey) => `p:${key}`;
 export const listNodeId = (list: AttentionFold) => `list:${list}`;
 export const foldNodeId = (fold: ProjectFold) => `fold:${fold}`; // one project is open at a time
@@ -39,11 +44,11 @@ export function treeCommand(nodes: readonly TreeNode[], id: string, key: string)
     case 'End':
       return focus(nodes.length - 1);
     case 'ArrowRight':
-      if (node.kind !== 'head') return null;
+      if (node.kind === 'more' || node.expanded === undefined) return null;
       if (!node.expanded) return { kind: 'toggle', id };
       return nodes[index + 1]?.parent === id ? focus(index + 1) : null; // an open one can hold nothing
     case 'ArrowLeft':
-      if (node.kind === 'head' && node.expanded) return { kind: 'toggle', id };
+      if (node.kind !== 'more' && node.expanded === true) return { kind: 'toggle', id };
       return node.parent === null ? null : { kind: 'focus', id: node.parent };
     case 'Enter':
     case ' ':
@@ -86,10 +91,11 @@ export interface TreeContextValue {
   onPick(id: AppSessionId): void; // a listed row selected with no opener for its lane
   stay(id: AppSessionId): void; // acted on from the keyboard: the row stays in its place until it is left
   onLeave(id: AppSessionId): void; // the pointer left the row
+  onTeam(lead: AppSessionId, open: boolean): void;
   onDrag(id: AppSessionId | null): void;
 }
 export const createTreeMarks = () => createStore<TreeMarks>(() => ({ tabStop: null, selected: null, menuFor: null }));
 const nothing = () => {};
-export const TreeContext = createContext<TreeContextValue>({ marks: createTreeMarks(), onFocusItem: nothing, onPick: nothing, stay: nothing, onLeave: nothing, onDrag: nothing });
+export const TreeContext = createContext<TreeContextValue>({ marks: createTreeMarks(), onFocusItem: nothing, onPick: nothing, stay: nothing, onLeave: nothing, onTeam: nothing, onDrag: nothing });
 export const useTree = () => useContext(TreeContext);
 export const useTreeMark = <T,>(select: (marks: TreeMarks) => T): T => useStore(useTree().marks, select);

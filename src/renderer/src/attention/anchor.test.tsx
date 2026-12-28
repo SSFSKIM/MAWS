@@ -1,7 +1,7 @@
 // P2-C (M6): the owner channel's two kinds on the attention surfaces. A question an agent left or a must-read opens at
 // its mark: the session in the focused pane, the report view, the jump to the text its anchor names once the tab's
-// transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, the Overview card's Open session). The
-// Needs-you row reads the item's summary; the Overview card offers Mark read for a must-read and answers nothing.
+// transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, a status's Open session). The
+// Needs-you row reads the item's summary; its card in a status offers Mark read for a must-read and answers nothing.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -172,7 +172,7 @@ describe('the surfaces', () => {
     expect(useTranscriptStore.getState().entries[APP]!.jump).toMatchObject({ rowId: expect.stringContaining('m2') });
   });
 
-  it('the Overview card offers Mark read for a must-read, and nothing to answer for a question', () => {
+  it('its card in a status offers Mark read for a must-read, and nothing to answer for a question', () => {
     const must = owner('essential_unread', 'Must read — Mind the migration.');
     render(<RequestCard item={must} request={null} placement="card" paneIndex={0} />);
     expect(screen.getByText('Must read — Mind the migration.')).toBeTruthy();
@@ -183,7 +183,7 @@ describe('the surfaces', () => {
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Open session']);
   });
 
-  it('the Overview card’s Mark read whose invoke was rejected says so on the card, which keeps it', async () => {
+  it('the card’s Mark read whose invoke was rejected says so on the card, which keeps it', async () => {
     window.maws = {
       ...fake.client,
       invoke: (name: string, input: unknown, ...rest: unknown[]) =>
@@ -199,7 +199,7 @@ describe('the surfaces', () => {
 
   // Ticket 627: an item of a session on another machine over RL2 is drawn with Mark read greyed, its sentence as the
   // tip (board ticket 815: it keeps the keyboard), and marking it read sends nothing
-  it('the Overview card’s Mark read is greyed for an item of a session on another machine, in either lane', async () => {
+  it('the card’s Mark read is greyed for an item of a session on another machine, in either lane', async () => {
     for (const lane of ['B', 'A'] as const) {
       const elsewhere = addressOf(OTHER_MACHINE, `app-${lane}` as AppSessionId);
       overRl2(elsewhere, {}, lane);

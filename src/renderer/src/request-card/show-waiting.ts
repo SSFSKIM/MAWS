@@ -36,8 +36,7 @@ const sayGone = () => useNotices.getState().toast({ level: 'info', text: GONE_CO
 /**
  * The sessions in front of the person: those whose transcript the person can see now. Whatever covers the shell covers
  * all of it, the floating card included: under a destination page the main area and the panel are invisible and inert
- * (`app/Shell.tsx`, `panel/PanelRegion.tsx`, both by `pageOpen`), and behind the Overview none does but one in the right
- * sidebar, which it does not cover. Else the open floating card's session (`openCardSession`), and each pane's active
+ * (`app/Shell.tsx`, `panel/PanelRegion.tsx`, both by `pageOpen`). Else the open floating card's session (`openCardSession`), and each pane's active
  * session tab while the main area is on screen (a maximized or floating panel stands in its place, `panelInMain`), but a
  * pane the split's card draws instead; and one in view in the open right sidebar.
  */
@@ -45,9 +44,9 @@ export function sessionsInFront(): AppSessionId[] {
   const layout = useLayout.getState();
   if (pageOpen(layout)) return [];
   const seen = new Set<AppSessionId>();
-  const card = layout.overviewOpen ? null : openCardSession(layout);
+  const card = openCardSession(layout);
   if (card !== null) seen.add(card);
-  if (!layout.overviewOpen && !panelInMain(layout.regions)) {
+  if (!panelInMain(layout.regions)) {
     const set = currentSet(layout.main);
     const floated = floatingPane(set);
     set.panes.forEach((pane, index) => {
@@ -101,8 +100,8 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
   // (../session/offline). Remembered, the request would take the keyboard whenever the Mac came back.
   if (isAddress(appSessionId) && linkPhaseNow(machineOf(appSessionId)) === 'offline') return;
   // Each caller opens the session synchronously before it calls (its tab, the card), so the front read now is the one
-  // the navigation made. Any change of it that leaves the session out, to another session or to none (a page, the
-  // Overview), is the person leaving. A front that never held the session (a caller whose session shows in no tab or
+  // the navigation made. Any change of it that leaves the session out, to another session or to none (a
+  // page), is the person leaving. A front that never held the session (a caller whose session shows in no tab or
   // card) is not required at the mount, only a change away from what it was.
   let seen = sessionsInFront().join('\n');
   let held = sessionsInFront().includes(appSessionId);

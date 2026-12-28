@@ -1,4 +1,4 @@
-// What a session said to the person since they last looked, whole, for the status beside a project's list
+// What a session said to the person since they last looked, whole, for its status on the Fleet page
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Words"): its messages through the message tool, its
 // marked questions and messages, and the end of a turn the person started. A session no tab shows has none of this in the
 // stores, whose digest keeps one line. So its newest history is asked of the engine host as a tab asks it

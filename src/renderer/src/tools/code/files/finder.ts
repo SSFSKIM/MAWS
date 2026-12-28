@@ -1,8 +1,8 @@
 // Go to file (UX wave U6b-3b, docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md, Interfaces §A and §C; M1).
 //
 // The action (decision 11; R5): `files.goToFile` (Go ▸ Go to file, ⌘P, the palette's row) is registered exactly while it
-// can end with the keyboard in Files' field: the side column has a session, neither the Settings dialog nor the Overview
-// is open, and no modal keeps the keyboard (Decision Log 16: a modal that holds nothing a person would lose, the Command
+// can end with the keyboard in Files' field: the side column has a session, the Settings dialog
+// is not open, and no modal keeps the keyboard (Decision Log 16: a modal that holds nothing a person would lose, the Command
 // palette or Keyboard shortcuts, lends itself; every other keeps it while open, `keymap/modal-handoff.ts`). Its handler,
 // with the keyboard in a modal that lends itself, closes that modal and runs again from its close, from the modal's
 // opener, by every route alike (the menu, its key, the palette's row). Then it leaves an open page (root UC-12), records
@@ -178,9 +178,9 @@ export function keyboardBefore(): HTMLElement | null {
 
 // ---- the action -------------------------------------------------------------------------------------------------------
 
-/** Decision 11 (R5): a session for the side column, no Settings dialog, no Overview; and no modal keeps the keyboard (Decision Log 16). */
+/** Decision 11 (R5): a session for the side column, no Settings dialog; and no modal keeps the keyboard (Decision Log 16). */
 function canGoToFile(state: LayoutState): boolean {
-  return surfaceSession(state) !== null && state.settings === null && !state.overviewOpen && !modalKeepsKeyboard();
+  return surfaceSession(state) !== null && state.settings === null && !modalKeepsKeyboard();
 }
 
 /** The handler: a modal that lends itself closed first; the page left, the keyboard's place recorded, Files shown, its tab finding, the request for its field. */
@@ -207,7 +207,7 @@ export function connectGoToFile(): () => void {
     }
   };
   sync();
-  // the side column's session, the dialog and the Overview; a modal that keeps the keyboard
+  // the side column's session and the dialog; a modal that keeps the keyboard
   const offs = [useLayout.subscribe(sync), subscribeModalKeyboard(sync)];
   return () => {
     offs.forEach((off) => off());

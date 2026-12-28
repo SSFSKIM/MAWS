@@ -11,16 +11,15 @@ import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
 import { isActionEnabled, runAction } from './actions-runtime';
 import { frontOf, quietly, useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
-import { EMPTY_RECORD, type Place, type Under } from './places';
+import { EMPTY_RECORD, type Place } from './places';
 import { connectVisits, useVisits, type Opened } from './visits';
 
 const S = (id: string) => at(id) as AppSessionId;
 const tabOf = (id: string) => `session:${S(id)}`;
-const T = (id: string): Under => ({ kind: 'space', key: S(id) });
-const H: Under = { kind: 'space', key: HOME };
+const T = (id: string): Place => ({ kind: 'space', key: S(id) });
+const H: Place = { kind: 'space', key: HOME };
 const CUSTOMIZE: Destination = { kind: 'customize', view: 'mine', show: 'all' };
-const P: Under = { kind: 'page', destination: CUSTOMIZE };
-const over = (place: Under): Place => ({ kind: 'overview', over: place });
+const P: Place = { kind: 'page', destination: CUSTOMIZE };
 const opened = (id: string): Opened => ({ kind: 'session', appSessionId: S(id) });
 
 const layout = () => useLayout.getState();
@@ -28,7 +27,7 @@ const open = (id: string) => layout().openSession(S(id));
 // The reader reads once per turn, in a microtask after the first change: a macrotask later it has read.
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const record = () => useVisits.getState().record;
-const shown = () => ({ front: frontOf(layout()), page: layout().destination, overview: layout().overviewOpen, settings: layout().settings });
+const shown = () => ({ front: frontOf(layout()), page: layout().destination, settings: layout().settings });
 async function visit(...ids: string[]) {
   for (const id of ids) {
     open(id);
@@ -108,44 +107,7 @@ describe('Back and Forward over the layout', () => {
   });
 });
 
-describe('a step and the Overview, both ways (finding 5)', () => {
-  it('from the Overview over a page, Back shows the page with the Overview closed, and Forward opens it again over the page', async () => {
-    await visit('a');
-    layout().openDestination(CUSTOMIZE);
-    await turn();
-    layout().setOverviewOpen(true);
-    await turn();
-    expect(record()).toEqual({ entries: [H, T('a'), P, over(P)], at: 3 });
-    runAction('go.back');
-    expect(shown()).toMatchObject({ page: CUSTOMIZE, overview: false });
-    await turn();
-    expect(record().at).toBe(2);
-    runAction('go.forward');
-    expect(shown()).toMatchObject({ page: CUSTOMIZE, overview: true });
-    await turn();
-    expect(record()).toEqual({ entries: [H, T('a'), P, over(P)], at: 3 });
-  });
-});
-
 describe('the reader', () => {
-  it('reads an act inside the Overview that changes the strip and closes the Overview in two writes as one visit', async () => {
-    // As the Overview's own subscriber does: a change of the strip while it is open closes it in a second write.
-    const closer = useLayout.subscribe((state, previous) => {
-      if (state.overviewOpen && state.main !== previous.main) state.setOverviewOpen(false);
-    });
-    try {
-      await visit('a');
-      layout().setOverviewOpen(true);
-      await turn();
-      open('b');
-      expect(layout().overviewOpen).toBe(false);
-      await turn();
-      expect(record()).toEqual({ entries: [H, T('a'), over(T('a')), T('b')], at: 3 }); // no entry for the Overview over b
-    } finally {
-      closer();
-    }
-  });
-
   it('reads a page closed onto the tab before it as a step back, so Forward opens the page again (card K2: Esc was a step back)', async () => {
     await visit('x', 'a');
     layout().openDestination(CUSTOMIZE);

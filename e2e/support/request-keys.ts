@@ -17,7 +17,7 @@ export const END_ROW = '.transcript-row:has([data-request-end])';
 // The transcript row that holds `card` (a request's group, or any element inside a row).
 export const rowOf = (card: Locator): Locator => card.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " transcript-row ")][1]');
 
-// `focus` takes the key (the transcript row that holds the card, `rowOf`, or the Overview card's article); `control` is the card's button that the key
+// `focus` takes the key (the transcript row that holds the card, `rowOf`, or the article that holds a card); `control` is the card's button that the key
 // answers for, read enabled before each press (a key the card took disables it before the press returns, so a taken key
 // is never pressed twice); `answered` reads the answer where the scene sees it (the event stream, the bridge double).
 export async function answerByKey(page: Page, opts: { focus: Locator; control: Locator; key: string; answered: () => Promise<boolean>; what: string }): Promise<void> {

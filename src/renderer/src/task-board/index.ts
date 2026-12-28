@@ -7,8 +7,8 @@ export type { StoreBoardHost, TaskBoardHost } from './host';
 export type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
 export { again, answered, carriesFiles, closePress, EMPTY_BOARD_MEMORY, pressMark, EMPTY_TASK_MEMORY, fold, opened, press, taskMemory, unfold, verdictFor, viewing, wakeChoice, type BoardMemory, type DraftFile, type TaskMemory } from './memory';
-export { TaskBoard, BOARD_WIDE_PX, type LeftStore, type ListLeft, type OneBoardProps, type TaskBoardProps } from './TaskBoard';
-export { TaskList, type BoardTab, type BoardUnreadableRead, type ListPart, type TaskListProps } from './TaskList';
+export { TaskBoard, BOARD_WIDE_PX, type BoardLayout, type BoardLayoutProps, type LeftStore, type ListLeft, type OneBoardProps, type TaskBoardProps } from './TaskBoard';
+export { TaskList, type BoardTab, type BoardUnreadableRead, type DrawnRow, type ListPart, type ListRowsProps, type TaskListProps } from './TaskList';
 export { StubCard, TaskCard, NOTE_MAX, type CardHost, type TaskAct, type TaskCardProps } from './TaskCard';
 export { TaskMarkdown, type TaskMarkdownProps } from './TaskMarkdown';
 export { BOARD_WORDS } from './copy';

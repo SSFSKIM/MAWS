@@ -194,8 +194,8 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       await collapsePanel(page);
     }
     if (w.name === 'stream.board') {
-      await page.locator('[data-region="sidebar"] [data-inbox-row]').click();
-      await page.locator('[data-inbox]').getByRole('button', { name: /^Tasks/ }).click();
+      await page.locator('[data-region="sidebar"] [data-fleet-row]').click();
+      await page.locator('[data-toolbar] [data-fleet-bar]').getByRole('button', { name: /^Tasks/ }).click();
       await expect(page.locator('[data-region="page"][data-destination="taskBoard"] [data-task-list]')).toBeVisible({ timeout: 30 * SEC });
     }
     if (w.name === 'stream.window-hidden') {

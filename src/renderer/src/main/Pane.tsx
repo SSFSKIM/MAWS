@@ -1,7 +1,7 @@
 // One pane of the main region (§5.2, D-8; residue *Split*): its tab strip over the active tab's content. A pointer
 // press or focus anywhere inside makes it the focused pane, the target of ⌘1…9, ⌘\ and ⌃Tab. Only the active tab's
-// content is mounted; a tab's content remounts when it becomes active again. With no tab open (W5: the Overview is no
-// tab), the pane offers the Overview and a new session, once the saved layout has applied. P4-B3 (X38): while a panel
+// content is mounted; a tab's content remounts when it becomes active again. With no tab open, the
+// pane offers Fleet and a new session, once the saved layout has applied. P4-B3 (X38): while a panel
 // tab is dragged, the pane's body is covered by a target that appends a record here as a main tab, the whole pane
 // highlighted, and refuses (no drop cursor) what the transfer refuses.
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { spaceKeyOf } from '@shared/layout/spaces';
 import { useChordHint } from '../app/IconButton';
 import { NEW_CHAT, newChat, runAction, useActionEnabled, useSessionCreatorRegistered } from '../keymap/actions-runtime';
+import { FLEET } from '../fleet-page/copy';
 import { DropOverlay } from '../shell/DropOverlay'; // P4-B3 M4
 import { TabOutlet } from '../shell/tab-bodies';
 import { dropOn, useCoverState } from '../shell/transfer'; // P4-B3 M4
@@ -93,17 +94,17 @@ const TEXT_BUTTON =
   'rounded-sm border border-border-strong px-2.5 py-1 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:border-border disabled:text-fg-faint disabled:hover:bg-transparent';
 
 // The word cut (W22, W23): an empty main area draws its two ways in, which say what to do (the pane's tabpanel is named "No
-// open tabs" for a screen reader), and Overview's chord waits in its tooltip, which focus reaches.
+// open tabs" for a screen reader), and Fleet's chord waits in its tooltip, which focus reaches.
 function EmptyPane() {
   const canCreate = useSessionCreatorRegistered();
-  const canOverview = useActionEnabled('tab.overview');
+  const canOpenFleet = useActionEnabled('tab.overview');
   const chord = useChordHint('tab.overview');
   return (
     <div data-empty-pane className="flex h-full flex-col items-center justify-center gap-3 text-ui text-fg-muted">
       <div className="flex gap-2">
         <Tip content={chord} description={chord}>
-          <button type="button" disabled={!canOverview} onClick={() => runAction('tab.overview')} className={TEXT_BUTTON}>
-            Overview
+          <button type="button" disabled={!canOpenFleet} onClick={() => runAction('tab.overview')} className={TEXT_BUTTON}>
+            {FLEET.name}
           </button>
         </Tip>
         <UnavailableButton reason={canCreate ? null : 'Not available here'}>

@@ -54,67 +54,6 @@ afterEach(() => {
 });
 
 describe('session visibility', () => {
-  it('does not read the conversation behind Overview, but keeps it mounted until return', () => {
-    useLayout.getState().openSession(A);
-    useLayout.getState().setOverviewOpen(true);
-    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: false });
-    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: null });
-    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A] });
-    useSessions.setState({ records: new Map([[A, record(A, { unread: true })]]) });
-    expect(sent()).toHaveLength(2);
-    useLayout.getState().setOverviewOpen(false);
-    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: true });
-    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: A });
-  });
-
-  it('keeps a split conversation floated in its open card mounted under Overview without reading it', () => {
-    useLayout.getState().openSession(A);
-    useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
-    floatSplit(`session:${A}`);
-    expect(sent()).toHaveLength(2);
-    useLayout.getState().setOverviewOpen(true);
-    expect(sent().slice(2)).toEqual(expect.arrayContaining([
-      { appSessionId: A, visible: false },
-      { appSessionId: B, visible: false },
-    ]));
-    expect(sent()).toHaveLength(4);
-    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A, B].sort() });
-    useSessions.setState({ records: new Map([[A, record(A, { unread: true })], [B, record(B)]]) });
-    expect(sent()).toHaveLength(4);
-    useLayout.getState().setOverviewOpen(false);
-    expect(sent().slice(4)).toEqual(expect.arrayContaining([
-      { appSessionId: A, visible: true },
-      { appSessionId: B, visible: true },
-    ]));
-    expect(sent()).toHaveLength(6);
-  });
-
-  // Opening Overview docks a maximized or floating side column in the same write that covers main, so no subscriber
-  // sees main uncovered for a moment and a conversation hidden throughout is never reported read.
-  it('reports nothing transient when Overview opens over a maximized side column or a floating chat pill', () => {
-    useLayout.getState().openSession(A);
-    showSurface(A, 'terminal');
-    useLayout.getState().setPanel({ maximized: true });
-    expect(sent()).toEqual([
-      { appSessionId: A, visible: true },
-      { appSessionId: A, visible: false },
-    ]);
-    const viewing = fake.invoked('attention.viewing').length;
-    useLayout.getState().setOverviewOpen(true);
-    expect(useLayout.getState().regions.panel.maximized).toBe(false);
-    expect(sent()).toHaveLength(2);
-    expect(fake.invoked('attention.viewing')).toHaveLength(viewing);
-    useLayout.getState().setOverviewOpen(false);
-    expect(sent().slice(2)).toEqual([{ appSessionId: A, visible: true }]);
-
-    useLayout.getState().setPanel({ floating: true });
-    closeCard();
-    expect(sent().slice(3)).toEqual([{ appSessionId: A, visible: false }]);
-    useLayout.getState().setOverviewOpen(true);
-    expect(useLayout.getState().regions.panel.floating).toBe(false);
-    expect(sent()).toHaveLength(4);
-  });
-
   it('tracks a Side slot in remembered document context and re-reports when only the surface stack changes', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
@@ -396,27 +335,23 @@ describe('session visibility', () => {
     }
   });
 
-  // A thread in a tool is read where the tool stands: the Overview covers the main area, and not the right sidebar.
   describe('a thread the Side or the Peers tool draws', () => {
     const CHILD = at('app-child' as AppSessionId);
     const draws = {
       side: () => { showSideChild(A, CHILD); return () => hideSideChild(A, CHILD); },
       peers: () => showPeerThread(CHILD),
     };
-    it.each(['side', 'peers'] as const)('%s: not read under the Overview in the main area, kept mounted, and read in the sidebar beside it', (toolId) => {
+    it.each(['side', 'peers'] as const)('%s: read in the right sidebar and in the main area, not behind a page', (toolId) => {
       useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
       useLayout.getState().openSession(A);
       const id = showSurface(A, toolId);
       const stops = draws[toolId]();
       const read = () => (sent() as { appSessionId: AppSessionId; visible: boolean }[]).findLast((entry) => entry.appSessionId === CHILD)?.visible;
-      const onScreen = () => (fake.invoked('attention.onScreen').at(-1) as { shown: AppSessionId[] }).shown;
-      useLayout.getState().setOverviewOpen(true);
-      expect([read(), onScreen().includes(CHILD)]).toEqual([true, true]);
-      useLayout.getState().setOverviewOpen(false);
+      expect(read()).toBe(true);
       useLayout.getState().moveTo(id, { place: 'main' });
       expect(read()).toBe(true);
-      useLayout.getState().setOverviewOpen(true);
-      expect([read(), onScreen().includes(CHILD)]).toEqual([false, true]);
+      useLayout.getState().openDestination({ kind: 'projects' });
+      expect(read()).toBe(false);
       stops();
     });
   });
@@ -468,7 +403,7 @@ describe('session visibility', () => {
   it('counts the thread a comment card shows while the card publishes it, and not once it stops or the window blurs', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
-    showCardThread(A, CHILD, 'panel');
+    showCardThread(A, CHILD);
     expect(sent()).toEqual([{ appSessionId: CHILD, visible: true }]);
     focused = false;
     window.dispatchEvent(new Event('blur'));
@@ -478,24 +413,5 @@ describe('session visibility', () => {
     expect(sent().slice(2)).toEqual([{ appSessionId: CHILD, visible: true }]);
     hideCardThread(CHILD);
     expect(sent().slice(3)).toEqual([{ appSessionId: CHILD, visible: false }]);
-  });
-
-  // A card on an artifact in a main tab is drawn in the main region Overview covers: kept mounted there, not read until
-  // return. A card in the side column is not covered, so its thread is still read.
-  it('keeps a main tab card thread mounted under Overview without reading it, and still reads a side column card thread', () => {
-    const CHILD = at('app-child' as AppSessionId);
-    const onScreen = () => fake.invoked('attention.onScreen');
-    useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
-    showCardThread(A, CHILD, 'tab');
-    expect(sent()).toEqual([{ appSessionId: CHILD, visible: true }]);
-    useLayout.getState().setOverviewOpen(true);
-    expect(sent().slice(1)).toEqual([{ appSessionId: CHILD, visible: false }]);
-    expect(onScreen().at(-1)).toEqual({ shown: [CHILD] });
-    useLayout.getState().setOverviewOpen(false);
-    expect(sent().slice(2)).toEqual([{ appSessionId: CHILD, visible: true }]);
-    hideCardThread(CHILD);
-    showCardThread(A, CHILD, 'panel');
-    useLayout.getState().setOverviewOpen(true);
-    expect(sent().slice(3)).toEqual([{ appSessionId: CHILD, visible: false }, { appSessionId: CHILD, visible: true }]);
   });
 });

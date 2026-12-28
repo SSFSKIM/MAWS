@@ -17,6 +17,7 @@ import { BRIDGE_SLACK_MS, LANE_A_TIMING } from './lane-a/driver';
 import { SHEET_PUT_BUDGET_MS } from './sheet/timing'; // the question sheet's C3 M2
 import { BOARD_TIMING } from './task-board/timing'; // the Task Board's B3 M1
 import { PEERS_TIMING } from './peers/timing'; // the Peers spec's M1
+import { FLEET_TIMING } from '@shared/fleet/timing';
 import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, STOP_WAIT_MS, WATCHDOG_MS } from './sessions/context';
 import { CLEAR_WAIT_MS, PAUSE_WAIT_MS } from './sessions/pause-take-over';
@@ -173,6 +174,11 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   // receipt finds the transcript and reads at most 16 MiB of it
   'peers.send': PEERS_TIMING.sendMs + 15_000,
   'peers.seen': 20_000,
+  // the Fleet page: a listing begun after the press, two runs of the channel door where the first gave no answer, and the
+  // door's set; one `channel show`; and up to a few of them, one after another, for channels not named before
+  'fleet.press': 2 * PEERS_TIMING.readMs + 2 * FLEET_TIMING.actMs + FLEET_TIMING.setMs + 5_000,
+  'fleet.pressed': FLEET_TIMING.showMs + 5_000,
+  'fleet.channels': 3 * FLEET_TIMING.showMs + 5_000,
   'messages.reply': PEERS_TIMING.sendMs + 15_000, // the same send
   // B7 (§32): a file not found where sminos keeps it runs `sminos task file` once, whose bound is on its silence, after a
   // wait for room of the same length; a large one that prints for longer is `timeout` to the app. A staging's commit

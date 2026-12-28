@@ -6,12 +6,13 @@
 // - The questions of a sheet, from the attention items the sheet's own service makes; one of a session the app has no
 //   record of, from its sheet's summary.
 // - The board's open tasks, this Mac's and the other Macs' as their copies have them, less those put off to a later day and
-//   those a press under way already closed.
+//   those a press under way already closed. Of a Mac whose tasks are not here, those that stop a session, by the mark each
+//   puts on it: a task is never among what a session asks.
 // - The sessions the sidebar has as blocked, by whatever holds them that is neither of the two, a question asked by
 //   another way than the sheet an item of its own, read here once for its questions: one the person put away
 //   with what it waited for is not among them until it comes back, as in the sidebar.
 import { create } from 'zustand';
-import { isBoardItem } from '@shared/attention/board-item';
+import { isBoardItem, taskOfItem } from '@shared/attention/board-item';
 import { headingOf } from '@shared/attention/headings';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { questionOfItem } from '@shared/attention/sheet-item';
@@ -116,7 +117,8 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     const listed = sessions.listed.get(id);
     return record !== undefined ? displayTitle(record) : listed !== undefined ? listedTitle(listed) : INBOX.session;
   };
-  const projectOf = (id: AppSessionId): InboxProject => projectOfSession(id, sessions, local);
+  // under its block on the page: also where the person put it, and another Mac's of no project under that Mac
+  const projectOf = (id: AppSessionId): InboxProject => places.of.get(id)?.group ?? projectOfSession(id, sessions, local);
 
   // ---- the questions on the sheets
   for (const [id, waiting] of attention.bySession) {
@@ -149,7 +151,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const task of tasks) {
       if (boardCounts([task], closing).open === 0) continue;
       const key = taskKey(ref === local ? null : ref, task.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(task, ref), since: ms(task.createdAt), count: 1, mac: onMac(ref), task, stub: null, key, title: task.title, ...askerOf(task, ref), blocking: task.class === 'blocking' });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(task, ref), since: ms(task.createdAt), count: 1, mac: onMac(ref), task, stub: null, mark: null, key, title: task.title, ...askerOf(task, ref), blocking: task.class === 'blocking' });
     }
   };
   if (boardOnOf(board)) addTasks(board.open, local, new Set());
@@ -163,7 +165,17 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const stub of mac.read.stubs) {
       if (!stub.blocking && stub.state !== 'open') continue;
       const key = taskKey(ref, stub.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(null, ref), since: 0, count: 1, mac: { ref, name: mac.name }, session: null, task: null, stub, key, title: stub.title, asker: null, blocking: stub.blocking });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(null, ref), since: 0, count: 1, mac: { ref, name: mac.name }, session: null, task: null, stub, mark: null, key, title: stub.title, asker: null, blocking: stub.blocking });
+    }
+  }
+  for (const [id, waiting] of attention.bySession) {
+    const ref = refOf(id);
+    if (onBoards.has(ref) || sessions.records.get(id)?.archived === true || sessions.listed.get(id)?.mine === false) continue;
+    for (const mark of waiting) {
+      const task = waits(mark) ? taskOfItem(mark.id) : null;
+      if (task === null) continue;
+      const key = taskKey(ref, task);
+      items.push({ kind: 'task', id: `task:${key}`, project: projectOf(id), since: ms(mark.createdAt), count: 1, mac: onMac(ref), session: id, task: null, stub: null, mark, key, title: mark.summary, asker: titleOf(id), blocking: true });
     }
   }
 
@@ -172,8 +184,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     if (!inAttention || placed.place !== 'attention' || placed.why !== 'blocked') continue;
     const ref = refOf(id);
     const waiting = attention.bySession.get(id) ?? [];
-    // a task of this Mac's that marks a session is the board's; so is another Mac's whose tasks are here
-    const asks = onlyInSession(waiting, (item) => isBoardItem(item.id) && onBoards.has(ref));
+    const asks = onlyInSession(waiting, (item) => isBoardItem(item.id));
     const [first] = asks;
     if (first === undefined) {
       const own = waitsOf(id).filter((wait) => /^(?:held|blocked|listed):/.test(wait.id));
@@ -222,7 +233,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
   const read = () => {
     timer = null;
     const [attention, sessions, board, others, sheets, places, { machines }] = [useAttention.getState(), useSessions.getState(), useTaskBoard.getState(), useOtherMacs.getState(), useSheets.getState(), placesStore.getState(), useMachines.getState()] as const;
-    const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id)]);
+    const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id), places.of.get(id)?.group]);
     const blocked = [...places.of.values()].flatMap(({ id, inAttention, placed }) => (inAttention && placed.place === 'attention' && placed.why === 'blocked' ? [id, placed.since] : [])); // the map is a new one with each transcript's growth
     const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, attention.requests, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
     if (now.length === inputs.length && now.every((value, i) => value === inputs[i])) return;

@@ -6,12 +6,14 @@
 // Four windows of IDLE_SECONDS (30) each: transcripts written or not (IDLE_RATE rows a second in all, 2), and the Working
 // list, which draws the running marks, open or closed. It prints, for each, every process's CPU as a share of one core
 // and the page's own split, and writes them with a CPU profile and a trace of the first window's kind to IDLE_OUT.
+// IDLE_PAGE=1 opens the Fleet page (on a build before it, the Inbox) beside the sidebar for every window, over a stand-in
+// sminos that lists every open session, some of the running ones as teams; its runs are counted.
 // IDLE_WINDOWS names the windows to take, comma-separated; IDLE_SHOW=running shows a session that runs in place of the
 // finished one; IDLE_PROFILE=0 leaves the profile and the trace out.
 // It measures and prints: it asserts only that the scene is the one described.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
@@ -25,6 +27,7 @@ import { listHeading, sidebarOf } from './support/sidebar';
 const OUT = process.env.IDLE_OUT ?? '';
 const SECONDS = Number(process.env.IDLE_SECONDS ?? 30);
 const RATE = Number(process.env.IDLE_RATE ?? 2);
+const PAGE = process.env.IDLE_PAGE === '1';
 const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -81,6 +84,33 @@ function cpuSeconds(pids: readonly number[]): Map<number, number> {
     if (at) out.set(Number(at[1]), Number(at[2] ?? 0) * 86400 + Number(at[3] ?? 0) * 3600 + Number(at[4]) * 60 + Number(at[5]));
   }
   return out;
+}
+
+/** A stand-in sminos (test/support/fake-sminos-fleet.mjs) that lists the sessions not put away; answers how often it was run. */
+function standInSminos(root: string): { env: Record<string, string>; list(profile: AttentionProfile): void; runs(): number } {
+  const plugin = join(root, 'plugin');
+  const threads = join(root, 'threads');
+  for (const directory of [join(plugin, 'bin'), join(plugin, '.claude-plugin'), threads, join(root, 'sminos', 'session-records')]) mkdirSync(directory, { recursive: true });
+  const cli = join(plugin, 'bin', 'sminos');
+  writeFileSync(cli, `#!/bin/sh\nexec '${process.execPath}' '${join(__dirname, '../test/support/fake-sminos-fleet.mjs')}' "$@"\n`);
+  chmodSync(cli, 0o755);
+  writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.92.0' }));
+  return {
+    env: { MAWS_SMINOS_CLI: cli, SMINOS_HOME: join(root, 'sminos'), FAKE_SMINOS_FLEET: threads },
+    list(profile) {
+      const leadOf = (title: string) => { // the first sixteen lead those of their own project
+        const at = /^Running (\d+)$/.exec(title)?.[1];
+        return at === undefined || Number(at) < 16 ? null : (profile.ids.get(`Running ${Number(at) - 16}`) ?? null);
+      };
+      const rows = [...profile.ids].filter(([title]) => !/^(Earlier|Put away)/.test(title)).map(([title, session], at) => ({
+        session, alias: title, machine: 'workbench', local: true, project: 'p', kind: 'seat', opened: 'spawned', thread: `7d000000-0000-4000-8000-${String(at + 1).padStart(12, '0')}`, former: [],
+        origin: leadOf(title) === null ? { kind: 'terminal' } : { kind: 'session', spawnerSession: leadOf(title) }, by_machine: null, state: 'idle', charge: `Works on ${title}`, charge_session: session, channels: [],
+        summary: { doing: 'Going on with it', made: '', next: '' }, summary_age: 60, summary_session: session, seat: {},
+      }));
+      writeFileSync(join(threads, 'listing.json'), JSON.stringify(rows));
+    },
+    runs: () => (existsSync(join(threads, 'starts.jsonl')) ? readFileSync(join(threads, 'starts.jsonl'), 'utf8').split('\n').length - 1 : 0),
+  };
 }
 
 type Metrics = Record<string, number>;
@@ -141,13 +171,15 @@ test('what a window at rest costs', async () => {
   let profile: AttentionProfile | undefined;
   let config = '';
   const sessions = scene();
+  const sminos = PAGE ? standInSminos(root) : null;
   try {
     const maws = await launchMaws({
-      env: { HOME: home, PATH, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0' },
+      env: { HOME: home, PATH, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0', ...sminos?.env },
       prepare: ({ shellHome, claudeConfigDir }) => {
         config = claudeConfigDir;
         for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
         profile = seedAttentionProfile({ home, config: claudeConfigDir, sessions });
+        sminos?.list(profile);
       },
     });
     try {
@@ -165,7 +197,12 @@ test('what a window at rest costs', async () => {
         await sidebarOf(page).getByRole('treeitem', { name: 'Running 1', exact: true }).click();
         await expect(page.locator('[data-shimmer]').first()).toBeVisible();
       }
-      await setMarks(page, false);
+      await setMarks(page, PAGE);
+      if (PAGE) {
+        await page.locator('[data-region="sidebar"]').locator('[data-fleet-row], [data-inbox-row]').click();
+        await expect(page.locator('[data-region="page"]')).toBeVisible();
+        await page.mouse.move(900, 12);
+      }
       await page.waitForTimeout(10_000); // the launch's own work over
       expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
       const cdp = await page.context().newCDPSession(page);
@@ -173,15 +210,17 @@ test('what a window at rest costs', async () => {
       const readings = [];
       for (const name of ONLY) {
         const { writes, marks } = WINDOWS[name];
-        await setMarks(page, marks);
+        if (!PAGE) await setMarks(page, marks);
         await page.waitForTimeout(3_000);
+        const ran = sminos?.runs() ?? 0;
         readings.push(await measure(maws, cdp, name, writes ? () => startWriters(config, profile!) : () => () => 0));
+        if (sminos !== null) console.log(JSON.stringify({ window: name, sminosRuns: sminos.runs() - ran, sinceLaunch: sminos.runs() }));
         await page.screenshot({ path: join(OUT, `${name}.png`), scale: 'css', animations: 'disabled' });
       }
       writeFileSync(join(OUT, 'readings.json'), `${JSON.stringify(readings, null, 2)}\n`);
       if (process.env.IDLE_PROFILE !== '0') {
         const { writes, marks } = WINDOWS[ONLY[0]!];
-        await setMarks(page, marks);
+        if (!PAGE) await setMarks(page, marks);
         const stop = writes ? startWriters(config, profile!) : () => 0;
         await cdp.send('Profiler.enable');
         await cdp.send('Profiler.setSamplingInterval', { interval: 200 });

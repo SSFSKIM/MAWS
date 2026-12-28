@@ -6,8 +6,8 @@
 // pending with Retry; UX wave U1b M2: all of it held by the request in the attention store, `deliver`), and owns the
 // keyboard: Enter and Esc (and a permission prompt's ⌘↩ and ⇧⌘↩, UX wave U1a §D) through C5's dispatcher, bound
 // `within` the element that owns focus for the placement, each on a fresh press only.
-// In an Overview card, that is the nearest ancestor with a `tabindex` (C5's article), since the article, not the card,
-// holds focus there; in a transcript (UX wave U1b: a waiting row's form, or the end row's open card), the transcript's
+// In a session's status (`card`), that is the nearest ancestor with a `tabindex`, since it, not the card, holds focus
+// there; in a transcript (UX wave U1b: a waiting row's form, or the end row's open card), the transcript's
 // row, the same way; hover, a channel's inline card and a docked notice bind no key. UX wave U1b M4 (§F): the end row's
 // open permission prompt (`keys="pane"`) binds its three chords as the pane's instead, claimed at the press by whose focus
 // it is and answered once its guard is armed (`prompt-guard.ts`). Digits pick a question's option
@@ -192,7 +192,7 @@ const answerable = (request: SessionEvent | null): boolean =>
 
 // Keyed by the item: every piece of per-request state (the delivery phase, its sent state, a failure, the bound
 // keys, a variant's picked scope or selections) belongs to one request, and a placement that renders the card unkeyed
-// (C5's Overview card and hover card pass the session's next request into the same slot) must never carry it over.
+// (the hover card passes the session's next request into the same slot) must never carry it over.
 // UC-1: an item that no longer waits (its answer delivered: only a machine on an older build still lists one) is drawn
 // by no placement and binds no key.
 export function RequestCard(props: RequestCardProps) {
@@ -416,7 +416,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   // Hover, the card sits in C5's dialog named for the session; the card itself is named for its request and tool. U1b
   // (§E): wherever else it is drawn, a request's card is a group named by its kind's heading, as the docked frame named it.
   const named = hover ? { role: 'group', 'aria-label': title === null ? heading.text : `${heading.text}: ${title}` } : { role: 'group', 'aria-label': heading.text };
-  // W4: a question in the transcript is Claude Desktop's 480 px card, and the Overview card is its own width. U1b: at
+  // W4: a question in the transcript is Claude Desktop's 480 px card, and a status's card is its own width. U1b: at
   // the transcript's end the end's frame is its box.
   const questionCard = placement === 'inline' && region !== 'end' && request?.kind === 'question.requested' ? 'max-w-[480px] rounded-lg border border-border bg-bg-raised p-3' : '';
   return (

@@ -57,7 +57,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
       card={(drawn) => <SessionHoverCard record={record}>{drawn}</SessionHoverCard>}
     >
       {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label={goneFolder(record) === null ? 'Worktree' : GONE.rowMark} className={`shrink-0 text-ui-sm text-fg-faint ${goneFolder(record) === null ? '' : 'line-through'}`}>⎇</span>}
-      {nested && (
+      {nested && row.inTeam === undefined && (
         <span aria-hidden data-testid="row-nested" className="shrink-0 text-ui text-fg-faint">
           ↳
         </span>

@@ -1,6 +1,6 @@
 // A local terminal session's requests as attention items (P5 O9 M6, docs/doperpowers/plans/2026-10-28-p5-o9-lane-a.md,
 // "The item"): the fourth list beside the broker's, the derived and the owner channel's in main's attention service, so
-// Needs you, the sidebar glyph, the Overview card, the hover preview and the dock badge show them as they show a MAWS
+// Needs you, the sidebar glyph, the Fleet page, the hover preview and the dock badge show them as they show a MAWS
 // session's. One item per pending `raised` of a live bridge, of the kind the bridge's own rule names (`requestKind`:
 // `AskUserQuestion` or an async question is a question, `ExitPlanMode` a plan, any other tool a permission); it leaves at
 // its `settled`, and all of a session's leave when its state stream ends without a fresh snapshot within 5 s, when its

@@ -323,7 +323,7 @@ export async function discardChat(appSessionId: AppSessionId): Promise<boolean> 
 }
 
 // Wait for React to replace the tab and its content, a split that collapsed or another space's included. The restore only
-// places the focus the close let fall: focus that another surface took within that frame (the Overview opened at once, a
+// places the focus the close let fall: focus that another surface took within that frame (a page opened at once, a
 // dialog, a click elsewhere) stays there (P3-F, tracker rows 200 and 264).
 function returnKeyboard(place: PlaceName, pane: 0 | 1): void {
   requestAnimationFrame(() => {

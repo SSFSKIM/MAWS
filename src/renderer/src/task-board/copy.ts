@@ -8,7 +8,7 @@ const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
 export const BOARD_WORDS = {
   open: 'Open', // K2: the list's first tab, with the count of open tasks
   closed: 'Closed', // K2
-  choose: 'Select a task to read it', // the card's place with none chosen, as the Overview says it of a session
+  choose: 'Select a task to read it', // the card's place with none chosen
   tabs: 'Tasks', // own: the tab list's accessible name
   classes: { blocking: 'Blocking', needed: 'Needed', optional: 'Optional' }, // K3, K7
   updated: 'Updated', // K4, K7, K11
@@ -113,6 +113,10 @@ export const BOARD_WORDS = {
   shownOf: (shown: number, total: number) => `${shown} of ${total} shown`, // own (K24)
   blockingHidden: (count: number) => `${count} blocking hidden`, // own (K24)
   showAll: 'Show all', // own (K24, K25)
+  sortBy: 'Sort', // the same menu's
+  task: 'Task', // the popup's accessible name until the task is read
+  viewMenu: 'Filter and sort', // the Fleet page's: the filters and the sort behind one press
+  comments: (count: number) => `${count} ${count === 1 ? 'comment' : 'comments'}`, // the Fleet page's rows
   noMatch: 'No task matches.', // own (K25)
   updatedAge: (age: string) => `updated ${age}`, // K22: a row's first line, once its task changed after it was created
   updatedBadge: (age: string) => `Updated ${age}`, // own (K22): "Updated" (K11) carrying the age

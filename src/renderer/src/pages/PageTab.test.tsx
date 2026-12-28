@@ -7,9 +7,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { InboxPage } from '../inbox/InboxPage';
-import { InboxRow } from '../inbox/InboxRow';
-import { useInboxLeft } from '../inbox/left';
+import { FleetPage } from '../fleet-page/FleetPage';
+import { FleetRow } from '../fleet-page/FleetRow';
+import { useFleetLeft } from '../fleet-page/left';
 import { enabledActions, runAction } from '../keymap/actions-runtime';
 import { AddTabMenu } from '../main/AddTabMenu';
 import { panelHost, registerPanelTool, resetPanelHost } from '../panel/host';
@@ -41,7 +41,7 @@ beforeEach(() => {
   for (const tool of pageTools) registerPanelTool(tool);
   window.maws = fakeClient({}).client as unknown as PreloadBridge;
   board(task(1), task(2));
-  useInboxLeft.setState({ project: null, kind: 'tasks', projects: false });
+  useFleetLeft.setState({ ...useFleetLeft.getInitialState(), part: 'tasks' }, true);
 });
 afterEach(() => {
   cleanup();
@@ -51,8 +51,8 @@ afterEach(() => {
 describe('the ways in', () => {
   it('a press on the sidebar’s row opens the page, ⌘-click, a middle click and its menu a tab at the right of the session in front', async () => {
     const user = userEvent.setup();
-    render(<InboxRow />);
-    const row = screen.getByRole('button', { name: /^Inbox/ });
+    render(<FleetRow />);
+    const row = screen.getByRole('button', { name: /^Fleet/ });
     await user.click(row);
     expect([layout().destination, boards(A)]).toEqual([{ kind: 'taskBoard', task: null }, []]);
     fireEvent.click(row, { metaKey: true });
@@ -83,14 +83,14 @@ describe('the ways in', () => {
     find('Task 1');
     tab.unmount();
     act(() => layout().openDestination({ kind: 'taskBoard', task: null }));
-    const page = render(<><InboxPage task={null} /><PageAsTab destination={layout().destination!} /></>);
+    const page = render(<><FleetPage task={null} /><PageAsTab destination={layout().destination!} /></>);
     find('Task 2');
     fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }));
     page.unmount();
     render(<Tab />);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('Task 2');
     cleanup();
-    render(<InboxPage task={null} />);
+    render(<FleetPage task={null} />);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'the page starts again').toBe('');
   });
 
@@ -98,10 +98,10 @@ describe('the ways in', () => {
     const user = userEvent.setup();
     render(<AddTabMenu place="main" pane={0} />);
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Inbox' }));
+    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Fleet' }));
     expect(placeOfTab(layout(), A, boards(A)[0]!.id)).toBe('main');
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    expect(screen.queryByRole('menuitem', { name: 'Inbox' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Fleet' })).toBeNull();
   });
 
   it('the palette’s row is there while a session is in front', () => {
@@ -116,9 +116,9 @@ describe('the ways in', () => {
 
   it('with no session in front there is none, and ⌘-click opens the page', () => {
     useLayout.setState({ shown: null });
-    render(<><InboxRow /><PageAsTab destination={{ kind: 'taskBoard', task: null }} /></>);
+    render(<><FleetRow /><PageAsTab destination={{ kind: 'taskBoard', task: null }} /></>);
     expect(screen.queryByRole('button', { name: 'Open as a tab' })).toBeNull();
-    const row = screen.getByRole('button', { name: /^Inbox/ });
+    const row = screen.getByRole('button', { name: /^Fleet/ });
     fireEvent.contextMenu(row);
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(row, { metaKey: true });
@@ -143,14 +143,14 @@ describe('the tab', () => {
     open('taskBoard');
     expect(paramsOf(B)).toEqual({ at: { kind: 'taskBoard', task: null } });
     at('t1');
-    press('All tasks');
+    press('Close');
     at(null);
   });
 
   it('goes back by Esc, the keyboard with it', () => {
     open('taskBoard', { at: { kind: 'taskBoard', task: 't2' } });
     render(<Tab />);
-    expect(document.activeElement).toBe(document.querySelector('[data-page-tab]'));
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     at(null);
     expect(document.querySelector('[data-page-tab]')!.contains(document.activeElement)).toBe(true);
@@ -184,7 +184,7 @@ describe('the tab', () => {
     expect(document.querySelectorAll('[data-task-row]')).toHaveLength(1);
     act(() => layout().openDestination({ kind: 'taskBoard', task: null }));
     expect(document.querySelector('[data-page-tab]')).toBeNull();
-    render(<InboxPage task={null} />);
+    render(<FleetPage task={null} />);
     expect(document.querySelectorAll('[data-task-row]'), 'the page has its own search').toHaveLength(2);
   });
 });

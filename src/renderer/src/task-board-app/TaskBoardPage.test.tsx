@@ -2,7 +2,7 @@
 // the window's store and the window's host, with a client the test answers. The page at the task the layout's page
 // carries, a choice that opens the page at another and keeps it mounted, the wake's box as the board's state says, and no
 // new act on a card read before the link to this machine's daemon last came back.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
@@ -12,6 +12,7 @@ import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { useFleetLeft } from '../fleet-page/left';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
@@ -72,13 +73,45 @@ async function opened(task: string | null, state: BoardState = ON(), board: Boar
 describe('the board’s page', () => {
   it('draws the snapshot; a row chosen opens the page at its task, the page kept mounted, and writes nothing', async () => {
     await opened(null, ON(), { ok: true, board: PIN_LIST, defers: true });
-    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't6', 't3']); // t4, the pin's deferred task, is Later's (B8's M3); t6, B10's, needed and undated after t2
+    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't6', 't3', 't2']); // under each session that asked, t2's another; t4, the pin's deferred task, is Later's (B8's M3)
     const board = document.querySelector('[data-task-board]');
     act(() => fireEvent.click(document.querySelector('[data-task-row="t2"] a, [data-task-row="t2"] button')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't2' });
     expect(document.querySelector('[data-task-board]'), 'the same page').toBe(board);
     expect(card('t2')).not.toBeNull();
     expect(fake.invoked('taskBoard.act'), 't2 reads no Updated: nothing to mark seen').toEqual([]);
+  });
+
+  it('a card opened from elsewhere is put away to the tasks with the keyboard on its row, and what was typed in it is there again', async () => {
+    useFleetLeft.setState({ part: 'fleet' });
+    await opened('t2');
+    const field = () => within(screen.getByRole('dialog')).getByRole('textbox') as HTMLTextAreaElement;
+    act(() => {
+      field().focus();
+      fireEvent.change(field(), { target: { value: 'half a thought' } });
+    });
+    act(() => void fireEvent.keyDown(field(), { key: 'Escape' }));
+    await waitFor(() => expect(document.activeElement, 'an Esc in the field leaves it').not.toBe(field()));
+    expect(card('t2')).not.toBeNull();
+    act(() => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    expect(card('t2')).toBeNull();
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
+    expect(useFleetLeft.getState().part).toBe('tasks');
+    await waitFor(() => expect(document.activeElement?.closest('[data-task-row]')?.getAttribute('data-task-row')).toBe('t2'));
+    act(() => fireEvent.click(document.activeElement!));
+    expect(field().value).toBe('half a thought');
+  });
+
+  it('puts the card away once its Done was applied, and leaves it where it was not', async () => {
+    await opened('t1');
+    const answered = (n: number, verdict: string) => answer('taskBoard.act', { ok: true, verdicts: [{ v: 1, key: lineOf(fake, n).key, act: 'done', verdict, task: 't1', revision: 3, state: verdict === 'applied' ? 'done' : 'open', outcome: 't1.1', told: 'now' }] });
+    act(() => fireEvent.click(press('Done')));
+    await answered(0, 'stale');
+    expect(card('t1')!.querySelector('[data-task-stale]')).not.toBeNull();
+    act(() => fireEvent.click(press('Done')));
+    await answered(1, 'applied');
+    expect(card('t1')).toBeNull();
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
   });
 
   // perf-under-load M7, review round 2 (board 951): the page subscribes to each value apart, so the wake bit moving alone
@@ -210,6 +243,7 @@ describe('the board’s page and the person’s files', () => {
 // no record here opens an absolute path alone, for the one the main area shows, and with none this machine's latest
 // session; a relative path is then refused, never resolved against an unrelated session's folder.
 describe('a card’s path link (B7c)', () => {
+  const here = (id: string) => addressOf(TEST_MACHINE, id as AppSessionId); // the window holds this machine's sessions by their address
   const ASKED_BY = pinTask().askers[0]!.session;
   const HELPER = '5eed0000-0000-4000-8000-0000000000b2';
   const BODY = 'See [a](/abs/x.md), [b](/abs/x.png#L3), [c](rel/x.md) and ![d](shots/d.png).';
@@ -233,8 +267,8 @@ describe('a card’s path link (B7c)', () => {
   }
 
   it('hands the registered openFile the path, its line and the asker’s session; a comment’s link, its author’s', async () => {
-    const asker = addressOf(TEST_MACHINE, 'asker' as AppSessionId); // the window holds this machine's sessions by their address
-    sessions(record('other', { engineSessionId: 'eng-other' as SessionId }), record(asker, { engineSessionId: ASKED_BY as SessionId }), record('helper', { engineSessionId: HELPER as SessionId }));
+    const asker = here('asker');
+    sessions(record(here('other'), { engineSessionId: 'eng-other' as SessionId }), record(asker, { engineSessionId: ASKED_BY as SessionId }), record(here('helper'), { engineSessionId: HELPER as SessionId }));
     await openedAt(BODY, [COMMENT]);
     pressBody();
     press('[data-task-event="agent"] [data-chip="path"][data-path="notes/e.md"]');
@@ -243,30 +277,38 @@ describe('a card’s path link (B7c)', () => {
       ['/abs/x.png', 3, asker, BESIDE],
       ['rel/x.md', undefined, asker, BESIDE],
       ['shots/d.png', undefined, asker, BESIDE],
-      ['notes/e.md', undefined, 'helper', BESIDE],
+      ['notes/e.md', undefined, here('helper'), BESIDE],
     ]);
   });
 
+  it('calls a session sminos has no alias for what the window calls it, in the card as over its row', async () => {
+    sessions(record(addressOf(TEST_MACHINE, 'asker' as AppSessionId), { engineSessionId: ASKED_BY as SessionId, title: { text: 'Harbour lights', source: 'user' } }), record(addressOf(TEST_MACHINE, 'helper' as AppSessionId), { engineSessionId: HELPER as SessionId, title: { text: 'Tide tables', source: 'user' } }));
+    await openedAt(BODY, [{ ...COMMENT, by: { ...COMMENT.by, alias: null } }]);
+    expect(card('t1')!.querySelector('[data-task-asker]')!.textContent).toContain('Harbour lights');
+    expect(card('t1')!.textContent).toContain('Tide tables');
+    expect(card('t1')!.textContent).not.toContain(BOARD_WORDS.session(ASKED_BY));
+  });
+
   it('takes the session that went on from the asker’s, and none of another machine’s', async () => {
-    sessions(record(`${'r'.repeat(22)}/remote` as AppSessionId, { engineSessionId: ASKED_BY as SessionId }), record('later', { engineSessionId: 'eng-later' as SessionId, continuedFrom: [ASKED_BY as SessionId] }));
+    sessions(record(`${'r'.repeat(22)}/remote` as AppSessionId, { engineSessionId: ASKED_BY as SessionId }), record(here('later'), { engineSessionId: 'eng-later' as SessionId, continuedFrom: [ASKED_BY as SessionId] }));
     await openedAt(BODY);
     pressBody();
-    expect(openFile.mock.calls.map((call) => call[2])).toEqual(['later', 'later', 'later', 'later']);
+    expect(openFile.mock.calls.map((call) => call[2])).toEqual(Array(4).fill(here('later')));
   });
 
   it('falls back, where no session of this machine is the writer’s, for an absolute path alone: to the one the main area shows, and with none to the latest', async () => {
-    sessions(record('older', { engineSessionId: 'eng-older' as SessionId, updatedAt: '2026-11-01T10:00:00.000Z' }), record('latest', { engineSessionId: 'eng-latest' as SessionId, updatedAt: '2026-11-20T10:00:00.000Z' }), record('gone', { engineSessionId: 'eng-gone' as SessionId, archived: true, updatedAt: '2026-11-30T10:00:00.000Z' }));
+    sessions(record(here('older'), { engineSessionId: 'eng-older' as SessionId, updatedAt: '2026-11-01T10:00:00.000Z' }), record(here('latest'), { engineSessionId: 'eng-latest' as SessionId, updatedAt: '2026-11-20T10:00:00.000Z' }), record(here('gone'), { engineSessionId: 'eng-gone' as SessionId, archived: true, updatedAt: '2026-11-30T10:00:00.000Z' }));
     await openedAt(BODY);
     press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
-    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, 'latest', BESIDE]]);
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: 'older' as AppSessionId }));
+    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, here('latest'), BESIDE]]);
+    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: here('older') }));
     act(() => openTaskBoard('t1'));
     press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
-    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, 'older', BESIDE]);
+    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, here('older'), BESIDE]);
   });
 
   it('refuses a relative path where no session of this machine is the writer’s, its title saying so, and draws it open once the writer’s session arrives', async () => {
-    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }));
+    sessions(record(here('latest'), { engineSessionId: 'eng-latest' as SessionId }));
     await openedAt(BODY);
     for (const name of ['c', 'd']) {
       const link = within(card('t1')!.querySelector('[data-task-markdown]')!).getByText(name).closest('[data-link-refused]')!;
@@ -275,8 +317,8 @@ describe('a card’s path link (B7c)', () => {
     }
     expect(card('t1')!.querySelector('[data-chip="path"][data-path="rel/x.md"]')).toBeNull();
     expect(openFile).not.toHaveBeenCalled(); // never against an unrelated session's folder
-    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }), record('asker', { engineSessionId: ASKED_BY as SessionId }));
+    sessions(record(here('latest'), { engineSessionId: 'eng-latest' as SessionId }), record(here('asker'), { engineSessionId: ASKED_BY as SessionId }));
     press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]');
-    expect(openFile.mock.calls).toEqual([['rel/x.md', undefined, 'asker', BESIDE]]);
+    expect(openFile.mock.calls).toEqual([['rel/x.md', undefined, here('asker'), BESIDE]]);
   });
 });

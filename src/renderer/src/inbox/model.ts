@@ -1,6 +1,6 @@
-// What the Inbox holds and how it is ordered, filed and counted (docs/doperpowers/specs/2026-12-25-inbox-design.md). Pure:
-// the sidebar's row, the page's projects, its kinds and its list all read the one array `waitingItems` makes, so what one
-// counts the others show.
+// What waits for the person and what was said to them, and how it is ordered, filed and counted
+// (docs/doperpowers/specs/2026-12-25-inbox-design.md). Pure: the sidebar's row and each part of the Fleet page read the one
+// array `waitingFrom` makes, so what one counts the others show.
 //
 // Filing has one answer. A session's project is the app's (its record's checkout, or its listing's); a message and a task
 // name sminos's, which is looked up among the same projects. What no project here answers for goes by the session that said
@@ -17,7 +17,7 @@ import type { AttentionTone } from '@shared/attention/headings';
 import { projectIdOf, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { CHATS, type GroupKey } from '../triage/places';
 
-/** A project of the Inbox: the app's own row, or a project only sminos has a name for. */
+/** A project as these are filed: the app's own row, or a project only sminos has a name for. */
 export type InboxProject = GroupKey | `sminos:${string}`;
 export const NO_PROJECT = CHATS;
 
@@ -40,14 +40,12 @@ export interface StoppedItem extends Item { kind: 'stopped'; session: AppSession
  * the line of a stopped session. */
 export interface AskItem extends Omit<StoppedItem, 'kind'> { kind: 'ask'; asked: AttentionItem; asks: QuestionsAsked | null }
 export type QuestionsAsked = Extract<SessionEvent, { kind: 'question.requested' }>;
-/** `session`: the one that asked, where the app has it. */
-export interface TaskItem extends Item { kind: 'task'; session: AppSessionId | null; task: BoardTask | null; stub: BoardStub | null; key: string; title: string; asker: string | null; blocking: boolean }
+/** `session`: the one that asked, where the app has it. `mark`: all there is of a task on a Mac whose tasks are not here, what it marks the session it stops with. */
+export interface TaskItem extends Item { kind: 'task'; session: AppSessionId | null; task: BoardTask | null; stub: BoardStub | null; mark: AttentionItem | null; key: string; title: string; asker: string | null; blocking: boolean }
 export type WaitingItem = QuestionsItem | StoppedItem | AskItem | TaskItem;
 
-/** The list's kinds. A session stopped at a request asks the person something, so it stands with the questions. */
-export type Kind = 'all' | 'messages' | 'questions' | 'tasks';
-export const KINDS: readonly Kind[] = ['all', 'messages', 'questions', 'tasks'];
-export const kindOf = (item: WaitingItem): Exclude<Kind, 'all' | 'messages'> => (item.kind === 'task' ? 'tasks' : 'questions');
+/** A session stopped at a request asks the person something, so it stands with the questions. */
+export const kindOf = (item: WaitingItem): 'questions' | 'tasks' => (item.kind === 'task' ? 'tasks' : 'questions');
 
 const holdsNothing = (item: WaitingItem): boolean => item.kind === 'task' && !item.blocking;
 const rank = (item: WaitingItem): number => (item.kind !== 'task' ? 1 : item.blocking ? 0 : 2);
@@ -94,82 +92,30 @@ export function filerOf(index: OrgIndex): Filer {
   return { ofRow, ofSminos, knows: (id) => bySminos.has(id), ofPlace: ({ id, name, folder }) => (folder === null ? ofSminos(id, name) : ofRow(rows.get(folder))) };
 }
 
-// ---- the projects at the left -----------------------------------------------------------------------------------------
+// ---- the projects of the messages -------------------------------------------------------------------------------------
 
 export interface ProjectRow {
   key: InboxProject;
   ids: readonly string[]; // the places whose messages are filed here
-  given: string | null; // the name its messages or tasks came with, for a project the app has none for
-  waiting: number;
-  unread: number;
-  lastAt: number | null; // its last message; null: it has none
-  stamp: string; // moves with its messages
+  given: string | null; // the name its messages came with, for a project the app has none for
+  unread: number; // of the leads and of the sessions in no team
+  inside: number; // of members of teams
+  lastAt: number; // its last message
 }
 
-/** Each project with something in it: those with something waiting or unread first, each the last spoken first. */
-export function projectRows(items: readonly WaitingItem[], told: readonly InboxPlace[], { ofPlace }: Filer): ProjectRow[] {
+/** Each project the sessions spoke in: those with something unread to the person first, each the last spoken first. `inside`: how many of a place's unread are members'. */
+export function projectRows(told: readonly InboxPlace[], { ofPlace }: Pick<Filer, 'ofPlace'>, inside: ReadonlyMap<string, number>): ProjectRow[] {
   const rows = new Map<InboxProject, ProjectRow & { ids: string[] }>();
-  const rowOf = (key: InboxProject) => {
-    let row = rows.get(key);
-    if (row === undefined) rows.set(key, (row = { key, ids: [], given: null, waiting: 0, unread: 0, lastAt: null, stamp: '' }));
-    return row;
-  };
   for (const each of told) {
-    const { id, name, unread, lastAt, stamp } = each;
-    const row = rowOf(ofPlace(each));
-    row.ids.push(id);
-    row.given ??= name;
-    row.unread += unread;
-    row.lastAt = Math.max(row.lastAt ?? 0, Date.parse(lastAt));
-    row.stamp += `${stamp}\n`;
+    const key = ofPlace(each);
+    const members = Math.min(each.unread, inside.get(each.id) ?? 0);
+    let row = rows.get(key);
+    if (row === undefined) rows.set(key, (row = { key, ids: [], given: null, unread: 0, inside: 0, lastAt: 0 }));
+    row.ids.push(each.id);
+    row.given ??= each.name;
+    row.unread += each.unread - members;
+    row.inside += members;
+    row.lastAt = Math.max(row.lastAt, Date.parse(each.lastAt));
   }
-  for (const item of items) {
-    const row = rowOf(item.project);
-    row.waiting += item.count;
-    if (item.kind === 'task') row.given ??= item.task?.project_name ?? null;
-  }
-  const since = new Map<InboxProject, number>();
-  for (const item of items) since.set(item.project, Math.max(since.get(item.project) ?? 0, item.since));
-  const last = (row: ProjectRow) => row.lastAt ?? since.get(row.key) ?? 0;
-  const owes = (row: ProjectRow) => row.waiting + row.unread > 0;
-  return [...rows.values()].sort((a, b) => Number(owes(b)) - Number(owes(a)) || last(b) - last(a) || (a.key < b.key ? -1 : 1));
-}
-
-// ---- the list under the person's eyes -----------------------------------------------------------------------------------
-
-/** An item as the list draws it: `settled`, it waits no more, and stands where it was until it is out of sight. */
-export interface Standing { item: WaitingItem; settled: boolean }
-
-/**
- * The list after a change. Nothing already there moves: what waits no more keeps its place while it is in sight (`seen`),
- * and what has come takes its place by the order, but never above what the person is typing in (`typing`).
- */
-export function stand(before: readonly Standing[], now: readonly WaitingItem[], { seen, typing }: { seen: ReadonlySet<string>; typing: string | null }): Standing[] {
-  const waiting = new Map(now.map((item) => [item.id, item]));
-  const list = before.flatMap(({ item }): Standing[] => {
-    const as = waiting.get(item.id);
-    waiting.delete(item.id);
-    return as !== undefined ? [{ item: as, settled: false }] : seen.has(item.id) || typing === item.id ? [{ item, settled: true }] : [];
-  });
-  for (const item of [...waiting.values()].sort(byWait)) {
-    const typedAt = typing === null ? -1 : list.findIndex((entry) => entry.item.id === typing);
-    const at = list.findIndex((entry, i) => i > typedAt && byWait(item, entry.item) < 0);
-    list.splice(at === -1 ? list.length : at, 0, { item, settled: false });
-  }
-  return list;
-}
-
-const FIRST = 3;
-/**
- * How many of a list are drawn, the rest standing behind one line: of the tasks that hold nothing up, the first three and
- * every one already `drawn`, so that one which comes puts none out of sight. Never one alone behind the line.
- */
-export function foldAt(list: readonly Standing[], drawn: ReadonlySet<string>): number {
-  let tasks = 0;
-  let at = 0;
-  list.forEach(({ item }, i) => {
-    if (!holdsNothing(item) || drawn.has(item.id) || tasks < FIRST) at = i + 1;
-    if (holdsNothing(item)) tasks += 1;
-  });
-  return list.length - at < 2 ? list.length : at;
+  return [...rows.values()].sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0) || b.lastAt - a.lastAt || (a.key < b.key ? -1 : 1));
 }

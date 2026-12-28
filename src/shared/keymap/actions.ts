@@ -48,10 +48,10 @@ export const ACTIONS = {
   'transcript.find':           { title: 'Find in session…',        chord: 'Cmd+F',        sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
   'transcript.findNext':       { title: 'Find next',               chord: 'Cmd+G',        sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
   'transcript.findPrevious':   { title: 'Find previous',           chord: 'Cmd+Shift+G',  sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
-  // View, in its order (U6a; l7-shell-07): Overview, Artifacts, Tabs ▸, Project channel (U11a), the panes, the regions,
+  // View, in its order (U6a; l7-shell-07): Fleet, Artifacts, Tabs ▸, Project channel (U11a), the panes, the regions,
   // the side surfaces and More surfaces ▸, the moves between them, then Comments ▸, Appearance ▸ and Usage (accounts.open,
   // in C11's block below)
-  'tab.overview':         { title: 'Overview',                    chord: 'Cmd+0',        sink: 'menu', menu: 'view', scope: 'app' },
+  'tab.overview':         { title: 'Fleet',                       chord: 'Cmd+0',        sink: 'menu', menu: 'view', scope: 'app' },   // the page; the id is the one stored key bindings and an older build know
   'artifacts.open':       { title: 'Artifacts',                   chord: null,           sink: 'menu', menu: 'view', scope: 'app' },   // P3-G (§D5): opens or activates the Artifacts tab, as the sidebar's row does
   'tab.select':           { title: 'Select tab 1–9',              chord: 'Cmd+1',        sink: 'menu', menu: 'view', submenu: 'Tabs', scope: 'app' },   // the menu expands this to nine items Cmd+1 … Cmd+9 with arg 1..9
   // Session tabs (2026-12-22): the sessions shown lately, the last one first (`keymap/RecentSwitcher.tsx`); the ids are the ones an
@@ -95,7 +95,7 @@ export const ACTIONS = {
   'artifact.moveToTab':      { title: 'Move tab to main space',              chord: null,           sink: 'menu', menu: 'view', scope: 'app' },
   // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, Interfaces §A; l7-shell-08): the whole
   // window larger and smaller in the in-app browser's steps, and back to 100 % (`stores/zoom.ts`); each registered while it
-  // can change the factor. Rows, not menu roles: ⌘0 is the Overview. A group of their own; no rebinding while build F may
+  // can change the factor. Rows, not menu roles: ⌘0 is Fleet. A group of their own; no rebinding while build F may
   // run (`isRebindable`)
   'zoom.in':    { title: 'Zoom In',     chord: 'Cmd+=', sink: 'menu', menu: 'view', scope: 'app' },
   'zoom.out':   { title: 'Zoom Out',    chord: 'Cmd+-', sink: 'menu', menu: 'view', scope: 'app' },
@@ -212,7 +212,7 @@ export const ACTIONS = {
   // P3-G (§D4.4): Mark up over the selected panel tab's surface, as the panel header's button does; unbound by default
   'markup.start':            { title: 'Mark up',                  chord: null,           sink: 'renderer', menu: null, scope: 'app' },
   // The sidebar's pages as tabs of the session in front (`pages/ways.tsx`), in the palette alone; each registered while there is one
-  'page.taskBoard':          { title: 'Open Inbox as a tab',         chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.taskBoard':          { title: 'Open Fleet as a tab',         chord: null,        sink: 'renderer', menu: null, scope: 'app' },
   'page.projects':           { title: 'Open Projects as a tab',      chord: null,        sink: 'renderer', menu: null, scope: 'app' },
   'page.pulls':              { title: 'Open Pull requests as a tab', chord: null,        sink: 'renderer', menu: null, scope: 'app' },
   'page.library':            { title: 'Open Artifacts as a tab',     chord: null,        sink: 'renderer', menu: null, scope: 'app' },

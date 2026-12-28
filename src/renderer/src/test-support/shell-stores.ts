@@ -18,6 +18,7 @@ import { EMPTY_REGISTRY } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
 import { useSidebarView } from '../sidebar/view';
 import { resetPlaces } from '../triage/places'; // the attention sidebar
+import { useFleet } from '../fleet-page/store'; // the Fleet page
 import { useShownHolds } from '../triage/shown';
 import { useTriage } from '../triage/store';
 import { TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';
@@ -91,9 +92,10 @@ export function resetShellStores(): void {
   useShellView.setState({ sidebarOverlay: false, cardsOverlay: false, cardsFolded: false, cardsOver: null });
   projectReveal.setState({ pending: null });
   fillStores({ projects: [], sessions: [], digests: [], engine: [], attention: [], timeline: [] }, { loaded: false });
-  useSessions.setState({ indexing: null, reconnecting: false, listed: new Map(), listedMachines: new Set(), members: new Map(), member: null, turnsSeen: new Map(), acted: new Map() }); // P5 O8 M2, M5: no other machine's rows; P5 O7 M10: no turns seen; UX wave U7 (ticket 407): no refused read; the UX wave, U9: nothing this window did
+  useSessions.setState({ reconnecting: false, listed: new Map(), listedMachines: new Set(), members: new Map(), member: null, turnsSeen: new Map(), acted: new Map() }); // P5 O8 M2, M5: no other machine's rows; P5 O7 M10: no turns seen; UX wave U7 (ticket 407): no refused read; the UX wave, U9: nothing this window did
   useTriage.setState({ loaded: true, unavailable: false, entries: new Map(), acting: new Map(), gone: new Set() }); // the attention sidebar: nothing done with any session
   useShownHolds.setState({ holds: new Map(), left: new Map() });
+  useFleet.setState(useFleet.getInitialState(), true); // no teams
   resetPlaces();
   useSidebarView.setState({ state: SIDEBAR_VIEW_DEFAULT });
   useSessions.getState().applyRegistry(EMPTY_REGISTRY, TEST_MACHINE); // the project registry's M11: signed out, no registry record
@@ -114,7 +116,6 @@ export function resetShellStores(): void {
     knownSession: () => true,
     dragging: null, // P4-B3
     hydrated: true,
-    overviewOpen: false,
     destination: null, // UX wave U7b: no page, no Settings dialog
     settings: null,
   });

@@ -38,7 +38,7 @@ export function snoozeChoices(now: number): SnoozeChoice[] {
   return [
     choice('In 1 hour', now + hour),
     choice('In 3 hours', now + 3 * hour),
-    choice('This evening', evening(now)),
+    ...(dayOf(evening(now)) === dayOf(now) ? [choice('This evening', evening(now))] : []), // past it, the next one is tomorrow's
     choice('Tomorrow', tomorrowMorning(now), formatClock(tomorrowMorning(now))),
     choice('Next week', nextWeek(now), formatWeekdayClock(nextWeek(now))),
   ];
@@ -56,6 +56,13 @@ export const TOLD = {
   snoozed: (title: string, until: number | null, now: number) => (until === null ? `“${title}” snoozed until you wake it` : `“${title}” snoozed until ${wakeWords(until, now)}`),
   completed: (title: string) => `“${title}” completed`,
   alreadyCompleted: (title: string) => `“${title}” is completed already`,
+  // `n` of its members; `stays`: the lead itself waits for the person
+  teamCompleted: (title: string, n: number, stays: boolean) => {
+    const members = n === 1 ? '1 session' : `${n} sessions`;
+    return stays ? `${members} of “${title}”’s team completed. “${title}” waits for you, so it stays.` : n === 0 ? `“${title}” completed` : `“${title}” and ${members} of its team completed`;
+  },
+  teamStays: (title: string) => `“${title}” waits for you, so it stays.`,
+  teamChanged: (title: string) => `Something in “${title}”’s team has changed since, so nothing was undone`,
   back: (title: string) => `“${title}” is back`,
   toWorking: (title: string) => `“${title}” moved to Working`,
   archived: (title: string) => `“${title}” archived`,

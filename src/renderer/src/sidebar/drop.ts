@@ -13,12 +13,17 @@ export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 // A session this window holds no record of: a heading takes it, and a pane or a tab strip, which open records, does not
 export const LISTED_DRAG_TYPE = 'application/x-maws-listed-session';
 
+// The engine session its row is drawn with as it is picked up, where one is: a change of its channels is for that one alone
+export const ENGINE_DRAG_TYPE = 'application/x-maws-engine-session';
+export const carryEngine = (event: DragEvent, id: AppSessionId): void => event.dataTransfer.setData(ENGINE_DRAG_TYPE, useSessions.getState().records.get(id)?.engineSessionId ?? '');
+
 export type DropPlace = Exclude<Place, 'none'>;
 
 /** What a session's row carries, in any list: a heading takes it, and a pane where this window holds its record. */
 export function carrySession(event: DragEvent, id: AppSessionId): void {
   const held = useSessions.getState().records.has(id);
   event.dataTransfer.setData(held ? SESSION_DRAG_TYPE : LISTED_DRAG_TYPE, id);
+  carryEngine(event, id);
   event.dataTransfer.effectAllowed = held ? 'copyMove' : 'move';
 }
 

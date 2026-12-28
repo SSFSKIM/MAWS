@@ -27,7 +27,6 @@ import { FAKE_SMINOS_BOARD, heardCalls, seedStore, stageStep, storeOf } from '..
 import { holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, linkRecordOf, media, storeWithFiles } from '../test/support/task-board-files';
 import { linkPoint, REPORT } from '../test/support/task-board-html';
 import { AGAIN_PATH, AGAIN_SENT, reportingPreview, reportingQuestion } from '../test/support/sheet-html';
-import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts';
 import { httpServer, httpsServer } from '../apps/sheet-page/e2e/sealed-frame';
 import { framePlacement, trustedNameHook } from './support/sealed-frame-app';
@@ -719,36 +718,41 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
       task: (id: string) => (JSON.parse(readFileSync(state, 'utf8')) as { tasks: Record<string, { state: string }> }).tasks[id]!,
     };
   };
-  const inboxRow = (page: Page) => sidebarOf(page).locator('[data-inbox-row]');
+  const fleetRow = (page: Page) => sidebarOf(page).locator('[data-fleet-row]');
   const kindButton = (on: Locator, name: string) => on.getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) });
   const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
   const taskRow = (page: Page, id: string) => boardPage(page).locator(`[data-task-row="${id}"]`);
-  const taskCard = (page: Page, id: string) => boardPage(page).locator(`[data-task-card="${id}"]`);
+  // A task's card stands over the window, in a popup of its own, whichever place its list is in
+  const taskPopup = (page: Page) => page.locator('[data-task-popup]');
+  const taskCard = (page: Page, id: string) => taskPopup(page).locator(`[data-task-card="${id}"]`);
+  const putAway = async (page: Page) => {
+    await page.locator('[data-task-popup-close]').click();
+    await expect(taskPopup(page)).toHaveCount(0);
+  };
   const boardRowIds = (page: Page) => boardPage(page).locator('[data-task-row]').evaluateAll((all) => all.map((entry) => entry.getAttribute('data-task-row')));
   const lineOf = (call: { stdin: string }) => JSON.parse(call.stdin.split('\n').filter((line) => line !== '')[0]!) as Record<string, unknown>;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-  // Every window at a size: wide enough that the page, beside the sidebar, lays the card beside the list (B2's K1: 900 px
-  // of the board's own width), or narrow, the list alone
+  // Every window at a size: with room for several of the page's columns, or for few
   const windowsAt = (c: Case, width: number) => c.maws.app.evaluate(({ BrowserWindow }, to) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(to, 900)), width);
   const wideWindows = (c: Case) => windowsAt(c, 1440);
   const narrowWindows = (c: Case) => windowsAt(c, 1000);
 
   async function openBoard(page: Page): Promise<void> {
-    await inboxRow(page).click();
+    await fleetRow(page).click();
     await expect(boardPage(page)).toBeVisible({ timeout: 10_000 });
-    await kindButton(boardPage(page), 'Tasks').click();
+    await kindButton(pageTitle(page), 'Tasks').click();
     await expect(boardPage(page).locator('[data-task-list]')).toBeVisible({ timeout: 15_000 });
   }
 
   // C.a, C.b, C.i: the case's session is the task's asker, so the stand-in's target is this session. What the spine holds is
   // read with `attention.list`; what the window draws, on the sidebar, the tab and the session's cards.
-  test('the Task Board: a blocking task on this session marks its row and tab, stands it under Needs attention and on the badge by the store alone; its waiting line shows the board at the task; the page under the Inbox’s row, its rows in order and every way out; a Done with a note is one line to the door, and the mark and the count go', async () => {
+  test('the Task Board: a blocking task on this session marks its row and tab, stands it under Needs attention and on the badge by the store alone; its waiting line shows the board at the task; the page under the Fleet row, its rows in order and every way out; a Done with a note is one line to the door, and the mark and the count go', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', side: 'after' }) });
     const { page, maws } = c;
     const board = boardOf(c);
-    const waits = inboxRow(page).locator('[data-inbox-waiting]');
+    const waits = fleetRow(page).locator('[data-fleet-waiting]');
     const boardItems = async () => value(await invoke(page, 'attention.list', undefined)).filter((entry) => entry.appSessionId === c.appId && entry.id.startsWith('board:')).map((entry) => entry.id);
     // the asker's row in the Attention view, or none: read there, and the Projects view back on screen
     const underNeedsAttention = async (count: 0 | 1) => {
@@ -783,17 +787,17 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(page, 'board:t1')}"]`).click();
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
 
-    // Back, Esc and a tab's choice each close it, as they close Projects
+    // Esc puts the card away; Back and Esc then each close the page, as they close Projects
+    await page.keyboard.press('Escape');
+    await expect(taskPopup(page)).toHaveCount(0);
+    await expect(taskRow(page, 't1')).toBeVisible();
     await backToTabs(page);
-    await expect(inboxRow(page)).not.toHaveAttribute('aria-current', 'page');
+    await expect(fleetRow(page)).not.toHaveAttribute('aria-current', 'page');
     await openBoard(page);
-    await expect(pageTitle(page).getByRole('heading', { level: 1, name: 'Inbox', exact: true })).toBeVisible();
-    await expect(inboxRow(page)).toHaveAttribute('aria-current', 'page');
+    await expect(pageTitle(page).getByRole('heading', { level: 1, name: 'Fleet', exact: true })).toBeVisible();
+    await expect(fleetRow(page)).toHaveAttribute('aria-current', 'page');
     await expect.poll(() => boardRowIds(page)).toEqual(['t1', 't2']);
     await page.keyboard.press('Escape');
-    await expect(pageRegion(page)).toHaveCount(0);
-    await openBoard(page);
-    await row.click();
     await expect(pageRegion(page)).toHaveCount(0);
     expect(board.acts(), 'an address writes nothing (Q6)').toEqual([]);
 
@@ -803,13 +807,20 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await expect.poll(() => board.acts().map((call) => lineOf(call).act), { timeout: 10_000 }).toEqual(['seen']);
     await expect(taskRow(page, 't1')).not.toContainText('Updated', { timeout: 10_000 });
     board.stageOn('done-current', 't1');
-    await boardPage(page).getByLabel('Your note on t1', { exact: true }).fill('logged in with account B');
+    await taskCard(page, 't1').getByLabel('Your note on t1', { exact: true }).fill('logged in with account B');
     await taskCard(page, 't1').getByRole('button', { name: 'Done', exact: true }).click();
     await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
     expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
     expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't1', revision: 2, text: 'logged in with account B', wake: null });
-    await expect(taskCard(page, 't1').locator('[data-task-closing="done"]')).toContainText('Done by you', { timeout: 10_000 });
+    // taken by the door, the card is put away; the task is under Closed, its card saying who closed it
+    await expect(taskPopup(page)).toHaveCount(0, { timeout: 10_000 });
     expect(board.task('t1').state).toBe('done');
+    await expect(taskRow(page, 't1')).toHaveCount(0, { timeout: 10_000 });
+    await boardPage(page).getByRole('tab', { name: 'Closed', exact: true }).click();
+    await taskRow(page, 't1').getByRole('button').first().click({ timeout: 10_000 });
+    await expect(taskCard(page, 't1').locator('[data-task-closing="done"]')).toContainText('Done by you', { timeout: 10_000 });
+    await putAway(page);
+    await backToTabs(page);
     // the mark, the place under Needs attention and the counts go; t2, needed, marks nothing
     await expect(mark).toHaveCount(0, { timeout: 10_000 });
     await expect(waits).toHaveText('1', { timeout: 10_000 });
@@ -819,9 +830,9 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  // Layout, which only a drawn window shows: the board's toolbar at the list's 340 px (K19), and the sidebar's pages as tabs
+  // Layout, which only a drawn window shows: the Fleet page's tasks with long names, and the sidebar's pages as tabs
   // of a session (src/renderer/src/pages) at the right column's 420 px.
-  test('the pages where there is little room: the Task Board’s toolbar in its two rows at the list’s 340 px with long values chosen, on both tabs, wide and narrow; the board as a tab beside the chat at 420 px and in the main space at its own task; Projects, Pull requests, Artifacts and Customize each fit there too', async () => {
+  test('the pages where there is little room: the tasks with long names of a project and a tag chosen, on both tabs, wide and narrow; the board as a tab beside the chat at 420 px and in the main space, its card over either; Projects, Pull requests, Artifacts and Customize each fit there too', async () => {
     test.setTimeout(240_000);
     const LONG = { asker: '5eed0000-0000-4000-8000-0000000000a3', project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', targets: { [LONG.asker]: { state: 'running', project_name: LONG.project } } }) });
@@ -835,31 +846,31 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
       tasks.t3 = { ...t2, id: 't3', born: 3, title: 'Renew the harbour key', tags: [LONG.tag], askers: [{ ...(t2.askers as Record<string, unknown>[])[0], session: LONG.asker }] };
       tasks.t5 = { ...t2, id: 't5', born: 5, state: 'done', title: 'Closed task t5', tags: [], closed: { how: 'done', seq: 1, at: '2026-11-27T16:10:00.000Z', text: '' } };
     });
-    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(fleetRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
     const toolbar = boardPage(page).locator('[data-task-toolbar]');
     const choose = async (name: 'project' | 'tag' | 'sort', item: string) => {
-      await toolbar.locator(`[data-task-view="${name}"]`).click();
+      await toolbar.locator('[data-task-views]').click();
+      await page.locator(`[role="menu"] [data-task-view="${name}"]`).click();
       await page.getByRole('menuitemradio', { name: item, exact: true }).click();
       await expect(page.getByRole('menu')).toHaveCount(0);
     };
-    const inTwoRows = async (which: string) => expect(toolbarRowsProblems(await toolbar.evaluate(drawnToolbar)), `the toolbar’s two rows (K19), ${which}`).toEqual([]);
+    const inTheWindow = (which: string) => expect.poll(() => boardPage(page).locator('[data-task-list], [data-task-columns]').evaluateAll((all) => all.map((element) => Math.max(0, element.scrollWidth - element.clientWidth))), { message: `nothing off to the side, ${which}` }).toEqual([0, 0]);
     const listTab = (name: 'Open' | 'Closed') => boardPage(page).getByRole('tab', { name: new RegExp(`^${name}`) });
     await choose('project', LONG.project);
     await choose('tag', LONG.tag);
     await choose('sort', 'Recently updated');
     await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
-    await inTwoRows('Open, wide');
+    await inTheWindow('Open, wide');
     await listTab('Closed').click();
-    await expect(toolbar.locator('[data-task-view="sort"]')).toHaveText('Sort: Recently closed');
-    await inTwoRows('Closed, wide');
+    await expect(taskRow(page, 't5')).toBeVisible({ timeout: 10_000 });
+    await inTheWindow('Closed, wide');
     await narrowWindows(c);
-    await expect(boardPage(page).locator('[data-task-board]')).not.toHaveAttribute('data-task-board', 'wide', { timeout: 10_000 });
-    await inTwoRows('Closed, narrow');
+    await inTheWindow('Closed, narrow');
     await listTab('Open').click();
     await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
-    await inTwoRows('Open, narrow');
+    await inTheWindow('Open, narrow');
     await wideWindows(c);
     await boardPage(page).locator('[data-task-hidden]').getByRole('button', { name: 'Show all' }).click();
     await expect(taskRow(page, 't2')).toBeVisible();
@@ -871,7 +882,7 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     const fits = (kind: string, name: string) =>
       expect.poll(() => pageTab(kind).evaluate((element) => ({ drawn: (element as HTMLElement).innerText.trim() !== '', over: Math.max(0, element.scrollWidth - element.clientWidth) })), { timeout: 10_000, message: `${name} fits 420 px` }).toEqual({ drawn: true, over: 0 });
     await (await sidebarRow(page, { appSessionId: c.appId })).click();
-    await inboxRow(page).click({ button: 'right' });
+    await fleetRow(page).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Open as a tab', exact: true }).click();
     const board = pageTab('taskBoard');
     await expect(board).toBeVisible({ timeout: 15_000 });
@@ -885,20 +896,20 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await page.mouse.up();
     await expect.poll(async () => Math.abs((await width('taskBoard')) - 420), { message: 'about 420 px wide' }).toBeLessThan(12);
 
-    // one column: the task takes the list's place, with the way back over it
-    await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
-    await expect(board.locator('[data-task-card="t2"]')).toBeVisible({ timeout: 10_000 });
+    // one column; the task's card stands over the window, and the keyboard is back on its row
     await fits('taskBoard', 'the board');
-    await board.getByRole('button', { name: 'All tasks', exact: true }).click();
-    await expect(board.locator('[data-task-list]')).toBeVisible();
     await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
-    // in the main space, with room for the card beside the list, at the task it was left at; and back
-    const strip = page.getByRole('tab', { name: 'Inbox', exact: true });
+    await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(taskPopup(page)).toHaveCount(0);
+    await expect(board.locator('[data-task-row="t2"]').getByRole('button').first()).toBeFocused();
+    // in the main space, at the tasks as it was left, its card there too; and back
+    const strip = page.getByRole('tab', { name: 'Fleet', exact: true });
     await strip.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
-    await expect(board.locator('[data-task-board="wide"]')).toBeVisible({ timeout: 10_000 });
-    await expect(board.locator('[data-task-row="t2"]')).toBeVisible();
-    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await board.locator('[data-task-row="t2"]').getByRole('button').first().click({ timeout: 10_000 });
+    await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
+    await putAway(page);
     await strip.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
 
@@ -973,7 +984,7 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
         item.cancel();
       });
     });
-    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(fleetRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const card = taskCard(page, 't1');
@@ -986,7 +997,7 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
     await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
     await control.click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('dialog').filter({ hasNot: page.locator('[data-task-card]') }); // over the card's own popup
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
     await expect(dialog).not.toContainText('A line added after the copy.');
     await expect(dialog).toContainText(/Copied Dec [67], /);
@@ -1003,6 +1014,8 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await putAway(page);
     // a task another session asked: its relative link opens the copy on its own press, and no control stands beside it
     await taskRow(page, 't2').getByRole('button').first().click();
     const other = taskCard(page, 't2').locator('[data-task-markdown]');
@@ -1013,6 +1026,7 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await putAway(page);
     // last, t1's link's own press: the file itself, as it is now, in the transcript's viewer
     await taskRow(page, 't1').getByRole('button').first().click();
     await taskCard(page, 't1').locator('[data-task-markdown] [data-chip="path"][data-path="docs/report.md"]').click();

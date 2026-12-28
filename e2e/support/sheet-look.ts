@@ -176,14 +176,12 @@ export async function openLookSession(page: Page, appId: string): Promise<void> 
 
 /**
  * The row under Needs attention of a session whose waiting items are all sheet questions: its mark in the calm tone, info;
- * and so every mark that counts the same fact (L5, the composite's writer, 2026-11-27): its project row's waiting count
- * and the toolbar's Overview badge. The Attention view shows after it.
+ * and so the mark that counts the same fact (L5, the composite's writer, 2026-11-27): its project row's waiting count. The Attention view shows after it.
  */
 export async function calmRow(page: Page, appId: string): Promise<void> {
   await sidebarRow(page, { appSessionId: appId }); // its project, listed and open
   await page.mouse.move(LOOK_WINDOW.width - 2, LOOK_WINDOW.height - 2); // the row's buttons take the count's place under the pointer
   await calmCount(sidebarOf(page).locator('[data-kind="project"] [data-tone]'), 'the project row’s waiting count');
-  await calmCount(page.locator('[data-toolbar] [data-tone]'), 'the toolbar’s Overview badge');
   await calmMark((await sheetWaitingRow(page, appId)).getByRole('img', { name: 'Question waiting', exact: true }), 'the mark of its row under Needs attention');
 }
 async function calmCount(count: Locator, what: string): Promise<void> {

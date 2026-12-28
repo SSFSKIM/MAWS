@@ -1,7 +1,7 @@
 // What the holder notice offers for a session held elsewhere (C10 execution document, Actions and Attach; M5): a
 // background job with a known id attaches in a terminal tab (the engine's own `claude attach`), and any holder can be
 // forked into a copy MAWS runs (the engine allows a fork beside a `--bg` holder, and reads another holder's file as a
-// snapshot). Rendered by C5's `HolderNotice` in place of its placeholder button; never on the Overview card (§5.2).
+// snapshot). Rendered by C5's `HolderNotice` in place of its placeholder button.
 // Ticket 627: for a session on another machine over RL2, Take over is drawn disabled with the window's helper's sentence,
 // before any confirmation: that machine takes no `session.takeOver` from here; board ticket 815: greyed, it keeps Tab and
 // its sentence is its tip and its description.

@@ -83,14 +83,17 @@ test('who needs the person, from the transcripts, and the same counts on every s
       await placed(page, 'long-ago').toBe('snoozed');
       await expect(row(page, 'by-a-program'), 'a program’s session is in its project’s list alone').toHaveCount(0);
 
-      // Grid and list: orchard asks once and wrote twice; two work, the program's among them
+      // Grid and block: orchard asks once and wrote twice; two work, the program's among them
       await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
       const orchard = page.getByRole('button', { name: /^orchard,/ });
       await expect(orchard).toHaveAccessibleName(/3 need you/);
       await expect(page.getByRole('button', { name: /^harbour,/ })).toHaveAccessibleName(/3 need you/);
       await orchard.click();
-      const list = page.locator('[data-project-list]');
+      const list = page.locator('[data-block]');
+      await expect(list).toHaveCount(1);
       await expect(list.getByRole('grid', { name: 'Needs attention' }).getByRole('row')).toHaveCount(3);
+      const still = list.getByRole('button', { name: /^Show \d+ not running$/ });
+      if ((await still.count()) > 0) await still.click();
       await expect(list.getByRole('grid', { name: 'Working' }).getByRole('row')).toHaveCount(2);
 
       // A start that needs an answer opens its chat, which asks it and holds the words (no folder here is trusted yet)
@@ -103,12 +106,13 @@ test('who needs the person, from the transcripts, and the same counts on every s
       await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
       await orchard.click();
 
-      // Looking at a session beside the list reads nothing; opening it does, and it moves once another is shown
+      // Looking at a session's status reads nothing; opening it does, and it moves once another is shown
       await list.getByRole('grid', { name: 'Needs attention' }).getByRole('row', { name: /wrote-to-you/ }).click();
-      await expect(page.locator('[data-session-status] [data-unread]')).toContainText('Ready to try.');
+      await expect(page.locator('[data-fleet-status] [data-unread]')).toContainText('Ready to try.');
+      await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click(); // the page had folded it
       await placed(page, 'wrote-to-you').toBe('attention');
       await row(page, 'wrote-to-you').click();
-      await expect(page.locator('[data-project-list]')).toHaveCount(0);
+      await expect(page.locator('[data-block]')).toHaveCount(0);
       await placed(page, 'wrote-to-you').toBe('attention');
       await row(page, 'asks-first').click();
       await page.mouse.move(700, 400);

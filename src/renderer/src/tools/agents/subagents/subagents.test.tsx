@@ -958,7 +958,7 @@ describe('subagents tool', () => {
     expect(rowsOf('done')[0].line).toBe(REL.agoNarrow(1, 'minute'));
   });
 
-  it('a pinned tab passing through the Overview keeps its view and draft', async () => {
+  it('a pinned tab passing through no session keeps its view and draft', async () => {
     const { handle, rerender } = await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
     act(() => handle.setDraft('for A'));
     rerender(<Mounted state={handle} appSessionId={null} />);

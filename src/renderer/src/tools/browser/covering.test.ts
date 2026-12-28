@@ -1,12 +1,11 @@
 // E4a (Task 3.2): the window's cover as main is told it (Design §3 "Cover"): `browser.view.cover { covered: true }` when
 // the first layer that can overlap a pane opens, `false` when the last closes, and only while a pane is mounted. The
-// layers are the DOM's (cover.test.ts), the floating Overview while open, and the chrome's own address suggestions.
+// layers are the DOM's (cover.test.ts) and the chrome's own holds (its address suggestions, a page over the panes).
 import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { installFakeMain, ok } from '../../test-support/code';
-import { A, mainShowing, ref, resetPanelStores } from '../../test-support/panel'; // P3-F wave S (F6)
-import { floatPanel } from '../../shell/floating';
+import { A, resetPanelStores } from '../../test-support/panel';
 import { useLayout } from '../../stores/layout';
 import { useNotices } from '../../stores/notices';
 import { coverAcknowledged, coverPane, holdCover, resetCovering, sessionsOnScreen } from './covering';
@@ -21,7 +20,7 @@ const sent = () => main.callsOf('browser.view.cover').map((input) => input.cover
 beforeEach(() => {
   resetCovering();
   resetPanelStores();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main) });
   main = installFakeMain(() => ok());
 });
 afterEach(() => {
@@ -32,30 +31,6 @@ afterEach(() => {
 });
 
 describe('the window’s cover', () => {
-  // P3-G (the whole-branch review): the Overview lives over the main area, so it covers only while main is on screen.
-  // Floating or maximizing the panel puts main at 0 px with the Overview still open; the panel's page stays live (the
-  // owner's ruling for a Browser tab beside the card) and docking finds the Overview as it was, covering again.
-  it('the open Overview stops covering while the panel stands in main (floating or maximized)', async () => {
-    const pane = coverPane(() => RECT);
-    useLayout.setState({ ...showing(mainShowing(A)) }); // a session in front, for the card to draw (P3-F wave S, F6)
-    // UX2: floating requires a selected surface, not merely an uncollapsed empty panel.
-    useLayout.getState().setPanelTabs(A, { tabs: [ref('browser:aaaaaaaa')], activeTabId: 'browser:aaaaaaaa' });
-    useLayout.getState().showSurfaceTab(A, 'browser:aaaaaaaa'); // UX wave U8b: a write of refs shows nothing
-    useLayout.getState().setOverviewOpen(true);
-    floatPanel();
-    expect(useLayout.getState().regions.panel.floating).toBe(true);
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    expect(sent()).toEqual([true, false]);
-    useLayout.getState().setPanel({ floating: false });
-    expect(sent()).toEqual([true, false, true]);
-    useLayout.getState().setPanel({ maximized: true, collapsed: false });
-    expect(sent()).toEqual([true, false, true, false]);
-    useLayout.getState().setPanel({ collapsed: true }); // a collapsed panel leaves main on screen
-    expect(sent()).toEqual([true, false, true, false, true]);
-    await settle();
-    pane.release();
-  });
-
   // UX wave U7b (§N): behind a page no session's browser is on screen, so a line about the browser becomes a toast.
   it('sessionsOnScreen names none while a page is open, and the pane’s session again at Back', () => {
     const pane = coverPane(() => RECT, A);
@@ -93,15 +68,16 @@ describe('the window’s cover', () => {
   });
 
   it('with no pane mounted nothing is said; the last pane leaving under a layer lifts the cover', async () => {
-    useLayout.setState({ overviewOpen: true });
+    let release = holdCover();
     expect(sent()).toEqual([]);
     const pane = coverPane(() => RECT);
     expect(sent()).toEqual([true]); // a pane mounting under an open layer
     pane.release();
-    useLayout.setState({ overviewOpen: false });
-    useLayout.setState({ overviewOpen: true });
+    release();
+    release = holdCover();
     await settle();
     expect(sent()).toEqual([true, false]);
+    release();
   });
 
   // The DOM watch carried through to main (cover.test.ts pins the classifier itself). happy-dom lays nothing out, so a

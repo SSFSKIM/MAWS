@@ -1,6 +1,6 @@
 // The composer and card harness page (`#composer`; C7 execution document, M2 and Acceptance item 2): two panes, each
-// showing a session's waiting request in one X4 placement (`docked`: since UX wave U1b, its transcript's end; in a focusable article as C5's
-// Overview card holds it, in a hover card, inline), over the app's real stores and C5's real key dispatcher, with the
+// showing a session's waiting request in one X4 placement (`docked`: since UX wave U1b, its transcript's end; in a focusable article as a
+// session's status holds it, in a hover card, inline), over the app's real stores and C5's real key dispatcher, with the
 // engine behind them (C3's replay under MAWS_ENGINE_REPLAY=1). Main blocks navigation, so an end-to-end test cannot
 // change the query within a launch: it launches its replay through `window.maws` and tells the page what to show
 // through `window.__maws_cards`. `?session=<appSessionId>&placement=<placement>` sets pane 0 on load for manual use,
@@ -109,7 +109,7 @@ function mirrorLayout(panes: [HarnessPane, HarnessPane]) {
   const tabsOf = (pane: HarnessPane) =>
     pane !== null && 'composer' in pane
       ? { tabs: [{ id: `session:${pane.composer}`, kind: 'session' as const, appSessionId: pane.composer as AppSessionId, pinned: false }], activeTabId: `session:${pane.composer}` }
-      : { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' }; // W5: a tab of no session (the Overview is no tab)
+      : { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' }; // W5: a tab of no session
   useLayout.setState((s) => ({ main: { ...s.main, panes: [tabsOf(panes[0]), tabsOf(panes[1])] } }));
   // a replayed launch has no record and its intent is the stub's, so the real pane is told that it is an unstarted session
   for (const pane of panes) if (pane !== null && 'composer' in pane && pane.shell) useSessions.getState().addUnstarted(pane.composer as AppSessionId, { projectId: null, createdAt: '2026-09-28T00:00:00.000Z' });

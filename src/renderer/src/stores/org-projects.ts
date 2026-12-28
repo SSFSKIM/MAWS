@@ -47,6 +47,10 @@ export interface OrgProject {
 /** This device's row keys, by project id (main's key table, `OrgProjects.keys`): one to one, never changed. */
 export type RowKeys = Readonly<Record<string, OrgKey>>;
 
+export function orderProjects(projects: Iterable<ProjectRecord>): ProjectRecord[] {
+  return [...projects].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+}
+
 // A record's label: what its machine's files derive (`org.key`), or its address while it has none.
 export const labelOf = (project: ProjectRecord): RowKey => project.org?.key ?? project.id;
 /**

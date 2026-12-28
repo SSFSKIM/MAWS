@@ -39,7 +39,7 @@ const GROUP_OF_PREFIX: Readonly<Record<string, string>> = {
   files: 'palette', // UX wave U6b-3b (decision 11): Go to file directly under Command palette
 };
 const group = (id: ActionId) => {
-  if (id === 'artifacts.open') return 'tab'; // Artifacts beside Overview: a place, as Overview is
+  if (id === 'artifacts.open') return 'tab'; // Artifacts beside Fleet: a place, as Fleet is
   const prefix = id.split('.')[0]!;
   return GROUP_OF_PREFIX[prefix] ?? prefix;
 };
@@ -87,7 +87,7 @@ const SHELL_FOCUS_ACTIONS: ReadonlySet<ActionId> = new Set([
   // the column; every one, since those with no default chord can be bound
   'surface.terminal', 'surface.review', 'surface.files', 'surface.browser', 'surface.source-control', 'surface.subagents',
   'surface.peers', 'surface.background', 'surface.session-info', 'surface.ask-sheet',
-  'go.back', 'go.forward', // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, and a browser page keeps no keyboard over it
+  'go.back', 'go.forward', // UX wave U6b-5a (M3): a step shows a tab or a page, and a browser page keeps no keyboard over it
 ]);
 
 // UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, the controller's rulings on M7's review and the
@@ -225,7 +225,7 @@ export function menuTemplate(
     },
     {
       label: 'View',
-      // No zoom roles: ⌘0 is the Overview, and Zoom In, Zoom Out and Actual Size are the table's own rows (UX wave U6b-5b),
+      // No zoom roles: ⌘0 is Fleet, and Zoom In, Zoom Out and Actual Size are the table's own rows (UX wave U6b-5b),
       // which the page runs as every action. U6a: the developer roles under Developer ▸, the menu's own
       submenu: [
         ...section('view'), { type: 'separator' },
