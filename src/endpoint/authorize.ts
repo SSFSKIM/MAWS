@@ -567,7 +567,7 @@ export class Authorizer {
     }
     // A missing record at startup is not a withdrawal: the asking Mac would delete what it kept.
     if (name === 'session.send.waited' && (resolved.kind !== 'session' || peekRecord(this.ctx.records, resolved.target) === null)) return no('unavailable');
-    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : 'grade');
+    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : this.#noStanding());
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
     const record = target === undefined ? null : reads.record(target, resolved.kind === 'session' ? resolved.launchedBy : undefined);
@@ -577,7 +577,7 @@ export class Authorizer {
     if (atFloor !== null) return no(atFloor);
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
-    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no('grade');
+    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no(this.#noStanding());
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
@@ -657,10 +657,19 @@ export class Authorizer {
     if (isSessionRank(grade)) {
       if (artifact !== undefined) return (await reads.holdsArtifact(artifact, grade)) ? null : 'grade';
       if (target === undefined) return grade === 'list' ? null : 'no-target';
-      return rankAtLeast(sessionRank(record, who.member, await reads.owners()), grade) ? null : 'grade';
+      return rankAtLeast(sessionRank(record, who.member, await reads.owners()), grade) ? null : this.#noStanding();
     }
     if (isMachineGrade(grade)) return (await this.ctx.rights(who.member)).includes(grade) ? null : 'grade';
     return 'grade';
+  }
+
+  /**
+   * Why a member without the standing on a session is refused: `grade`, final to whoever asked. RW8: until sminos has said
+   * whose the sessions are (the machine just started, or their link is made anew) nobody's standing can be told, their
+   * own included, so it is `unavailable`, which is asked again; said of every session alike, one never heard of too.
+   */
+  #noStanding(): RefusalReason {
+    return this.ctx.records.linked?.() === false ? 'unavailable' : 'grade';
   }
 
   /** The input holds to its registry command's schema; JSON's `null` stands for no input. */
@@ -727,11 +736,11 @@ export class Authorizer {
     if (webCards && !cards) return refuse('class');
     const resolved: Resolved = await resolveSubscription(message.session, { dispatch: reads.dispatch, log: (line) => this.ctx.log(line), ...(feed === 'checkout' ? { terminal: reads.terminal } : {}) });
     if (resolved.kind === 'refused') return refuse(resolved.reason);
-    if (resolved.kind !== 'session') return refuse('grade');
+    if (resolved.kind !== 'session') return refuse(webCards ? 'grade' : this.#noStanding());
     const record = reads.record(resolved.target, resolved.launchedBy);
     const owners = await reads.owners();
     const allowed = cards ? owns(record, who.member, owners) : rankAtLeast(sessionRank(record, who.member, owners), 'view');
-    if (!allowed) return refuse(webCards ? 'class' : 'grade');
+    if (!allowed) return refuse(webCards ? 'class' : this.#noStanding());
     if (resolved.unavailable === true) return refuse('unavailable');
     return { ok: true, target: resolved.target };
   }
@@ -790,7 +799,7 @@ export class Authorizer {
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
       if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
-      return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse('grade');
+      return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
     }
     // The machine's own target: a spawn's (or another machine-graded operation's) right, still held.
     const row = Object.hasOwn(this.#offers.commands, request.name) ? this.#offers.commands[request.name] : undefined;
