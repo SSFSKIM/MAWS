@@ -4,7 +4,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
-import { type TranscriptScroll } from './scroll-carry';
+import { RETURN_MS, type TranscriptScroll } from './scroll-carry';
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
@@ -861,6 +861,32 @@ describe('the rows a list mounts as it opens', () => {
     third.draw(rows);
     expect(mounted()).toContain(199);
     expect(returning.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
+  it('goes back to the reader’s row where the session was read again without it, but not once its time is over', () => {
+    layout();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    const scrolledTo = () => { fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); return mounted(); };
+    const returning = vi.fn();
+    const { draw } = open(rows, { onReturning: returning, takeCarried: () => ({ following: false, anchor: 'row-100', within: 0 }) });
+    draw(rows.slice(150));
+    expect(returning.mock.lastCall).toEqual([true]);
+    draw(rows);
+    expect(scrolledTo()).toContain(100);
+    draw(rows.slice(150));
+    now.mockReturnValue(1_000 + RETURN_MS);
+    draw(rows);
+    expect(document.querySelector('[data-transcript-scroller]')!.scrollTop).not.toBe(100 * ROW);
+    expect(returning.mock.lastCall).toEqual([false]);
+  });
+
+  it('leaves with a row that a session read anew has under the same id, where one is in view', () => {
+    layout();
+    const leave = vi.fn();
+    const named = rows.map((row, i) => (i % 2 === 0 ? { ...row, id: `time:row-${i}` as RowId } : row));
+    const { unmount } = open(named, { estimate: () => ROW, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'time:row-100', within: 20 }) });
+    unmount();
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-101', within: 20 - 120 });
   });
 
   it('a list that lost its rows while the reader had left the end does not open at the end', () => {

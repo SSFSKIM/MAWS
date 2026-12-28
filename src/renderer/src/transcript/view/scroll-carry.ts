@@ -9,8 +9,8 @@
 
 export interface TranscriptScroll {
   following: boolean; // the reader was at the end, following
-  anchor: string | null; // the first visible row's key
-  within: number; // how far the scroller's top was past that row's
+  anchor: string | null; // the key of the first visible row that keeps it when the session is read anew (`VOLATILE`), else of the first
+  within: number; // how far the scroller's top was past that row's; below 0 where it began further down
 }
 
 /** RW5: how long a mount that begins at the end may still bring the reader to the row they left, and how long it holds that row in place while the others settle. */

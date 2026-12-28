@@ -32,6 +32,7 @@ import { DEFAULT_ACTIONS } from './default-actions';
 import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTIONS, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
+import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
@@ -201,20 +202,25 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const endOpening = useCallback(() => {
     if (opening.current === 'placing') opening.current = 'placed';
   }, []);
-  const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
-  const restoreBy = useRef<number | null>(null); // RW5: until when its row is waited for, from the first rows on
+  // P4-B3: the carried place, and whether the list is there. RW5: it is given up at the reader's first move, at any
+  // command, and `RETURN_MS` after the first rows; until then its row is gone to when it comes, or comes back
+  const goal = useRef<{ at: TranscriptScroll; there: boolean; until: number | null } | null>(null);
   const returning = useRef(onReturning);
   useLayoutEffect(() => {
     returning.current = onReturning;
   });
+  const giveUp = useCallback(() => {
+    const waited = goal.current?.there === false;
+    goal.current = null;
+    if (waited) returning.current?.(false);
+  }, []);
   const dropAnchor = useCallback(() => {
-    if (restoreAt.current !== null) returning.current?.(false);
-    restoreAt.current = null;
+    giveUp();
     endOpening();
     anchor.current?.();
     anchor.current = null;
     dropHold();
-  }, [dropHold, endOpening]);
+  }, [dropHold, endOpening, giveUp]);
   useEffect(() => dropAnchor, [dropAnchor]);
   const changeFollow = useCallback((next: boolean) => {
     if (followingRef.current === next) return;
@@ -225,7 +231,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   useLayoutEffect(() => {
     movedBy.current = onMoved;
   });
-  const moved = useCallback(() => movedBy.current?.(), []);
+  const moved = useCallback(() => {
+    giveUp();
+    movedBy.current?.();
+  }, [giveUp]);
   // A command of the handle that moves the list (a jump, a find reveal) tells its scroller, so what holds the reader's
   // place through an older page gives way to it (`keep-place.ts`; the U3b landing 2 panel's scalpel-3#2)
   const commanded = () => {
@@ -542,25 +551,28 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows, and for
   // its own row, which a session read anew has among its older ones.
   useLayoutEffect(() => {
-    restoreAt.current = takeCarried?.() ?? null;
+    const at = takeCarried?.() ?? null;
+    goal.current = at === null || at.following ? null : { at, there: false, until: null };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
   }, []);
   const opened = useRef(false);
   useLayoutEffect(() => {
-    const at = rows.length === 0 ? null : restoreAt.current;
-    const index = at === null || at.following ? -1 : rows.findIndex((row) => row.id === at.anchor);
-    if (at !== null) {
-      restoreBy.current ??= performance.now() + RETURN_MS;
-      const waits = !at.following && index < 0 && performance.now() < restoreBy.current;
-      if (!waits) restoreAt.current = null;
-      onReturning?.(waits);
+    const to = rows.length === 0 ? null : goal.current;
+    if (to !== null) to.until ??= performance.now() + RETURN_MS;
+    if (to !== null && performance.now() >= to.until!) giveUp();
+    const index = to === null || goal.current === null ? -1 : rows.findIndex((row) => row.id === to.at.anchor);
+    const comes = index >= 0 && !to!.there;
+    if (to !== null && goal.current !== null) {
+      to.there = index >= 0;
+      onReturning?.(!to.there);
     }
-    if (at !== null && index >= 0) {
+    if (comes) {
+      if (opened.current) scrollRef.current?.dispatchEvent(new Event(LIST_COMMANDED)); // else the older page that brought it keeps the end in place
       changeFollow(false);
-      startGap.current = -at.within;
+      startGap.current = -to!.at.within;
       padStart();
       virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
-      holdRow(rows[index]!.id, -at.within, RETURN_MS);
+      holdRow(rows[index]!.id, -to!.at.within, RETURN_MS);
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
@@ -606,7 +618,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const offset = element.scrollTop;
       const item = virtualizer.getVirtualItemForOffset(offset);
       const row = item === undefined ? undefined : rowsRef.current[item.index];
-      if (row !== undefined) onLeave(restoreAt.current ?? { following: followingRef.current, anchor: row.id, within: Math.max(0, offset - item!.start) }, measured);
+      if (row === undefined) return;
+      const { at, there } = goal.current ?? { there: true };
+      if (at !== undefined && !there) return onLeave(at, measured);
+      // a row that keeps its id when the session is read anew, where one is in view: it may begin below the top
+      const kept = virtualizer.measurementsCache.find(({ index, start }) => index >= item!.index && start < offset + element.clientHeight && !VOLATILE.test(rowsRef.current[index]?.id ?? 'time:'));
+      const [from, id] = kept === undefined ? [item!.start, row.id] : [kept.start, rowsRef.current[kept.index]!.id];
+      onLeave({ following: followingRef.current, anchor: id, within: offset - from }, measured);
     };
   }, [onLeave, virtualizer, measured]);
 

@@ -813,7 +813,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       });
       lanes.set(app, (lane = { session, open: false, shown: false, sends: [], sending: false, acquiring: null }));
       opens.set(`${machine}/${app}`, openTiming(link.name, app, link.state() === 'up', now, deps.log));
-    } else if (seen) lane.session.comeBack(kept); // a send still out kept the lane
+    } else if (keptB !== undefined && !lane.open) lane.session.comeBack(kept); // a send still out kept the lane
     const was = lane.open;
     lane.open = true;
     // RW4: a session closed to this person is asked for again when it comes on screen (or the link returns, `lanesOf`), not

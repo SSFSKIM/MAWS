@@ -104,7 +104,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
           {shown.words}
         </p>
       )}
-      <Transcript source={state.source} variant="child" actions={actions} renderRequest={renderRequest} className={className} handle={list} tail={tail} sheetSession={sheetSession} />
+      <Transcript source={state.source} variant="child" actions={actions} renderRequest={renderRequest} className={className} handle={list} tail={tail} sheetSession={sheetSession} findPages={transcript} />
     </>
   );
 }

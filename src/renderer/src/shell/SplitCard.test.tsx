@@ -459,6 +459,7 @@ describe('the round trip with the real transcript and composer', () => {
     await waitFor(() => expect(scrolls.at(-1)).toBe(shownAt(inPane) + into));
     expect(jumpButton()).not.toBeNull();
 
+    act(() => { fireEvent.wheel(scroller(), { deltaY: 1 }); });
     scrollTo(810); // the reader moves on in the card
     const inCard = rowAt(scroller().scrollTop);
     const further = scroller().scrollTop - shownAt(inCard);

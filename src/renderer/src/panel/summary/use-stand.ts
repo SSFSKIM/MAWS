@@ -43,9 +43,7 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const commands = backgroundRunning(useBackgroundGraph(session)).length > 0;
   const { read, reason } = useTranscriptRead(session);
   const said = useSaidAndDone(session);
-  const standing = useRemoteStanding(session);
-  const kept = standing?.kept ?? null;
-  const old = kept !== null && standing?.phase !== 'up'; // RW5: the listing is as old as what was kept
+  const kept = useRemoteStanding(session)?.kept ?? null; // RW5: then the record, the listing and the tasks may be as old as the transcript, and nothing says what runs
   const stand = standOf(
     {
       offline: !machine.local && machine.offline,
@@ -53,9 +51,9 @@ export function useSessionStand(session: AppSessionId): SessionStand {
       turn: bridge === 'live' ? (controls?.turn() ?? null) : null,
       digest,
       held: kept === null ? (record?.held ?? null) : null,
-      listed: old ? null : record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
+      listed: kept !== null ? null : record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
       asks,
-      work: agents || commands,
+      work: kept === null && (agents || commands),
       compacting,
       read: read === 'read',
       last: said.turn,
