@@ -12,6 +12,7 @@ import { Index } from '../index/index';
 import type { SendOutcome } from '../peers/send';
 import { InboxHeadSchema, InboxTextSchema, wordsIn } from '@shared/inbox-store/records';
 import { replyWords } from '@shared/messages/reply-words';
+import { relayedWords } from '@shared/owner/relayed';
 import { nameOf } from './inbox';
 import { createMessagesService, type MessagesService } from './service';
 
@@ -292,6 +293,13 @@ it('sends a reply with the message it answers, and reads that message alone once
   expect(page().map((message) => message.id)).toEqual([next]);
   session(1, { promptAt: at(1) }); // typed in the session itself: that reads all before it
   expect(unread()).toBe(0);
+});
+
+it('names the subagent in a reply to its message, with the message’s own first words', async () => {
+  session(1);
+  const message = said(1, -10, { text: relayedWords({ direction: 'from_child', task: 'Count the "gauges"', text: 'Two are off.\n\nMore below.' }) });
+  await service.reply({ message, key: KEY, text: 'Fix both.' });
+  expect(send.mock.calls[0]![1]).toMatch(/:\n> From subagent "Count the "gauges"": Two are off\.\n\nFix both\.$/);
 });
 
 it('sends one press once, and one that was refused not at all', async () => {
