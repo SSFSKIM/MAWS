@@ -73,10 +73,11 @@ function settle(id: AppSessionId, line: Line, { is, words, already }: ChannelOut
   else last.set(change, pressed.before);
 }
 
-async function send(id: AppSessionId, session: string, line: Line): Promise<void> {
+async function send(id: AppSessionId, session: string, line: Line): Promise<Line['is']> {
   const { op, channel, key } = line;
   const answer = await ipc.invoke('fleet.channel', { appSessionId: id, session, line: { op, channel, key } }).catch(() => null);
   settle(id, line, answer === null ? { is: 'unknown', words: ACTS.noAnswer } : answer.ok ? answer.value : { is: 'unknown', words: answer.error.message });
+  return line.is;
 }
 
 const HOUR_S = 3_600;
@@ -145,8 +146,7 @@ function inTurn(id: AppSessionId, run: () => Promise<void>): Promise<void> {
 async function sendAll(press: Press, lines: readonly Line[]): Promise<void> {
   for (const line of lines) {
     if (line.is === 'passed') continue; // of a press before this
-    await send(press.id, press.session!, line);
-    if (line.is === 'passed') follow(press, line);
+    if ((await send(press.id, press.session!, line)) === 'passed') follow(press, line);
   }
   takeable(press);
   if (lines.length > 0) tellEnd(press);

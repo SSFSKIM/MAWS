@@ -12,7 +12,7 @@ import { at } from '../../../../../test/support/machine';
 import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
-import { undoLast } from '../../triage/acts';
+import { sayUndoable, undoLast } from '../../triage/acts';
 import { TOLD } from '../../triage/copy';
 import { placesStore } from '../../triage/places';
 import { useFleet } from '../store';
@@ -122,6 +122,8 @@ it('tells of one that was passed on and then refused, and changes no member for 
 
 it('has one request and one Undo for a change asked twice while sminos has it', async () => {
   vi.useFakeTimers();
+  const before = vi.fn(async () => true);
+  sayUndoable('An act before', { title: 'before', back: before });
   listed(session(WORKER, []));
   ends = () => ({ is: 'passed', words: 'It asked the channel’s lead' });
   await setChannel(WORKER, 'c-own', 'join');
@@ -131,7 +133,8 @@ it('has one request and one Undo for a change asked twice while sminos has it', 
   await vi.advanceTimersByTimeAsync(5_100);
   undoLast();
   await vi.waitFor(() => expect(sent()).toEqual(['join c-own', 'leave c-own']));
-  expect(undoLast()).toBe(false);
+  undoLast();
+  expect(before).toHaveBeenCalled();
 });
 
 it('goes back to what was done before once a line passed on is refused, and tells an Undo what was already so', async () => {
