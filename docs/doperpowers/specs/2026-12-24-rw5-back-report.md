@@ -117,4 +117,4 @@ Thirty sessions seen cost main 20 MB. The numbers come from what sessions weigh 
 
 - A whole-project typecheck was started on the MacBook once, against the brief, and stopped within seconds.
 - ci-kit's Linux pool gave no runners for some hours on 2026-12-28; static and unit ran on GitHub's Linux (`--class1a linux`).
-- The probe is on the branches `rw5-back-probe` and `rw5-master-probe` until the merge, and is not to be landed.
+- The probe's scenes for coming back were never landed: `cfd516b9d0` (this branch) and `a1ecb8024b` (master) held them, on top of the local branch `rw5-open-probe`.
