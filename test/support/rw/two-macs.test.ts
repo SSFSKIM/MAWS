@@ -99,9 +99,9 @@ test('a real route adds no delay and no limit, dials the tailnet alone, and stil
   // a 7 ms round trip is refused where 40 ms were added, and taken where the network is real; traffic is asked for in both
   const answer = async () => ({ carrier: 'direct', rtt: 7 });
   await expect(route.calibrate('x:macos/direct/quick#0', answer)).rejects.toThrow('unverified carrier round trip');
-  const counted = new NativeRoute('macos/direct/quick', undefined, true) as unknown as { sent: number; received: number } & NativeRoute;
-  const ping = async () => { counted.sent++; counted.received++; return answer(); };
-  expect((await counted.calibrate('x:macos/direct/quick#0', ping))()).toMatchObject({ rtt: [7, 7, 7, 7, 7] });
+  const counters = route as unknown as { sent: number; received: number }; // what its pipes would count
+  const ping = async () => { counters.sent++; counters.received++; return answer(); };
+  expect((await route.calibrate('x:macos/direct/quick#0', ping))()).toMatchObject({ rtt: [7, 7, 7, 7, 7] });
 });
 
 test('the host\'s daemon is shown one address, and binds it for a direct attempt alone', () => {
