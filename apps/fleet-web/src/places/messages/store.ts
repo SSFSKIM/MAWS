@@ -99,7 +99,7 @@ const passing = (entries: Entry[], filter: Filter) => (filter === 'all' ? entrie
 /** With each half of a broken pair replaced, which the words door does not take: a quote or a paste can be cut inside one. */
 const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, '\ufffd');
 
-const headOf = reader<InboxHead>(InboxHeadSchema);
+export const headOf = reader<InboxHead>(InboxHeadSchema);
 const textOf = reader<InboxText>(InboxTextSchema);
 
 /** What the hub's index says each record is now. */

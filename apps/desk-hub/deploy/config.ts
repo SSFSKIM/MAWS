@@ -61,7 +61,7 @@ export const STAGING_WORKER = 'desk-hub-staging';
 export const STAGING_HOST = 'desk-hub-staging.opencognita-platform.workers.dev';
 /** Staging's org (deploy/staging.json's), the one org a run may widen a session's reach at by a terminal it controls
  * (P5 O18 M6's operator path). */
-export const STAGING_ORG = 'staging-ssfskim';
+export const STAGING_ORG = 'staging-ssfskim2';
 /** The suites' local hubs. */
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 

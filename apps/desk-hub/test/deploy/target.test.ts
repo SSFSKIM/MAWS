@@ -93,7 +93,7 @@ describe('deploying with the staging configuration', () => {
       expect(named(args)).toBe('desk-hub-staging');
       expect(env).toEqual({ CLOUDFLARE_ACCOUNT_ID: staging.account });
     }
-    expect(wrangler.calls[0].args).toContain('ORG_ID:staging-ssfskim');
+    expect(wrangler.calls[0].args).toContain('ORG_ID:staging-ssfskim2');
   });
 
   it("leaves production's Access objects as they were, and makes staging's own", async () => {
@@ -134,7 +134,7 @@ describe('the target guard', () => {
     const wrangler = fakeWrangler();
     const run = workerWrangler(staging, wrangler.run, (line) => lines.push(line));
     await run(['secret', 'put', 'CF_API_TOKEN'], 'service-tokens');
-    await run(['deploy', '--var', 'ORG_ID:staging-ssfskim']);
+    await run(['deploy', '--var', 'ORG_ID:staging-ssfskim2']);
     expect(lines).toEqual([
       `wrangler target desk-hub-staging (config worker desk-hub-staging, account ${staging.account}): secret put CF_API_TOKEN`,
       `wrangler target desk-hub-staging (config worker desk-hub-staging, account ${staging.account}): deploy`,
