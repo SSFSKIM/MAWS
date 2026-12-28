@@ -1,0 +1,8 @@
+# How a job of this repository runs on a machine of the devcloud pool (`devcloud run`; the plugin's skill devcloud:pool).
+
+wrap = "devenv/pool-run"                 # what every command runs inside: Node and pnpm
+prepare = "pnpm install --frozen-lockfile"
+prepare_on = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "patches", "packaging/mawsd/node.json"]
+
+[env]
+ELECTRON_SKIP_BINARY_DOWNLOAD = "1"      # no app runs there
