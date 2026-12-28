@@ -214,6 +214,19 @@ describe('a line', () => {
     expect(attachmentsOf(saved.draft.doc)).toHaveLength(1);
   });
 
+  // the defect: the stored draft it was still holds the files that are in the session, and Edit offers them again
+  it('whose files went in gives back its words alone, and clears the draft that holds both', async () => {
+    const V = '2026-12-27T10:00:00.000Z';
+    const paste = { type: 'doc', attrs: { attachments: [{ id: 'a-1', kind: 'image' }] }, content: [paragraph(textNode('carry on'))] };
+    let kept: unknown = { doc: paste, attachments: [], updatedAt: V };
+    fake = fakeClient({ 'session.drafts.get': () => kept, 'session.drafts.set': (input: unknown) => void (kept = (input as { draft: unknown }).draft) });
+    await load({ id: ID, stands: 'not-sent', draft: V, less: true, doc: { from: 'box', doc: docOf([paragraph(textNode('carry on'))]) } });
+    act(() => screen.getByRole('button', { name: 'Edit' }).click());
+    await settle();
+    const { doc } = kept as { doc: ComposerDoc };
+    expect([JSON.stringify(doc).split('carry on').length - 1, attachmentsOf(doc)]).toEqual([1, []]);
+  });
+
   it('whose Cancel came too late says so, until what became of the message is known', async () => {
     await load({ id: ID, stands: 'ready' });
     const button = screen.getByRole('button', { name: 'Cancel' });

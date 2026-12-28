@@ -28,6 +28,7 @@ import { openWidgetDialog } from '../WidgetDialog'; // W3 (C6)
 import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attachments';
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
+import { clearLineDraft } from './line-draft'; // RW6
 import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
@@ -238,10 +239,15 @@ const boxes = new Map<AppSessionId, EditorController>();
  * was typed since. With no box open they are its stored draft: where `draft`, the version they went by, is kept there
  * still, nothing changes.
  */
-export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): void {
+export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null, less = false): void {
+  // `less`: that draft holds the message's files too, which are in the session, so it is not what comes back
+  const cleared = less && draft !== null ? clearLineDraft(client, appSessionId, draft) : null;
+  const returned = { doc, draft: cleared === null ? draft : null };
   const box = boxes.get(appSessionId);
-  if (box !== undefined) box.putBack(doc, draft);
-  else leaveReturned(appSessionId, sessionDrafts(client, appSessionId), { doc, draft });
+  if (box !== undefined) return box.putBack(returned.doc, returned.draft);
+  const leave = () => leaveReturned(appSessionId, sessionDrafts(client, appSessionId), returned);
+  if (cleared === null) leave();
+  else void cleared.then(leave); // no box shows them: they are saved before whatever draft is read, which must not be that one
 }
 /**
  * The words of a message a card held, out of the box they came back to, now that they have gone: `theirs` says whether a

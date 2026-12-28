@@ -733,7 +733,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
   function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
     if (s === null) return answerOn(s, request, given, client, presented, () => true);
-    const offline = (): LaneAAnswerOutput => ({ outcome: 'refused', code: 'offline', message: refusalWords('offline', s.link.name) });
+    const offline = (): LaneAAnswerOutput => {
+      const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, s.link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
+      return { outcome: 'refused', code, message };
+    };
     return onThisChannel(s.link, (held) => answerOn(s, request, given, client, presented, held), offline);
   }
   async function answerOn(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer | undefined, held: () => boolean): Promise<LaneAAnswerOutput> {

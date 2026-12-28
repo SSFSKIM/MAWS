@@ -3,8 +3,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { boxOf, giveBackWords } from '../composer/editor/controller';
-import { clearLineDraft } from '../composer/editor/line-draft';
+import { giveBackWords } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
@@ -19,8 +18,8 @@ function giveBack(client: MawsBridge, intent: Intent, give?: Give): void {
   const words = wordsIn(intent);
   if (words === null) return;
   const plain = give === undefined ? null : plainText(words);
-  if (plain !== null) give!(plain);
-  else giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft);
+  if (plain !== null) return give!(plain);
+  giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft, intent.less);
 }
 
 const won = async (asked: Promise<{ ok: true; value: { won: boolean } } | { ok: false }>): Promise<boolean> => {
@@ -42,11 +41,7 @@ export async function takeWords(client: MawsBridge, intent: Intent): Promise<boo
   return true;
 }
 export async function editMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (!(await takeWords(client, intent))) return;
-  const { less, draft } = intent;
-  if (!less || draft === null) return giveBack(client, intent, give);
-  await clearLineDraft(client, intent.to as AppSessionId, draft); // it holds the files too, which are in the session
-  giveBack(client, { ...intent, draft: null }, give);
+  if (await takeWords(client, intent)) giveBack(client, intent, give);
 }
 
 /** The line goes; main keeps the record while a terminal may still take the message in, and until its stored draft is cleared (./connect.ts). */
@@ -69,7 +64,7 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt };
   // unless main's word of the new press came first, which can already be its end
   if (intentOf(intent.id)?.press !== press) applyIntent(again);
-  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), boxOf(client, to, boxDocOf(words), intent.draft));
+  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), { back: () => giveBack(client, intent) });
 }
 
 function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean): Go {

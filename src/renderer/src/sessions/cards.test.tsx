@@ -579,7 +579,7 @@ describe('a record’s trust card and its continuation', () => {
   });
 
   // RW6: the box's press, its message held by the card
-  const pressed = (s: Serialized) => submitMessage(ipc, { appSessionId: ID, s, doc: docOf([]), cwd: REPO, controls: sessionControls(ID)!, conversation: null, draft: null, box: { back: () => {}, keep: () => {} } });
+  const pressed = (s: Serialized) => submitMessage(ipc, { appSessionId: ID, s, doc: docOf([]), cwd: REPO, controls: sessionControls(ID)!, conversation: null, draft: null, box: { back: () => {} } });
 
   // UX wave U1c, the one-writer rule (the task review's finding 4): the docked message the continuation sends is the
   // composer's serialised draft, the sentence typed in it broken by the serialiser's last step
