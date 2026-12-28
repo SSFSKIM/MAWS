@@ -50,3 +50,7 @@ export const WAITED_LOOK_MS = 3_000;
 export const STATED_CALL = 'endpoint.stated';
 export const StatedCallSchema = z.strictObject({ sessions: z.array(z.strictObject({ lane: z.enum(['A', 'B']), id: z.string().min(1) })).min(1).max(50) });
 export const StatedAnswerSchema = z.object({ stated: z.array(SessionStatedSchema.nullable()) });
+
+const WAITED_MAX_BYTES = 1024 * 1024;
+/** Whether `text` is a plain message: nothing a composer or the engine reads as a command, shell input or a memory. */
+export const plainWaitedText = (text: string): boolean => /^\s*[^\s/!#]/.test(text) && new TextEncoder().encode(text).length <= WAITED_MAX_BYTES;
