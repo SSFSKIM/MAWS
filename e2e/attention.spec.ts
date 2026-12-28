@@ -109,8 +109,8 @@ test('who needs the person, from the transcripts, and the same counts on every s
       // Looking at a session's status reads nothing; opening it does, and it moves once another is shown
       await list.getByRole('grid', { name: 'Needs attention' }).getByRole('row', { name: /wrote-to-you/ }).click();
       await expect(page.locator('[data-fleet-status] [data-unread]')).toContainText('Ready to try.');
-      await placed(page, 'wrote-to-you').toBe('attention');
       await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click(); // the page had folded it
+      await placed(page, 'wrote-to-you').toBe('attention');
       await row(page, 'wrote-to-you').click();
       await expect(page.locator('[data-block]')).toHaveCount(0);
       await placed(page, 'wrote-to-you').toBe('attention');

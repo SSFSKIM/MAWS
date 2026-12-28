@@ -47,7 +47,8 @@ export async function openAppDestination(page: Page, name: 'Projects' | 'Artifac
   const entry = page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name, exact: true });
   if (await page.locator('[data-region="sidebar"]').evaluate((element) => element.hasAttribute('inert'))) await menu(applicationOf(page), 'sidebar.toggle');
   await entry.click();
-  await expect(entry).toHaveAttribute('aria-current', 'page');
+  // in the narrow layout the overlay has gone with the press, its row in it
+  await expect(page.locator('[data-region="sidebar"] nav').getByRole('button', { name, exact: true, includeHidden: true })).toHaveAttribute('aria-current', 'page');
   // drawn, which Playwright's toBeVisible would also say of a screen-reader heading
   await expectDrawn(pageTitle(page).getByRole('heading', { level: 1, name, exact: true }), `${name} draws its title`);
   await expect(pageRegion(page)).toBeVisible();
