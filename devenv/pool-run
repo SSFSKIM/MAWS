@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# devenv/pool-run <command...>: runs it with the Node packaging/mawsd/node.json pins for Linux and package.json's pnpm. A pool machine has
+# neither, so the first job there fetches them into the user's own ~/.cache/maws; nothing of the system is touched. A Mac has its own Node.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+said() { sed -n "s/^ *\"$1\": \"\([^\"]*\)\".*/\1/p" "$2" | head -n 1; }
+pnpm=$(said packageManager "$root/package.json")
+at=$HOME/.cache/maws
+mkdir -p "$at"
+node=
+if [[ $(uname -s) == Linux ]]; then
+  arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+  version=$(said version "$root/packaging/mawsd/node.json")
+  name=node-v$version-linux-$arch
+  node=$at/$name/bin:
+fi
+tools=$at/${pnpm/@/-}
+if [[ (-n $node && ! -d $at/$name) || ! -x $tools/bin/pnpm ]]; then
+  exec 9>"$at/lock"
+  flock 9 2>/dev/null || true # two jobs may start here at once (macOS has no flock; there npm alone runs, which bears it)
+  if [[ -n $node && ! -d $at/$name ]]; then
+    new=$(mktemp -d "$at/new.XXXX")
+    curl -fsSL --retry 5 "https://nodejs.org/dist/v$version/$name.tar.gz" -o "$new/node.tgz"
+    echo "$(said "linux-$arch" "$root/packaging/mawsd/node.json")  $new/node.tgz" | sha256sum -c --quiet
+    tar -xzf "$new/node.tgz" -C "$new"
+    mv "$new/$name" "$at/$name"
+    rm -rf "$new"
+  fi
+  [[ -x $tools/bin/pnpm ]] || PATH=$node$PATH npm install --global --silent --prefix "$tools" "$pnpm"
+  exec 9>&-
+fi
+export PATH=$node$tools/bin:$PATH
+exec "$@"
