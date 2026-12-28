@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { advancePoint, beginPoint, pointFileName } from '@shared/sessions/point';
@@ -67,6 +67,19 @@ it('a queued message or an outstanding rewind would enter before this one: neith
   expect(h.host.launches).toHaveLength(0);
 });
 
+it.each(['inventory', 'session file'])('an unreadable rewind %s prevents launch until the next check proves the note absent', async (which) => {
+  const { appId, wake } = await resting();
+  const dir = join(h.userData, 'sessions', 'rewinds');
+  const path = which === 'inventory' ? dir : join(dir, `${appId}.json`);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '{');
+  expect(await wake()).toBe('moved');
+  expect(h.host.launches).toHaveLength(0);
+  unlinkSync(path);
+  expect(await wake()).toBeNull();
+  expect(h.host.launches).toHaveLength(1);
+});
+
 it('a trust question and then its retained first message both block a wake', async () => {
   const dir = h.dir('untrusted');
   const { appId, wake } = await resting(dir);
@@ -75,6 +88,18 @@ it('a trust question and then its retained first message both block a wake', asy
   h.trustDirectory(dir);
   expect(await wake()).toBe('moved');
   expect(h.host.launches).toHaveLength(0);
+});
+
+it('a ready check neither joins a start in flight nor opens its own acquisition', async () => {
+  const { appId, sessionId, wake } = await resting();
+  const check = () => h.service.wakeWaited(appId, sessionId, 'ready', async () => () => null);
+  const first = wake();
+  expect(await check()).toBe('again');
+  expect(await first).toBeNull();
+  const checked = check();
+  expect(h.memory.get(appId)?.inFlight).toBe(false);
+  expect(await checked).toBeNull();
+  expect(h.host.launches).toHaveLength(1);
 });
 
 it('another start never joins this wake, and the retry checks rights all over again', async () => {

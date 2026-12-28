@@ -404,12 +404,13 @@ export class Actions {
     if (initial) return notSent(initial);
     let status = await dispatch('engine-host', 'session.status', { appSessionId });
     if (!status.ok && !status.error.message.startsWith('unknown session ')) return notSent('again');
-    if (!status.ok || (isObject(status.value) && status.value.process === 'exited')) {
-      if (!this.ctx.wakeWaited) return unavailable;
-      const why = await this.ctx.wakeWaited(appSessionId as AppSessionId, target.session, { point, until }, look);
-      if (why) return notSent(why);
-      status = await dispatch('engine-host', 'session.status', { appSessionId });
-    }
+    // The host can be ready while the service still owes a rewind repair or a first message.
+    if (status.ok && (!isObject(status.value) || (status.value.process !== 'exited' && status.value.process !== 'ready'))) return notSent('again');
+    if (!this.ctx.wakeWaited) return unavailable;
+    const ready = status.ok && isObject(status.value) && status.value.process === 'ready';
+    const why = await this.ctx.wakeWaited(appSessionId as AppSessionId, target.session, ready ? 'ready' : { point, until }, look);
+    if (why) return notSent(why);
+    if (!ready) status = await dispatch('engine-host', 'session.status', { appSessionId });
     if (!status.ok || !isObject(status.value) || status.value.process !== 'ready') return notSent('again');
     const { launchId, engineSessionId } = status.value;
     if (engineSessionId !== target.session || typeof launchId !== 'string') return notSent('moved');

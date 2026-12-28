@@ -168,7 +168,7 @@ export class Queries {
     } finally {
       outcome = told(); // taken whatever the decision, or its failure
     }
-    if (!decision.ok) return artifact !== undefined && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
+    if (!decision.ok) return (artifact !== undefined || answer.binding.name === 'session.send.waited') && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
     const { sheet, kept } = answer.binding;
     // C8 (the branch review): a put whose second send's fate cannot be known now is `unavailable`, told only to whom the
     // hand-over's check admits (its re-review): a keeper the caller does not stand on is refused as any reply is
@@ -330,7 +330,7 @@ export class Queries {
       const terminal = records !== undefined && TERMINAL_ROWS.has(value.name) ? { terminal: (session: string) => Promise.resolve(records.record({ lane: 'A', session }) !== null) } : {};
       const resolved = isText(value.target) ? await resolveTarget('appSessionId', { appSessionId: value.target }, undefined, { dispatch, log: (line) => this.ctx.log(line), ...terminal }) : null;
       if ((resolved?.kind === 'refused' && resolved.reason === 'unavailable') || (resolved?.kind === 'session' && resolved.unavailable === true)) return { state: value.state as string, binding: 'unplaceable' };
-      if (resolved?.kind !== 'session') return { state: value.state as string, binding: null };
+      if (resolved?.kind !== 'session') return { state: value.state as string, binding: value.name === 'session.send.waited' ? 'unplaceable' : null };
       target = resolved.target;
       launchedBy = resolved.launchedBy;
     }

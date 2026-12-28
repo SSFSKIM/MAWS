@@ -4,4 +4,5 @@ import type { AppSessionId } from '../graph/ids';
 import type { Waited, WaitedWhy } from '../sessions/waited';
 
 export type WaitedLook = () => Promise<() => WaitedWhy | null>;
-export type WakeWaited = (id: AppSessionId, engineSessionId: string, wait: Pick<Waited, 'point' | 'until'>, look: WaitedLook) => Promise<WaitedWhy | null>;
+// An already ready engine needs just the service's check for a start still in flight.
+export type WakeWaited = (id: AppSessionId, engineSessionId: string, wait: Pick<Waited, 'point' | 'until'> | 'ready', look: WaitedLook) => Promise<WaitedWhy | null>;

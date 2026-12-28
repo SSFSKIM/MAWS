@@ -266,6 +266,7 @@ class HostedTransport {
   private pendingExit: Exit | null = null; // a reconnect's hello carried the exit
   private released = false;
   private endSent = false;
+  private inputClosed = false;
   private reconnecting = false;
   // O16 panel wave 1 (scalpel-5#2): termination asked while no connection carries it (a reconnect under way) or before
   // the spawn is known (`commit` sent, `spawned` not in), sent once both are there: the signals in order; `end` after
@@ -445,7 +446,10 @@ class HostedTransport {
       case 'stdinClosed': {
         const w = this.inFlight;
         if (w) this.nextOffset = w.end;
-        this.answered(() => true, new TransportClosed('the engine closed its input'));
+        this.inputClosed = true;
+        // The host counts even a refused record as applied. Only its own zero-byte answer proves nothing went.
+        const unwritten = message.partial === 0 && message.applied === w?.end;
+        this.answered(() => true, unwritten ? new NotWritten('not written: the engine closed its input') : new TransportClosed('the engine closed its input'));
         if (message.partial > 0) this.frames.push({ frame: null, raw: '', error: { kind: 'stalled_write', message: 'The engine closed its input under a write; ending the engine because its input is incomplete.', length: 0, typeGuess: null } });
         return;
       }
@@ -549,7 +553,7 @@ class HostedTransport {
   // RW6: a record handed on now reaches the host after nothing this writer has not yet read: the spawn known, a connection
   // attached, and its replay caught up (a reconnect's `read` answered through its `caughtUp`)
   private handsNow(): boolean {
-    return this.spawnSettled && !this.ended && this.connection !== null && !this.reconnecting && !this.replaying;
+    return this.spawnSettled && !this.ended && !this.inputClosed && this.connection !== null && !this.reconnecting && !this.replaying;
   }
 
   // RW6 (experimental turn-bound Stop): an `immediate` write (OutboundWriter.immediate) is refused, never queued, when any
@@ -583,6 +587,7 @@ class HostedTransport {
         await this.spawnOutcome;
         if (signal?.aborted) throw new TransportClosed('write aborted');
         if (this.ended || (this.connection === null && !this.reconnecting)) throw new TransportClosed('the session host is gone');
+        if (this.inputClosed) throw new NotWritten('not written: the engine closed its input');
         if (immediate && !this.handsNow()) throw new NotWritten('not written: the session host\'s connection was being re-established or replayed'); // RW6
         await new Promise<void>((done, fail) => {
           record = { offset: this.nextOffset, end: this.nextOffset + data.length, data, resolve: done, reject: fail, retry: null, sent: false, immediate };

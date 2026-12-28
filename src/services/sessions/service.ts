@@ -1108,6 +1108,7 @@ export class SessionService {
   readonly wakeWaited: WakeWaited = async (id, engineSessionId, wait, look) => {
     if (this.inflight.has(id)) return 'again';
     if (this.deps.index.sessions.get(id)?.archived !== false) return 'moved';
+    if (wait === 'ready') return null;
     let why: WaitedWhy | null = null;
     const bound: AcquireBound = {
       engineSessionId,

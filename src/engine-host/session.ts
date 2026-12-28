@@ -651,10 +651,15 @@ export class EngineSession {
     if (this.processState !== 'ready' || !writer || this.frozen || this.stopReason !== null || this.unread() || this.transport?.writable?.() === false)
       return { outcome: 'not-sent', why: 'again' };
     this.noteConversation();
-    if (this.queue.isPaused || this.maws.pending > 0 || !this.point?.stands(input.point)) return { outcome: 'not-sent', why: 'moved' };
-    const now = Date.now();
-    if (input.until <= now || input.until > now + WAITS_MS + WAITS_SKEW_MS) return { outcome: 'not-sent', why: 'late' };
-    if (input.by <= now || input.by > now + WAITED_LOOK_MS) return { outcome: 'not-sent', why: 'again' };
+    if (this.queue.isPaused || !this.point?.stands(input.point)) return { outcome: 'not-sent', why: 'moved' };
+    const { until, by } = input;
+    const expired = () => {
+      const now = Date.now();
+      if (until <= now || until > now + WAITS_MS + WAITS_SKEW_MS) return 'late';
+      return by <= now || by > now + WAITED_LOOK_MS ? 'again' : null;
+    };
+    const why = expired();
+    if (why) return { outcome: 'not-sent', why };
 
     const uuid = randomUUID() as MessageUuid;
     return new Promise<WaitedOutcome>((resolve, reject) => {
@@ -666,15 +671,21 @@ export class EngineSession {
         if (known) resolve({ outcome: 'sent', messageUuid: uuid });
         else unknown();
       } };
-      this.noteConversation(); // mark open before the write
-      void writer.write({ type: 'user', uuid, message: { role: 'user', content: personContent(input.text) }, parent_tool_use_id: null, origin: { kind: 'human' } },
+      const refused = (why: 'late' | 'again') => {
+        clearTimeout(timer);
+        this.waited = null;
+        this.touch();
+        void this.queue.onSequenceEnded().catch((failure: unknown) => this.log(`queue release failed: ${messageOf(failure)}`));
+        resolve({ outcome: 'not-sent', why });
+      };
+      const content = personContent(input.text);
+      this.noteConversation(); // marking open syncs a file: either deadline can pass in that write
+      const lapsed = expired();
+      if (lapsed) return refused(lapsed);
+      void writer.write({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } },
         { immediate: true, flushed: () => this.opts.sheet?.personWrote(this.spec.appSessionId) }).catch((error: unknown) => {
-          if (!(error instanceof NotWritten) || this.waited?.uuid !== uuid) return unknown();
-          clearTimeout(timer);
-          this.waited = null;
-          this.touch();
-          void this.queue.onSequenceEnded().catch((failure: unknown) => this.log(`queue release failed: ${messageOf(failure)}`));
-          resolve({ outcome: 'not-sent', why: 'again' });
+          if (error instanceof NotWritten && this.waited?.uuid === uuid) refused('again');
+          else unknown();
         });
       this.markUsed();
       this.touch();
@@ -2651,7 +2662,7 @@ export class EngineSession {
         if (this.waited?.uuid === event.commandUuid && event.state !== 'queued') {
           const admitted = event.state === 'started' || event.state === 'completed';
           this.waited.finish(admitted);
-          if (!admitted) void this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`));
+          if (event.state !== 'started') void this.queue.onSequenceEnded().catch((error: unknown) => this.log(`queue release failed: ${messageOf(error)}`));
         }
         this.queue.onLifecycle(event);
         this.ringer?.lifecycle(event.commandUuid, event.state); // the question sheet's C5, M4: the ring's start and its ends
@@ -2926,7 +2937,9 @@ export class EngineSession {
   private noteConversation(): void {
     if (this.point === null || this.hidden || !this.handshakeDone) return;
     const { engineState, activity } = this.tracker;
-    const rest = !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
+    // The journal fold restores unanswered controls too. A rewind changes the branch only at its answer.
+    const rest = this.maws.pending === 0 && ![...this.normalizer.state.outbound.values()].some((request) => request.subtype === 'rewind_conversation')
+      && !this.queue.ringWaits() && !this.bashMode.hasPending && !this.clearAndImplement.holding && !this.turnUnsure && !this.stopOwns() && this.broker.live === 0
       && this.tracker.heldPeerMessages.length === 0 && activity === null && engineState !== 'running' && engineState !== 'requires_action';
     this.point.note(this.normalizer.state.sessionId ?? this.plan.sessionId, rest);
   }

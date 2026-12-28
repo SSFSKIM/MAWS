@@ -780,12 +780,16 @@ export class Authorizer {
       const holds = artifactId === null ? (await reads.owners()).includes(who.member) : await reads.holdsArtifactId(artifactId, 'view');
       return holds ? { ok: true, artifact: binding.artifact } : refuse('grade');
     }
-    const record = binding.target === null ? null : reads.record(binding.target, binding.launchedBy);
+    // Like admission, a waited query needs the actual ownership record, not a provisional spawner.
+    const waited = request.name === 'session.send.waited';
+    const record = binding.target === null ? null : reads.record(binding.target, waited ? undefined : binding.launchedBy);
     // A web-cards device hears only what its class may do: an answer or approval on a session its member owns.
     const queryable = this.ctx.sheetCards === true ? QUERYABLE_BY_WEB_CARDS_SHEET : QUERYABLE_BY_WEB_CARDS;
     if (who.clientClass === 'web-cards' && !(queryable.has(request.name) && owns(record, who.member, await reads.owners()))) return refuse('class');
+    if (waited && record === null) return refuse('unavailable');
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
+      if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
       return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse('grade');
     }
     // The machine's own target: a spawn's (or another machine-graded operation's) right, still held.
