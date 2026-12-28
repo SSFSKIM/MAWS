@@ -16,7 +16,7 @@ import { ownerOf } from '../machines/remote/owner';
 import type { OrgSession } from '../org/session';
 import type { Standing } from '@shared/sessions/stated';
 import type { StatedSessions } from '../sessions/stated';
-import { boundTo, certifiedKeys, ofPerson, whose, type Account } from './binding';
+import { boundAt, boundTo, certifiedKeys, ofPerson, whose, type Account } from './binding';
 import { createKeptStore, type Keychain, type KeptAddress, type KeptHeader, type KeptStore, type KeptUnder, type Stands } from './sealed-store';
 
 export type { KeptAddress, KeptHeader, KeptUnder, KeptValue } from './sealed-store';
@@ -25,7 +25,6 @@ const ASK_EVERY_MS = 15 * 60_000;
 /** Between questions a machine didn't answer. */
 const ASK_AGAIN_MS = [1_000, 5_000, 15_000, 60_000] as const;
 const ASK_MOST = 50;
-const UNREAD = JSON.stringify({ is: 'unread' });
 
 export type SessionAt = { machine: MachineRef; session: string; lane: 'A' | 'B' };
 
@@ -90,10 +89,9 @@ export function createKept(deps: KeptDeps): Kept {
   let held: string | null = null; // whose what is kept is, once known
   const account = (): Account => (loaded ? deps.account() : 'unread');
   const certified = certifiedKeys({ session: deps.session, now: deps.now, changed: () => look() });
-  const binding = { session: deps.session, account, certified: certified.of };
-  /** By machine and session: what `boundTo` was as the machine last said something of it. Under another, nothing it said counts. */
+  const binding = { session: deps.session, account, certified };
+  /** By machine and session: the binding under which the machine last said something of it (`boundAt`). Under another, nothing it said counts. */
   const saidUnder = new Map<string, string>();
-  const boundNow = (machine: MachineRef): string => JSON.stringify(boundTo(binding, machine));
 
   /** The machine said that this device is out of the session, or of all of them. A link that only closed says nothing. */
   function barred(machine: MachineRef, session: string): boolean {
@@ -102,7 +100,8 @@ export function createKept(deps: KeptDeps): Kept {
     return link !== null && (ended === 'removed' || (ended === null && ownerOf(link).barred(session)));
   }
   function standingNow(machine: MachineRef, session: string): Standing | null {
-    return saidUnder.get(`${machine} ${session}`) === boundNow(machine) ? (stated.last(machine, session)?.standing ?? null) : null;
+    const bound = boundTo(binding, machine);
+    return bound.is === 'bound' && saidUnder.get(`${machine} ${session}`) === bound.binding ? (stated.last(machine, session)?.standing ?? null) : null;
   }
 
   function stands({ machine, session, mark, binding: under }: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands {
@@ -124,8 +123,6 @@ export function createKept(deps: KeptDeps): Kept {
       clears.tell(); // before the losses its deletions tell of, which are of someone who is still here
       void store.clear().catch((error: Error) => log(`what was kept could not all be deleted: ${error.message}`));
     } else held = now ?? held;
-    // said while its machine's keys were still being checked: of the machine they are of
-    for (const [name, under] of saidUnder) if (under === UNREAD) saidUnder.set(name, boundNow(name.split(' ')[0] as MachineRef));
     store.look();
     changes.tell();
   }
@@ -178,7 +175,7 @@ export function createKept(deps: KeptDeps): Kept {
     one.asking = false;
     if (one.timer !== null) clearTimeout(one.timer);
     one.tries = answered ? 0 : one.tries + 1;
-    one.timer = setTimeout(() => (certified.again(), void ask(machine, one)), answered ? ASK_EVERY_MS : ASK_AGAIN_MS[Math.min(one.tries, ASK_AGAIN_MS.length) - 1]!);
+    one.timer = setTimeout(() => void ask(machine, one), answered ? ASK_EVERY_MS : ASK_AGAIN_MS[Math.min(one.tries, ASK_AGAIN_MS.length) - 1]!);
     one.timer.unref?.();
     changes.tell();
   }
@@ -226,9 +223,18 @@ export function createKept(deps: KeptDeps): Kept {
     }),
     stated.onSaid((machine, session) => {
       const name = `${machine} ${session}`;
-      said.set(name, (said.get(name) ?? 0) + 1);
-      saidUnder.set(name, boundNow(machine));
-      look();
+      const nth = (said.get(name) ?? 0) + 1;
+      said.set(name, nth);
+      const under = (bound: string | null) => {
+        if (stopped || said.get(name) !== nth) return;
+        if (bound === null) saidUnder.delete(name);
+        else saidUnder.set(name, bound);
+        look();
+      };
+      const bound = boundAt(deps.session, certified, machine);
+      if (typeof bound === 'string' || bound === null) return under(bound);
+      under(null); // until then it counts for nobody
+      void bound.then(under);
     }),
   ];
   void deps.loaded
@@ -275,6 +281,7 @@ export function createKept(deps: KeptDeps): Kept {
     onCleared: clears.on,
     stop() {
       stopped = true;
+      certified.stop();
       offs.forEach((off) => off());
       for (const machine of [...followed.keys()]) end(machine);
     },
