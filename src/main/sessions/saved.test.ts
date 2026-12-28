@@ -41,6 +41,9 @@ class Rule {
 let disk: KeptDisk;
 let rule: Rule;
 let gone: (string | null)[];
+let stamps: { of: string; under: string | null }[];
+let heard: number | null;
+let remembered: Set<string>;
 let asks: Record<string, (input: never) => unknown>;
 let copies: SavedCopies;
 let moved: Set<string>;
@@ -50,7 +53,8 @@ function start(over: Partial<SavedCopiesDeps> = {}): Rule {
   copies = createSavedCopies({
     kept, local: HERE, now: () => Date.now(), log: () => {},
     lists: () => ({ ownerOf: () => undefined, movedFrom: (_machine, session) => moved.has(session), othersIs: (_machine, session) => others.has(session) }),
-    register: (name, handler) => void (asks[name] = handler as never), emit: (_name, { of }) => void gone.push(of), ...over,
+    register: (name, handler) => void (asks[name] = handler as never), emit: (name, payload) => void (name === 'remote.kept' ? stamps.push(payload as never) : gone.push(payload.of)),
+    heardAt: () => heard, remembered: (_machine, session) => remembered.has(session), ...over,
   });
   store = kept.store;
   return rule;
@@ -58,8 +62,10 @@ function start(over: Partial<SavedCopiesDeps> = {}): Rule {
 let store: Kept['store'];
 const said = (text: string, id = 'e1'): SessionEvent =>
   ({ id, sessionId: 's', at: '2026-12-29T10:00:00.000Z', seq: 1, agentId: null, parentToolUseId: null, kind: 'user.message', messageUuid: `u-${id}`, content: text, isReplay: false, isSynthetic: false, origin: 'human', bash: null }) as unknown as SessionEvent;
-const save = (text: string, of = at(), over: object = {}) => void asks['remote.save']!({ of, lane: 'B', asOf: '2026-12-29T10:00:00.000Z', text: JSON.stringify([said(text)]), ...over } as never);
-const read = async (of = at()) => ((await asks['remote.saved']!({ of } as never)) as { copy: { asOf: string; text: string } | null }).copy;
+const keeps = (of = at(), lane = 'B') => (asks['remote.keeps']!({ of, lane } as never) as { under: string | null }).under;
+/** Handed over as read under what it could be kept under then, or under `under`. */
+const save = (text: string, of = at(), over: object = {}) => void asks['remote.save']!({ of, under: keeps(of) ?? 'none', asOf: '2026-12-29T10:00:00.000Z', place: null, text: JSON.stringify([said(text)]), ...over } as never);
+const read = async (of = at()) => ((await asks['remote.saved']!({ of } as never)) as { copy: { asOf: string; place: object | null; text: string } | null }).copy;
 const onDisk = () => [...disk.files.values()].map(({ value }) => value.toString());
 const settle = () => vi.advanceTimersByTimeAsync(1);
 
@@ -67,17 +73,17 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-29T10:00:00.000Z') });
   disk = keptDisk();
   rule = new Rule();
-  [gone, asks, moved, others] = [[], {}, new Set(), new Set()];
+  [gone, stamps, asks, moved, others, remembered, heard] = [[], [], {}, new Set(), new Set(), new Set(), null];
   start();
 });
 afterEach(() => vi.useRealTimers());
 
 it('gives the conversation to the next run, with when it was last known', async () => {
-  save('hello');
+  save('hello', at(), { place: { anchor: 'r1', within: 12.5 } });
   await settle();
   start();
   const copy = await read();
-  expect(copy).toMatchObject({ asOf: '2026-12-29T10:00:00.000Z' });
+  expect(copy).toMatchObject({ asOf: '2026-12-29T10:00:00.000Z', place: { anchor: 'r1', within: 12.5 } });
   expect(copy!.text).toContain('hello');
 });
 
@@ -114,18 +120,69 @@ it('keeps nothing of this Mac’s own sessions, of one too large, or of what is 
   expect(disk.files.size).toBe(0);
 });
 
-it('keeps nothing of a session its machine doesn’t say is this person’s alone, and once it says so, what was handed over last', async () => {
+it('is as old as the machine’s last word, whatever a window’s clock says: it runs on through a sleep', async () => {
+  heard = Date.parse('2026-12-28T18:00:00.000Z');
+  save('hello');
+  await settle();
+  expect(await read()).toMatchObject({ asOf: '2026-12-28T18:00:00.000Z' });
+});
+
+it('keeps nothing of a session its machine doesn’t say is this person’s alone, and nothing read before it did', async () => {
   rule.under = null;
-  save('one');
-  save('two');
-  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
-  expect(disk.files.size).toBe(0);
+  expect(keeps()).toBeNull();
   expect(rule.followed).toEqual(['s1']); // it is asked whose it is
+  save('before');
   rule.under = { mark: 'm1', binding: 'me' };
   rule.changes.tell();
   await settle();
-  expect(onDisk()[0]).toContain('two');
+  expect(disk.files.size).toBe(0);
+  expect(stamps).toEqual([{ of: at(), under: keeps() }]);
+  save('after');
+  await settle();
+  expect(onDisk()[0]).toContain('after');
   expect(rule.followed).toEqual([]); // what is kept is asked about from there on
+});
+
+it.each<[string, () => void]>([
+  ['another mark', () => void ((rule.under = { mark: 'm2', binding: 'me' }), (rule.mark = 'm2'))],
+  ['another person or other keys', () => void (rule.under = { mark: 'm1', binding: 'you' })],
+  ['a sign-out and the same person again', () => rule.clears.tell()],
+  ['its being somebody else’s in the lists', () => void others.add('s1')],
+])('refuses what was read before %s', async (_what, change) => {
+  const under = keeps();
+  save('fine');
+  await settle();
+  disk.files.clear();
+  change();
+  copies.refresh();
+  expect(stamps.at(-1)?.under).not.toBe(under);
+  save('late', at(), { under });
+  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  await copies.stop();
+  expect(disk.files.size).toBe(0);
+});
+
+it('gives no copy of what main’s memory still has whole', async () => {
+  save('hello');
+  await settle();
+  remembered.add('s1');
+  expect(await read()).toBeNull();
+});
+
+it('one a window draws is evicted last, and off its screen with its file', async () => {
+  start({ most: { copies: 2, bytes: 1e6 } });
+  save('a', at('s1'));
+  await settle();
+  await read(at('s1'));
+  for (const session of ['s2', 's3']) {
+    save('b', at(session));
+    await vi.advanceTimersByTimeAsync(10);
+  }
+  expect([...disk.files.values()].map(({ header }: { header: KeptHeader }) => header.session)).toEqual(['s1', 's3']);
+  await read(at('s3'));
+  save('b', at('s2'));
+  await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS);
+  expect(gone).toEqual([at('s1')]);
 });
 
 it('a write under way when it is no longer allowed puts nothing back', async () => {
@@ -226,7 +283,7 @@ it('is bounded by how many and by their bytes, the one written longest ago first
     save('hello', at(session));
     await vi.advanceTimersByTimeAsync(10);
   }
-  const held = () => [...disk.files.values()].map(({ header }) => header.session);
+  const held = () => [...disk.files.values()].map(({ header }: { header: KeptHeader }) => header.session);
   expect(held()).toEqual(['s0', 's2', 's3', 's4']);
   save('y'.repeat(2_300), at('s5'));
   await vi.advanceTimersByTimeAsync(10);

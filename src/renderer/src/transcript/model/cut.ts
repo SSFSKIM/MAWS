@@ -25,6 +25,13 @@ type LeftOut = Head & { leftOut: true };
 /** A call or a result of which a saved copy holds that it was, and not what was in it. */
 export const asLeftOut = (event: SessionEvent): LeftOut => ({ ...event, light: [], head: true, leftOut: true });
 export const isLeftOut = (event: SessionEvent): boolean => 'leftOut' in event;
+/** The result, as it stands in for one, of a call that ran as its copy was made: what became of it isn't known, and its row says no more. `use` carries the id and the time it takes. */
+export const asRanThen = (use: Extract<SessionEvent, { kind: 'tool.use' }>): SessionEvent => {
+  const { id, sessionId, at, seq, agentId, parentToolUseId, toolUseId, messageUuid } = use;
+  const result: SessionEvent = { id, sessionId, at, seq, agentId, parentToolUseId, kind: 'tool.result', toolUseId, content: '', isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid };
+  return { ...asLeftOut(result), ranThen: true } as SessionEvent;
+};
+export const isRanThen = (event: SessionEvent): boolean => 'ranThen' in event;
 /** Whether the event waits for its content; one that lacks only lists no view draws is as good as whole. */
 export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isHead(event) && !isUndrawn(event);
 

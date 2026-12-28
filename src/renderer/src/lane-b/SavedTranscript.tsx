@@ -14,7 +14,7 @@ import type { TranscriptSource } from '../transcript/source/types';
 import { useRegisteredActions } from '../transcript/view/registry';
 import { Transcript } from '../transcript/view/Transcript';
 import { LIVE_LINE_ALONE, peerActions, useViewLane } from '../transcript/view/TranscriptSlot';
-import type { SavedCopy } from './saved-copy';
+import { SAVED_MARK, type SavedCopy } from './saved-copy';
 
 const BringTerminal = lazy(() => import('../lane-a/view/BringTerminal').then((module) => ({ default: module.BringTerminal })));
 
@@ -53,7 +53,7 @@ export function SavedTranscript({ appSessionId, copy, className }: { appSessionI
         acts="none"
         atRest
         browserActivity={false}
-        className={className}
+        className={`${SAVED_MARK} ${className ?? ''}`}
         ownerLane={ownerLane}
         promptAuthor={promptAuthor}
         summaries={LIVE_LINE_ALONE}

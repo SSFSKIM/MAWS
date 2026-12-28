@@ -354,7 +354,8 @@ export function withPlacedRows(rows: Row[], placed: readonly Row[]): Row[] {
 // turn never ended), the state untouched. For a host that knows the session runs no turn though no row ended one: the
 // store keeps the turn open, so the drawing follows the host's word both ways. The turn's work area stays as the reader
 // has it, which is what the store's toggle reads; a row an earlier turn shows is not drawn twice (flatten's rule).
-export function restingRows(state: TranscriptState, rows: Row[]): Row[] {
+// `asOf`: the rows of a saved copy (../../lane-b/saved-copy.ts), whose turn may run on: it draws no end.
+export function restingRows(state: TranscriptState, rows: Row[], asOf = false): Row[] {
   let out = rows;
   for (const id of state.order) {
     const turn = state.turns.get(id)!;
@@ -366,7 +367,7 @@ export function restingRows(state: TranscriptState, rows: Row[]): Row[] {
     const ui = state.ui.expandedTurns.has(id) || state.ui.collapsedTurns.has(id) ? state.ui : { ...state.ui, expandedTurns: new Set([...state.ui.expandedTurns, id]) };
     const shown = new Set(out.slice(0, first).map((row) => row.id));
     const closed = deriveTurn(closedByUnseenExit(turn, turn.events.at(-1)?.at ?? turn.startedAt), { ...state, ui }).rows;
-    out = [...out.slice(0, first), ...overlay(state.ui, closed).filter((row) => !shown.has(row.id)), ...out.slice(end)];
+    out = [...out.slice(0, first), ...overlay(state.ui, closed).filter((row) => !shown.has(row.id) && !(asOf && row.kind === 'divider')), ...out.slice(end)];
   }
   return out;
 }

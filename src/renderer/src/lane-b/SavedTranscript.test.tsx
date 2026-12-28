@@ -52,14 +52,14 @@ function conversation(end = true): SessionEvent[] {
   if (end) b.end(['u1']);
   return b.events;
 }
-const copyOf = (events: SessionEvent[]) => ({ copy: { asOf: new Date(Date.now() - 2 * 3_600_000 - 300_000).toISOString(), text: JSON.stringify(events.flatMap((event) => savedOf(event) ?? [])) } });
+const copyOf = (events: SessionEvent[]) => ({ copy: { asOf: new Date(Date.now() - 2 * 3_600_000 - 300_000).toISOString(), place: null, text: JSON.stringify(events.flatMap((event) => savedOf(event) ?? [])) } });
 
 let fake: FakeClient;
 let off: () => void;
 let live: SessionEvent[];
 function start(copy: object | null) {
   live = conversation();
-  fake = fakeClient({ 'remote.saved': copy ?? { copy: null }, 'remote.save': undefined, 'session.events': () => ({ events: live, lastSeq: 9, complete: true }), 'session.queue.list': { entries: [], paused: false, pauseReason: null, steers: [], withdrawn: [] }, 'browser.activity.list': { activities: [] } });
+  fake = fakeClient({ 'remote.saved': copy ?? { copy: null }, 'remote.save': undefined, 'remote.keeps': { under: 'w1' }, 'session.events': () => ({ events: live, lastSeq: 9, complete: true }), 'session.queue.list': { entries: [], paused: false, pauseReason: null, steers: [], withdrawn: [] }, 'browser.activity.list': { activities: [] } });
   window.maws = fake.client as unknown as PreloadBridge;
   off = startSavedCopies(fake.client);
 }
@@ -95,7 +95,7 @@ it('with the machine away: the conversation at rest, its age, and nothing in it 
   expect(words()).toContain('Fix the login');
   expect(words()).toContain('The login works again.');
   expect(screen.getByRole('status', { name: '' }).textContent).toBe('studio doesn’t answer. This is the conversation as of 2 hours ago');
-  expect(words()).not.toMatch(/Working|TOKEN|cat \.env/);
+  expect(words()).not.toMatch(/Working|Stopped|TOKEN|cat \.env/);
   expect(document.querySelector('.transcript-working-dots')).toBeNull();
   expect(screen.queryByRole('button', { name: /^(Edit|Reply|Fork|Restore)/ })).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Draft' })).toBeTruthy(); // a message can be written

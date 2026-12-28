@@ -789,6 +789,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     kept: keptHere,
     local,
     lists: () => ({ ...listsNow(), othersIs: (machine, session) => othersRow(machine, session) }),
+    heardAt: (machine) => machines.remote(machine)?.heardAt?.() ?? null,
+    remembered(machine, session) {
+      const link = machines.remote(machine);
+      return link !== null && (['A', 'B'] as const).some((lane) => kept.of(lane).look(link, session) !== null);
+    },
     register: registerMainHandler,
     emit: (name, payload) => void emit(name, payload),
     now: () => Date.now(),

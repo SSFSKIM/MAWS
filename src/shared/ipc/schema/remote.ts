@@ -134,7 +134,8 @@ export type RemoteCopySource = z.infer<typeof RemoteCopySourceSchema>;
 export const TERMINAL_STANDINGS = ['reading', 'held', 'away', 'too-old', 'no-access', 'not-known', 'failed'] as const;
 export type TerminalStanding = (typeof TERMINAL_STANDINGS)[number];
 
-const SavedShape = { asOf: z.iso.datetime(), text: z.string().max(2 * 1024 * 1024) };
+// `place`: the row the reader had at the top and how far into it they were, or null for the end
+const SavedShape = { asOf: z.iso.datetime(), place: z.strictObject({ anchor: z.string().min(1).max(300), within: z.number() }).nullable(), text: z.string().max(2 * 1024 * 1024) };
 
 export const commands = {
   'remote.forward.open': { input: ForwardTargetSchema, output: z.strictObject({ localPort: z.number().int().min(1).max(65535) }), owner: 'main' },
@@ -152,8 +153,12 @@ export const commands = {
   // the copy is, and once the person has answered macOS where the Keychain asks. `of`: the session's address as a window
   // names it, a plain string, so that it is neither lowered nor routed to that machine.
   'remote.saved': { input: z.strictObject({ of: z.string().min(1) }), output: z.strictObject({ copy: z.strictObject(SavedShape).nullable() }), owner: 'main' },
-  // The conversation as a window draws it now, its machine's word, for main to keep where it may.
-  'remote.save': { input: z.strictObject({ of: z.string().min(1), lane: z.enum(['A', 'B']), ...SavedShape }), output: z.void(), owner: 'main' },
+  // What a copy of the session may be kept under now, as a word that is another one after every change of whose the session
+  // is, of who is signed in here and of its machine's keys; null while nothing may be. `remote.kept` tells of each change.
+  'remote.keeps': { input: z.strictObject({ of: z.string().min(1), lane: z.enum(['A', 'B']) }), output: z.strictObject({ under: z.string().nullable() }), owner: 'main' },
+  // The conversation as a window draws it now, its machine's word, for main to keep where it may. `under`: what
+  // `remote.keeps` said as those rows were read; main refuses one that is not so any more.
+  'remote.save': { input: z.strictObject({ of: z.string().min(1), under: z.string().min(1), ...SavedShape }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`remote.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
@@ -182,6 +187,8 @@ export const events = {
   'remote.upload': z.strictObject({ appSessionId: AppSessionIdSchema, file: z.number().int().nonnegative(), name: z.string(), sent: z.number().int().nonnegative(), parts: z.number().int().positive() }),
   // RW5: the copy this Mac kept of a session went, or every one (null): it may not be shown any more.
   'remote.unsaved': z.strictObject({ of: z.string().nullable() }),
+  // What `remote.keeps` answers of a session some window asked about, changed.
+  'remote.kept': z.strictObject({ of: z.string(), under: z.string().nullable() }),
   // P5 O7 M6 ("The feed"): every item of the machine's sessions this member views, as its `attention` feed says them,
   // replacing the machine's whole partition; each change after it is the session's `attention.changed` from the machine.
   // `greyed`: the machine is offline (its link `down`), so these are its items as last known, out of the badge; said

@@ -198,6 +198,8 @@ export interface RemoteLink extends MachineLink {
   ping(options?: { timeoutMs?: number }): Promise<PongStamps | null>;
   /** P5 O7 M7: the stamps of the newest PONG_STAMPS_KEPT pongs this link heard (a probe's, `ping`'s, any other), oldest first. */
   pongs(): readonly PongStamps[];
+  /** RW5: when the machine was last heard, on any channel; null: never. */
+  heardAt?(): number | null;
   /**
    * P5 O7 M7, the live bench's resume (the bench seam's `drop`, never the app's own): the current channel closed as a
    * loss and the link held off its machine, no attempt made (no retry, no probe) and no channel adopted (a direct
@@ -451,6 +453,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let silenceTimer: ReturnType<typeof setTimeout> | null = null;
   let heard = false;
+  let heardAt: number | null = null; // RW5
   // RW4, "the winner stays": what the relay channel carries beside the tables' own, and a move waiting for it to end.
   let clientsAsked = 0; // the machine's requests of this device on the current channel, not answered yet
   let keeps = new Set<symbol>(); // `keepChannel`, of the current channel
@@ -816,6 +819,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   function receive(raw: ChannelMessage): void {
     heard = true;
+    heardAt = now();
     const read = readMessage('endpoint', raw);
     if (read.kind === 'unknown') return;
     if (read.kind === 'malformed') {
@@ -2021,6 +2025,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     wake: (sleptMs) => open('wake', sleptMs),
     ping,
     pongs: () => [...pongStamps],
+    heardAt: () => heardAt,
     benchHold() {
       // no channel, no hold: a link already reconnecting is left to its own attempts
       if (state === 'closed' || held || current === null) return false;

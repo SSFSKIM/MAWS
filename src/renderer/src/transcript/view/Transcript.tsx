@@ -848,7 +848,7 @@ const RowSlot = memo(function RowSlot({ row, renderRow }: { row: Row; renderRow:
 
 export interface TranscriptProps {
   source: TranscriptSource;
-  place?: string; // RW5, additive: the key the reader's place is kept under, where the source's own is not the one that follows it
+  place?: string; // RW5, additive: the source is a saved copy, drawn in the place of the transcript with this key, whose reader's place it keeps
   variant: 'session' | 'child';
   actions?: Partial<TranscriptActions>;
   rewind?: RewindInterface;
@@ -963,9 +963,9 @@ const NOTHING_WITHDRAWN: ReadonlySet<string> = new Set();
 // The rows the mirror runs over (UX wave U2b): the key's rows as a mount composes them, at rest or not, with its placed
 // rows, then the session's browser activity and the queue's tail. The list draws them; the store's jump reads the same
 // composition (`mountView`), so it opens the stretch the list draws.
-interface Composition { atRest: boolean; placed: readonly Row[]; activity: BrowserActivityAttachment; withdrawn: ReadonlySet<string>; tail: readonly Row[]; waiting?: 'stacked' }
-const placedRows = (state: TranscriptState | undefined, stored: Row[], { atRest, placed }: Pick<Composition, 'atRest' | 'placed'>) => withPlacedRows(atRest && state ? restingRows(state, stored) : stored, placed);
-const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Composition, 'atRest' | 'placed'>) => withQueueTail(withBrowserActivityRows(rows, activity), withdrawn, tail, waiting);
+interface Composition { atRest: boolean; asOf: boolean; placed: readonly Row[]; activity: BrowserActivityAttachment; withdrawn: ReadonlySet<string>; tail: readonly Row[]; waiting?: 'stacked' }
+const placedRows = (state: TranscriptState | undefined, stored: Row[], { atRest, asOf, placed }: Pick<Composition, 'atRest' | 'asOf' | 'placed'>) => withPlacedRows(atRest && state ? restingRows(state, stored, asOf) : stored, placed);
+const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Composition, 'atRest' | 'asOf' | 'placed'>) => withQueueTail(withBrowserActivityRows(rows, activity), withdrawn, tail, waiting);
 
 // UX wave U2b (the flag's outside term, R5): whether the rows each mounted view of a key hands in from outside the store
 // hold a message. The key's term is any mount's, so a mount holding none never clears another's, and a mount that
@@ -987,10 +987,11 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
 export function Transcript({ source, place, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
+  const asOf = place !== undefined; // RW5: a saved copy, in its session's place
   const derived = useMemo(() => {
     const state = atRest ? useTranscriptStore.getState().entries[storeKey]?.state : undefined; // read when the rows change, as the rows are
-    return placedRows(state, stored, { atRest, placed });
-  }, [stored, atRest, storeKey, placed]);
+    return placedRows(state, stored, { atRest, asOf, placed });
+  }, [stored, atRest, asOf, storeKey, placed]);
   // E13: a session's browser activity as rows, under the `js` call each happened in or at its time (a child's transcript
   // shows none: the session's rows carry them); what main kept is listed on mount, so a reload shows them again
   const activitySession = browserActivity && variant === 'session' && source.key ? (source.key as AppSessionId) : null;
@@ -1005,9 +1006,9 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
   const drawnActivity = useMemo(() => (firstDrawn === null ? activity : { ...activity, standalone: activity.standalone.filter((entry) => Date.parse(entry.at) >= Date.parse(firstDrawn)) }), [activity, firstDrawn]);
   const queued = useMemo(() => queuedRows(derived, { activity: drawnActivity, withdrawn, tail, waiting }), [derived, drawnActivity, withdrawn, tail, waiting]);
   // The same composition, handed to the store for its jumps while this view is mounted (read when a jump is asked for)
-  const composition = useRef<Composition>({ atRest, placed, activity: drawnActivity, withdrawn, tail, waiting });
+  const composition = useRef<Composition>({ atRest, asOf, placed, activity: drawnActivity, withdrawn, tail, waiting });
   useLayoutEffect(() => {
-    composition.current = { atRest, placed, activity: drawnActivity, withdrawn, tail, waiting };
+    composition.current = { atRest, asOf, placed, activity: drawnActivity, withdrawn, tail, waiting };
   });
   useLayoutEffect(
     () =>

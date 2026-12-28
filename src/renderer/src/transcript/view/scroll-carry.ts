@@ -18,25 +18,24 @@ export const RETURN_MS = 5_000;
 
 const recorded = new Map<string, TranscriptScroll>();
 
-/** Where some transcripts' places outlive the window (RW5: those of other machines' sessions, whose copy does; ../../lane-b/places.ts). */
-export interface PlaceKeeper {
-  read(key: string): TranscriptScroll | null;
-  write(key: string, scroll: TranscriptScroll): void;
-}
-let keeper: PlaceKeeper | null = null;
-export function keepPlaces(next: PlaceKeeper): () => void {
-  keeper = next;
-  return () => void (keeper === next && (keeper = null));
-}
+const moved = new Set<(key: string) => void>();
+/** Told of each place written down, by its transcript's key. */
+export const onTranscriptScroll = (listener: (key: string) => void): (() => void) => (moved.add(listener), () => void moved.delete(listener));
 
 /** A transcript under `key` (its store key: a session's is its app session id) unmounting at `scroll`. */
 export function recordTranscriptScroll(key: string, scroll: TranscriptScroll): void {
   recorded.set(key, scroll);
-  keeper?.write(key, scroll);
+  for (const listener of moved) listener(key);
 }
 
 /** Where its next mount brings the reader back to; null: the end. */
-export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? keeper?.read(key) ?? null;
+export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? null;
+
+/** RW5: the place an earlier run of the app left, kept with its copy (../../lane-b/saved-copy.ts); one of this run stands. */
+export function restoreTranscriptScroll(key: string, place: { anchor: string; within: number } | null): void {
+  if (place !== null && !recorded.has(key)) recorded.set(key, { following: false, ...place });
+}
+export const forgetTranscriptScroll = (key: string): void => void recorded.delete(key);
 
 // Ticket 1046: the heights a transcript's rows had as its last mount measured them, by row id: the next mount's first
 // guesses, so it opens with its rows where they stood. Unlike the place, they need no mark: every mount rendered after

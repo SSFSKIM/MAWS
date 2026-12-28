@@ -10,6 +10,7 @@
 // what it should be, not at all.
 import { answerEnvelopeOf } from '../engine/persons-message';
 import { ownWordsOf } from '../engine/arrival';
+import { WEB_FETCH_TOOLS } from '../engine/web-fetch';
 import { linkedReadOf } from '../maws/linked-read';
 import { isMessageTool } from '../owner/message-call';
 import { slashCommandLine } from '../wire/local-command';
@@ -37,10 +38,43 @@ export const line = (value: unknown): string | null => (typeof value === 'string
 const ID = /^[\w:.@+/=-]{1,200}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
 
+/** A line that opens or closes a block of code, whatever list or quote it stands in. */
+const FENCE = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)$/;
+/** The most lines a person types with no blank one between them, as this takes it; more were pasted. */
+const TYPED_LINES = 10;
+const leftOut = (lines: number): string => `*${lines.toLocaleString('en-US')} lines not saved on this Mac*`;
+
+/**
+ * A text without the blocks of code quoted in it, where a reply has its files, diffs and output. One of a single line stays:
+ * a command, a name. One that is never closed takes the rest with it. `instead` stands for one of so many lines.
+ */
+export function unquoted(text: string, instead: (lines: number) => string = leftOut): string {
+  if (!/`{3}|~{3}/.test(text)) return text;
+  const out: string[] = [];
+  let mark = '';
+  let block: string[] = [];
+  const close = () => {
+    const inside = block.slice(1).filter((one) => one.trim() !== '' && !(FENCE.exec(one)?.[1]?.startsWith(mark) === true)).length;
+    out.push(...(inside > 1 ? ['', instead(inside), ''] : block));
+    [mark, block] = ['', []];
+  };
+  for (const one of text.split('\n')) {
+    const [, fence, rest = ''] = FENCE.exec(one) ?? [];
+    if (mark !== '') {
+      block.push(one);
+      if (fence?.startsWith(mark) === true && rest.trim() === '') close();
+    } else if (fence !== undefined && !(fence.startsWith('`') && rest.includes('`'))) [mark, block] = [fence, [one]];
+    else out.push(one);
+  }
+  if (mark !== '') close();
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
 const CUT = 64; // room for what is said of the rest
 /** What somebody wrote, whole up to a bound and then its beginning, with how much is missing said in it. */
-export function words(value: unknown): string {
-  if (typeof value !== 'string') return '';
+export function words(given: unknown): string {
+  if (typeof given !== 'string') return '';
+  const value = unquoted(given);
   if (value.length <= SAVED_TEXT) return value;
   const end = SAVED_TEXT - CUT;
   const last = value.charCodeAt(end - 1);
@@ -86,6 +120,14 @@ export function untagged(text: string): { text: string; cut: boolean } {
   return cut ? { text: `${out}${text.slice(from)}`.replace(/\n{3,}/g, '\n\n').trim(), cut } : { text, cut };
 }
 
+/** A person's text without what they pasted into it: put there as if typed, it has no tag, so by its shape. */
+function typed(text: string): { text: string; cut: boolean } {
+  let cut = false;
+  const pasted = () => ((cut = true), '');
+  const runs = unquoted(text, pasted).split(/\n(?:[ \t]*\n)+/).filter((run) => run.trim().split('\n').length <= TYPED_LINES || pasted() !== '');
+  return cut ? { text: runs.join('\n\n').trim(), cut } : { text, cut };
+}
+
 /** A comment's words, without the line of a file that earlier builds quoted above them with no tag around it. */
 function ownComment({ anchor, text }: MessageComment): string {
   const quote = readQuote(anchor, text, []);
@@ -107,9 +149,10 @@ function personsContent(content: string | ContentBlock[]): ContentBlock[] | null
   const comments = joined.includes(ANCHOR_TAG_OPENING) ? (readAnchoredMessage(joined)?.comments ?? null) : null;
   // the lead before a comment names a page or a file, and is MAWS's; a comment's own words are the person's
   const own = comments === null ? (slashCommandLine(joined) ?? ownWordsOf(joined)) : comments.map(ownComment).join('\n\n');
-  const { text, cut } = untagged(own);
+  const tagless = untagged(own);
+  const { text, cut } = typed(tagless.text);
   if (comments !== null) chips.push(chip('subject'));
-  if (cut) chips.push(chip('added'));
+  if (tagless.cut || cut) chips.push(chip('added'));
   const said: ContentBlock[] = text.trim() === '' ? [] : [{ type: 'text', text: words(text) }];
   return said.length + chips.length === 0 ? null : [...said, ...chips];
 }
@@ -122,7 +165,7 @@ const NOTHING = (): Input => ({});
 const TOOLS: Readonly<Record<string, (input: Input) => Input>> = {
   Read: lines('file_path'), Edit: lines('file_path'), MultiEdit: lines('file_path'), Write: lines('file_path'),
   NotebookRead: lines('notebook_path'), NotebookEdit: lines('notebook_path'), LS: lines('path'), Glob: lines('path'), Grep: lines('path'),
-  Bash: lines('description'), WebFetch: NOTHING, WebSearch: NOTHING, TodoWrite: NOTHING,
+  Bash: lines('description'), ...Object.fromEntries([...WEB_FETCH_TOOLS, 'WebSearch', 'TodoWrite'].map((name) => [name, NOTHING])),
   Agent: lines('description', 'subagent_type', 'name'), Task: lines('description', 'subagent_type', 'name'),
   Skill: lines('skill'),
   ExitPlanMode: (input) => ({ plan: words(input.plan) }),
@@ -143,6 +186,13 @@ function questionsOf(questions: readonly unknown[]): Question[] {
 }
 /** What the person answered, by the question's words. */
 const answersOf = (answers: unknown): Record<string, string> => (isRecord(answers) ? Object.fromEntries(Object.entries(answers).flatMap(([question, answer]) => (typeof answer === 'string' ? [[words(question), words(answer)]] : []))) : {});
+/** What a question's result says, as a transcript has it: the answers to what it names as asked, and nothing else of that shape. */
+function answeredIn(structured: unknown): Record<string, unknown> | null {
+  if (!isRecord(structured) || !Array.isArray(structured.questions)) return null;
+  const questions = questionsOf(structured.questions).filter(({ question }) => question !== '');
+  const answers = Object.entries(answersOf(structured.answers)).filter(([asked]) => questions.some(({ question }) => question === asked));
+  return answers.length === 0 ? null : { questions, answers: Object.fromEntries(answers) };
+}
 
 // ---- Every kind of event
 
@@ -169,7 +219,7 @@ const EVENTS: { readonly [K in EventKind]: (event: Of<K>) => Payload<K> | null }
   'tool.use': (event) => (isId(event.toolUseId) ? { toolUseId: event.toolUseId, ...callOf(event.toolName, event.input), apiMessageId: idOr(event.apiMessageId), messageUuid: idOr(event.messageUuid) } : null),
   'tool.result'(event) {
     if (!isId(event.toolUseId)) return null;
-    const answers = isRecord(event.structured) && isRecord(event.structured.answers) && Array.isArray(event.structured.questions) ? { questions: [], answers: answersOf(event.structured.answers) } : null; // AskUserQuestion's, as a transcript has it
+    const answers = answeredIn(event.structured);
     return { toolUseId: event.toolUseId, content: '', isError: event.isError, structured: answers, spillPath: null, denial: event.denial, safeguard: event.safeguard, messageUuid: idOr(event.messageUuid) };
   },
   'question.requested': LEFT_OUT, // its call has the questions

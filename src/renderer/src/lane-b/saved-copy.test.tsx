@@ -13,14 +13,16 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useTranscriptStore } from '../stores/transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { asHead } from '../transcript/model/cut';
+import { historyGapEvent } from '../transcript/model/gap';
 import { restingRows, rowsOf, withAllExpanded } from '../transcript/model/derive';
 import { applyEvents, createState } from '../transcript/model/reduce';
 import type { Cell } from '../transcript/model/rows';
 import { builder } from '../transcript/model/test-events';
 import { factsOf, textOf, wordsOfCall } from '../transcript/model/told';
 import type { TranscriptSource } from '../transcript/source/types';
+import { forgetTranscriptScroll, recordTranscriptScroll, transcriptScrollOf } from '../transcript/view/scroll-carry';
 import { applyRemoteView, resetRemoteLaneBStore } from './remote-session';
-import { forgetSavedCopies, resetSavedCopies, savedKeyOf, savedSource, savedText, startSavedCopies, useSavedCopy } from './saved-copy';
+import { forgetSavedCopies, resetSavedCopies, SAVED_MARK, savedKeyOf, savedSource, savedText, startSavedCopies, useSavedCopy } from './saved-copy';
 
 const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
 const HERE = addressOf(TEST_MACHINE, 'app-l' as AppSessionId);
@@ -46,7 +48,7 @@ function feed(key: string, events: SessionEvent[]) {
 
 let fake: FakeClient;
 beforeEach(() => {
-  fake = fakeClient({ 'remote.save': undefined });
+  fake = fakeClient({ 'remote.save': undefined, 'remote.keeps': { under: 'w1' } });
   resetRemoteLaneBStore();
   resetSavedCopies();
 });
@@ -54,12 +56,13 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
+  forgetTranscriptScroll(REMOTE);
 });
 
 describe('what a copy holds of a transcript', () => {
   const rowsIn = async (events: readonly SessionEvent[]) => {
     const state = withAllExpanded(stateOf(await savedSource(REMOTE, events).snapshot()));
-    return restingRows(state, rowsOf(state));
+    return restingRows(state, rowsOf(state), true);
   };
 
   it.each(['agents-and-messages', 'boundaries', 'denials', 'edit-and-receipt', 'exploration-and-web', 'hooks-after-answer', 'plan-outcomes'])('%s: draws as its events do, reduced', async (name) => {
@@ -67,6 +70,8 @@ describe('what a copy holds of a transcript', () => {
     const copy = JSON.parse(savedText(stateOf(events))) as SessionEvent[];
     expect(await rowsIn(copy)).toEqual(await rowsIn(events.flatMap((event) => savedOf(event) ?? [])));
     expect(copy.length).toBeGreaterThan(2);
+    // each row of the copy is one the session's own transcript has: a reader's place in the one is a place in the other
+    expect(rowsOf(stateOf(events)).map((row) => row.id)).toEqual(expect.arrayContaining(restingRows(stateOf(copy), rowsOf(stateOf(copy)), true).map((row) => row.id)));
   });
 
   it('its calls keep their words and claim nothing they did', async () => {
@@ -77,6 +82,30 @@ describe('what a copy holds of a transcript', () => {
       ['Searched the web', 0], ['Read a page', 0], ['Read the skill test-driven-development', 0], ['Used a tool', 0], ['Used a tool', 0],
     ]);
     expect(cells.every((cell) => cell.large?.leftOut === true && cell.outcome === undefined && cell.error === undefined)).toBe(true);
+  });
+
+  it('a call that ran then says so, with no end of its turn; a message to the person is drawn as one', async () => {
+    const b = builder();
+    b.turn('u1', 'Test it');
+    b.toolUse('t1', 'Bash', { command: 'pnpm test', description: 'Run the tests' });
+    b.toolUse('t2', 'mcp__to-human__message', { text: 'Nearly there.' });
+    const rows = await rowsIn(JSON.parse(savedText(stateOf(b.events))) as SessionEvent[]);
+    const cells = rows.flatMap((row): Cell[] => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
+    expect(cells.map((cell) => [textOf(wordsOfCall(cell)), factsOf(cell).map(({ text }) => text)])).toEqual([['Run the tests', ['was running then']]]);
+    expect(JSON.stringify(rows)).toContain('Nearly there.');
+    expect(rows.map((row) => row.kind)).not.toContain('divider');
+    expect(JSON.stringify(rows)).not.toMatch(/Stopped|"stopped"|"running"/);
+  });
+
+  it('a message to the person held cut ends the copy like any other words', () => {
+    const b = builder();
+    b.turn('u1', 'one');
+    b.toolUse('t1', 'mcp__to-human__message', { text: 'The beginning of a report' });
+    b.text('m1', 0, 'after it');
+    const cut = b.events.map((event) => (event.kind === 'tool.use' ? { ...event, light: [['input.text', 9_000]] } : event)) as SessionEvent[];
+    const copy = savedText(stateOf(cut));
+    expect(copy).toContain('after it');
+    expect(copy).not.toContain('The beginning');
   });
 
   it('begins after the newest words this window holds cut', () => {
@@ -116,7 +145,7 @@ describe('handed to main', () => {
     expect(texts()).toEqual([]);
     await vi.advanceTimersByTimeAsync(100);
     expect(texts()).toHaveLength(1);
-    expect(fake.invoked('remote.save')[0]).toMatchObject({ of: REMOTE, lane: 'B', asOf: '2026-12-29T10:00:05.000Z' });
+    expect(fake.invoked('remote.save')[0]).toMatchObject({ of: REMOTE, under: 'w1', place: null, asOf: '2026-12-29T10:00:05.000Z' });
     const b = builder('2026-12-29T10:01:00.000Z');
     b.turn('u9', 'more');
     more(b.events.map((event, i) => ({ ...event, id: `x${i}` }) as SessionEvent));
@@ -136,6 +165,7 @@ describe('handed to main', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     view('current', { kept: true });
     await vi.advanceTimersByTimeAsync(30_000);
+    window.dispatchEvent(new Event('pagehide'));
     expect(texts()).toEqual([]);
     stop();
   });
@@ -149,6 +179,44 @@ describe('handed to main', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     window.dispatchEvent(new Event('pagehide'));
     expect(texts()).toHaveLength(1);
+    stop();
+  });
+
+  it('under what main said as it was read: not before it said so, not after it says otherwise until it is read anew', async () => {
+    let under: string | null = null;
+    fake = fakeClient({ 'remote.save': undefined, 'remote.keeps': () => ({ under }) });
+    view('current');
+    const { stop, source } = await open(REMOTE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.invoked('remote.keeps')).toEqual([{ of: REMOTE, lane: 'B' }]);
+    expect(texts()).toEqual([]);
+    fake.event('remote.kept', { of: REMOTE, under: 'w1' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(texts()).toHaveLength(1);
+    fake.event('remote.kept', { of: REMOTE, under: 'w2' });
+    const b = builder('2026-12-29T10:01:00.000Z');
+    b.turn('u9', 'more');
+    recordTranscriptScroll(REMOTE, { following: false, anchor: 'r1', within: 1 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(texts()).toHaveLength(1);
+    under = 'w2';
+    useTranscriptStore.getState().detach(REMOTE);
+    void useTranscriptStore.getState().attach(REMOTE, source);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.invoked('remote.save')).toMatchObject([{ under: 'w1' }, { under: 'w2' }]);
+    stop();
+  });
+
+  it('with where the reader is, also when that alone changed, and what is left as its last view goes', async () => {
+    view('current');
+    const { stop } = await open(REMOTE);
+    await vi.advanceTimersByTimeAsync(5_000);
+    recordTranscriptScroll(REMOTE, { following: false, anchor: 'r1', within: 12.5 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    recordTranscriptScroll(REMOTE, { following: true, anchor: 'r9', within: 0 });
+    useTranscriptStore.getState().detach(REMOTE);
+    expect((fake.invoked('remote.save') as { place: unknown }[]).map(({ place }) => place)).toEqual([null, { anchor: 'r1', within: 12.5 }, null]);
     stop();
   });
 
@@ -170,7 +238,7 @@ describe('handed to main', () => {
 });
 
 describe('shown', () => {
-  const COPY = { asOf: '2026-12-29T08:00:00.000Z', text: savedText(stateOf(talk('one'))) };
+  const COPY = { asOf: '2026-12-29T08:00:00.000Z', place: { anchor: 'r3', within: 4 }, text: savedText(stateOf(talk('one'))) };
   const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   const shown = (id: AppSessionId | null = REMOTE) => renderHook(() => useSavedCopy(id, fake.client));
 
@@ -192,9 +260,60 @@ describe('shown', () => {
     await act(() => fake.reply('remote.saved', { copy: COPY }));
     act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, []).source));
     await settle();
+    act(() => view('unverified'));
     expect(result.current).not.toBeNull();
     act(() => view('current'));
     expect(result.current).toBeNull();
+  });
+
+  it('a read that failed, or brought only that history is missing, takes nothing away', async () => {
+    const { result } = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    act(() => view('current'));
+    act(() => void useTranscriptStore.getState().attach(REMOTE, { key: REMOTE, subscribe: () => () => {}, snapshot: () => Promise.reject(new Error('no')) }).catch(() => {}));
+    await settle();
+    expect(useTranscriptStore.getState().entries[REMOTE]?.phase).toBe('failed');
+    expect(result.current).not.toBeNull();
+    act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, [historyGapEvent('app-r', 'gap', '2026-12-29T09:00:00.000Z', 's' as never)]).source));
+    await settle();
+    expect(useTranscriptStore.getState().rows(REMOTE).map((row) => row.kind)).toContain('gap');
+    expect(result.current).not.toBeNull();
+  });
+
+  it('brings back where the reader was, but not over a place of this run', async () => {
+    shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    expect(transcriptScrollOf(REMOTE)).toEqual({ following: false, anchor: 'r3', within: 4 });
+    act(() => forgetSavedCopies(() => true));
+    expect(transcriptScrollOf(REMOTE)).toBeNull();
+    recordTranscriptScroll(REMOTE, { following: true, anchor: null, within: 0 });
+    shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    expect(transcriptScrollOf(REMOTE)?.following).toBe(true);
+  });
+
+  it('stays while the reader has words of it selected, ten seconds at most', async () => {
+    const words = document.body.appendChild(Object.assign(document.createElement('p'), { className: SAVED_MARK, textContent: 'The login works again.' }));
+    const select = (on: boolean) => {
+      if (on) document.getSelection()!.selectAllChildren(words);
+      else document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    };
+    for (const end of ['they let go', 'the time is over'] as const) {
+      const { result, unmount } = shown();
+      await act(() => fake.reply('remote.saved', { copy: COPY }));
+      select(true);
+      vi.useFakeTimers();
+      act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, talk('two')).source));
+      await act(() => vi.advanceTimersByTimeAsync(9_000));
+      expect(result.current).not.toBeNull();
+      await act(async () => (end === 'they let go' ? select(false) : void (await vi.advanceTimersByTimeAsync(1_000))));
+      expect(result.current).toBeNull();
+      vi.useRealTimers();
+      unmount();
+      useTranscriptStore.getState().drop(REMOTE);
+    }
+    words.remove();
   });
 
   it('not one that comes after its machine’s word', async () => {

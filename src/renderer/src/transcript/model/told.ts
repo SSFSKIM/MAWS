@@ -2,7 +2,7 @@
 // words are the call's own (the description or title the model gave, in the past once it is done; the file; the
 // question), then why it failed, then facts read from its result. Nothing here reads a store or a clock.
 import { isWebFetch } from '@shared/engine/web-fetch';
-import { baseName, hostOf, plural, sizeCopy } from './copy';
+import { baseName, hostOf, plural, RAN_THEN, sizeCopy } from './copy';
 import { machinesNow } from './listing';
 import { nameOf } from './message';
 import { parseAddress } from './sminos';
@@ -66,7 +66,7 @@ const asLabelled = (cell: Cell) => cell.classification.denial !== null || cell.s
 
 type Form = 'doing' | 'done' | 'base';
 // A failed call reads what was tried, in the words it was tried in: "Sign the release build", then its reason
-const formOf = (cell: Cell): Form => (cell.status === 'running' || cell.away === true ? 'doing' : failedCall(cell) ? 'base' : 'done');
+const formOf = (cell: Cell): Form => (cell.status === 'running' || cell.away === true ? 'doing' : failedCall(cell) || cell.large?.ranThen === true ? 'base' : 'done');
 const inForm = (base: string, form: Form) => (form === 'doing' ? doing(base) : form === 'done' ? past(base) : base);
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -266,6 +266,7 @@ export function factsOf(cell: Cell, longMs: number = LONG_STEP_MS): Fact[] {
   if (cell.status === 'running' || cell.status === 'denied' || cell.status === 'stopped' || cell.moved === true) return [];
   const facts: Fact[] = [];
   const { outcome } = cell;
+  if (cell.large?.ranThen === true) return [{ text: RAN_THEN }];
   if (cell.large !== undefined && cell.large.leftOut !== true) facts.push({ text: sizeCopy(cell.large.length) }); // RW5
   if (outcome?.none !== undefined) facts.push({ text: outcome.none });
   if (outcome?.ended !== undefined) facts.push({ text: outcome.ended });

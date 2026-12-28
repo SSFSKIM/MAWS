@@ -520,6 +520,8 @@ export const HYDRATION = { failed: 'Couldn’t load this conversation', retry: '
 export const EARLIER = { loading: 'Loading earlier work', failed: 'Earlier work didn’t load', retry: 'Retry' } as const;
 // RW5: a result too large to have come with the rest: its head stands, and the rest is read once it is opened
 /** What a call's opened detail says in a saved copy (RW5), which holds that it was made and not what was in it. */
+/** Of a call that ran as the copy its row is drawn from was made. */
+export const RAN_THEN = 'was running then';
 export const LEFT_OUT = (machine: string): string => `Not saved on this Mac. It’s here once ${machine} answers.`;
 export const LARGE = {
   head: (length: number) => `The beginning of ${sizeCopy(length)}`,

@@ -5,7 +5,7 @@ import * as z from 'zod';
 import { EVENT_KINDS, SessionEventSchema, type SessionEvent } from '../graph/events';
 import { anchoredMessage, commentsMessage } from '../anchor/message';
 import { wrapPasted } from '../composer/pasted-framing';
-import { NOT_SAVED, SAVED_LINE, SAVED_TEXT, SAVED_TOOL, savedOf, untagged } from './saved';
+import { NOT_SAVED, SAVED_LINE, SAVED_TEXT, SAVED_TOOL, savedOf, unquoted, untagged } from './saved';
 
 const SECRET = 'SECRET-7f3a';
 const base = { id: 'e1', sessionId: 's1', at: '2026-12-29T10:00:00.000Z', seq: 1, agentId: null, parentToolUseId: null };
@@ -116,7 +116,8 @@ describe('a call and its result', () => {
     const asked = saved('tool.use', use('AskUserQuestion', { questions: [{ question: 'Which?', header: 'DB', multiSelect: false, options: [{ label: 'A', description: 'a', preview: SECRET }] }] }));
     expect(asked).toMatchObject({ input: { questions: [{ question: 'Which?', header: 'DB', options: [{ label: 'A', description: 'a', preview: null }] }] } });
     expect(text(asked)).not.toContain('SECRET');
-    expect(saved('tool.result', result({ content: SECRET, structured: { questions: [{}], answers: { 'Which?': 'A' }, annotations: SECRET } }))).toMatchObject({ content: '', structured: { questions: [], answers: { 'Which?': 'A' } } });
+    expect(saved('tool.result', result({ content: SECRET, structured: { questions: [{ question: 'Which?' }], answers: { 'Which?': 'A', file: SECRET }, annotations: SECRET } }))).toMatchObject({ content: '', structured: { questions: [{ question: 'Which?' }], answers: { 'Which?': 'A' } } });
+    expect(saved('tool.result', result({ structured: { questions: [], answers: { file: SECRET } } }))).toMatchObject({ structured: null });
   });
 });
 
@@ -144,6 +145,14 @@ describe('a person’s message', () => {
     expect(said(`<ide_selection>${SECRET}</ide_selection>why?`)).toEqual(['why?', '[Pasted or added text · not saved on this Mac]']);
     expect(said(`why?\n<system-reminder>${SECRET}`)).toEqual(['why?', '[Pasted or added text · not saved on this Mac]']);
     expect(said(`<file path="a">${SECRET}</file>`)).toEqual(['[Pasted or added text · not saved on this Mac]']);
+  });
+
+  it('what they pasted as if it were typed goes: a block of code, a run of lines no one types', () => {
+    const file = Array.from({ length: 11 }, (_, i) => `KEY_${i}=${SECRET}`).join('\n');
+    expect(said(`Why does this fail?\n\n${file}\n\nTell me first.`)).toEqual(['Why does this fail?\n\nTell me first.', '[Pasted or added text · not saved on this Mac]']);
+    expect(said(`Look:\n\`\`\`\n${SECRET}\n${SECRET}\n\`\`\`\nand fix it`)!.join('|')).toMatch(/^Look:\s+and fix it\|\[Pasted or added text/);
+    const list = Array.from({ length: 10 }, (_, i) => `- point ${i}`).join('\n');
+    expect(said(`Do these:\n\n${list}\n\nand then:\n\n${list}`)).toEqual([`Do these:\n\n${list}\n\nand then:\n\n${list}`]);
   });
 
   it('words that only look like a tag stay', () => {
@@ -186,4 +195,18 @@ it('thinking and an error’s own text are no words of the agent', () => {
   expect(saved('assistant.block.complete', block({ type: 'tool_use', input: SECRET }))).toBeNull();
   expect(saved('assistant.block.complete', block({ type: 'text', text: SECRET }, { isApiErrorMessage: true }))).toBeNull();
   expect(saved('assistant.block.complete', block({ type: 'text', text: 'Here is why', citations: SECRET }, { error: SECRET }))).toMatchObject({ block: { type: 'text', text: 'Here is why' } });
+});
+
+it('a file, a diff or output quoted in a reply is not saved, and its place says so; a command on one line is', () => {
+  const block3 = (inside: string, mark = '```') => `${mark}diff\n${inside}\n${mark}`;
+  const secret = `-${SECRET}\n+${SECRET}\n\n ${SECRET}`;
+  expect(unquoted(`Here:\n${block3(secret)}\nDone.`)).toBe('Here:\n\n*3 lines not saved on this Mac*\n\nDone.');
+  expect(unquoted(`Run \`pnpm test\`:\n${block3('pnpm test')}\nDone.`)).toContain('pnpm test\n```');
+  for (const wrote of [`1. A step\n   ${block3(secret).replaceAll('\n', '\n   ')}`, `- ${block3(secret)}`, `> ${block3(secret).replaceAll('\n', '\n> ')}`, block3(`${secret}\n\`\`\`js\nx`, '~~~~'), `\`\`\`\n${secret}`]) {
+    for (const out of [saved('assistant.block.complete', block({ type: 'text', text: wrote })), saved('tool.use', use('ExitPlanMode', { plan: wrote })), saved('tool.use', use('mcp__to-human__message', { text: wrote }))]) {
+      expect(text(out)).not.toContain('SECRET');
+      expect(text(out)).toContain('lines not saved on this Mac');
+      expect(savedOf(out as unknown as SessionEvent)).toEqual(out);
+    }
+  }
 });
