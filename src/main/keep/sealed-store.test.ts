@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ConnectorOAuthSealer } from '@shared/connectors/sealer';
 import type { MachineRef } from '@shared/machine/ref';
 import { keychainOver } from './keychain';
@@ -118,6 +118,7 @@ it('puts nothing back from a write that a clearing overtook, its key included', 
   keychain.gate = new Promise((resolve) => (open = resolve));
   const kept = store();
   const put = kept.put(of(), under, Buffer.from(WORDS));
+  await vi.waitFor(() => expect(keychain.asked).toBe(1)); // it waits for the Keychain
   const cleared = kept.clear();
   open();
   expect(await put).toBe(false);
