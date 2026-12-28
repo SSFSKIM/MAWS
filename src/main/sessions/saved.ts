@@ -77,7 +77,8 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
   /** How often all of it was cleared, and by address, how often a copy was taken away: what was read before is under none of what stands after. */
   let era = 0;
   const taken = new Map<string, number>();
-  const out = new Set<string>(); // those the lists bar, as far as it was acted on
+  /** What windows asked about in this run: as which lane, and whether the lists bar it, as far as that was acted on. */
+  const heard = new Map<string, { lane: 'A' | 'B'; barred: boolean }>();
   let bounding: Promise<void> = Promise.resolve();
   let stopped = false;
 
@@ -102,6 +103,7 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
     }
     sessions.delete(of);
     sessions.set(of, one);
+    heard.set(of, { lane, barred: heard.get(of)?.barred ?? false });
     // its machine is asked whose it is until something is kept of it, which asks from then on (../keep/index.ts)
     one.unfollow ??= kept.follow({ ...at, lane });
     for (const [oldest, other] of sessions) {
@@ -134,6 +136,9 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
   // ---- Written ----------------------------------------------------------------------------------------------------------
 
   function save(of: string, stamp: string, copy: Copy): void {
+    const lane = heard.get(of)?.lane;
+    if (lane === undefined) return;
+    if (!sessions.has(of)) asked(of, lane); // let go for others while a window had it open
     const one = sessions.get(of);
     if (one === undefined || stopped) return;
     const under = underOf(one);
@@ -219,10 +224,11 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
     if (at === null || deps.remembered(at.machine, at.session)) return null;
     const header = (await store.headers()).find((one) => isOf(one, at)); // the Keychain is asked only where there is one
     if (header === undefined || !(await known(header.binding))) return null;
-    const from = era;
+    const from = `${era} ${taken.get(of) ?? 0}`;
+    if (!heard.has(of)) heard.set(of, { lane: header.lane, barred: false });
     await deps.listed();
     // asked again once it is open, as the Keychain may have waited for the person: a "no" meanwhile is a no
-    const may = (one: KeptHeader) => era === from && kept.mine(one.binding) === true && kept.stands(one) !== 'no' && !barred(at, deps.lists());
+    const may = (one: KeptHeader) => `${era} ${taken.get(of) ?? 0}` === from && kept.mine(one.binding) === true && kept.stands(one) !== 'no' && !barred(at, deps.lists());
     if (!may(header)) return null;
     const found = await store.read(header);
     if (found.is !== 'held') return null;
@@ -249,19 +255,15 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
   }
 
   async function refresh(): Promise<void> {
-    const lists = deps.lists();
-    const act = (of: string, at: At) => {
-      if (!barred(at, lists)) return void out.delete(of);
-      if (out.has(of)) return;
-      out.add(of);
-      takeAway(of);
-    };
-    for (const [of, one] of sessions) act(of, one);
-    for (const [of, { header }] of given) act(of, header);
+    const [lists, at] = [deps.lists(), now()];
+    for (const [of, one] of heard) {
+      const was = one.barred;
+      one.barred = barred(elsewhere(of)!, lists);
+      if (one.barred && !was) takeAway(of);
+    }
     tell();
-    const headers = (await store.headers()).filter(mine);
-    for (const header of headers) act(addressIn(header), header);
-    if (headers.some((header) => barred(header, lists))) await store.drop((header) => mine(header) && barred(header, deps.lists()));
+    // by these lists, whatever they are once the store gets to it: what was there under them goes
+    await store.drop((header) => mine(header) && header.at <= at && barred(header, lists));
   }
 
   const offs = [
@@ -274,7 +276,7 @@ export function createSavedCopies(deps: SavedCopiesDeps): SavedCopies {
         if (one.stamp !== null) deps.emit('remote.kept', { of, under: null });
       }
       for (const { unfollow } of given.values()) unfollow();
-      for (const of of [sessions, given, taken, out]) of.clear();
+      for (const of of [sessions, given, taken, heard]) of.clear();
       deps.emit('remote.unsaved', { of: null });
     }),
     kept.onChange(() => {

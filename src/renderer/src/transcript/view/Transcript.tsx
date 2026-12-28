@@ -226,7 +226,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     dropHold();
   }, [dropHold, endOpening, giveUp]);
   useEffect(() => dropAnchor, [dropAnchor]);
+  const placedByReader = useRef(false); // RW5: the reader, or a command, has said where the list stands
   const changeFollow = useCallback((next: boolean) => {
+    if (!next) placedByReader.current = true;
     if (followingRef.current === next) return;
     followingRef.current = next;
     onFollowChange?.(next);
@@ -236,6 +238,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     movedBy.current = onMoved;
   });
   const moved = useCallback(() => {
+    placedByReader.current = true;
     giveUp();
     lastSeen.current = null;
     movedBy.current?.();
@@ -580,7 +583,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const since = at === null ? performance.now() : -Infinity;
     return asMounted?.({
       now: () => whereNow.current(),
-      opened: () => followingRef.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
+      opened: () => !placedByReader.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
       bring(place) {
         goal.current = { at: place, there: false, until: null };
         lookForGoal();

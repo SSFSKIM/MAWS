@@ -1,7 +1,7 @@
 // The copy this Mac kept of a session's conversation, in its transcript's place (RW5; ./saved-copy.ts): drawn at rest, with
 // nothing in it that acts, where the reader left the conversation. Beside it, not under it, the session's own transcript is
 // brought in, which takes this one's place once it has something to say; what keeps it from coming is said above the copy.
-import { lazy, Suspense, useContext, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import { useLinkPhase } from '../app/machine-mark';
@@ -81,10 +81,13 @@ function NotRead({ words, retry }: { words: string; retry(): void }) {
   );
 }
 
-export function NotReadLine({ storeKey }: { storeKey: string }) {
+export function NotReadLine({ storeKey, older }: { storeKey: string; older: Older | undefined }) {
   const failed = useTranscriptStore((s) => s.entries[storeKey]?.phase === 'failed');
-  return failed ? <NotRead words={HYDRATION.failed} retry={() => void useTranscriptStore.getState().retry(storeKey)} /> : null;
+  const olderFailed = useSyncExternalStore(older?.state.subscribe ?? NOTHING, () => (older?.state.getState().olderFailed ?? null) !== null);
+  if (failed) return <NotRead words={HYDRATION.failed} retry={() => void useTranscriptStore.getState().retry(storeKey)} />;
+  return olderFailed ? <NotRead words={HYDRATION.failed} retry={() => older!.loadOlder()} /> : null;
 }
+const NOTHING = () => () => {};
 
 /** A session MAWS runs there is read once this window has its record and its machine is there, as a pane of it does. */
 function BringSession({ appSessionId }: { appSessionId: AppSessionId }) {
@@ -95,7 +98,7 @@ function BringSession({ appSessionId }: { appSessionId: AppSessionId }) {
   useBrought(appSessionId, source);
   useReadToConversation(appSessionId, source?.older);
   if (up && !known && opening.retry !== null) return <NotRead words={opening.words} retry={opening.retry} />;
-  return source === null ? null : <NotReadLine storeKey={appSessionId} />;
+  return source === null ? null : <NotReadLine storeKey={appSessionId} older={source.older} />;
 }
 
 export function SavedTranscript({ appSessionId, copy, className }: { appSessionId: AppSessionId; copy: SavedCopy; className: string | undefined }) {
@@ -111,7 +114,7 @@ export function SavedTranscript({ appSessionId, copy, className }: { appSessionI
     [registered, appSessionId],
   );
   return (
-    <>
+    <div className={`flex min-h-0 flex-col ${className ?? ''}`}>
       {age !== null && !said && <LinkStatusLine phase="up" words={age} />}
       {terminal ? <Suspense fallback={null}><BringTerminal appSessionId={appSessionId} /></Suspense> : <BringSession appSessionId={appSessionId} />}
       <Transcript
@@ -122,12 +125,12 @@ export function SavedTranscript({ appSessionId, copy, className }: { appSessionI
         acts="none"
         atRest
         browserActivity={false}
-        className={`${savedClassOf(appSessionId)} ${className ?? ''}`}
+        className={`${savedClassOf(appSessionId)} flex-1`}
         ownerLane={ownerLane}
         promptAuthor={promptAuthor}
         summaries={LIVE_LINE_ALONE}
         navigationKeys
       />
-    </>
+    </div>
   );
 }

@@ -78,7 +78,7 @@ const hasOlder = (appSessionId: AppSessionId): boolean => terminalOlder.get(appS
 
 /** Whether the session's own transcript, read whole, is its machine's word that nothing was said. A read that failed is not, nor one that something is missing from. */
 function saysNothing(entry: TranscriptStore['entries'][string], views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
-  return entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
+  return !hasConversation(entry.rows) && entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
 }
 /** Whether it has something to say: something of the conversation, or that there is none. */
 function isIn(transcripts: Pick<TranscriptStore, 'entries'>, views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {

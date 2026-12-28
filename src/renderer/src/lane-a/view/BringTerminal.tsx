@@ -14,5 +14,5 @@ export function BringTerminal({ appSessionId }: { appSessionId: AppSessionId }) 
   }, [appSessionId, transcript]);
   useBrought(transcript.key, useStore(transcript.state, (state) => state.source));
   useReadToConversation(transcript.key, transcript);
-  return <NotReadLine storeKey={transcript.key} />;
+  return <NotReadLine storeKey={transcript.key} older={transcript} />;
 }

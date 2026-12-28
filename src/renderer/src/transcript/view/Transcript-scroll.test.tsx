@@ -876,6 +876,15 @@ describe('the rows a list mounts as it opens', () => {
     expect([list.opened(), list.now()]).toMatchObject([false, { following: false, anchor: 'row-100' }]);
   });
 
+  it('is not open to a place brought later once its reader or a command has moved it, also back to its end', () => {
+    layout();
+    const handle = createRef<TranscriptListHandle>();
+    let list!: MountedList;
+    open(rows, { handle, asMounted: (made) => ((list = made), () => {}) });
+    act(() => handle.current!.scrollToEnd());
+    expect([handle.current!.following, list.opened()]).toEqual([true, false]);
+  });
+
   it('goes back to the reader’s row where the session was read again without it, but not once its time is over', () => {
     layout();
     const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);

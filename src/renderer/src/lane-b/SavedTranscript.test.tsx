@@ -2,6 +2,7 @@
 // tab, its line, its pane and its transcript are the app's own; main is the test's.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -24,6 +25,7 @@ import { chunksSettled } from '../transcript/lazy';
 import { builder } from '../transcript/model/test-events';
 import { ShellTranscript } from '../transcript/shell';
 import { applyRemoteSession, applyRemoteView, resetRemoteLaneBStore } from './remote-session';
+import { NotReadLine } from './SavedTranscript';
 import { resetSavedCopies, startSavedCopies } from './saved-copy';
 
 vi.mock('../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
@@ -144,6 +146,16 @@ it('that the session could not be read is said over the copy, with another try a
   expect(words()).toContain('The login works again.');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(retry.mock.calls).toEqual([[APP]]);
+});
+
+it('that nothing older could be read is said there too, where all that came is no conversation', async () => {
+  const loadOlder = vi.fn();
+  const older = { state: createStore(() => ({ more: true, loadingOlder: false, olderFailed: 'no' })), loadOlder };
+  render(<NotReadLine storeKey={APP} older={older} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(loadOlder).toHaveBeenCalledTimes(1);
+  act(() => older.state.setState({ olderFailed: null as never }));
+  expect(words()).toBe('');
 });
 
 it('a session main could not place is tried again from the copy', async () => {

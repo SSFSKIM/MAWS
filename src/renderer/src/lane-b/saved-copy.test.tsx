@@ -281,6 +281,18 @@ describe('handed to main', () => {
     stop();
   });
 
+  it('nothing where the newest has no words but the conversation has: what was saved stays', async () => {
+    view('current');
+    const b = builder();
+    b.turn('u1', 'Read all of it');
+    for (let i = 0; i < 700; i += 1) b.toolUse(`t${i}`, 'Bash', { description: `${i} ${'long '.repeat(45)}` });
+    expect(savedText(stateOf(b.events))).toBe('[]');
+    const { stop } = await open(REMOTE, b.events);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(texts()).toEqual([]);
+    stop();
+  });
+
   it('nothing of this Mac’s own sessions', async () => {
     applyRemoteView({ appSessionId: HERE, view: { state: 'current', reason: null, missing: [], verifies: true } });
     const { stop } = await open(HERE);

@@ -53,7 +53,7 @@ function start(over: Partial<SavedCopiesDeps> = {}): Rule {
   const kept = rule.kept(disk);
   copies = createSavedCopies({
     kept, local: HERE, now: () => Date.now(), log: () => {},
-    lists: () => ({ movedFrom: (_machine, session) => moved.has(session), notAlone: (_machine, session) => others.has(session) }), listed: () => listed,
+    lists: () => ((been, shared) => ({ movedFrom: (_machine: string, session: string) => been.has(session), notAlone: (_machine: string, session: string) => shared.has(session) }))(new Set(moved), new Set(others)), listed: () => listed,
     register: (name, handler) => void (asks[name] = handler as never), emit: (name, payload) => void (name === 'remote.kept' ? stamps.push(payload as never) : gone.push(payload.of)),
     heardAt: () => heard, remembered: (_machine, session) => remembered.has(session), ...over,
   });
@@ -301,6 +301,47 @@ it('all of them go with who was signed in', async () => {
   await store.clear();
   await copies.stop();
   expect([gone[0], disk.files.size]).toEqual([null, 0]);
+});
+
+it('what the lists take away stays away though they give it back before the store gets to it, and a new one is kept', async () => {
+  save('hello');
+  await settle();
+  copies.stop();
+  start(); // another run: nobody has asked for it yet
+  let open!: () => void;
+  disk.gate = new Promise((resolve) => (open = resolve));
+  const copy = read();
+  await settle();
+  moved.add('s1');
+  copies.refresh();
+  moved.clear();
+  copies.refresh();
+  open();
+  disk.gate = null;
+  expect(await copy).toBeNull();
+  await settle();
+  expect(disk.files.size).toBe(0);
+  save('anew');
+  await settle();
+  copies.refresh();
+  await settle();
+  expect(await read()).not.toBeNull();
+  gone = [];
+  moved.add('s1');
+  copies.refresh();
+  expect(gone).toEqual([at()]); // the second time too
+});
+
+it('a session that stays open is saved though a hundred others were asked about since', async () => {
+  const under = keeps();
+  for (let i = 0; i < 120; i += 1) keeps(at(`other-${i}`));
+  expect(rule.followed.length).toBeLessThanOrEqual(100);
+  save('still here', at(), { under });
+  await settle();
+  expect(onDisk().join()).toContain('still here');
+  others.add('s1');
+  copies.refresh();
+  expect(gone).toEqual([at()]);
 });
 
 it('one goes when the lists say it moved, or that it is somebody else’s', async () => {
