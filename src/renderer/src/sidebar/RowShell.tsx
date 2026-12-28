@@ -106,14 +106,14 @@ export function RowShell({ id, kind, level, nested, within, inTeam, teamSize, te
       // a click goes to the session; ⌘-click and a middle click open its conversation as a tab of the one shown
       onClick={(event) => onOpen({ here: event.metaKey })}
       onAuxClick={(event) => event.button === 1 && onOpen({ here: true })}
-      className={`group/session relative flex h-(--row-h) cursor-default items-center gap-1.5 rounded-sm pr-2 outline-focus select-none [contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto] focus-visible:outline-2 focus-visible:-outline-offset-2 ${nested ? 'pl-7' : 'pl-2'} ${selected ? 'bg-bg-active' : menu || snoozing ? 'bg-bg-hover' : 'hover:bg-bg-hover'}`}
+      className={`group/session relative flex h-(--row-h) cursor-default items-center gap-1.5 rounded-sm pr-2 outline-focus select-none [contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto] focus-visible:outline-2 focus-visible:-outline-offset-2 ${nested ? 'pl-7' : 'pl-2'} ${inTeam === undefined && listing?.lead != null ? '[&_[data-session-title]]:flex-[0_1_auto]' : ''} ${selected ? 'bg-bg-active' : menu || snoozing ? 'bg-bg-hover' : 'hover:bg-bg-hover'}`}
     >
       <span id={markId} className="mr-0.5 inline-flex w-4 shrink-0 justify-center">
         {listing !== undefined ? <PlaceMark listing={listing} /> : mark}
       </span>
       {children}
       {inTeam === undefined && listing?.lead != null && <LeadName lead={listing.lead} />}
-      {(teamSize !== undefined || inTeam !== undefined) && <RowUnread id={id} />}
+      {inTeam !== undefined && <RowUnread id={id} />}
       {teamSize !== undefined && <TeamFold lead={id} size={teamSize} open={teamOpen === true} />}
       {acting ? (
         (acts ?? <RowActs listing={listing!} className="-mr-1 shrink-0" />)

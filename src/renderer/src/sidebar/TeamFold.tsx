@@ -1,8 +1,9 @@
 // What a row says of its team (docs/doperpowers/specs/2026-12-27-fleet-page-design.md, "Teams in the sidebar"): the lead's,
 // how many are in it, how many messages of theirs are unread, and the chevron that opens it; a member's that stands on its
-// own, whose team it is in.
+// own, whose team it is in, as far as its own name leaves room.
 import type { AppSessionId } from '@shared/graph/ids';
 import { useWhileShown, readable } from '../app/shown';
+import { MessageIcon } from '../fleet-page/blocks/marks';
 import { useTeamUnread, useUnread } from '../fleet-page/roster';
 import { useSessions } from '../stores/sessions';
 import { ChevronDownIcon } from '../ui/icons';
@@ -28,14 +29,14 @@ export function TeamFold({ lead, size, open }: { lead: AppSessionId; size: numbe
       }}
       className="-my-1 flex shrink-0 items-center gap-1 rounded-sm px-1 py-1 text-ui-sm text-fg-muted tabular-nums hover:bg-bg-active hover:text-fg"
     >
-      {unread > 0 && <span className="text-fg-muted">+{unread}</span>}
+      {unread > 0 && <span className="mr-1 inline-flex items-center gap-[3px] text-fg-faint"><MessageIcon className="size-3.5" />+{unread}</span>}
       <span>{size}</span>
       <ChevronDownIcon className={`size-3 text-fg-faint transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
     </button>
   );
 }
 
-/** Its own unread messages, on the rows a team counts together: its lead's, and each member's in it. */
+/** Its own unread messages, on a member's row in its team: its mark has no dot for them, as its lead's has. */
 export function RowUnread({ id }: { id: AppSessionId }) {
   const unread = useUnread(id);
   const label = `${unread} unread message${unread === 1 ? '' : 's'}`;
@@ -45,7 +46,7 @@ export function RowUnread({ id }: { id: AppSessionId }) {
 export function LeadName({ lead }: { lead: AppSessionId }) {
   const name = useWhileShown(sessionsStore, () => titleOf(lead));
   return (
-    <span data-lead title={`In ${name}’s team`} className="max-w-[32%] shrink-[2] truncate text-ui-sm text-fg-faint">
+    <span data-lead title={`In ${name}’s team`} className="min-w-0 flex-[1_1_0] truncate text-ui-sm text-fg-faint">
       {name}
     </span>
   );

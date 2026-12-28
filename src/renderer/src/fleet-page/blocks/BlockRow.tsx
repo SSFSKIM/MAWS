@@ -111,7 +111,7 @@ function Row({ id, listing, size, open = false, inTeam = null, via = null }: Blo
                 <ChevronDownIcon className={`size-3.5 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
               </button>
             )}
-            <PlaceMark listing={listing.placed.why === 'addressed' && unread > 0 ? asOpen(listing) : listing} />
+            <PlaceMark quiet listing={listing.placed.why === 'addressed' && unread > 0 ? asOpen(listing) : listing} />
           </span>
           <span role="gridcell" className="flex min-w-0 flex-1 items-baseline gap-2">
             <span className={`truncate text-fg ${needs ? 'font-medium' : ''}`}>{title}</span>

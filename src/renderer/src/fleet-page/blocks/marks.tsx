@@ -6,7 +6,7 @@ import { QuestionMark } from '../../sheet/icons';
 import { Mark } from '../../ui/Mark';
 import { BLOCKS } from './copy';
 
-const MessageIcon = ({ className }: { className?: string }) => (
+export const MessageIcon = ({ className }: { className?: string }) => (
   <Mark className={className}>
     <path d="M4 5h12v8.5H9L5.5 16v-2.5H4z" />
   </Mark>
