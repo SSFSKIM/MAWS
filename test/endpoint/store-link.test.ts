@@ -14,7 +14,7 @@ import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/e
 import { fleetExtras } from '../../src/mawsd/fleet-seam';
 import { questionExtras } from '../../src/mawsd/question-seam';
 import { messageExtras } from '../../src/mawsd/message-seam';
-import { STORE_TASKS_MARKER, taskExtras } from '../../src/mawsd/task-store-seam';
+import { taskExtras } from '../../src/mawsd/task-store-seam';
 import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -104,21 +104,11 @@ describe('the hosted store on the hub link', () => {
     }
   });
 
-  // The hosted store's H3 switch (T2): unset where it was never on, as at landing, the daemon's extras hold nothing of the
-  // board and the endpoint is today's; at 1 or 0 the board's kind is in the engine, and at 0 it says it is off
-  it('with MAWS_STORE_TASKS or MAWS_QUESTION_STORE unset where it was never on, hands the endpoint no kind', () => {
-    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
-    const profile = scratch(closers as Array<() => void>);
-    const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile };
-    expect(taskExtras(spine, own, {}, () => {})).toEqual({});
-    expect(questionExtras(spine, { home: async () => null, profile }, {}, () => {})).toEqual({});
-    expect(fs.existsSync(join(profile, STORE_TASKS_MARKER))).toBe(false);
-  });
-
+  // The hosted store's H3 switch (T2): the board's kind is in the engine either way, and at 0 it says it is off
   it('with MAWS_STORE_TASKS at 1 or 0, builds the store engine with the board’s kind, which at 0 sends the list that says off', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     for (const value of ['1', '0']) {
-      const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile: scratch(closers as Array<() => void>) };
+      const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true };
       const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, { MAWS_STORE_TASKS: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
@@ -135,7 +125,7 @@ describe('the hosted store on the hub link', () => {
   it('with MAWS_QUESTION_STORE at 1 or 0, builds the store engine with the question kind, and says `store`', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     for (const value of ['1', '0']) {
-      const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, { home: async () => null, profile: scratch(closers as Array<() => void>) }, { MAWS_QUESTION_STORE: value }, () => {}) });
+      const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, { home: async () => null }, { MAWS_QUESTION_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
     }

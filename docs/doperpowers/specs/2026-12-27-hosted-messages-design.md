@@ -12,9 +12,10 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 - [x] (2026-12-27) One architectural review (nine findings, all taken). A reply goes by sminos's words door with its proof and not by the local send; a mark names messages and never a time; records are of one day, lapse by their oldest message and keep words apart; reply words stay their writer's; the Mac's half is accepted on the real endpoint.
 - [x] (2026-12-27) The kind, on each machine: built, off by default (`MAWS_INBOX_STORE`), reviewed twice at high; acceptance 6 to 11 on CI (`test/endpoint/inbox-store.local.test.ts`).
 - [x] (2026-12-27) The page: Messages first, Questions and Tasks beside it, no Channels; reviewed twice at high; acceptance 1 to 5 in a browser on CI (`apps/fleet-web/e2e/messages.spec.ts`).
-- [ ] Staging, with a real Mac.
-- [ ] Production, and the kind on by default in an app build.
-- [ ] After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
+- [x] (2026-12-28) Staging, with a real Mac.
+- [x] (2026-12-28) Production, with both of the owner's Macs' messages, questions and tasks on it.
+- [ ] The three kinds on by default (landed with this line) in an app build on both Macs.
+- [x] (2026-12-28) After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
 
 **"Mac" below is any enrolled machine**, a Linux host among them: nothing of the kind may assume macOS, and the page names a machine by its name.
 
@@ -80,7 +81,7 @@ The kind watches the service's own word of a change, and sends a list only when 
 
 ### 5. The switch
 
-`MAWS_INBOX_STORE`, with the marker file and the fail-closed rule the other kinds have (`message-seam.ts`): switched off after it was on, the kind tells the hub it is off and the hub drops what it held. Off by default when the code lands. The default turns on in a change of its own after the staging check. The owner's answer above is the yes for it.
+`MAWS_INBOX_STORE` in the daemon's environment: on unless it is `0`, where the kind tells the hub it is off and the hub drops what it held. The `task` and `question` kinds' switches are read the same way. Each landed off by default, with a marker file for a profile where it had been on; the default turned on in a change of its own after the staging check, on the owner's answer above (and of 2026-12-28, for every machine), and the marker, which only an off default needed, went with it.
 
 ### 6. The page
 

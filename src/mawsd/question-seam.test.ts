@@ -57,23 +57,10 @@ function realService(home: string): SheetService & SheetStoreCalls {
 
 describe('questionExtras (QS2)', () => {
   const spine = { ensure: vi.fn() };
-  const own = () => ({ home: async () => null, profile: scratchHome() });
-
-  // H8 (Q1): as the tasks kind: a variable taken away after it was on leaves the kind built and off, so the hub drops the copy
-  it('gives the kind off, unset, in a profile where it was once on', () => {
-    const at = own();
-    questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {});
-    expect(questionExtras(spine, at, {}, () => {}).question).toMatchObject({ on: false });
-    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
-  });
-
-  it('gives the kind off where its marker cannot be written, saying the code alone', () => {
-    const at = { home: async () => null, profile: join(scratchHome(), 'no-such-profile') };
-    const lines: string[] = [];
-    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, (line) => void lines.push(line)).question).toMatchObject({ on: false });
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('ENOENT');
-    expect(lines[0]).not.toContain(at.profile);
+  it('gives the kind on, and off only where it is switched off, so the hub drops the copy', () => {
+    const given = (env: Record<string, string>) => questionExtras(spine, { home: async () => null }, env, () => {}).question;
+    expect(given({})).toMatchObject({ on: true });
+    expect(given({ MAWS_QUESTION_STORE: '0' })).toMatchObject({ on: false });
   });
 });
 

@@ -17,7 +17,7 @@
 //
 // Types alone from the endpoint module: an unenrolled daemon loads none of that chunk (endpoint-seam.ts's header).
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InboxSource } from '@shared/inbox-store/source';
 import type { InboxOptions } from '../endpoint/index';
@@ -25,10 +25,6 @@ import type { SpineRoot } from '../services/spine-root';
 import { wordsDoor } from './message-seam';
 import type { LazySpine, SpineState } from './spine-seam';
 
-/** What `MAWS_INBOX_STORE` decides where it is not set and the kind was never on in this profile. It turns true in a change of its own, after the staging check. */
-export const INBOX_STORE_DEFAULT_ON = false;
-/** The empty file, in the daemon's own profile directory, that says the kind was on here once. */
-export const INBOX_STORE_MARKER = 'store-inbox-was-on';
 export const INBOX_MARK_FILE = 'store-inbox-mark.json';
 const SOON_MS = 300;
 const LOOK_MS = 5_000;
@@ -224,31 +220,12 @@ export function inboxSource({ ensure, root, discover, file, now = Date.now, log 
 }
 
 /**
- * The switch, from the daemon's own environment: `1`, the kind on, the marker written before it is given; `0`, the kind
- * built and off, so the hub drops what it held; unset (or any other value, said once), `INBOX_STORE_DEFAULT_ON`
- * decides, and while it is false the kind is off where the marker says it was on here once, and nothing is handed to the
- * endpoint where it was never on.
+ * The switch, from the daemon's own environment: `0`, the kind built and off, so the hub drops what it held; `1`, unset, or
+ * any other value (said once), it is on.
  */
 export function inboxSeam(own: { profile: string; spine: Pick<LazySpine, 'ensure' | 'root'>; discover(): void }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): InboxSeam {
   const value = env.MAWS_INBOX_STORE;
-  const said = value === '1' || value === '0';
-  if (value !== undefined && !said) log('MAWS_INBOX_STORE is neither 1 nor 0; taken as unset');
-  const marker = join(own.profile, INBOX_STORE_MARKER);
-  let on: boolean;
-  if (said) on = value === '1';
-  else if (INBOX_STORE_DEFAULT_ON) on = true;
-  else if (existsSync(marker)) on = false;
-  else return { extras: {}, spineState: () => {}, spineSettled: () => {} };
-  if (on) {
-    // Fail closed: a kind that synced with no marker would be handed nothing at a later start with the variable unset,
-    // and the hub would keep this machine's messages, deaf to every removal, until its thirty days of silence
-    try {
-      writeFileSync(marker, '', { mode: 0o600 });
-    } catch (error) {
-      log(`the inbox kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); the kind is off`);
-      on = false;
-    }
-  }
+  if (value !== undefined && value !== '1' && value !== '0') log('MAWS_INBOX_STORE is neither 1 nor 0; taken as unset');
   const { spineState, spineSettled, ...source } = inboxSource({ ensure: own.spine.ensure, root: own.spine.root, discover: own.discover, file: join(own.profile, INBOX_MARK_FILE), log });
-  return { extras: { inbox: { on, source, door: wordsDoor(own.spine) } }, spineState, spineSettled };
+  return { extras: { inbox: { on: value !== '0', source, door: wordsDoor(own.spine) } }, spineState, spineSettled };
 }
