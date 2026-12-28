@@ -6,6 +6,7 @@ import { useNow } from '../app/use-now';
 import { PLACE_WORDS, QUIET_WORDS, wakeWords } from '../triage/copy';
 import type { Counts, PlacementKey } from '../triage/groups';
 import type { GroupKey } from '../triage/places';
+import { Tip } from '../ui/tip';
 import type { AttentionLists } from './arrange';
 import { SIDEBAR } from './copy';
 import { Caption, clearOfHeadings, Heading, RowList, SHOW_MORE, WordRow } from './RowList';
@@ -20,12 +21,29 @@ export interface AttentionListProps {
   unlisted: number; // how many need the person and are not in the held list yet
   open: ReadonlySet<PlacementKey>;
   nameOf(key: GroupKey): string;
+  unreported: readonly string[]; // the machines it can't speak for, by name
   reconnecting: boolean; // this machine's sessions could not be read
   onToggle(id: string): void;
   onMore(id: string): void;
 }
 
-export function AttentionList({ lists, tally, unlisted, open, nameOf, reconnecting, onToggle, onMore }: AttentionListProps) {
+const LINE = 'm-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted';
+
+/** Said, never why: a machine that is off, asleep or out of reach is silent alike. */
+function Unreported({ names }: { names: readonly string[] }) {
+  const words = SIDEBAR.unreported(names);
+  if (names.length === 1) return <p className={`${LINE} truncate`}>{words}</p>;
+  const all = names.join(', ');
+  return (
+    <p className={LINE}>
+      <Tip content={all} description={all}>
+        <span tabIndex={0}>{words}</span>
+      </Tip>
+    </p>
+  );
+}
+
+export function AttentionList({ lists, tally, unlisted, open, nameOf, unreported, reconnecting, onToggle, onMore }: AttentionListProps) {
   const now = useNow();
   const hints: Record<(typeof FOUR)[number], string | null> = {
     attention: unlisted > 0 ? SIDEBAR.unlisted(unlisted) : null,
@@ -45,13 +63,16 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, reconnecti
     });
   const more = (key: PlacementKey, level: number) => lists[key].more > 0 && <WordRow id={moreNodeId(key)} label={SHOW_MORE} level={level} onPress={onMore} />;
   const body = (key: (typeof FOUR)[number]) => {
+    const silent = key === 'attention' && unreported.length > 0 && <Unreported names={unreported} />;
     if (key === 'attention' && lists.attention.groups.length === 0) {
-      return <p className="m-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted">{unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : SIDEBAR.nothing}</p>;
+      const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : silent ? null : SIDEBAR.nothing;
+      return words === null ? silent : <p className={LINE}>{words}</p>;
     }
     return (
       <>
         {groups(key, 2)}
         {more(key, 2)}
+        {silent}
         {key === 'snoozed' && lists.quiet.any && (
           <>
             <Heading id={listNodeId('quiet')} labelId="list-quiet" label={QUIET_WORDS} count={tally.quiet} open={open.has('quiet')} level={2} place="snoozed" onToggle={onToggle} />

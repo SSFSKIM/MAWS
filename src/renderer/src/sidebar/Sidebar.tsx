@@ -70,6 +70,7 @@ import { SHOW_MORE, WordRow } from './RowList';
 import { Search } from './Search';
 import { SectionHeading } from './SectionHeading';
 import { ARCHIVED, createTreeMarks, foldNodeId, listNodeId, memberNodeId, MORE_PROJECTS, moreNodeId, neighbourOf, projectNodeId, sessionNodeId, sessionOfNode, standsWhere, treeCommand, TreeContext, type TreeContextValue, type TreeNode } from './tree';
+import { useUnreported } from './unreported';
 import { useSidebarView, type AttentionFold, type ProjectFold } from './view';
 import { ViewSwitch } from './ViewSwitch';
 
@@ -229,6 +230,7 @@ function SidebarBody() {
   const holding = over || focusWithin;
   const focusedSession = focusWithin ? sessionOfNode(focused) : null;
   const { arranged: held, unlisted } = useHeldPlaces(places, holding, `${left.view} ${left.project ?? ''}`, { pointer: over, focused: focusedSession, own: spawned });
+  const silent = useUnreported(over);
   const leading = useHeldSet(spawned, holding); // the first turn's end moves no row by itself either
   const { arranged, staying, stay, release } = useStay(held);
   // A row that stays is left when the keyboard goes to anything that is not its own menu or a dialog over the window. A
@@ -606,7 +608,7 @@ function SidebarBody() {
             >
               {!inProjects ? (
                 <div role="tree" aria-label={SIDEBAR.attention} onKeyDown={onTreeKeyDown} onClickCapture={() => setPicked(null)}>
-                  <AttentionList lists={lists} tally={tally} unlisted={unlisted} open={openLists} nameOf={nameOf} reconnecting={reconnecting} onToggle={toggle} onMore={showMore} />
+                  <AttentionList lists={lists} tally={tally} unlisted={unlisted} open={openLists} nameOf={nameOf} unreported={silent} reconnecting={reconnecting} onToggle={toggle} onMore={showMore} />
                 </div>
               ) : (
                 <>

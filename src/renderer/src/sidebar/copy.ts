@@ -16,6 +16,7 @@ export const SIDEBAR = {
   attention: 'Attention',
   projects: 'Projects',
   nothing: 'Nothing needs you right now.',
+  unreported: (names: readonly string[]) => (names.length === 1 ? `${names[0]} hasn’t reported` : `${names.length} machines haven’t reported`), // in `nothing`'s place, or under the list
   listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   draft: (title: string) => `${title}, not sent yet`, // its row's name

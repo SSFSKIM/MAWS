@@ -22,6 +22,7 @@ export interface MachinesStore {
   roster: Roster;
   machines: Map<MachineRef, MachineState>;
   loaded: ReadonlySet<MachineRef>; // the machines whose first snapshot of this run is in
+  named: ReadonlyMap<MachineRef, number>; // when a roster of this run first named each it names
   left: ReadonlyMap<MachineRef, string>; // RW4: those the roster named in this run and no longer does, by their last name
   applyRoster(machines: MachineState[]): void;
   rosterFailed(): void; // a failed `machines.list`; an answer already had stands
@@ -33,11 +34,13 @@ export function createMachinesStore() {
     roster: 'unread',
     machines: new Map(),
     loaded: new Set(),
+    named: new Map(),
     left: new Map(),
     applyRoster(machines) {
       const next = new Map(machines.map((m) => [m.ref, m]));
       const known: [MachineRef, string][] = [...get().left, ...[...get().machines.values()].map((m): [MachineRef, string] => [m.ref, m.name])];
-      set({ roster: 'answered', machines: next, left: new Map(known.filter(([ref]) => !next.has(ref))) });
+      const named = new Map([...next.keys()].map((ref) => [ref, get().named.get(ref) ?? Date.now()]));
+      set({ roster: 'answered', machines: next, named, left: new Map(known.filter(([ref]) => !next.has(ref))) });
     },
     rosterFailed() {
       if (get().roster === 'unread') set({ roster: 'failed' });
