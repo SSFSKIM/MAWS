@@ -94,3 +94,10 @@ it('a terminal taking the session during preparation leaves no second writer', a
   expect(await wake()).toBe('moved');
   expect(h.host.launches).toHaveLength(0);
 });
+
+it('an unreadable holder register proves nothing about an empty session and cannot start a writer', async () => {
+  const { wake } = await resting();
+  h.host.registryError = 'the register could not be read';
+  expect(await wake()).toBe('moved');
+  expect(h.host.launches).toHaveLength(0);
+});

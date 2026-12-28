@@ -120,6 +120,11 @@ export class ConversationKeeper {
 
   // Stop is a cut without a new branch. Even a host frozen for handover may take a session back to stop it.
   stopped(left: 'stopped' | 'fault'): void {
+    // Before a resume is ready, no status has asked for the file yet.
+    if (this.kept === null && left === 'stopped' && this.opts.resumed) {
+      const file = this.load();
+      if (file !== 'unread') this.kept = file;
+    }
     if (!this.kept || (left === 'fault' && !this.rest)) return;
     this.leaving = left;
     this.asked += 1;

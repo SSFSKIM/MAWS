@@ -195,3 +195,19 @@ it('queued then cancelled before start is not an acknowledgement of delivery', a
   run.transport.exit(0);
   await run.session.exited;
 });
+
+it('a person stopping an empty wake before its handshake still cuts the previous proof', async () => {
+  const previous = await launch();
+  await previous.session.detach('exit');
+  const { session, transport } = scriptedSession({
+    spec: { resume: { sessionId, fork: false }, sessionId: null },
+    session: { pointFile: file }, plan: { env: { HOME: home, CLAUDE_CONFIG_DIR: home } },
+    responder: { initialize: () => null },
+  });
+  const starting = session.start();
+  await vi.waitFor(() => expect(transport.requestsOf('initialize')).toHaveLength(1), { timeout: 10000 });
+  const stopped = session.stop();
+  transport.exit(0);
+  await Promise.all([stopped, starting]);
+  expect(kept()).toMatchObject({ left: 'stopped', read: { cut: true } });
+});

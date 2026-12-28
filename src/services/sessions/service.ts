@@ -1121,7 +1121,12 @@ export class SessionService {
         };
       },
     };
-    const outcome = await this.work.track(this.acquireOrJoin(id, { requireEmptyMessage: true }, true, bound));
+    // A guard that could not read the holder register proves no rest. No message goes with the acquisition.
+    const outcome = await this.work.track(this.acquireOrJoin(id, { requireEmptyMessage: true }, true, bound)).catch((error: unknown) => {
+      this.log(`could not wake ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    });
+    if (!outcome) return 'moved';
     if (why) return why;
     switch (outcome.status) {
       case 'ready': return null;
