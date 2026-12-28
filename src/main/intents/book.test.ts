@@ -42,7 +42,7 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
   };
   const said = new Map<string, Intent>();
   const book = new IntentBook({
-    store: { load: async () => JSON.parse(disk) as KeptIntent[], save: async (now) => (await options.saved?.(), void (disk = JSON.stringify(now()))) },
+    store: { load: async () => JSON.parse(disk) as KeptIntent[], save: async (now) => (await options.saved?.(), void (disk = JSON.stringify(now()))), waits: () => false },
     way: (to) => localWay(deps, ledgers, to),
     changed: (intent) => void said.set(intent.id, intent),
     gone: (id) => void said.delete(id),

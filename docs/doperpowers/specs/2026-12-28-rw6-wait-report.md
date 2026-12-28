@@ -130,7 +130,7 @@ Nothing goes away by age: a message that came back is kept until the person deci
 
 A surface with no box has Dismiss for Edit, as before.
 
-**From outside.** A session with a message that came back and isn't decided carries the mark that a session needing the person has, wherever its row, its tab, its hover card or Open conversation draws one, with the words "Message not sent". It goes when the person sends, edits or dismisses the message. Overview cards, the Fleet page, Peers, the palette and the resume chooser have no such mark. A request or an error of the session itself is shown first. It is this Mac's knowledge alone: the session doesn't move to Needs attention, no count changes, and no other machine hears of it.
+**From outside.** A session with a message that came back and isn't decided carries the mark that a session needing the person has, wherever its row in the sidebar, on a project's card or on the Fleet page, its tab, its hover card or Open conversation draws one, with the words "Message not sent". It goes when the person sends, edits or dismisses the message. The sheet's overview, Peers, the palette and the resume chooser have no such mark. A request or an error of the session itself is shown first. It is this Mac's knowledge alone: the session doesn't move to Needs attention, no count changes, and no other machine hears of it.
 
 ### What it can't do
 

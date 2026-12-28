@@ -8,7 +8,7 @@ import { item, record, T0 } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { useTabLabel } from '../main/tab-label';
-import { SessionListRow } from '../projects/SessionListRow';
+import { SessionLine } from '../projects/SessionLine';
 import { SESSION_MARK_WORDS, useSessionMark } from '../shell/SessionMark';
 import { selectNeedsYou, useAttention } from '../stores/attention';
 import { followIntents } from '../stores/intents';
@@ -33,20 +33,21 @@ afterEach(() => {
   cleanup();
 });
 
-const nothing = () => {};
 function Seen() {
   const listing = useListing(S)!;
   const tab = useTabLabel({ id: tabId({ kind: 'session', appSessionId: S }), kind: 'session', appSessionId: S, pinned: false } as never);
   const mark = useSessionMark(S);
   return (
     <>
-      <SessionListRow listing={listing} place="" selected={false} stop onPress={nothing} onOpen={nothing} onKey={nothing} onDrag={nothing} />
+      <ul>
+        <SessionLine listing={listing} />
+      </ul>
       <p data-testid="tab">{`${tab.glyph?.label} · ${tab.waiting}`}</p>
       <p data-testid="mark">{mark === null ? 'none' : SESSION_MARK_WORDS[mark]}</p>
     </>
   );
 }
-const seen = () => ({ row: document.querySelector('[data-session-row] [role="img"]')?.getAttribute('aria-label'), tab: screen.getByTestId('tab').textContent, mark: screen.getByTestId('mark').textContent });
+const seen = () => ({ row: screen.getByRole('img').getAttribute('aria-label'), tab: screen.getByTestId('tab').textContent, mark: screen.getByTestId('mark').textContent });
 const NOT_SENT = { row: 'Message not sent', tab: 'Message not sent · warning', mark: 'Message not sent' };
 const counted = () => ({ place: placesStore.getState().of.get(S), needs: selectNeedsYou(useAttention.getState(), useSessions.getState()).length });
 
@@ -61,7 +62,7 @@ it('is marked in words until the person sends, edits or lets go of the message, 
     act(() => fake.intents.set(ID, { stands, back: true, until: null }));
     expect(seen(), stands).toEqual(NOT_SENT);
   }
-  expect(screen.getByRole('row').getAttribute('aria-label')!.split('Message not sent'), 'said once').toHaveLength(2);
+  expect(screen.getByRole('listitem').textContent, 'and in its line').toContain('Message not sent');
   expect(counted().place, 'its place in every list, and what an act on it covers, are as they were').toBe(count.place);
   expect(counted().needs).toBe(count.needs);
   act(() => fake.intents.set(ID, { stands: 'ready', back: false }));
