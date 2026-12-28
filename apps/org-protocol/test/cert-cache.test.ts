@@ -1,11 +1,12 @@
 // The certificate set's signatures verified once (records.ts `signedOnce`, keys.ts's key ids): a verdict that turns on
 // `now` or on the set is judged again at each call, whatever was verified before. The same set at two `now`s across
 // its delegation's expiry, a retirement added in a new set and dropped again, and a copy of a verified certificate
-// with another body each give the verdict a verifier holding no cache would.
+// with another body each give the verdict a verifier holding no cache would. The same for the set's certificates once
+// judged (`JUDGED`), which answer for no state or set that differs in a field, one changed in place among them.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signEvent, verifyEvent } from '../src/events.ts';
 import { generateSigningKey, keyId, type SigningKey } from '../src/keys.ts';
-import { machineSigners, signRecord, verifyMachineCert } from '../src/records.ts';
+import { machineKeys, machineSigners, signRecord, verifyMachineCert } from '../src/records.ts';
 import { SIGNING_DOMAINS, type Certificates, type MachineCert, type OrgState, type Signed } from '../src/types.ts';
 
 const ORG = 'org-cache';
@@ -107,6 +108,38 @@ describe('the certificate set, its signatures verified once', () => {
     turning.sig.value = genuine.sig.value;
     expect(await judged).toEqual({ ok: true });
     expect(await verifyMachineCert(s, { body: other.body, sig: { kid: other.sig.kid, value: genuine.sig.value } }, before)).toEqual({ ok: false, code: 'bad-signature' });
+  });
+
+  it('answers for the state and the set as they are now: each changed in place, and put back', async () => {
+    const delegation = await generateSigningKey();
+    const [machine, intruder] = [await generateSigningKey(), await generateSigningKey()];
+    const s = state(delegation);
+    const genuine = await cert(delegation, machine, 'a', 'vm-one', 1);
+    const second = await cert(delegation, intruder, 'b', 'vm-one', 2);
+    const genuineKid = await keyId(machine.pub);
+    const retirement = await signRecord(SIGNING_DOMAINS.certRetire, { org: ORG, keyId: genuineKid, notAfter: '2026-11-20T09:00:00.000Z' }, delegation.privateKey, delegation.pub);
+    const set: Certificates = { certs: [genuine], retirements: [] };
+    const ref = genuine.body.machine;
+    const signers = () => machineSigners(s, 'vm-one', set, before);
+    const live = [{ pub: machine.pub, notAfter: EXPIRES }];
+    expect(await signers()).toEqual(live);
+    const entry = { name: 'mini', ref, pub: intruder.pub, owners: 'org' as const };
+    const changes: Array<[string, () => unknown, () => unknown, unknown]> = [
+      ['its key revoked', () => s.revoked.push({ keyId: genuineKid, holder: { delegation: D } } as OrgState['revoked'][number]), () => s.revoked.pop(), []],
+      ['a retirement added', () => set.retirements.push(retirement), () => set.retirements.pop(), [{ pub: machine.pub, notAfter: '2026-11-20T09:00:00.000Z' }]],
+      ['its delegation’s expiry', () => (s.delegations[0].expires = '2026-11-19T00:00:00.000Z'), () => (s.delegations[0].expires = EXPIRES), [{ pub: machine.pub, notAfter: '2026-11-19T00:00:00.000Z' }]],
+      ['an entry holding its ref', () => s.machines.push(entry), () => s.machines.pop(), []],
+      ['another live one under its name', () => set.certs.push(second), () => set.certs.pop(), []],
+      ['a key its delegation never signed', () => (genuine.body.pub = intruder.pub), () => (genuine.body.pub = machine.pub), []],
+      ['a field no certificate has', () => Object.assign(genuine.body, { extra: undefined }), () => delete (genuine.body as { extra?: unknown }).extra, []],
+    ];
+    for (const [what, change, back, expected] of changes) {
+      change();
+      expect(await signers(), what).toEqual(expected);
+      back();
+      expect(await signers(), `${what}, put back`).toEqual(live);
+    }
+    expect(await machineKeys(s, ref, set, before)).toEqual({ keys: [machine.pub], contested: false });
   });
 
   it('keeps no failure: a retirement whose check WebCrypto failed once retires on the next check', async () => {
