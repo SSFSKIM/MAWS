@@ -183,11 +183,15 @@ describe('the attention feed', () => {
     expect(l.feeds()).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(3);
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true }); // one failure is asked again before anything is said of it
     l.feed().sink.ended('unavailable');
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false }); // RW8: what it said last is no word of now
     vi.advanceTimersByTime(1999);
     expect(l.feeds()).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(4);
+    l.snapshot([]);
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true });
   });
 
   it('opens a feed that waits out its backoff at once on the next channel, also one within the grace that the link’s state never said', () => {

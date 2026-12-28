@@ -220,6 +220,8 @@ type Feed = {
   /** RW4: a snapshot came on this channel and the feed goes on; `failed`: the machine ended it, and is asked again. */
   here: boolean;
   failed: boolean;
+  /** RW8: it failed again when asked again: what it said last is no longer the machine's word. */
+  mute: boolean;
   off(): void;
 };
 
@@ -294,7 +296,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const added = over(machine, feed);
     feed.said = true;
     feed.added = addedOf(added);
-    const standing = { greyed: feed.greyed, ...(feed.fed && !feed.greyed && { reported: true as const }) };
+    const standing = { greyed: feed.greyed, ...(feed.fed && !feed.greyed && !feed.mute && { reported: true as const }) };
     if (added === null) return deps.emit(machine, 'remote.attention', { machine, items, ...standing });
     deps.emit(machine, 'remote.attention', {
       machine,
@@ -466,6 +468,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
         snapshot: (_at, value) => {
           if (!mine()) return;
           if (omitted(value)) return lost(machine, feed, 'a snapshot');
+          feed.mute = false;
           snapshot(machine, feed, value);
           feed.here = true;
           feed.failed = false;
@@ -499,7 +502,12 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (link.ended() !== null) return; // RW4: the link itself went (`moved`, `roster`): no stream speaks in its place
           if (REOPENS.has(reason)) {
             feed.here = false;
+            const mute = feed.failed && reason !== 'behind';
             feed.failed = reason !== 'behind';
+            if (mute && !feed.mute) {
+              feed.mute = true;
+              if (feed.said) say(machine, feed);
+            }
             deps.stood?.(machine);
             const reopen = () => ensure(machine, feed);
             return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
@@ -559,7 +567,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   function attach(machine: MachineRef, link: RemoteLink, was: Feed | undefined): void {
     const owner = ownerOf(link);
     const feed: Feed = {
-      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false, here: false, failed: false,
+      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false, here: false, failed: false, mute: false,
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       off: () => {},
     };
