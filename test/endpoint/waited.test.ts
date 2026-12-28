@@ -101,3 +101,33 @@ it('a query through a slow wake writes no tombstone; the host gets one claim und
   expect((sent[0] as { by: number }).by).toBeGreaterThan(47);
   expect(readFileSync(join(f.services.machine.stateDir, 'host-ops.jsonl'), 'utf8')).not.toContain('my delayed message');
 });
+
+it('a share made and taken back during preparation spoils the synchronous launch decision', async () => {
+  const { f, r, record, stated, action } = await fixture();
+  record();
+  const mark = (await stated())!.standing.mark;
+  let checked = false;
+  f.services.wakeWaited = async (_app, _engine, _wait, look) => {
+    const step = await look();
+    f.records.set({ ...own, policyRev: 3 }, id);
+    checked = true;
+    return step();
+  };
+  expect(await send(r, action(mark))).toEqual({ state: 'done', result: { outcome: 'not-sent', why: 'again' } });
+  expect(checked).toBe(true);
+  expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
+});
+
+it('a running session needs no wake and a host that cannot check a waited send gets nothing', async () => {
+  const { f, r, record, stated, action } = await fixture();
+  record();
+  f.host.add(id, session);
+  const mark = (await stated())!.standing.mark;
+  f.host.handlers.set('session.send.waited', () => ({ outcome: 'not-sent', why: 'moved' }));
+  expect(await send(r, action(mark))).toEqual({ state: 'done', result: { outcome: 'not-sent', why: 'moved' } });
+  f.services.engineHostLists = () => false;
+  f.host.upstream(true);
+  expect(await stated()).not.toHaveProperty('waits');
+  expect(await send(r, action(mark))).toEqual({ state: 'refused', reason: 'unavailable' });
+  expect(f.host.calls.filter((c) => c.name === 'host.op')).toHaveLength(1);
+});

@@ -246,7 +246,7 @@ export class Actions {
     return this.#waking.has(`${member}\n${opId}`);
   }
 
-  private finishWake(channel: RemoteChannel, m: ActMessage): void {
+  #finishWake(channel: RemoteChannel, m: ActMessage): void {
     const key = `${channel.member}\n${m.action.opId}`;
     if (this.#waking.get(key) === m) this.#waking.delete(key);
   }
@@ -292,11 +292,12 @@ export class Actions {
         channel.send(doneMessage(channel, m.action.opId, { state: 'in-progress' }));
         return;
       }
+      if (!this.ctx.standings?.().linked()) return this.refused(channel, m, 'unavailable');
       this.#waking.set(key, m);
     }
     const fingerprinted = actionFingerprint(m.action).then(
       (fingerprint) => {
-        if (channel.closed) return this.finishWake(channel, m);
+        if (channel.closed) return this.#finishWake(channel, m);
         if (this.#stopping) return this.refused(channel, m, 'restart');
         this.#fingerprints.set(m, fingerprint);
         this.#decideAgain.set(m, () => authorized(channel, m));
@@ -304,7 +305,7 @@ export class Actions {
       },
       (error: unknown) => {
         this.ctx.log(`endpoint: an action on channel ${channel.key} could not be fingerprinted: ${(error as Error).message}`);
-        this.finishWake(channel, m);
+        this.#finishWake(channel, m);
         if (!channel.closed) this.refused(channel, m, 'unavailable');
       },
     );
@@ -316,7 +317,8 @@ export class Actions {
    * still pending settled, its waiting cancel refused with it (P5 O7 M5c review 1).
    */
   refused(channel: RemoteChannel, m: ActMessage, reason: string): void {
-    this.finishWake(channel, m);
+    this.#finishWake(channel, m);
+    if (m.action.action === 'session.send.waited' && reason === 'grade' && !this.ctx.standings?.().linked()) reason = 'unavailable';
     channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason });
     if (this.#pending.delete(m)) this.ctx.leases?.sendRefused(channel, runIdOf(m.action.args)!);
   }
@@ -479,7 +481,7 @@ export class Actions {
         const outcome = await this.#waited(channel, m, decision, fingerprint, dispatch);
         if (!channel.closed) channel.send(doneMessage(channel, action.opId, outcome));
       } finally {
-        this.finishWake(channel, m);
+        this.#finishWake(channel, m);
         release();
       }
       return;

@@ -117,7 +117,7 @@ function startState(intent: SetupIntent): string {
 const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 'kept' };
 
 /** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
-export type AcquireBound = { engineSessionId: string; onLaunched?: () => void; beforeWake?: Setup['beforeWake'] };
+export type AcquireBound = { engineSessionId: string; onLaunched?: () => void; beforeWake?: Setup['beforeWake']; onBusy?(): void };
 
 export class SessionService {
   private setup: Setup | null = null;
@@ -1111,6 +1111,7 @@ export class SessionService {
     let why: WaitedWhy | null = null;
     const bound: AcquireBound = {
       engineSessionId,
+      onBusy: () => void (why = 'again'),
       beforeWake: async () => {
         const record = this.s.sessions.get(id);
         const check = record?.engineSessionId === engineSessionId ? await beforeWake(this.s, this.deps.userData, record, wait, look) : () => 'moved' as const;
@@ -1193,7 +1194,10 @@ export class SessionService {
     try {
       const live = await reservationOf(s.dispatch, appSessionId);
       if (live?.process === 'ready') return { status: 'ready', appSessionId, launched: false, joined: false };
-      if (live && bound?.beforeWake) return { status: 'failed', appSessionId, message: 'Another launch is under way.', resources: UNTOUCHED };
+      if (live && bound?.beforeWake) {
+        bound.onBusy?.();
+        return { status: 'failed', appSessionId, message: 'Another launch is under way.', resources: UNTOUCHED };
+      }
       if (live?.process === 'exiting') {
         // a stop or a budget release mid-ladder: its exit is waited out, bounded
         const gone = await until(async () => (await reservationOf(s.dispatch, appSessionId)) === null, this.deps.timing?.exitWaitMs ?? EXIT_WAIT_MS, 100);

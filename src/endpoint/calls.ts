@@ -427,21 +427,31 @@ export class Calls {
     const { sessions } = StatedCallSchema.parse(input);
     const { standings, records } = this.ctx;
     const ranks = await this.ctx.ranks(member);
+    const heard = new Map<string, Placement[]>();
+    this.#heard.add(heard);
     const reads = await Promise.all(sessions.map(async ({ lane, id }) => {
       const placed = lane === 'A' ? { target: { lane, session: id } } : await placeRecorded(id, dispatch).catch(() => null);
       if (!placed || !standings?.linked()) return () => null;
-      const record = records.record(placed.target);
+      const read = () => records.peek ? records.peek(placed.target) : records.record(placed.target);
+      const record = read();
       if (!record) return () => null;
       const standing = await standingOf(standings, record, member).catch(() => null);
       const point = lane === 'B' && ranks.holds(placed, 'view') ? await dispatch('machine', 'session.point', { appSessionId: id }).catch(() => null) : null;
       return () => {
-        if (!ranks.current() || !standings.linked() || JSON.stringify(records.record(placed.target)) !== JSON.stringify(record)) return null;
+        if (lane === 'B' && heard.get(id)?.some((p) => p?.target.session !== placed.target.session)) return null;
+        if (!ranks.current() || !standings.linked() || JSON.stringify(read()) !== JSON.stringify(record)) return null;
         if (!ranks.holds(placed, 'view')) return { appSessionId: id, standing: { yours: false, mark: null } };
         const conversation = point?.ok ? ConversationPointSchema.safeParse(point.value).data : null;
         return { appSessionId: id, standing, ...((lane === 'A' || this.ctx.waits?.()) && { waits: true }), ...(lane === 'B' && { conversation: conversation ?? UNSAID }) };
       };
-    }));
-    return () => ({ ok: true, output: { stated: reads.map((read) => read()) } });
+    })).catch((error: unknown) => {
+      this.#heard.delete(heard);
+      throw error;
+    });
+    return () => {
+      this.#heard.delete(heard);
+      return { ok: true, output: { stated: reads.map((read) => read()) } };
+    };
   }
 
   /** An authorized call, answered by its executor; `decision.askedAt`, its arrival, bounds an acquisition (acquire.ts). */

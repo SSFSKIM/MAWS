@@ -566,7 +566,7 @@ export class Authorizer {
       await reads.owners();
     }
     // A missing record at startup is not a withdrawal: the asking Mac would delete what it kept.
-    if (name === 'session.send.waited' && (resolved.kind !== 'session' || this.ctx.records.record(resolved.target) === null)) return no('unavailable');
+    if (name === 'session.send.waited' && (resolved.kind !== 'session' || peekRecord(this.ctx.records, resolved.target) === null)) return no('unavailable');
     if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : 'grade');
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
