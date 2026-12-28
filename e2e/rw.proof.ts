@@ -157,7 +157,7 @@ test('RW8: the journey', async () => {
         await stage.row(terminal);
         s.note('B’s sessions listed after ms', s.since());
         await stage.tidy();
-        await sleep(3_000);
+        await sleep(12_000); // a machine has ten seconds to report before it is named
         s.is('the silent machine is named where the person looks for what needs them', (await stage.page.locator('[data-region="sidebar"]').innerText()).includes(stage.silentName), true);
         await s.when('“nothing needs you”', 'side', (v) => (v as string[]).some((t) => /Nothing needs you/.test(t)));
       });
@@ -493,6 +493,29 @@ test('RW8: the journey', async () => {
         await launch();
         await sleep(2_000);
       };
+      if (setting.oldMachine) await step('a message for a machine that can’t take one that waits', 'app', async (s) => {
+        const text = 'Then tag the release.';
+        await open(app);
+        await current(app);
+        await stage.tidy();
+        await stage.atRest(app);
+        const had = stage.entered(app, text);
+        route.cut();
+        await expect(main(stage.page).locator('[data-link-phase]:visible')).toHaveCount(1);
+        await write(app, text);
+        await stage.page.keyboard.press('Enter');
+        await expect(status()).toHaveText(`Not sent: ${B} doesn’t answer`, { timeout: 30_000 });
+        s.is('waiting is offered', await line().getByRole('button', { name: `Send when ${B} is back` }).count(), 0);
+        route.restore();
+        await stage.linkUp();
+        await current(app);
+        await sleep(3_000);
+        s.is('nothing went by itself', stage.entered(app, text) - had, 0);
+        stage.expects(app, text);
+        await line().getByRole('button', { name: 'Send again' }).click();
+        await onHost(app, text, 1, had);
+      });
+      else {
       await step('a message waits for B, the app restarts, B is back', 'app', async (s) => {
         const text = 'Then tag the release.';
         const had = await waits(app, text);
@@ -548,6 +571,7 @@ test('RW8: the journey', async () => {
         await stage.tidy();
         s.is('in B’s conversation', stage.entered(terminal, stage.words(terminal, '')) - had, 1);
       });
+      }
 
       // ---- 12. back to a session past what the window keeps ----------------------------------------------------------------
       const many: Session[] = [];
