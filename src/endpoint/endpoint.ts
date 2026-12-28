@@ -1123,6 +1123,7 @@ export class Endpoint implements EndpointModule {
     this.calls = new Calls({
       dispatch,
       subscription: (channel, sub) => this.subscriptions.get(channel, sub),
+      opened: (channel, app) => this.subscriptions.whenOpened(channel, app), // RW5
       upstreamOf: (sub) => this.planeA.upstreamOf(sub),
       toSminos: (frame) => this.rl10.send(frame),
       members: () => this.#heldSessions(),

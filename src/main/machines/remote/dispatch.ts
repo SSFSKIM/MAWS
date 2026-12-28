@@ -76,11 +76,20 @@ export async function dispatchOverLink(link: Caller, name: CommandName, input: u
  * one. Only the adapter's `MACHINE_CALLS` come here directly (a page's lease reads, graded by effect on the artifact, which
  * the endpoint offers as calls); every other command takes `dispatchOverLink`, which keeps the grade check.
  */
-export async function callOverLink(link: Caller, name: CommandName, input: unknown, options: Omit<CallOptions, 'timeoutMs'> = {}): Promise<LinkResult> {
-  if (!onLink(name)) return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${link.name} cannot answer it: ${name} does not cross a machine link`) };
+export function callOverLink(link: Caller, name: CommandName, input: unknown, options: Omit<CallOptions, 'timeoutMs'> = {}): Promise<LinkResult> {
+  return askOverLink(link, name, input, options)();
+}
+
+/** The same, asked now and its output read (checked against the command's schema, which takes a while for a large one) once the answer is wanted. */
+export function askOverLink(link: Caller, name: CommandName, input: unknown, options: Omit<CallOptions, 'timeoutMs'> = {}): () => Promise<LinkResult> {
+  if (!onLink(name)) return async () => ({ ok: false, error: ipcError('host_unavailable', `${name}: machine ${link.name} cannot answer it: ${name} does not cross a machine link`) });
   const timeoutMs = budgetedMs(link.budgets, name);
   const withBudget: CallOptions = { ...options, ...(timeoutMs !== undefined && { timeoutMs }) };
-  const result = await (Object.keys(withBudget).length === 0 ? link.call(name, input) : link.call(name, input, withBudget));
+  const answer = Object.keys(withBudget).length === 0 ? link.call(name, input) : link.call(name, input, withBudget);
+  return async () => readAnswer(link, name, await answer);
+}
+
+function readAnswer(link: Caller, name: CommandName, result: CallResult): LinkResult {
   const fellBack = result.fellBack === true ? { fellBack: true as const } : {};
   if (!result.ok) return { ...refusalError(name, link.name, result.error), ...fellBack };
   const output = codec.readCommandOutput(name, voidAsUndefined(name, result.output));

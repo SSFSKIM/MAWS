@@ -268,6 +268,8 @@
 "commands.session.queue.setPaused.input":[".appSessionId AppSessionId"],
 "commands.session.reader.update.input":[".appSessionId AppSessionId"],
 "commands.session.reader.update.output":[".appSessionId AppSessionId"],
+"commands.session.recentContent.input":[".appSessionId AppSessionId"],
+"commands.session.recentContent.output":[".recent.page.events[]<kind=maws.delivery.artifact>.ownerAppSessionId AppSessionId",".recent.page.events[]<kind=side.thread.opened>.childAppSessionId AppSessionId",".recent.page.events[]<kind=side.thread.summarised>.childAppSessionId AppSessionId"],
 "commands.session.recentTurns.input":[".appSessionId AppSessionId"],
 "commands.session.reloadPlugins.input":[".appSessionId AppSessionId"],
 "commands.session.reloadSkills.input":[".appSessionId AppSessionId"],

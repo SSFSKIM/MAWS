@@ -114,7 +114,7 @@ type C3Command = (typeof C3_SESSION_COMMANDS)[number] | (typeof C3_ENGINE_COMMAN
 // Interfaces "Deadlines and operations", command by command.
 export const DEADLINE_SHAPES: Record<C3Command, DeadlineShape> = {
   'engine.binaryInfo': 'immediate', 'engine.relayHealth': 'immediate', 'engine.sessions': 'immediate', 'engine.shutdown': 'bounded',
-  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.opening': 'immediate', 'session.content': 'immediate' /* RW5 */, 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
+  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.opening': 'immediate', 'session.content': 'immediate', 'session.recentContent': 'immediate' /* RW5 */, 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
   'session.send': 'immediate', 'session.steer': 'immediate', 'session.queue.list': 'immediate', 'session.queue.edit': 'immediate', 'session.queue.remove': 'immediate',
   'session.queue.promote': 'immediate', 'session.queue.hold': 'bounded' /* W1 */, 'session.queue.setPaused': 'immediate', 'session.interrupt': 'bounded', 'session.answer': 'immediate', 'session.bash': 'immediate',
   'session.memoryAppend': 'bounded', 'session.setPermissionMode': 'bounded', 'session.setModel': 'bounded', 'session.setEffort': 'bounded', 'session.setThinking': 'bounded',
@@ -753,6 +753,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     notHidden(appSessionId);
     const stream = streams.get(appSessionId as AppSessionId);
     return { page: stream?.launchId === launchId ? await stream.content(after, through, maxBytes) : null };
+  });
+  handle('session.recentContent', async ({ appSessionId, maxBytes }) => {
+    await adopted(appSessionId);
+    notHidden(appSessionId);
+    const stream = streams.get(appSessionId as AppSessionId);
+    const page = (await stream?.recent(maxBytes)) ?? null;
+    return { recent: page === null ? null : { launchId: stream!.launchId, page } };
   });
   handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)

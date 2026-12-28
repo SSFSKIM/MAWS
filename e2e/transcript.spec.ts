@@ -1966,16 +1966,18 @@ test('a long session opens at its latest work: what is above says it is loading,
       await maws.app.evaluate(({ ipcMain }) => {
         type Handler = (...args: unknown[]) => Promise<unknown>;
         const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
-        const read = handlers.get('maws:cmd:session.content');
-        if (read === undefined) throw new Error('main has no handler for session.content');
         const gate: { mode: Mode; asked: number } = { mode: 'hold', asked: 0 };
         (globalThis as unknown as { __contentReads: typeof gate }).__contentReads = gate;
-        handlers.set('maws:cmd:session.content', async (...args) => {
-          gate.asked += 1;
-          while (gate.mode === 'hold') await new Promise((resolve) => setTimeout(resolve, 20));
-          if (gate.mode === 'fail') return { ok: false, error: { code: 'internal', message: 'The session’s host did not answer' } };
-          return read(...args);
-        });
+        for (const name of ['maws:cmd:session.recentContent', 'maws:cmd:session.content']) {
+          const read = handlers.get(name);
+          if (read === undefined) throw new Error(`main has no handler for ${name}`);
+          handlers.set(name, async (...args) => {
+            gate.asked += 1;
+            while (gate.mode === 'hold') await new Promise((resolve) => setTimeout(resolve, 20));
+            if (gate.mode === 'fail') return { ok: false, error: { code: 'internal', message: 'The session’s host did not answer' } };
+            return read(...args);
+          });
+        }
       });
       const content = (mode: Mode) => maws.app.evaluate((_electron, to) => void ((globalThis as unknown as { __contentReads: { mode: string } }).__contentReads.mode = to), mode);
       const asked = () => maws.app.evaluate(() => (globalThis as unknown as { __contentReads: { asked: number } }).__contentReads.asked);

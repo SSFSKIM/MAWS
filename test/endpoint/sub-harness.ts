@@ -58,7 +58,7 @@ import { fakeServices, type FakeServices } from './fake-services';
 import type { FakePtyHost } from './fake-pty-host';
 import { genesis, iso, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 import { FakeSminos, type Frame } from './rl10/fake-sminos';
-import { contentOf, openingOf } from '../support/launch-window'; // RW5
+import { contentOf, openingOf, recentOf } from '../support/launch-window'; // RW5
 
 export const ORG = 'org-m8';
 export const PROJECT = 'proj-m8';
@@ -369,7 +369,7 @@ export class FakeEngineHost {
     if (name === 'engine.pendingItems') return ok({ sessions: [...this.sessions.values()].flatMap((x) => (waitingCount(x.items) > 0 ? [{ appSessionId: x.appSessionId, waiting: waitingCount(x.items) }] : [])) });
     // As the real one refuses a session it runs none of (engine-host/ipc.ts' `unknownSession`).
     if (s === undefined) return appSessionId === undefined ? no('internal') : { t: 'res', id: '0', ok: false, error: { code: 'internal', message: `unknown session ${appSessionId}` } };
-    if (!this.light && (name === 'session.opening' || name === 'session.content')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
+    if (!this.light && (name === 'session.opening' || name === 'session.content' || name === 'session.recentContent')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));
@@ -387,6 +387,8 @@ export class FakeEngineHost {
         return ok({ opening: openingOf(s.launchId, s.rows, (input as { after?: { launchId: string; seq: number; idx: number } }).after) });
       case 'session.content':
         return ok({ page: (input as { launchId: string }).launchId === s.launchId ? contentOf(s.rows, input as { after: number | null; through: number; maxBytes: number }) : null });
+      case 'session.recentContent':
+        return ok({ recent: recentOf(s.launchId, s.rows, (input as { maxBytes: number }).maxBytes) });
       default:
         return no('unknown_command');
     }
