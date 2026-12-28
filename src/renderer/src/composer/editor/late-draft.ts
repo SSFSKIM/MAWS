@@ -69,7 +69,7 @@ export function forgetWords(which: (id: AppSessionId) => boolean): void {
 }
 
 /** A stored draft that is a take-back's stage: the take-back's to settle, never a draft to load. */
-export const isStage = (draft: Draft | null): boolean => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
+export const isStage = (draft: Draft | null): draft is Draft => (draft?.doc as ComposerDoc | null | undefined)?.attrs?.takeBack !== undefined;
 
 function readerOf(id: AppSessionId, port: Port): Reader {
   const reader = readers.get(id) ?? { port, boxes: new Set(), left: null, back: [], newest: null, timer: null };
@@ -96,21 +96,22 @@ function read(id: AppSessionId, reader: Reader): Promise<void> {
 
 function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unread): void {
   for (const box of [...reader.boxes]) if (box.arrive(loaded)) reader.boxes.delete(box);
+  const stored: Draft | null = loaded === UNREAD ? null : loaded; // for its type: to `isStage`, what is no stage is no draft
   if ((reader.left !== null || reader.back.length > 0) && loaded !== UNREAD && !isStage(loaded)) {
     const returned = reader.back.splice(0);
-    const back = returned.filter((one) => !isTheirs(loaded)(one)).map(({ doc }) => doc);
+    const back = returned.filter((one) => !isTheirs(stored)(one)).map(({ doc }) => doc);
     const waiting = unproven.get(id);
-    // whichever version holds the loaded draft from here on holds these too
-    const held = [...(waiting !== undefined && waiting.version === loaded?.updatedAt ? waiting.held : []), ...returned];
+    // whichever version holds the stored draft from here on holds these too
+    const held = [...(waiting !== undefined && waiting.version === stored?.updatedAt ? waiting.held : []), ...returned];
     const { left } = reader;
     reader.left = null;
     if (back.length > 0 || left !== null) {
-      const all = [...back, docOfDraft(loaded), left].filter((doc) => doc !== null);
-      reader.port.took?.(loaded);
+      const all = [...back, docOfDraft(stored), left].filter((doc) => doc !== null);
+      reader.port.took?.(stored);
       const draft = draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString());
       void reader.port.save(draft);
       if (draft !== null) untilKept(id, draft.updatedAt, held); // the port's own answer may say only that it took the save in hand
-    } else if (loaded !== null) untilKept(id, loaded.updatedAt, held);
+    } else if (stored !== null) untilKept(id, stored.updatedAt, held);
   }
   later(id, reader);
 }
