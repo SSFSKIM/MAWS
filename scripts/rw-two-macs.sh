@@ -25,6 +25,12 @@ node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
 firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
 tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
 gb=$((1024 * 1024))
+# The same path on both Macs, and the hub at the same port. Only a rehearsal, one machine as both, needs two of each.
+far_home=$home near_hub=$hub_port address=''
+if [[ -n ${RW_REHEARSAL:-} ]]; then # scripts/rw-two-macs-rehearse.sh, on a hosted Mac that is thrown away
+  [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || { echo "a rehearsal is for a hosted Mac" >&2; exit 2; }
+  far_home=$RW_REHEARSAL/.local/share/rw-two-macs near_hub=$((hub_port + 10)) address=$RW_REHEARSAL_ADDRESS limit=60
+fi
 
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 # No shared connection, no agent and no forwarding but the ones named; BatchMode, so it never asks for anything.
@@ -37,7 +43,7 @@ on_mini() { # the script comes on stdin; its arguments pass through the mini's l
 }
 free_gb() { echo $(($(df -k "$1" | awk 'END{print $4}') / gb)); }
 listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null || true; }
-tailnet_address() { "$tailscale" ip -4 2>/dev/null | head -1; }
+tailnet_address() { if [[ -n $address ]]; then echo "$address"; else "$tailscale" ip -4 2>/dev/null | head -1; fi; }
 sminos_pin() { sed -nE 's/.*RW_SMINOS_PIN=([0-9a-f]{40}).*/\1/p' "$here/scripts/rw-small.sh"; }
 
 # ---- plan
@@ -80,7 +86,7 @@ REMOTE
 }
 
 plan() {
-  local facts='' address pin head
+  local facts='' address=$address pin head
   address=$(tailnet_address)
   pin=$(sminos_pin)
   head=$(git -C "$here" rev-parse --short=10 HEAD)
@@ -108,7 +114,7 @@ TEXT
   want "Node for the host, one the firewall already lets in" firewall_lets_in
   want "a tailnet address" test -n "$address"
   want "$need_gb GB free ($(free_gb "$HOME") now)" at_least "$(free_gb "$HOME")" "$need_gb"
-  want "ports $hub_port and $direct_port free" eval "is_free $hub_port && is_free $direct_port"
+  want "ports $near_hub and $direct_port free" eval "is_free $near_hub && is_free $direct_port"
   echo "  note     load $(sysctl -n vm.loadavg | tr -d '{}'): recorded with each attempt, not waited for"
   echo
   echo "The mini (through SSH, reading only)"
@@ -166,7 +172,7 @@ still_recorded() { local entry; entry=$(recorded "$1"); if is_recorded "$entry";
 naming_root() { ps -axww -o pid=,command= | grep -F "$root/" | grep -vE '(^ *[0-9]+ grep )|rw-two-macs\.sh' || true; }
 
 undo_mini() {
-  on_mini "$root" "$label" "$hub_port" <<'REMOTE'
+  on_mini "$far_root" "$label" "$hub_port" <<'REMOTE'
 export PATH=$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 root=$1 label=$2 port=$3 left=0
 case $root in "$HOME"/.local/share/rw-two-macs/rw[0-9a-f]*) ;; *) echo "  LEFT     refused to look in $root"; exit 1 ;; esac
@@ -199,7 +205,7 @@ REMOTE
 }
 
 undo() {
-  root=$home/$1 label=maws.$1
+  root=$home/$1 far_root=$far_home/$1 label=maws.$1
   [[ $1 =~ ^rw[0-9a-f]{8}$ ]] || { echo "not a run's id: $1" >&2; return 2; }
   [[ -f $root/state ]] || { echo "no records of $1 on this Mac" >&2; return 2; }
   left=0
@@ -218,7 +224,7 @@ undo() {
   gone "the SSH connection" still_recorded tunnel
   gone "the keep-awake" still_recorded awake
   gone "what names its files" naming_root
-  gone "its ports" eval "listening $hub_port; listening $direct_port"
+  gone "its ports" eval "listening $near_hub; listening $direct_port"
   # shellcheck disable=SC2016 # expanded by the inner shell
   gone "its scratch in /tmp" /bin/bash -c 'for d in $1; do [ ! -e "$d" ] || echo "$d"; done' _ "$scratch"
   gone "a firewall entry of its own" eval "\"$firewall\" --listapps | grep -F \"$root\""
@@ -245,7 +251,7 @@ undo() {
 pack() {
   local from=$1
   shift
-  COPYFILE_DISABLE=1 nice -n 15 tar -cf - -s '|^\./|tree/|S' -C "$from" tree sminos run.json -C "$PWD" "$@"
+  COPYFILE_DISABLE=1 nice -n 15 tar -cf - -s '|^\./|tree/|S' -C "$from" tree sminos -C "$from/far" run.json -C "$PWD" "$@"
 }
 record() { printf '%s\n' "$1" >>"$root/state"; }
 record_pid() { record "$1=$2 $(LC_ALL=C ps -o lstart= -p "$2" | sed 's/ *$//')"; }
@@ -277,7 +283,7 @@ run() {
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
-  root=$home/$id label=maws.$id
+  root=$home/$id far_root=$far_home/$id label=maws.$id
   mkdir -p "$home"
   mkdir "$root"
   : >"$root/state"
@@ -287,13 +293,16 @@ run() {
   tmutil addexclusion "$root" >/dev/null 2>&1 || true # a mark on this folder that goes with it, so no backup takes it in
   say "run $id"
 
-  local pin head address collection digest
+  local pin head address=$address collection digest it
   pin=$(sminos_pin)
   head=$(git -C "$here" rev-parse HEAD)
   address=$(tailnet_address)
   collection=$(openssl rand -hex 16)
-  printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"}\n' \
-    "$collection" "$hub_port" "$address" "$direct_port" "$root/host.sock" >"$root/run.json"
+  mkdir "$root/far"
+  for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
+    printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
+      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${RW_REHEARSAL:+,\"rehearsal\":true}" >"${it%% *}"
+  done
 
   say "the terminal producer and a one-commit copy of the checkout"
   export GIT_TERMINAL_PROMPT=0
@@ -309,13 +318,13 @@ run() {
   say "copying the built tree to the mini (about 1.5 GB)"
   record mini=yes
   # shellcheck disable=SC2029 # the paths are this script's own
-  ssh "${ssh_opts[@]}" "$mini" "umask 077; mkdir -p '$home' && mkdir '$root' && { tmutil addexclusion '$root' >/dev/null 2>&1; nice -n 15 tar -xf - -C '$root'; }" \
+  ssh "${ssh_opts[@]}" "$mini" "umask 077; mkdir -p '$far_home' && mkdir '$far_root' && { tmutil addexclusion '$far_root' >/dev/null 2>&1; nice -n 15 tar -xf - -C '$far_root'; }" \
     < <(cd "$here" && pack "$root" ./node_modules ./out ./apps/*/node_modules)
   rm -rf "$root/tree"
   digest='import {outputDigest} from "./test/support/rw/paired.ts"; import {verifyPin} from "./test/support/rw/x2.ts"; verifyPin(process.cwd(),process.argv[1]); console.log(outputDigest(process.cwd()))'
   local ours theirs
   ours=$(cd "$here" && "$node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$digest" "$head")
-  theirs=$(on_mini "$root" "$head" "$digest" <<'REMOTE'
+  theirs=$(on_mini "$far_root" "$head" "$digest" <<'REMOTE'
 cd "$1/tree" && "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$3" "$2"
 REMOTE
   )
@@ -323,7 +332,7 @@ REMOTE
   say "the same build on both: ${ours:0:12}"
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
-  on_mini "$root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
+  on_mini "$far_root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
 set -eu
 root=$1 label=$2 limit=$3
 shift 3
@@ -333,6 +342,7 @@ shift 3
   for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, two-Mac check' --limit "$limit" --alone -- \
     /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
   echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
+  echo "<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>"
   echo "<key>StandardOutPath</key><string>$root/job.log</string><key>StandardErrorPath</key><string>$root/job.log</string></dict></plist>"
 } >"$root/job.plist"
 plutil -lint -s "$root/job.plist"
@@ -344,7 +354,7 @@ REMOTE
   say "in the mini's queue; nothing is open on this Mac until its turn comes (at most $hours h)"
   local state until=$((SECONDS + hours * 3600)) misses=0
   mini_state() { # turn, done, waiting, or lost when the job is gone without a word
-    on_mini "$root" "$label" <<'REMOTE'
+    on_mini "$far_root" "$label" <<'REMOTE'
 if [ -e "$1/done" ]; then echo "done $(cat "$1/done")"
 elif ! launchctl print "gui/$(id -u)/$2" >/dev/null 2>&1; then echo lost
 elif [ -e "$1/turn" ]; then echo turn
@@ -357,7 +367,7 @@ REMOTE
     ((SECONDS < until)) || { say "its turn did not come in $hours h"; exit 1; }
     sleep 30
   done
-  [[ $state == turn ]] || { say "the mini's job ended before it began ($state)"; on_mini "$root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
+  [[ $state == turn ]] || { say "the mini's job ended before it began ($state)"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
 
   say "its turn: starting the host here"
   # SIGTERM, its time, or the end of this script ends it, with all it started
@@ -374,7 +384,7 @@ REMOTE
   # to there. IPQoS=none, since SSH would otherwise mark it as background traffic for the Wi-Fi.
   mkfifo "$root/tunnel.in"
   ssh "${ssh_opts[@]}" -o IPQoS=none -o ExitOnForwardFailure=yes \
-    -L "127.0.0.1:$hub_port:127.0.0.1:$hub_port" -R "$root/host.sock:$root/host.sock" "$mini" 'echo open; exec cat >/dev/null' \
+    -L "127.0.0.1:$near_hub:127.0.0.1:$hub_port" -R "$far_root/host.sock:$root/host.sock" "$mini" 'echo open; exec cat >/dev/null' \
     <"$root/tunnel.in" >"$root/tunnel.log" 2>&1 9>&- &
   local tunnel=$!
   exec 9>"$root/tunnel.in"
@@ -384,8 +394,8 @@ REMOTE
     sleep 1
   done
   grep -q '^open$' "$root/tunnel.log" || { say "the SSH connection did not open"; tail -5 "$root/tunnel.log"; exit 1; }
-  on_mini "$root" <<<"touch \"\$1/go\""
-  say "attempts are being made (about 45 min); the mini's log is in $root/job.log there"
+  on_mini "$far_root" <<<"touch \"\$1/go\""
+  say "attempts are being made (about 45 min); the mini's log is in $far_root/job.log there"
 
   while :; do
     sleep 20
@@ -397,7 +407,7 @@ REMOTE
 
   mkdir -p "$root/result"
   cp "$root/host.log" "$root/run.json" "$root/result/"
-  scp -q -r "${ssh_opts[@]}" "$mini:$root/evidence" "$mini:$root/job.log" "$root/result/" || say "the mini's evidence could not be fetched"
+  scp -q -r "${ssh_opts[@]}" "$mini:$far_root/evidence" "$mini:$far_root/job.log" "$root/result/" || say "the mini's evidence could not be fetched"
   (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
     test/support/rw/two-macs-run.ts report "$root/result" ${keys[@]+"${keys[@]}"} ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
   [[ $state == 'done 0' ]] || exit 1

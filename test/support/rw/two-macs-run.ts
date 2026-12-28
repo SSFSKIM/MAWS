@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { begin, clear, strangers } from './leftovers.ts';
 import { runSlots, slotMinutes } from './small-run.ts';
-import { attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
+import { attemptFile, isVoid, MOST, noticed, owed, readAttempts, rehearsed, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
 
 const tree = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -43,18 +43,18 @@ function attempt(dir: string, ledger: string, { key, ordinal }: Work) {
 }
 
 async function run(dir: string, minutes: number, keys: boolean): Promise<number> {
-  runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
+  const { rehearsal } = runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
   const out = join(dir, 'evidence');
   mkdirSync(join(out, 'logs'), { recursive: true, mode: 0o700 });
   const ledger = join(realpathSync(dir), 'running'), until = performance.now() + minutes * 60_000;
-  for (let turn = 0; turn < MOST; turn++) {
-    const work = turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
+  for (let turn = 0; turn < (rehearsal ? 1 : MOST); turn++) {
+    const work = rehearsal ? round(turn, keys).filter((w) => rehearsed(w.key)) : turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
     if (work.length === 0) break;
     const left = (until - performance.now()) / 60_000;
     if (left < slotMinutes) { console.log(`time ran out with ${work.length} attempts owed`); return 4; }
     const { exit } = await runSlots(work, {
       minutes: left, run: async (item) => attempt(dir, ledger, item), clear: () => clear(ledger),
-      now: () => performance.now(), sleep: async (ms) => { await wait(ms); }, load: () => +loadavg()[0]!.toFixed(2),
+      now: () => performance.now(), sleep: async (ms) => { await wait(ms); }, load: () => rehearsal ? 0 : +loadavg()[0]!.toFixed(2),
       say: (line) => console.log(new Date().toISOString().slice(11, 19) + 'Z ' + line),
     });
     // A round that was gone through goes on after one fault; one that was stopped does not.

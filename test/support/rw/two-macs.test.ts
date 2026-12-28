@@ -8,7 +8,7 @@ import { Duplex, PassThrough } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
-import { attemptFile, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
+import { attemptFile, MOST, noticed, owed, pairCells, readAttempts, rehearsed, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, serveSlot } from './two-macs-host';
 import { endOf } from './two-macs-run';
 
@@ -27,6 +27,8 @@ test('two rounds take each of the twenty cells once, in the simulated runs\' ord
   expect(new Set(first.map((w) => w.key.split('/')[1]!.split(':')[0]))).toEqual(new Set(['cold-long', 'switch', 'send', 'stop', 'short-drop']));
   expect(round(1, true).slice(20).map((w) => w.key)).toEqual(['A/terminal:macos/direct/quick', 'A/terminal:macos/relay/quick',
     'A/terminal-bulk:macos/direct/quick', 'A/terminal-bulk:macos/relay/quick']);
+  expect(first.map((w) => w.key).filter(rehearsed).sort()).toEqual(['A', 'B'].flatMap((producer) =>
+    ['send', 'short-drop'].flatMap((act) => ['direct', 'relay'].map((way) => `${producer}/${act}:macos/${way}/quick`))));
 });
 
 test('an attempt is judged by the owner\'s targets on its own round trip, past what the driver adds', () => {

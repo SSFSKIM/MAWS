@@ -15,6 +15,7 @@ export const runFile = z.strictObject({
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
+  rehearsal: z.literal(true).optional(), // both halves on one hosted Mac, for the harness alone: no load rule, a few cells, one round
 });
 export type RunFile = z.infer<typeof runFile>;
 
@@ -27,6 +28,9 @@ export function pairCells(keys: boolean): Cell[] {
   const paths = new Set(smallRoster.map((c) => c.path));
   return [...smallRoster, ...(keys ? roster.filter((c) => keyJourneys.includes(c.scene.id) && paths.has(c.path)) : [])];
 }
+
+/** What a rehearsal takes: an act, and a cut with its way back, for each producer over each route. */
+export const rehearsed = (key: string) => /^[AB]\/(send|short-drop):/.test(key);
 
 export type Work = { key: string; ordinal: number };
 /** Every cell once, in the simulated runs' own order, so drift in either Mac falls on all of them. */

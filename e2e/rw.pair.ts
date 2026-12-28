@@ -26,7 +26,7 @@ test('two-Mac attempt', async () => {
   const slot = { key: cell.key, ordinal, collection: run.collection };
   const other = otherMac(run, slot);
   const timing = phases();
-  let window: Awaited<ReturnType<typeof beginLoad>> | undefined;
+  let window: (() => { valid: boolean }) | undefined;
   const ended = () => { record.load ??= window?.() ?? null; };
   try {
     await runNative({
@@ -35,7 +35,7 @@ test('two-Mac attempt', async () => {
       async admit() {
         // This Mac has to be quiet, as in the simulated runs. The other one's load is what it is there, and written down.
         record.quiet = false;
-        window = await beginLoad();
+        window = run.rehearsal ? () => ({ valid: true }) : await beginLoad();
         record.quiet = true;
         record.hostLoad.push(await other.load());
       },
