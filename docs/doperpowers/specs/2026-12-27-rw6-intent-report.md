@@ -85,8 +85,11 @@ In [`src/shared/intent/words.ts`](../../../src/shared/intent/words.ts), but for 
 | The line, else | It had already gone out (a Cancel that lost) · A message from Oct 6, 2:05 PM (its words are lost) |
 | Its buttons | Cancel · Send again · Edit · Dismiss |
 | Stop and answers, new or changed | Not stopped: X is offline · Not answered: X is offline · Not answered: X never got it · after a quit: Not answered: X was no longer waiting for it · Not answered: the session on X couldn't take it |
+| After a quit, on the request's card | Couldn't deliver the answer, with the reason · Couldn't confirm the answer · it may have been applied (a terminal's, which can be answered again) |
+| Files whose arrival is not known | The images or PDFs may have reached the session: check the transcript before sending them again |
 | The quit question | Quitting now loses words you wrote · 1 message isn't in its conversation yet, and the words are saved nowhere else. · 1 draft was also changed on another device, and what you typed here is saved nowhere else. · Quit anyway, Cancel |
 | Quick reply | Sent |
+| A notification's reply that did not go | nothing of its own any more: the app opens the session, whose line says it |
 | A comment sent to another session | Not sent to (title) · Not confirmed yet in (title) · The terminal of (title) has it · Can't say whether this arrived in (title) |
 | A session moving away (a preview) | the session is on its way to another machine, or there already; nothing was given to it here · the session has moved; nothing was given to it here |
 
