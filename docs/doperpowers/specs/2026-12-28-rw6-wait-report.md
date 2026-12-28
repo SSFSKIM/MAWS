@@ -130,7 +130,7 @@ Nothing goes away by age: a message that came back is kept until the person deci
 
 A surface with no box has Dismiss for Edit, as before.
 
-**From outside.** A session with a message that came back and isn't decided carries the mark that a session needing the person has, wherever its row, its tab, its hover card or Open conversation draws one, with the words "Message not sent". It goes when the person sends, edits or dismisses the message. A request or an error of the session itself is shown first. It is this Mac's knowledge alone: the session doesn't move to Needs attention, no count changes, and no other machine hears of it.
+**From outside.** A session with a message that came back and isn't decided carries the mark that a session needing the person has, wherever its row, its tab, its hover card or Open conversation draws one, with the words "Message not sent". It goes when the person sends, edits or dismisses the message. Overview cards, the Fleet page, Peers, the palette and the resume chooser have no such mark. A request or an error of the session itself is shown first. It is this Mac's knowledge alone: the session doesn't move to Needs attention, no count changes, and no other machine hears of it.
 
 ### What it can't do
 
@@ -141,9 +141,15 @@ A surface with no box has Dismiss for Edit, as before.
 - After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then. Messages that wait already are not affected.
 - A session that is in no list any more has no row to carry the mark, so nothing says that its message came back until the session is opened.
 
+### A machine on an older MAWS
+
+Nothing waits for it, because it can't say that a message may (`rl2.waited-sends`, `engine.waitedSends`). While it is out of reach a message to it says "Not sent: X doesn't answer" with Send again and Edit, as before this delivery, and Send in the box is closed after a minute, as before. If X's MAWS went back to an older one while a message waited, the message asks as X is back: "X is back. Send this now?". An older app on this Mac takes nothing that waits for something it may send; what may have left it still knows. With an sminos on X that doesn't count changes of owners and shares (before 1.150.0's), X can't tell whose a session is, so none of its sessions has the button.
+
 ## Acceptance 4, case by case
 
 A message waits; the machine is away; the thing named happens; the machine is back. "Main" is `src/main/intents/waits.test.ts` (the Mac over a machine that answers in one step), "engine host" `src/engine-host/waited.test.ts`, "services" `src/services/sessions/waited.test.ts`, "endpoint" `test/endpoint/waited.test.ts`.
+
+With a real link (two built apps, the relay, X's own services and engine host, and a replayed engine) only the first row is in the suite. The turn in between was also played that way, once, for the pictures, and its scene is not kept. Every other row is unit tests alone, and none was played with a live engine.
 
 | In between | What happens | Started | Where it is checked |
 |---|---|---|---|
