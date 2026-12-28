@@ -70,3 +70,69 @@ it('Stop, even followed by an empty Resume, invalidates the mark but keeps the n
   await vi.waitFor(() => expect(next.session.status().conversation).toEqual({ name, mark: 'new' }), { timeout: 10000 });
   await next.session.detach('exit');
 });
+
+const message = (run: Awaited<ReturnType<typeof launch>>) => ({
+  point: run.session.status().conversation! as { name: string; mark: string }, text: 'only the engine gets these words',
+  standing: 'mine', until: Date.now() + 60000, by: Date.now() + 3000,
+});
+
+it('one immediate line, no words before the write or in the queue, busy and no second submission before acknowledgement', async () => {
+  const run = await launch();
+  const { session, transport, journal } = run;
+  const input = message(run);
+  const original = transport.write.bind(transport);
+  const write = vi.spyOn(transport, 'write');
+  write.mockImplementation((frame, signal, opts) => {
+    if (frame.type === 'user') expect(JSON.stringify(journal.rows)).not.toContain(input.text);
+    return original(frame, signal, opts);
+  });
+  const pending = session.sendWaited(input);
+  await vi.waitFor(() => expect(transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const user = transport.writes.find((f) => f.type === 'user')!;
+  expect(user.message.content).toBe(input.text);
+  expect(write).toHaveBeenCalledWith(user, expect.anything(), { immediate: true });
+  expect(session.status().busy).toBe(true);
+  expect(session.status().conversation?.mark).toBeNull();
+  expect(JSON.stringify([session.queue.state, run.logs, kept()])).not.toContain(input.text);
+  expect(await session.sendWaited(input)).toEqual({ outcome: 'not-sent', why: 'moved' });
+  expect((await session.send('later')).disposition).toBe('queued');
+  expect(transport.writes.filter((f) => f.type === 'user')).toHaveLength(1);
+  transport.push({ type: 'command_lifecycle', command_uuid: user.uuid, state: 'queued', uuid: 'lc-1', session_id: sessionId });
+  expect(await pending).toEqual({ outcome: 'sent', messageUuid: user.uuid });
+  transport.exit(0);
+  await session.exited;
+});
+
+it('a changed or growing transcript, stale endpoint look, expired wait, disconnected pipe or a queued message makes no write', async () => {
+  const run = await launch();
+  const { session, transport } = run;
+  const input = message(run);
+  for (const text of [' /clear', '!ls', '#remember']) await expect(session.sendWaited({ ...input, text })).rejects.toMatchObject({ ipcError: { code: 'invalid_input' } });
+  await expect(session.sendWaited({ ...input, by: undefined })).rejects.toMatchObject({ ipcError: { code: 'invalid_input' } });
+  expect(await session.sendWaited({ ...input, by: Date.now() - 1 })).toMatchObject({ why: 'again' });
+  expect(await session.sendWaited({ ...input, until: Date.now() - 1 })).toMatchObject({ why: 'late' });
+  transport.writable = () => false;
+  expect(await session.sendWaited(input)).toMatchObject({ why: 'again' });
+  transport.writable = () => {
+    appendFileSync(transcript, '{"type":"user","uuid":"another"}\n');
+    return true;
+  };
+  expect(await session.sendWaited(input)).toMatchObject({ why: 'moved' });
+  transport.writable = () => true;
+  expect(await session.sendWaited(input)).toMatchObject({ why: 'moved' });
+  await session.queue.setPaused(true);
+  await session.send('later');
+  expect(await session.sendWaited(input)).toMatchObject({ why: 'moved' });
+  expect(transport.writes.some((f) => f.type === 'user')).toBe(false);
+  transport.exit(0);
+  await session.exited;
+});
+
+it('an exit after handoff without an engine word never answers not-sent', async () => {
+  const run = await launch();
+  const pending = run.session.sendWaited(message(run));
+  await vi.waitFor(() => expect(run.transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  run.transport.exit(1);
+  await expect(pending).rejects.toMatchObject({ ipcError: { code: 'internal' } });
+  await run.session.exited;
+});
