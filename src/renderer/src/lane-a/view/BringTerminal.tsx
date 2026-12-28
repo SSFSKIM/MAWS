@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import { HANDOVER_MS, useBrought } from '../../lane-b/SavedTranscript';
+import { HANDOVER_MS, NotReadLine, useBrought, useReadToConversation } from '../../lane-b/SavedTranscript';
 import { holdRemoteTranscript, useRemoteTranscript } from '../remote-source';
 
 export function BringTerminal({ appSessionId }: { appSessionId: AppSessionId }) {
@@ -13,5 +13,6 @@ export function BringTerminal({ appSessionId }: { appSessionId: AppSessionId }) 
     return () => void setTimeout(letGo, HANDOVER_MS);
   }, [appSessionId, transcript]);
   useBrought(transcript.key, useStore(transcript.state, (state) => state.source));
-  return null;
+  useReadToConversation(transcript.key, transcript);
+  return <NotReadLine storeKey={transcript.key} />;
 }

@@ -12,7 +12,7 @@
 // RW4: while the link is up the line is the session's own: what keeps what the tab shows from being its machine's now
 // (`viewLine`, @shared/machine/view-words, of the view main says), or nothing. Where access to the session was taken away
 // (./access.ts) there is no pane at all: its words stand in the middle.
-import { useEffect, useState } from 'react';
+import { createContext, useEffect, useState } from 'react';
 import { formatAgo } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
@@ -57,13 +57,20 @@ export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; mac
   return { phase, machine, words: gone === null ? (link ?? said) : null, gone };
 }
 
+/** RW5: from when what is shown of the session is, where that is this Mac's copy of it. */
+export function useSavedAge(appSessionId: AppSessionId): string | null {
+  const copy = useSavedCopy(appSessionId);
+  const now = useNowEvery(60_000);
+  return copy === null ? null : savedWords(formatAgo(Math.max(0, now - Date.parse(copy.asOf))));
+}
+/** Whether what holds the conversation says that above it, as a tab does (`useTabLine`); elsewhere the copy says it itself. */
+export const SavedAgeSaid = createContext(false);
+
 /** RW5: the line of a tab, with what it shows of the session where that is this Mac's copy: from when it is. */
 export function useTabLine(appSessionId: AppSessionId): ReturnType<typeof useLinkLine> {
   const line = useLinkLine(appSessionId);
-  const copy = useSavedCopy(appSessionId);
-  const now = useNowEvery(60_000);
-  if (copy === null || line.gone !== null) return line;
-  const from = savedWords(formatAgo(Math.max(0, now - Date.parse(copy.asOf))));
+  const from = useSavedAge(appSessionId);
+  if (from === null || line.gone !== null) return line;
   return { ...line, words: line.words === null ? from : `${line.words}${line.words.endsWith('…') ? '' : '.'} ${from}` };
 }
 

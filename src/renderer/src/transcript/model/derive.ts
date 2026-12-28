@@ -21,7 +21,7 @@ import { cellOf, editCounts, engineRefusalOf, filePathOf, headCell, movedToBackg
 import { firstJsonBlock, jsonObjectOf } from './cells'; // E2, E4c
 import { artifactTitlesOf, type ArtifactTitles } from './cells'; // UX wave U2
 import { hookNotice, type HookRecord } from './hooks';
-import { agentMessageCopy, baseName, boundaryCopy, BRANCH_HISTORY_DETAIL, PLUGIN, processExitCopy, reconnectCopy, retryCopy, subagentSentence } from './copy';
+import { agentMessageCopy, baseName, boundaryCopy, BRANCH_HISTORY_DETAIL, PLUGIN, processExitCopy, RAN_THEN, reconnectCopy, retryCopy, subagentSentence } from './copy';
 import { HANDOVER_REINIT_COPY /* P5 O16 M3b */ } from './copy'; // C12
 import { glyphFor } from './glyphs';
 import { aloneInRun, collectCells, disclosureKeyOf, groupItems, partialRun, runOfOneId, type WorkItem } from './groups';
@@ -29,7 +29,7 @@ import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome }
 import { markRepaired } from './repair';
 import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
-import { isShort, type CutEvents } from './cut'; // RW5
+import { isRanThen, isShort, type CutEvents } from './cut'; // RW5
 import type { AgentWaits, LiveBlock, MemoEntry, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
 import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
@@ -274,7 +274,7 @@ export const isPersistentRow = (row: Row): boolean =>
 // engine runs them so, and its turn ends at once): their row stays in view, as a turn still running shows it, until
 // every one of them has ended, then folds with the turn's other work. It stays the turn's work, so the divider is as
 // before.
-const AGENTS_ENDED: ReadonlySet<SubagentStatus> = new Set(['finished', 'finished_with_errors', 'stopped']);
+const AGENTS_ENDED: ReadonlySet<SubagentStatus> = new Set(['finished', 'finished_with_errors', 'stopped', 'unknown']);
 export const staysInView = (row: Row): boolean => isPersistentRow(row) || (row.kind === 'subagent' && !AGENTS_ENDED.has(row.status));
 
 // W1: a message held in MAWS's queue until the running turn ends, as the dimmed bubble the transcript's tail shows
@@ -1552,7 +1552,8 @@ function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<
     const result = ref.toolUseId === null || !group.calls.has(ref.toolUseId) ? undefined : results.get(ref.toolUseId);
     const answer = record(result?.structured);
     const text = result === undefined ? '' : resultText(result.content);
-    const launched = answer.isAsync === true || answer.status === 'async_launched' || /^(?:Async agent|Workflow) launched/i.test(text.trimStart());
+    const runsOn = result !== undefined && isRanThen(result); // RW5: nobody knows its end
+    const launched = runsOn || answer.isAsync === true || answer.status === 'async_launched' || /^(?:Async agent|Workflow) launched/i.test(text.trimStart());
     const heard = group.ends.get(ref.taskId);
     const since = group.again.get(ref.taskId) ?? group.at; // what was told of an agent before it was started again is not its end
     const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.ends.get(key as string))).find((end) => end !== undefined && end.at >= since);
@@ -1561,7 +1562,13 @@ function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<
     const status = group.statuses.get(ref.taskId) ?? 'started';
     const own = AGENTS_ENDED.has(status) ? status : null;
     const outcome = own ?? (waited === undefined ? (later !== undefined ? AGENT_ENDED_AS[later.outcome] : reported !== undefined ? 'finished' : null) : AGENT_ENDED_AS[waited.outcome]);
-    if (outcome === null) continue;
+    if (outcome === null) {
+      if (runsOn) {
+        group.statuses.set(ref.taskId, 'unknown');
+        told[ref.taskId] = { said: RAN_THEN, ms: null };
+      }
+      continue;
+    }
     group.statuses.set(ref.taskId, outcome);
     const report = waited !== undefined && !result!.isError ? text : (reported?.text ?? [later?.detail, heard?.summary].find((words) => words && !REPORTED_APART.test(words)) ?? '');
     const said = outcome === 'finished' ? saidFirst(report) : ((waited !== undefined && result!.isError ? reasonOf(toolErrorText(text)) : null) ?? saidFirst(heard?.reason ?? later?.detail ?? ''));
@@ -1588,10 +1595,10 @@ function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean, told
   // Each child's own state; the row is terminal only when every child is (with errors when any failed, stopped when
   // any was stopped), and working while any child has progressed or ended and another still runs.
   const statuses = group.refs.map((ref) => group.statuses.get(ref.taskId) ?? 'started');
-  const terminal = (s: SubagentStatus) => s === 'finished' || s === 'finished_with_errors' || s === 'stopped';
+  const terminal = (s: SubagentStatus) => AGENTS_ENDED.has(s);
   const done = statuses.every(terminal);
   const status: SubagentStatus = done
-    ? statuses.includes('finished_with_errors') ? 'finished_with_errors' : statuses.includes('stopped') ? 'stopped' : 'finished'
+    ? statuses.includes('finished_with_errors') ? 'finished_with_errors' : statuses.includes('stopped') ? 'stopped' : statuses.includes('unknown') ? 'unknown' : 'finished'
     : statuses.every((s) => s === 'started') ? 'started' : 'working';
   const sentence = subagentSentence(group.refs.map((ref) => ref.name), exited ? 'exited' : status);
   // the word cut (T86, T87): a working workflow's phase is what it is doing now, which waits on its line; each its own

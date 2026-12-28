@@ -254,7 +254,7 @@ export const SAFEGUARD_LINE = { skipped: 'Auto mode · review skipped', not_flag
 export function subagentSentence(names: string[], status: SubagentStatus | 'exited'): string {
   const subject = names.length <= 3 ? list(names) : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
   switch (status) {
-    case 'started': case 'working': case 'finished': return subject;
+    case 'started': case 'working': case 'finished': case 'unknown': return subject;
     case 'finished_with_errors': return `${subject} · with errors`;
     case 'stopped': return `${subject} · stopped`;
     case 'exited': return `${subject} ended with the session`;
@@ -264,7 +264,8 @@ export function subagentSentence(names: string[], status: SubagentStatus | 'exit
 export const AGENTS = {
   started: (n: number) => `Started ${plural(n, 'agent')}`,
   working: (n: number) => `${n} still working`, failed: (n: number) => `${n} failed`, stopped: (n: number) => `${n} stopped`,
-  state: { started: 'Working', working: 'Working', finished: 'Finished', finished_with_errors: 'Failed', stopped: 'Stopped' },
+  state: { started: 'Working', working: 'Working', finished: 'Finished', finished_with_errors: 'Failed', stopped: 'Stopped', unknown: 'Was running then' },
+  unknown: (n: number) => `${plural(n, 'agent')} ${n === 1 ? 'was' : 'were'} running then`,
   open: (name: string) => `Open ${name}`,
   steps: (n: number) => plural(n, 'step'),
 } as const;

@@ -14,15 +14,16 @@ import { useTranscriptStore } from '../stores/transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { asHead } from '../transcript/model/cut';
 import { historyGapEvent } from '../transcript/model/gap';
+import { savedKeyOf } from '../transcript/model/keys';
 import { restingRows, rowsOf, withAllExpanded } from '../transcript/model/derive';
 import { applyEvents, createState } from '../transcript/model/reduce';
 import type { Cell } from '../transcript/model/rows';
 import { builder } from '../transcript/model/test-events';
 import { factsOf, textOf, wordsOfCall } from '../transcript/model/told';
 import type { TranscriptSource } from '../transcript/source/types';
-import { forgetTranscriptScroll, recordTranscriptScroll, transcriptScrollOf } from '../transcript/view/scroll-carry';
+import { forgetTranscriptScroll, listMounted, recordTranscriptScroll, transcriptScrollOf } from '../transcript/view/scroll-carry';
 import { applyRemoteView, resetRemoteLaneBStore } from './remote-session';
-import { forgetSavedCopies, resetSavedCopies, SAVED_MARK, savedKeyOf, savedSource, savedText, startSavedCopies, useSavedCopy } from './saved-copy';
+import { forgetSavedCopies, resetSavedCopies, savedClassOf, savedSource, savedText, startSavedCopies, terminalOlder, useSavedCopy } from './saved-copy';
 
 const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
 const HERE = addressOf(TEST_MACHINE, 'app-l' as AppSessionId);
@@ -106,6 +107,45 @@ describe('what a copy holds of a transcript', () => {
     const copy = savedText(stateOf(cut));
     expect(copy).toContain('after it');
     expect(copy).not.toContain('The beginning');
+  });
+
+  it('a call its turn ended without is stopped, as it was', async () => {
+    const b = builder();
+    b.turn('u1', 'Test it');
+    b.toolUse('t1', 'Bash', { command: 'pnpm test', description: 'Run the tests' });
+    b.end(['u1']);
+    const rows = await rowsIn(JSON.parse(savedText(stateOf(b.events))) as SessionEvent[]);
+    expect(JSON.stringify(rows)).not.toContain('was running then');
+    const live = withAllExpanded(stateOf(b.events));
+    const outcomes = (of: typeof rows) => of.flatMap((row): Cell[] => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : [])).map((cell) => [cell.status, cell.outcome]);
+    expect(outcomes(rows)).toEqual(outcomes(rowsOf(live)));
+  });
+
+  it.each(['Agent', 'Task'])('%s: one that worked then is not said to have finished, one that ended is', async (tool) => {
+    const b = builder();
+    b.turn('u1', 'Look into it');
+    b.toolUse('t1', tool, { description: 'Check the login', prompt: 'x', subagent_type: 'Explore' });
+    b.toolUse('t2', tool, { description: 'Check the logout', prompt: 'x', subagent_type: 'Explore' });
+    b.result('t2', 'Async agent launched successfully. SECRET', { structured: { isAsync: true, status: 'async_launched', agentId: 'a2', prompt: 'SECRET' } });
+    b.toolUse('t3', tool, { description: 'Check the tests', prompt: 'x', subagent_type: 'Explore' });
+    b.result('t3', 'All good');
+    const copy = savedText(stateOf(b.events));
+    expect(copy).not.toMatch(/SECRET|All good/);
+    const rows = (await rowsIn(JSON.parse(copy) as SessionEvent[])).filter((row) => row.kind === 'subagent');
+    expect(Object.fromEntries(rows.flatMap((row) => row.agents.map((ref) => [ref.name, [row.statuses[ref.taskId], row.told?.[ref.taskId]?.said]])))).toEqual({
+      'Check the login': ['unknown', 'was running then'],
+      'Check the logout': ['unknown', 'was running then'],
+      'Check the tests': ['finished', null],
+    });
+  });
+
+  it('with no words of the conversation it is nothing', () => {
+    const b = builder();
+    b.turn('u1', 'one');
+    b.text('m1', 0, 'the answer');
+    b.end(['u1']);
+    const cut = b.events.map((event) => (event.kind === 'assistant.block.complete' ? { ...event, light: [['block.text', 9_000]] } : event)) as SessionEvent[];
+    expect(savedText(stateOf(cut))).toBe('[]');
   });
 
   it('begins after the newest words this window holds cut', () => {
@@ -228,6 +268,19 @@ describe('handed to main', () => {
     stop();
   });
 
+  it('nothing where there are no words, but where its machine says that there are none: that takes the copy away', async () => {
+    view('current');
+    terminalOlder.set(REMOTE, () => true);
+    const { stop } = await open(REMOTE, []);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(texts()).toEqual([]);
+    terminalOlder.set(REMOTE, () => false);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(texts()).toEqual(['[]']);
+    terminalOlder.clear();
+    stop();
+  });
+
   it('nothing of this Mac’s own sessions', async () => {
     applyRemoteView({ appSessionId: HERE, view: { state: 'current', reason: null, missing: [], verifies: true } });
     const { stop } = await open(HERE);
@@ -293,7 +346,7 @@ describe('shown', () => {
   });
 
   it('stays while the reader has words of it selected, ten seconds at most', async () => {
-    const words = document.body.appendChild(Object.assign(document.createElement('p'), { className: SAVED_MARK, textContent: 'The login works again.' }));
+    const words = document.body.appendChild(Object.assign(document.createElement('p'), { className: savedClassOf(REMOTE), textContent: 'The login works again.' }));
     const select = (on: boolean) => {
       if (on) document.getSelection()!.selectAllChildren(words);
       else document.getSelection()!.removeAllRanges();
@@ -314,6 +367,65 @@ describe('shown', () => {
       useTranscriptStore.getState().drop(REMOTE);
     }
     words.remove();
+  });
+
+  it('a selection in another session’s copy keeps nothing, and one let go after the session began anew takes nothing away', async () => {
+    const words = document.body.appendChild(Object.assign(document.createElement('p'), { className: savedClassOf(addressOf(OTHER_MACHINE, 'app-o' as AppSessionId)), textContent: 'Other words.' }));
+    document.getSelection()!.selectAllChildren(words);
+    const first = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, talk('two')).source));
+    await settle();
+    expect(first.result.current).toBeNull();
+    first.unmount();
+    useTranscriptStore.getState().drop(REMOTE);
+
+    words.className = savedClassOf(REMOTE);
+    const { result } = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    let reset = () => {};
+    const { source } = feed(REMOTE, talk('two'));
+    const events = [talk('two')];
+    act(() => void useTranscriptStore.getState().attach(REMOTE, { ...source, snapshot: () => (events.length > 0 ? Promise.resolve(events.pop()!) : new Promise(() => {})), onReset: (listener) => ((reset = listener), () => {}) }));
+    await settle();
+    expect(result.current).not.toBeNull();
+    act(() => reset());
+    act(() => {
+      document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(result.current).not.toBeNull();
+    words.remove();
+  });
+
+  it('its rows go from the window once it has', async () => {
+    const { result } = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    act(() => void useTranscriptStore.getState().attach(savedKeyOf(REMOTE), result.current!.source));
+    await settle();
+    act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, talk('two')).source));
+    await settle();
+    await settle();
+    expect(result.current).toBeNull();
+    expect(useTranscriptStore.getState().entries[savedKeyOf(REMOTE)]).toBeUndefined();
+  });
+
+  it('gives the place also to a session’s own transcript that was there first, while its reader has not moved', async () => {
+    let still = true;
+    const bring = vi.fn();
+    const off = listMounted(REMOTE, { now: () => null, opened: () => still, bring });
+    recordTranscriptScroll(REMOTE, { following: true, anchor: 'r9', within: 0 }); // it came to rest at its end
+    for (const moved of [false, true]) {
+      still = !moved;
+      const { unmount } = shown();
+      act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, talk('two')).source));
+      await settle();
+      await act(() => fake.reply('remote.saved', { copy: COPY }));
+      unmount();
+      useTranscriptStore.getState().drop(REMOTE);
+    }
+    expect(bring.mock.calls).toEqual([[{ following: false, anchor: 'r3', within: 4 }]]);
+    off();
   });
 
   it('not one that comes after its machine’s word', async () => {

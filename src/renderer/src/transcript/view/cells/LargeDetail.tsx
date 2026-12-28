@@ -4,10 +4,11 @@
 // around it moves when the rest is here. A picture or a file change is not drawn until then: half of one shows nothing.
 import type { ReactNode } from 'react';
 import { LARGE, LEFT_OUT } from '../../model/copy';
+import { savedCopyOf } from '../../model/keys';
 import type { Cell } from '../../model/rows';
 import { remoteMachineName } from '../../../lane-a/remote-session';
 import { QuietSpinner } from '../../../ui/spinner';
-import { useRowSession, useTranscriptContext } from '../context';
+import { useTranscriptContext } from '../context';
 import { useWhole } from '../whole';
 import { GenericDetail } from './GenericDetail';
 import { McpDetail } from './McpDetail';
@@ -33,7 +34,7 @@ function Beginning({ cell, rest }: { cell: Cell; rest: ReactNode }) {
 
 /** Of a saved copy: what the call was given and gave was not kept, and nothing here can bring it. */
 export function LeftOutDetail() {
-  const session = useRowSession();
+  const session = savedCopyOf(useTranscriptContext().storeKey);
   return (
     <div className="transcript-large" data-testid="left-out">
       <div className="transcript-spill">

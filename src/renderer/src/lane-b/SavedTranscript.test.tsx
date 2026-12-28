@@ -14,6 +14,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../app/slots';
 import { SessionTab } from '../main/TabBody';
+import { SessionPane } from '../session/SessionPane';
 import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
@@ -22,7 +23,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { chunksSettled } from '../transcript/lazy';
 import { builder } from '../transcript/model/test-events';
 import { ShellTranscript } from '../transcript/shell';
-import { applyRemoteView, resetRemoteLaneBStore } from './remote-session';
+import { applyRemoteSession, applyRemoteView, resetRemoteLaneBStore } from './remote-session';
 import { resetSavedCopies, startSavedCopies } from './saved-copy';
 
 vi.mock('../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
@@ -79,7 +80,7 @@ afterEach(() => {
   resetSlots();
   resetShellStores();
   useMachines.setState({ machines: new Map() });
-  useTranscriptStore.setState({ entries: {} });
+  for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
   delete (window as { maws?: PreloadBridge }).maws;
 });
 const open = async () => {
@@ -126,6 +127,40 @@ it('the machine’s own word takes its place whole, once it is there', async () 
   expect(words()).toContain('And the logout');
   expect(words()).not.toContain('This is the conversation as of');
   expect(document.querySelectorAll('.transcript')).toHaveLength(1);
+});
+
+it('that the session could not be read is said over the copy, with another try at the session itself', async () => {
+  start(copyOf(conversation(false)));
+  await open();
+  live = [];
+  await act(async () => {
+    useMachines.setState({ machines: new Map([[OTHER_MACHINE, studio('up')]]) });
+    useSessions.setState({ records: new Map([[APP, record(APP)]]) });
+  });
+  await settle();
+  const retry = vi.spyOn(useTranscriptStore.getState(), 'retry').mockResolvedValue();
+  act(() => useTranscriptStore.setState((s) => ({ entries: { ...s.entries, [APP]: { ...s.entries[APP]!, phase: 'failed', error: 'no' } } })));
+  expect(words()).toMatch(/^This is the conversation as of 2 hours agoCouldn’t load this conversationRetry/);
+  expect(words()).toContain('The login works again.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry.mock.calls).toEqual([[APP]]);
+});
+
+it('a session main could not place is tried again from the copy', async () => {
+  start(copyOf(conversation(false)));
+  useMachines.setState({ machines: new Map([[OTHER_MACHINE, studio('up')]]) });
+  act(() => applyRemoteSession({ address: APP, stream: 'ended', reason: null, controls: {}, link: { phase: 'up', refusal: null } } as never));
+  await open();
+  expect(words()).toContain('Opening on studio…Retry');
+});
+
+it('drawn elsewhere than in a tab it says its age itself, once', async () => {
+  start(copyOf(conversation()));
+  render(<SessionPane appSessionId={APP} paneIndex={0} />);
+  await settle();
+  await settle();
+  expect(words()).toContain('The login works again.');
+  expect(words().split('This is the conversation as of 2 hours ago')).toHaveLength(2);
 });
 
 it('goes from the screen in the step in which it may not be shown any more', async () => {

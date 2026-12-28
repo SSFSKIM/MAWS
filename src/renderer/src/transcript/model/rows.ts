@@ -354,7 +354,10 @@ export interface SubagentRef {
   runId?: string;
   // E7 end
 }
-export type SubagentStatus = 'started' | 'working' | 'finished' | 'finished_with_errors' | 'stopped';
+/** Whether rows hold something of the conversation: not only a day, a turn's line, or that history is missing. */
+export const hasConversation = (rows: readonly Row[]): boolean => rows.some(({ kind }) => kind !== 'time' && kind !== 'divider' && kind !== 'gap' && kind !== 'activity');
+
+export type SubagentStatus = 'started' | 'working' | 'finished' | 'finished_with_errors' | 'stopped' | 'unknown'; // unknown (RW5): it worked as the copy the row is drawn from was made
 
 export interface Cell {
   id: CellId;

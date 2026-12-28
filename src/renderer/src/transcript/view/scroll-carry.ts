@@ -31,9 +31,30 @@ export function recordTranscriptScroll(key: string, scroll: TranscriptScroll): v
 /** Where its next mount brings the reader back to; null: the end. */
 export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? null;
 
+/** RW5: a list on screen, by its transcript's key. */
+export interface MountedList {
+  /** Where its reader is now, which is written down once they rest. */
+  now(): TranscriptScroll | null;
+  /** Whether it opened at the end for want of a place, a moment ago, and its reader has not moved. */
+  opened(): boolean;
+  /** Brings its reader to their place, as if it had been there when it mounted. */
+  bring(place: TranscriptScroll): void;
+}
+const lists = new Map<string, MountedList>();
+export function listMounted(key: string, list: MountedList): () => void {
+  lists.set(key, list);
+  return () => void (lists.get(key) === list && lists.delete(key));
+}
+/** Where its reader is, on screen or as the last mount left it. */
+export const transcriptScrollNow = (key: string): TranscriptScroll | null => lists.get(key)?.now() ?? transcriptScrollOf(key);
+
 /** RW5: the place an earlier run of the app left, kept with its copy (../../lane-b/saved-copy.ts); one of this run stands. */
 export function restoreTranscriptScroll(key: string, place: { anchor: string; within: number } | null): void {
-  if (place !== null && !recorded.has(key)) recorded.set(key, { following: false, ...place });
+  const list = lists.get(key);
+  if (place === null || (list === undefined ? recorded.has(key) : !list.opened())) return;
+  const at = { following: false, ...place };
+  recorded.set(key, at);
+  list?.bring(at);
 }
 export const forgetTranscriptScroll = (key: string): void => void recorded.delete(key);
 

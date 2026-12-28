@@ -29,7 +29,7 @@
 // A peer's mount of another machine's session draws only while it was served for the reader and policy now (`PeerWaiting`).
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useWorkingFolder } from '../../sessions/working-folder';
-import { lazy, Suspense, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { isAddress, machineOf } from '@shared/machine/address'; // UX wave U2b
 import type { OwnerChannelState } from '@shared/owner/state'; // UX wave U2b
@@ -67,7 +67,14 @@ const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: rea
 
 // P5 O9 M9: loaded only when another machine's session is shown, so the plane transcript it draws through stays out of
 // the chunk every local transcript loads.
-const RemoteTranscriptSlot = lazy(() => import('../../lane-a/view/RemoteTranscriptSlot').then((module) => ({ default: module.RemoteTranscriptSlot })));
+// RW5: once loaded it is drawn as it is, where React.lazy shows nothing for a frame at each first draw.
+let remoteView: ComponentType<TranscriptSlotProps> | null = null;
+export const loadRemoteView = async (): Promise<ComponentType<TranscriptSlotProps>> => (remoteView ??= (await import('../../lane-a/view/RemoteTranscriptSlot')).RemoteTranscriptSlot);
+const LazyRemoteView = lazy(async () => ({ default: await loadRemoteView() }));
+function RemoteTranscriptSlot(props: TranscriptSlotProps) {
+  const [View] = useState(() => remoteView ?? LazyRemoteView);
+  return <View {...props} />;
+}
 const SavedTranscript = lazy(() => import('../../lane-b/SavedTranscript').then((module) => ({ default: module.SavedTranscript }))); // RW5
 const RemoteAgentTranscript = lazy(() => import('../../lane-a/view/RemoteAgentTranscript').then((module) => ({ default: module.RemoteAgentTranscript }))); // 2026-11-06
 

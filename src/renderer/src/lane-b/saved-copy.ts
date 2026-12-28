@@ -20,10 +20,13 @@ import { SAVED_BYTES, savedOf } from '@shared/sessions/saved';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type TranscriptStore } from '../stores/transcript';
-import { asLeftOut, asRanThen } from '../transcript/model/cut';
+import { asLeftOut, asRanThen, asRunsOn } from '../transcript/model/cut';
+import { savedKeyOf } from '../transcript/model/keys';
 import type { TranscriptState } from '../transcript/model/reduce';
+import { hasConversation } from '../transcript/model/rows';
+import { ipcSource } from '../transcript/source/ipc';
 import type { TranscriptSource } from '../transcript/source/types';
-import { forgetTranscriptScroll, onTranscriptScroll, restoreTranscriptScroll, transcriptScrollOf } from '../transcript/view/scroll-carry';
+import { forgetTranscriptScroll, onTranscriptScroll, restoreTranscriptScroll, transcriptScrollNow, transcriptScrollOf, type TranscriptScroll } from '../transcript/view/scroll-carry';
 import { remoteViewOf, useRemoteLaneB, type RemoteLaneBStore } from './remote-session';
 
 export interface SavedCopy {
@@ -32,19 +35,20 @@ export interface SavedCopy {
   source: TranscriptSource;
 }
 
-/** The store's key of a copy's transcript, beside the session's own. */
-export const savedKeyOf = (appSessionId: AppSessionId): string => `${appSessionId}:saved`;
+const startedAgent = ({ structured }: { structured: unknown }): boolean => (structured as { status?: unknown } | null)?.status === 'async_launched';
 
 /**
  * The copy's events as a transcript of its own: a call and its result say that they were, and that the rest was not saved.
- * One that ran as the copy was made gets a result that says only that, or it would be drawn as stopped; a question keeps
- * its want of an answer.
+ * One that ran as the copy was made gets a result that says only that, or it would be drawn as stopped, as one is that
+ * its turn ended without; a question keeps its want of an answer.
  */
 export function savedSource(appSessionId: AppSessionId, events: readonly SessionEvent[]): TranscriptSource {
   const over = new Set(events.flatMap((event) => (event.kind === 'tool.result' ? [event.toolUseId] : [])));
   const last = events.at(-1);
-  const drawn = events.map((event) => (event.kind === 'tool.use' || event.kind === 'tool.result' ? asLeftOut(event) : event));
-  const ran = events.filter((event) => event.kind === 'tool.use').filter((use) => !over.has(use.toolUseId) && !['AskUserQuestion', 'ExitPlanMode'].includes(use.toolName));
+  const exited = events.findLastIndex((event) => event.kind === 'process.exited');
+  const ended = Math.max(exited, events.findLastIndex((event) => event.kind === 'turn.ended'));
+  const drawn = events.map((event, i) => (event.kind === 'tool.result' && i > exited && startedAgent(event) ? asRunsOn(event) : event.kind === 'tool.use' || event.kind === 'tool.result' ? asLeftOut(event) : event));
+  const ran = events.slice(ended + 1).filter((event) => event.kind === 'tool.use').filter((use) => !over.has(use.toolUseId) && !['AskUserQuestion', 'ExitPlanMode'].includes(use.toolName));
   const results = ran.map((use) => asRanThen({ ...use, id: `${use.id}:then` as EventId, at: last!.at, seq: last!.seq }));
   return { key: savedKeyOf(appSessionId), subscribe: () => () => {}, snapshot: async () => [...drawn, ...results] };
 }
@@ -54,7 +58,8 @@ export function savedSource(appSessionId: AppSessionId, events: readonly Session
 /** The most the change to the session's own transcript waits for a reader who has words of the copy selected. */
 const SELECTION_MS = 10_000;
 /** On the copy's transcript, by which a selection in one is told. */
-export const SAVED_MARK = 'transcript-saved';
+const MARK = 'transcript-saved';
+export const savedClassOf = (appSessionId: AppSessionId): string => `${MARK} saved-of:${appSessionId}`;
 
 const useCopies = create<{ copies: ReadonlyMap<AppSessionId, SavedCopy> }>(() => ({ copies: new Map() }));
 const asked = new Map<AppSessionId, object>(); // those on their way, each with its ask's own token
@@ -64,15 +69,18 @@ let offChanges: (() => void) | null = null; // while there is a copy
 const elsewhere = (appSessionId: AppSessionId): boolean => isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 const viewOf = (views: RemoteLaneBStore, appSessionId: AppSessionId) => views.views.get(views.watches.get(appSessionId) ?? appSessionId);
 
-/**
- * Whether the session's own transcript has something to say: rows of the conversation, or, read whole, its machine's word
- * that there are none. A read that failed is not that word, nor is one that brought only that earlier history is missing.
- */
+/** Whether a terminal session has older rows than the page was sent; kept by ../lane-a/remote-source.ts, which only a page that shows one loads. */
+export const terminalOlder = new Map<AppSessionId, () => boolean>();
+const hasOlder = (appSessionId: AppSessionId): boolean => terminalOlder.get(appSessionId)?.() ?? ipcSource(appSessionId).older?.state.getState().more ?? false;
+
+/** Whether the session's own transcript, read whole, is its machine's word that nothing was said. A read that failed is not, nor one that something is missing from. */
+function saysNothing(entry: TranscriptStore['entries'][string], views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
+  return entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
+}
+/** Whether it has something to say: something of the conversation, or that there is none. */
 function isIn(transcripts: Pick<TranscriptStore, 'entries'>, views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
   const entry = transcripts.entries[appSessionId];
-  if (entry === undefined) return false;
-  if (entry.rows.length > 0) return entry.rows.some((row) => row.kind !== 'gap' && row.kind !== 'time');
-  return entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current';
+  return entry !== undefined && (hasConversation(entry.rows) || saysNothing(entry, views, appSessionId));
 }
 const isInNow = (appSessionId: AppSessionId): boolean => isIn(useTranscriptStore.getState(), useRemoteLaneB.getState(), appSessionId);
 
@@ -83,27 +91,28 @@ async function bring(appSessionId: AppSessionId, client: MawsBridge): Promise<vo
   const answer = await client.invoke('remote.saved', { of: appSessionId }).catch(() => null);
   if (asked.get(appSessionId) !== mine) return; // it was taken away while it was asked for
   asked.delete(appSessionId);
-  if (answer?.ok !== true || answer.value.copy === null || isInNow(appSessionId)) return;
+  if (answer?.ok !== true || answer.value.copy === null) return;
   const { asOf, place, text } = answer.value.copy;
+  restoreTranscriptScroll(appSessionId, place); // also for the session's own transcript, where that was there first
+  if (isInNow(appSessionId)) return;
   const events = JSON.parse(text) as SessionEvent[];
   if (events.length === 0) return;
-  restoreTranscriptScroll(appSessionId, place);
   useCopies.setState((s) => ({ copies: new Map(s.copies).set(appSessionId, { asOf, source: savedSource(appSessionId, events) }) }));
   offChanges ??= ((offs) => () => offs.forEach((off) => off()))([useTranscriptStore.subscribe(letGoOfPast), useRemoteLaneB.subscribe(letGoOfPast)]);
 }
 
 /** Each copy goes in the step in which the session's own transcript is there, so that no frame has neither; not from under a reader's selection. */
-function letGoOfPast(): void {
+export function letGoOfPast(): void {
   for (const id of useCopies.getState().copies.keys()) {
     if (waiting.has(id) || !isInNow(id)) continue;
-    if (!hasSelection()) {
+    if (!hasSelection(id)) {
       take(id);
       continue;
     }
-    const look = () => hasSelection() || go();
+    const look = () => hasSelection(id) || go();
     const go = () => {
       off();
-      take(id);
+      if (isInNow(id)) take(id); // else it was begun anew meanwhile
     };
     const timer = setTimeout(go, SELECTION_MS);
     const off = () => {
@@ -115,13 +124,15 @@ function letGoOfPast(): void {
     waiting.set(id, off);
   }
 }
-function hasSelection(): boolean {
+function hasSelection(appSessionId: AppSessionId): boolean {
   const selection = document.getSelection();
   const from = selection?.anchorNode ?? null;
-  return selection?.isCollapsed === false && (from instanceof Element ? from : from?.parentElement)?.closest(`.${SAVED_MARK}`) != null;
+  return selection?.isCollapsed === false && (from instanceof Element ? from : from?.parentElement)?.closest(`.${MARK}`)?.classList.contains(`saved-of:${appSessionId}`) === true;
 }
 function take(...ids: AppSessionId[]): void {
   useCopies.setState(({ copies }) => ({ copies: new Map([...copies].filter(([id]) => !ids.includes(id))) }));
+  // its rows once the view that drew them has gone
+  setTimeout(() => ids.forEach((id) => useCopies.getState().copies.has(id) || useTranscriptStore.getState().drop(savedKeyOf(id))));
   if (useCopies.getState().copies.size > 0) return;
   offChanges?.();
   offChanges = null;
@@ -184,24 +195,29 @@ function* newestFirst(state: TranscriptState): Generator<SessionEvent> {
   }
 }
 
-/** The newest of the conversation as a copy holds it, as JSON; it begins after the newest words this window holds cut, or where the copy is full. */
+/**
+ * The newest of the conversation as a copy holds it, as JSON; it begins after the newest words this window holds cut, or
+ * where the copy is full. With no words of it nothing: what is left would draw as an empty conversation.
+ */
 export function savedText(state: TranscriptState): string {
   const parts: string[] = [];
   let bytes = 2;
+  let said = false;
   for (const event of newestFirst(state)) {
     if (state.cut !== null && (state.cut.unread.has(event.id) || state.cut.heads.has(event.id)) && isWords(event)) break;
     const made = reducedOf(event);
     if (made === null) continue;
     if ((bytes += made.bytes) > SAVED_BYTES) break;
     parts.push(made.json);
+    said ||= isWords(event);
   }
-  return `[${parts.reverse().join(',')}]`;
+  return !said ? '[]' : `[${parts.reverse().join(',')}]`;
 }
 
 type Place = { anchor: string; within: number } | null;
 /** Where the reader is, for the next start; null: at the end. */
-function placeOf(appSessionId: AppSessionId): Place {
-  const scroll = transcriptScrollOf(appSessionId);
+function placeOf(appSessionId: AppSessionId, where: (key: string) => TranscriptScroll | null = transcriptScrollOf): Place {
+  const scroll = where(appSessionId);
   return scroll === null || scroll.following || scroll.anchor === null ? null : { anchor: scroll.anchor, within: scroll.within };
 }
 
@@ -229,11 +245,12 @@ export function startSavedCopies(client: MawsBridge = ipc): () => void {
     if (one.timer !== null) clearTimeout(one.timer);
     one.timer = null;
     const state = stateOf(id);
-    const place = placeOf(id);
+    const place = placeOf(id, transcriptScrollNow);
     if (state === null || !one.current || one.read === null || one.read !== one.now || (!anew && isHanded(one, state, place))) return;
     [one.handed, one.at] = [{ state, place }, Date.now()];
     const text = savedText(state);
-    if (text !== '[]') void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
+    // with no words, only where its machine says that there are none: main then keeps nothing of it
+    if (text !== '[]' || saysNothing(useTranscriptStore.getState().entries[id]!, useRemoteLaneB.getState(), id)) void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
   }
 
   function ask(id: AppSessionId, one: Followed): void {

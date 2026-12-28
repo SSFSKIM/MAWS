@@ -228,6 +228,12 @@ function questionsOf(questions: readonly unknown[]): Question[] {
 }
 /** What the person answered, by the question's words. */
 const answersOf = (answers: unknown): Record<string, string> => (isRecord(answers) ? Object.fromEntries(Object.entries(answers).flatMap(([question, answer]) => (typeof answer === 'string' ? [[words(question), words(answer)]] : []))) : {});
+/** That the call only started an agent, which works on; nothing of what it said. */
+function launchIn({ structured, content }: EventPayload<'tool.result'>): { status: 'async_launched' } | null {
+  const said = isRecord(structured) && (structured.isAsync === true || structured.status === 'async_launched');
+  const [first] = typeof content === 'string' ? [content] : content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
+  return said || /^(?:Async agent|Workflow) launched/i.test((first ?? '').trimStart()) ? { status: 'async_launched' } : null;
+}
 /** What a question's result says, as a transcript has it: the answers to what it names as asked, and nothing else of that shape. */
 function answeredIn(structured: unknown): Record<string, unknown> | null {
   if (!isRecord(structured) || !Array.isArray(structured.questions)) return null;
@@ -262,7 +268,7 @@ const EVENTS: { readonly [K in EventKind]: (event: Of<K>) => Payload<K> | null }
   'tool.result'(event) {
     if (!isId(event.toolUseId)) return null;
     const answers = answeredIn(event.structured);
-    return { toolUseId: event.toolUseId, content: '', isError: event.isError, structured: answers, spillPath: null, denial: event.denial, safeguard: event.safeguard, messageUuid: idOr(event.messageUuid) };
+    return { toolUseId: event.toolUseId, content: '', isError: event.isError, structured: answers ?? launchIn(event), spillPath: null, denial: event.denial, safeguard: event.safeguard, messageUuid: idOr(event.messageUuid) };
   },
   'question.requested': LEFT_OUT, // its call has the questions
   'question.answered': (event) => (isId(event.toolUseId) && isId(event.requestId) ? { requestId: event.requestId, toolUseId: event.toolUseId, answers: answersOf(event.answers) } : null),
@@ -318,7 +324,7 @@ export function savedAll(events: readonly unknown[]): SessionEvent[] {
   });
   const asked = new Map(saved.flatMap((event) => (event.kind === 'tool.use' && event.toolName === 'AskUserQuestion' ? [[event.toolUseId, new Set((event.input as { questions: Question[] }).questions.map(({ question }) => question))] as const] : [])));
   return saved.map((event) => {
-    if (event.kind !== 'tool.result' || event.structured === null) return event;
+    if (event.kind !== 'tool.result' || event.structured === null || !('answers' in (event.structured as object))) return event;
     const answers = Object.entries((event.structured as { answers: Record<string, string> }).answers).filter(([question]) => asked.get(event.toolUseId)?.has(question) === true);
     return { ...event, structured: answers.length === 0 ? null : { questions: (event.structured as { questions: Question[] }).questions.filter(({ question }) => asked.get(event.toolUseId)!.has(question)), answers: Object.fromEntries(answers) } };
   });

@@ -9,7 +9,7 @@
 // only returning to the bottom or Jump to latest resumes it. While following, structural changes and measurements
 // keep the end pinned.
 import { elementScroll, measureElement, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
@@ -34,7 +34,7 @@ import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
-import { RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
+import { listMounted, RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type MountedList, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
 import { useMoreAbove, useReadBack, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
@@ -152,6 +152,7 @@ export interface TranscriptListProps {
   takeCarried?: () => TranscriptScroll | null;
   // where this list leaves the reader as it unmounts, and its rows' heights as it last measured them, by row id
   onLeave?: (scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void;
+  asMounted?: (list: MountedList) => () => void; // RW5: told of the list as it mounts, for a place asked for or brought between
   // ticket 1046, additive: the heights an earlier mount of the same transcript measured, its rows' first guesses here;
   // read once, as the list mounts
   sizes?: ReadonlyMap<string, number>;
@@ -181,7 +182,7 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, asMounted, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const scrollbarPointer = useRef<number | null>(null);
@@ -576,8 +577,19 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   useLayoutEffect(() => {
     const at = takeCarried?.() ?? null;
     goal.current = at === null || at.following ? null : { at, there: false, until: null };
+    const since = at === null ? performance.now() : -Infinity;
+    return asMounted?.({
+      now: () => whereNow.current(),
+      opened: () => followingRef.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
+      bring(place) {
+        goal.current = { at: place, there: false, until: null };
+        lookForGoal();
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
   }, []);
+  const [looked, lookForGoal] = useReducer((n: number) => n + 1, 0);
+  const whereNow = useRef<() => TranscriptScroll | null>(() => null);
   const opened = useRef(false);
   const rowsRef = useRef(rows); // as last committed, until the last of the rows' layout effects
   useLayoutEffect(() => {
@@ -621,7 +633,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     opened.current = true;
     if (index >= 0 && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per row list, reading the follow mode of the moment
-  }, [rows]);
+  }, [rows, looked]);
 
   // Ticket 1046: the end a list opens at is first placed on its rows' guesses, and the rows mounted there then measure:
   // each commit moves the end, and the virtualiser's own correction covers the rows above its old offset alone. So until
@@ -652,9 +664,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, [rows]);
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (!onLeave || !element) return;
+    if (!element) return;
+    whereNow.current = () => (goal.current?.there === false ? goal.current.at : placeNow.current(element));
+    if (!onLeave) return;
     const left = () => {
-      const at = goal.current?.there === false ? goal.current.at : placeNow.current(element);
+      const at = whereNow.current();
       if (at !== null) onLeave(at, measured);
     };
     // RW5: and as the reader comes to rest there, for a window that ends with no unmount
@@ -1184,9 +1198,10 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
   useLayoutEffect(checkReveal, [revealed, checkReveal]);
   // P4-B3 (its Decision Log 14): where the last mount left the reader, and where this one does (RW5: a mount that shows
   // part of the session, or another's in the Peers tool, has a place of its own, which is not kept)
-  const keepsPlace = startAt === undefined && withheld === undefined;
+  const keepsPlace = startAt === undefined && (withheld === undefined || place !== undefined);
   const placeKey = place ?? storeKey; // RW5
   const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(placeKey) : null), [placeKey, keepsPlace]);
+  const asMounted = useCallback((list: MountedList) => (keepsPlace ? listMounted(placeKey, list) : () => {}), [placeKey, keepsPlace]);
   // Ticket 1046: and the heights its rows had, which the next mount places them at
   const leave = useCallback((scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => {
     if (keepsPlace) recordTranscriptScroll(placeKey, scroll);
@@ -1386,7 +1401,7 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} asMounted={asMounted} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}

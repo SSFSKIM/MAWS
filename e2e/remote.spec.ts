@@ -1958,7 +1958,8 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       await expect(chatText(page, 'That is all of them.').first()).toBeVisible();
       await expect(main(page).getByText('2 lines not saved on this Mac')).toBeVisible();
       await expect(main(page), 'nothing a file held').not.toContainText(SAVED_FILE);
-      await main(page).getByRole('button', { name: /Read the settings/ }).first().click();
+      await main(page).locator('.transcript-divider .transcript-disclosure').last().click(); // the turn's work, folded as it ended
+      await main(page).locator('.transcript-cell').getByRole('button', { name: /Read the settings/ }).first().click();
       await expect(main(page).getByText(`Not saved on this Mac. It’s here once ${B_NAME} answers.`)).toBeVisible();
       await composerOf(page).click();
     });

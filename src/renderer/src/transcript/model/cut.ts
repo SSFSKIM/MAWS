@@ -31,6 +31,8 @@ export const asRanThen = (use: Extract<SessionEvent, { kind: 'tool.use' }>): Lef
   const result: SessionEvent = { id, sessionId, at, seq, agentId, parentToolUseId, kind: 'tool.result', toolUseId, content: '', isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid };
   return Object.assign(asLeftOut(result), { ranThen: true as const });
 };
+/** The same of the result of a call that started an agent and did not wait for it. */
+export const asRunsOn = (event: SessionEvent): LeftOut & { ranThen: true } => Object.assign(asLeftOut(event), { ranThen: true as const });
 export const isRanThen = (event: SessionEvent): boolean => 'ranThen' in event;
 /** Whether the event waits for its content; one that lacks only lists no view draws is as good as whole. */
 export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isHead(event) && !isUndrawn(event);

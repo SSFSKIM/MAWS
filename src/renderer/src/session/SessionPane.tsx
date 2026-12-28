@@ -36,9 +36,8 @@ import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
 import { useRemoteLaneA } from '../lane-a/remote-session'; // P5 O9 M9
 import { useTerminalRecordOpening } from '../lane-a/terminal-records';
-import { retryRemoteSession, useRemotePaneOpening } from '../lane-b/remote-connect'; // P5 O7 M2
-import { useIsRemoteLaneB, useRemoteLaneBState } from '../lane-b/remote-session'; // P5 O7 M2
-import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
+import { useRemoteOpening, useRemotePaneOpening } from '../lane-b/remote-connect'; // P5 O7 M2
+import { useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useSetup } from '../sessions/store';
 import { QuietSpinner } from '../ui/spinner';
 import { LOADING_SESSION } from './copy';
@@ -47,7 +46,6 @@ import { HolderNotice } from './HolderNotice';
 import { useSessionControls } from './controls/controls-for'; // P5 O9 M4
 import { SessionTabNotes } from '../sessions/SessionDialogs'; // C10
 import { ViewSwitch } from '../owner/view/Switch'; // UX wave U2b
-import { READ_REFUSED } from '@shared/org/reader'; // board 525
 import { READER } from '../sessions/share/copy'; // board 525
 import { useCantRead, useWhomToAsk } from '../sessions/share/reader'; // board 525
 import { useReaderPane } from '../sessions/share/reader-connect'; // board 525
@@ -103,18 +101,13 @@ function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps
 // P5 O7 M2: another machine's lane B session whose record main hasn't read there yet, or couldn't: main's reason (opening,
 // can't place, the device refused, the link closed), with Try again once it gave up, unless the machine removed this device.
 function OpeningRemotePane({ appSessionId }: { appSessionId: AppSessionId }) {
-  const state = useRemoteLaneBState(appSessionId);
-  const machine = useMachineMark(appSessionId).name;
-  const ended = state?.stream === 'ended';
-  const retry = ended && state.link.refusal === null;
-  // board 525: main's refused read on a session the member owns is the machine not placing it yet (one word for both)
-  const reason = state?.reason === READ_REFUSED ? (ended ? `${machine} can’t place this session` : null) : (state?.reason ?? null);
+  const { words, retry } = useRemoteOpening(appSessionId);
   return (
     <div className="flex h-full items-center justify-center p-6">
       <div role="status" className="flex flex-col items-center gap-3 text-ui text-fg-muted">
-        <p className="m-0">{reason ?? `Opening on ${machine}…`}</p>
-        {retry && (
-          <button type="button" onClick={() => retryRemoteSession()} className="rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
+        <p className="m-0">{words}</p>
+        {retry !== null && (
+          <button type="button" onClick={retry} className="rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
             Try again
           </button>
         )}
