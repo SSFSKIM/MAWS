@@ -28,6 +28,8 @@ Executes `2026-12-27-fleet-page-design.md` (approved at `fe3991cc3d`, its archit
 - Run 52195106386, at `de91bcb4af`: `desk-web`, `sheet-page`, `fleet-web`, `tools`, `browser`, `side`, `transcript`, `composer` passed.
 - The commits after `deddedcce9` change the channel door's proof, a press's Undo, the sidebar's search, two scenes and these documents, so the groups above were not run again for them.
 - `e2e/fleet.spec.ts`, first scene, ten times in a row on the mini: ten passes, after two causes of a flake were taken out (a hover card that took the Esc, and a hand-off in the scene that came before the row was picked up).
+- After the live try. Run 52281800999, at `2a068127cc`: static, unit, probes and `layout`, `settings`, `lane-a`, `panel`, `library`, `requests`, `agents`, `remote`, `machines`, `widgets`, `desk-web`, `sheet-page`, `fleet-web`, `tools`, `side`, `transcript`, `composer` passed. Run 52295258507, at `b249348100` with master merged in: static, unit, probes, `layout`, `remote`, `machines` passed.
+- `e2e:default` did not pass whole in three runs on the Mac mini, which was under heavy load (13, 19 and 49 minutes): one, two and two cases failed, no case twice, none of the Fleet page (`artifacts-store:244`, `presentations-provisional:205` and `:292`, `document:576`, `presentations-export:162`). All five passed on a hosted Mac (run 52330450030, whose own two failures are for want of `pdfinfo` there; those two passed on the mini each time).
 
 ## Review
 
