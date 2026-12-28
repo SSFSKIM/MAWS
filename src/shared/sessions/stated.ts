@@ -2,7 +2,7 @@
 // 2026-12-27-rw6-operations-design.md, "What a machine states about a session"), to a device that lists `rl2.stated` too.
 // Said by the endpoint (src/endpoint/plane-feeds.ts), read by main (src/main/sessions/stated.ts), never by a window.
 import * as z from 'zod';
-import { ConversationPointSchema } from './point';
+import { ConversationPointSchema } from './conversation';
 
 /** Whose the session is: `yours`, this person's alone; `mark`, which moves with everything that can change it, with `yours` alone. */
 export const StandingSchema = z.object({ yours: z.boolean(), mark: z.string().nullable() });

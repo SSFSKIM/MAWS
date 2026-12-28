@@ -18,10 +18,9 @@
 import { createHash } from 'node:crypto';
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import * as z from 'zod';
+import type { ConversationPoint } from './conversation';
 
-export const ConversationPointSchema = z.object({ name: z.string().nullable(), mark: z.string().nullable() });
-export type ConversationPoint = z.infer<typeof ConversationPointSchema>;
-export const UNSAID: ConversationPoint = { name: null, mark: null };
+export { ConversationPointSchema, UNSAID, type ConversationPoint } from './conversation';
 
 /** The mark of a conversation nothing has reached. */
 const EMPTY = 'empty';
