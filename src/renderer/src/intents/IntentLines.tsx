@@ -2,7 +2,7 @@
 // conversation yet, or did not go: above the composer, in the look of the stack of waiting messages, one for each, with
 // its words, what is known of it, and what the person can do. A line goes in the same pass in which the conversation or
 // the stack draws the message's own row.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -55,6 +55,28 @@ export function IntentLines({ appSessionId, client = ipc, give, resend, boxless 
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * A session's lines at the foot of what stands in its pane's place, where there is no composer to draw them above. A
+ * message that waits goes by itself whether or not its session can be drawn, so it is said, and can be stopped, there too.
+ * No Edit: nothing there would show the words.
+ */
+export function LinesAtFoot({ appSessionId }: { appSessionId: AppSessionId }) {
+  return (
+    <div className="thread-column shrink-0 has-[>section]:pb-4">
+      <IntentLines appSessionId={appSessionId} boxless />
+    </div>
+  );
+}
+
+export function LinesUnder({ appSessionId, children }: { appSessionId: AppSessionId; children: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1">{children}</div>
+      <LinesAtFoot appSessionId={appSessionId} />
+    </div>
   );
 }
 

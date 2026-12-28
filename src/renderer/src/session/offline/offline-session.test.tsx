@@ -40,6 +40,7 @@ import { SideOutlet, TabBodies, TabOutlet } from '../../shell/tab-bodies';
 import { openRow } from '../../sidebar/open-row';
 import { RowTitle, useRowGreyed } from '../../sidebar/RowTitle';
 import { useAttention } from '../../stores/attention';
+import { applyIntent, standLine } from '../../stores/intents';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
@@ -65,6 +66,7 @@ const LOFT = 'LoftMachineRef00000000' as MachineRef;
 const S = '5e550000-0000-4000-8000-000000000001';
 const ROW = addressOf(OTHER_MACHINE, S) as AppSessionId; // a terminal session's row
 const APP = addressOf(OTHER_MACHINE, 'app-studio-1') as AppSessionId; // one MAWS runs there
+const MESSAGE = '00000000-0000-4000-8000-000000000001';
 const NOW = Date.now();
 const MIN = 60_000;
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -183,6 +185,22 @@ describe('opened from its row', () => {
     expect(screen.queryByText(/as of/)).toBeNull(); // the line above says how old it is
     expect(screen.queryByTestId('chat')).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
+  });
+
+  // RW6: no composer here, and a message that waits for the Mac goes by itself all the same
+  it('shows a message that waits under what waits there, to be stopped', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    mount();
+    fake.intents.add({ id: MESSAGE, to: ROW, stands: 'waits', text: 'and run the tests', machine: 'studio' });
+    act(() => (applyIntent(fake.intents.intents.get(MESSAGE)!), standLine(MESSAGE)));
+    await settle();
+    expect(here()!.dataset.whatWaits).toBe('page');
+    const line = document.querySelector<HTMLElement>(`[data-intent="${MESSAGE}"]`)!;
+    expect(within(line).getByText('and run the tests')).toBeTruthy();
+    expect(within(line).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(here()!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('of a session nothing here lists, whose Mac went before the app started, opens the same from the row main makes', async () => {

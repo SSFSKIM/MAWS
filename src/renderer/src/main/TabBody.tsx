@@ -12,6 +12,7 @@ import { ChannelView } from '../channel/ChannelView'; // P5 O8 M7a
 import { useRemoteTranscriptHold } from '../lane-b/transcript-hold'; // P5 O15 M2b
 import { useAccessGone } from '../lane-b/access'; // RW4
 import { useRemoteView } from '../lane-b/remote-session'; // RW4
+import { LinesAtFoot, LinesUnder } from '../intents/IntentLines'; // RW6
 import { LinkMiddleWords, LinkStatusLine, useLinkLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
@@ -155,12 +156,16 @@ export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind
   const keeps = usePaneToKeep(tab.appSessionId);
   const { waits, onAt } = useWhatWaits(tab.appSessionId, line.phase === 'offline'); // H8
   if (line.gone !== null) return inCard ? null : <LinkMiddleWords phase="removed" words={line.gone} />;
-  if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) return <LinkMiddleWords phase={line.phase} words={line.words} />;
+  if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) {
+    const middle = <LinkMiddleWords phase={line.phase} words={line.words} />;
+    return inCard ? middle : <LinesUnder appSessionId={tab.appSessionId}>{middle}</LinesUnder>; // the card's pane draws them
+  }
   const page = waits?.page === true;
   return (
     <div data-view={view?.state} className="flex h-full min-h-0 flex-col">
       {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
+      {page && !inCard && <LinesAtFoot appSessionId={tab.appSessionId} />}
       {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>}
     </div>
   );
