@@ -294,11 +294,12 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const added = over(machine, feed);
     feed.said = true;
     feed.added = addedOf(added);
-    if (added === null) return deps.emit(machine, 'remote.attention', { machine, items, greyed: feed.greyed });
+    const standing = { greyed: feed.greyed, ...(feed.fed && !feed.greyed && { reported: true as const }) };
+    if (added === null) return deps.emit(machine, 'remote.attention', { machine, items, ...standing });
     deps.emit(machine, 'remote.attention', {
       machine,
       items: [...added.sessions.values()].flat(),
-      greyed: feed.greyed,
+      ...standing,
       answerable: [...added.answerable] as AttentionId[],
       stored: added.stored.map((sheet) => ({ ...sheet, row: sheet.row as AppSessionId })),
     });

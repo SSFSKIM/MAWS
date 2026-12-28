@@ -4,28 +4,34 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { PreloadBridge } from '@shared/ipc/schema';
+import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
+import { useSessions, type ListedSession } from '../stores/sessions';
 import { fillStores, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { Sidebar } from './Sidebar';
 import { FIRST_WORD_MS } from './unreported';
 
 const NOW = Date.parse('2026-09-28T10:10:00Z');
 const NOTHING = 'Nothing needs you right now.';
-const THIRD = 'm_third' as MachineRef;
+const THIRD = 'Zq8dW1mN5cVbT7hKpR3xYe' as MachineRef;
 const local: MachineState = { ref: TEST_MACHINE, name: 'MacBook', local: true, state: 'up', since: new Date(NOW).toISOString(), generation: 0 };
 const machine = (name: string, over: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name, local: false, state: 'connecting', since: new Date(NOW).toISOString(), generation: 0, owner: true, ...over });
 const roster = (...machines: MachineState[]) => act(() => useMachines.getState().applyRoster([local, ...machines]));
-const says = (ref: MachineRef, greyed = false) => act(() => useAttention.getState().applyRemote({ machine: ref, items: [], greyed }));
+const says = (ref: MachineRef, word = true, greyed = false) => act(() => useAttention.getState().applyRemote({ machine: ref, items: [], greyed, ...(word && { reported: true as const }) }));
 const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 const view = (scenario: 'empty' | 'nine-sessions' = 'empty') => {
   fillStores(scenarioFile(scenario));
   return render(<Sidebar />);
 };
-const line = () => screen.queryByText(/ha(sn’t|ven’t) reported/)?.textContent ?? null;
+const line = () => {
+  const said = document.querySelector('[data-unreported]');
+  return said === null ? null : (said.querySelector('[tabindex]') ?? said).textContent;
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -52,6 +58,8 @@ describe('a machine that has not reported', () => {
     expect(screen.queryByText(NOTHING)).toBeNull();
     roster(machine('mini', { state: 'up', generation: 1 })); // a link alone is no report
     expect(line()).toBe('mini hasn’t reported');
+    says(OTHER_MACHINE, false); // what this Mac holds of it, said without its word
+    expect(line()).toBe('mini hasn’t reported');
     says(OTHER_MACHINE);
     expect(line()).toBeNull();
     expect(screen.getByText(NOTHING)).toBeTruthy();
@@ -64,7 +72,7 @@ describe('a machine that has not reported', () => {
     pass(FIRST_WORD_MS);
     roster(machine('mini', { state: 'down', generation: 1, since: new Date(Date.now()).toISOString() }));
     expect(line()).toBeNull();
-    says(OTHER_MACHINE, true);
+    says(OTHER_MACHINE, false, true);
     expect(line()).toBe('mini hasn’t reported');
     roster(machine('mini', { state: 'up', generation: 2 }));
     expect(line()).toBe('mini hasn’t reported'); // what it says is still from before
@@ -89,14 +97,34 @@ describe('a machine that has not reported', () => {
     expect(list.querySelector('[role="group"]')!.lastElementChild!.textContent).toBe('mini hasn’t reported');
   });
 
-  it('is not said of one that took this Mac’s access away, nor of another person’s that never answered', () => {
+  it('is not said of one that took this Mac’s access away, nor of another person’s with no session of this person’s', () => {
     view();
     roster(machine('mini', { state: 'down', refusal: 'removed' }), machine('theirs', { ref: THIRD, owner: false }));
     pass(FIRST_WORD_MS);
     expect(line()).toBeNull();
-    says(THIRD);
-    says(THIRD, true);
+    act(() => useSessions.setState({ listed: new Map([[addressOf(THIRD, 'one') as AppSessionId, { mine: true } as ListedSession]]) }));
     expect(line()).toBe('theirs hasn’t reported');
+  });
+
+  it('starts over for a machine that left the roster and came back', () => {
+    view();
+    roster(machine('mini', { state: 'up', generation: 1 }));
+    says(OTHER_MACHINE);
+    pass(FIRST_WORD_MS);
+    roster();
+    says(OTHER_MACHINE, false); // main clears what it held
+    roster(machine('mini'));
+    expect(line()).toBeNull();
+    pass(FIRST_WORD_MS);
+    expect(line()).toBe('mini hasn’t reported');
+  });
+
+  it('keeps an empty list’s line live under the pointer', () => {
+    view();
+    roster(machine('mini'));
+    fireEvent.pointerOver(screen.getByText(NOTHING), { pointerType: 'mouse' });
+    pass(FIRST_WORD_MS);
+    expect(line()).toBe('mini hasn’t reported');
   });
 
   it('moves no row under the pointer', () => {

@@ -230,7 +230,6 @@ function SidebarBody() {
   const holding = over || focusWithin;
   const focusedSession = focusWithin ? sessionOfNode(focused) : null;
   const { arranged: held, unlisted } = useHeldPlaces(places, holding, `${left.view} ${left.project ?? ''}`, { pointer: over, focused: focusedSession, own: spawned });
-  const silent = useUnreported(over);
   const leading = useHeldSet(spawned, holding); // the first turn's end moves no row by itself either
   const { arranged, staying, stay, release } = useStay(held);
   // A row that stays is left when the keyboard goes to anything that is not its own menu or a dialog over the window. A
@@ -277,6 +276,7 @@ function SidebarBody() {
   const [keepLists] = useState(() => keepDrawn<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
   const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records: rowRecords, teams, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, rowRecords, teams, leading, drafts, openLists, limits, holding, keepLists]);
+  const silent = useUnreported(over && lists.attention.groups.length > 0);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
     const counts = countsOf(now);

@@ -31,13 +31,20 @@ const LINE = 'm-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted';
 
 /** Said, never why: a machine that is off, asleep or out of reach is silent alike. */
 function Unreported({ names }: { names: readonly string[] }) {
-  const words = SIDEBAR.unreported(names);
-  if (names.length === 1) return <p className={`${LINE} truncate`}>{words}</p>;
+  if (names.length === 1) {
+    // a long name gives way, never what is said of it
+    return (
+      <p data-unreported className={`${LINE} flex`}>
+        <span className="min-w-0 truncate">{names[0]}</span>
+        <span className="shrink-0 whitespace-pre"> {SIDEBAR.hasNotReported}</span>
+      </p>
+    );
+  }
   const all = names.join(', ');
   return (
-    <p className={LINE}>
+    <p data-unreported className={LINE}>
       <Tip side="bottom" content={all} description={all}>
-        <span tabIndex={0}>{words}</span>
+        <span tabIndex={0}>{SIDEBAR.haveNotReported(names.length)}</span>
       </Tip>
     </p>
   );
