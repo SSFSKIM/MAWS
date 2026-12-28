@@ -319,8 +319,11 @@ test('RW8: the journey', async () => {
             await expect(main(stage.page).getByText(stage.lastRow(other)).last()).toBeVisible();
             await sleep(1_000);
             await open(one, s.did);
+            // B keeps the draft, so it can come after the rows
+            const draft = expect.poll(() => message(stage.page).textContent().catch(() => ''), { timeout: 30_000, intervals: [30] }).toBe('half a thought').then(() => s.note('the draft in the box after ms', s.since()), () => undefined);
             await current(one);
             await s.when('rows', 'session', (v) => v === one.address);
+            await draft;
             s.note('current after ms', s.since());
             await sleep(1_500);
             const now = await place();
