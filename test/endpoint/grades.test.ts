@@ -603,8 +603,8 @@ describe('the decision without a channel', () => {
     heads: { s2: OrgState; s3: OrgState };
     setHead(head: OrgState): void;
     records: Map<string, SessionRecord>;
-    /** Whether sminos has said whose the machine's sessions are, on the link still held. */
-    setLinked(linked: boolean): void;
+    /** Whether sminos is yet to say whose the machine's sessions are. */
+    setSettling(settling: boolean): void;
   };
 
   async function authorizer(options: { tooOld?: boolean; dispatch?: AuthorizeContext['dispatch']; settingsMode?: () => string } = {}): Promise<Unit> {
@@ -618,7 +618,7 @@ describe('the decision without a channel', () => {
     });
     const s3 = await successor(s2, [a1], (s) => void (s.machines[0].owners = [B]));
     let head = s2.state;
-    let linked = true;
+    let settling = false;
     const records = new Map(RECORDS.map((r) => [`${r.lane}:${r.session}`, r]));
     const ctx: AuthorizeContext = {
       ref: () => ref,
@@ -629,7 +629,7 @@ describe('the decision without a channel', () => {
       records: {
         record: (t) => records.get(`${t.lane}:${t.session}`) ?? null,
         onChange: () => () => {},
-        linked: () => linked,
+        settling: () => settling,
       },
       checkouts: { known: () => true },
       dispatch: options.dispatch ?? engineHost([]),
@@ -642,7 +642,7 @@ describe('the decision without a channel', () => {
       heads: { s2: s2.state, s3: s3.state },
       setHead: (next) => void (head = next),
       records,
-      setLinked: (now) => void (linked = now),
+      setSettling: (now) => void (settling = now),
     };
   }
 
@@ -731,13 +731,16 @@ describe('the decision without a channel', () => {
     };
     const held = new Map(unit.records);
     unit.records.clear();
-    unit.setLinked(false);
+    unit.setSettling(true);
     expect(await ask('app-own', whoA)).toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
     expect(await ask('app-own', whoB), 'nor whose it is not').toEqual(await ask('app-own', whoA));
     expect(new Set(await ask('app-none', whoB))).toEqual(new Set(['unavailable']));
     for (const [key, record] of held) unit.records.set(key, record);
-    expect(await ask('app-private', whoB), 'nor by what an ended link left').toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
-    unit.setLinked(true);
+    expect(await ask('app-private', whoB), 'nor by what a lost link left').toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
+    // an artifact's row says one word whatever it names, so one the member may not see is not told from none
+    const artifactsOf = async (app: string) => { const said = await unit.authorizer.authorize({ kind: 'call', name: 'artifacts.list', input: { filter: { appSessionId: app } } }, whoB, Date.now()); return said.ok ? 'ok' : said.reason; };
+    expect([await artifactsOf('app-private'), await artifactsOf('app-none')]).toEqual(['grade', 'grade']);
+    unit.setSettling(false);
     expect(await ask('app-own', whoA)).toEqual(['ok', 'ok', 'ok', 'ok']);
     expect(await ask('app-private', whoB)).toEqual(['grade', 'grade', 'grade', 'grade']);
   });

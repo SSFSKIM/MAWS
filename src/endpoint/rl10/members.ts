@@ -116,6 +116,8 @@ import { HiddenPins } from './hidden-pins';
  */
 export const EARLY_HOLD_MS = 10_000;
 
+/** RW8: how long sminos is taken to be on its way with whose the sessions are; it restates them in a second or a few. */
+export const SETTLING_MS = 60_000;
 /** MAWS #1098: how long until a listing a restatement left out, whose withdrawal threw, is judged again. */
 export const DEFERRED_RETRY_MS = 5_000;
 
@@ -353,6 +355,8 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #kept = new Map<string, string>();
   /** The hosted store's H4 (QS9): a restatement opened on the link still held is done, and what it deferred judged (`linked()`). */
   #linked = false;
+  /** RW8: when the last link was lost, or this process began without one. */
+  #unlinkedAt: number;
   /** MAWS #1098: the restatement of the link still held has closed, whatever it deferred. */
   #restated = false;
   /** MAWS #1098: the frames and prestart words being taken, a replay waiting its turn included: a member they place may not be held yet. */
@@ -361,6 +365,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
+    this.#unlinkedAt = ctx.now();
   }
 
   // ---- What RL10 says ---------------------------------------------------------------------------------------------
@@ -446,6 +451,7 @@ export class Members implements RecordSource, CheckoutSource {
   /** The link opened or ended: nothing begun on the last one makes this one linked. */
   #unlink(): void {
     this.#links += 1;
+    if (this.#linked) this.#unlinkedAt = this.#ctx.now();
     this.#linked = false;
     this.#restated = false;
     if (this.#deferredTimer !== null) clearTimeout(this.#deferredTimer);
@@ -462,6 +468,11 @@ export class Members implements RecordSource, CheckoutSource {
    */
   linked(): boolean {
     return this.#linked;
+  }
+
+  /** RW8 (`RecordSource`): not linked, and not for long. */
+  settling(): boolean {
+    return !this.#linked && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
   }
 
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
