@@ -1886,6 +1886,113 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
   }
 });
 
+// RW5's saved copy (docs/doperpowers/specs/2026-12-29-rw5-saved-report.md): A quits with B's session open and the reader
+// scrolled up, and starts again with no way to B. What only the whole path shows: the window's last hand-over as it goes and
+// main's write at the quit; the copy drawn from the encrypted file in the restored tab, where the reader was; and B's own
+// transcript taking its place, every frame of it.
+const SAVED_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d9';
+const SAVED_TURNS = 8;
+const SAVED_FILE = 'SECRET-on-B-7f3a';
+const SAVED_LAST = `The settings are read.\n\n\`\`\`\n${SAVED_FILE}\nsecond line\n\`\`\`\n\nThat is all of them.`;
+/** What of A's profile is kept of other machines' sessions: the headers, which stand unencrypted. */
+function keptIn(userData: string): { kind: string }[] {
+  const dir = join(userData, 'kept');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const [head] = readFileSync(join(dir, name)).toString('latin1').split('\n');
+    return head!.startsWith('{') ? [JSON.parse(head!) as { kind: string }] : [];
+  });
+}
+/** Every frame the main region draws from now on, as its transcript's first row in view and where it stands, each change once; null, no row drawn. */
+async function watchPlace(page: Page): Promise<() => Promise<(string | null)[]>> {
+  await main(page).evaluate((region) => {
+    const seen: (string | null)[] = ((window as unknown as { __places: (string | null)[] }).__places = []);
+    const look = () => {
+      const scroller = region.querySelector('[data-transcript-scroller]');
+      const top = scroller?.getBoundingClientRect().top ?? 0;
+      const row = Array.from(scroller?.querySelectorAll<HTMLElement>('[data-row-id]') ?? []).find((r) => r.getBoundingClientRect().bottom > top + 1);
+      const now = row === undefined ? null : `${row.dataset.rowId} ${Math.round(row.getBoundingClientRect().top - top)}`;
+      if (seen.length === 0 || seen.at(-1) !== now) seen.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  return () => page.evaluate(() => (window as unknown as { __places: (string | null)[] }).__places);
+}
+
+test('RW5, MAWS started again with B away: the conversation of B’s session is there in its tab, as old as it is and where the reader was, with nothing of the files in it; B’s own word takes its place without moving a row; and it leaves the disk with A’s access', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-saved-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-saved-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const journal = new SideJournal(SAVED_SESSION, join(root, 'b-checkout'));
+    for (let turn = 1; turn < SAVED_TURNS; turn += 1) journal.turn(longReply(turn));
+    const last = journal.prompt();
+    journal.permission(last, 'Bash', { command: `cat ${SAVED_FILE}.env`, description: 'Read the settings' }, `TOKEN=${SAVED_FILE}`, { asked: false });
+    journal.reply(last, SAVED_LAST);
+    journal.completed(last);
+    const { scene, page: before, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Write the first long reply.', firstReply: 'B’s reply 1, paragraph 1.', title: 'B’s session to come back to', transcript: true }, held);
+    for (let turn = 2; turn <= SAVED_TURNS; turn += 1) {
+      await sendOnB(turn === SAVED_TURNS ? 'Read the settings.' : `Write long reply ${turn}.`);
+      await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+    }
+    await quoting(expect(chatText(before, 'That is all of them.').first(), 'B’s last reply in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(before));
+    await expect.poll(() => keptIn(aUserData).map(({ kind }) => kind), { timeout: 60_000, message: `a copy is kept\n${mainSaid(before)}` }).toEqual(['copy']);
+    const place = await scrollUp(before);
+    await before.waitForTimeout(1_000); // at rest there
+
+    scene.aHub.cut();
+    await held.a!.cleanup();
+    for (const name of readdirSync(join(aUserData, 'kept'))) expect(readFileSync(join(aUserData, 'kept', name)).toString('latin1'), 'nothing readable').not.toMatch(/SECRET|paragraph|settings/);
+    const a = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+    keepMainLines(a);
+    const { page } = a;
+
+    await test.step('B away: the conversation where it was left, its age, and what was left out', async () => {
+      await quoting(expect(chatText(page, 'paragraph 1.').first(), 'the copy in the restored tab').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await expect(main(page).getByText(/This is the conversation as of /), 'its age').toBeVisible({ timeout: 60_000 });
+      const now = (await placeIn(page))!;
+      expect([now.id, Math.abs(now.offset - place.offset) <= 2], `the reader's row and place (${place.offset} px, now ${now.offset} px)`).toEqual([place.id, true]);
+      const scroller = main(page).locator('[data-transcript-scroller]').first();
+      await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await expect(chatText(page, 'That is all of them.').first()).toBeVisible();
+      await expect(main(page).getByText('2 lines not saved on this Mac')).toBeVisible();
+      await expect(main(page), 'nothing a file held').not.toContainText(SAVED_FILE);
+      await main(page).getByRole('button', { name: /Read the settings/ }).first().click();
+      await expect(main(page).getByText(`Not saved on this Mac. It’s here once ${B_NAME} answers.`)).toBeVisible();
+      await composerOf(page).click();
+    });
+
+    await test.step('B back: its own transcript takes the copy’s place, with no frame without the conversation and the reader’s row where it was', async () => {
+      const there = await scrollUp(page);
+      const places = await watchPlace(page);
+      scene.aHub.restore();
+      await expect(main(page).getByText(/This is the conversation as of /), `B's own word\n${mainSaid(page)}`).toHaveCount(0, { timeout: 120_000 });
+      await page.waitForTimeout(1_500);
+      const seen = await places();
+      expect(seen, 'never without a row').not.toContain(null);
+      const moved = seen.map((one) => one!.split(' ')).filter(([id, offset]) => id !== there.id || Math.abs(Number(offset) - there.offset) > 2);
+      expect(moved, `every frame has ${there.id} at ${there.offset} px`).toEqual([]);
+      const scroller = main(page).locator('[data-transcript-scroller]').first();
+      await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await expect(main(page), 'and with it what was left out').toContainText(SAVED_FILE, { timeout: 30_000 });
+    });
+
+    await test.step('A’s access removed in the org: the copy is off the disk', async () => {
+      expect(keptIn(aUserData)).toHaveLength(1);
+      await scene.org.revokeClient();
+      await expect.poll(() => keptIn(aUserData), { timeout: 60_000, message: mainSaid(page) }).toEqual([]);
+      await expect(main(page).locator('[data-transcript-scroller]')).toHaveCount(0);
+    });
+  } finally {
+    held.transcript?.();
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M4; A8, A9, A10): the session acts on
 // B's session from A's window, over RL2, under the harness's accepting confirmation. Rename… on its listed row (A holds no
 // record of it) renames it on B and the row says the new title; Fork from its row's menu, the session shown, goes to the
